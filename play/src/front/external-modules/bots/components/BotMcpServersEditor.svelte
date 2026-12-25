@@ -1,12 +1,12 @@
 <script lang="ts">
-    import { onMount, onDestroy, afterUpdate } from "svelte";
+    import { onMount } from "svelte";
     import { get } from "svelte/store";
-    import {
-        botApiService,
-        type McpServer,
-        type CreateMcpServerDto,
-        type McpServerTestResult,
-    } from "../services/BotApiService";
+    import MapApps from "../../../Chat/Bricks/Apps/MapApps.svelte";
+    import { parseMapShares, whoLine, type MapShares, type SharedApp } from "../../../Chat/Bricks/Apps/MapShare";
+    import MapShareSheet from "../../../Chat/Bricks/Apps/MapShareSheet.svelte";
+    import MapYourApps from "../../../Chat/Bricks/Apps/MapYourApps.svelte";
+    import ManageMapApp from "../../../Chat/Bricks/Apps/ManageMapApp.svelte";
+    import { botApiService, type McpServer, type McpServerTestResult } from "../services/BotApiService";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { toolSignInSince } from "../../../Chat/Bots/BotToolSignIn";
     import { beginBot, botToolsStore, loadAllServerTools, setServers } from "../stores/BotToolsStore";
@@ -26,6 +26,8 @@
     export let onRemoved: (() => void) | undefined = undefined;
     /** The bot's name, for the lines that say what a lost sign-in means for it (#1819) */
     export let botName = "This Brick";
+    /** Told the connected Apps the person can still add, so "More apps it can use here" does not offer them a second time */
+    export let onYourApps: ((connectionIds: string[]) => void) | undefined = undefined;
 
     // ─── State ─────────────────────────────────────────────────────────────────────
 
@@ -33,23 +35,22 @@
     let isLoading = true;
     let loadError: string | null = null;
 
-    // Modal state
-    let showModal = false;
-    let editingServer: McpServer | null = null; // null = add mode, non-null = edit mode
-    let modalName = "";
-    let modalServerUrl = "";
-    let modalAuthType: "none" | "bearer" | "api-key" | "oauth" = "none";
-    let modalAuthConfig = "";
-    let modalOauthAuthorizeUrl = "";
-    let modalOauthTokenUrl = "";
-    let modalOauthClientId = "";
-    let modalOauthClientSecret = "";
-    let modalOauthScopes = "";
-    let modalHeaders: { key: string; value: string }[] = [];
-    let modalLoading = false;
-    let modalError: string | null = null;
+    let browsing = false;
+    /** Who may use each App people shared with this map Brick; none while it could not be read, or for a Brick with no map */
+    let sharesRead: { botId: string; read: MapShares | undefined } | undefined;
+    // Never another Brick's: what was read for the Brick on screen, or nothing
+    $: shares = sharesRead?.botId === botId ? sharesRead.read : undefined;
+    /** The App the sheet "who can use it" is open for */
+    let sharing: { connectionId: string; name: string; share?: SharedApp } | undefined;
+    let editing: McpServer | undefined;
+    $: words = $LL.chat.brick.apps.mapBot;
+    $: form = $LL.chat.brick.apps.mapForm;
 
-    let editingExistingOauth = false;
+    function added(serverId: string) {
+        browsing = false;
+        void loadServers();
+        onOpenServer?.(serverId);
+    }
 
     // Test connection state
     let testingServerId: string | null = null;
@@ -67,32 +68,10 @@
 
     $: if (botId && botId !== lastBotId) {
         lastBotId = botId;
+        browsing = false;
+        editing = undefined;
+        sharing = undefined;
         void loadServers();
-    }
-
-    // Track the previous connecting server ID to detect when a flow completes
-    // (regardless of how — postMessage, manual close, error, timeout).
-    let _prevConnectingServerId: string | null = null;
-
-    // When oauthConnectingServerId transitions from a value to null, reload
-    // servers to pick up the updated oauthConnected / test result state.
-    // This single reactive statement covers ALL exit paths, eliminating the
-    // need to duplicate loadServers() calls in every handler.
-    function refreshServersOnFlowComplete(prevServerId: string) {
-        void loadServers().then(() => {
-            const server = servers.find((s) => s.id === prevServerId);
-            if (server?.oauthConnected) {
-                void handleTestConnection(server.id);
-            }
-        });
-    }
-
-    $: {
-        const prev = _prevConnectingServerId;
-        _prevConnectingServerId = oauthConnectingServerId;
-        if (prev !== null && oauthConnectingServerId === null) {
-            refreshServersOnFlowComplete(prev);
-        }
     }
 
     onMount(() => {
@@ -108,9 +87,45 @@
 
     // ─── API calls ──────────────────────────────────────────────────────────────────
 
+    /** False when they could not be read; `keep` then leaves what is on screen as it is */
+    async function loadShares(keep = false): Promise<boolean> {
+        const asked = botId;
+        let read: MapShares | undefined;
+        try {
+            read = parseMapShares(await botApiService.getSharedApps(asked));
+        } catch (error) {
+            // A Brick with no map, or a person who cannot manage it, is answered 404: the list is shown without it
+            console.warn("[BotMcpServersEditor] Could not read the shared Apps:", error);
+        }
+        if (asked !== botId || (keep && !read)) return false;
+        sharesRead = { botId: asked, read };
+        onYourApps?.(read?.mine.map((app) => app.connectionId) ?? []);
+        return read !== undefined;
+    }
+
+    let changing = false;
+
+    /** What the sheet starts from is read again, so it never puts back a choice made on the App's page since */
+    async function changeWho(server: McpServer) {
+        if (changing) return;
+        changing = true;
+        testProblem = { ...testProblem, [server.id]: "" };
+        try {
+            if (!(await loadShares(true))) {
+                testProblem = { ...testProblem, [server.id]: words.failed() };
+                return;
+            }
+            const share = shareOf(server, sharesRead?.botId === botId ? sharesRead.read : undefined);
+            if (share?.mine) sharing = { connectionId: share.connectionId, name: server.name, share };
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            changing = false;
+        }
+    }
+
     async function loadServers() {
         if (!botApiService.isInitialized()) {
-            loadError = "Brick API service not initialized";
+            loadError = words.checkFailed();
             isLoading = false;
             return;
         }
@@ -119,278 +134,21 @@
         loadError = null;
         // Claim the Tools store now, not when the answer lands: a slow answer for a bot left behind must not take it back
         beginBot(botId);
+        void loadShares();
 
         try {
-            servers = await botApiService.getBotMcpServers(botId);
+            const asked = botId;
+            const answer = await botApiService.getBotMcpServers(asked);
+            if (asked !== botId) return;
+            servers = answer;
             setServers(botId, servers);
             void loadAllServerTools(botId, servers);
             onServers?.(servers);
         } catch (error) {
             console.error("[BotMcpServersEditor] Error loading MCP servers:", error);
-            loadError = "Failed to load MCP servers";
+            loadError = words.checkFailed();
         } finally {
             isLoading = false;
-        }
-    }
-
-    function openAddModal() {
-        editingServer = null;
-        modalName = "";
-        modalServerUrl = "";
-        modalAuthType = "none";
-        modalAuthConfig = "";
-        modalOauthAuthorizeUrl = "";
-        modalOauthTokenUrl = "";
-        modalOauthClientId = "";
-        modalOauthClientSecret = "";
-        modalOauthScopes = "";
-        modalHeaders = [];
-        modalError = null;
-        showModal = true;
-    }
-
-    function openEditModal(server: McpServer) {
-        editingServer = server;
-        modalName = server.name;
-        modalServerUrl = server.serverUrl;
-        modalAuthType = server.authType;
-        modalAuthConfig = server.authConfig || "";
-        // OAuth config is encrypted — can't pre-populate individual fields.
-        // Reset to empty so handleSaveServer's hasOAuthInput check works correctly.
-        modalOauthAuthorizeUrl = "";
-        modalOauthTokenUrl = "";
-        modalOauthClientId = "";
-        modalOauthClientSecret = "";
-        modalOauthScopes = "";
-        modalHeaders = server.headers ? Object.entries(server.headers).map(([key, value]) => ({ key, value })) : [];
-        modalError = null;
-        showModal = true;
-
-        // When editing an existing OAuth server, seed afterUpdate prev values
-        // so it doesn't trigger a stale OAuth discovery. The server is already
-        // configured and working — re-discovering is unnecessary and can fail
-        // if the provider is temporarily unreachable (Attio, etc.), showing
-        // a misleading "not found" error.
-        if (server.authType === "oauth") {
-            if (server.oauthConnected) {
-                // Connected server — show badge, no editable OAuth fields
-                editingExistingOauth = true;
-                _prevOauthAuthType = server.authType;
-                _prevOauthServerUrl = server.serverUrl;
-                oauthDiscoveryState = "discovered";
-                discoveryRegistrationStatus = null;
-            }
-            // Not connected — let afterUpdate trigger discovery normally,
-            // form fields will show for manual setup
-        }
-    }
-
-    function closeModal() {
-        showModal = false;
-        editingServer = null;
-        modalLoading = false;
-        modalError = null;
-        // Reset OAuth state to prevent stale values bleeding into next modal open
-        modalAuthType = "none";
-        modalServerUrl = "";
-        modalOauthAuthorizeUrl = "";
-        modalOauthTokenUrl = "";
-        modalOauthClientId = "";
-        modalOauthClientSecret = "";
-        modalOauthScopes = "";
-        // Cancel any in-flight or pending discovery before resetting state
-        if (discoveryAbortController) {
-            discoveryAbortController.abort();
-            discoveryAbortController = null;
-        }
-        if (discoveryDebounceTimer) {
-            clearTimeout(discoveryDebounceTimer);
-            discoveryDebounceTimer = null;
-        }
-        oauthDiscoveryState = "idle";
-        discoveryRegistrationStatus = null;
-        editingExistingOauth = false;
-        _prevOauthAuthType = null;
-        _prevOauthServerUrl = null;
-    }
-
-    async function handleSaveServer() {
-        // Validate
-        if (!modalName.trim()) {
-            modalError = "Server name is required";
-            return;
-        }
-        if (!modalServerUrl.trim()) {
-            modalError = "Server URL is required";
-            return;
-        }
-
-        modalLoading = true;
-        modalError = null;
-
-        try {
-            const data: CreateMcpServerDto = {
-                name: modalName.trim(),
-                serverUrl: modalServerUrl.trim(),
-                authType: modalAuthType,
-            };
-            if (modalAuthType === "oauth") {
-                if (editingServer && (editingServer.authType as string) === "oauth") {
-                    // When editing an existing OAuth server, preserve existing
-                    // encrypted credentials/tokens. For connected servers, there are
-                    // no editable OAuth fields (scopes/credentials are set at authorization
-                    // time). For disconnected, authConfig comes from the else branch.
-                    if (editingExistingOauth) {
-                        // Connected OAuth server — no editable fields besides name/headers.
-                        // Scopes and credentials are set at authorization time and cannot be
-                        // changed without re-authorizing (per OAuth spec / industry pattern).
-                        // authConfig is omitted → backend preserves existing value.
-                        //
-                        // If the URL changed, the old authConfig (tokens/credentials) would be
-                        // preserved against the new URL — a mismatch that breaks connectivity.
-                        // Require the user to revert the URL or re-authorize.
-                        if (modalServerUrl.trim() !== editingServer.serverUrl) {
-                            modalError =
-                                "Cannot change the URL of a connected OAuth server. " +
-                                "Revert the URL or disconnect and re-authorize with the new provider.";
-                            modalLoading = false;
-                            return;
-                        }
-                    } else {
-                        // Editing a disconnected OAuth server — the user originally
-                        // configured this server's OAuth credentials. The edit modal
-                        // resets all OAuth fields to empty (they're encrypted and
-                        // can't be pre-populated). Discovery auto-fills them after
-                        // a 500ms debounce, but the user might save before it runs.
-                        //
-                        // If the URL changed and discovery hasn't completed yet,
-                        // block the save — otherwise the backend preserves the old
-                        // authConfig against the new URL (mismatched credentials).
-                        if (
-                            modalServerUrl.trim() !== editingServer.serverUrl &&
-                            oauthDiscoveryState !== "discovered" &&
-                            !modalOauthAuthorizeUrl.trim() &&
-                            !modalOauthTokenUrl.trim()
-                        ) {
-                            modalError =
-                                oauthDiscoveryState === "not_found"
-                                    ? "Could not auto-discover OAuth endpoints for this URL. " +
-                                      "Fill in the OAuth fields manually to continue."
-                                    : "OAuth discovery is still in progress for the new server URL. " +
-                                      "Wait for auto-discovery or fill in the OAuth fields manually.";
-                            modalLoading = false;
-                            return;
-                        }
-                        // Only check Client ID/Secret for manual discovery — auto fills them
-                        // from the API response (may be null for PKCE public clients)
-                        const hasOAuthInput =
-                            modalOauthAuthorizeUrl.trim() ||
-                            modalOauthTokenUrl.trim() ||
-                            (discoveryRegistrationStatus !== "auto" &&
-                                (modalOauthClientId.trim() || modalOauthClientSecret.trim())) ||
-                            modalOauthScopes.trim();
-                        if (hasOAuthInput) {
-                            // Validate required fields before serializing — a partial
-                            // object would overwrite the existing complete authConfig.
-                            if (discoveryRegistrationStatus !== "auto") {
-                                if (
-                                    !modalOauthAuthorizeUrl.trim() ||
-                                    !modalOauthTokenUrl.trim() ||
-                                    !modalOauthClientId.trim() ||
-                                    !modalOauthClientSecret.trim()
-                                ) {
-                                    modalError =
-                                        "Authorize URL, Token URL, Client ID, and Client Secret are required for OAuth authentication";
-                                    modalLoading = false;
-                                    return;
-                                }
-                            } else if (!modalOauthAuthorizeUrl.trim() || !modalOauthTokenUrl.trim()) {
-                                modalError = "Authorize URL and Token URL are required for OAuth authentication";
-                                modalLoading = false;
-                                return;
-                            }
-                            data.authConfig = JSON.stringify({
-                                authorizeUrl: modalOauthAuthorizeUrl.trim(),
-                                tokenUrl: modalOauthTokenUrl.trim(),
-                                clientId:
-                                    discoveryRegistrationStatus === "auto" && !modalOauthClientId.trim()
-                                        ? null
-                                        : modalOauthClientId.trim(),
-                                clientSecret:
-                                    discoveryRegistrationStatus === "auto" && !modalOauthClientSecret.trim()
-                                        ? null
-                                        : modalOauthClientSecret.trim(),
-                                scopes: modalOauthScopes.trim(),
-                            });
-                        }
-                    }
-                    // If preserveExisting or no input, authConfig is omitted → server preserves existing value
-                } else {
-                    // When creating, require OAuth fields
-                    // For auto-discovered public clients (PKCE), clientId/clientSecret are managed server-side
-                    if (discoveryRegistrationStatus !== "auto") {
-                        if (
-                            !modalOauthAuthorizeUrl.trim() ||
-                            !modalOauthTokenUrl.trim() ||
-                            !modalOauthClientId.trim() ||
-                            !modalOauthClientSecret.trim()
-                        ) {
-                            modalError =
-                                "Authorize URL, Token URL, Client ID, and Client Secret are required for OAuth authentication";
-                            modalLoading = false;
-                            return;
-                        }
-                    } else if (!modalOauthAuthorizeUrl.trim() || !modalOauthTokenUrl.trim()) {
-                        // Even for auto-discovered servers, authorize and token URLs are always required
-                        modalError = "Authorize URL and Token URL are required for OAuth authentication";
-                        modalLoading = false;
-                        return;
-                    }
-                    data.authConfig = JSON.stringify({
-                        authorizeUrl: modalOauthAuthorizeUrl.trim(),
-                        tokenUrl: modalOauthTokenUrl.trim(),
-                        clientId:
-                            discoveryRegistrationStatus === "auto" && !modalOauthClientId.trim()
-                                ? null
-                                : modalOauthClientId.trim(),
-                        clientSecret:
-                            discoveryRegistrationStatus === "auto" && !modalOauthClientSecret.trim()
-                                ? null
-                                : modalOauthClientSecret.trim(),
-                        scopes: modalOauthScopes.trim(),
-                    });
-                }
-            } else if (modalAuthType !== "none" && modalAuthConfig.trim()) {
-                data.authConfig = modalAuthConfig.trim();
-            }
-            const filtered = modalHeaders.filter((h) => h.key.trim());
-            if (filtered.length > 0) {
-                data.headers = Object.fromEntries(filtered.map((h) => [h.key.trim(), h.value]));
-            } else {
-                data.headers = {};
-            }
-
-            if (editingServer) {
-                // Update existing server
-                const updated = await botApiService.updateBotMcpServer(botId, editingServer.id, data);
-                servers = servers.map((s) => (s.id === updated.id ? updated : s));
-                setServers(botId, servers);
-                // Editing a server can change what its tools are allowed to do: read them again
-                void loadAllServerTools(botId, [updated]);
-            } else {
-                // Create new server
-                const created = await botApiService.createBotMcpServer(botId, data);
-                servers = [...servers, created];
-                setServers(botId, servers);
-                void loadAllServerTools(botId, [created]);
-            }
-
-            closeModal();
-        } catch (error) {
-            console.error("[BotMcpServersEditor] Error saving MCP server:", error);
-            modalError = `Failed to save server: ${error instanceof Error ? error.message : "Unknown error"}`;
-        } finally {
-            modalLoading = false;
         }
     }
 
@@ -401,12 +159,14 @@
             servers = servers.filter((s) => s.id !== serverId);
             setServers(botId, servers);
             onServers?.(servers);
+            void loadShares();
             // Clean up error state (reassign to trigger Svelte reactivity)
             testError = Object.fromEntries(Object.entries(testError).filter(([id]) => id !== serverId));
             removingServerId = null;
             onRemoved?.();
         } catch (error) {
             console.error("[BotMcpServersEditor] Error removing MCP server:", error);
+            testProblem = { ...testProblem, [serverId]: words.failed() };
             removingServerId = null;
         } finally {
             removingLoading = false;
@@ -427,7 +187,7 @@
             if (result.success) {
                 // Orbit only checked that the server answers. The bot server reads the whole list and saves it to Orbit
                 // (#1654): that is what fills the server's page, so wait for it before reading the page again.
-                const couldNotRead = "Couldn't read the tools right now. Tap Test server to try again.";
+                const couldNotRead = words.couldNotRead();
                 try {
                     const refreshed = await botApiService.refreshMcpServerTools(botId, serverId);
                     // The bot server answers 200 when it read the tools but Orbit did not get them: the page stays empty
@@ -439,7 +199,7 @@
                 // Reload servers from API to get updated lastTestResult / lastTestedAt, and the tools just saved
                 void loadServers();
             } else {
-                testError = { ...testError, [serverId]: result.error || "Connection failed" };
+                testError = { ...testError, [serverId]: words.checkFailed() };
                 // Reload servers so the persisted lastTestResult (with error details) is
                 // reflected immediately — otherwise the template won't render the error
                 // because server.lastTestResult is still null in the cached array
@@ -447,204 +207,10 @@
             }
         } catch (error) {
             console.error("[BotMcpServersEditor] Error testing MCP server:", error);
-            testError = { ...testError, [serverId]: "Connection test failed" };
-            testProblem = { ...testProblem, [serverId]: "Connection test failed" };
+            testError = { ...testError, [serverId]: words.checkFailed() };
+            testProblem = { ...testProblem, [serverId]: words.checkFailed() };
         } finally {
             testingServerId = null;
-        }
-    }
-
-    // OAuth flow state (per-server, like testingServerId)
-    let oauthConnectingServerId: string | null = null;
-    let oauthCleanup: (() => void) | null = null;
-
-    // OAuth discovery state
-    let oauthDiscoveryState: "idle" | "discovering" | "discovered" | "not_found" = "idle";
-    let discoveryRegistrationStatus: "auto" | "manual" | null = null;
-    let discoveryAbortController: AbortController | null = null;
-    let discoveryDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-
-    // Track previous values to detect changes in afterUpdate
-    let _prevOauthAuthType: string | null = null;
-    let _prevOauthServerUrl: string | null = null;
-
-    afterUpdate(() => {
-        if (_prevOauthAuthType === modalAuthType && _prevOauthServerUrl === modalServerUrl) {
-            return;
-        }
-        _prevOauthAuthType = modalAuthType;
-        _prevOauthServerUrl = modalServerUrl;
-
-        if (discoveryDebounceTimer) {
-            clearTimeout(discoveryDebounceTimer);
-            discoveryDebounceTimer = null;
-        }
-
-        // Abort any in-flight discovery request — the URL or auth type has
-        // changed, so stale results from a prior request would populate the
-        // form with wrong data.
-        if (discoveryAbortController) {
-            discoveryAbortController.abort();
-            discoveryAbortController = null;
-        }
-
-        if (modalAuthType === "oauth" && modalServerUrl.trim()) {
-            if (!/^https?:\/\/.+/i.test(modalServerUrl.trim())) {
-                oauthDiscoveryState = "idle";
-                discoveryRegistrationStatus = null;
-            } else {
-                // Reset state and clear form fields until new discovery
-                // completes — stale auto-filled values from the old URL
-                // would bypass the save guard and let mismatched credentials
-                // through.
-                oauthDiscoveryState = "idle";
-                discoveryRegistrationStatus = null;
-                modalOauthAuthorizeUrl = "";
-                modalOauthTokenUrl = "";
-                modalOauthClientId = "";
-                modalOauthClientSecret = "";
-                modalOauthScopes = "";
-                discoveryDebounceTimer = setTimeout(() => {
-                    void discoverOAuthEndpoints();
-                }, 500);
-            }
-        } else {
-            oauthDiscoveryState = "idle";
-            discoveryRegistrationStatus = null;
-        }
-    });
-
-    onDestroy(() => {
-        if (discoveryDebounceTimer) clearTimeout(discoveryDebounceTimer);
-        if (discoveryAbortController) {
-            discoveryAbortController.abort();
-            discoveryAbortController = null;
-        }
-        if (oauthCleanup) {
-            oauthCleanup();
-            oauthCleanup = null;
-        }
-    });
-
-    async function discoverOAuthEndpoints() {
-        // Cancel any in-flight discovery request
-        if (discoveryAbortController) {
-            discoveryAbortController.abort();
-        }
-        discoveryAbortController = new AbortController();
-        const signal = discoveryAbortController.signal;
-
-        oauthDiscoveryState = "discovering";
-        try {
-            const callbackUrl = `${window.location.origin}/api/oauth/mcp-callback`;
-            const data = await botApiService.discoverMcpOAuthEndpoints(modalServerUrl.trim(), callbackUrl, signal);
-            if (signal.aborted) return;
-            if (data.discovered) {
-                discoveryRegistrationStatus = (data.registrationStatus as "auto" | "manual") || null;
-                oauthDiscoveryState = "discovered";
-                // Auto-fill form fields if empty
-                if (!modalOauthAuthorizeUrl && data.authorizeUrl) modalOauthAuthorizeUrl = data.authorizeUrl;
-                if (!modalOauthTokenUrl && data.tokenUrl) modalOauthTokenUrl = data.tokenUrl;
-                if (!modalOauthClientId && data.clientId) modalOauthClientId = data.clientId;
-                if (!modalOauthClientSecret && data.clientSecret) modalOauthClientSecret = data.clientSecret;
-                // Auto-fill scopes from discovery results (required by many providers)
-                if (!modalOauthScopes && data.scopesSupported) modalOauthScopes = data.scopesSupported.join(" ");
-            } else {
-                if (!signal.aborted) oauthDiscoveryState = "not_found";
-            }
-        } catch {
-            if (!signal.aborted) oauthDiscoveryState = "not_found";
-        }
-    }
-
-    /** Each attempt has a window of its own: one name would hand the same window to two sign-ins started together */
-    let oauthAttempts = 0;
-
-    async function handleOAuthConnect(serverId: string) {
-        oauthConnectingServerId = serverId;
-
-        // Clean up any previous listener or focus handler before starting a new flow
-        if (oauthCleanup) {
-            oauthCleanup();
-            oauthCleanup = null;
-        }
-
-        // Open a blank popup immediately before the async call, so the browser
-        // still recognizes this as user-initiated and doesn't block the popup.
-        // After startOAuth resolves, we navigate the placeholder to the authorize URL.
-        const popup = window.open("", `oauth-popup-editor-${++oauthAttempts}`, "width=600,height=700");
-        if (!popup) {
-            console.error("[BotMcpServersEditor] Popup blocked");
-            oauthConnectingServerId = null;
-            return;
-        }
-
-        try {
-            const redirectUrl = window.location.href.split("?")[0].split("#")[0];
-            const callbackUrl = `${window.location.origin}/api/oauth/mcp-callback`;
-            const authorizeUrl = await botApiService.startOAuth(botId, serverId, redirectUrl, callbackUrl);
-
-            // Navigate the placeholder popup to the actual authorize URL.
-            // eslint-disable-next-line require-atomic-updates
-            popup.location.href = authorizeUrl;
-
-            // Listen for postMessage from the OAuth popup callback page.
-            // The callback page sends postMessage immediately (before its
-            // 5-second countdown), so the main window updates right away.
-            const messageHandler = (event: MessageEvent) => {
-                if (event.origin !== window.location.origin) return;
-                // Only what this attempt's own window says counts: another window's result does not settle it
-                if (event.source !== popup) return;
-                if (event.data?.type === "oauth-success") {
-                    if (oauthCleanup) {
-                        oauthCleanup();
-                        oauthCleanup = null;
-                    }
-                    oauthConnectingServerId = null;
-                    // Note: loadServers() is handled by the reactive $: block that
-                    // watches oauthConnectingServerId transitions — don't call it here.
-                } else if (event.data?.type === "oauth-failure") {
-                    if (oauthCleanup) {
-                        oauthCleanup();
-                        oauthCleanup = null;
-                    }
-                    oauthConnectingServerId = null;
-                }
-            };
-
-            window.addEventListener("message", messageHandler);
-
-            // Focus event fallback: when the user returns focus to this window
-            // and the popup is gone (closed manually before completing OAuth),
-            // clean up the connecting state. This replaces the old 500ms
-            // popup.closed polling which caused false-positives during
-            // cross-origin navigation in multi-hop OAuth flows (e.g. Sentry).
-            const onFocus = () => {
-                try {
-                    if (popup.closed) {
-                        window.removeEventListener("focus", onFocus);
-                        window.removeEventListener("message", messageHandler);
-                        oauthConnectingServerId = null;
-                    }
-                } catch {
-                    // Cross-origin — popup may be inaccessible during navigation
-                }
-            };
-            window.addEventListener("focus", onFocus);
-
-            oauthCleanup = () => {
-                window.removeEventListener("message", messageHandler);
-                window.removeEventListener("focus", onFocus);
-            };
-        } catch (error) {
-            console.error("[BotMcpServersEditor] OAuth error:", error);
-            oauthConnectingServerId = null;
-            // Close the placeholder popup when startOAuth fails
-            try {
-                popup.close();
-            } catch {
-                // popup may already be closed
-            }
         }
     }
 
@@ -724,28 +290,22 @@
         }
     }
 
-    /** One line under a server's name: what it gives the bot, or why it doesn't. */
-    function statusLine(server: McpServer): string {
-        const live = liveLine(server, false);
-        if (live) return live;
-        const result = server.lastTestResult;
-        if (server.authType === "oauth" && !server.oauthConnected) return `Needs you to connect ${server.name}`;
-        if (!result) return "Not tested yet";
-        if (!result.success) return testError[server.id] || result.error || "Can't connect";
-        const count = result.toolCount ?? 0;
-        return `Can do ${count} thing${count !== 1 ? "s" : ""} · Connected`;
+    function shareOf(server: McpServer, from: MapShares | undefined): SharedApp | undefined {
+        return from?.shares.find((share) => share.serverId === server.id);
     }
 
-    /** The first line on a server's own page: whether it is connected and how many tools it offers */
-    function headLine(server: McpServer): string {
-        const live = liveLine(server, true);
+    function accountLine(share: SharedApp): string {
+        return share.mine ? words.yourAccount() : words.theirAccount({ name: share.ownerName ?? "?" });
+    }
+
+    function statusLine(server: McpServer, head = false): string {
+        const live = liveLine(server, head);
         if (live) return live;
         const result = server.lastTestResult;
-        if (server.authType === "oauth" && !server.oauthConnected) return `Needs you to connect ${server.name}`;
-        if (!result) return "Not tested yet";
-        if (!result.success) return testError[server.id] || result.error || "Can't connect";
-        const count = result.toolCount ?? 0;
-        return `Connected · it can do ${count} thing${count !== 1 ? "s" : ""}`;
+        if (server.authType === "oauth" && !server.oauthConnected) return words.needs({ name: server.name });
+        if (!result) return words.notTested();
+        if (!result.success) return testError[server.id] || words.checkFailed();
+        return form.connectedThings({ count: result.toolCount ?? 0 });
     }
 
     function getStatusDot(server: McpServer): string {
@@ -766,25 +326,42 @@
             <div class="mcp-tx">
                 <div class="mcp-m mcp-bad">{loadError}</div>
             </div>
-            <PageButton on:click={loadServers}>Retry</PageButton>
+            <PageButton on:click={loadServers}>{form.tryAgain()}</PageButton>
         </div>
     {:else if onlyServerId}
         {#each servers.filter((one) => one.id === onlyServerId) as server (server.id)}
+            {@const share = shareOf(server, shares)}
+            {@const theirs = !!share && !share.mine}
             <div class="mcp-body mcp-single" data-testid="bot-tools-server-head">
                 <div class="mcp-state">
                     <i class="mcp-dot-inline {getStatusDot(server)}" />
                     <span
                         class:mcp-bad={getStatusDot(server) === "failed" && !liveLine(server, true)}
-                        class:mcp-live={!!liveLine(server, true)}>{headLine(server)}</span
+                        class:mcp-live={!!liveLine(server, true)}>{statusLine(server, true)}</span
                     >
                 </div>
-                <div class="mcp-url" title={server.serverUrl}>{server.serverUrl}</div>
+                {#if server.serverUrl}<div class="mcp-url" title={server.serverUrl}>{server.serverUrl}</div>{/if}
+                {#if share && shares}
+                    <div class="mcp-share" data-testid="bot-tools-share">
+                        <span class="mcp-tx">
+                            <span class="mcp-t">{words.whoCanUse({ who: whoLine(share, shares.roles, words) })}</span>
+                            <span class="mcp-m">{accountLine(share)}</span>
+                        </span>
+                        {#if share.mine}
+                            <PageButton
+                                testId="bot-tools-share-change"
+                                disabled={changing}
+                                on:click={() => changeWho(server)}>{words.changeWho()}</PageButton
+                            >
+                        {/if}
+                    </div>
+                {/if}
                 {#if server.signInLostAt}
                     <!-- The bot server found the sign-in refused while answering -->
                     <p class="mcp-why">
                         {$LL.mapEditor.edit.bots.page.tools.untilReconnected({ bot: botName, server: server.name })}
                     </p>
-                    {#if server.authType === "oauth"}
+                    {#if server.authType === "oauth" && !theirs}
                         <PageButton
                             go
                             tall
@@ -807,7 +384,7 @@
                                       bot: botName,
                                   })}</span
                         >
-                    {:else if server.authType === "bearer" || server.authType === "api-key"}
+                    {:else if (server.authType === "bearer" || server.authType === "api-key") && (server.mapApp || !server.connectionId)}
                         <label class="mcp-keylab" for="mcp-newkey"
                             >{server.authType === "bearer"
                                 ? $LL.mapEditor.edit.bots.page.tools.newToken({ server: server.name })
@@ -846,7 +423,7 @@
                     </div>
                 {/if}
                 <div class="mcp-actions">
-                    {#if server.authType !== "oauth" || server.oauthConnected}
+                    {#if !theirs && (server.authType !== "oauth" || server.oauthConnected)}
                         <button
                             type="button"
                             class="mcp-chip"
@@ -854,34 +431,43 @@
                             on:click={() => handleTestConnection(server.id)}
                             disabled={testingServerId === server.id}
                         >
-                            {testingServerId === server.id ? "Testing..." : "Test server"}
+                            {testingServerId === server.id ? words.testing() : words.test()}
                         </button>
                     {/if}
-                    {#if server.authType === "oauth" && !server.oauthConnected && !server.signInLostAt}
+                    {#if !theirs && server.authType === "oauth" && !server.oauthConnected && !server.signInLostAt}
                         <button
                             type="button"
                             class="mcp-chip mcp-good"
-                            on:click={() => handleOAuthConnect(server.id)}
-                            disabled={oauthConnectingServerId !== null}
+                            on:click={() => handleReconnect(server)}
+                            disabled={reconnectingServerId !== null}
                         >
-                            {oauthConnectingServerId === server.id ? "Connecting..." : "Connect"}
+                            {reconnectingServerId === server.id ? form.waiting() : words.connect()}
                         </button>
                     {/if}
-                    <button type="button" class="mcp-chip" on:click={() => openEditModal(server)}>Edit server</button>
+                    {#if server.mapApp || !server.connectionId}
+                        <button
+                            data-testid="edit-map-app"
+                            type="button"
+                            class="mcp-chip"
+                            on:click={() => (editing = server)}>{words.edit()}</button
+                        >
+                    {/if}
                     {#if removingServerId === server.id}
-                        <span class="mcp-m">Remove {server.name}?</span>
+                        <span class="mcp-m">{words.confirm({ name: server.name })}</span>
                         <button
                             type="button"
                             class="mcp-chip mcp-bad"
                             on:click={() => handleRemoveServer(server.id)}
                             disabled={removingLoading}
                         >
-                            Yes
+                            {words.confirmYes()}
                         </button>
-                        <button type="button" class="mcp-chip" on:click={() => (removingServerId = null)}>No</button>
+                        <button type="button" class="mcp-chip" on:click={() => (removingServerId = null)}
+                            >{form.cancel()}</button
+                        >
                     {:else}
                         <button type="button" class="mcp-chip mcp-bad" on:click={() => (removingServerId = server.id)}>
-                            Remove server
+                            {words.remove()}
                         </button>
                     {/if}
                 </div>
@@ -891,19 +477,26 @@
         <div class="mcp-row">
             <span class="mcp-ico"><IconTool font-size="20" /></span>
             <div class="mcp-tx">
-                <div class="mcp-t">No MCP servers yet</div>
-                <div class="mcp-m mcp-wrap">Tools come from MCP servers: connect one</div>
+                <div class="mcp-t">{words.noApps()}</div>
+                <div class="mcp-m mcp-wrap">{words.browse()}</div>
             </div>
-            <PageButton testId="bot-add-tool" on:click={openAddModal}><IconPlus font-size="16" />Add</PageButton>
+            <PageButton testId="bot-add-tool" on:click={() => (browsing = true)}
+                ><IconPlus font-size="16" />{words.add()}</PageButton
+            >
         </div>
     {:else}
         <!-- The list's own heading carries Add, so it sits where the list starts rather than after it -->
         <div class="mcp-head">
-            <span class="mcp-label">{$LL.mapEditor.edit.bots.page.tools.servers({ count: servers.length })}</span>
-            <PageButton testId="bot-add-tool" on:click={openAddModal}><IconPlus font-size="16" />Add</PageButton>
+            <span class="mcp-label"
+                >{shares ? words.appsOn({ name: shares.botName }) : `${words.title()} · ${servers.length}`}</span
+            >
+            <PageButton testId="bot-add-tool" on:click={() => (browsing = true)}
+                ><IconPlus font-size="16" />{words.add()}</PageButton
+            >
         </div>
         <!-- One row per server: tapping it opens the server's own page, where its tools sit under four headings -->
         {#each servers as server (server.id)}
+            {@const share = shareOf(server, shares)}
             {@const unchecked = server.notCheckedYet === true}
             {@const waiting = unchecked
                 ? 0
@@ -919,12 +512,18 @@
                     <i class="mcp-dot {getStatusDot(server)}" />
                 </span>
                 <span class="mcp-tx">
-                    <span class="mcp-t">{server.name}</span>
+                    <span class="mcp-t"
+                        >{server.name}{#if share && shares}<span class="mcp-who">
+                                &nbsp;· {whoLine(share, shares.roles, words)}</span
+                            >{/if}</span
+                    >
                     <span
                         class="mcp-m"
                         class:mcp-bad={getStatusDot(server) === "failed" && !liveLine(server, false)}
                         class:mcp-live={!!liveLine(server, false)}
-                        >{statusLine(server)}{#if unchecked}<span class="mcp-warn">
+                        >{share && getStatusDot(server) !== "failed"
+                            ? accountLine(share)
+                            : statusLine(server)}{#if unchecked}<span class="mcp-warn">
                                 · {$LL.mapEditor.edit.bots.page.tools.notChecked()}</span
                             >{:else if waiting > 0}<span class="mcp-warn">
                                 · {$LL.mapEditor.edit.bots.page.tools.toCheck({ count: waiting })}</span
@@ -935,317 +534,47 @@
             </button>
         {/each}
     {/if}
+    {#if !onlyServerId && !isLoading && !loadError}
+        <MapYourApps apps={shares?.mine ?? []} onAdd={(app) => (sharing = app)} />
+    {/if}
 </div>
 
-<!-- Add/Edit Modal -->
-{#if showModal}
-    <!-- svelte-ignore a11y-click-events-have-key-events -->
-    <div
-        role="presentation"
-        data-mcp-modal
-        class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
-        tabindex="-1"
-        on:click={closeModal}
-    >
-        <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
-        <div
-            role="dialog"
-            aria-modal="true"
-            class="mcp-dialog u-surface max-w-lg w-full max-h-[90vh] overflow-y-auto p-6"
-            on:click|stopPropagation
-        >
-            <h3 class="text-lg font-semibold text-white mb-4">
-                {editingServer ? "Edit MCP Server" : "Add MCP Server"}
-            </h3>
-
-            <div class="space-y-4">
-                <!-- Server Name -->
-                <div>
-                    <label for="mcp-server-name" class="block text-sm text-white/80 mb-1.5 font-medium">
-                        Server Name
-                    </label>
-                    <input
-                        id="mcp-server-name"
-                        type="text"
-                        class="w-full px-3 py-2 mcp-input"
-                        bind:value={modalName}
-                        placeholder="My MCP Server"
-                    />
-                </div>
-
-                <!-- Server URL -->
-                <div>
-                    <label for="mcp-server-url" class="block text-sm text-white/80 mb-1.5 font-medium">
-                        Server URL
-                    </label>
-                    <input
-                        id="mcp-server-url"
-                        type="text"
-                        class="w-full px-3 py-2 mcp-input"
-                        bind:value={modalServerUrl}
-                        placeholder="http://localhost:3001/mcp"
-                    />
-                </div>
-
-                <!-- Auth Type -->
-                <div>
-                    <label for="mcp-auth-type" class="block text-sm text-white/80 mb-1.5 font-medium">
-                        Auth Type
-                    </label>
-                    <select
-                        id="mcp-auth-type"
-                        class="w-full px-3 py-2 mcp-input"
-                        bind:value={modalAuthType}
-                        style="color: white; background-color: rgba(255, 255, 255, 0.05);"
-                    >
-                        <option value="none" style="background-color: rgba(0, 0, 0, 0.8); color: white;">None</option>
-                        <option value="bearer" style="background-color: rgba(0, 0, 0, 0.8); color: white;"
-                            >Bearer Token</option
-                        >
-                        <option value="api-key" style="background-color: rgba(0, 0, 0, 0.8); color: white;"
-                            >API Key</option
-                        >
-                        <option value="oauth" style="background-color: rgba(0, 0, 0, 0.8); color: white;"
-                            >OAuth (Connect)</option
-                        >
-                    </select>
-                </div>
-
-                <!-- Auth Value (shown when authType !== 'none' and !== 'oauth') -->
-                {#if modalAuthType !== "none" && modalAuthType !== "oauth"}
-                    <div>
-                        <label for="mcp-auth-config" class="block text-sm text-white/80 mb-1.5 font-medium">
-                            {modalAuthType === "bearer" ? "Bearer Token" : "API Key Value"}
-                        </label>
-                        <input
-                            id="mcp-auth-config"
-                            type="password"
-                            class="w-full px-3 py-2 mcp-input"
-                            bind:value={modalAuthConfig}
-                            placeholder={editingServer
-                                ? "Leave empty to keep existing"
-                                : modalAuthType === "bearer"
-                                ? "Enter bearer token..."
-                                : "Enter API key..."}
-                        />
-                        {#if editingServer}
-                            <p class="text-xs text-white/40 mt-1">
-                                Token hidden for security. Leave blank to keep the current value.
-                            </p>
-                        {/if}
-                    </div>
-                {/if}
-
-                <!-- OAuth provider config -->
-                {#if modalAuthType === "oauth"}
-                    {#if editingExistingOauth}
-                        <div class="flex items-center gap-2 text-sm text-green-400 py-1">
-                            <span class="inline-block h-2 w-2 rounded-full bg-green-400" />
-                            OAuth configured
-                        </div>
-                    {:else if oauthDiscoveryState === "discovering"}
-                        <div class="flex items-center gap-2 text-sm text-white/60 py-2">
-                            <span
-                                class="inline-block w-4 h-4 border-2 border-white/40 border-t-transparent rounded-full animate-spin"
-                            />
-                            Discovering OAuth endpoints...
-                        </div>
-                    {/if}
-
-                    {#if oauthDiscoveryState === "discovered" && discoveryRegistrationStatus === "auto"}
-                        <div class="flex items-center gap-2 text-sm text-green-400 py-1">
-                            <span class="inline-block h-2 w-2 rounded-full bg-green-400" />
-                            Auto-configured
-                            <span class="text-white/40">— OAuth and credentials auto-discovered</span>
-                        </div>
-                        <div>
-                            <label for="mcp-oauth-scopes" class="block text-sm text-white/80 mb-1.5 font-medium">
-                                Scopes (space-separated)
-                            </label>
-                            <input
-                                id="mcp-oauth-scopes"
-                                type="text"
-                                class="w-full px-3 py-2 mcp-input"
-                                placeholder="read write"
-                                bind:value={modalOauthScopes}
-                            />
-                        </div>
-                    {/if}
-
-                    {#if oauthDiscoveryState === "discovered" && discoveryRegistrationStatus === "manual"}
-                        <div class="flex items-center gap-2 text-sm text-green-400 py-1">
-                            <span class="inline-block h-2 w-2 rounded-full bg-green-400" />
-                            Endpoints discovered
-                            <span class="text-white/40">— provide client credentials from your provider</span>
-                        </div>
-                        <div>
-                            <label for="mcp-oauth-client-id" class="block text-sm text-white/80 mb-1.5 font-medium">
-                                Client ID
-                            </label>
-                            <input
-                                id="mcp-oauth-client-id"
-                                type="text"
-                                class="w-full px-3 py-2 mcp-input"
-                                placeholder="OAuth client ID from the provider"
-                                bind:value={modalOauthClientId}
-                            />
-                        </div>
-                        <div>
-                            <label for="mcp-oauth-client-secret" class="block text-sm text-white/80 mb-1.5 font-medium">
-                                Client Secret
-                            </label>
-                            <input
-                                id="mcp-oauth-client-secret"
-                                type="password"
-                                class="w-full px-3 py-2 mcp-input"
-                                placeholder="OAuth client secret"
-                                bind:value={modalOauthClientSecret}
-                            />
-                        </div>
-                        <div>
-                            <label for="mcp-oauth-scopes" class="block text-sm text-white/80 mb-1.5 font-medium">
-                                Scopes (space-separated)
-                            </label>
-                            <input
-                                id="mcp-oauth-scopes"
-                                type="text"
-                                class="w-full px-3 py-2 mcp-input"
-                                placeholder="read write"
-                                bind:value={modalOauthScopes}
-                            />
-                        </div>
-                    {/if}
-
-                    {#if oauthDiscoveryState === "not_found"}
-                        <p class="text-sm text-white/60 py-1">
-                            Could not auto-discover OAuth endpoints. Enter the details from your provider manually.
-                        </p>
-                        <div>
-                            <label for="mcp-oauth-authorize-url" class="block text-sm text-white/80 mb-1.5 font-medium">
-                                Authorize URL
-                            </label>
-                            <input
-                                id="mcp-oauth-authorize-url"
-                                type="text"
-                                class="w-full px-3 py-2 mcp-input"
-                                placeholder="https://app.provider.com/oauth/authorize"
-                                bind:value={modalOauthAuthorizeUrl}
-                            />
-                        </div>
-                        <div>
-                            <label for="mcp-oauth-token-url" class="block text-sm text-white/80 mb-1.5 font-medium">
-                                Token URL
-                            </label>
-                            <input
-                                id="mcp-oauth-token-url"
-                                type="text"
-                                class="w-full px-3 py-2 mcp-input"
-                                placeholder="https://app.provider.com/oauth/token"
-                                bind:value={modalOauthTokenUrl}
-                            />
-                        </div>
-                        <div>
-                            <label for="mcp-oauth-client-id" class="block text-sm text-white/80 mb-1.5 font-medium">
-                                Client ID
-                            </label>
-                            <input
-                                id="mcp-oauth-client-id"
-                                type="text"
-                                class="w-full px-3 py-2 mcp-input"
-                                placeholder="OAuth client ID from the provider"
-                                bind:value={modalOauthClientId}
-                            />
-                        </div>
-                        <div>
-                            <label for="mcp-oauth-client-secret" class="block text-sm text-white/80 mb-1.5 font-medium">
-                                Client Secret
-                            </label>
-                            <input
-                                id="mcp-oauth-client-secret"
-                                type="password"
-                                class="w-full px-3 py-2 mcp-input"
-                                placeholder="OAuth client secret"
-                                bind:value={modalOauthClientSecret}
-                            />
-                        </div>
-                        <div>
-                            <label for="mcp-oauth-scopes" class="block text-sm text-white/80 mb-1.5 font-medium">
-                                Scopes (space-separated)
-                            </label>
-                            <input
-                                id="mcp-oauth-scopes"
-                                type="text"
-                                class="w-full px-3 py-2 mcp-input"
-                                placeholder="read write"
-                                bind:value={modalOauthScopes}
-                            />
-                        </div>
-                    {/if}
-                {/if}
-
-                <!-- Extra Headers -->
-                <div>
-                    <div class="block text-sm text-white/80 mb-1.5 font-medium">Extra Headers</div>
-                    {#each modalHeaders as header, i (i)}
-                        <div class="grid grid-cols-[1fr_1fr_auto] gap-2 mb-2">
-                            <input
-                                type="text"
-                                class="min-w-0 px-3 py-2 mcp-input"
-                                bind:value={modalHeaders[i].key}
-                                placeholder="Header name"
-                            />
-                            <input
-                                type="password"
-                                class="min-w-0 px-3 py-2 mcp-input"
-                                bind:value={modalHeaders[i].value}
-                                placeholder="Value"
-                            />
-                            <button
-                                class="mcp-chip mcp-bad"
-                                on:click={() => {
-                                    modalHeaders = modalHeaders.filter((_, idx) => idx !== i);
-                                }}
-                            >
-                                ×
-                            </button>
-                        </div>
-                    {/each}
-                    <button
-                        class="mcp-chip mt-1"
-                        on:click={() => {
-                            modalHeaders = [...modalHeaders, { key: "", value: "" }];
-                        }}
-                    >
-                        + Add Header
-                    </button>
-                </div>
-            </div>
-
-            <!-- Error -->
-            {#if modalError}
-                <div class="mt-4 p-3 border border-red-500/50 rounded bg-red-500/10 text-red-400 text-sm">
-                    {modalError}
-                </div>
-            {/if}
-
-            <!-- Actions -->
-            <div class="flex items-center justify-end gap-3 mt-6">
-                <button class="mcp-pill mcp-pill-q" on:click={closeModal}> Cancel </button>
-                <button
-                    class="mcp-pill u-cta disabled:opacity-50 disabled:cursor-not-allowed"
-                    on:click={handleSaveServer}
-                    disabled={modalLoading}
-                >
-                    {#if modalLoading}
-                        Saving...
-                    {:else}
-                        {editingServer ? "Update Server" : "Add Server"}
-                    {/if}
-                </button>
-            </div>
-        </div>
-    </div>
-{/if}
+{#key botId}
+    {#if sharing && shares}
+        <MapShareSheet
+            {botId}
+            botName={shares.botName}
+            connectionId={sharing.connectionId}
+            appName={sharing.name}
+            share={sharing.share}
+            roles={shares.roles}
+            onClose={() => (sharing = undefined)}
+            onSaved={() => {
+                sharing = undefined;
+                void loadServers();
+            }}
+        />
+    {:else if browsing}
+        <MapApps
+            {botId}
+            onDone={added}
+            onClose={() => {
+                browsing = false;
+                void loadServers();
+            }}
+        />
+    {:else if editing}
+        <ManageMapApp
+            {botId}
+            server={editing}
+            onClose={() => (editing = undefined)}
+            onSaved={() => {
+                editing = undefined;
+                void loadServers();
+            }}
+        />
+    {/if}
+{/key}
 
 <style>
     .mcp {
@@ -1434,6 +763,14 @@
         font-size: 14px;
         font-weight: 600;
     }
+    .mcp-who {
+        color: #c4b5fd;
+    }
+    .mcp-share {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
     .mcp-m {
         font-size: 12.5px;
         line-height: 1.3;
@@ -1483,8 +820,7 @@
             background: rgba(255, 255, 255, 0.12);
         }
     }
-    .mcp-chip:focus-visible,
-    .mcp-pill:focus-visible {
+    .mcp-chip:focus-visible {
         outline: 2px solid #a78bfa;
         outline-offset: 2px;
     }
@@ -1502,45 +838,5 @@
     }
     .mcp-bar.short {
         width: 45%;
-    }
-    .mcp-dialog {
-        border-radius: 24px;
-        color: #fff;
-    }
-    .mcp-dialog :global(.mcp-input) {
-        border: 0;
-        border-radius: 12px;
-        background: rgba(0, 0, 0, 0.25);
-        box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.18);
-        color: #fff;
-        outline: none;
-    }
-    .mcp-dialog :global(.mcp-input::placeholder) {
-        color: rgba(244, 242, 250, 0.42);
-    }
-    .mcp-dialog :global(.mcp-input:focus-visible) {
-        box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.6);
-    }
-    .mcp-dialog :global(.mcp-input option) {
-        background: #14121e;
-    }
-    .mcp-pill {
-        height: 40px;
-        padding: 0 18px;
-        border: 0;
-        border-radius: 999px;
-        font: inherit;
-        font-size: 14px;
-        font-weight: 600;
-        cursor: pointer;
-    }
-    .mcp-pill-q {
-        background: rgba(255, 255, 255, 0.08);
-        color: #fff;
-    }
-    @media (hover: hover) {
-        .mcp-pill-q:hover {
-            background: rgba(255, 255, 255, 0.14);
-        }
     }
 </style>

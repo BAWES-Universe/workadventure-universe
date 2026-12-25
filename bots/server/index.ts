@@ -155,12 +155,11 @@ const orbitActions = new OrbitActions(() => {
     return ADMIN_API_URL && ADMIN_API_TOKEN && serviceToken ? { adminApiUrl: ADMIN_API_URL, adminApiToken: ADMIN_API_TOKEN, serviceToken } : null;
 });
 // Before every use of an App on a connection (a person's own, lent to a universe, or a universe's own), Orbit is asked (#2001)
-aiService.useAppUse(
-    askOrbitAboutAppUse(() => {
-        const serviceToken = process.env.BOT_SERVICE_TOKEN;
-        return ADMIN_API_URL && serviceToken ? { adminApiUrl: ADMIN_API_URL, serviceToken } : null;
-    })
-);
+const askAppUse = askOrbitAboutAppUse(() => {
+    const serviceToken = process.env.BOT_SERVICE_TOKEN;
+    return ADMIN_API_URL && serviceToken ? { adminApiUrl: ADMIN_API_URL, serviceToken } : null;
+});
+aiService.useAppUse(askAppUse);
 // What a try at a shared job came to is told to Orbit (#2006); the owner is told once, in their own chat with the Brick, that the day's uses ran out
 aiService.useAppSettle(
     settleWithOrbit(() => {
@@ -219,12 +218,18 @@ const approvals = new ToolApprovals({
     roomStillTheirs: (botId, roomId, matrixUserId) => matrixBridge?.roomStillTheirs(botId, roomId, matrixUserId) ?? false,
     roomIsOnlyTheirs: (botId, roomId, personUuid) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId, personUuid) ?? false,
     directRoomIs: async (botId, roomId, matrixUserId) => (await matrixBridge?.isDirectRoomOf(botId, roomId, matrixUserId)) ?? false,
+    // An App shared on a map Brick: the use check before its card, and the owner's own chat where the card goes
+    appUse: (botId, serverId, request) => askAppUse(botId, serverId, request),
+    ownerRoom: async (botId, matrixUserId) => (await matrixBridge?.roomToSpeakIn(botId, matrixUserId)) ?? { ok: false },
     unshownCards: {
         mark: (actionId) => botRegistry.markTaskCardUnshown(actionId),
         marked: (actionId) => botRegistry.taskCardUnshown(actionId),
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
     },
-    followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
+    followUp: async (outcome) => {
+        await matrixBridge?.sayHowItEnded(outcome);
+    },
+    followUpPrivately: (outcome) => matrixBridge?.sayHowItEndedPrivately(outcome) ?? Promise.resolve(false),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
         if (nearby) return nearbyAsks.gitHub(botId, roomId, person, card);

@@ -5,11 +5,16 @@ vi.hoisted(() => {
 });
 
 const game = vi.hoisted(() => ({
+    startOAuth: vi.fn(() => Promise.resolve("https://auth.example.org/sign-in")),
     startAppSignIn: vi.fn<(id: string, redirectUrl: string, callbackUrl: string) => Promise<string>>(),
     finishGitHubSignIn: vi.fn<(state: string, code: string) => Promise<{ installUrl: string | null }>>(),
 }));
 vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
-    botApiService: { startAppSignIn: game.startAppSignIn, finishGitHubSignIn: game.finishGitHubSignIn },
+    botApiService: {
+        startOAuth: game.startOAuth,
+        startAppSignIn: game.startAppSignIn,
+        finishGitHubSignIn: game.finishGitHubSignIn,
+    },
 }));
 
 import { signInInPopup } from "../Reconnect";
@@ -27,6 +32,17 @@ describe("finishing a GitHub sign-in from the window that started it", () => {
 
     const handOver = (data: unknown, origin = window.location.origin) =>
         window.dispatchEvent(new MessageEvent("message", { data, origin, source: popup as unknown as Window }));
+
+    it("starts a map sign-in on its bot and ignores personal App returns", async () => {
+        const result = signInInPopup("grant", { mapBotId: "map" });
+        await vi.waitFor(() => expect(popup.location.href).toContain("auth.example.org"));
+        expect(game.startOAuth).toHaveBeenCalledWith("map", "grant", expect.any(String), expect.any(String));
+        handOver({ type: "oauth-github", state: "S", code: "C" });
+        expect(game.finishGitHubSignIn).not.toHaveBeenCalled();
+        handOver({ type: "oauth-success" });
+        expect(await result).toBe("done");
+        expect(game.startAppSignIn).not.toHaveBeenCalled();
+    });
 
     it("finishes it with the code the return page hands over, then closes the window", async () => {
         game.finishGitHubSignIn.mockResolvedValue({ installUrl: null });
