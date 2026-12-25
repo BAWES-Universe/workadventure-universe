@@ -73,7 +73,6 @@ describe('a goal the check finds reached', () => {
         ['a web page', { title: 'Visa', content: 'Your visa was issued.' }, []],
         ['an App record that says done', { rows: [{ id: 'V-77812', status: 'approved' }] }, [thing('V-77812', 'approved')]],
         ['an App record that says otherwise', { rows: [{ id: 'V-77812', status: 'rejected' }] }, [thing('V-77812', 'issued')]],
-        ['a receipt that says it was reversed', { receipts: [{ id: 'inv_00042', status: 'reversed', date: '2026-12-22' }] }, [thing('inv_00042', 'paid')]],
     ])('asks the person, never closing on its own, over %s', async (_name, page, raised) => {
         const { outcome, answers } = await ends(page, [reached(raised)], goal);
         expect(answers).toEqual(['{"ok":true}']);
@@ -92,6 +91,72 @@ describe('a goal the check finds reached', () => {
             readPage: async () => ({}),
         });
         expect(await runner.run(run(goal), async () => true)).toEqual({ kind: 'result', result: { kind: 'cannot', reason: INCOMPLETE } });
+    });
+});
+
+describe('a found goal that could not be read whole, or against a later receipt', () => {
+    const goal = { kind: 'goal' as const };
+    const reached = (raised: unknown[] = []) => ({ result: 'reached', message: 'Your invoice is paid.', evidence: 'The receipt', raised, complete: true });
+
+    it('asks, and says it could not check everything, when the App answered in pages', async () => {
+        const page = { rows: [{ id: 'V-77812', status: 'paid' }], nextPageToken: 'more' };
+        for (const raised of [[], [thing('V-77812', 'paid')]]) {
+            const { outcome } = await ends(page, [reached(raised)], goal);
+            expect(outcome).toEqual(asked(`Your invoice is paid.\n${INCOMPLETE}`));
+        }
+    });
+
+    it('says under the question what the latest receipt says', async () => {
+        const page = { receipts: [{ id: 'inv_00042', status: 'reversed', date: '2026-12-22' }] };
+        const { outcome } = await ends(page, [reached([thing('inv_00042', 'paid')]), reached([thing('inv_00042', 'paid')])], goal);
+        expect(outcome).toEqual(asked('Your invoice is paid.\nThe payment was reversed.'));
+    });
+});
+
+describe('what a watch already told', () => {
+    const receipt = (status: string, date: string, id = 'inv_00042') => ({ id, status, date });
+    const told = (state: string) => ({ lastCompleteAt: null, told: [{ source: thing('inv_00042').source, ref: 'inv_00042', state, toldState: state, toldAt: '2026-12-20T00:00:00.000Z', settlement: 'open' as const, remindAt: null }] });
+
+    it.each([['due', 'due', 'bill'], ['paid', 'settled', 'paid']])('does not tell again a thing told as %s when the receipt says %s and the model %s', async (was, receipts, said_) => {
+        const page = { receipts: [receipt(receipts, '2026-12-20')] };
+        const still = { result: 'nothing_new', held: [thing('inv_00042', said_)], complete: true };
+        const { outcome } = await ends(page, [still], { kind: 'watch', checkpoint: told(was) });
+        expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'nothing_new', records: { held: [thing('inv_00042', was)] } } });
+    });
+
+    it('holds a thing under the word on record when the receipt now says the same in another word', async () => {
+        const page = { receipts: [receipt('settled', '2026-12-20')] };
+        const still = { result: 'nothing_new', held: [thing('inv_00042', 'paid')], complete: true };
+        const { outcome } = await ends(page, [still], { kind: 'watch', checkpoint: told('paid') });
+        if (outcome.kind !== 'result') throw new Error('no result');
+        expect('records' in outcome.result && outcome.result.records?.held).toEqual([thing('inv_00042', 'paid')]);
+    });
+
+    it('says it could not check, and does not fail, when the last round reports a bill it had not looked up again', async () => {
+        const answers: string[] = [];
+        const apps = { open: async () => ({ has: (name: string) => name === 'mail', call: async (_name: string, _args: unknown, from: (id: string) => void) => { from('billing'); return JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'unpaid', date: '2026-12-20' }] }); }, waiting: () => false, definitions: [] }) };
+        const runner = new ModelTaskRunner({
+            ai: {
+                runBrickTask: vi.fn(async (opts: any) => {
+                    await opts.runTool('mail', {});
+                    answers.push(await opts.runTool(FINISH_CHECK_TOOL, { result: 'tell_them', message: 'A bill.', raised: [thing('inv_00042', 'unpaid')], complete: true }, true));
+                    return { ended: 'final' };
+                }),
+            } as never,
+            brick: async () => brick,
+            readPage: async () => ({}),
+            apps: apps as never,
+        });
+        const outcome = await runner.run(run(), async () => true);
+        expect(answers).toEqual(['{"ok":true}']);
+        expect(outcome).toEqual({ kind: 'result', result: { kind: 'cannot', reason: INCOMPLETE } });
+    });
+
+    it('takes a payment marked as given back as refunded, whatever status it keeps', async () => {
+        const page = { receipts: [{ id: 'inv_00042', status: 'paid', refunded: true, date: '2026-12-22' }] };
+        const still = { result: 'nothing_new', held: [thing('inv_00042', 'paid')], complete: true };
+        const { outcome } = await ends(page, [still, still], { kind: 'watch', checkpoint: told('paid') });
+        expect(JSON.stringify(outcome)).toContain('refunded');
     });
 });
 

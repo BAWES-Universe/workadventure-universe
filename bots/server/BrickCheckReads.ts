@@ -62,7 +62,8 @@ function inspect(text: string, { ids, payments }: Read): 'ok' | 'partial' | 'fai
         const ref = row.invoiceId ?? row.invoice_id ?? row.paymentId ?? row.payment_id ?? row.id;
         const date = row.timestamp ?? row.paid_at ?? row.updated_at ?? row.created_at ?? row.date ?? row.at ?? row.created;
         const said = row.payment_status ?? row.status ?? row.state;
-        const state = typeof said === 'string' ? said.toLowerCase() : '';
+        // "paid" or "succeeded" on a thing marked as given back says nothing about money that stayed
+        const state = row.refunded === true ? 'refunded' : row.disputed === true ? 'disputed' : typeof said === 'string' ? said.toLowerCase() : '';
         if (typeof ref !== 'string' || !RECEIPT_STATES.has(state)) continue;
         const at = timeOf(date);
         payments.set(ref, later(payments.get(ref), { at, state, dated: at !== null }));

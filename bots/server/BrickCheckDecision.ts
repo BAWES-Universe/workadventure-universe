@@ -82,7 +82,8 @@ export function itemReminder(run: DueRun): TaskResult | null {
 }
 
 /**
- * A goal never closes on a model's word: when it finds the outcome reached, its person is asked (close it, keep going or change it).
+ * A goal never closes on a model's word: when it finds the outcome reached, its person is asked (close it, keep going or change it). A later
+ * receipt that says otherwise, or an App that answered only in part, is said under the question and keeps nobody from being asked.
  * `askAgain`: a "keep going" from before does not silence it; Orbit holds it to once a day.
  */
 export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, args: Record<string, unknown>, waiting: boolean): TaskResult {
@@ -138,11 +139,14 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     // not a failed check (Orbit then ends it), so an App that always answers in pages never keeps it on for good
     const spokeBefore = !!run.history?.lastMessage;
     if (run.kind === 'watch' && spokeBefore && uncertain && reads.readAnything && !named.length) return { kind: 'nothing_new', progress: result.progress, ...facts };
-    if (!schedule && (uncertain || (partial && result.kind === 'reached'))) return { kind: 'cannot', reason: INCOMPLETE };
     const found = result.kind === 'reached';
+    if (!schedule && uncertain && !found) return { kind: 'cannot', reason: INCOMPLETE };
+    let under = '';
     if (result.kind === 'reached') {
         // Nothing read at all shows nothing
         if (!reads.readAnything) return { kind: 'cannot', reason: INCOMPLETE };
+        const differs = [...heldRefs, ...verified].find(({ original, actual }) => !sameState(actual.state, original.state));
+        under = [...(differs ? [changeLine(differs.actual)] : []), ...(partial ? [INCOMPLETE] : [])].join('\n');
         result = { kind: 'ask', ask: 'unsure', message: result.message.slice(0, MESSAGE_MAX), progress: result.progress, ...(result.records ? { records: result.records } : {}) };
     }
     if (!schedule && result.kind === 'tell' && quiet) return { kind: 'nothing_new', progress: result.progress, ...facts };
@@ -172,9 +176,10 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     if (cut) records.complete = false;
     if (result.kind === 'ask') {
         const asked = { ...result, ...(found ? { askAgain: true } : {}) };
-        if (!cut || !raised.length) return { ...asked, ...facts, ...extras };
+        const withUnder = (words: string): string => (under ? `${words.slice(0, MESSAGE_MAX - under.length - 1)}\n${under}` : words);
+        if (!cut || !raised.length) return { ...asked, message: withUnder(result.message), ...facts, ...extras };
         // Nothing is recorded as told, so a later check can say it again. A found outcome may close it now, so the things are said here
-        return { ...asked, message: found ? withLines(result.message).words : result.message, records: { ...records, raised: [], complete: false } };
+        return { ...asked, message: withUnder(found ? withLines(result.message).words : result.message), records: { ...records, raised: [], complete: false } };
     }
 
     // Mixed news cannot safely reuse prose about both old and new items. Compose from the fresh lines only.
