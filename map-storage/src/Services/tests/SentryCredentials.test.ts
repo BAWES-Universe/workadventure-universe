@@ -108,6 +108,11 @@ describe("what Sentry is sent", () => {
         expect(own.accessToken).toBe("OWNSECRET");
     });
 
+    it("reads a String object as text, and the Bearer scheme in any case", () => {
+        const event = { extra: { said: new String("refused bearer abcdefgh12345678") } };
+        expect(withoutCredentials(event).extra.said).toBe("refused bearer [Filtered]");
+    });
+
     it("is cleaned the same way by the uploader's copy", () => {
         const code = (path: string) => {
             const source = readFileSync(resolve(__dirname, path), "utf8");

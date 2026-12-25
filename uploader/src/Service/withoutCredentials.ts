@@ -25,7 +25,7 @@ const SECRET_JSON_FIELD =
 const SECRET_QUOTED =
     /((?:authorization|cookie|password|secret|token|api[-_]?key)[\w.-]{0,64}\\{0,3}['"]?\s{0,8}[:=]\s{0,8}\\{0,3}['"])(?:[^'"\\]|\\(?!\\{0,3}['"]))+/gi;
 
-const BEARER = /\b(Bearer\s+)[\w.~+/=-]{8,}/g;
+const BEARER = /\b(Bearer\s+)[\w.~+/=-]{8,}/gi;
 
 /** How deep an event is read. What is deeper is not sent, rather than sent unread. */
 const MAX_DEPTH = 12;
@@ -44,7 +44,7 @@ function cleanText(value: string): string {
  * the server is still using, such as a request's parsed body.
  */
 function clean(value: unknown, depth: number, seen: Map<object, unknown>): unknown {
-    if (typeof value === "string") return cleanText(value);
+    if (typeof value === "string" || value instanceof String) return cleanText(String(value));
     if (typeof value !== "object" || value === null) return value;
     const done = seen.get(value);
     if (done !== undefined) return done;
