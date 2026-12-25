@@ -195,6 +195,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         ownersVisiting: "Brick wót {name}, na woglěźe w toś tej śpě",
         ownersVisitingYours: "Brick wót {name}, na woglěźe w twójej śpě",
         chatWith: "Z {name} chatowaś",
+        chatWithLine: "Chatowanje z nim licy se k twójomu swójskemu wužywanjeju",
         takeMe: "Wjeź mě někam",
         takeMeLine: "{name} źo pśed tobu",
         takeMeStart: "Wjeź mě k ",
@@ -213,7 +214,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         sendHomeFailed: "{name} njedajo se domoj pósłaś. Wopytaj hyšći raz.",
         tellIt: 'Abo gronj jadnorje: "{name}, źi domoj."',
         askLeave: "{name} pšosyś, aby wótešeł",
-        askLeaveLine: "Ty sy gósćiśel toś teje śpy, togodla {name} ned wótejźo. {owner} se to zgónijo.",
+        askLeaveLine:
+            "Ty sy gósćiśel toś teje śpy, togodla {name} ned wótejźo a njamóžo se někaki cas wrośiś. {owner} se to zgónijo.",
         askingLeave: "{name} se pšosy, aby wótešeł…",
         askLeaveFailed: "Njejo móžno było {name} pšosyś, aby wótešeł. Wopytaj hyšći raz.",
         leftPlace: "{name} jo {place} spušćił",

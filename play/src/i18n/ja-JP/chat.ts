@@ -339,6 +339,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         ownersVisiting: "{name}さんのBrick、このルームを訪問中",
         ownersVisitingYours: "{name}さんのBrick、あなたのルームを訪問中",
         chatWith: "{name}とチャット",
+        chatWithLine: "チャットはあなた自身の利用量に数えられます",
         takeMe: "どこかへ連れて行って",
         takeMeLine: "{name}が先を歩きます",
         takeMeStart: "連れて行って：",
@@ -357,7 +358,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         sendHomeFailed: "{name}を帰せませんでした。もう一度お試しください。",
         tellIt: "または「{name}、帰って」と伝えるだけです。",
         askLeave: "{name}に退出をお願いする",
-        askLeaveLine: "あなたはこのルームのホストなので、{name}はすぐに退出します。{owner}さんに通知されます。",
+        askLeaveLine:
+            "あなたはこのルームのホストなので、{name}はすぐに退出し、しばらく戻ってこられません。{owner}さんに通知されます。",
         askingLeave: "{name}に退出をお願いしています…",
         askLeaveFailed: "{name}に退出をお願いできませんでした。もう一度お試しください。",
         leftPlace: "{name}が{place}を退出しました",

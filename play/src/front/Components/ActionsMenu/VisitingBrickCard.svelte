@@ -135,7 +135,11 @@
             {#if mine || message}
                 <button type="button" class="u-menu-row row" data-testid="brickCardChat" on:click={chat}>
                     <span class="disc"><IconMessageCircle font-size="20" /></span>
-                    <span class="words"><b>{$LL.chat.brick.chatWith({ name })}</b></span>
+                    <span class="words">
+                        <b>{$LL.chat.brick.chatWith({ name })}</b>
+                        <!-- Who pays for the talk. Its owner knows. -->
+                        {#if !mine}<span>{$LL.chat.brick.chatWithLine()}</span>{/if}
+                    </span>
                     <IconChevronRight class="go rtl:-scale-x-100" font-size="18" aria-hidden="true" />
                 </button>
             {/if}

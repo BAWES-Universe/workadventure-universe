@@ -268,6 +268,7 @@ describe("WokaMenu: a Brick that walks beside someone (#2005)", () => {
         await open(["bot", "visiting:Khalid"], { mine: true });
         expect(target.textContent).toContain("chat.brick.yourVisiting");
         expect(rows()).toEqual(["brickCardChat", "brickCardTakeMe", "brickCardSendHome"]);
+        expect(target.textContent).not.toContain("chat.brick.chatWithLine");
         expect(target.querySelector(".tile")).toBeNull();
         expect(target.textContent).toContain('chat.brick.tellIt {"name":"Brick"}');
         row("walk")?.click();
@@ -306,6 +307,7 @@ describe("WokaMenu: a Brick that walks beside someone (#2005)", () => {
         await open(["bot", "visiting:Noor"]);
         expect(target.textContent).toContain('chat.brick.ownersVisiting {"name":"Noor"}');
         expect(rows()).toEqual(["brickCardChat"]);
+        expect(row("brickCardChat")?.textContent).toContain("chat.brick.chatWithLine");
         row("brickCardChat")?.click();
         expect(chatAction).toHaveBeenCalledTimes(1);
     });

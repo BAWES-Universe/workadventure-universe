@@ -35,6 +35,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         ownersVisiting: "El Brick de {name}, de visita en aquesta sala",
         ownersVisitingYours: "El Brick de {name}, de visita a la teva sala",
         chatWith: "Xateja amb {name}",
+        chatWithLine: "Les teves converses amb ell compten en el teu propi ús",
         takeMe: "Porta'm a algun lloc",
         takeMeLine: "{name} va al teu davant",
         takeMeStart: "Porta'm a ",
@@ -53,7 +54,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         sendHomeFailed: "No s'ha pogut enviar {name} a casa. Torna-ho a provar.",
         tellIt: 'O digues-li: "{name}, ves a casa."',
         askLeave: "Demana a {name} que marxi",
-        askLeaveLine: "Ets l'amfitrió d'aquesta sala, així que {name} marxa de seguida. S'avisa {owner}.",
+        askLeaveLine:
+            "Ets l'amfitrió d'aquesta sala, així que {name} marxa de seguida i no podrà tornar durant un temps. S'avisa {owner}.",
         askingLeave: "Demanant a {name} que marxi…",
         askLeaveFailed: "No s'ha pogut demanar a {name} que marxi. Torna-ho a provar.",
         leftPlace: "{name} ha sortit de {place}",
