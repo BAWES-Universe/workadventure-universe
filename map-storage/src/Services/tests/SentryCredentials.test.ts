@@ -113,6 +113,16 @@ describe("what Sentry is sent", () => {
         expect(withoutCredentials(event).extra.said).toBe("refused bearer [Filtered]");
     });
 
+    it("filters a number under a secret name unless the name counts tokens", () => {
+        const event = { extra: { password: 12345678, apiToken: 42, input_tokens: 900, tokenCount: 7 } };
+        expect(withoutCredentials(event).extra).toEqual({
+            password: "[Filtered]",
+            apiToken: "[Filtered]",
+            input_tokens: 900,
+            tokenCount: 7,
+        });
+    });
+
     it("is cleaned the same way by the uploader's copy", () => {
         const code = (path: string) => {
             const source = readFileSync(resolve(__dirname, path), "utf8");

@@ -10,6 +10,9 @@ const FILTERED = "[Filtered]";
 /** The name of a header, field or query parameter whose value is a credential. */
 const SECRET_NAME = /authorization|cookie|password|secret|token|api[-_]?key|sec[-_]websocket[-_](key|protocol)/i;
 
+/** A number is kept under such a name only when it counts tokens (`input_tokens`): a password can be all digits. */
+const TOKEN_COUNT = /tokens|token[-_.]?count/i;
+
 /** `token=…` in an address, its query string or its fragment, encoded or not; `code` is the one-time value of a sign-in. */
 const SECRET_PARAM =
     /((?:^|[?&;#]|%3F|%26|%23)(?:[\w.-]{0,64}(?:token|secret|password|api[-_]?key)[\w.-]{0,64}|code)(?:=|%3D))(?:(?!%26)[^&#;\s"'])+/gi;
@@ -72,8 +75,8 @@ function clean(value: unknown, depth: number, seen: Map<object, unknown>): unkno
             SECRET_NAME.test(key) &&
             inner !== null &&
             inner !== undefined &&
-            typeof inner !== "number" &&
-            typeof inner !== "boolean"
+            typeof inner !== "boolean" &&
+            !(typeof inner === "number" && TOKEN_COUNT.test(key))
         )
             copy[key] = FILTERED;
         else copy[key] = clean(inner, depth + 1, seen);
