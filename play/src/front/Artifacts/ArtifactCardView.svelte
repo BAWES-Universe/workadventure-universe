@@ -94,9 +94,10 @@
         return words.cardUpdated({ kind, when });
     }
 
-    /* The page is laid out as on a narrow phone, then shrunk to the card's width. */
+    /* The page is laid out as on a narrow phone, then shrunk to the card's width. The picture keeps one shape, so a
+       narrower card shows the same top part, smaller. */
     const PAGE_WIDTH = 370;
-    const PICTURE_HEIGHT = 190;
+    const PAGE_HEIGHT = 221;
     $: scale = width > 0 ? width / PAGE_WIDTH : 0;
 
     async function open() {
@@ -116,7 +117,7 @@
 
 <div class="artifact-card" class:open={isOpen} class:mine use:watch>
     {#if hasPicture}
-        <div class="picture" style:height="{PICTURE_HEIGHT}px" bind:clientWidth={width} inert={true}>
+        <div class="picture" style:aspect-ratio="{PAGE_WIDTH} / {PAGE_HEIGHT}" bind:clientWidth={width} inert={true}>
             {#if near && preview?.holder && scale}
                 {#key preview.holder}
                     <!-- The page is shut in: see previewDocument -->
@@ -131,7 +132,7 @@
                         scrolling="no"
                         data-testid="artifactCardPicture"
                         style:width="{PAGE_WIDTH}px"
-                        style:height="{PICTURE_HEIGHT / scale}px"
+                        style:height="{PAGE_HEIGHT}px"
                         style:transform="scale({scale})"
                     />
                 {/key}
@@ -163,6 +164,7 @@
         position: relative;
         display: flex;
         flex-direction: column;
+        container-type: inline-size;
         width: 100%;
         min-width: 230px;
         box-sizing: border-box;
@@ -269,5 +271,22 @@
         font-size: 13.5px;
         font-weight: 700;
         white-space: nowrap;
+    }
+    /* A computer's chat leaves the card less room: tighter, so the line under the title stays on one line. */
+    @container (max-width: 279px) {
+        .foot {
+            gap: 8px;
+            padding-inline: 10px 8px;
+        }
+        .name {
+            font-size: 14.5px;
+        }
+        .sub {
+            gap: 4px;
+            font-size: 12.5px;
+        }
+        .cta {
+            padding: 0 11px;
+        }
     }
 </style>
