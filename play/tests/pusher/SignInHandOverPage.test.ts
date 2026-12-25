@@ -133,7 +133,13 @@ describe("an app's sign-in return page", () => {
         ran.say({ type: "universe-sign-in-here", page: "second" });
         ran.after(1000);
         expect(ran.posted.at(-1)).toEqual(given("second"));
-        ran.say({ type: "universe-sign-in-finished", page: "second", ok: true });
+        ran.say({ type: "universe-sign-in-finished", page: "second", ok: false, again: true });
+        // A little later a page that could not is asked again: it may have signed in since
+        ran.after(10000);
+        ran.say({ type: "universe-sign-in-here", page: "starter", started: true });
+        ran.after(1000);
+        expect(ran.posted.at(-1)).toEqual(given("starter"));
+        ran.say({ type: "universe-sign-in-finished", page: "starter", ok: true });
         expect(ran.location.replace).toHaveBeenCalledWith("/oauth-popup-callback.html?oauth=success");
     });
 
@@ -144,6 +150,7 @@ describe("an app's sign-in return page", () => {
         expect(ran.posted).toHaveLength(3);
         ran.after(6000);
         expect(ran.line.textContent).toContain("Reload your Universe page");
+        expect(ran.line.textContent).toContain("If you did not start this, close this window.");
         ran.after(600000);
         expect(ran.line.textContent).toContain("start it again");
         ran.say({ type: "universe-sign-in-here", page: "late" });

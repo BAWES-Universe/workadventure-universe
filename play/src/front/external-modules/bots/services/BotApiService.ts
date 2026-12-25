@@ -1927,7 +1927,6 @@ export class BotApiService {
 
     /** The address of the app's own sign-in page, for Reconnect. The return fills the app once, for everyone who uses it. */
     async startAppSignIn(appId: string, redirectUrl: string, callbackUrl: string): Promise<string> {
-        noteSignInStarted();
         const answer = (await this.appsCall(
             `/api/me/apps/${encodeURIComponent(appId)}/sign-in?redirectUrl=${encodeURIComponent(
                 redirectUrl
@@ -1936,6 +1935,7 @@ export class BotApiService {
         if (typeof answer?.authorizeUrl !== "string" || !answer.authorizeUrl) {
             throw new Error("The app's sign-in did not start");
         }
+        noteSignInStarted(answer.authorizeUrl);
         return answer.authorizeUrl;
     }
 
@@ -3287,7 +3287,6 @@ export class BotApiService {
 
     async startOAuth(botId: string, serverId: string, redirectUrl: string, callbackUrl?: string): Promise<string> {
         if (!this.isInitialized()) throw new Error("BotApiService not initialized");
-        noteSignInStarted();
         let endpoint = `/api/bots/${botId}/mcp-servers/${serverId}/oauth/start?redirectUrl=${encodeURIComponent(
             redirectUrl
         )}`;
@@ -3299,6 +3298,7 @@ export class BotApiService {
         if (!data.authorizeUrl) {
             throw new Error("OAuth start failed: server did not return an authorization URL");
         }
+        noteSignInStarted(data.authorizeUrl);
         return data.authorizeUrl;
     }
 

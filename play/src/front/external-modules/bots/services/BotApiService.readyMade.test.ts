@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BotApiService } from "./BotApiService";
+import { noteSignInStarted } from "./signInReturn";
 
 vi.mock("../../../Connection/LocalUserStore", () => ({
     localUserStore: { getAuthToken: () => null, setAuthToken: vi.fn() },
@@ -101,6 +102,9 @@ describe("finishing a sign-in a window came back with, through the game's own re
 
     beforeEach(() => {
         sessionStorage.clear();
+        localStorage.clear();
+        noteSignInStarted();
+        noteSignInStarted("https://app.test/authorize?state=s");
         vi.restoreAllMocks();
         vi.stubGlobal("BroadcastChannel", Channel);
         Channel.all = [];
@@ -139,6 +143,31 @@ describe("finishing a sign-in a window came back with, through the game's own re
             ok: false,
             again: false,
         });
+        expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it("finishes the sign-in it started itself, and no other", async () => {
+        localStorage.clear();
+        const answers = () =>
+            Promise.resolve(
+                new Response(JSON.stringify({ authorizeUrl: "https://app.test/authorize?state=started" }), {
+                    status: 200,
+                    headers: { "Content-Type": "application/json" },
+                })
+            );
+        const send = vi.spyOn(globalThis, "fetch").mockImplementation(answers);
+        const session = () => Promise.resolve(SESSION);
+        const api = service();
+        vi.spyOn(
+            api as unknown as { getAdminApiSessionToken: () => Promise<string | null> },
+            "getAdminApiSessionToken"
+        ).mockImplementation(session);
+        await api.startOAuth("bot-1", "server-1", "https://play.test/oauth-popup-callback.html");
+        await api.startAppSignIn("app-1", "https://play.test/oauth-popup-callback.html", "https://orbit.test/cb");
+        send.mockClear();
+        expect(await handOver({ state: "not-started", code: "c" }, session)).toMatchObject({ ok: false, again: false });
+        expect(send).not.toHaveBeenCalled();
+        expect(await handOver({ state: "started", code: "c" }, session)).toMatchObject({ ok: true });
         expect(send).toHaveBeenCalledTimes(1);
     });
 });

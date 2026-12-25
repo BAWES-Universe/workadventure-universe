@@ -18,7 +18,15 @@ describe("finishing a sign-in a window came back with", () => {
 
     beforeAll(() => vi.stubGlobal("BroadcastChannel", Channel));
     afterAll(() => vi.unstubAllGlobals());
-    beforeEach(() => (channels.length = 0));
+    beforeEach(() => {
+        channels.length = 0;
+        sessionStorage.clear();
+        // What this browser started: an app's own sign-in with state "s", and a ready-made one
+        localStorage.setItem(
+            "universe-sign-ins-begun",
+            JSON.stringify([{ at: Date.now(), state: "s" }, { at: Date.now() }])
+        );
+    });
 
     /** The id this page called itself when it answered. */
     const answerTo = (channel: Channel, id: string) => {
@@ -93,7 +101,7 @@ describe("finishing a sign-in a window came back with", () => {
             return channel.postMessage.mock.calls.at(-1)?.[0] as { page: string; started: boolean };
         };
         expect(started("a").started).toBe(false);
-        noteSignInStarted();
+        noteSignInStarted("https://app.test/authorize?state=s");
         const { page, started: now } = started("b");
         expect(now).toBe(true);
         channel.hear({ type: "universe-sign-in-return", id: "b", page, state: "s", code: "c" });
@@ -107,6 +115,8 @@ describe("finishing a sign-in a window came back with", () => {
             [401, { state: "s", code: "c" }, true],
             [404, { state: "s", code: "c" }, true],
             [401, { sessionUri: "urn:1" }, true],
+            [403, { state: "s", code: "c" }, true],
+            [403, { sessionUri: "urn:1" }, true],
             [404, { sessionUri: "urn:1" }, false],
             [502, { state: "s", code: "c" }, false],
         ] as const) {
@@ -128,5 +138,79 @@ describe("finishing a sign-in a window came back with", () => {
             );
             stop();
         }
+    });
+
+    /** Hands a return to a page and says whether it sent it to Orbit. */
+    const handed = async (back: object) => {
+        const finish = vi.fn(() => Promise.resolve());
+        channels.length = 0;
+        const stop = answerSignInReturns(finish, () => true);
+        const channel = channels[0];
+        const page = answerTo(channel, "w");
+        channel.hear({ type: "universe-sign-in-return", id: "w", page, ...back });
+        await vi.waitFor(() =>
+            expect(channel.postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ type: "universe-sign-in-finished" })
+        );
+        stop();
+        return [finish.mock.calls.length, channel.postMessage.mock.calls.at(-1)?.[0]];
+    };
+    const refusedFinal = [0, expect.objectContaining({ ok: false, again: false })];
+    const finished = [1, expect.objectContaining({ ok: true })];
+
+    it("never finishes a sign-in this browser did not start, or started too long ago", async () => {
+        expect(await handed({ state: "someone-elses", code: "c" })).toEqual(refusedFinal);
+        localStorage.setItem(
+            "universe-sign-ins-begun",
+            JSON.stringify([{ at: Date.now() - 11 * 60_000, state: "old" }])
+        );
+        expect(await handed({ state: "old", code: "c" })).toEqual(refusedFinal);
+        localStorage.setItem("universe-sign-ins-begun", JSON.stringify([{ at: Date.now(), state: "mine" }]));
+        // A ready-made app's return needs a ready-made app's start: an app's own start does not count
+        vi.resetModules();
+        const fresh = await import("./signInReturn");
+        const finish = vi.fn(() => Promise.resolve());
+        channels.length = 0;
+        const stop = fresh.answerSignInReturns(finish, () => true);
+        const page = answerTo(channels[0], "w");
+        channels[0].hear({ type: "universe-sign-in-return", id: "w", page, sessionUri: "urn:1" });
+        expect(finish).not.toHaveBeenCalled();
+        stop();
+    });
+
+    it("lets any page of the browser that started it finish it, a reloaded one too", async () => {
+        localStorage.clear();
+        noteSignInStarted("https://app.test/authorize?client_id=x&state=a%2Bb%3D");
+        noteSignInStarted();
+        // A page loaded afterwards knows only what the browser keeps
+        vi.resetModules();
+        const fresh = await import("./signInReturn");
+        for (const back of [{ state: "a+b=", code: "c" }, { sessionUri: "urn:1" }]) {
+            const finish = vi.fn(() => Promise.resolve());
+            channels.length = 0;
+            const stop = fresh.answerSignInReturns(finish, () => true);
+            const page = answerTo(channels[0], "w");
+            channels[0].hear({ type: "universe-sign-in-return", id: "w", page, ...back });
+            expect(finish).toHaveBeenCalledWith(back);
+            stop();
+        }
+        expect(await handed({ state: "a+b=", code: "c" })).toEqual(finished);
+    });
+
+    it("takes the same return again after a try that used nothing", async () => {
+        const finish = vi
+            .fn(() => Promise.resolve())
+            .mockRejectedValueOnce(Object.assign(new Error("no"), { status: 401 }));
+        const stop = answerSignInReturns(finish, () => true);
+        const channel = channels[0];
+        const page = answerTo(channel, "w");
+        const back = { type: "universe-sign-in-return", id: "w", page, state: "s", code: "c" };
+        const ended = (ok: boolean) =>
+            vi.waitFor(() => expect(channel.postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ ok }));
+        channel.hear(back);
+        await ended(false);
+        channel.hear(back);
+        await ended(true);
+        expect(finish).toHaveBeenCalledTimes(2);
+        stop();
     });
 });

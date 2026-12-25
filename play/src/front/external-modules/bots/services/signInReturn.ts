@@ -15,10 +15,47 @@ const STARTED = "universe-sign-in-started";
 const STARTED_FOR_MS = 10 * 60_000;
 let startedAt = 0;
 
-/** A page calls this as it starts an app's sign-in, so what comes back is finished here before any other open page. */
-export function noteSignInStarted(): void {
-    startedAt = Date.now();
+/** What this browser started, shared by its pages: nothing else is finished here. A ready-made app's has no state. */
+const BEGUN = "universe-sign-ins-begun";
+type Begun = { at: number; state?: string };
+let begunByThisPage: Begun[] = [];
+
+function begun(): Begun[] {
+    let kept: unknown;
     try {
+        kept = JSON.parse(localStorage.getItem(BEGUN) ?? "[]");
+    } catch {
+        // No storage: what this page remembers
+    }
+    return [...(Array.isArray(kept) ? (kept as (Begun | null)[]) : []), ...begunByThisPage].filter(
+        (one): one is Begun => !!one && Date.now() - one.at < STARTED_FOR_MS
+    );
+}
+
+/** Whether this browser started the sign-in that came back. */
+function begunHere(back: SignInReturn): boolean {
+    return begun().some((one) => ("state" in back ? one.state === back.state : one.state === undefined));
+}
+
+/**
+ * A page calls this as it starts an app's sign-in: with the app's sign-in address for an app's own, with nothing for a
+ * ready-made one. Only a sign-in noted here is finished by this browser, and by this page before any other.
+ */
+export function noteSignInStarted(authorizeUrl?: string): void {
+    startedAt = Date.now();
+    let state: string | undefined;
+    if (authorizeUrl !== undefined) {
+        try {
+            state = new URL(authorizeUrl).searchParams.get("state") ?? "";
+        } catch {
+            state = "";
+        }
+    }
+    const one: Begun = { at: startedAt, state };
+    begunByThisPage = [...begunByThisPage, one].slice(-10);
+    try {
+        const others = begun().filter((other) => other.at !== one.at || other.state !== one.state);
+        localStorage.setItem(BEGUN, JSON.stringify([...others, one].slice(-10)));
         sessionStorage.setItem(STARTED, String(startedAt));
     } catch {
         // No storage: this page remembers until it is reloaded
@@ -49,12 +86,12 @@ export const notSent = (message: string): Error => Object.assign(new Error(messa
 
 /**
  * Whether a failure used nothing, so another open page may still finish the sign-in: nothing was sent, or Orbit found this
- * page signed out (401), or somebody else's sign-in of an app's own (404). A ready-made app's sign-in is used up by a try
+ * page signed out (401) or a guest (403), or somebody else's sign-in of an app's own (404). A ready-made app's sign-in is used up by a try
  * that reaches it, and a request that may have arrived (a timeout, a lost network) counts as one.
  */
 function mayStillFinish(error: unknown, back: SignInReturn): boolean {
     const { status, notSent: untouched } = (error ?? {}) as { status?: unknown; notSent?: unknown };
-    return untouched === true || status === 401 || (status === 404 && "state" in back);
+    return untouched === true || status === 401 || status === 403 || (status === 404 && "state" in back);
 }
 
 type FromWindow = {
@@ -92,6 +129,11 @@ export function answerSignInReturns(
         const back = returnedBy(message);
         if (!back) return;
         taken.add(id);
+        // Another browser's sign-in, opened here: it is never finished as whoever is signed in to this one
+        if (!begunHere(back)) {
+            reply({ type: "universe-sign-in-finished", id, page, ok: false, again: false });
+            return;
+        }
         finish(back).then(
             () => {
                 forgetStarted();
@@ -99,7 +141,10 @@ export function answerSignInReturns(
             },
             (error) => {
                 console.warn("Could not finish the sign-in", error);
-                reply({ type: "universe-sign-in-finished", id, page, ok: false, again: mayStillFinish(error, back) });
+                const again = mayStillFinish(error, back);
+                // Nothing was used: this page may be asked again for the same return
+                if (again) taken.delete(id);
+                reply({ type: "universe-sign-in-finished", id, page, ok: false, again });
             }
         );
     };
