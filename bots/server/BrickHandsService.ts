@@ -60,6 +60,8 @@ export interface BrickHandsServiceDeps {
 export type HandsTaken = { taken: true } | { resting: string } | { replyLimit: ReplyLimitReached };
 
 const FIRST_WORDS_MS = 60_000;
+/** How many chats' newest message is remembered while it waits for its turn. */
+const LATEST_KEPT = 1000;
 /** The same most as a file handed to a computer anywhere else. */
 export const HANDS_FILE_MOST = 25 * 1024 * 1024;
 
@@ -153,7 +155,10 @@ export class BrickHandsService {
      */
     hurry(botId: string, room: string, eventId: string): void {
         const key = `${botId}:${room}`;
+        // Written last is kept longest: a chat whose messages never reach the loop falls out in the end
+        this.latest.delete(key);
         this.latest.set(key, eventId);
+        if (this.latest.size > LATEST_KEPT) this.latest.delete(this.latest.keys().next().value!);
         this.hurried.get(key)?.();
     }
 
@@ -271,6 +276,8 @@ export class BrickHandsService {
         } finally {
             if (this.waiting.get(key) === spoke) this.waiting.delete(key);
             if (this.hurried.get(key) === followed) this.hurried.delete(key);
+            // The newest message of this chat has had its turn: nothing is left to wait for it
+            if (mine && this.latest.get(key) === mine) this.latest.delete(key);
         }
     }
 
