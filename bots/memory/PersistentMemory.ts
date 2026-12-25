@@ -1175,10 +1175,17 @@ export class PersistentMemory extends ConversationMemory {
         if (active.length === 0 && inSnapshot) void this.send(botId, owner, { ...this.cloneMemory(snapshot), userUuid: owner }, 'periodic').catch(() => undefined);
     }
 
+    /** The saves on their way to Orbit: shutting down waits for them. */
+    private readonly sends = new Set<Promise<void>>();
+
     /** One save to Orbit, held to every Forget: the copy stays within a Forget's reach until it has gone. */
     private send(botId: string, userUuid: string, memory: BotPlayerMemory, saveType: 'periodic' | 'immediate'): Promise<void> {
         // A save is the memory's own work, not the turn's that led to it: its answer may carry a Forget for anybody
-        return ConversationMemory.outsideTurns(() => this.sendNow(botId, userUuid, this.withEveryLine(botId, userUuid, memory), saveType));
+        const sending = ConversationMemory.outsideTurns(() => this.sendNow(botId, userUuid, this.withEveryLine(botId, userUuid, memory), saveType));
+        this.sends.add(sending);
+        const over = () => void this.sends.delete(sending);
+        void sending.then(over, over);
+        return sending;
     }
 
     /**
@@ -1555,7 +1562,7 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /**
-     * Flush all pending saves (for shutdown)
+     * Send what still waits, and wait for every save on its way (for shutdown)
      */
     async flushAllPendingSaves(): Promise<void> {
         const promises: Promise<void>[] = [];
@@ -1576,6 +1583,8 @@ export class PersistentMemory extends ConversationMemory {
         }
 
         await Promise.all(promises);
+        // Also the ones started before this: a number that was let go sends without anybody waiting for it
+        while (this.sends.size > 0) await Promise.allSettled([...this.sends]);
     }
 
     /**

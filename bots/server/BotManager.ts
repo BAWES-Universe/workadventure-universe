@@ -143,6 +143,9 @@ export interface VisitSince {
     clientId: string;
 }
 
+/** How long shutdown waits for memory to reach Orbit: saves usually take well under a second. */
+const SHUTDOWN_SAVE_GRACE_MS = 5000;
+
 /** What a visit sync answers: the Brick now on the map, or why none was put there. */
 export interface VisitSyncAnswer {
     botId: string | null;
@@ -1949,6 +1952,18 @@ export class BotManager {
     /**
      * Shutdown all bots gracefully
      */
+    /** Waiting and in-flight saves of memory, within what is left of the container's stop time. */
+    private async saveMemoryBeforeStopping(): Promise<void> {
+        if (!(this.conversationMemory instanceof PersistentMemory)) return;
+        let limit: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<boolean>((resolve) => {
+            limit = setTimeout(() => resolve(false), SHUTDOWN_SAVE_GRACE_MS);
+        });
+        const saved = await Promise.race([this.conversationMemory.flushAllPendingSaves().then(() => true), late]);
+        clearTimeout(limit);
+        if (!saved) console.warn('[BotManager] Some memory was still being saved at shutdown');
+    }
+
     async shutdown(): Promise<void> {
         console.log('[BotManager] Shutting down all bots...');
 
@@ -1965,7 +1980,12 @@ export class BotManager {
         }
         this.calls.clear();
         const shutdownPromises = Array.from(this.bots.keys()).map(botId => this.despawnBot(botId));
-        await Promise.all(shutdownPromises);
+        try {
+            await Promise.all(shutdownPromises);
+        } finally {
+            // Before the shared store closes and the process ends: what people said last may not be in Orbit yet
+            await this.saveMemoryBeforeStopping();
+        }
 
         // Clear room tracking
         this.roomsWithBots.clear();
