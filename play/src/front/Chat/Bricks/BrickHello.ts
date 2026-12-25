@@ -24,6 +24,30 @@ export function brickHello(
     return name ? ll.chat.brick.hello({ name, brick: brickName }) : ll.chat.brick.helloNoName({ brick: brickName });
 }
 
+/** What a message needs for the choice of the card above the message box: who wrote it, and the card it carries. */
+export interface CardCarrier {
+    isMyMessage: boolean;
+    brickIdeas?: boolean;
+    brickOffer?: unknown;
+    appOffer?: unknown;
+    newJobOffer?: unknown;
+}
+
+/**
+ * The message whose card shows above the message box: the newest one that carries a card, until the person writes on.
+ * The Brick's own messages after it, with no card of their own, leave it shown: a reply sends its card after its words and
+ * before its pictures, files and artifacts, so a picture at the end of the same reply must not close an App's connect card
+ * the person has not answered yet. The person's own message ends it, as does a newer card, which takes its place.
+ */
+export function cardMessage<M extends CardCarrier>(messages: readonly M[]): M | undefined {
+    for (let index = messages.length - 1; index >= 0; index--) {
+        const message = messages[index];
+        if (message.isMyMessage) return undefined;
+        if (message.brickIdeas || message.brickOffer || message.appOffer || message.newJobOffer) return message;
+    }
+    return undefined;
+}
+
 /** A card the game makes itself never runs out and is never edited by the bot server. */
 export function ownCard(id: string, title: string, choices: { id: string; label: string; line: string }[]): BotAsk {
     return {
