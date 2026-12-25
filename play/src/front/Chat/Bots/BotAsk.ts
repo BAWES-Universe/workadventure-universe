@@ -1,4 +1,6 @@
 import { derived, type Readable } from "svelte/store";
+import type { MyApp } from "../Bricks/Apps/Apps";
+import { isConnectedApp } from "../Bricks/Apps/Connectable";
 import { botIdFromChatId } from "./BotChatStatus";
 
 /**
@@ -435,14 +437,47 @@ export interface BotAskGlance {
     lines: Array<BotAskLine & { whole: boolean }>;
     /** Some of the card's lines are not among these. */
     more: boolean;
-    /** It says who gets it, how much or whose account: where that can't show whole, the full card opens by itself. */
+    /**
+     * It says who gets it, how much or whose account (not the person's only one): where that can't show whole, the full
+     * card opens by itself.
+     */
     essential: boolean;
 }
 
 /** How many lines the small card starts with; lines that say who or how much all show, however many. */
 const GLANCE_LINES = 3;
 
-export function askGlance(ask: BotAsk): BotAskGlance {
+const appName = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/**
+ * Whether the person's own list of Apps shows for sure that the card's account is the only one they have of that App, so
+ * the phone's small card need not say whose it uses. Any doubt is false: the list not read, the card's App not found on
+ * this Brick, a name the person typed (a link they added could be any App), or another App that reads as the same one.
+ */
+export function knowsOneAccount(ask: BotAsk, botId: string | undefined, apps: MyApp[] | undefined): boolean {
+    const brickId = ask.app?.botId ?? botId;
+    if (!apps || !ask.actsAs || !brickId) return false;
+    // The App this Brick holds under the card's name; a card of a ready-made App also names the Brick's own grant of it
+    const held = apps.filter(
+        (app) =>
+            app.name === ask.actsAs &&
+            app.bricks.some((brick) => brick.botId === brickId && (!ask.app || brick.serverId === ask.app.serverId))
+    );
+    if (held.length !== 1) return false;
+    const [used] = held;
+    const name = appName(used.name);
+    if (used.source === "link" || !name) return false;
+    // A sign-in that was never finished is no account yet
+    return apps.filter(isConnectedApp).every((other) => {
+        if (other.id === used.id) return true;
+        const theirs = appName(other.name);
+        if (other.source === "link" || !theirs || (used.logo && other.logo === used.logo)) return false;
+        return !theirs.includes(name) && !name.includes(theirs);
+    });
+}
+
+/** `oneAccount`: the card's account is the only one of its App (`knowsOneAccount`), so the small card leaves it out. */
+export function askGlance(ask: BotAsk, oneAccount = false): BotAskGlance {
     const pay = ask.sayYes ? ask.pay : undefined;
     const plain = (text: string) =>
         text
@@ -469,8 +504,7 @@ export function askGlance(ask: BotAsk): BotAskGlance {
     const whole = rest.map((line) => WHO_OR_HOW_MUCH.test(line.label ?? ""));
     let room = GLANCE_LINES - whole.filter(Boolean).length;
     const lines = rest.flatMap((line, i) => (whole[i] || room-- > 0 ? [{ ...line, whole: whole[i] }] : []));
-    // The account line shows wherever the card names one: the bot can't tell how many such accounts the person has
-    const essential = !!pay || !!ask.actsAs || whole.includes(true);
+    const essential = !!pay || (!!ask.actsAs && !oneAccount) || whole.includes(true);
     return { pay, lines, more: lines.length < rest.length, essential };
 }
 

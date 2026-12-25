@@ -11,6 +11,7 @@ import {
     closesSoon,
     endedAsk,
     isWaiting,
+    knowsOneAccount,
     nextAskChange,
     readBotAsk,
     readNearbyBotAsk,
@@ -526,5 +527,91 @@ describe("a question card (#1661)", () => {
         const ask = readBotAsk(BOT_CHAT_ID, notice(QUESTION), 0)!;
         expect(isWaiting(ask, 1000)).toBe(true);
         expect(endedAsk(ask, 700_000).answer).toEqual({ expired: true });
+    });
+});
+
+describe("whether the card's account is the person's only one of its App", () => {
+    type Apps = NonNullable<Parameters<typeof knowsOneAccount>[2]>;
+    const own = (id: string, name: string, over: Partial<Apps[number]> = {}): Apps[number] => ({
+        id,
+        name,
+        authType: "oauth",
+        source: "listed",
+        connected: true,
+        reconnectRequired: false,
+        signInLostAt: null,
+        connectedAt: "",
+        lendable: false,
+        kind: "mcp",
+        keyLast4: null,
+        keyMode: null,
+        bricks: [],
+        ...over,
+    });
+    const held = (serverId = "s1", botId = "bot1") => ({
+        bricks: [
+            {
+                botId,
+                botName: "Scout",
+                serverId,
+                enabled: true,
+                settings: {
+                    lookUp: "asksFirst",
+                    make: "asksFirst",
+                    change: "asksFirst",
+                    deleteSend: "asksFirst",
+                } as const,
+            },
+        ],
+    });
+    const card = (over: Record<string, unknown> = {}) =>
+        ({ actsAs: "Linear", lines: [], options: [], ...over } as unknown as Parameters<typeof knowsOneAccount>[0]);
+    const linear = own("a1", "Linear", held());
+
+    it("is so for one App of that name on this Brick, among other Apps", () => {
+        expect(knowsOneAccount(card(), "bot1", [linear, own("a2", "Gmail")])).toBe(true);
+    });
+
+    it.each<[string, Apps | undefined]>([
+        ["the list is not read", undefined],
+        ["the person has no Apps (a team or lent App)", []],
+        ["no Brick of theirs holds it", [own("a1", "Linear")]],
+        ["another Brick holds it, not this one", [own("a1", "Linear", held("s1", "bot2"))]],
+        ["this Brick holds it under another name", [own("a1", "Work", held())]],
+        ["they have it twice", [linear, own("a2", "Linear", { source: "ready_made" })]],
+        ["a second one has a longer name", [linear, own("a2", "Work Linear")]],
+        ["a second one differs only in case and spaces", [linear, own("a2", " LINEAR ")]],
+        ["the card's own is a link they named", [own("a1", "Linear", { ...held(), source: "link" })]],
+        ["a link they named could be any App", [linear, own("a2", "Tracker", { source: "link" })]],
+        ["a name has no letters to compare", [linear, own("a2", "—")]],
+        ["a second one has the same logo", [{ ...linear, logo: "/l" }, own("a2", "Issues", { logo: "/l" })]],
+        [
+            "their second one needs a new sign-in",
+            [linear, own("a2", "Linear", { connected: false, reconnectRequired: true })],
+        ],
+    ])("is not so where %s", (_why, apps) => {
+        expect(knowsOneAccount(card(), "bot1", apps)).toBe(false);
+    });
+
+    it("does not count a sign-in that was never finished", () => {
+        const half = own("a2", "Linear", { source: "ready_made", connected: false });
+        expect(knowsOneAccount(card(), "bot1", [linear, half])).toBe(true);
+    });
+
+    it("is not so where the Brick or the account is not known", () => {
+        expect(knowsOneAccount(card(), undefined, [linear])).toBe(false);
+        expect(knowsOneAccount(card({ actsAs: undefined }), "bot1", [linear])).toBe(false);
+    });
+
+    it("finds a ready-made App's card by the Brick's own grant", () => {
+        const app = { botId: "bot1", serverId: "s1", name: "Linear" };
+        expect(knowsOneAccount(card({ app }), undefined, [linear])).toBe(true);
+        expect(knowsOneAccount(card({ app: { ...app, serverId: "s9" } }), "bot1", [linear])).toBe(false);
+    });
+
+    it("lets the small card stop opening the full one for the account alone", () => {
+        expect(askGlance(card()).essential).toBe(true);
+        expect(askGlance(card(), true).essential).toBe(false);
+        expect(askGlance(card({ lines: [{ label: "To", text: "Noor" }] }), true).essential).toBe(true);
     });
 });

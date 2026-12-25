@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 
+// The person's Apps are read through the real store: only Orbit's answer is made up
+const getMyApps = vi.hoisted(() => vi.fn<() => Promise<unknown>>());
+vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({ botApiService: { getMyApps } }));
+vi.mock("../../../../Stores/MenuStore", async () => {
+    const store = await import("svelte/store");
+    return { userIsConnected: store.writable(true) };
+});
+
 // The wording is the approved mock's (en-US), filled in the same way the app fills it.
 vi.mock("../../../../../i18n/i18n-svelte", async () => {
     const { readable } = await import("svelte/store");
@@ -31,6 +39,7 @@ import { i18nObject } from "../../../../../i18n/i18n-util";
 import { loadLocale } from "../../../../../i18n/i18n-util.sync";
 import { brickIdeasCard, brickNewJobCard, brickOfferCard, brickStartersCard } from "../../../Bricks/BrickHello";
 import { guestKeepCard, guestStartersCard } from "../../../Bricks/GuestBrick";
+import { forgetMyApps, loadMyApps } from "../../../Bricks/Apps/AppsStore";
 import BotAskCard from "../BotAskCard.svelte";
 
 const NOW = 1_000_000;
@@ -79,6 +88,8 @@ describe("the card a bot shows before it changes something", () => {
         document.body.appendChild(target);
         vi.clearAllMocks();
         onTap.mockResolvedValue(true);
+        forgetMyApps();
+        getMyApps.mockResolvedValue({ apps: [], bricks: [] });
     });
 
     afterEach(() => {
@@ -625,6 +636,45 @@ describe("the card a bot shows before it changes something", () => {
             expect(onOpen).toHaveBeenCalledTimes(1);
         });
 
+        const only = {
+            apps: [
+                {
+                    id: "a1",
+                    name: "Sara's Linear",
+                    source: "listed",
+                    bricks: [{ botId: "bot1", botName: "Linear SH", serverId: "s1" }],
+                },
+            ],
+            bricks: [],
+        };
+
+        it("only offers Open where the only account is all the card would say", async () => {
+            const onOpen = vi.fn();
+            getMyApps.mockResolvedValue(only);
+            await loadMyApps();
+            await show(ask(), { docked: true, compact: true, botId: "bot1", onOpen });
+            await settle();
+            expect(byId("botAskBar")).not.toBeNull();
+            expect(onOpen).not.toHaveBeenCalled();
+        });
+
+        it("opens the full card once a second account brings the line back and it can't show whole", async () => {
+            const onOpen = vi.fn();
+            getMyApps.mockResolvedValue(only);
+            await loadMyApps();
+            await show(ask(), { docked: true, compact: true, botId: "bot1", onOpen });
+            await settle();
+            expect(onOpen).not.toHaveBeenCalled();
+            getMyApps.mockResolvedValue({
+                apps: [...only.apps, { id: "a2", name: "Linear", source: "ready_made", bricks: [] }],
+                bricks: [],
+            });
+            await loadMyApps();
+            await settle();
+            await settle();
+            expect(onOpen).toHaveBeenCalledTimes(1);
+        });
+
         it("brings the buttons back when there is room again, taking no tap for a moment", async () => {
             await show(ask(), { docked: true, compact: true });
             await settle();
@@ -641,6 +691,128 @@ describe("the card a bot shows before it changes something", () => {
             });
             await click(target.querySelector('[data-option="approve"]'));
             expect(onTap).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe("whose account, on the small card", () => {
+        const app = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+            id,
+            name,
+            source: "listed",
+            connected: true,
+            bricks: [],
+            ...over,
+        });
+        const mine = app("a1", "Linear", { bricks: [{ botId: "bot1", botName: "Linear SH", serverId: "s1" }] });
+        const answer = (...apps: unknown[]) => ({ apps, bricks: [] });
+        const small = { docked: true, compact: true, botId: "bot1" };
+        const card = (over: Partial<BotAsk> = {}) => ask({ actsAs: "Linear", ...over });
+        const line = () => byId("botAskActs");
+        const read = () =>
+            new Promise<void>((resolve) => {
+                setTimeout(resolve);
+            });
+        const approve = () => click(target.querySelector('[data-option="approve"]'));
+        /** A read of Orbit the test ends by hand */
+        function pending() {
+            let done: (value: unknown) => void = () => undefined;
+            getMyApps.mockReturnValueOnce(
+                new Promise((resolve) => {
+                    done = resolve;
+                })
+            );
+            return async (value: unknown) => {
+                done(value);
+                await read();
+            };
+        }
+
+        it("leaves the line out where they have only that one, from the first draw once it was read", async () => {
+            getMyApps.mockResolvedValue(answer(mine));
+            await loadMyApps();
+            const again = pending();
+            await show(card(), small);
+            expect(line()).toBeNull();
+            expect(text()).not.toContain("Uses");
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+            await again(answer(mine));
+            expect(line()).toBeNull();
+        });
+
+        it("says it until the list is read, then drops it, taking no tap for a moment", async () => {
+            const orbit = pending();
+            await show(card(), small);
+            expect(line()).not.toBeNull();
+            // Waiting for the list holds no tap back
+            await click(byId("botAskClose"));
+            expect(onTap).toHaveBeenCalledTimes(1);
+            shown?.$set({ ask: card({ revision: 4 }) });
+            await orbit(answer(mine));
+            expect(line()).toBeNull();
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+            later();
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(2);
+        });
+
+        it.each<[string, unknown[], Record<string, unknown>]>([
+            ["they have two", [mine, app("a2", "Work Linear")], {}],
+            ["a link they named could be the same", [mine, app("a2", "Tracker", { source: "link" })], {}],
+            ["it is a team or lent App", [app("a2", "Gmail")], {}],
+            ["the Brick is not known", [mine], { botId: undefined }],
+        ])("says it where %s", async (_why, apps, props) => {
+            getMyApps.mockResolvedValue(answer(...apps));
+            await show(card(), { ...small, ...props });
+            await read();
+            expect(line()?.textContent).toContain("Uses Linear account");
+        });
+
+        it("says it where the list could not be read, also after it once was", async () => {
+            vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            getMyApps.mockRejectedValueOnce(new Error("down"));
+            await show(card(), small);
+            await read();
+            expect(line()).not.toBeNull();
+            getMyApps.mockResolvedValueOnce(answer(mine));
+            await loadMyApps();
+            await tick();
+            expect(line()).toBeNull();
+            getMyApps.mockRejectedValueOnce(new Error("down"));
+            await loadMyApps();
+            await tick();
+            expect(line()).not.toBeNull();
+        });
+
+        it("reads the list once for each card, however often the card is drawn again", async () => {
+            getMyApps.mockResolvedValue(answer(mine));
+            await show(card(), small);
+            await read();
+            const drawAgain = async (revision: number) => {
+                shown?.$set({ ask: card({ revision }), now: NOW + revision, compact: false });
+                await tick();
+                shown?.$set({ compact: true });
+                await read();
+            };
+            await drawAgain(4);
+            await drawAgain(5);
+            expect(getMyApps).toHaveBeenCalledTimes(1);
+            shown?.$set({ ask: card({ id: "act_2" }) });
+            await read();
+            shown?.$set({ ask: card() });
+            await read();
+            expect(getMyApps).toHaveBeenCalledTimes(2);
+        });
+
+        it("reads nothing for the full card, which always says whose account", async () => {
+            getMyApps.mockResolvedValue(answer(mine));
+            await loadMyApps();
+            getMyApps.mockClear();
+            await show(card(), { ...small, compact: false });
+            await read();
+            expect(line()?.textContent).toContain("Uses Linear account");
+            expect(getMyApps).not.toHaveBeenCalled();
         });
     });
 

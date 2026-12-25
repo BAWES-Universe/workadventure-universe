@@ -5,6 +5,7 @@
         endedAsk,
         closesSoon,
         isolate,
+        knowsOneAccount,
         looksLikeData,
         type BotAsk,
         type BotAskApp,
@@ -12,6 +13,7 @@
         type BotAskTap,
     } from "../../Bots/BotAsk";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
+    import { loadMyApps, myAppsFailed, myAppsStore } from "../../Bricks/Apps/AppsStore";
     import BotAskWords from "./BotAskWords.svelte";
     import {
         IconAlertTriangle,
@@ -33,6 +35,8 @@
     export let ask: BotAsk;
     /** The bot's name, for the lines about what it asks and could not confirm. */
     export let botName: string;
+    /** The Brick that asks, to find the card's account among the person's own Apps. */
+    export let botId: string | undefined = undefined;
     /** The time now, so the card can say it closes soon or has closed. */
     export let now = Date.now();
     /** Pinned above the message box while it waits, with a close button, instead of sitting in the chat. */
@@ -47,6 +51,7 @@
      * A short chat (a phone's half-height sheet): a small card with the card's own buttons. "See all" raises the sheet to
      * the full card. Where the small card can't show whole, a slim bar with Open takes its place, and a card that says who
      * gets something, how much or whose account opens the full one by itself. A menu (`ask.menu`) is only ever the bar.
+     * Whose account is left out where the person's Apps show they have only that one of the App (`knowsOneAccount`).
      */
     export let compact = false;
     /** Sends a tap. Resolves false when it could not be sent. */
@@ -94,6 +99,8 @@
     let tight = false;
     // One of the lines kept to one row does not fit it, so "See all" is offered
     let cut = false;
+    // The account line came onto the small card after it was drawn: as words that grow, for the next measure
+    let lineCame = false;
     let box: HTMLElement | undefined;
     // What the card has to fit in: the message list's height and its own, the same whichever way it is drawn
     let room = "";
@@ -134,6 +141,8 @@
         cut = false;
         await tick();
         if (mine !== turn || !box) return;
+        grew ||= lineCame;
+        lineCame = false;
         cut = [...box.querySelectorAll<HTMLElement>("[data-cut]")].some((el) => el.scrollWidth > el.clientWidth);
         await tick();
         if (mine !== turn || !box) return;
@@ -201,7 +210,7 @@
     $: expandable = shown.lines.length > 3 || shown.lines.some((line) => line.text.length > 90);
     $: shownLines = showAll ? shown.lines : shown.lines.slice(0, 3);
     $: app = shown.checkAt?.label ?? $LL.chat.botAsk.theApp();
-    $: glance = askGlance(shown);
+    $: glance = askGlance(shown, oneAccount);
     $: seeAll = glance.more || cut;
     // The small card puts "don't" and the action side by side; a third answer ("allow more") has its own row above them
     $: pair = ["decline", "approve"].flatMap((id) => options.filter((option) => option.id === id));
@@ -213,6 +222,25 @@
             : [];
     $: pickedText = listOf(pickedNames, $locale);
 
+    // Their Apps are read once for each card the small card draws; until that ends, what was read before counts
+    const readFor = new Set<string>();
+    $: if (small && ask.actsAs && !readFor.has(ask.id)) {
+        readFor.add(ask.id);
+        loadMyApps().catch((e) => console.error(e));
+    }
+    // Not known, or the last read failed: the small card says whose account it uses
+    $: oneAccount = !$myAppsFailed && knowsOneAccount(shown, botId, $myAppsStore);
+    // The line leaving or coming moves what is on the small card: no tap for a moment
+    let lineWas: { id: string; one: boolean } | undefined;
+    $: {
+        if (lineWas?.id !== ask.id) lineCame = false;
+        else if (lineWas.one !== oneAccount) {
+            lineCame = !oneAccount;
+            if (drawn === "small") deafUntil = Date.now() + CHANGED_WAIT_MS;
+        }
+        lineWas = { id: ask.id, one: oneAccount };
+    }
+
     // The warning rows of a pinned card: when one appears it shifts what is under the finger, so no tap for a moment
     $: warnings = docked && open ? [!!queuedClosingSoon, soon, failed, !!shown.notReviewed] : [];
     let warned: boolean[] = [];
@@ -223,7 +251,7 @@
 
     // Anything that changes what the small card holds: it is measured again once drawn
     $: holds = small
-        ? JSON.stringify([shown, failed, soon, !!queuedClosingSoon, position?.total, headLine, $locale])
+        ? JSON.stringify([shown, oneAccount, failed, soon, !!queuedClosingSoon, position?.total, headLine, $locale])
         : "";
     let heldBefore = "";
     function holding(now: string) {
@@ -322,7 +350,7 @@
                     ><BotAskWords text={headLine ?? $LL.chat.botAsk.needsAnswer({ name: isolate(botName) })} /></span
                 >
                 <b class="ask-title"><bdi>{shown.title}</bdi></b>
-                {#if shown.actsAs}
+                {#if shown.actsAs && !oneAccount}
                     <span class="ask-acts" data-testid="botAskActs"
                         ><BotAskWords text={$LL.chat.botAsk.usesAccount({ account: isolate(shown.actsAs) })} /></span
                     >

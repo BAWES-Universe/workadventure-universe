@@ -1926,6 +1926,7 @@
                         docked
                         ask={shownAsk.ask}
                         botName={shownAsk.message.sender?.username ?? $roomName}
+                        botId={botIdFromChatId(shownAsk.message.sender?.chatId)}
                         now={askNow}
                         onOpenApp={appLinkOf(shownAsk.ask, ownBrickIds)}
                         position={{ at: shownAskIndex + 1, total: waitingAsks.length }}
