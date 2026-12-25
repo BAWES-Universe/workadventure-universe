@@ -346,7 +346,12 @@ export class FileController {
         // Busboy signals at equality, so one more byte lets a file of exactly the limit through.
         limits: { files: limits.files, fileSize: upper + 1 },
       }).any();
-      let memory: ReturnType<typeof hold> | undefined;
+      // Counts from the first byte: multer starts reading on this same turn, so nothing is missed.
+      const memory = hold(request, response, {
+        player: service ? undefined : (response.locals.gameIdentifier as string),
+        deployedMax: 10 * Number(UPLOAD_MAX_FILESIZE),
+        fileMax: upper,
+      });
       upload(request, response, (err: unknown) => {
         // Already answered, for holding too much or going quiet.
         if (response.headersSent) return;
@@ -368,14 +373,9 @@ export class FileController {
           next(err);
           return;
         }
-        memory?.storing();
-        response.locals.releaseMemory = memory?.release;
+        memory.storing();
+        response.locals.releaseMemory = memory.release;
         next();
-      });
-      memory = hold(request, response, {
-        player: service ? undefined : (response.locals.gameIdentifier as string),
-        deployedMax: 10 * Number(UPLOAD_MAX_FILESIZE),
-        fileMax: upper,
       });
     };
 
