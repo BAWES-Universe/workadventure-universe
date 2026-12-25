@@ -35,12 +35,11 @@
     import { UNIVERSE_AI_REF } from "../mindModel";
     import type { UsageScreen } from "../usageModel";
     import type { ToolsScreen } from "../toolsModel";
-    import BrickFilesGroup from "../../../Chat/Bricks/BrickFilesGroup.svelte";
+    import { openDrive } from "../../../Chat/Bricks/Drive/openDrive";
     import BrickGoalsGroup from "../../../Chat/Bricks/BrickGoalsGroup.svelte";
     import BrickMemoryGroup from "../../../Chat/Bricks/BrickMemoryGroup.svelte";
     import BrickAppsRow from "../../../Chat/Bricks/Apps/BrickAppsRow.svelte";
     import ComputerGroup from "../../../Chat/Bricks/Computer/ComputerGroup.svelte";
-    import ComputerFilesScreen from "../../../Chat/Bricks/Computer/ComputerFilesScreen.svelte";
     import BrickMadeFrom from "../../../Chat/Bricks/Templates/BrickMadeFrom.svelte";
     import BrickTemplateGroup from "../../../Chat/Bricks/Templates/BrickTemplateGroup.svelte";
     import type { UpdateField } from "../../../Chat/Bricks/Templates/Template";
@@ -80,7 +79,7 @@
         type BrickSaved,
     } from "./brickSaves";
     import { templateSync } from "./templateSync";
-    import { IconAdjustmentsHorizontal, IconCurrentLocation, IconPaw, IconPencil } from "@wa-icons";
+    import { IconAdjustmentsHorizontal, IconCurrentLocation, IconPaw, IconPencil, IconFolder } from "@wa-icons";
 
     export let bot: BotData | null = null;
     export let onSave: () => void;
@@ -123,8 +122,6 @@
     export let usageScreen: UsageScreen | null = null;
     /** One of Tools' screens: a server, one of its headings, or Asking for approvals */
     export let toolsScreen: ToolsScreen | null = null;
-    /** The files on a Brick's computer fill the panel in place of the page: the folder shown ("" is home), null when closed */
-    export let computerFolder: string | null = null;
     $: telemetryState = $botTelemetryStore && $botTelemetryStore.botId === bot?.id ? $botTelemetryStore : undefined;
     // A Brick's chats are its owner's: Orbit keeps every Brick's chat text out of analytics and the admin pages
     // (lib/bot-privacy.ts), so its Advanced settings show bot chat telemetry off and locked, with nothing to read.
@@ -177,7 +174,6 @@
             addingRule = false;
             editingAdvanced = false;
             usageScreen = null;
-            computerFolder = null;
             // The Tools screens stay while Escape is pressed in a field or with the server form open: that Escape is for them
             const inField = e.target instanceof HTMLElement && e.target.closest("input, textarea, select") !== null;
             if (!inField && !document.querySelector("[data-mcp-modal]")) toolsScreen = null;
@@ -303,7 +299,6 @@
             editingAdvanced = false;
             usageScreen = null;
             toolsScreen = null;
-            computerFolder = null;
             toolBaseline = undefined;
             toolAdded = false;
             askedNow = false;
@@ -867,15 +862,6 @@
         ruleId={editingRuleId}
         onClose={() => (editingRuleId = null)}
     />
-{:else if currentBot && brick && computerFolder !== null}
-    {#key `${currentBot.id}/${computerFolder}`}
-        <ComputerFilesScreen
-            brickId={currentBot.id}
-            name={currentBot.name || "Brick"}
-            folder={computerFolder}
-            onOpen={(path) => (computerFolder = path)}
-        />
-    {/key}
 {:else if currentBot && usageScreen}
     <BotUsageScreen bot={currentBot} screen={usageScreen} />
 {:else if currentBot && toolsScreen?.kind === "server"}
@@ -1073,12 +1059,13 @@
                     />
                 {/key}
                 {#key currentBot.id}
-                    <BrickFilesGroup
-                        brickId={currentBot.id}
-                        name={currentBot.name || "Brick"}
-                        open={openGroup === "files"}
-                        onToggle={toggleGroup}
-                        onBrowse={() => (computerFolder = "")}
+                    <PageGroup
+                        id="files"
+                        icon={IconFolder}
+                        title={$LL.chat.brick.files.title()}
+                        brief={$LL.chat.drive.inDrive()}
+                        link
+                        onToggle={() => openDrive(currentBot?.id)}
                     />
                 {/key}
                 <PermissionsGroup

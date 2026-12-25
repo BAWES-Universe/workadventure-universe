@@ -6,6 +6,7 @@
  *
  * Nothing about a file (its name, its text) is ever logged.
  */
+import { createHash } from 'node:crypto';
 import type { AdminApiService, ArtifactCall, BotFileSummary } from '../server/AdminApiService';
 import type { MemoryForgetNotice } from '../memory/ForgetNotice';
 import { FileParser } from './FileParser';
@@ -43,6 +44,8 @@ export interface FileJob {
     maxTextChars: number;
     /** Called with the short id once Orbit gave one. */
     onRef?: (ref: string) => void;
+    /** Orbit did not keep it because the person's Drive is full. */
+    onFull?: () => void;
     /**
      * Everyone else who was in the bubble or meeting room when it was put in the chat (game #1993), by who they are.
      * Left out or empty: nobody else was there, so the file stays with its person.
@@ -99,6 +102,8 @@ export class ChatFileKeeper {
     private applied = new Map<string, number>();
     private reads: (() => Promise<void>)[] = [];
     private reading = 0;
+    /** Fingerprints being taken, in turn. */
+    private prints: Promise<void> = Promise.resolve();
     /** Reads in the file reader or waiting for it, by bot and person, so a Forget can end them (their process is stopped). */
     private inFlight = new Map<string, Set<AbortController>>();
     /** Reads waiting for their retry (the file reader was busy), by bot and person, so a Forget drops them with the file's link they hold. */
@@ -107,7 +112,9 @@ export class ChatFileKeeper {
     constructor(
         private parse: Parse = (url, mimeType, maxChars, options) => FileParser.parseFile(url, mimeType, maxChars, options),
         private retryAfterMs = RETRY_AFTER_MS,
-        private busyRetryAfterMs: number[] = BUSY_RETRY_AFTER_MS
+        private busyRetryAfterMs: number[] = BUSY_RETRY_AFTER_MS,
+        /** The content's fingerprint, which tells the Drive a second copy of a file from another file. */
+        private fingerprint: (url: string, sizeBytes: number | null) => Promise<string | null> = () => Promise.resolve(null)
     ) {}
 
     /**
@@ -169,6 +176,7 @@ export class ChatFileKeeper {
         const added = await this.add(admin, job);
         if (!added || !wanted()) return added?.ref ?? null;
         job.onRef?.(added.ref);
+        this.keepFingerprint(admin, job, added.ref, wanted);
         // A file with text to keep (null: it could not be read, which Orbit is told)
         if (job.text !== undefined) {
             await this.keepText(admin, job, added.ref, job.text, wanted);
@@ -235,6 +243,20 @@ export class ChatFileKeeper {
         return added.ref;
     }
 
+    /** One at a time, after the file is on the list, so no note's id and no reply waits for a download. */
+    private keepFingerprint(admin: AdminApiService, job: FileJob, ref: string, wanted: () => boolean): void {
+        this.prints = this.prints.then(async () => {
+            if (!wanted()) return;
+            const sha256 = await this.fingerprint(job.upload.url, job.upload.sizeBytes ?? null);
+            if (!sha256 || !wanted()) return;
+            try {
+                await admin.keepBotFileFingerprint(job.call, ref, sha256);
+            } catch {
+                // Only a second copy of it would go unnoticed
+            }
+        });
+    }
+
     private async add(admin: AdminApiService, job: FileJob): Promise<BotFileSummary | null> {
         const { upload } = job;
         const file = {
@@ -261,6 +283,7 @@ export class ChatFileKeeper {
                 // Orbit said no (or has no list yet): trying again gives the same answer
                 if (code !== 'orbit_unavailable' || attempt > 0) {
                     console.warn(`[ChatFileKeeper] A file for bot ${job.call.botId} was not kept (${code ?? 'error'})`);
+                    if (code === 'drive_full') job.onFull?.();
                     return null;
                 }
                 await new Promise((resolve) => setTimeout(resolve, this.retryAfterMs));
@@ -315,4 +338,17 @@ export class ChatFileKeeper {
 }
 
 /** One keeper for the bot server: direct messages and every bubble share it. */
-export const chatFileKeeper = new ChatFileKeeper();
+/** The largest file fingerprinted: the size the file reader takes too. A bigger one is only never counted as a copy. */
+const FINGERPRINT_MAX_BYTES = 25 * 1024 * 1024;
+
+export async function fingerprintOf(url: string, sizeBytes: number | null): Promise<string | null> {
+    if (sizeBytes === null || sizeBytes <= 0 || sizeBytes > FINGERPRINT_MAX_BYTES) return null;
+    try {
+        const bytes = await FileParser.fetchBytes(url, FINGERPRINT_MAX_BYTES);
+        return createHash('sha256').update(Buffer.from(bytes)).digest('hex');
+    } catch {
+        return null;
+    }
+}
+
+export const chatFileKeeper = new ChatFileKeeper(undefined, undefined, undefined, fingerprintOf);

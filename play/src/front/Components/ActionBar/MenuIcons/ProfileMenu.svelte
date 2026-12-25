@@ -8,6 +8,8 @@
     import { derived, get } from "svelte/store";
     import type { AreaData } from "@workadventure/map-editor";
     import { isAreaPropertyActive } from "@workadventure/map-editor";
+    import { myBricksStore } from "../../../Chat/Bricks/MyBricksStore";
+    import { openDrive } from "../../../Chat/Bricks/Drive/openDrive";
     import { availabilityStatusStore, enableCameraSceneVisibilityStore } from "../../../Stores/MediaStore";
 
     import { gameManager } from "../../../Phaser/Game/GameManager";
@@ -57,7 +59,7 @@
     import ContextualMenuItems from "./ContextualMenuItems.svelte";
     import HeaderMenuItem from "./HeaderMenuItem.svelte";
     import AdditionalMenuItems from "./AdditionalMenuItems.svelte";
-    import { IconBell, IconBug, IconDownload, IconLogout } from "@wa-icons";
+    import { IconBell, IconBug, IconDownload, IconLogout, IconCloud } from "@wa-icons";
 
     // The ActionBarButton component is displayed differently in the profile menu.
     // We use the context to decide how to render it.
@@ -474,6 +476,20 @@
                 <!--                                    </div>-->
                 <!--                                    <div class="text-left flex items-center">{$LL.actionbar.quest()}</div>-->
                 <!--                                </button>-->
+                <!-- The Drive: every file the person's Bricks keep for them (approved items 28 and 36) -->
+                {#if $userIsConnected && $myBricksStore !== undefined}
+                    <ActionBarButton
+                        label={$LL.chat.drive.menu()}
+                        chevron
+                        dataTestId="drive-menu-row"
+                        on:click={() => {
+                            openDrive();
+                            openedMenuStore.close("profileMenu");
+                        }}
+                    >
+                        <IconCloud font-size="22" />
+                    </ActionBarButton>
+                {/if}
                 <HeaderMenuItem label={$LL.menu.sub.settings()} />
                 <ActionBarButton label={$LL.actionbar.editCamMic()} chevron on:click={openEnableCameraScene}>
                     <CamSettingsIcon />

@@ -2212,6 +2212,40 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/files?${query.toString()}`, {});
     }
 
+    /** The person's Drive: room used and what is newest; with words, the files and Pages named like them. */
+    async getDrive(words?: string): Promise<unknown> {
+        const query = words === undefined ? "" : `?${new URLSearchParams({ q: words }).toString()}`;
+        return await this.brickWrite(`/api/bricks/drive${query}`, {});
+    }
+
+    /** What "Free up space" can clear. */
+    async getDriveClearable(): Promise<unknown> {
+        return await this.brickWrite("/api/bricks/drive/clear", {});
+    }
+
+    /** Clears what is ticked, for good. Leftovers go the next time each computer is on; none is turned on for it. */
+    async clearDrive(what: { trash: boolean; leftovers: boolean; copies: boolean }): Promise<unknown> {
+        return await this.brickWrite("/api/bricks/drive/clear", { method: "POST", body: JSON.stringify(what) });
+    }
+
+    /** The files deleted in the last 30 days. */
+    async getDeletedFiles(): Promise<unknown> {
+        return await this.brickWrite("/api/bricks/drive/trash", {});
+    }
+
+    /** Puts a deleted file back with its Brick, or removes it for good. */
+    async changeDeletedFile(action: "restore" | "remove", id: string): Promise<unknown> {
+        return await this.brickWrite("/api/bricks/drive/trash", {
+            method: "POST",
+            body: JSON.stringify({ action, id }),
+        });
+    }
+
+    /** "Get more": asks for more Drive space. Asking charges nothing and gives nothing. */
+    async askMoreDriveSpace(): Promise<unknown> {
+        return await this.brickWrite("/api/bricks/drive/more", { method: "POST" });
+    }
+
     /** Deletes a file the owner sent their Brick: the one change the files list allows. */
     async deleteBrickFile(brickId: string, fileId: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/files/${encodeURIComponent(fileId)}`, {

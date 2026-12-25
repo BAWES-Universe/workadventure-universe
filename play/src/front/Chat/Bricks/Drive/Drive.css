@@ -1,0 +1,110 @@
+.drv-scroll {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    gap: 16px;
+    padding: 16px 16px 24px;
+    box-sizing: border-box;
+}
+.drv-cap {
+    margin: 0 0 -6px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #b9a6ff;
+}
+.drv-note {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.45;
+    color: rgba(244, 242, 250, 0.64);
+}
+.drv-bad {
+    color: #ff8a7a;
+}
+.drv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 14px 12px;
+}
+.drv-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    flex: none;
+    min-height: 36px;
+    margin: 0;
+    padding: 0 14px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    color: #fff;
+    cursor: pointer;
+}
+.drv-btn.go {
+    border: 0;
+    background: linear-gradient(120deg, #8629fc, #4156f6);
+}
+.drv-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+.drv-btn:focus-visible,
+.drv-link:focus-visible,
+.drv-tap:focus-visible {
+    outline: 2px solid #a78bfa;
+    outline-offset: 2px;
+}
+.drv-link {
+    flex: none;
+    margin: 0;
+    padding: 8px 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #fff;
+    text-decoration: underline;
+    cursor: pointer;
+}
+.drv-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    margin: 0;
+    padding: 12px 4px;
+    border: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-align: start;
+}
+button.drv-row,
+label.drv-row {
+    cursor: pointer;
+}
+.drv-row-text {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+}
+.drv-t {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 15px;
+    font-weight: 700;
+}
+.drv-u {
+    font-size: 12.5px;
+    color: rgba(244, 242, 250, 0.62);
+}
