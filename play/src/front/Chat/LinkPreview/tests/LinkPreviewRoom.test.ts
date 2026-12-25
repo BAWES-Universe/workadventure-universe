@@ -1,0 +1,194 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+
+// The tests run Svelte's server build; the card's buttons and later updates need the client one
+// eslint-disable-next-line svelte/no-svelte-internal
+vi.mock("svelte", async () => await import("svelte/internal"));
+vi.mock("../../../Connection/ConnectionManager", () => ({
+    connectionManager: { applications: [], youtubeToolActivated: true, goToSignIn: vi.fn() },
+}));
+vi.mock("../../../Stores/CoWebsiteStore", () => ({
+    coWebsites: { add: vi.fn() },
+    openedByPersonCoWebsite: <T>(coWebsite: T) => coWebsite,
+}));
+vi.mock("../../../WebRtc/CoWebsite/SimpleCoWebsite", () => ({ SimpleCoWebsite: class {} }));
+vi.mock("../../../WebRtc/CoWebsite/ArtifactCoWebsite", () => ({ ArtifactCoWebsite: class {} }));
+vi.mock("../../../Artifacts/artifactLinkCard", () => ({
+    artifactIdOfLink: () => undefined,
+    linkedArtifactCard: vi.fn(),
+}));
+vi.mock("../openChatLinkHere", () => ({ openChatLinkHere: vi.fn() }));
+vi.mock("../LinkPreviewFetcher", async () => {
+    const { writable } = await import("svelte/store");
+    return { fetchWebPreview: vi.fn(), fetchYoutubePreview: vi.fn(), playingChatVideoStore: writable(undefined) };
+});
+
+vi.mock("../../Components/Room/DirectChat/DirectPartnerStore", () => ({ DIRECT_PARTNER_CONTEXT: "partner" }));
+
+vi.mock("../../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.example" }));
+vi.mock("../../../Connection/LocalUserStore", () => ({ localUserStore: { getAuthToken: () => "token" } }));
+
+vi.mock("../../../Stores/UserInputStore", async () => {
+    const { writable } = await import("svelte/store");
+    return { lightboxOpenStore: writable(false) };
+});
+vi.mock("../../Components/Room/MessageActions/availableActions", () => ({ saveMessageFiles: vi.fn() }));
+
+const orbit = vi.hoisted(() => ({
+    signedIn: true,
+    adminOrigin: "https://orbit.example",
+    getRoomCard: vi.fn(),
+    getLiveView: vi.fn(),
+}));
+vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: orbit }));
+
+const game = vi.hoisted(() => ({
+    goToRoom: vi.fn(),
+    peers: undefined as unknown as { set: (boxes: unknown[]) => void },
+}));
+vi.mock("../../../Phaser/Game/GameManager", () => ({
+    gameManager: { getCurrentGameScene: () => ({ goToRoom: game.goToRoom }) },
+}));
+vi.mock("../../../Stores/GameSceneStore", async () => {
+    const { writable } = await import("svelte/store");
+    return { gameSceneStore: writable({ roomUrl: "http://localhost:3000/@/u/w/lobby" }) };
+});
+vi.mock("../../../Stores/IsStreamingStore", async () => {
+    const { writable } = await import("svelte/store");
+    return { isLiveStreamingStore: writable(false) };
+});
+vi.mock("../../../Stores/MediaStore", async () => {
+    const { writable } = await import("svelte/store");
+    return { inJitsiStore: writable(false), inBbbStore: writable(false) };
+});
+vi.mock("../../../Stores/PeerStore", async () => {
+    const { writable } = await import("svelte/store");
+    const peers = writable<unknown[]>([]);
+    game.peers = peers;
+    return { videoStreamElementsStore: peers };
+});
+vi.mock("../../ChatSheetStore", async () => {
+    const { writable } = await import("svelte/store");
+    return { chatSheetLayoutStore: writable(true), chatSheetSnapStore: writable("half") };
+});
+vi.mock("../../../Components/Woka/WokaImage.svelte", () => import("./EmptyWoka.svelte"));
+vi.mock("../../../Administration/AnalyticsClient", () => ({ analyticsClient: { login: vi.fn() } }));
+vi.mock("../../../../i18n/i18n-svelte", async () => {
+    const { readable } = await import("svelte/store");
+    const words = (path: string): unknown =>
+        new Proxy(() => undefined, {
+            get: (_target, key) => words(path ? `${path}.${String(key)}` : String(key)),
+            apply: (_target, _this, args: unknown[]) =>
+                args[0] ? `${path} ${Object.values(args[0] as object).join(" ")}` : path,
+        });
+    const LL = readable(words(""));
+    return { LL, default: LL };
+});
+
+import { get } from "svelte/store";
+import { chatSheetSnapStore } from "../../ChatSheetStore";
+import LinkPreview from "../LinkPreview.svelte";
+import { fetchWebPreview } from "../LinkPreviewFetcher";
+import { forgetRoomCardAnswers } from "../roomCardData";
+
+const ROOM = `${window.location.origin}/@/u/w/diwaniya`;
+const open = { status: "open", room: { id: "r1", name: "Diwaniya" }, world: { name: "BAWES World" } };
+const omar = { uuid: "omar", name: "Omar", woka: ["https://files.example/a.png"], you: false, friend: false };
+
+describe("a room link in chat", () => {
+    let target: HTMLElement;
+    let card: LinkPreview | undefined;
+
+    beforeEach(() => {
+        forgetRoomCardAnswers();
+        orbit.getRoomCard.mockReset().mockResolvedValue(open);
+        orbit.getLiveView
+            .mockReset()
+            .mockResolvedValue({ available: true, places: [{ roomId: "r1", count: 1, people: [omar] }] });
+        game.goToRoom.mockReset();
+        game.peers.set([]);
+        chatSheetSnapStore.set("half");
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+    afterEach(() => {
+        card?.$destroy();
+        card = undefined;
+        target.remove();
+    });
+
+    async function show(props: Record<string, unknown> = {}) {
+        card = new LinkPreview({ target, props: { body: ROOM, linkHidden: true, ...props } });
+        // Orbit's answer and the live view arrive over a few turns
+        await new Promise<void>((resolve) => {
+            setTimeout(() => {
+                setTimeout(() => {
+                    resolve();
+                }, 0);
+            }, 0);
+        });
+        await tick();
+    }
+    const find = (testId: string) => target.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+    const click = async (testId: string) => {
+        find(testId)?.click();
+        await tick();
+    };
+
+    it("shows the room and who is there, and looks no page up", async () => {
+        await show();
+        expect(find("roomCard")?.textContent).toContain("Diwaniya");
+        expect(find("roomCard")?.textContent).toContain("BAWES World");
+        expect(find("roomCardPeople")?.textContent).toContain("Omar");
+        expect(fetchWebPreview).not.toHaveBeenCalled();
+    });
+
+    it("moves there on Visit, lowering the phone's chat", async () => {
+        await show();
+        await click("roomCardVisit");
+        expect(game.goToRoom).toHaveBeenCalledWith(ROOM);
+        expect(get(chatSheetSnapStore)).toBe("peek");
+    });
+
+    it("asks first while in a conversation", async () => {
+        game.peers.set([{ spaceUser: { name: "Lina" } }]);
+        await show();
+        await click("roomCardVisit");
+        expect(game.goToRoom).not.toHaveBeenCalled();
+        expect(target.textContent).toContain("Lina");
+        await click("roomCardStay");
+        expect(game.goToRoom).not.toHaveBeenCalled();
+        await click("roomCardVisit");
+        await click("roomCardLeave");
+        expect(game.goToRoom).toHaveBeenCalledWith(ROOM);
+    });
+
+    it("gives nothing away about a room the reader can't open", async () => {
+        orbit.getRoomCard.mockResolvedValue({ status: "unavailable" });
+        await show();
+        expect(find("roomCardClosed")?.textContent).toContain("lockedTitle");
+        expect(find("roomCardVisit")).toBeNull();
+        expect(orbit.getLiveView).not.toHaveBeenCalled();
+    });
+
+    it("asks a guest to sign in", async () => {
+        orbit.getRoomCard.mockResolvedValue({ status: "sign_in" });
+        await show();
+        expect(find("roomCardSignIn")).not.toBeNull();
+    });
+
+    it("keeps the link when Orbit doesn't answer, and opens it in this window", async () => {
+        orbit.getRoomCard.mockResolvedValue(undefined);
+        await show();
+        expect(find("roomCardFallback")?.textContent?.trim()).toBe(ROOM);
+        await click("roomCardFallback");
+        expect(game.goToRoom).toHaveBeenCalledWith(ROOM);
+    });
+
+    it("draws no second card for the room a Brick's reply already carries", async () => {
+        await show({ cardedRoomUrl: ROOM });
+        expect(target.textContent?.trim()).toBe("");
+        expect(orbit.getRoomCard).not.toHaveBeenCalled();
+    });
+});

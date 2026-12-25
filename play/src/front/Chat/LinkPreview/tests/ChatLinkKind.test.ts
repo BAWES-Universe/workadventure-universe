@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+// Room links have their own tests (RoomCard, LinkPreviewRoom)
+vi.mock("../roomLinkOfChat", () => ({ roomLinkOfChat: () => undefined }));
 vi.mock("../../../Connection/ConnectionManager", () => ({
     connectionManager: {
         youtubeToolActivated: true,
