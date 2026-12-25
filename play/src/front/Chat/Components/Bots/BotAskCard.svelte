@@ -633,6 +633,8 @@
         font-size: 13px;
         line-height: 18px;
         color: rgba(255, 255, 255, 0.62);
+        /* A web address has no spaces to wrap at, and all of it has to be read */
+        overflow-wrap: anywhere;
     }
     .ask-tick {
         display: grid;

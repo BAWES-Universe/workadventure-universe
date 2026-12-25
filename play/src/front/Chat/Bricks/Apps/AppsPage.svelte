@@ -56,7 +56,7 @@
     import { createDirectoryFeed } from "./DirectoryFeed";
     import MissingAppPage from "./MissingAppPage.svelte";
     import TeamAppsPage from "./TeamAppsPage.svelte";
-    import { IconPlanet, IconPlus, IconSearch, IconX } from "@wa-icons";
+    import { IconPlanet, IconChevronRight, IconPlus, IconSearch, IconX } from "@wa-icons";
 
     /**
      * The Apps page (game #2001, and every App on the list): the Apps the person connected, each with the Bricks that use it, a
@@ -513,27 +513,37 @@
     <AppsShell title={text.title()} backLabel={text.backToBricks()} {onBack} testId="appsPage">
         <div class="ap-wrap">
             <p class="ap-lead">{text.lead()}</p>
-            <label class="ap-search" data-testid="appsSearch">
-                <IconSearch font-size="18" />
-                <input
-                    type="search"
-                    bind:value={query}
-                    placeholder={total !== undefined
-                        ? words.searchCount({ count: formatCount(total, $locale) })
-                        : words.search()}
-                    aria-label={words.search()}
-                    data-testid="appsSearchInput"
-                />
-                {#if query !== ""}
-                    <button
-                        type="button"
-                        class="ap-clear"
-                        aria-label={words.clearSearch()}
-                        data-testid="appsSearchClear"
-                        on:click={clearSearch}><IconX font-size="16" /></button
-                    >
-                {/if}
-            </label>
+            <div class="ap-top">
+                <label class="ap-search" data-testid="appsSearch">
+                    <IconSearch font-size="18" />
+                    <input
+                        type="search"
+                        bind:value={query}
+                        placeholder={total !== undefined
+                            ? words.searchCount({ count: formatCount(total, $locale) })
+                            : words.search()}
+                        aria-label={words.search()}
+                        data-testid="appsSearchInput"
+                    />
+                    {#if query !== ""}
+                        <button
+                            type="button"
+                            class="ap-clear"
+                            aria-label={words.clearSearch()}
+                            data-testid="appsSearchClear"
+                            on:click={clearSearch}><IconX font-size="16" /></button
+                        >
+                    {/if}
+                </label>
+                <button type="button" class="ap-own" data-testid="appsAddOwnTop" on:click={() => (addingOwn = true)}>
+                    <span class="ap-own-ico"><IconPlus font-size="18" /></span>
+                    <span class="ap-own-tx">
+                        <span class="ap-own-t">{words.addCustomRow()}</span>
+                        <span class="ap-own-m">{words.addCustomRowHint()}</span>
+                    </span>
+                    <span class="ap-own-chev"><IconChevronRight font-size="18" /></span>
+                </button>
+            </div>
             {#if !searching && chips.length > 2}
                 <AppChips
                     {chips}
@@ -972,12 +982,74 @@
     .ap-more {
         padding: 4px;
     }
+    /* Search, and the way to add a custom App: under it on a phone, beside it where there is room */
+    .ap-top {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 6px;
+    }
+    .ap-own {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 56px;
+        margin: 0 2px;
+        padding: 8px 12px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.04);
+        font: inherit;
+        color: #fff;
+        text-align: start;
+        cursor: pointer;
+    }
+    .ap-own:focus-visible {
+        outline: 2px solid #a78bfa;
+        outline-offset: 2px;
+    }
+    @media (hover: hover) {
+        .ap-own:hover {
+            background: rgba(255, 255, 255, 0.08);
+        }
+    }
+    .ap-own-ico {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 32px;
+        height: 32px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #8629fc, #4156f6);
+    }
+    .ap-own-tx {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-width: 0;
+    }
+    .ap-own-t {
+        font-size: 14.5px;
+        font-weight: 700;
+    }
+    .ap-own-m {
+        font-size: 13px;
+        color: rgba(244, 242, 250, 0.64);
+    }
+    .ap-own-chev {
+        display: grid;
+        flex: none;
+        color: rgba(244, 242, 250, 0.56);
+    }
+    :global([dir="rtl"]) .ap-own-chev {
+        transform: scaleX(-1);
+    }
     .ap-search {
         display: flex;
         align-items: center;
         gap: 8px;
         min-height: 44px;
-        margin: 0 2px 6px;
+        margin: 0 2px;
         padding: 0 12px;
         border-radius: 12px;
         background: #0a0814;
