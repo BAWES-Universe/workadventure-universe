@@ -63,6 +63,11 @@ export interface AskField {
      * the viewer's own Brick.
      */
     app?: { botId: string; serverId: string; name: string };
+    /**
+     * The Brick's grant of the connected App that would act. The game finds that one App among the VIEWER's own and names its account
+     * from there ("From sara@noor.co on Gmail"): the account's address never travels in a card.
+     */
+    grant?: string;
     /** When the card closes and the time it was written, both on this server's clock: the game counts from when it got it. */
     expiresAt: number;
     now: number;
@@ -254,6 +259,8 @@ export interface CardFacts {
     buttons?: ButtonWords;
     /** A ready-made App's action: the card links to what the Brick may do with the App. */
     app?: { botId: string; serverId: string; name: string };
+    /** See AskField.grant. */
+    grant?: string;
     /** Drawn open, not folded to its first lines. */
     unfolded?: boolean;
     /** See AskField.sayYes. */
@@ -303,6 +310,7 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
         ...(facts.sayYes && !answer ? { sayYes: true, ...(facts.pay ? { pay: facts.pay } : {}) } : {}),
         ...(facts.checkAt ? { checkAt: facts.checkAt } : {}),
         ...(facts.app ? { app: { botId: facts.app.botId, serverId: facts.app.serverId, name: clip(facts.app.name, 120) } } : {}),
+        ...(facts.grant ? { grant: facts.grant } : {}),
         // A number the game can count from, whatever Orbit sent: a card without a usable end would be dropped there
         expiresAt: Number.isFinite(Date.parse(facts.action.reviewExpiresAt)) ? Date.parse(facts.action.reviewExpiresAt) : now,
         now,

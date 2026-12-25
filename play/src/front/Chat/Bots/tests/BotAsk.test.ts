@@ -56,6 +56,14 @@ describe("a card of a ready-made App's action (Ask, Do, Ignore)", () => {
     });
 });
 
+describe("which of the Brick's Apps a card is about", () => {
+    it("reads the grant, and nothing that is not an id", () => {
+        const read = (grant: unknown) => readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, grant }), 0)?.grant;
+        expect(read("g1")).toBe("g1");
+        for (const bad of [undefined, 7, "", "../x", "a".repeat(65)]) expect(read(bad)).toBeUndefined();
+    });
+});
+
 describe("readBotAsk", () => {
     it("reads that a payment asks for money", () => {
         const pay = { who: "Ali", amount: "5 KWD" };

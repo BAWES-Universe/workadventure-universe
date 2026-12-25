@@ -1761,3 +1761,162 @@ describe("the card's own words in Arabic", () => {
         }
     });
 });
+
+describe("the account's address on a waiting card", () => {
+    let target: HTMLElement;
+    let card: BotAskCard | undefined;
+    const ADDRESS = "sara@noor.co";
+    const gmail = (over: Record<string, unknown> = {}) => ({
+        id: "a1",
+        name: "Gmail",
+        source: "ready_made",
+        connected: true,
+        account: ADDRESS,
+        bricks: [{ botId: "bot1", botName: "Brick", serverId: "g1" }],
+        ...over,
+    });
+    /** A second Gmail of theirs, which keeps the account line on the small card */
+    const work = {
+        id: "a2",
+        name: "Work Gmail",
+        source: "ready_made",
+        connected: true,
+        account: "sara@work.example",
+        bricks: [],
+    };
+    const orbit = (...apps: unknown[]) => getMyApps.mockResolvedValue({ apps, bricks: [] });
+    const send = (over: Partial<BotAsk> = {}) => ask({ title: "Send email", actsAs: "Gmail", grant: "g1", ...over });
+    const line = () => target.querySelector('[data-testid="botAskActs"]');
+    const read = () =>
+        new Promise<void>((resolve) => {
+            setTimeout(resolve);
+        });
+    async function draw(value: BotAsk, props: Record<string, unknown> = {}) {
+        card?.$destroy();
+        card = drawCard(target, { ask: value, botName: "Brick", botId: "bot1", now: NOW, docked: true, ...props });
+        await read();
+        await tick();
+    }
+
+    beforeEach(() => {
+        target = document.createElement("div");
+        document.body.appendChild(target);
+        getMyApps.mockReset();
+        forgetMyApps();
+    });
+    afterEach(() => {
+        card?.$destroy();
+        card = undefined;
+        target.remove();
+    });
+
+    it.each([
+        ["the full card", false],
+        ["the small card", true],
+    ])("names it on %s, from the viewer's own Apps, and keeps it out of recordings", async (_what, compact) => {
+        orbit(gmail(), work);
+        await draw(send(), { compact });
+        expect(line()?.textContent?.trim()).toBe(`From ${ADDRESS} on Gmail`);
+        // Each name keeps its own direction inside a right-to-left line
+        expect([...(line()?.querySelectorAll("bdi") ?? [])].map((part) => part.textContent)).toEqual([
+            ADDRESS,
+            "Gmail",
+        ]);
+        expect(line()?.classList.contains("ph-no-capture")).toBe(true);
+    });
+
+    it("keeps “asks every time” beside it", async () => {
+        orbit(gmail());
+        await draw(send({ everyTime: true }));
+        expect(line()?.textContent?.replace(/\s+/g, " ").trim()).toMatch(new RegExp(`^From ${ADDRESS} on Gmail · .+`));
+    });
+
+    it("leaves the small card as it is where they have only one account, and names it on the full card", async () => {
+        orbit(gmail());
+        await draw(send(), { compact: true });
+        expect(line()).toBeNull();
+        await draw(send(), { compact: false });
+        expect(line()?.textContent?.trim()).toBe(`From ${ADDRESS} on Gmail`);
+    });
+
+    it.each([
+        ["an Orbit that sends no address", send(), gmail({ account: undefined })],
+        ["a bot server that names no grant", send({ grant: undefined }), gmail()],
+        ["a grant that is not one of theirs (someone else's App)", send({ grant: "g9" }), gmail()],
+        ["another Brick's grant", send(), gmail({ bricks: [{ botId: "bot2", botName: "B", serverId: "g1" }] })],
+        ["another App under that grant", send({ actsAs: "Calendar" }), gmail()],
+        ["a sign-in that was lost", send(), gmail({ reconnectRequired: true })],
+        ["an App not signed in", send(), gmail({ connected: false })],
+        ["an address that hides characters", send(), gmail({ account: "sara\u202E@noor.co" })],
+    ])("keeps the App's name for %s", async (_what, value, app) => {
+        orbit(app);
+        await draw(value);
+        expect(line()?.textContent).toContain("Uses");
+        expect(target.textContent).not.toContain("noor.co");
+        expect(line()?.classList.contains("ph-no-capture")).toBe(false);
+    });
+
+    it("takes the ready-made App's grant from a bot server that sends only that", async () => {
+        orbit(gmail());
+        await draw(send({ grant: undefined, app: { botId: "bot1", serverId: "g1", name: "Gmail" } }));
+        expect(line()?.textContent).toContain(ADDRESS);
+    });
+
+    it("never names an address read before this card, nor after a read that failed", async () => {
+        orbit(gmail());
+        await loadMyApps();
+        // Since then the App was connected with another account, and this card's own read has not ended
+        let answer: (value: unknown) => void = () => undefined;
+        getMyApps.mockReturnValueOnce(
+            new Promise((resolve) => {
+                answer = resolve;
+            })
+        );
+        await draw(send());
+        expect(target.textContent).not.toContain(ADDRESS);
+        answer({ apps: [gmail({ account: "new@noor.co" })], bricks: [] });
+        await read();
+        await tick();
+        expect(line()?.textContent).toContain("new@noor.co");
+
+        getMyApps.mockRejectedValue(new Error("down"));
+        const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await draw(send({ id: "act_2" }));
+        expect(line()?.textContent?.trim()).toBe("Uses Gmail account");
+        warned.mockRestore();
+    });
+
+    it("says only the App's name once the card has ended", async () => {
+        orbit(gmail());
+        await draw(send({ answer: { option: "approve" } }), { docked: false });
+        expect(line()?.textContent).toContain("Uses Gmail account");
+        expect(target.textContent).not.toContain(ADDRESS);
+        expect(getMyApps).not.toHaveBeenCalled();
+    });
+
+    it("takes no tap for a moment when the address arrives on the small card", async () => {
+        let answer: (value: unknown) => void = () => undefined;
+        getMyApps.mockReturnValueOnce(
+            new Promise((resolve) => {
+                answer = resolve;
+            })
+        );
+        const onTap = vi.fn(() => Promise.resolve(true));
+        await draw(send(), { compact: true, onTap });
+        expect(line()?.textContent?.trim()).toBe("Uses Gmail account");
+        const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5_000);
+        answer({ apps: [gmail(), work], bricks: [] });
+        await read();
+        await tick();
+        expect(line()?.textContent).toContain(ADDRESS);
+        target.querySelector<HTMLElement>('[data-option="approve"]')?.click();
+        expect(onTap).not.toHaveBeenCalled();
+        later.mockRestore();
+    });
+
+    it("has both names in the Arabic line, each in its own direction", () => {
+        loadLocale("ar-SA");
+        const text = i18nObject("ar-SA").chat.botAsk.accountFrom({ account: "⁨sara@noor.co⁩", app: "⁨Gmail⁩" });
+        expect(text).toBe("من ⁨sara@noor.co⁩ على ⁨Gmail⁩");
+    });
+});

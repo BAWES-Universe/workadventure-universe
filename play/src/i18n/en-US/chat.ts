@@ -1080,6 +1080,7 @@ const chat: BaseTranslation = {
     botAsk: {
         needsAnswer: "{name} needs your answer",
         usesAccount: "Uses {account} account",
+        accountFrom: "From {account} on {app}",
         asksEveryTime: "Asks every time",
         showAllDetails: "Show all {count} details",
         showLess: "Show less",

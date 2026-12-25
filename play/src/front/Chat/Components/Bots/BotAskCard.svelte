@@ -2,6 +2,8 @@
     import { onDestroy, tick } from "svelte";
     import {
         askGlance,
+        askGrant,
+        cardAccount,
         endedAsk,
         closesSoon,
         isolate,
@@ -14,6 +16,7 @@
     } from "../../Bots/BotAsk";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { loadMyApps, myAppsFailed, myAppsStore } from "../../Bricks/Apps/AppsStore";
+    import { KEEP_OUT_OF_RECORDINGS } from "../../../Administration/AnalyticsPrivacy";
     import BotAskWords from "./BotAskWords.svelte";
     import {
         IconAlertTriangle,
@@ -53,6 +56,8 @@
      * gets something, how much or whose account opens the full one by itself. A menu (`ask.menu`) is only ever the bar.
      * Whose account is left out where the person's Apps show they have only that one of the App (`knowsOneAccount`): a list
      * read before counts for the card's first moment, after that only a read made for this card.
+     * A pinned card that waits names the account's address too, where the viewer's own App gives one (`cardAccount`): only
+     * from a read made for this card, so an account since replaced is never named.
      */
     export let compact = false;
     /** Sends a tap. Resolves false when it could not be sent. */
@@ -120,14 +125,14 @@
     let turn = 0;
 
     /** What a card says. Its who and how much line going away, as "say yes" does, is nothing new; a different one is. */
-    function factsOf(card: BotAsk, pay: BotAsk["pay"]): string {
+    function factsOf(card: BotAsk, pay: BotAsk["pay"], address: string | undefined): string {
         const kept = pay ?? lastPay.get(card.id);
         lastPay.set(card.id, kept);
-        return JSON.stringify([card.id, card.title, card.actsAs, card.lines, kept]);
+        return JSON.stringify([card.id, card.title, card.actsAs, address, card.lines, kept]);
     }
 
-    function sawFull(card: BotAsk, pay: BotAsk["pay"]) {
-        const facts = factsOf(card, pay);
+    function sawFull(card: BotAsk, pay: BotAsk["pay"], address: string | undefined) {
+        const facts = factsOf(card, pay, address);
         lookedAt.set(card.id, facts);
         shownFull.add(facts);
     }
@@ -161,7 +166,7 @@
             return;
         }
         tight = tall;
-        const facts = factsOf(ask, glance.pay);
+        const facts = factsOf(ask, glance.pay, account);
         const news = lookedAt.get(ask.id) !== facts;
         lookedAt.set(ask.id, facts);
         if (tight && (news || (grew && !shownFull.has(facts))) && glance.essential) {
@@ -212,7 +217,7 @@
     // The buttons move as the small card, the slim bar and the full card take each other's place: no tap for a moment. A
     // menu is only ever the bar on a short chat, so a double tap on Open picks nothing as the sheet rises
     $: drawn = !docked || !open ? "" : !compact ? "full" : ask.menu || tight ? "bar" : "small";
-    $: if (drawn === "full") sawFull(ask, glance.pay);
+    $: if (drawn === "full") sawFull(ask, glance.pay, account);
     let wasDrawn = "";
     $: if (drawn !== wasDrawn) {
         if (wasDrawn && drawn) deafUntil = Date.now() + CHANGED_WAIT_MS;
@@ -248,7 +253,7 @@
     // line shows. "done": the read has ended.
     const readFor = new Set<string>();
     let reads = new Map<string, "late" | "done">();
-    $: if (small && ask.actsAs && !readFor.has(ask.id)) {
+    $: if ((small || (docked && open && !!askGrant(ask))) && ask.actsAs && !readFor.has(ask.id)) {
         readFor.add(ask.id);
         readApps(ask.id);
     }
@@ -266,15 +271,20 @@
     $: settling = !!ask.actsAs && !!(ask.app?.botId ?? botId) && !reads.has(ask.id);
     // Not known, not read in time, or the last read failed: the small card says whose account it uses
     $: oneAccount = reads.get(ask.id) !== "late" && !$myAppsFailed && knowsOneAccount(shown, botId, $myAppsStore);
-    // The line leaving or coming moves what is on the small card: no tap for a moment
-    let lineWas: { id: string; one: boolean } | undefined;
+    // The account's address, once the read made for this card has ended: never one read before, nor after a failed read
+    $: account =
+        docked && open && reads.get(ask.id) === "done" && !$myAppsFailed
+            ? cardAccount(shown, botId, $myAppsStore)
+            : undefined;
+    // The line leaving, coming or saying more moves what is on the small card: no tap for a moment
+    let lineWas: { id: string; one: boolean; account: string | undefined } | undefined;
     $: {
         if (lineWas?.id !== ask.id) lineCame = false;
-        else if (lineWas.one !== oneAccount) {
+        else if (lineWas.one !== oneAccount || (!oneAccount && lineWas.account !== account)) {
             lineCame = !oneAccount;
             if (drawn === "small") deafUntil = Date.now() + CHANGED_WAIT_MS;
         }
-        lineWas = { id: ask.id, one: oneAccount };
+        lineWas = { id: ask.id, one: oneAccount, account };
     }
 
     // The rows of a pinned card that come and go: each shifts what is under the finger either way, so no tap for a moment.
@@ -301,6 +311,7 @@
         ? JSON.stringify([
               shown,
               oneAccount,
+              account,
               settling,
               failed,
               soon,
@@ -470,8 +481,12 @@
                 >
                 <b class="ask-title"><bdi>{shown.title}</bdi></b>
                 {#if shown.actsAs && !oneAccount}
-                    <span class="ask-acts" data-testid="botAskActs"
-                        ><BotAskWords text={$LL.chat.botAsk.usesAccount({ account: isolate(shown.actsAs) })} /></span
+                    <span class="ask-acts {account ? KEEP_OUT_OF_RECORDINGS : ''}" data-testid="botAskActs"
+                        ><BotAskWords
+                            text={account
+                                ? $LL.chat.botAsk.accountFrom({ account: isolate(account), app: isolate(shown.actsAs) })
+                                : $LL.chat.botAsk.usesAccount({ account: isolate(shown.actsAs) })}
+                        /></span
                     >
                 {/if}
             </div>
@@ -683,9 +698,14 @@
                 {/if}
                 <b class="ask-title"><bdi>{shown.title}</bdi></b>
                 {#if shown.actsAs || shown.everyTime}
-                    <span class="ask-acts" data-testid="botAskActs">
+                    <span class="ask-acts {account ? KEEP_OUT_OF_RECORDINGS : ''}" data-testid="botAskActs">
                         {#if shown.actsAs}<BotAskWords
-                                text={$LL.chat.botAsk.usesAccount({ account: isolate(shown.actsAs) })}
+                                text={account
+                                    ? $LL.chat.botAsk.accountFrom({
+                                          account: isolate(account),
+                                          app: isolate(shown.actsAs),
+                                      })
+                                    : $LL.chat.botAsk.usesAccount({ account: isolate(shown.actsAs) })}
                             />{/if}
                         {#if shown.actsAs && shown.everyTime}
                             ·

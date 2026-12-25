@@ -1021,6 +1021,23 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
         expect(card.app).toEqual({ botId: 'b1', serverId: 'g1', name: 'Gmail' });
     });
 
+    it("says which of the Brick's Apps would act, for a connected one, and never an account's address", async () => {
+        const entry = { ...LABEL_ENTRY, connectionId: 'c1' };
+        const t = setup({ entry, verdict: ASK_LABEL });
+        await t.approvals.propose(labelInput({ entry }));
+        expect(field(t.sent[0].content).grant).toBe('g1');
+        await t.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        // The card rebuilt after the tap names it too
+        expect(field(t.sent.at(-1)!.content).grant).toBe('g1');
+        expect(Object.keys(field(t.sent[0].content))).not.toContain('account');
+
+        // A Brick's own server is nobody's App: nothing to name
+        const own = setup({ entry: LABEL_ENTRY, verdict: ASK_LABEL });
+        await own.approvals.propose(labelInput());
+        expect(field(own.sent[0].content).grant).toBeUndefined();
+    });
+
     it('checks that action again in its own App before it runs', async () => {
         const t = setup({ entry: LABEL_ENTRY, verdict: ASK_LABEL });
         await t.approvals.propose(labelInput());

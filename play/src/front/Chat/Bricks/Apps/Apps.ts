@@ -45,6 +45,11 @@ export interface MyApp {
     switchedOff?: boolean;
     /** Orbit's picture path of its logo (see AppLogo), or null when the list has none. Absent from an older Orbit. */
     logo?: string | null;
+    /**
+     * The email or handle the App reports for the signed-in account; only ever the viewer's own. Absent when the App gives
+     * none, or from an older Orbit.
+     */
+    account?: string;
 }
 
 export interface BrickChoice {
@@ -142,6 +147,13 @@ const isRaw = (value: unknown): value is Raw => !!value && typeof value === "obj
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
 const count = (value: unknown): number | undefined =>
     typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+// An account's address is shown whole or not at all: never cut, and never with a character that hides or reorders text
+const ACCOUNT_MAX = 320;
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const address = (value: unknown): string | undefined => {
+    const found = text(value)?.trim();
+    return found && [...found].length <= ACCOUNT_MAX && !HIDDEN.test(found) ? found : undefined;
+};
 const when = (value: unknown): string | null =>
     typeof value === "string" && !Number.isNaN(new Date(value).getTime()) ? value : null;
 
@@ -206,6 +218,7 @@ export function parseMyApp(value: unknown): MyApp | undefined {
         bricks,
         switchedOff: value.switchedOff === true,
         logo: logoPath(value.logo),
+        account: address(value.account),
     };
 }
 

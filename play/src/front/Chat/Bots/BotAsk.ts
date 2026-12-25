@@ -107,6 +107,8 @@ export interface BotAsk {
      * link to what the Brick may do with it. Shown only on the viewer's own Brick, while the card waits.
      */
     app?: BotAskApp;
+    /** The Brick's grant of the connected App that would act: how the viewer's own App is found, to name its account. */
+    grant?: string;
     /** When the card closes, on THIS device's clock. */
     expiresAt: number;
     /** How long a card waits, for "No answer in 10 min". */
@@ -293,6 +295,7 @@ function parseAskField(field: unknown, receivedAt: number): BotAsk | undefined {
         pay: isQuestion ? undefined : parsePay(o.pay),
         checkAt: parseCheckAt(o.checkAt),
         app: isQuestion ? undefined : parseApp(o.app),
+        grant: !isQuestion && typeof o.grant === "string" && ID.test(o.grant) ? o.grant : undefined,
         expiresAt: receivedAt + (o.expiresAt - o.now),
         receivedAt,
         waitMinutes,
@@ -474,6 +477,22 @@ export function knowsOneAccount(ask: BotAsk, botId: string | undefined, apps: My
         if (other.source === "link" || !theirs || (used.logo && other.logo === used.logo)) return false;
         return !theirs.includes(name) && !name.includes(theirs);
     });
+}
+
+/** The grant a card names, of the Brick that asks: from a bot server that does not send `grant`, the ready-made App's. */
+export const askGrant = (ask: BotAsk): string | undefined => ask.grant ?? ask.app?.serverId;
+
+/**
+ * The address of the account the card would use ("From sara@noor.co on Gmail"), from the VIEWER's own Apps and never from
+ * the card: the one App of theirs whose grant to this Brick the card names, signed in and working. Undefined, and the card
+ * keeps the App's name, for anyone else's account, an App that gives no address and a card that names no grant.
+ */
+export function cardAccount(ask: BotAsk, botId: string | undefined, apps: MyApp[] | undefined): string | undefined {
+    const brickId = ask.app?.botId ?? botId;
+    const grant = askGrant(ask);
+    if (!apps || !ask.actsAs || !brickId || !grant) return undefined;
+    const used = apps.find((app) => app.bricks.some((brick) => brick.botId === brickId && brick.serverId === grant));
+    return used && used.name === ask.actsAs && used.connected && !used.reconnectRequired ? used.account : undefined;
 }
 
 /** `oneAccount`: the card's account is the only one of its App (`knowsOneAccount`), so the small card leaves it out. */

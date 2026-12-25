@@ -1342,6 +1342,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     botAsk: {
         needsAnswer: "{name} بحاجة إلى إجابتك",
         usesAccount: "يستخدم حساب {account}",
+        accountFrom: "من {account} على {app}",
         asksEveryTime: "يسأل في كل مرة",
         showAllDetails: "عرض كل التفاصيل ({count})",
         showLess: "عرض أقل",

@@ -563,6 +563,7 @@ export class ToolApprovals {
                 ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : {}),
                 ...(said.unfolded ? { unfolded: true } : {}),
                 ...appOf(entry, botId),
+                ...grantOf(entry),
             };
             const typed = privateTurn();
             const card: Card = {
@@ -1066,6 +1067,7 @@ export class ToolApprovals {
             notReviewed,
             waitMinutes: wait,
             ...(entry ? appOf(entry, botId) : {}),
+            ...(entry ? grantOf(entry) : {}),
         };
         // Read back, not guessed: only a card kept as everyone's is (the Brick may have restarted since a held turn asked)
         const audience = nearby ? await this.deps.cardAudience?.read(id).catch(() => null) : null;
@@ -1783,6 +1785,9 @@ const approvedAtOf = (action: SavedAction): number | undefined => {
 
 const appOf = (entry: ToolServerEntry, botId: string): { app?: { botId: string; serverId: string; name: string } } =>
     entry.readyMade && entry.serverName ? { app: { botId, serverId: entry.serverId, name: entry.serverName } } : {};
+
+/** Which of the Brick's Apps would act, for a connected one (a Brick's own server is nobody's account to name). */
+const grantOf = (entry: ToolServerEntry): { grant?: string } => (entry.connectionId ? { grant: entry.serverId } : {});
 
 /** The gate's question for a saved call: the same person, in a direct message, with the tool as it is now. */
 function gateCall(botId: string, toolName: string, entry: ToolServerEntry, person: Asker, args?: Record<string, unknown>): GateCall {

@@ -69,6 +69,14 @@ describe("reading Orbit's answers about apps (#2001)", () => {
         expect(parseMyApp(app())?.logo).toBeNull();
     });
 
+    it("reads the account's address whole, or not at all", () => {
+        expect(parseMyApp(app({ account: " sara@noor.co " }))?.account).toBe("sara@noor.co");
+        const long = `${"a".repeat(312)}@noor.co`;
+        expect(parseMyApp(app({ account: long }))?.account).toBe(long);
+        for (const bad of [undefined, "", "  ", 7, `a${long}`, "sara\u202E@noor.co", "sara\n@noor.co"])
+            expect(parseMyApp(app({ account: bad }))?.account).toBeUndefined();
+    });
+
     it("does not read an app that is not one, or a list with one row it cannot read", () => {
         expect(parseMyApp(null)).toBeUndefined();
         expect(parseMyApp({ ...app(), id: "" })).toBeUndefined();
