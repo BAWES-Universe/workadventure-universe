@@ -164,6 +164,8 @@ describe("an app's sign-in return page", () => {
         ran.say({ type: "universe-sign-in-here", page: "gone" });
         ran.after(1000);
         ran.after(10000);
+        ran.after(1000);
+        expect(ran.line.textContent).toContain("Reload your Universe page");
         ran.say({ type: "universe-sign-in-here", page: "two" });
         ran.after(1000);
         expect(ran.posted.at(-1)).toMatchObject({ type: "universe-sign-in-return", page: "two" });
@@ -171,6 +173,19 @@ describe("an app's sign-in return page", () => {
         ran.say({ type: "universe-sign-in-finished", page: "two", ok: true });
         expect(ran.location.replace).toHaveBeenCalledWith("/oauth-popup-callback.html?oauth=success");
         expect(ran.close).not.toHaveBeenCalled();
+    });
+
+    it("waits a moment more before passing on, so an answer held up by a sleeping computer counts", () => {
+        const ran = run(signInHandOverPage({ state: "s", code: "c" }), null);
+        ran.say({ type: "universe-sign-in-here", page: "one" });
+        ran.after(1000);
+        ran.after(10000);
+        ran.say({ type: "universe-sign-in-got", page: "one" });
+        ran.after(1000);
+        const sent = ran.posted.length;
+        ran.say({ type: "universe-sign-in-here", page: "two" });
+        ran.after(1000);
+        expect(ran.posted).toHaveLength(sent);
     });
 
     it("never sends a return again once a page that took it went silent", () => {
