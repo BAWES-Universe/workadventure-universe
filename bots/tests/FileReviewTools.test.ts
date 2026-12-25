@@ -294,3 +294,23 @@ describe('words that came from the content of a file', () => {
         expect(question).toContain('.docx');
     });
 });
+
+describe('what the Brick reads back of a stopped review', () => {
+    it('has every problem with its place, also for a file with problems and no note', () => {
+        const review = view({
+            status: 'stopped',
+            stopReason: 'allowance',
+            reviewed: 3,
+            findings: 3,
+            items: [
+                { name: 'b.pdf', state: 'reviewed', reason: null, note: null, findings: 1, problems: [{ text: 'no sign-off date', page: 4, tab: null, onComputer: false }] },
+                { name: 'c.xlsx', state: 'reviewed', reason: null, note: 'Two issues.', findings: 2, problems: [{ text: 'tab is empty', page: null, tab: 3, onComputer: false }] },
+                { name: 'd.pdf', state: 'reviewed', reason: null, note: null, findings: 0, problems: [] },
+            ],
+        });
+        const read = formatReviewResult(READ_REVIEW_TOOL, { review });
+        expect(read).toContain('- "b.pdf" (1 problems)\n  · "no sign-off date" (page 4)');
+        expect(read).toContain('- "c.xlsx" (2 problems): "Two issues."\n  · "tab is empty" (tab 3)');
+        expect(read).not.toContain('"d.pdf"');
+    });
+});

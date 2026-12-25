@@ -149,6 +149,39 @@ describe('the review cards in a direct chat', () => {
         }
     });
 
+    it('does not try a waiting message again once its finished review is in the chat', async () => {
+        for (const finish of [true, false]) {
+            const client = makeClient();
+            client.sendText.mockRejectedValue(new Error('refused'));
+            const deps = makeDeps();
+            deps.reply = vi.fn(reviewing(finish));
+            const bridge = new MatrixDmBridge(config, client, deps);
+            const again = vi.spyOn(bridge as any, 'rememberWaiting').mockResolvedValue(undefined);
+            await (bridge as any).handleMessage(message('check all of these'), true);
+            const done = contents(client).filter((content) => content['universe.review']?.card === 'finished');
+            expect(done).toHaveLength(finish ? 1 : 0);
+            if (finish) expect(done[0]['universe.review'].alone).toBe(true);
+            expect(again).toHaveBeenCalledTimes(finish ? 0 : 1);
+        }
+    });
+
+    it('shows the cards of a review carried on while saying how an approved action ended', async () => {
+        for (const words of ['Created it. Here is the review.', '']) {
+            const client = makeClient();
+            const deps = makeDeps();
+            deps.reply = vi.fn(async (...args: unknown[]) => ({ ...(await (reviewing(true) as (...all: unknown[]) => Promise<object>)(...args)), text: words }));
+            const bridge = new MatrixDmBridge(config, client, deps);
+            await (bridge as any).botForRoom(ROOM, true);
+            (bridge as any).roomMembers.set(ROOM, new Set([ALICE, BOT_USER]));
+            await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+            const sent = contents(client);
+            const done = sent.filter((content) => content['universe.review']?.card === 'finished');
+            expect(done).toHaveLength(1);
+            expect(done[0]['universe.review'].alone).toBe(words ? undefined : true);
+            expect(sent.filter((content) => content['universe.review.notes'])).toHaveLength(1);
+        }
+    });
+
     it('shows no card and no notes once someone else is in the chat', async () => {
         const client = makeClient([ALICE, BOT_USER, BOB]);
         const deps = makeDeps();

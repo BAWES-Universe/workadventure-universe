@@ -333,7 +333,15 @@ export function formatReviewResult(name: string, result: Record<string, unknown>
 }
 
 function formatReview(name: string, result: Record<string, unknown>, review: ReviewView): string {
-    const notes = review.items.filter((item) => item.state === 'reviewed' && item.note).map((item) => `- ${quoted(item.name)}${item.findings ? ` (${item.findings} problems)` : ''}: ${quoted(item.note ?? '')}`);
+    // A file with problems and no note is still in it: the problems are often the only thing written down (a stopped review has no notes file to fall back on)
+    const notes = review.items
+        .filter((item) => item.state === 'reviewed' && (item.note || item.findings || item.problems.length))
+        .map((item) => {
+            const found = Math.max(item.findings, item.problems.length);
+            const head = `- ${quoted(item.name)}${found ? ` (${found} problems)` : ''}${item.note ? `: ${quoted(item.note)}` : ''}`;
+            const lines = item.problems.map((problem) => `  · ${quoted(problem.text)}${problem.page ? ` (page ${problem.page})` : problem.tab ? ` (tab ${problem.tab})` : ''}`);
+            return [head, ...lines].join('\n');
+        });
     switch (name) {
         case START_REVIEW_TOOL: {
             const head = result.resumed

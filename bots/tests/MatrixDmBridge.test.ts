@@ -5167,6 +5167,9 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(approvals.onPersonMessage).not.toHaveBeenCalled();
     });
 
+    // A review carried on in that reply shows its cards and notes, so the reply is asked for with the same two hooks as any other
+    const reviewHooks = { onReviewCard: expect.any(Function), onReviewNotes: expect.any(Function) };
+
     it('has the bot say how an approved action ended, as data and not as an instruction, once', async () => {
         deps.reply.mockResolvedValue({ text: 'Done: WEB-12 is filed.', media: [], keep: vi.fn() });
         await bridge.sayHowItEnded({
@@ -5218,7 +5221,7 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         await bridge.onEvent(message('hello'));
         deps.reply.mockResolvedValueOnce({ text: 'The budget file is now on the computer.', media: [] });
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use budget.xlsx on the computer', state: 'done', namesFile: true, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
-        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true, namesFile: true });
+        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true, namesFile: true, ...reviewHooks });
     });
 
     it('says the result of a file card as before while the chat is still only theirs', async () => {
@@ -5230,7 +5233,7 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
 
     it('marks that line as a note from the system, so nothing is learned about the person from it', async () => {
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
-        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true });
+        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true, ...reviewHooks });
     });
 
     it('does not say it worked when it may not have', async () => {

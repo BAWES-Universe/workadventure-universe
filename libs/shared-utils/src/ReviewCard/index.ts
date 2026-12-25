@@ -41,6 +41,11 @@ export const REVIEW_NOT_YET_MAX = 4;
 export const REVIEW_TEXT_MAX = 150;
 /** A file's path inside an archive: 255, the longest name the review record keeps. */
 export const REVIEW_PATH_MAX = 255;
+/**
+ * The most bytes a card and its plain words may take as written into an event: Matrix's 65,536 less room for the event's own envelope.
+ * The limits above are in characters, so long names in a script of three bytes a character can pass it: listed problems are then left to the notes file.
+ */
+export const REVIEW_CARD_BYTES_MAX = 56_000;
 
 export interface ReviewProblemLine {
     /** The file's name as it is shown (no folders). */

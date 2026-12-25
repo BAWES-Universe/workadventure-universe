@@ -311,6 +311,7 @@
                             <svelte:element
                                 this={canAct ? "button" : "div"}
                                 type={canAct ? "button" : undefined}
+                                role={canAct ? "button" : undefined}
                                 class="row"
                                 class:tap={canAct}
                                 on:click={() => canAct && open(problem)}

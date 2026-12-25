@@ -263,3 +263,17 @@ describe('what a card says is what happened', () => {
         expect(reviewStopped('b1', 'u1', 'rev-1', carryOn)).toBe(true);
     });
 });
+
+describe('a card fits one chat event', () => {
+    it('lists fewer problems when long names in a three-byte script would pass the limit, and counts the rest as more', () => {
+        const long = '檢'.repeat(150);
+        const items = Array.from({ length: 25 }, (_, i) => item(`${'夾'.repeat(100)}/${i}${long}.pdf`, { state: 'reviewed', findings: 1, problems: [{ text: long, page: 4, tab: null, onComputer: true }] }));
+        const card = reviewCardOf(view({ status: 'finished', reviewed: 25, found: 25, readHere: 25, notYet: [], findings: 25, items, cantRead: Array.from({ length: 8 }, () => ({ name: long, reason: 'locked' as const })) }), 'finished');
+        const body = reviewCardBody(card);
+        const asEdit = { msgtype: 'm.notice', body: `* ${body}`, 'm.new_content': { msgtype: 'm.notice', body, 'universe.review': card }, 'm.relates_to': { rel_type: 'm.replace', event_id: '$x'.repeat(22) } };
+        expect(Buffer.byteLength(JSON.stringify(asEdit))).toBeLessThan(60_000);
+        expect(card.problems.length).toBeGreaterThan(0);
+        expect(card.problems.length + card.problemsMore).toBe(25);
+        expect(parseReviewCard(JSON.parse(JSON.stringify(card)))).toEqual(card);
+    });
+});

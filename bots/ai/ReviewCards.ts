@@ -12,6 +12,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import {
     REVIEW_CANT_READ_MAX,
+    REVIEW_CARD_BYTES_MAX,
     REVIEW_CARD_VERSION,
     REVIEW_NOT_YET_MAX,
     REVIEW_PATH_MAX,
@@ -97,7 +98,7 @@ export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { 
         }
     }
     const running = review.status === 'running';
-    return {
+    const made: ReviewCard = {
         v: REVIEW_CARD_VERSION,
         card,
         review: review.id,
@@ -123,6 +124,19 @@ export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { 
         ...(extra.ask ? { ask: true as const } : {}),
         ...(extra.computer ? { computer: true as const } : {}),
     };
+    return fitted(made);
+}
+
+/** The bytes of a card as an edit of an earlier one carries it: the card once, its plain words twice. */
+const cardBytes = (card: ReviewCard): number => Buffer.byteLength(JSON.stringify(card)) + 2 * Buffer.byteLength(JSON.stringify(reviewCardBody(card)));
+
+/** A card too big for one chat event lists fewer problems: the rest are counted as "more", and are all in the notes file. */
+function fitted(card: ReviewCard): ReviewCard {
+    let out = card;
+    while (out.problems.length && cardBytes(out) > REVIEW_CARD_BYTES_MAX) {
+        out = { ...out, problems: out.problems.slice(0, -1), problemsMore: out.problemsMore + 1 };
+    }
+    return out;
 }
 
 /** The message's plain words, for an app that does not draw the card: names, numbers and marks only, so they read the same in every language. */
