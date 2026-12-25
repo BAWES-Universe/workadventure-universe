@@ -194,6 +194,7 @@ enum GuideTripState {
   GUIDE_ARRIVED = 2;
   GUIDE_LEFT = 3;
   GUIDE_ENDED = 4;
+  GUIDE_COMING = 5; // On the way to the person it was invited by, before the walk starts
 }
 
 // Why a guide left. Only read with GUIDE_LEFT.
@@ -219,6 +220,7 @@ message GuideTripMessage {
 
 enum GuideAnswer {
   GUIDE_STOP = 0;
+  GUIDE_COME = 1; // "Go with" on a guide's offer card. tripId is the offer's id
 }
 
 // The guided person's answer to their guide.
@@ -226,6 +228,7 @@ message GuideAnswerMessage {
   int32 guide = 1;
   string tripId = 2;
   GuideAnswer answer = 3;
+  int32 person = 4; // Set by the server from the sender
 }
 
 message LockGroupPromptMessage {
@@ -1612,6 +1615,14 @@ message SpaceMessage {
   optional uint32 voiceDurationMs = 13; // A voice note's length, measured by its sender
   repeated uint32 voiceWaveform = 14;   // A voice note's shape, 0 to 1024 per point (as Matrix writes it)
   optional string onlyFor = 15;         // What a bot sends in a reply to someone who was alone with it (#1993): the space user id of that person. The pusher delivers it to nobody else. Not set: everyone in the space, as before
+  optional SpaceMessageGuideOffer guideOffer = 16; // Only a bot sends it: a card offering another guide
+}
+
+// Another guide that can take the reader there, offered under a bot's words.
+message SpaceMessageGuideOffer {
+  string offerId = 1;
+  int32 guideUserId = 2;
+  string guideName = 3;
 }
 
 /**
