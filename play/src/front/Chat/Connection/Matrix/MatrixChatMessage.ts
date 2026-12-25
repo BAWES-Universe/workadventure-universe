@@ -1,3 +1,4 @@
+import type { ReviewCard } from "@workadventure/shared-utils/src/ReviewCard";
 import type { IContent, MatrixEvent, Room } from "matrix-js-sdk";
 import { Direction, EventStatus, EventType, MatrixEventEvent, MsgType, RelationType } from "matrix-js-sdk";
 import type { Readable, Writable } from "svelte/store";
@@ -32,6 +33,7 @@ import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
+import { readBotReview } from "../../Bots/BotReview";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type {
     ChatMessage,
@@ -249,6 +251,8 @@ export class MatrixChatMessage implements ChatMessage {
     readonly ask: Writable<BotAsk | undefined>;
     /** A bot's steps line (#1545): the bot server updates this one message while the bot works. */
     readonly steps: Writable<BotSteps | undefined>;
+    /** A long file review's card: the bot server updates it in place while it works. */
+    readonly review: Writable<ReviewCard | undefined>;
     /** What a bot heard in a voice note, when this message is the notice that carries it (never drawn). */
     readonly transcriptOf: NoteTranscriptNotice | undefined;
     readonly transcriptNotice: boolean;
@@ -295,6 +299,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.newJobOffer = cards.newJobOffer;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
+        this.review = writable(readBotReview(event.getSender(), this.stepsContent()));
         this.transcriptOf = readNoteTranscript(event.getSender(), this.stepsContent());
         this.transcriptNotice = this.transcriptOf !== undefined;
         this.ask = writable(readBotAsk(event.getSender(), this.stepsContent(), this.latestContentReceivedAt()));
@@ -761,6 +766,7 @@ export class MatrixChatMessage implements ChatMessage {
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
             get(this.steps) ||
+            get(this.review) ||
             get(this.ask)
         );
     }
@@ -1137,6 +1143,13 @@ export class MatrixChatMessage implements ChatMessage {
         if (!sender || sender !== this.event.getSender()) return;
         const steps = readBotSteps(sender, newContent);
         if (steps) this.steps.set(steps);
+    }
+
+    /** An update of a review card: only its own sender can change it. */
+    public modifyReview(sender: string | undefined, newContent: Record<string, unknown> | undefined) {
+        if (!sender || sender !== this.event.getSender()) return;
+        const review = readBotReview(sender, newContent);
+        if (review) this.review.set(review);
     }
 
     /**

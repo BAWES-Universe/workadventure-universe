@@ -2038,8 +2038,13 @@ export class AdminApiService {
     }
 
     /** One file of the review went through (or could not be read), with its short note. */
-    keepReviewItem(viaBotId: string, userId: string, reviewId: string, item: { name: string; state: 'reviewed' | 'unreadable'; reason?: string; note?: string; findings?: number }, chatRef: string): Promise<ReviewAnswer> {
-        return this.reviewCall('post', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews/${encodeURIComponent(reviewId)}`, { userId, origin: { kind: 'dm', ref: chatRef }, action: 'item', ...item });
+    async keepReviewItem(viaBotId: string, userId: string, reviewId: string, item: { name: string; state: 'reviewed' | 'unreadable'; reason?: string; note?: string; findings?: number; problems?: Array<{ text: string; page?: number; tab?: number; onComputer?: boolean }> }, chatRef: string): Promise<ReviewAnswer> {
+        const route = `api/bots/${encodeURIComponent(viaBotId)}/file-reviews/${encodeURIComponent(reviewId)}`;
+        const body = { userId, origin: { kind: 'dm', ref: chatRef }, action: 'item', ...item };
+        const answer = await this.reviewCall('post', route, body);
+        // An Orbit from before problems had places refuses the field: the note and the count are still kept
+        if (answer.ok === false && answer.reason === 'bad_input' && item.problems) return this.reviewCall('post', route, { ...body, problems: undefined });
+        return answer;
     }
 
     /** The review ends: Orbit says finished only when every file it can read is reviewed, otherwise stopped, with the reason. */

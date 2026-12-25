@@ -669,3 +669,21 @@ describe("spreadsheet files", () => {
         expect(bytesMatchKind("excel", "a.xlsx", html)).toBe(false);
     });
 });
+
+describe("a tab's own number", () => {
+    it("counts the hidden tabs the viewer leaves out, as the file's other readers do", async () => {
+        const XLSX = await import("xlsx");
+        const book = XLSX.utils.book_new();
+        for (const name of ["Q1", "Secret", "Q3", "Q4"]) {
+            XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([[name]]), name);
+        }
+        book.Workbook = { Sheets: [{}, { Hidden: 1 }, {}, {}] };
+        const bytes = XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+        const sheets = await readSpreadsheet(bytes);
+        expect(sheets.map((sheet) => [sheet.name, sheet.tab])).toEqual([
+            ["Q1", 1],
+            ["Q3", 3],
+            ["Q4", 4],
+        ]);
+    });
+});

@@ -46,6 +46,18 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
         expect(out.summary).toMatch(/6 entries found; text extracted from 3, 2 not readable here.*none reviewed yet/);
     });
 
+    it('reads names the archive does not call UTF-8: UTF-8 bytes, an added UTF-8 name, else byte for byte', async () => {
+        const zip = makeZip([
+            { name: 'a', rawName: Buffer.from('العقود.txt', 'utf8'), data: 'one' },
+            { name: 'b', rawName: Buffer.from([0x63, 0x61, 0x66, 0x82, 0x2e, 0x74, 0x78, 0x74]), unicodeName: 'café.txt', data: 'two' },
+            { name: 'c', rawName: Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x74, 0x78, 0x74]), data: 'three' },
+        ]);
+        const text = (await readDocument(archive(), zip)).text!;
+        expect(text).toContain('[1] العقود.txt — extracted');
+        expect(text).toContain('[2] café.txt — extracted');
+        expect(text).toContain('[3] café.txt (2) — extracted');
+    });
+
     it('tells the place each file begins at, and that place is exactly where its text is', async () => {
         const zip = makeZip(Array.from({ length: 12 }, (_, i) => ({ name: `part-${String(i + 1).padStart(2, '0')}.txt`, data: `Body of part ${i + 1}. `.repeat(20) })));
         const out = await readDocument(archive(), zip);

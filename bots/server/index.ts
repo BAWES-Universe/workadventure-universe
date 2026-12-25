@@ -335,6 +335,10 @@ async function setupMatrix(): Promise<void> {
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
         rooms: botRegistry,
         uploadAttachment,
+        stopReview: async (botId, userUuid, reviewId, roomId) => {
+            const ended = await adminApiService.endFileReview(botId, userUuid, reviewId, 'you_stopped', roomId);
+            return ended.ok ? ended.review : null;
+        },
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
         waiting: botRegistry,
