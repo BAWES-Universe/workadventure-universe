@@ -243,6 +243,58 @@ describe("the card a bot shows before it changes something", () => {
         }
     });
 
+    const soonAsk = ask({ expiresAt: NOW + 45_000 });
+    const queued = { queuedClosingSoon: { at: 2, total: 2 } };
+    const fromApp = ask({ app: { name: "Linear", botId: "bot1", serverId: "s1" } });
+    it.each<[string, BotAsk, Record<string, unknown>, Record<string, unknown>]>([
+        ["More time, once given", soonAsk, {}, { ask: ask({ revision: 4 }) }],
+        ["the other card's warning", ask(), queued, { queuedClosingSoon: undefined }],
+        ["nobody reviewed it", ask({ notReviewed: true }), {}, { ask: ask({ revision: 4 }) }],
+        ["only you see this", ask({ private: true }), {}, { ask: ask({ revision: 4 }) }],
+        ["the App link going", fromApp, { onOpenApp: () => undefined }, { onOpenApp: undefined }],
+        ["the App link coming", fromApp, {}, { onOpenApp: () => undefined }],
+        ["a third answer", ask(), {}, { ask: ask({ revision: 4, options: [ask().options[0], ask().options[2]] }) }],
+    ])("takes no tap for a moment when a row leaves or comes: %s", async (_what, value, props, change) => {
+        vi.useFakeTimers();
+        try {
+            await show(value, { docked: true, ...props });
+            const approve = () => click(target.querySelector('[data-option="approve"]'));
+            shown?.$set(change);
+            await tick();
+            await approve();
+            await vi.advanceTimersByTimeAsync(400);
+            await approve();
+            expect(onTap).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(200);
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("takes no tap for a moment when the could-not-send line leaves", async () => {
+        vi.useFakeTimers();
+        try {
+            onTap.mockResolvedValueOnce(false);
+            await show(ask(), { docked: true });
+            const approve = () => click(target.querySelector('[data-option="approve"]'));
+            await approve();
+            await vi.advanceTimersByTimeAsync(600);
+            expect(byId("botAskSendFailed")).not.toBeNull();
+            shown?.$set({ ask: ask({ revision: 4 }) });
+            await tick();
+            expect(byId("botAskSendFailed")).toBeNull();
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(600);
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it.each([
         ["gains", {}, { sayYes: true }],
         ["loses", { sayYes: true }, {}],
@@ -675,6 +727,96 @@ describe("the card a bot shows before it changes something", () => {
             expect(onOpen).toHaveBeenCalledTimes(1);
         });
 
+        describe("only because of the account line", () => {
+            const apps = (...names: string[]) => ({
+                apps: names.map((name, i) => ({
+                    id: `a${i}`,
+                    name,
+                    source: "listed",
+                    connected: true,
+                    bricks: i === 0 ? [{ botId: "bot1", botName: "Linear SH", serverId: "s1" }] : [],
+                })),
+                bricks: [],
+            });
+            let answer: (value: unknown) => void = () => undefined;
+            let onOpen = vi.fn();
+            const wait = async (ms: number) => {
+                await vi.advanceTimersByTimeAsync(ms);
+            };
+            const approve = () => click(target.querySelector('[data-option="approve"]'));
+
+            beforeEach(() => {
+                vi.useFakeTimers();
+                onOpen = vi.fn();
+                // Taller than its room with the account line on it, and only then
+                vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+                    const line = this.querySelector<HTMLElement>('[data-testid="botAskActs"]');
+                    return this.classList.contains("ask-mini") && line && line.style.display !== "none" ? 300 : 0;
+                });
+                getMyApps.mockReturnValue(
+                    new Promise((resolve) => {
+                        answer = resolve;
+                    })
+                );
+            });
+            afterEach(() => {
+                vi.useRealTimers();
+            });
+
+            const draw = async (value: BotAsk) => {
+                await show(value, { docked: true, compact: true, botId: "bot1", onOpen }, true);
+                await wait(0);
+            };
+            const cards: Array<[string, BotAsk]> = [
+                ["a card", ask({ actsAs: "Linear" })],
+                ["a payment", payment({ actsAs: "Linear" })],
+            ];
+
+            it.each(cards)("never opens %s where the list, read soon, drops the line", async (_what, value) => {
+                await draw(value);
+                expect(onOpen).not.toHaveBeenCalled();
+                expect(byId("botAskActs")).not.toBeNull();
+                await approve();
+                expect(onTap).not.toHaveBeenCalled();
+                answer(apps("Linear"));
+                await wait(100);
+                expect(byId("botAskActs")).toBeNull();
+                expect(byId("botAskMini")).not.toBeNull();
+                await wait(1_000);
+                expect(onOpen).not.toHaveBeenCalled();
+                await approve();
+                expect(onTap).toHaveBeenCalledTimes(1);
+            });
+
+            it.each(cards)("opens %s once the read says the line stays", async (_what, value) => {
+                await draw(value);
+                expect(onOpen).not.toHaveBeenCalled();
+                answer(apps("Linear", "Work Linear"));
+                await wait(100);
+                expect(onOpen).toHaveBeenCalledTimes(1);
+                expect(byId("botAskOption")).toBeNull();
+            });
+
+            it.each(cards)("opens %s after its first moment where the read has not ended", async (_what, value) => {
+                await draw(value);
+                await wait(400);
+                await approve();
+                expect(onOpen).not.toHaveBeenCalled();
+                expect(onTap).not.toHaveBeenCalled();
+                await wait(200);
+                expect(onOpen).toHaveBeenCalledTimes(1);
+                expect(byId("botAskOption")).toBeNull();
+            });
+
+            it("opens at once a payment that is too tall without the line too", async () => {
+                vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+                    return this.classList.contains("ask-mini") ? 300 : 0;
+                });
+                await draw(payment({ actsAs: "Linear" }));
+                expect(onOpen).toHaveBeenCalledTimes(1);
+            });
+        });
+
         it("brings the buttons back when there is room again, taking no tap for a moment", async () => {
             await show(ask(), { docked: true, compact: true });
             await settle();
@@ -755,6 +897,81 @@ describe("the card a bot shows before it changes something", () => {
             later();
             await approve();
             expect(onTap).toHaveBeenCalledTimes(2);
+        });
+
+        describe("on a list read before", () => {
+            beforeEach(async () => {
+                getMyApps.mockResolvedValue(answer(mine));
+                await loadMyApps();
+                vi.useFakeTimers();
+            });
+            afterEach(() => {
+                vi.useRealTimers();
+            });
+            const wait = async (ms: number) => {
+                await vi.advanceTimersByTimeAsync(ms);
+            };
+            /** A read of Orbit the test ends by hand */
+            function slow() {
+                let done: (value: unknown) => void = () => undefined;
+                getMyApps.mockReturnValueOnce(
+                    new Promise((resolve) => {
+                        done = resolve;
+                    })
+                );
+                return async (value: unknown) => {
+                    done(value);
+                    await wait(0);
+                };
+            }
+
+            it("brings the line back after the card's first moment where its read is slow", async () => {
+                const orbit = slow();
+                await show(card(), small, true);
+                await wait(400);
+                expect(line()).toBeNull();
+                await wait(150);
+                expect(line()?.textContent).toContain("Uses Linear account");
+                await approve();
+                await wait(400);
+                await approve();
+                expect(onTap).not.toHaveBeenCalled();
+                await wait(200);
+                await approve();
+                expect(onTap).toHaveBeenCalledTimes(1);
+                // Then the read says one: the line goes, again with a moment without taps
+                shown?.$set({ ask: card({ revision: 4 }) });
+                await orbit(answer(mine));
+                expect(line()).toBeNull();
+                await approve();
+                expect(onTap).toHaveBeenCalledTimes(1);
+                await wait(600);
+                await approve();
+                expect(onTap).toHaveBeenCalledTimes(2);
+            });
+
+            it("changes nothing where its read is fast, and holds no tap longer", async () => {
+                await show(card(), small, true);
+                await wait(50);
+                expect(line()).toBeNull();
+                await wait(460);
+                expect(line()).toBeNull();
+                await approve();
+                expect(onTap).toHaveBeenCalledTimes(1);
+            });
+
+            it("does not take a read that was already on its way for this card's", async () => {
+                const before = slow();
+                const asked = loadMyApps();
+                const mineNow = slow();
+                await show(card(), small, true);
+                await before(answer(mine));
+                await asked;
+                await wait(600);
+                expect(line()).not.toBeNull();
+                await mineNow(answer(mine));
+                expect(line()).toBeNull();
+            });
         });
 
         it.each<[string, unknown[], Record<string, unknown>]>([
@@ -1274,13 +1491,19 @@ describe("the card a bot shows before it changes something", () => {
             expect(onOpen).toHaveBeenCalledTimes(1);
         });
 
-        it("takes a tap on a choice as soon as Open raised a menu", async () => {
+        it("takes no tap on a choice for a moment after Open raised a menu", async () => {
             vi.useFakeTimers({ toFake: ["Date"] });
             try {
                 await show(brickStartersCard(LL), { compact: true });
                 vi.setSystemTime(Date.now() + 2_000);
+                await click(byId("botAskOpen"));
                 (shown as unknown as { $set: (props: object) => void }).$set({ compact: false });
                 await tick();
+                await click(choices()[0]);
+                vi.setSystemTime(Date.now() + 400);
+                await click(choices()[0]);
+                expect(onTap).not.toHaveBeenCalled();
+                vi.setSystemTime(Date.now() + 200);
                 await click(choices()[0]);
                 expect(onTap).toHaveBeenCalledTimes(1);
             } finally {

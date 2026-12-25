@@ -51,7 +51,8 @@
      * A short chat (a phone's half-height sheet): a small card with the card's own buttons. "See all" raises the sheet to
      * the full card. Where the small card can't show whole, a slim bar with Open takes its place, and a card that says who
      * gets something, how much or whose account opens the full one by itself. A menu (`ask.menu`) is only ever the bar.
-     * Whose account is left out where the person's Apps show they have only that one of the App (`knowsOneAccount`).
+     * Whose account is left out where the person's Apps show they have only that one of the App (`knowsOneAccount`): a list
+     * read before counts for the card's first moment, after that only a read made for this card.
      */
     export let compact = false;
     /** Sends a tap. Resolves false when it could not be sent. */
@@ -76,14 +77,19 @@
     // A sent tap waits for the bot server's edit of the card. If none comes (the bot is resting, the tap was refused),
     // the card lets the person try again rather than staying shut.
     const EDIT_WAIT_MS = 10_000;
-    // A pinned card that has just appeared or changed to another one, whose buttons move as "say yes" comes or goes, or
-    // that gets a warning row, takes no tap for a moment: the tap was meant for what was there before
+    // A pinned card that has just appeared or changed to another one, whose buttons move as "say yes", an answer or a row
+    // comes or goes, takes no tap for a moment: the tap was meant for what was there before
     const CHANGED_WAIT_MS = 500;
     let deafUntil = 0;
     let editTimer: ReturnType<typeof setTimeout> | undefined;
     onDestroy(() => clearTimeout(editTimer));
+    const answersOf = (card: BotAsk) =>
+        JSON.stringify([card.options.map((option) => option.id), card.question?.choices.map((choice) => choice.id)]);
     $: if (ask !== seen) {
-        if (docked && (!seen || seen.id !== ask.id || !seen.sayYes !== !ask.sayYes))
+        if (
+            docked &&
+            (!seen || seen.id !== ask.id || !seen.sayYes !== !ask.sayYes || answersOf(seen) !== answersOf(ask))
+        )
             deafUntil = Date.now() + CHANGED_WAIT_MS;
         seen = ask;
         clearTimeout(editTimer);
@@ -147,7 +153,14 @@
         await tick();
         if (mine !== turn || !box) return;
         room = roomFor(box);
-        tight = box.scrollHeight > box.clientHeight + 1;
+        const tall = box.scrollHeight > box.clientHeight + 1;
+        // Where the account line alone may be too much and is not settled yet, the card waits as it is, taking no tap,
+        // and is looked at again once the line is settled
+        if (tall && settling && !(askGlance(shown, true).essential && tallWithoutLine(box))) {
+            lineCame ||= grew;
+            return;
+        }
+        tight = tall;
         const facts = factsOf(ask, glance.pay);
         const news = lookedAt.get(ask.id) !== facts;
         lookedAt.set(ask.id, facts);
@@ -155,6 +168,14 @@
             shownFull.add(facts);
             openFull();
         }
+    }
+
+    function tallWithoutLine(card: HTMLElement): boolean {
+        const line = card.querySelector<HTMLElement>('[data-testid="botAskActs"]');
+        line?.style.setProperty("display", "none");
+        const tall = card.scrollHeight > card.clientHeight + 1;
+        line?.style.removeProperty("display");
+        return tall;
     }
 
     /** Measures again when the room for the card changes: the sheet moved, the keyboard opened, the message box grew. */
@@ -189,8 +210,8 @@
     }
 
     // The buttons move as the small card, the slim bar and the full card take each other's place: no tap for a moment. A
-    // menu has no button that acts on the small screen, and takes its taps as soon as Open raised it
-    $: drawn = !docked || !open || ask.menu ? "" : !compact ? "full" : tight ? "bar" : "small";
+    // menu is only ever the bar on a short chat, so a double tap on Open picks nothing as the sheet rises
+    $: drawn = !docked || !open ? "" : !compact ? "full" : ask.menu || tight ? "bar" : "small";
     $: if (drawn === "full") sawFull(ask, glance.pay);
     let wasDrawn = "";
     $: if (drawn !== wasDrawn) {
@@ -222,14 +243,29 @@
             : [];
     $: pickedText = listOf(pickedNames, $locale);
 
-    // Their Apps are read once for each card the small card draws; until that ends, what was read before counts
+    // Their Apps are read once for each card the small card draws, behind any read already on its way. Until that ends,
+    // what was read before may leave the account line out only while the card takes no tap; then it is "late" and the
+    // line shows. "done": the read has ended.
     const readFor = new Set<string>();
+    let reads = new Map<string, "late" | "done">();
     $: if (small && ask.actsAs && !readFor.has(ask.id)) {
         readFor.add(ask.id);
-        loadMyApps().catch((e) => console.error(e));
+        readApps(ask.id);
     }
-    // Not known, or the last read failed: the small card says whose account it uses
-    $: oneAccount = !$myAppsFailed && knowsOneAccount(shown, botId, $myAppsStore);
+
+    function readApps(id: string) {
+        setTimeout(() => {
+            if (!reads.has(id)) reads = reads.set(id, "late");
+        }, CHANGED_WAIT_MS);
+        deafUntil = Math.max(deafUntil, Date.now() + CHANGED_WAIT_MS);
+        loadMyApps(true)
+            .then(() => (reads = reads.set(id, "done")))
+            .catch((e) => console.error(e));
+    }
+    // Whether the line stays is still open
+    $: settling = !!ask.actsAs && !!(ask.app?.botId ?? botId) && !reads.has(ask.id);
+    // Not known, not read in time, or the last read failed: the small card says whose account it uses
+    $: oneAccount = reads.get(ask.id) !== "late" && !$myAppsFailed && knowsOneAccount(shown, botId, $myAppsStore);
     // The line leaving or coming moves what is on the small card: no tap for a moment
     let lineWas: { id: string; one: boolean } | undefined;
     $: {
@@ -241,17 +277,38 @@
         lineWas = { id: ask.id, one: oneAccount };
     }
 
-    // The warning rows of a pinned card: when one appears it shifts what is under the finger, so no tap for a moment
-    $: warnings = docked && open ? [!!queuedClosingSoon, soon, failed, !!shown.notReviewed] : [];
-    let warned: boolean[] = [];
+    // The rows of a pinned card that come and go: each shifts what is under the finger either way, so no tap for a moment.
+    // "Only you see this" and the App link are on the full card alone, under its buttons.
+    $: rows =
+        docked && open
+            ? [
+                  !!queuedClosingSoon,
+                  soon,
+                  failed,
+                  !!shown.notReviewed,
+                  !compact && !!shown.private,
+                  !compact && !question && !!shown.app && !!onOpenApp,
+              ]
+            : [];
+    let rowsWere: boolean[] = [];
     $: {
-        if (warnings.some((on, i) => on && !warned[i])) deafUntil = Date.now() + CHANGED_WAIT_MS;
-        warned = warnings;
+        if (rows.some((on, i) => on !== rowsWere[i])) deafUntil = Date.now() + CHANGED_WAIT_MS;
+        rowsWere = rows;
     }
 
     // Anything that changes what the small card holds: it is measured again once drawn
     $: holds = small
-        ? JSON.stringify([shown, oneAccount, failed, soon, !!queuedClosingSoon, position?.total, headLine, $locale])
+        ? JSON.stringify([
+              shown,
+              oneAccount,
+              settling,
+              failed,
+              soon,
+              !!queuedClosingSoon,
+              position?.total,
+              headLine,
+              $locale,
+          ])
         : "";
     let heldBefore = "";
     function holding(now: string) {
