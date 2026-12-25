@@ -13,12 +13,14 @@ afterEach(async () => {
 /** The fake Orbit of the loop's tests, with the job routes the host uses. */
 function withJobs(fake: FakeOrbit) {
     const actions: string[] = [];
+    const labels: string[] = [];
     let jobs = 0;
     const o = Object.assign(fake, {
         running: [] as HandsJobRow[],
         startHandsJob: () => Promise.resolve({ ok: true as const, jobId: `job-0000000${++jobs}` }),
         computerJobAction: (_bot: string, _job: string, body: Record<string, unknown>) => {
             actions.push(String(body.action));
+            if (body.action === 'progress') labels.push(String(body.label));
             if (body.action === 'claim') {
                 if (body.seen !== 0 && body.seen !== fake.job.ownerEpoch) return Promise.resolve({ ok: false, reason: 'stale' });
                 if (body.seen !== 0) fake.job.ownerEpoch++;
@@ -33,20 +35,21 @@ function withJobs(fake: FakeOrbit) {
         cancelHandsJob: () => Promise.resolve(),
         handsEndingTold: () => Promise.resolve(),
     }) satisfies HostOrbit;
-    return { o, actions, jobs: () => jobs };
+    return { o, actions, labels, jobs: () => jobs };
 }
 
 function host(o: HostOrbit, run = 'r1') {
     const scripted = model();
     const sent: string[] = [];
+    const marks: string[] = [];
     const made = new BrickHandsHost({
         orbit: o,
         run,
-        brick: () => Promise.resolve({ model: scripted, chat: { say: (text) => void sent.push(text) } }),
+        brick: () => Promise.resolve({ model: scripted, chat: { say: (text) => void sent.push(text), mark: (what) => Promise.resolve(void marks.push(what)) } }),
         timing: { watchMs: 1_000_000, restMs: 0, beatMs: 1_000_000, retryMs: 10 },
     });
     hosts.push(made);
-    return { host: made, model: scripted, sent };
+    return { host: made, model: scripted, sent, marks };
 }
 
 const until = async (check: () => boolean) => {
@@ -56,14 +59,15 @@ const until = async (check: () => boolean) => {
 
 describe('the host of the Brick’s own work', () => {
     it('makes no job for talk, one at the first step that needs the computer, and finishes it once the work rests', async () => {
-        const { o, actions, jobs } = withJobs(orbit());
+        const { o, actions, labels, jobs } = withJobs(orbit());
         const h = host(o);
         h.model.script.push(() => ({ content: 'Hello.' }));
         await h.host.say(where, 'hi');
         await until(() => h.sent.length === 1);
         expect(jobs()).toBe(0);
         h.model.script.push(
-            () => ({ calls: [['run', { command: 'touch built' }]] }),
+            () => ({ calls: [['run', { command: 'touch built', doing: 'Building it' }]] }),
+            () => ({ calls: [['run', { command: 'ls built' }]] }),
             () => ({ content: 'Built.' }),
         );
         await h.host.say(where, 'build it');
@@ -76,6 +80,9 @@ describe('the host of the Brick’s own work', () => {
         await h.host.tick();
         expect(actions).toContain('finish');
         expect(h.host.holds('b', '!dm:x')).toBe(false);
+        // The card named the step, and the chat got one line saying the work is done
+        expect(labels).toEqual(['Building it']);
+        expect(h.marks).toEqual(['done']);
     }, 30_000);
 
     it('passes on a take over and a hand back pressed in the bar, once each', async () => {
@@ -94,11 +101,13 @@ describe('the host of the Brick’s own work', () => {
         await h.host.tick();
         await sleep(1200);
         expect(existsSync(o.computer.path('two'))).toBe(false);
+        expect(h.marks).toEqual(['took over']);
         o.job.control = 'brick';
         o.job.generation++;
         await h.host.tick();
         h.model.script.unshift(() => ({ calls: [['run', { command: 'touch two' }]] }));
         await until(() => existsSync(o.computer.path('two')));
+        expect(h.marks.slice(0, 2)).toEqual(['took over', 'handed back']);
     }, 30_000);
 
     it('waits for the person it asked in without taking that for a take over, and goes on at their hand back or their words', async () => {
@@ -149,6 +158,7 @@ describe('the host of the Brick’s own work', () => {
         await h.host.tick();
         await until(() => /Stopped/.test(h.sent.join()));
         expect(h.host.holds('b', '!dm:x')).toBe(false);
+        expect(h.marks).toEqual(['stopped']);
         o.job.status = 'running';
         h.model.script.push(
             () => ({ calls: [['run', { command: 'touch next' }]] }),
@@ -157,6 +167,10 @@ describe('the host of the Brick’s own work', () => {
         await h.host.say(where, 'another thing');
         await until(() => h.sent.includes('Done.'));
         expect(jobs()).toBe(2);
+        // The new work that finished says so; the stopped one never does
+        await sleep(50);
+        await h.host.tick();
+        expect(h.marks).toEqual(['stopped', 'done']);
     }, 30_000);
 
     it('takes up a job another server left, and answers in the chat it was asked in', async () => {

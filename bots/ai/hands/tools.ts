@@ -27,6 +27,7 @@ const fn = (name: string, description: string, properties: Record<string, unknow
     function: { name, description, parameters: { type: 'object', properties, required } },
 });
 const str = (description: string) => ({ type: 'string', description });
+const doing = str('a few plain words for the person, in their language, on what this step is for, such as "Listening for the tempo". Shown on your computer\'s card. No paths, commands or secrets.');
 
 /** The tools that use the computer itself: a call that runs one of them is the computer's (ai/hands/books). */
 export const COMPUTER_TOOLS = new Set(['run', 'check', 'read_file', 'write_file', 'measure_song', 'make_page', 'repair_page', 'browser', 'ask_for_person']);
@@ -35,7 +36,7 @@ export const HANDS_TOOLS = [
     fn(
         'run',
         'Run a shell command on your computer and wait for it. For something that keeps running, use background and not an & at the end, which would hold this call. A restart of the computer ends what was running.',
-        { command: str('bash'), timeout_seconds: { type: 'integer' }, background: { type: 'boolean', description: 'start it and come back at once' } },
+        { command: str('bash'), timeout_seconds: { type: 'integer' }, background: { type: 'boolean', description: 'start it and come back at once' }, doing },
         ['command'],
     ),
     fn('check', 'Look at a command you started in the background.', { job: str('id run returned') }, ['job']),
@@ -43,7 +44,7 @@ export const HANDS_TOOLS = [
     fn(
         'measure_song',
         'Measure a song on your computer: its length, sections, tempo in each section, key and loudness, and which of these are unsure.',
-        { path: str('path') },
+        { path: str('path'), doing },
         ['path'],
     ),
     fn(
@@ -54,6 +55,7 @@ export const HANDS_TOOLS = [
             content: str('the whole page'),
             files: { type: 'array', items: { type: 'string' }, description: 'paths of the songs, pictures and other files the page names' },
             song: str('path of the song it must play, if any'),
+            doing,
         },
         ['path', 'content'],
     ),
@@ -72,10 +74,11 @@ export const HANDS_TOOLS = [
             },
             files: { type: 'array', items: { type: 'string' } },
             song: str('path of the song it must play, if any'),
+            doing,
         },
         ['path', 'changes'],
     ),
-    fn('write_file', 'Write a text file on your computer.', { path: str('path'), content: str('the whole file') }, ['path', 'content']),
+    fn('write_file', 'Write a text file on your computer.', { path: str('path'), content: str('the whole file'), doing }, ['path', 'content']),
     fn(
         'browser',
         'Use the web browser on your computer.',
@@ -90,6 +93,7 @@ export const HANDS_TOOLS = [
             },
             text: str('for type'),
             phone: { type: 'boolean', description: 'look at phone width' },
+            doing,
         },
         ['action'],
     ),

@@ -8,6 +8,7 @@ import type { Attachment } from '../ai/hands/BrickHands';
 import type { HeldClick, HandsFile, Turn } from '../ai/hands/types';
 import type { HandsJobRef } from '../ai/hands/books';
 import { COMPUTER_SCRIPTS } from '../ai/hands/scripts';
+import type { ComputerLine } from '../ai/hands/computerLine';
 import type { AIService } from '../ai/AIService';
 import type { DmReply } from './DmReplyService';
 import type { ClickPlace } from '../mcp/HandsClickCard';
@@ -45,6 +46,8 @@ export interface HandsSurface {
     /** Sent as any reply is; `files` are what was made on the computer. */
     deliver(botId: string, matrixUserId: string, roomId: string, reply: DmReply, transactionId: string, files?: AttachedFile[]): Promise<ComputerSpoke>;
     approve(place: ClickPlace, click: HeldClick, signal: AbortSignal): Promise<boolean | null>;
+    /** One line about the computer in that chat (done, or what the person pressed). The same id is the same line. */
+    mark(botId: string, matrixUserId: string, roomId: string, line: ComputerLine, transactionId: string): Promise<ComputerSpoke>;
 }
 
 export interface BrickHandsServiceDeps {
@@ -376,6 +379,10 @@ export class BrickHandsService {
                     if (spoke.files?.missed.some((file) => file.again)) throw new Error('a file did not reach the chat');
                     this.unsent.delete(id);
                     this.waiting.get(key)?.(spoke.eventId);
+                },
+                mark: async (what, jobId, id) => {
+                    const shown = await surface.mark(botId, matrixUserId, room, { jobId, what }, id);
+                    if (shown.ok === false) throw new Error(`the chat did not take it (${shown.reason})`);
                 },
                 approve: (click, signal) =>
                     surface.approve(

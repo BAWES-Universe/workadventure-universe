@@ -375,6 +375,7 @@ async function setupMatrix(): Promise<void> {
             surface: {
                 deliver: (brickId, matrixUserId, roomId, reply, transactionId, files) => bridge.deliverHands(brickId, matrixUserId, roomId, reply, transactionId, files),
                 approve: (place, click, signal) => handsClicks.approve(place, click, signal),
+                mark: (brickId, matrixUserId, roomId, line, transactionId) => bridge.markComputer(brickId, matrixUserId, roomId, line, transactionId),
             },
             run: `hands-${randomUUID()}`,
         });

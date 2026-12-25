@@ -9,6 +9,7 @@ import { OrbitComputer, OrbitRecord, readRecord, type HandsOrbit, type OrbitJob,
 import {
     MemoryRecord,
     StepRefused,
+    type ComputerMark,
     type ComputerStep,
     type EndedWhy,
     type HandsChat,
@@ -245,6 +246,12 @@ interface Session {
     idleSince: number;
     answerMs?: number;
     looking?: boolean;
+    /** What the Brick last said it is doing, and what of that the job was told. */
+    doing?: string;
+    doingSent?: string;
+    doingSteps?: number;
+    /** The last "done" line shown. */
+    doneId?: string;
 }
 
 export class BrickHandsHost {
@@ -403,6 +410,7 @@ export class BrickHandsHost {
         const approve = brick.chat.approve?.bind(brick.chat);
         const chat: HandsChat = {
             say: (text, files, id) => brick.chat.say(text, files, id),
+            ...(brick.chat.mark ? { mark: brick.chat.mark.bind(brick.chat) } : {}),
             ...(approve
                 ? {
                       approve: async (ask, signal) => {
@@ -432,6 +440,9 @@ export class BrickHandsHost {
             takeBack: async () => {
                 const job = session.job;
                 if (job) await this.act(job, { action: 'wait', epoch: job.epoch, waiting: false });
+            },
+            doing: (words) => {
+                session.doing = words;
             },
         };
         const hands = new BrickHands({
@@ -466,6 +477,7 @@ export class BrickHandsHost {
         if (!session.computer && !session.claiming && (action.kind === 'end' || action.kind === 'check')) throw new StepRefused('not_running');
         const computer = session.computer ?? (await (session.claiming ??= this.claimNew(session).finally(() => (session.claiming = undefined))));
         const job = session.job;
+        if (job) this.sayDoing(session, job);
         try {
             return await computer.step(id, action, purpose);
         } catch (error) {
@@ -476,6 +488,20 @@ export class BrickHandsHost {
             }
             throw error;
         }
+    }
+
+    /** The computer's card names what is being done: told once, when it changes. Never waited for. */
+    private sayDoing(session: Session, job: OrbitJobRef): void {
+        const label = session.doing;
+        if (!label || label === session.doingSent) return;
+        session.doingSent = label;
+        session.doingSteps = (session.doingSteps ?? 0) + 1;
+        void this.act(job, { action: 'progress', stepDone: session.doingSteps, label, epoch: job.epoch, generation: job.generation });
+    }
+
+    /** One line in the chat about the computer. A chat that would not take it loses the line, never the work. */
+    private mark(session: Session, what: ComputerMark, jobId: string, id: string): void {
+        void session.chat.mark?.(what, jobId, id)?.catch((error: unknown) => this.warn('Could not show a line about the computer', error));
     }
 
     /** The job is made at the first step that needs the computer, and claimed. Waiting its turn reads as still starting. */
@@ -537,6 +563,8 @@ export class BrickHandsHost {
         session.job = undefined;
         session.computer = undefined;
         session.answerMs = undefined;
+        session.doingSent = undefined;
+        session.doingSteps = undefined;
         session.pressed = 'go';
     }
 
@@ -551,10 +579,26 @@ export class BrickHandsHost {
         const busy = gone ? last !== 'rest' && last !== 'stopped' : !brick.resting;
         this.detach(session);
         if (!busy) return;
+        if (cause === 'person') this.mark(session, 'stopped', jobId, `hands-mark:${jobId}:stopped`);
         if (!gone) brick.stop('stopped', why);
         else if (why?.said !== null) void Promise.resolve(session.chat.say(why?.said ?? STOPPED, [], `end-${jobId}`)).catch(() => undefined);
         const told = TOLD_AS[cause as keyof typeof TOLD_AS];
         if (told) void this.deps.orbit.handsEndingTold(jobId, told).catch((error: unknown) => this.warn('Could not keep that an ending was told', error));
+    }
+
+    /** Work on the computer has ended, and its words are in the chat: said once for each stretch of work. Never after a Stop. */
+    private markDone(session: Session, job: OrbitJobRef): void {
+        const entries = session.record.entries;
+        const at = (match: (entry: RecordEntry) => boolean) => {
+            for (let i = entries.length - 1; i >= 0; i--) if (match(entries[i])) return entries[i].n;
+            return -1;
+        };
+        const worked = at((e) => e.kind === 'step');
+        if (worked < 0 || at((e) => e.kind === 'stopped' || (e.kind === 'control' && e.how === 'stopped')) > worked) return;
+        const id = `hands-mark:${job.jobId}:done:${worked}`;
+        if (session.doneId === id) return;
+        session.doneId = id;
+        this.mark(session, 'done', job.jobId, id);
     }
 
     /** The computer is given back. The job stays held if Orbit will not take that, and it is tried again. */
@@ -608,8 +652,12 @@ export class BrickHandsHost {
         const asked = seen.status === 'waiting' && seen.control === 'brick' && brick.waitingForThem;
         const pressed = seen.control === 'person' || (seen.status === 'waiting' && !asked) ? 'taken over' : seen.status === 'queued' ? 'paused' : 'go';
         if (pressed !== session.pressed) {
+            const was = session.pressed;
             session.pressed = pressed;
             job.generation = seen.generation ?? job.generation;
+            const change = `hands-mark:${job.jobId}:${job.generation}`;
+            if (pressed === 'taken over') this.mark(session, 'took over', job.jobId, `${change}:took`);
+            else if (was === 'taken over' && pressed === 'go') this.mark(session, 'handed back', job.jobId, `${change}:back`);
             if (pressed === 'go') brick.carryOn();
             else brick.stop(pressed, pressed === 'paused' ? PAUSES[seen.pausedWhy ?? ''] : undefined);
         }
@@ -619,6 +667,7 @@ export class BrickHandsHost {
             if (answer?.ok === false) return this.drop(session);
         }
         if (pressed !== 'go' || brick.working) return;
+        if (brick.resting) this.markDone(session, job);
         // Finished work ends its job, so the computer is backed up and can rest
         if (brick.resting && now - session.idleSince >= restMs) return void (await this.close(session, job, { outcome: 'done' }));
         // Work that nothing is doing keeps no computer: after as long as a job nobody answers, it is given back, and the loop remembers what is left

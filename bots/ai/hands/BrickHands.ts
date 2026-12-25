@@ -14,7 +14,7 @@ import { basename } from 'node:path';
 import { headerSize, sniffType } from '../../services/ImageThumbnail';
 import type { AIStreamChunk } from '../types';
 import { backedOnly, describe, givenBy, type Backing, type Measured, unsupported } from './facts';
-import { HANDS_RULES, HANDS_TOOLS } from './tools';
+import { COMPUTER_TOOLS, HANDS_RULES, HANDS_TOOLS } from './tools';
 import {
     StepRefused,
     ModelResting,
@@ -2049,18 +2049,23 @@ export class BrickHands {
                 else if (this.inbox.length > 0 && call.name !== 'mark_message') result = 'Not run: a new message arrived first. Read it, then decide again.';
                 else if (!parses(call.arguments)) result = 'Not run: the call was cut off and its input could not be read.';
                 else {
-                    const args = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
+                    const parsed = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
+                    // What a computer step is for is words for the card, not part of what is done: a repeat is a repeat whatever it is called
+                    const { doing, ...rest } = parsed;
+                    const args = COMPUTER_TOOLS.has(call.name) ? rest : parsed;
+                    const input = JSON.stringify(args);
                     const exact = call.name + JSON.stringify(call.name === 'run' ? args.command : args);
                     const held = this.stopped.delete(exact)
                         ? 'Not run: this is exactly what the person stopped. Only if a message from them after the Stop asks for it, call it again.'
                         : this.notNow(call.name, args);
                     this.current = { call: exact };
                     if (CHANGES.has(call.name)) looked.clear();
-                    const same = looked.get(call.name + call.arguments);
+                    const same = looked.get(call.name + input);
                     const now = same && Date.now() - same.since < 60_000 ? same : { times: 0, since: Date.now() };
                     const times = ++now.times;
-                    looked.set(call.name + call.arguments, now);
+                    looked.set(call.name + input, now);
                     record.add('step_started', { call: call.id, tool: call.name });
+                    if (!held && times <= 3 && COMPUTER_TOOLS.has(call.name) && typeof doing === 'string' && doing.trim()) this.options.chat.doing?.(doing.trim());
                     try {
                         result = held
                             ? held

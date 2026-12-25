@@ -151,7 +151,13 @@ export interface HandsChat {
     handOver?(ask: ForThem): Promise<boolean>;
     /** They answered in words instead: the computer is the Brick's again. */
     takeBack?(): Promise<void>;
+    /** A few words on what the Brick is doing now, for its computer's card. */
+    doing?(words: string): void;
+    /** One line in the chat about the computer: the work is done, or what the person pressed. The same `id` is never shown twice. */
+    mark?(what: ComputerMark, jobId: string, id: string): Promise<void>;
 }
+
+export type ComputerMark = 'done' | 'stopped' | 'took over' | 'handed back';
 
 export const FOR_THEM = ['signin', 'details', 'upload', 'pay', 'submit', 'answer'] as const;
 export interface ForThem {

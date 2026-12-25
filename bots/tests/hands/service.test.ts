@@ -62,6 +62,7 @@ function service(
             return Promise.resolve({ ok: true, eventId: `$${spoken.length}` });
         },
         approve: () => Promise.resolve(true),
+        mark: () => Promise.resolve({ ok: true as const, eventId: '$line' }),
     };
     const allowance = vi.fn(() => Promise.resolve(more.allowance ?? null));
     const offered: string[][] = [];

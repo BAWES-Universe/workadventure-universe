@@ -32,6 +32,7 @@ import { addPictures, CARD_PICTURES_BUDGET_MS, FINAL_CHECK_RESERVE_MS, pictureRe
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
+import { COMPUTER_LINE_KEY, COMPUTER_LINE_WORDS, type ComputerLine } from '../ai/hands/computerLine';
 import { tidyTranscript } from '../voice/NoteHearing';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
@@ -1743,6 +1744,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
             return { ok: true, eventId, ...(sent ? { files: sent } : {}) };
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not send what bot ${botId} said from its work:`, error?.message ?? error);
+            return { ok: false, reason: chatRefusedForGood(error) ? 'refused' : 'unsure' };
+        }
+    }
+
+    /**
+     * One line about a Brick's computer in the chat its work was asked in: the work is done, or what the person pressed. A notice,
+     * so it never notifies on its own; the game draws it from `universe.computer`, and `body` is what another client shows.
+     */
+    async markComputer(botId: string, matrixUserId: string, originRoom: string, line: ComputerLine, transactionId: string): Promise<ComputerSpoke> {
+        const room = await this.roomFor(botId, matrixUserId, originRoom);
+        if ('reason' in room) return { ok: false, reason: room.reason };
+        try {
+            if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: 'origin_gone' };
+            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.notice', body: COMPUTER_LINE_WORDS[line.what], [COMPUTER_LINE_KEY]: line }, transactionId));
+            return { ok: true, eventId: eventId ?? transactionId };
+        } catch (error: any) {
+            console.warn(`[MatrixDmBridge] Could not show a line about the computer of bot ${botId}:`, error?.message ?? error);
             return { ok: false, reason: chatRefusedForGood(error) ? 'refused' : 'unsure' };
         }
     }
