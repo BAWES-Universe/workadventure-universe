@@ -170,6 +170,23 @@
     }
 }
 
+/* A narrow phone: less room between the parts, so that a short title and its line each stay on one line. */
+@media (max-width: 420px) {
+    .warning-card {
+        gap: 8px;
+        padding-inline: 10px 4px;
+    }
+
+    .warning-card-icon {
+        width: 36px;
+        height: 36px;
+    }
+
+    .warning-card-action {
+        padding: 0 11px;
+    }
+}
+
 .warning-toast-phone {
     top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 14px);
 }
@@ -206,6 +223,11 @@
         left: 0;
         right: 0;
         width: min(460px, calc(100% - 300px));
+    }
+
+    /* A long one scrolls sooner here, so that the search box under the card can still be tapped. */
+    .warning-toast-phone.warning-toast-editing .warning-card-words {
+        max-height: 48px;
     }
 }
 

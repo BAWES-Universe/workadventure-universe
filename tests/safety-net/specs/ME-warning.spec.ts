@@ -51,16 +51,17 @@ test("ME-093 @local Phone: a warning while editing leaves the panel's buttons an
         .poll(async () => (await box(hint)).y >= (await box(page.getByTestId("warning-toast"))).bottom)
         .toBe(true);
 
-    // Held sideways there is no height to give away: the card lies on the top bar, between Done and Undo.
+    // Held sideways there is no height to give away: the card lies just under the top bar, between the panel's
+    // edge and its Hide button, and even a long one leaves the search box free to tap.
     await rail(page, "EntityEditor").tap();
     await page.setViewportSize({ width: 780, height: 360 });
     await expect
         .poll(async () => {
             const card = await box(page.getByTestId("warning-toast"));
             const pill = await box(page.getByTestId("edit-pill"));
-            const done = await box(page.getByTestId("closeMapEditorButton"));
-            const undo = await box(page.getByTestId("edit-undo"));
-            return card.bottom <= pill.bottom + 1 && card.x >= done.right && card.right <= undo.x;
+            const hide = await box(page.getByTestId("edit-panel-hide"));
+            const search = await box(page.locator("#map-editor-right input").first());
+            return card.y >= pill.bottom && card.right <= hide.x && card.bottom <= search.y + search.height / 2;
         })
         .toBe(true);
     await page.locator("#map-editor-right input").first().tap();
