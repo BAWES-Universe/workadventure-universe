@@ -4,6 +4,7 @@ import { chatInputFocusStore } from "./ChatStore";
 import { showReportScreenStore, userReportEmpty } from "./ShowReportScreenStore";
 import { emoteMenuStore } from "./EmoteStore";
 import { refreshPromptStore } from "./RefreshPromptStore";
+import { roomScreenStore } from "./RoomScreenStore";
 
 export const inputFormFocusStore = writable(false);
 
@@ -22,6 +23,7 @@ export const enableUserInputsStore = derived(
         emoteMenuStore,
         refreshPromptStore,
         lightboxOpenStore,
+        roomScreenStore,
     ],
     ([
         $menuInputFocusStore,
@@ -32,6 +34,7 @@ export const enableUserInputsStore = derived(
         $emoteMenuStore,
         $refreshPromptStore,
         $lightboxOpenStore,
+        $roomScreenStore,
     ]) => {
         return (
             !$menuInputFocusStore &&
@@ -41,7 +44,8 @@ export const enableUserInputsStore = derived(
             !$mapExplorerSearchinputFocusStore &&
             !$emoteMenuStore &&
             !$refreshPromptStore &&
-            !$lightboxOpenStore
+            !$lightboxOpenStore &&
+            $roomScreenStore === undefined
         );
     }
 );

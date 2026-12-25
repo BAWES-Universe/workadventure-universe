@@ -15,7 +15,6 @@
         showLimitRoomModalStore,
     } from "../Stores/ModalStore";
     import { actionsMenuStore } from "../Stores/ActionsMenuStore";
-    import { youPanelStore } from "../Stores/YouPanelStore";
     import { wokaMenuStore } from "../Stores/WokaMenuStore";
     import { showDesktopCapturerSourcePicker } from "../Stores/ScreenSharingStore";
     import { uiWebsitesStore } from "../Stores/UIWebsiteStore";
@@ -51,7 +50,6 @@
     import CallWalkUpHost from "../Chat/Bricks/Call/CallWalkUpHost.svelte";
     import { botCallStore } from "../Chat/Bricks/Call/CallStore";
     import { expressTrayStore } from "../Stores/ExpressStore";
-    import YouPanel from "./You/YouPanel.svelte";
     import ActionBar from "./ActionBar/ActionBar.svelte";
     import EditMode from "./MapEditor/EditMode/EditMode.svelte";
     import HelpWebRtcSettingsPopup from "./HelpSettings/HelpWebRtcSettingsPopup.svelte";
@@ -355,9 +353,6 @@
                 </div>
             {/if}
             <!-- "You in this room": your name, avatar and companion -->
-            {#if $youPanelStore}
-                <YouPanel />
-            {/if}
             <ExternalComponents zone="centeredPopup" />
         </section>
         <div class="">

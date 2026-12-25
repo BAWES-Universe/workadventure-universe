@@ -812,7 +812,7 @@ const chat: BaseTranslation = {
         title: "Make this universe yours",
         intro: "Proximity chat, People and Express already work. An account adds:",
         messageAnyone: "Message anyone with an account, start groups and keep every conversation",
-        keepWoka: "Keep your woka and name on every device",
+        keepWoka: "Keep your avatar and name on every device",
         orbit: "Orbit: see what's popular, jump to where people are, save the places you love",
         build: "Build your own rooms, worlds and universes from templates, and invite your own members",
         action: "Sign in or create an account",
@@ -1181,7 +1181,7 @@ const chat: BaseTranslation = {
         newBrick: "New Brick",
         pickLook: "Pick its look",
         backToBrick: "Back to {name}",
-        wokas: "WOKAs",
+        wokas: "Avatars",
         readyToTalk: "Ready to talk as soon as you create it, on Universe AI.",
         makeFailed: "Couldn't make the Brick. Try again.",
         // New Bricks per hour (30 a person, set in Orbit): said kindly, with the real time on their own clock

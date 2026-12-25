@@ -48,7 +48,7 @@
         thisDeviceStateStore,
         updateThisDeviceState,
     } from "../../../Notification/Push/PushDevice";
-    import { youPanelStore, type YouPanelTab } from "../../../Stores/YouPanelStore";
+    import { roomScreenStore, type RoomScreen } from "../../../Stores/RoomScreenStore";
     import { playerNameStore } from "../../../Stores/PlayerNameStore";
     import ContextualMenuItems from "./ContextualMenuItems.svelte";
     import HeaderMenuItem from "./HeaderMenuItem.svelte";
@@ -177,10 +177,10 @@
         return connectionManager.currentRoom?.opidWokaNamePolicy !== "force_opid";
     }
 
-    /** Name, avatar and companion are changed in a panel beside the room: you never leave it. */
-    function openYouPanel(tab: YouPanelTab) {
+    /** The name, avatar and companion screens open on top of the room: you never leave it. */
+    function openRoomScreen(screen: RoomScreen) {
         openedMenuStore.close("profileMenu");
-        youPanelStore.set(tab);
+        roomScreenStore.set(screen);
     }
 
     function openEnableCameraScene() {
@@ -400,7 +400,7 @@
                         label={$LL.actionbar.profil()}
                         chevron
                         on:click={() => {
-                            openYouPanel("name");
+                            openRoomScreen("name");
                             analyticsClient.editName();
                         }}
                     >
@@ -412,7 +412,7 @@
                     chevron
                     imageTile
                     on:click={() => {
-                        openYouPanel("avatar");
+                        openRoomScreen("avatar");
                         analyticsClient.editWoka();
                     }}
                 >
@@ -423,7 +423,7 @@
                     chevron
                     imageTile
                     on:click={() => {
-                        openYouPanel("companion");
+                        openRoomScreen("companion");
                         analyticsClient.editCompanion();
                     }}
                 >

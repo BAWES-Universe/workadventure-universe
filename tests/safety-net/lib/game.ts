@@ -38,7 +38,7 @@ export async function join(page: Page, url: string, name: string): Promise<void>
     await page.goto(url);
     await page.getByTestId("loginSceneNameInput").fill(name);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Pick your WOKA" }).first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Pick your avatar" }).first()).toBeVisible();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Turn on your camera and microphone" })).toBeVisible();
     await page.getByRole("button", { name: "Save", exact: true }).click();

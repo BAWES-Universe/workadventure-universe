@@ -3,17 +3,17 @@ import type { Translation } from "../i18n-types";
 
 const woka: DeepPartial<Translation["woka"]> = {
     customWoka: {
-        title: "Personalice su WOKA",
+        title: "Personalice su avatar",
         navigation: {
             finish: "Acabar",
-            backToDefaultWoka: "Volver al WOKA por defecto",
+            backToDefaultWoka: "Volver al avatar por defecto",
         },
         randomize: "Aleatorio",
     },
     selectWoka: {
-        title: "Seleccionar su WOKA",
+        title: "Seleccionar su avatar",
         continue: "Continuar",
-        customize: "Personalizar su WOKA",
+        customize: "Personalizar su avatar",
         randomize: "Seleccionar aleatoriamente",
     },
     menu: {

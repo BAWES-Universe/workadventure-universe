@@ -437,8 +437,8 @@ const mapEditor: BaseTranslation = {
             custom: "Custom",
             standing: "Standing",
             collision: "Collision",
-            wokaAbove: "Woka above",
-            wokaBelow: "Woka below",
+            wokaAbove: "Avatar above",
+            wokaBelow: "Avatar below",
         },
         buttons: {
             editEntity: "Edit",
@@ -1389,7 +1389,7 @@ const mapEditor: BaseTranslation = {
                 },
                 body: {
                     title: "Body",
-                    brief: "Its WOKA",
+                    brief: "Its avatar",
                 },
                 telemetry: {
                     title: "Advanced settings",
@@ -1561,7 +1561,7 @@ const mapEditor: BaseTranslation = {
                     title: "New Brick",
                     name: "Name",
                     namePlaceholder: "What people will call it",
-                    woka: "Pick its WOKA",
+                    woka: "Pick its avatar",
                     create: "Create",
                     cancel: "Cancel",
                 },
