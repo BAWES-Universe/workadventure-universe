@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BrickHands, type BrickHandsOptions } from '../../ai/hands/BrickHands';
 import { unsupported } from '../../ai/hands/facts';
+import { COMPUTER_SCRIPTS } from '../../ai/hands/scripts';
 import { ModelResting, StepRefused, MemoryRecord, type HandsModel, type HandsFile, type StepComputer, type Turn } from '../../ai/hands/types';
 import { FakeComputer } from './FakeComputer';
 
@@ -329,6 +330,18 @@ describe('the Brick with its computer: the loop', () => {
         expect(t.sent[0].files.map((f) => f.name)).toEqual(['p.html', 'song.mp3']);
         expect(existsSync(t.at('polishing'))).toBe(false);
     }, 30_000);
+
+    it('brings the looks at a page from the files the check left, however large they are', async () => {
+        const large = png(8, 8).toString('base64');
+        const look = `import { writeFileSync } from "node:fs"; writeFileSync("look-phone.jpg", Buffer.concat([Buffer.from("${large}", "base64"), Buffer.alloc(200_000)])); console.log(JSON.stringify({ problems: [], seen: {}, pictures: [{ of: "phone, just opened", file: "look-phone.jpg" }] }))`;
+        const t = make({ scripts: { ...scripts, openPage: look } });
+        t.model.script = [() => ({ calls: [['make_page', { path: 'q.html', content: 'fine' }]] }), () => ({ content: 'Made.' })];
+        t.brick.say('a page');
+        await t.brick.idle();
+        const seen = JSON.stringify(t.model.seen.at(-1));
+        expect(seen).toContain(`data:image/jpeg;base64,${large.slice(0, 40)}`);
+        expect(seen.length).toBeGreaterThan(200_000);
+    }, 20_000);
 
     it('checks a page again when it changed behind the check, and repairs a working page once at most', async () => {
         const t = make({ scripts });
@@ -952,5 +965,87 @@ describe('what it can do besides its computer', () => {
         made.brick.say('x');
         await made.brick.idle();
         expect(results(made.model.seen.at(-1)!)).toContain('no such tool');
+    });
+});
+
+describe('a step only the person can do', () => {
+    const asking = () => ({ calls: [['ask_for_person', { for: 'signin', text: 'Please sign in to the shop, then hand it back.' }]] as [string, Record<string, unknown>][] });
+
+    function asked(handOver: () => Promise<boolean> = async () => true) {
+        const said: string[] = [];
+        const handed: unknown[] = [];
+        const back: number[] = [];
+        const t = make({
+            chat: {
+                say: (text) => void said.push(text),
+                handOver: async (ask) => (handed.push(ask), handOver()),
+                takeBack: async () => void back.push(Date.now()),
+            },
+        });
+        return { ...t, said, handed, back };
+    }
+
+    it('tells them, marks the computer as waiting for them, and ends the turn without ending the work', async () => {
+        const t = asked();
+        t.model.script = [asking];
+        t.brick.say('order the usual');
+        await t.brick.idle();
+        expect(t.handed).toEqual([{ waitingFor: 'signin' }]);
+        expect(t.said).toEqual(['Please sign in to the shop, then hand it back.']);
+        expect(t.model.seen.length).toBe(1);
+        expect([t.brick.waitingForThem, t.brick.underWay, t.brick.resting, t.brick.stalled]).toEqual([true, true, false, false]);
+        expect(t.record.entries.some((e) => e.kind === 'rest')).toBe(false);
+    });
+
+    it('carries on when they hand the computer back, and is told that they did', async () => {
+        const t = asked();
+        t.model.script = [asking, () => ({ calls: [['run', { command: 'touch went-on' }]] }), () => ({ content: 'Ordered.' })];
+        t.brick.say('order the usual');
+        await t.brick.idle();
+        // They take the computer, then hand it back
+        t.brick.stop('taken over');
+        t.brick.carryOn();
+        await t.brick.idle();
+        expect(JSON.stringify(t.model.seen[1])).toMatch(/handed the computer back after you asked/);
+        expect(existsSync(t.at('went-on'))).toBe(true);
+        expect(t.back).toEqual([]);
+        expect(t.said.at(-1)).toBe('Ordered.');
+    }, 20_000);
+
+    it('takes the computer back before its next step when they answer in words instead', async () => {
+        const t = asked();
+        const order: string[] = [];
+        t.model.script = [
+            asking,
+            () => {
+                order.push(`answered, taken back ${t.back.length}`);
+                return { calls: [['run', { command: 'touch another-shop' }]] };
+            },
+            () => ({ content: 'Done elsewhere.' }),
+        ];
+        t.brick.say('order the usual');
+        await t.brick.idle();
+        t.brick.say('use the other shop instead');
+        await t.brick.idle();
+        expect(t.back.length).toBe(1);
+        expect(t.brick.waitingForThem).toBe(false);
+        expect(existsSync(t.at('another-shop'))).toBe(true);
+    }, 20_000);
+
+    it('says so, and does not wait, when the computer could not be marked as theirs', async () => {
+        const t = asked(async () => false);
+        t.model.script = [asking, () => ({ content: 'Tap Watch, then Take over.' })];
+        t.brick.say('order the usual');
+        await t.brick.idle();
+        expect(results(t.model.seen[1]).at(-1)).toMatch(/could not be marked as waiting/);
+        expect(t.brick.waitingForThem).toBe(false);
+    });
+});
+
+describe('the programs the computer is given', () => {
+    it('are the ones that leave their pictures in files and look at a page under its own path', () => {
+        expect(COMPUTER_SCRIPTS.measureSong).toContain('"ffmpeg"');
+        expect(COMPUTER_SCRIPTS.openPage).toContain('/.universe-check');
+        expect(COMPUTER_SCRIPTS.openPage).toContain('writeFileSync');
     });
 });

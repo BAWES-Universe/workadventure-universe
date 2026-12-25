@@ -35,6 +35,8 @@ import {
     type ClickDoes,
     type HandsExtras,
     type AppAnswer,
+    FOR_THEM,
+    type ForThem,
 } from './types';
 import { ComputerCallsRefused } from './books';
 
@@ -162,6 +164,9 @@ interface Page {
 
 /** How long the person waits before the loop reminds the model to make something of what it knows. */
 const STUDY_MS = 60_000;
+/** Said to the Brick when the person it asked in hands the computer back. */
+const HANDED_BACK =
+    'They have handed the computer back after you asked them in. Look at the screen to see what they did, then carry on with what you were doing. Do not ask for the same thing again unless the screen shows it is still needed.';
 const PICTURES_KEPT = 4;
 /** A page is checked when made and after each of at most two repairs. */
 const MOST_CHECKS = 3;
@@ -332,6 +337,9 @@ export class BrickHands {
     private readonly kept: string[] = [];
     /** The work stopped because the model could not answer: it is still to do. */
     private unfinished = false;
+    /** The person was asked to step in, and has neither handed back nor written. */
+    private asking = false;
+    private takingBack: Promise<void> | null = null;
     private holds = 0;
     /** The last message the loop has read, by its entry in the record: what `rest` covers. */
     private readUpTo = 0;
@@ -387,9 +395,14 @@ export class BrickHands {
         return this.running !== null;
     }
 
+    /** It asked its person to step in on the computer and waits for them. */
+    get waitingForThem(): boolean {
+        return this.asking;
+    }
+
     /** Work is under way: going on now, or held by the person (Stop, Take over). Work that only keeps its job for a while is not. */
     get underWay(): boolean {
-        return this.running !== null || this.control === 'paused' || this.control === 'taken over';
+        return this.running !== null || this.asking || this.control === 'paused' || this.control === 'taken over';
     }
 
     /** A message from the person. It is written down at once; the loop picks it up before its next step. */
@@ -402,6 +415,7 @@ export class BrickHands {
         });
         const message = { id, at: Date.now(), text, files, n };
         this.inbox.push(message);
+        this.answeredInWords();
         // A long answer is stopped for a new message; a running command is not
         this.call.abort();
         this.wake();
@@ -457,7 +471,7 @@ export class BrickHands {
 
     /** Nothing is being done, asked for or waiting to go out: the computer's job can end. */
     get resting(): boolean {
-        return !this.running && !this.unfinished && this.unsent.length === 0 && this.inbox.length === 0 && this.copies.size === 0 && this.control === 'go';
+        return !this.running && !this.asking && !this.unfinished && this.unsent.length === 0 && this.inbox.length === 0 && this.copies.size === 0 && this.control === 'go';
     }
 
     /** Work is still to do and nothing is doing it: the model is down, the loop broke, or the chat would not take the words. */
@@ -478,6 +492,7 @@ export class BrickHands {
             return;
         }
         this.options.record.add('control', { how, ...(why ? { why: why.told } : {}) });
+        if (how === 'stopped') this.asking = false;
         this.control = how;
         this.why = why;
         this.halts++;
@@ -516,6 +531,45 @@ export class BrickHands {
         this.prepared = null;
         this.options.record.add('control', { how: 'carry on' });
         this.wake();
+        if (!this.asking) return;
+        // It had asked them in and ended its turn: the work goes on now
+        this.asking = false;
+        this.news.push(HANDED_BACK);
+        this.start();
+    }
+
+    /** Asked in, they wrote instead of taking the computer: it is the Brick's again before its next step. */
+    private answeredInWords(): void {
+        if (!this.asking || this.takingBack || this.control === 'taken over') return;
+        this.takingBack = Promise.resolve(this.options.chat.takeBack?.())
+            .catch(() => undefined)
+            .then(() => {
+                this.asking = false;
+                this.takingBack = null;
+            });
+    }
+
+    private async askForPerson(args: Record<string, unknown>): Promise<string> {
+        const { chat, record } = this.options;
+        const waitingFor = FOR_THEM.find((one) => one === args.for) ?? 'answer';
+        if (this.held) return 'The computer is with them already: tell them what you need.';
+        if (this.inbox.length > 0) return 'Not asked: a new message arrived first. Read it, then decide again.';
+        const checked = this.heldBack(String(args.text ?? ''));
+        if (checked.why.length > 0) return `Not asked. ${checked.why.join(' ')} Correct it or say you are not sure, and ask again.`;
+        if (!(await this.tell(checked.say, []))) return 'The chat did not take it yet. It goes again by itself: do not send it a second time.';
+        const ask: ForThem = {
+            waitingFor,
+            ...(waitingFor === 'details' && args.what && args.where ? { what: String(args.what), where: String(args.where) } : {}),
+        };
+        // Set before it is handed over: what Orbit says from then on is this wait, not a take over
+        this.asking = true;
+        const handed = await chat.handOver?.(ask).catch(() => false);
+        if (!handed) {
+            this.asking = false;
+            return 'They were told, but the computer could not be marked as waiting for them: say in one line that they can tap Watch, then Take over, and hand it back when done.';
+        }
+        record.add('asked', { ...ask });
+        return 'asked. The computer is theirs to take: end your turn without a word. You go on when they hand it back or write.';
     }
 
     private start(): void {
@@ -548,7 +602,7 @@ export class BrickHands {
 
     /** At rest: a restart finds nothing to carry on. A job that went elsewhere is that server's to say. */
     private atRest(): void {
-        if (this.control === 'gone' || this.unfinished || this.unsent.length > 0) return;
+        if (this.control === 'gone' || this.asking || this.unfinished || this.unsent.length > 0) return;
         this.options.record.add('rest', { upTo: this.readUpTo });
         this.options.model.settle?.();
         this.asked = [];
@@ -568,7 +622,9 @@ export class BrickHands {
      * pressed, the commands left running, the files still to copy and words that may not have arrived. Unfinished work goes on.
      * `now` is what Orbit says of the job: a button pressed while this server was down is only there, and it wins.
      */
-    async takeUp(steps: { stepId: string; kind: string; state: string }[], now?: 'go' | StopKind): Promise<void> {
+    async takeUp(steps: { stepId: string; kind: string; state: string }[], now?: 'go' | 'asked' | StopKind): Promise<void> {
+        // The server restarted while the person was asked in: it goes on waiting for them
+        if (now === 'asked') this.asking = true;
         const entries = [...this.options.record.entries];
         const rested = entries.map((e) => e.kind).lastIndexOf('rest');
         const after = entries.slice(rested + 1);
@@ -611,7 +667,7 @@ export class BrickHands {
             this.options.model.settle?.();
             await this.tell((this.options.words ?? WORDS).stopped, []);
         }
-        if (unfinished && now !== 'stopped' && (this.control as string) !== 'gone') this.start();
+        if (unfinished && now !== 'stopped' && now !== 'asked' && (this.control as string) !== 'gone') this.start();
         // A message that came meanwhile has the loop going: it is not at rest
         else if (!this.running) this.atRest();
     }
@@ -839,6 +895,7 @@ export class BrickHands {
     }
 
     private async step(action: StepAction): Promise<ComputerStep> {
+        await this.takingBack;
         await this.ready();
         return this.door(this.nextStep(action.kind), action);
     }
@@ -1323,7 +1380,8 @@ export class BrickHands {
         const seen = JSON.parse(opened.stdout ?? '') as {
             problems: string[];
             seen: Record<string, { text?: string }>;
-            pictures: { of: string; data: string }[];
+            /** Left in files on the computer: a picture is far larger than what a command's printed words may be. */
+            pictures: { of: string; file: string }[];
         };
         page.problems = [...seen.problems];
         if (song) {
@@ -1333,7 +1391,7 @@ export class BrickHands {
                 .map((s) => s.text ?? '')
                 .join('\n');
             const allowed = this.backing()?.allowed;
-            page.problems.push(...unsupported(`${source.replace(/data:[^"')]{500,}/g, '')}\n${shown}`, facts ? [facts] : [], { page: true, allowed }));
+            page.problems.push(...unsupported(`${source.replace(/data:[^"')]{500,}/g, '')}\n${shown}`, facts ? [facts] : [], { page: true, shown, allowed }));
         }
         page.sums = await this.sums([path, ...page.files]);
         page.checks++;
@@ -1342,7 +1400,8 @@ export class BrickHands {
         // The last look on each screen is enough to judge it
         for (const kind of this.blind ? [] : ['desktop', 'phone']) {
             const picture = [...seen.pictures].reverse().find((p) => p.of.startsWith(kind));
-            if (picture) this.shots.push({ of: `${basename(path)}, ${picture.of}`, url: `data:image/jpeg;base64,${picture.data}` });
+            const taken = picture && (await this.get(picture.file).catch(() => null));
+            if (picture && taken) this.shots.push({ of: `${basename(path)}, ${picture.of}`, url: `data:image/jpeg;base64,${taken.toString('base64')}` });
         }
         this.options.record.add('page_checked', { path, files: page.files, song: song ?? null, check: page.checks, problems: page.problems });
         return page;
@@ -1640,6 +1699,8 @@ export class BrickHands {
             }
             case 'send':
                 return this.send(args);
+            case 'ask_for_person':
+                return this.askForPerson(args);
             case 'read_record':
                 return this.readRecord(args);
             case 'mark_message':
@@ -2031,6 +2092,9 @@ export class BrickHands {
                     given = Date.now();
                     if (result.startsWith('sent')) answered = true;
                     last = result.startsWith('sent') && parses(call.arguments) && (JSON.parse(call.arguments) as { last?: boolean }).last === true;
+                } else if (call.name === 'ask_for_person' && result.startsWith('asked')) {
+                    spoke = answered = last = true;
+                    given = Date.now();
                 } else {
                     if (!this.held && !spoke && ++silent === 2)
                         result +=

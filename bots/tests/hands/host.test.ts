@@ -24,6 +24,9 @@ function withJobs(fake: FakeOrbit) {
                 if (body.seen !== 0) fake.job.ownerEpoch++;
             }
             if (body.action === 'finish') fake.job.status = 'done';
+            // Orbit's handover, and its end when the person answers in words
+            if (body.action === 'handover') fake.job.status = 'waiting';
+            if (body.action === 'wait' && body.waiting === false && fake.job.control === 'brick') fake.job.status = 'running';
             return Promise.resolve({ ok: true, epoch: fake.job.ownerEpoch });
         },
         handsRunningJobs: () => Promise.resolve(o.running),
@@ -96,6 +99,44 @@ describe('the host of the Brick’s own work', () => {
         await h.host.tick();
         h.model.script.unshift(() => ({ calls: [['run', { command: 'touch two' }]] }));
         await until(() => existsSync(o.computer.path('two')));
+    }, 30_000);
+
+    it('waits for the person it asked in without taking that for a take over, and goes on at their hand back or their words', async () => {
+        const { o, actions } = withJobs(orbit());
+        const h = host(o);
+        const ask = () => ({ calls: [['ask_for_person', { for: 'signin', text: 'Please sign in.' }]] as [string, Record<string, unknown>][] });
+        h.model.script.push(() => ({ calls: [['run', { command: 'touch looked' }]] }), ask);
+        await h.host.say(where, 'order it');
+        await until(() => o.job.status === 'waiting');
+        await sleep(100);
+        await h.host.tick();
+        await h.host.tick();
+        // Nothing was stopped, and the job is not finished as done while they are away
+        expect(actions).not.toContain('finish');
+        expect(h.host.underWay('b', '!dm:x')).toBe(true);
+        expect(h.model.seen.length).toBe(2);
+
+        // They take the computer, and hand it back
+        o.job.control = 'person';
+        o.job.generation++;
+        await h.host.tick();
+        o.job.status = 'running';
+        o.job.control = 'brick';
+        o.job.generation++;
+        // The first step learns that the computer changed hands, so it is looked at and done again
+        const goOn = () => ({ calls: [['run', { command: 'touch after-hand-back' }]] as [string, Record<string, unknown>][] });
+        h.model.script.push(goOn, goOn, ask);
+        await h.host.tick();
+        await until(() => existsSync(o.computer.path('after-hand-back')) && o.job.status === 'waiting');
+        expect(JSON.stringify(h.model.seen[2])).toMatch(/handed the computer back after you asked/);
+        expect(actions).not.toContain('wait');
+
+        // This time they answer in words: the computer is taken back before the next step
+        h.model.script.push(() => ({ calls: [['run', { command: 'touch other-way' }]] }), () => ({ content: 'Done another way.' }));
+        await h.host.say(where, 'skip signing in');
+        await until(() => h.sent.includes('Done another way.'));
+        expect(actions).toContain('wait');
+        expect(existsSync(o.computer.path('other-way'))).toBe(true);
     }, 30_000);
 
     it('says it stopped when Stop ends the job, and makes a new job for what comes next', async () => {

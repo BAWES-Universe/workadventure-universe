@@ -147,6 +147,18 @@ export interface HandsChat {
     say(text: string, files: HandsFile[], id: string): Promise<void> | void;
     /** The person's yes or no to one held click; null when nobody could be asked. Without it, such a click is theirs to make. `signal`: no longer wanted. */
     approve?(ask: HeldClick, signal: AbortSignal): Promise<boolean | null>;
+    /** The computer is the person's to take, for a step only they can do: they are shown that they are needed. False: it could not be. */
+    handOver?(ask: ForThem): Promise<boolean>;
+    /** They answered in words instead: the computer is the Brick's again. */
+    takeBack?(): Promise<void>;
+}
+
+export const FOR_THEM = ['signin', 'details', 'upload', 'pay', 'submit', 'answer'] as const;
+export interface ForThem {
+    waitingFor: (typeof FOR_THEM)[number];
+    /** For details: what it is ready to put in, and where. */
+    what?: string;
+    where?: string;
 }
 
 export interface RecordEntry {

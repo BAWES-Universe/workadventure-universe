@@ -416,6 +416,23 @@ export class BrickHandsHost {
                       },
                   }
                 : {}),
+            // A step only the person can do: the job waits for them in Orbit, which shows that they are needed and counts none of it
+            handOver: async (ask) => {
+                const job = session.job;
+                if (!job) return false;
+                const answer = await this.act(job, {
+                    action: 'handover',
+                    waitingFor: ask.waitingFor,
+                    ...(ask.what && ask.where ? { ready: { what: ask.what, where: ask.where } } : {}),
+                    epoch: job.epoch,
+                    generation: job.generation,
+                });
+                return answer !== null && answer.ok !== false;
+            },
+            takeBack: async () => {
+                const job = session.job;
+                if (job) await this.act(job, { action: 'wait', epoch: job.epoch, waiting: false });
+            },
         };
         const hands = new BrickHands({
             ...brick,
@@ -587,7 +604,9 @@ export class BrickHandsHost {
             return;
         }
         if (brick.over) return this.drop(session);
-        const pressed = seen.control === 'person' || seen.status === 'waiting' ? 'taken over' : seen.status === 'queued' ? 'paused' : 'go';
+        // Waiting because the Brick asked them in is not a press of theirs: nothing is stopped until they take the screen
+        const asked = seen.status === 'waiting' && seen.control === 'brick' && brick.waitingForThem;
+        const pressed = seen.control === 'person' || (seen.status === 'waiting' && !asked) ? 'taken over' : seen.status === 'queued' ? 'paused' : 'go';
         if (pressed !== session.pressed) {
             session.pressed = pressed;
             job.generation = seen.generation ?? job.generation;
@@ -643,7 +662,8 @@ export class BrickHandsHost {
             const record = new OrbitRecord(this.deps.orbit, job, taken.entries, this.deps.timing?.retryMs);
             const session = this.open(key, where, brick, { job, record, earlier: taken.earlier });
             if (seen.answerMinutes) session.answerMs = seen.answerMinutes * 60_000;
-            return { session, steps: taken.steps, now: seen.control === 'brick' ? ('go' as const) : ('taken over' as const) };
+            const now = seen.control !== 'brick' ? ('taken over' as const) : seen.status === 'waiting' ? ('asked' as const) : ('go' as const);
+            return { session, steps: taken.steps, now };
         });
         if (opened) await opened.session.brick.takeUp(opened.steps, opened.now);
     }

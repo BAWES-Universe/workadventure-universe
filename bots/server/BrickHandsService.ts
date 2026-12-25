@@ -7,6 +7,7 @@ import { brickModel, type HandsAi } from '../ai/hands/model';
 import type { Attachment } from '../ai/hands/BrickHands';
 import type { HeldClick, HandsFile, Turn } from '../ai/hands/types';
 import type { HandsJobRef } from '../ai/hands/books';
+import { COMPUTER_SCRIPTS } from '../ai/hands/scripts';
 import type { AIService } from '../ai/AIService';
 import type { DmReply } from './DmReplyService';
 import type { ClickPlace } from '../mcp/HandsClickCard';
@@ -353,6 +354,7 @@ export class BrickHandsService {
         return {
             model,
             extra,
+            scripts: COMPUTER_SCRIPTS,
             instructions: config.instructions,
             refresh: async () => {
                 const now = await this.deps.people.config(botId);
