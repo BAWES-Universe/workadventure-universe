@@ -154,7 +154,6 @@
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
     import Message from "./Message.svelte";
-    import { withNotSent } from "./withNotSent";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
     import KeptQuietNote from "./KeptQuietNote.svelte";
     import {
@@ -251,6 +250,8 @@
         )
     );
 
+    const chatConnection = gameManager.chatConnection;
+    const shouldRetrySendingEvents = chatConnection.shouldRetrySendingEvents;
     let myChatID = localUserStore.getChatId();
 
     let messageListRef: HTMLDivElement;
@@ -417,11 +418,7 @@
     // What a bot heard in a voice note is shown inside that note's bubble: its notice is no message of the chat, so it
     // takes no place in a run (the bot's answer after it keeps its name and picture).
     // The chat a guest brought along when they signed in is drawn as the lines it holds, then the Brick's welcome (#1997)
-    // A Matrix chat also draws my messages that were not sent, each where it was sent
-    $: allMessages = matrixRoom
-        ? derived([messages, matrixRoom.notSentMessages], ([$listed, $notSent]) => withNotSent($listed, $notSent))
-        : messages;
-    $: drawnStore = drawnGuestChats(allMessages, LL, () => gameManager.getPlayerName());
+    $: drawnStore = drawnGuestChats(messages, LL, () => gameManager.getPlayerName());
     $: drawnMessages = $drawnStore;
     $: timelineEntries = (
         shownSession
@@ -1349,9 +1346,9 @@
         if (
             pinnedToBottom ||
             (event.detail != undefined &&
-                drawnMessages.length > 0 &&
-                event.detail.id === drawnMessages[drawnMessages.length - 1].id &&
-                drawnMessages[drawnMessages.length - 1].sender?.chatId === myChatID)
+                $messages.length > 0 &&
+                event.detail.id === $messages[$messages.length - 1].id &&
+                $messages[$messages.length - 1].sender?.chatId === myChatID)
         ) {
             // At the newest message, its text showing stays put; from higher up, your own message slides in.
             scrollToMessageListBottom(!pinnedToBottom);
@@ -1685,7 +1682,7 @@
             <ul
                 use:brickChatLinks
                 bind:this={messageListContentRef}
-                class="list-none p-0 flex-1 flex flex-col max-h-full pt-10 {drawnMessages.length === 0 && !shownHello
+                class="list-none p-0 flex-1 flex flex-col max-h-full pt-10 {$messages.length === 0 && !shownHello
                     ? 'items-center justify-center pb-4'
                     : 'max-w-6xl'}"
                 class:invisible={firstFillPending}
@@ -1708,7 +1705,7 @@
                     <li class="text-center px-3 py-6 text-sm text-white/50">{$LL.chat.session.empty()}</li>
                 {:else if shownSession && shownSession.isLive}
                     <!-- In a bubble with nothing written yet: the explainer above is enough. -->
-                {:else if drawnMessages.length === 0 || (shownHello && $messages.length === 0) || isEmptyProximityView}
+                {:else if $messages.length === 0 || isEmptyProximityView}
                     {#if room instanceof ProximityChatRoom}
                         <li class="text-center px-3 max-w-md">
                             <img draggable="false" src={getCloseImg} alt="Discussion bubble" />
@@ -1996,6 +1993,7 @@
                 {/if}
                 {#key room.id}
                     <MessageInputBar
+                        disabled={$shouldRetrySendingEvents}
                         {room}
                         partner={$directPartner}
                         inputHint={botPlaceholder}

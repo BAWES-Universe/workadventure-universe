@@ -141,7 +141,6 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "{failed} van {total} bestanden {{failed:kon|konden}} niet worden verwijderd. {{failed:Het staat|Ze staan}} nog in de chat.",
     deleteRetry: "Opnieuw proberen",
-    messageNotSent: "Niet verzonden.",
     emoji: {
         icon: "Icoon om het emoji-selectiepopup te openen of te sluiten",
         search: "Zoek emoji's...",

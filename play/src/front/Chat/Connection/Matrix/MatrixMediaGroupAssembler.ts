@@ -58,9 +58,7 @@ export class MediaGroupAssembler {
     constructor(
         private readonly show: (lead: MatrixChatMessage, isFresh: boolean) => void,
         private readonly quietMs = MEDIA_GROUP_QUIET_MS,
-        private readonly maxHoldMs = MEDIA_GROUP_MAX_HOLD_MS,
-        /** How many files of this file's send are known never to have been sent: the send is whole without them. */
-        private readonly notSent: (file: MatrixChatMessage) => number = () => 0
+        private readonly maxHoldMs = MEDIA_GROUP_MAX_HOLD_MS
     ) {}
 
     private static key(message: MatrixChatMessage): string | undefined {
@@ -182,10 +180,7 @@ export class MediaGroupAssembler {
         for (const message of messages) {
             const key = MediaGroupAssembler.key(message);
             const members = key === undefined || conflicting.has(key) ? undefined : groups.get(key);
-            const whole =
-                members !== undefined &&
-                (members.length === message.groupTag?.total ||
-                    (members.length > 1 && members.length + this.notSent(message) === message.groupTag?.total));
+            const whole = members !== undefined && members.length === message.groupTag?.total;
             if (key === undefined || members === undefined || !whole || !members.includes(message)) {
                 list.push(message);
             } else if (members[0] === message) {

@@ -225,8 +225,6 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "No s'{{failed:ha|han}} pogut suprimir {failed} de {total} fitxers. Encara {{failed:és|són}} al xat.",
     deleteRetry: "Torna-ho a provar",
-    messageNotSent: "No s'ha enviat.",
-    delete: "Suprimeix",
     sendTo: {
         title: "Envia a…",
         titleTo: "Envia a {who}",

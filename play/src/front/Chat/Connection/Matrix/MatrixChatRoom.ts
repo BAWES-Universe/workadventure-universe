@@ -28,7 +28,7 @@ import { KnownMembership } from "matrix-js-sdk/lib/@types/membership";
 import type { Readable, Writable } from "svelte/store";
 import { derived, get, readable, writable } from "svelte/store";
 import type { MediaEventContent, MediaEventInfo } from "matrix-js-sdk/lib/@types/media";
-import { SearchableArrayStore } from "@workadventure/store-utils";
+import { MapStore, SearchableArrayStore } from "@workadventure/store-utils";
 import { CARD_PICTURES_EVENT } from "@workadventure/shared-utils/src/ReplyCards";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import type {
@@ -74,10 +74,9 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
-import { NotSentOutbox } from "./NotSentOutbox";
-import { NotSentRows } from "./NotSentRows";
+import { dropFailedSend } from "./dropFailedSend";
 import { MatrixChatMessage } from "./MatrixChatMessage";
-import { readMediaGroup, SEND_GROUP_KEY, SEND_TOTAL_KEY } from "./MatrixMediaGroup";
+import { SEND_GROUP_KEY, SEND_TOTAL_KEY } from "./MatrixMediaGroup";
 import { MediaGroupAssembler } from "./MatrixMediaGroupAssembler";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
@@ -159,9 +158,8 @@ function markAsOneSend(contents: Record<string, unknown>[]): void {
         Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
 }
 
-// The uploaded content of each voice note: one tried again is the same message, not a new upload, and it tells a note that got
-// through although its send failed
-const voiceNoteUploads = new WeakMap<File, Awaited<ReturnType<MatrixChatRoom["fileContent"]>>>();
+// The upload each voice note's last try made: what tells a note that got through although its send failed
+const voiceNoteUploads = new WeakMap<File, unknown>();
 
 export class MatrixChatRoom
     implements ChatRoom, ChatRoomMembershipManagement, ChatRoomModeration, ChatRoomNotificationControl, ChatRoomPins
@@ -193,23 +191,13 @@ export class MatrixChatRoom
     /** Set when the room is let go: work that was waiting (a decryption) must not put anything back in it. */
     private destroyed = false;
 
-    private readonly mediaGroups = new MediaGroupAssembler(
-        (lead, isFresh) => this.showLiveMessage(lead, isFresh),
-        undefined,
-        undefined,
-        (file) => this.filesNotSent(file)
-    );
+    private readonly mediaGroups = new MediaGroupAssembler((lead, isFresh) => this.showLiveMessage(lead, isFresh));
     // The pinned list this person sent last, until the room's state shows it.
     private pinsAwaitingEcho: string[] | undefined;
     private pinsEchoTimeout: ReturnType<typeof setTimeout> | undefined;
     readonly canPinMessages: Writable<boolean>;
-    /** What the chat server did not take (see NotSentOutbox): it outlives this object, the rows drawn for it do not. */
-    private readonly outbox: NotSentOutbox;
-    private readonly notSentRows: NotSentRows;
-    /** What `sendOrDrop` could not send, by its content, for when the caller tries the same again. */
-    private readonly refusedSends = new Map<string, MatrixEvent>();
-    /** My messages that were not sent, drawn among `messages` at the place they were sent. */
-    readonly notSentMessages: NotSentRows["messages"];
+    private notSentEvents: MapStore<string, MatrixEvent> = new MapStore<string, MatrixEvent>();
+    shouldRetrySendingEvents = derived(this.notSentEvents, (notSentEvents) => notSentEvents.size > 0);
 
     /** The first load of the room's messages, which later loads of earlier messages wait for. */
     private readonly initialLoad: Promise<void>;
@@ -309,17 +297,8 @@ export class MatrixChatRoom
                 })
         );
 
-        const outbox = NotSentOutbox.of(matrixRoom);
-        this.outbox = outbox;
-        this.notSentRows = new NotSentRows(
-            outbox,
-            (event) => new MatrixChatMessage(event, this.matrixRoom, false, this.type === "direct")
-        );
-        this.notSentMessages = this.notSentRows.messages;
-
         this.initialLoad = (async () => {
             await matrixSecurity.restoreRoomsMessages();
-            await outbox.ready;
         })()
             .catch((error) => {
                 console.error("Failed to init client crypto configuration", error);
@@ -339,15 +318,7 @@ export class MatrixChatRoom
         //Necessary to keep matrix event content for local event deletions after initialization
         this.startHandlingChatRoomEvents();
 
-        outbox.onLeftover = () => this.resendUnsentEvents();
         this.resendUnsentEvents();
-    }
-
-    /** How many files of a send of mine were not sent: the ones that went are a gallery without waiting for them. */
-    private filesNotSent(file: MatrixChatMessage): number {
-        if (file.senderId !== this.matrixRoom.client.getUserId()) return 0;
-        return (this.outbox?.contents() ?? []).filter((content) => readMediaGroup(content)?.id === file.groupTag?.id)
-            .length;
     }
 
     /**
@@ -411,8 +382,6 @@ export class MatrixChatRoom
         if (deletions.size > 0) showProgress();
         unsent.forEach((event) => {
             const deleted = event.isRedaction() ? event.getAssociatedId() : undefined;
-            // A message is kept as not sent when it fails again, instead of being dropped
-            if (this.outbox?.recover(event)) return;
             this.matrixRoom.client
                 .resendEvent(event, this.matrixRoom)
                 .then(() => {
@@ -426,8 +395,7 @@ export class MatrixChatRoom
                         settled.add(deleted);
                         showProgress();
                     }
-                    // The outbox has cancelled it already, as it does every refused event it does not keep
-                    if (event.status === EventStatus.NOT_SENT) this.matrixRoom.client.cancelPendingEvent(event);
+                    this.matrixRoom.client.cancelPendingEvent(event);
                     console.error(error);
                 });
         });
@@ -506,7 +474,6 @@ export class MatrixChatRoom
             });
         }
         if (event.getType() === "m.room.message" && !this.isEventReplacingExistingOne(event)) {
-            this.outbox?.seen(event);
             this.addEventContentInMemory(event);
             const message = new MatrixChatMessage(event, this.matrixRoom, false, this.type === "direct");
             this.trackTranscript(message);
@@ -603,6 +570,19 @@ export class MatrixChatRoom
             this.hasUnreadMessages.set(room.getUnreadNotificationCount() > 0);
             this.unreadNotificationCount.set(room.getUnreadNotificationCount());
             if (event.getType() === "m.room.message") {
+                const eventId = event.getId();
+
+                if (event.status === EventStatus.NOT_SENT) {
+                    if (eventId && !this.notSentEvents.has(eventId)) {
+                        this.notSentEvents.set(eventId, event);
+                    }
+                    return;
+                }
+
+                if (eventId && this.notSentEvents.has(eventId)) {
+                    this.notSentEvents.delete(eventId);
+                }
+
                 if (this.isEventReplacingExistingOne(event)) {
                     this.handleMessageModification(event);
                 } else {
@@ -672,6 +652,27 @@ export class MatrixChatRoom
                 if (this.messages.length <= lengthBefore) break;
             }
         });
+    }
+
+    public async retrySendingEvents(): Promise<void> {
+        if (this.notSentEvents.size === 0) return Promise.resolve();
+
+        const promises = Array.from(this.notSentEvents.values()).map((event) => {
+            const eventId = event.getId();
+            return this.matrixRoom.client
+                .resendEvent(event, this.matrixRoom)
+                .catch((error: unknown) => {
+                    this.matrixRoom.client.cancelPendingEvent(event);
+                    console.error("Failed to resend event", eventId, error);
+                })
+                .finally(() => {
+                    if (eventId) {
+                        this.notSentEvents.delete(eventId);
+                    }
+                });
+        });
+
+        await Promise.allSettled(promises);
     }
 
     private onRoomName(room: Room) {
@@ -1054,7 +1055,7 @@ export class MatrixChatRoom
      * starter it was, so the bot server answers that one with its fixed words instead of asking the AI.
      */
     async sendStarter(message: string, starter: string): Promise<void> {
-        await this.sendOrDrop({
+        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
             body: message,
             msgtype: MsgType.Text,
             formatted_body: message,
@@ -1068,7 +1069,7 @@ export class MatrixChatRoom
      */
     async sendBrickMake(message: string, offer: BrickOffer): Promise<void> {
         const { topic, name, line, instructions } = offer;
-        await this.sendOrDrop({
+        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
             body: message,
             msgtype: MsgType.Text,
             formatted_body: message,
@@ -1081,7 +1082,7 @@ export class MatrixChatRoom
      * words go as the person's own message, and the event carries the job's title, so the Brick starts THAT job afresh.
      */
     async sendNewJob(message: string, job: { title: string }): Promise<void> {
-        await this.sendOrDrop({
+        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
             body: message,
             msgtype: MsgType.Text,
             formatted_body: message,
@@ -1145,34 +1146,32 @@ export class MatrixChatRoom
     }
 
     /**
-     * Sends one message and rejects when the chat server did not take it: the caller tells the person, so it is not also shown as a
-     * not-sent message. When the caller sends the very same thing again it goes as the same event under the same transaction id, so
-     * one whose answer was lost does not arrive twice. `once`: the content is of one thing (a recording), never sent a second time on
-     * purpose, so it is not sent again either when it turned out to have arrived.
+     * Sends one message and rejects when the chat server did not take it, leaving no copy behind. The SDK would keep a refused one
+     * out of sight (pending events are detached): it never reaches the timeline, holds back later sends, and may go after a reload.
      */
-    private async sendOrDrop(content: RoomMessageEventContent, once = false): Promise<void> {
-        const { client, roomId } = this.matrixRoom;
-        const key = JSON.stringify(content);
-        const earlier = this.refusedSends.get(key);
-        this.refusedSends.delete(key);
-        const again = earlier?.status === EventStatus.NOT_SENT ? earlier : undefined;
-        if (earlier && !again && once) return;
-        const txnId = again?.getTxnId() ?? client.makeTxnId();
-        this.outbox?.own(txnId, "keep");
+    private async sendOrDrop(content: RoomMessageEventContent): Promise<void> {
+        // The send's own transaction id: the event the chat keeps for it is found by this, never by its words
+        const txnId = this.matrixRoom.client.makeTxnId();
         // The local copy, seen while the request is out: the server can take it (its copy comes back by sync) before the
         // request itself fails, and then it was sent, not lost
-        let local = again;
+        let local: MatrixEvent | undefined;
         const onEcho = (event: MatrixEvent) => {
             if (event.getTxnId() === txnId) local = event;
         };
         this.matrixRoom.on(RoomEvent.LocalEchoUpdated, onEcho);
         try {
-            if (again) await client.resendEvent(again, this.matrixRoom);
-            else await client.sendMessage(roomId, content, txnId);
+            await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content, txnId);
         } catch (error) {
-            // The server's copy replaced the local one (or says sent): it went, so this is not a failure
-            if (local && (local.status === null || local.status === EventStatus.SENT)) return;
-            if (local) this.refusedSends.set(key, local);
+            // The event the chat kept for a try again is dropped: only the person's own next try may send this
+            const dropped = dropFailedSend(this.matrixRoom, this.matrixRoom.client, txnId);
+            for (const eventId of dropped) {
+                this.notSentEvents.delete(eventId);
+            }
+            // Left as is, on purpose: when the answer was lost and sync has not shown the copy yet, a new try is a new transaction and the message can
+            // arrive twice. The SDK (32.4.0, Room.addPendingEvent) refuses a transaction id it has seen, even after the event was cancelled, so the old one cannot be used
+            // again; keeping the unsent copy for the chat's own Retry would show a second, not-sent message.
+            // Nothing was left to drop and the server's copy replaced the local one (or says sent): it went, so this is not a failure
+            if (dropped.length === 0 && local && (local.status === null || local.status === EventStatus.SENT)) return;
             throw error;
         } finally {
             this.matrixRoom.off(RoomEvent.LocalEchoUpdated, onEcho);
@@ -1181,8 +1180,8 @@ export class MatrixChatRoom
 
     /**
      * Words the person sends from a Brick's card, answered once the chat server has them. When the first send fails they stay in
-     * the chat as not sent, with Try again and Delete, and no second copy is made here: `onNotSent` says so, and the answer waits
-     * for that. It resolves once the words went, and rejects when the person deletes them.
+     * the chat as not sent, with the chat's own Retry, and no second copy is made here: `onNotSent` says so, and the answer waits
+     * for that retry. It resolves once the words went, and rejects when they were dropped (a retry that failed drops them).
      */
     async sendMessageTracked(message: string, onNotSent?: () => void): Promise<void> {
         const client = this.matrixRoom.client;
@@ -1203,25 +1202,35 @@ export class MatrixChatRoom
             );
             return;
         } catch (error) {
-            const kept = this.matrixRoom.getEventForTxnId(txnId);
-            if (kept?.status !== EventStatus.NOT_SENT) {
+            const pending = this.matrixRoom
+                .getPendingEvents()
+                .find((event) => event.getTxnId() === txnId && event.status === EventStatus.NOT_SENT);
+            if (!pending) {
                 // Already sent: the server's copy replaced the local one (status null) or it says sent
                 if (local && (local.status === null || local.status === EventStatus.SENT)) return;
                 throw error;
             }
+            // The chat's own Retry owns the copy (its Refresh Chat shows); the same transaction goes again, never a new one
+            const pendingId = pending.getId();
+            if (pendingId && !this.notSentEvents.has(pendingId)) this.notSentEvents.set(pendingId, pending);
+            const settled = () => {
+                if (pendingId && this.notSentEvents.get(pendingId) === pending) this.notSentEvents.delete(pendingId);
+            };
             onNotSent?.();
             await new Promise<void>((resolve, reject) => {
                 const onStatus = (_event: MatrixEvent, status: EventStatus | null) => {
                     // SENT, or null once the server's copy replaced the local one: the words went
                     if (status === EventStatus.SENT || status === null) {
-                        kept.off(MatrixEventEvent.Status, onStatus);
+                        pending.off(MatrixEventEvent.Status, onStatus);
+                        settled();
                         resolve();
                     } else if (status === EventStatus.CANCELLED) {
-                        kept.off(MatrixEventEvent.Status, onStatus);
+                        pending.off(MatrixEventEvent.Status, onStatus);
+                        settled();
                         reject(error instanceof Error ? error : new Error(String(error)));
                     }
                 };
-                kept.on(MatrixEventEvent.Status, onStatus);
+                pending.on(MatrixEventEvent.Status, onStatus);
             });
         } finally {
             this.matrixRoom.off(RoomEvent.LocalEchoUpdated, onEcho);
@@ -1439,8 +1448,8 @@ export class MatrixChatRoom
      * every file has uploaded (each carries the same send mark and the number of files, so a Brick answers the whole send once).
      * Unlike `sendFiles` it fails loudly when the first file does not UPLOAD: nothing is in the chat then, so the composer
      * keeps the words and the files and sending again never doubles anything. Once the upload is done the message is the
-     * chat's own, like typed words: when the chat server refuses it, it stays in the chat as not sent with Try again and Delete
-     * (see NotSentOutbox), so the composer must not also keep it, or a second send would double it.
+     * chat's own, like typed words: when the chat server refuses it, it stays in the chat as not sent with its retry
+     * (`retrySendingEvents`), so the composer must not also keep it, or a second send would double it.
      * Answers the places (in the list given) of the OTHER files that did not upload: the words are already sent, so only those
      * files are kept in the composer, with the error line.
      */
@@ -1479,7 +1488,7 @@ export class MatrixChatRoom
         // Files of one send carry the same mark and their number, so the bot server can tell the files of THIS send from a file sent on its own
         // a moment after, and our chat can draw them as one gallery. The number is of the files that uploaded: the ones that did not are kept in the composer
         markAsOneSend(contents);
-        // One after the other, in the order picked. A refused send is the chat's own message once uploaded, with Try again like any message
+        // One after the other, in the order picked. A refused send is the chat's own message once uploaded, with its retry like any message
         // that was refused: it stays in the chat, so the composer must not also keep it
         await this.sendInOrder(contents);
         return failedToUpload;
@@ -1593,42 +1602,39 @@ export class MatrixChatRoom
     }
 
     /**
-     * Sends one forwarded event under the id it was made for. The SDK refuses a second event under an id it knows, so one that failed
-     * before is sent again as it is. The forward says it failed itself, so it is not kept as a not-sent message.
+     * Sends one forwarded event under the id it was made for. An event that failed before is still in the room's list of unsent events (and
+     * the SDK refuses every later send in the room while one stands there), so it is sent again as it is, under its own id, and not made anew.
      */
     private async sendForwardEvent(content: RoomMessageEventContent, transactionId: string): Promise<void> {
         const { client, roomId } = this.matrixRoom;
-        this.outbox?.own(transactionId, "keep");
-        const earlier = this.matrixRoom.getEventForTxnId(transactionId);
-        if (earlier?.status === EventStatus.NOT_SENT) {
-            await client.resendEvent(earlier, this.matrixRoom);
+        const unsent = this.matrixRoom
+            .getPendingEvents()
+            .find((event) => event.getTxnId() === transactionId && event.status === EventStatus.NOT_SENT);
+        if (unsent) {
+            await client.resendEvent(unsent, this.matrixRoom);
             return;
         }
-        // The server took it, though the request said otherwise
-        if (earlier?.status === EventStatus.SENT) return;
         await client.sendMessage(roomId, content, transactionId);
     }
 
     /**
      * Sends a recorded voice note as an audio message with Element's voice flag, so Element shows it as a voice message
      * (and draws its shape) as it does ours. Unlike `sendFiles` it fails loudly, also when the chat server refuses the message:
-     * the composer keeps the note, the only copy, to retry, and the retry is the same message (see `sendOrDrop`).
+     * the composer keeps the note, the only copy, to retry.
      */
     async sendVoiceNote(file: File, details: VoiceNoteDetails): Promise<void> {
         // Taken now, before the upload: the composer's reply target is global, and may be gone or another chat's after it
         const replyTo = get(selectedChatMessageToReply)?.id;
-        const uploaded = voiceNoteUploads.get(file) ?? (await this.fileContent(file, details, undefined, true));
-        voiceNoteUploads.set(file, uploaded);
-        const content =
-            replyTo === undefined
-                ? uploaded
-                : { ...uploaded, "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } };
-        await this.sendOrDrop(content as unknown as RoomMessageEventContent, true);
+        const content = await this.fileContent(file, details, undefined, true);
+        voiceNoteUploads.set(file, content.url);
+        if (replyTo !== undefined)
+            Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });
+        await this.sendOrDrop(content as unknown as RoomMessageEventContent);
     }
 
     /** Whether a note whose send failed is in the chat after all: the answer was lost, and sync has shown it since. */
     voiceNoteArrived(file: File): boolean {
-        const url = voiceNoteUploads.get(file)?.url;
+        const url = voiceNoteUploads.get(file);
         if (url === undefined) return false;
         return this.matrixRoom
             .getLiveTimeline()
@@ -1637,10 +1643,10 @@ export class MatrixChatRoom
     }
 
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {
-        const content = await this.fileContent(file, voice, undefined, plain);
-        const txnId = this.matrixRoom.client.makeTxnId();
-        this.outbox?.own(txnId, "drop");
-        return this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content, txnId);
+        return this.matrixRoom.client.sendMessage(
+            this.matrixRoom.roomId,
+            await this.fileContent(file, voice, undefined, plain)
+        );
     }
 
     /** Uploads the file and builds the message that carries it. Rejects when the upload does. */
@@ -1763,8 +1769,6 @@ export class MatrixChatRoom
         clearTimeout(this.pinsEchoTimeout);
         // Files held for a gallery that never came whole are let go too
         this.mediaGroups?.dispose();
-        this.notSentRows?.destroy();
-        if (this.outbox) this.outbox.onLeftover = undefined;
         get(this.members).forEach((member) => {
             member.destroy();
         });

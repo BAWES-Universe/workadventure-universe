@@ -209,8 +209,6 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailed: "无法删除，它仍在聊天中。",
     deleteFailedFiles: "有 {failed}/{total} 个文件无法删除，它们仍在聊天中。",
     deleteRetry: "重试",
-    messageNotSent: "未发送。",
-    delete: "删除",
     sendTo: {
         title: "发送给…",
         titleTo: "发送给 {who}",

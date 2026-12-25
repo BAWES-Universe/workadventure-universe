@@ -132,7 +132,6 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "{failed} z {total} datajow njejo se dało wulašowaś. Hyšći {{failed:su|jo|su|su|su|su}} w chaśe.",
     deleteRetry: "Hyšći raz wopytaś",
-    messageNotSent: "Njepósłane.",
     emoji: {
         icon: "Symbol k wótcynjenju abo zacynjenju wuzwólonego emoji-menija",
         search: "Emoje pytaś...",

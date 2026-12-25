@@ -146,7 +146,6 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailed: "削除できませんでした。まだチャットに残っています。",
     deleteFailedFiles: "{total} 件中 {failed} 件のファイルを削除できませんでした。まだチャットに残っています。",
     deleteRetry: "もう一度試す",
-    messageNotSent: "送信できませんでした。",
     emoji: {
         icon: "絵文字選択ポップアップを表示/非表示するアイコン",
         search: "絵文字の検索...",

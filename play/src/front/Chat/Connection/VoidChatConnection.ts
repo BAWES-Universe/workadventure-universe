@@ -24,6 +24,8 @@ export class VoidChatConnection implements ChatConnectionInterface {
     isGuest: Readable<boolean> = writable(false);
     hasUnreadMessages: Readable<boolean> = writable(false);
     folders: Readable<RoomFolder[]> = writable([]);
+    shouldRetrySendingEvents: Readable<boolean> = writable(false);
+    retrySendingEvents: () => Promise<void> = () => Promise.resolve();
     ignoredUsers: Readable<string[]> = readable([]);
 
     userPresence(): Readable<ChatPresence> {

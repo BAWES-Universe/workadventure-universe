@@ -339,11 +339,6 @@ export class MatrixChatMessage implements ChatMessage {
         this.initReactions();
     }
 
-    /** When it was sent or arrived, on this device's clock. */
-    get sentHereAt(): number | undefined {
-        return this.event.localTimestamp;
-    }
-
     private getSender() {
         let messageUser;
         const senderUserId = this.event.getSender();
