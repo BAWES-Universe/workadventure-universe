@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { asksForMoney } from '../SaidBack';
 
 describe('a bill from a supplier is not said as asking for money', () => {
-    it.each(['vendor_name', 'supplier', 'seller', 'merchant', 'payee', 'beneficiary'])('leaves the direction unsaid with a %s', (key) => {
+    it.each(['vendor_name', 'supplier', 'seller', 'merchant', 'payee', 'beneficiary', 'biller', 'store_name', 'creditor'])('leaves the direction unsaid with a %s', (key) => {
         const args = { [key]: 'Noor Flowers', customer_name: 'Ali', amount: 45, currency: 'KWD' };
         expect(asksForMoney('CREATE_INVOICE', args)).toBe(false);
     });
