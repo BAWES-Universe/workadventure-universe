@@ -1,5 +1,5 @@
 /** The checks' final decision is local. Model text alone cannot establish a read, identify a sender or settle an item. */
-import { isRepeat, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
+import { isRepeat, keyOf, MAX_RAISED, offerOf, offerShown, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
 import type { CheckReads } from './BrickCheckReads';
 import type { DueRun } from './BrickRunner';
 import type { TaskResult } from './BrickTaskRun';
@@ -119,16 +119,21 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     };
     const { records: _original, ...bare } = result;
     const facts = result.records || raised.length || held.size ? { records } : {};
-    // A named thing the parser dropped (a malformed reference, or one past the cap) is as unverified as one the reads never showed
+    // A named thing the parser dropped (a malformed reference) is as unverified as one the reads never showed
     const unverified = named.length !== verified.length || droppedRows(args.raised) || droppedRows(args.held);
     const quiet = !raised.length && !unverified && (named.length || held.size);
-    const uncertain = partial && !raised.length;
+    // A goal whose date passed asks on the date alone: no read is evidence for that, so no missing read can turn it into a failure.
+    const deadline = result.kind === 'ask' && result.ask === 'date_passed';
+    const uncertain = partial && !raised.length && !deadline;
     if (!schedule && (uncertain || (partial && result.kind === 'reached'))) return { kind: 'cannot', reason: INCOMPLETE };
     if (!schedule && result.kind === 'tell' && quiet) return { kind: 'nothing_new', progress: result.progress, ...facts };
     if (result.kind === 'nothing_new' && !raised.length) return { ...bare, ...facts };
-    const names = raised.map((one) => labels.get(keyOf(one))?.name ?? null);
-    const extras = raised.length ? { names } : {};
-    if (result.kind === 'ask' || result.kind === 'reached') return { ...result, ...facts, ...extras };
+    const nameOf = (list: RaisedRef[]) => list.map((one) => labels.get(keyOf(one))?.name ?? null);
+    // What the message offers (one reminder or one watch) travels with it only while the words are the model's own: a message built here offers nothing
+    // ...and only when the words they read say it
+    const offered = offerOf(args.offer);
+    const offer = offered && 'message' in result && offerShown(offered, result.message) ? offered : undefined;
+    if (result.kind === 'ask' || result.kind === 'reached') return { ...result, ...facts, ...(raised.length ? { names: nameOf(raised) } : {}), ...(result.kind === 'ask' && raised.length && offer ? { offer } : {}) };
 
     // Mixed news cannot safely reuse prose about both old and new items. Compose from the fresh lines only.
     const clean = (text: string) => text.replace(/^\s*Still open:.*$/gim, '').trim();
@@ -175,6 +180,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     }
     return {
         kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou,
-        message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: names.slice(0, carried.length) } : {}),
+        message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: nameOf(carried) } : {}),
+        ...(!rebuild && carried.length === 1 && offered && offerShown(offered, message) ? { offer: offered } : {}),
     };
 }

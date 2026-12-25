@@ -19,6 +19,57 @@ export interface CheckMessage {
     runId: string;
     itemId: string;
     items: { name: string | null }[];
+    /** The one thing the message offers to set up, exactly as the tool would be called: a plain yes may run this and nothing else. */
+    offer?: CheckOffer;
+}
+
+/**
+ * What a yes may set up, as the person was told it: ONE reminder (`text`, and `detail` = the time it comes, once) or ONE watch (`text`, `detail` = when it
+ * speaks, and `hours` = how often it looks). Every other argument of the tool is fixed by the yes path, never chosen by the model.
+ */
+export interface CheckOffer {
+    tool: 'set_reminder' | 'set_watch';
+    text: string;
+    detail: string;
+    hours?: number;
+}
+
+const OFFER_TOOLS: readonly string[] = ['set_reminder', 'set_watch'];
+const OFFER_TEXT_MAX = 200;
+/** A look every so many hours: a year of hours at most, so a made-up number cannot overflow anything. */
+const OFFER_HOURS_MAX = 24 * 365;
+
+/** What a check says it offered, or nothing: a tool the chat may run from a yes, its key words short, plain and free of anything to hide. */
+export function offerOf(raw: unknown): CheckOffer | undefined {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+    const one = raw as Record<string, unknown>;
+    const text = typeof one.text === 'string' ? one.text.replace(/\s+/g, ' ').trim() : '';
+    const detail = typeof one.detail === 'string' ? one.detail.replace(/\s+/g, ' ').trim() : '';
+    if (typeof one.tool !== 'string' || !OFFER_TOOLS.includes(one.tool) || !text || !detail || text.length > OFFER_TEXT_MAX || detail.length > OFFER_TEXT_MAX) return undefined;
+    if (hideSecrets(text) !== text || hideSecrets(detail) !== detail) return undefined;
+    // A watch says how often it looks (every so many hours); a reminder comes once, so it has no such number
+    const hours = one.hours;
+    if (one.tool === 'set_watch' ? !(typeof hours === 'number' && Number.isSafeInteger(hours) && hours >= 1 && hours <= OFFER_HOURS_MAX) : hours !== undefined) return undefined;
+    return { tool: one.tool as CheckOffer['tool'], text, detail, ...(typeof hours === 'number' ? { hours } : {}) };
+}
+
+const plain = (value: string) => value.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** Whether the words the person read say the offer: its text and its detail (and, for a watch, its hours) are in the message. A hidden offer nobody was shown is no offer. */
+export function offerShown(offer: CheckOffer, body: string): boolean {
+    const words = plain(body);
+    return words.includes(plain(offer.text)) && words.includes(plain(offer.detail)) && (offer.hours === undefined || new RegExp(`(?<![\\p{L}\\p{N}])${offer.hours}(?![\\p{L}\\p{N}])`, 'u').test(words));
+}
+
+/**
+ * Whether the arguments a tool is called with are the offer: the same words (case and blanks aside) and nothing else chosen by the model. A reminder is once,
+ * at the time given; a watch looks every so many hours. A repeat, a minutes count, a time of day or a time zone of the model's own is another thing than the offer.
+ */
+export function offerMatches(offer: CheckOffer, tool: string, args: Record<string, unknown>): boolean {
+    const same = (a: unknown, b: string) => typeof a === 'string' && plain(a) === plain(b);
+    if (offer.tool !== tool || !same(args.text, offer.text) || args.in_minutes !== undefined || args.time_zone !== undefined) return false;
+    if (tool === 'set_reminder') return same(args.when, offer.detail) && (args.repeat === undefined || args.repeat === 'none') && args.hours === undefined;
+    return same(args.speak_when, offer.detail) && args.repeat === 'every_hours' && args.hours === offer.hours && args.when === undefined;
 }
 
 export interface CheckHistory {
@@ -130,8 +181,10 @@ export function refsOf(raw: unknown): RaisedRef[] {
     const kept = new Map<string, RaisedRef>();
     for (const item of raw.slice(0, MAX_RAISED * 2)) {
         const one = refOf(item);
-        if (one) kept.set(`${one.source}\u0000${one.ref}`, one);
-        if (kept.size >= MAX_RAISED) break;
+        if (!one) continue;
+        // A thing already kept still takes its later state when the list is full: only a NEW thing is left out
+        const key = `${one.source}\u0000${one.ref}`;
+        if (kept.has(key) || kept.size < MAX_RAISED) kept.set(key, one);
     }
     return [...kept.values()];
 }
