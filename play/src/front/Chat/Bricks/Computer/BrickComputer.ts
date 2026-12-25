@@ -396,3 +396,34 @@ export function parseJobActivity(value: unknown): ComputerStep[] | undefined {
     }
     return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
+
+/**
+ * Whether the step in hand has no browser page to show (game #2170), from Orbit's Activity answer (`{ job: { background } }`): true when the runner said it
+ * (commands, installs, long runs), false when the step has a page, undefined when it was not said (an older Orbit or runner, or no step yet), which keeps Watch
+ * showing the screen as it always did. Only a real boolean counts.
+ */
+export function parseJobBackground(value: unknown): boolean | undefined {
+    const root = value as { job?: unknown } | null;
+    const job =
+        root && typeof root === "object" ? (root.job as { background?: unknown } | null | undefined) : undefined;
+    return job && typeof job === "object" && typeof job.background === "boolean" ? job.background : undefined;
+}
+
+/**
+ * When the runner last reported (`job.backgroundAt`, as an ISO time), which can be later than the latest step's time: the same step again adds no step.
+ * Undefined when Orbit did not say (an older Orbit), and the latest step's time is used instead.
+ */
+export function parseJobBackgroundAt(value: unknown): string | undefined {
+    const root = value as { job?: unknown } | null;
+    const job =
+        root && typeof root === "object" ? (root.job as { backgroundAt?: unknown } | null | undefined) : undefined;
+    const at = job && typeof job === "object" ? job.backgroundAt : undefined;
+    return typeof at === "string" && !Number.isNaN(new Date(at).getTime()) ? at : undefined;
+}
+
+/** The latest step the computer reported (not a note or a pause), the one "Background activity" names. Undefined when it has reported none. */
+export function latestStepOf(steps: readonly ComputerStep[] | undefined): ComputerStep | undefined {
+    if (!steps) return undefined;
+    for (let i = steps.length - 1; i >= 0; i--) if (steps[i].kind === "step") return steps[i];
+    return undefined;
+}

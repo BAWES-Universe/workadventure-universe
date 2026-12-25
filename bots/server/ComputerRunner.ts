@@ -21,7 +21,7 @@ import { failureForChat, hasMachinePath, stepForChat } from './ComputerRunnerDet
 import type { AdminApiService } from './AdminApiService';
 import type { CloseAttempt, RefusalNotes, Since } from './ComputerRefusals';
 import { readRunnerEvents } from './ComputerTurnStream';
-import { redactSecrets, safeStepLabel } from './redactSecrets';
+import { isTerminalTool, redactSecrets, safeStepLabel } from './redactSecrets';
 
 export type RunnerEvent =
     | { type: 'created'; id: string; sessionId: string | null }
@@ -1195,6 +1195,10 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             let words = '';
             let stepDone = 0;
             let label: string | null = null;
+            // Whether the step in hand has no browser page to show: it ran in a terminal or shell (commands, installs, long runs). Said with the label it belongs to, so Watch can name the step instead of showing a blank tab (game #2170)
+            let background: boolean | null = null;
+            // What the last report said about it, so a step that changes it (a first long command, a browser step after one) is reported when it starts, not only when it completes
+            let reportedBackground: boolean | null = null;
             let lastReport = 0;
             let reported = -1;
             const report = async (force = false) => {
@@ -1203,8 +1207,9 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 if (stepDone === reported && !label) return;
                 lastReport = at;
                 reported = stepDone;
+                reportedBackground = background;
                 await orbit
-                    .action(job.botId, job.jobId, fenced({ action: 'progress', stepDone, label }, generation, ids.epoch))
+                    .action(job.botId, job.jobId, fenced({ action: 'progress', stepDone, label, ...(background === null ? {} : { background }) }, generation, ids.epoch))
                     .then((answer) => {
                         // Another worker owns the job: this turn stops, and nothing is cancelled (the machine and the turn are the replacement's)
                         if (answer.ok === false && runStaleOf(answer) && !turnController.signal.aborted) {
@@ -1281,7 +1286,12 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                             if (event.id) responseId = event.id;
                         } else if (event.type === 'text') words = (words + event.text).slice(-RUNNER_GUARDS.maxWords);
                         else if (event.type === 'tool') {
-                            if (event.state === 'started' && event.label) label = stepForChat(safeStepLabel(event.label, event.tool));
+                            if (event.state === 'started' && event.label) {
+                                label = stepForChat(safeStepLabel(event.label, event.tool));
+                                background = isTerminalTool(event.tool);
+                                // The panel in Watch follows this: a long first command, or a browser step after one, must not wait for its own end to be said
+                                if (background !== reportedBackground) await report(true);
+                            }
                             if (event.state === 'completed') {
                                 stepDone += 1;
                                 await report();

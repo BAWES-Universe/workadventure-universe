@@ -8,6 +8,7 @@ const game = vi.hoisted(() => ({
     screenTicketForBrick: vi.fn<(brickId: string, mode: string) => Promise<unknown>>(),
     screenSocketUrl: vi.fn<(ticket: string) => string | null>(),
     dismissBrickComputerNotice: vi.fn<(brickId: string, jobId: string) => Promise<unknown>>(),
+    getBrickComputerJobActivity: vi.fn<(brickId: string, jobId: string) => Promise<unknown>>(() => Promise.resolve({})),
     warn: vi.fn<(message: string) => void>(),
 }));
 // The tests run Svelte's server build, where onMount does nothing; the pieces read the computer on mount.
