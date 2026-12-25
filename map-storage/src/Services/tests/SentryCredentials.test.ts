@@ -141,6 +141,16 @@ describe("what Sentry is sent", () => {
         expect(Date.now() - started).toBeLessThan(2_000);
     });
 
+    it.each([
+        ["/x?session%5Furi=https%3A%2F%2Fh%2Fs%3Fa%3D1%26sig%3DENCSECRET&b=2", "/x?session%5Furi=[Filtered]&b=2"],
+        ["/x?user[access%5Ftoken]=ENCSECRET", "/x?user[access%5Ftoken]=[Filtered]"],
+        ["/x?user[access_token]=ENCSECRET", "/x?user[access_token]=[Filtered]"],
+        [String.raw`{"password":"a?x%5Ftoken=b\"ENCSECRET"}`, '{"password":"[Filtered]"}'],
+        [String.raw`{"password":"a?token=b\"ENCSECRET"}`, '{"password":"[Filtered]"}'],
+    ])("leaves nothing of the secret in %s", (message, expected) => {
+        expect(withoutCredentials({ message }).message).toBe(expected);
+    });
+
     it("is cleaned the same way by the uploader's copy", () => {
         const code = (path: string) => {
             const source = readFileSync(resolve(__dirname, path), "utf8");
