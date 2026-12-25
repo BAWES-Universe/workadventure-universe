@@ -23,7 +23,7 @@ export function uploadMemory() {
   let held = 0;
   const heldBy = new Map<string, number>();
   /** Players' uploads still arriving, oldest first. */
-  const arriving = new Set<{ since: number; cut: () => void }>();
+  const arriving = new Set<{ player: string; since: number; bytes: () => number; cut: () => void }>();
 
   /**
    * Counts a request's bytes as they arrive and refuses it when they are too many. `player` is left out for our own
@@ -48,11 +48,15 @@ export function uploadMemory() {
       else heldBy.delete(player);
     };
     const upload = {
+      player: player ?? "",
       since: Date.now(),
+      bytes: () => own,
       cut: () => {
+        const socket = request.socket;
         refuse(503, { message: "busy" });
-        request.socket.destroy();
         release();
+        // One step later: Node holds the answer back until then, and closing now would throw it away.
+        setImmediate(() => socket.destroy());
       },
     };
     if (player !== undefined) arriving.add(upload);
@@ -61,15 +65,23 @@ export function uploadMemory() {
       arriving.delete(upload);
       count(-own);
     };
-    /** Takes room back from uploads that have been arriving too long. False when that is not enough. */
+    /**
+     * Takes room back from uploads that have been arriving too long, from whoever holds most first. Nothing is cut
+     * unless that frees enough for all of this upload, as it declares itself.
+     */
     const makeRoom = () => {
-      for (const other of arriving) {
-        if (held <= 2 * most) break;
-        if (other === upload) continue;
-        if (Date.now() - other.since < uploadTiming.slowMs) break;
+      const toCome = Math.max(0, Math.min(Number(request.headers["content-length"]) || 0, most) - own);
+      const over = held + toCome - 2 * most;
+      const old = [...arriving]
+        .filter((other) => other !== upload && Date.now() - other.since >= uploadTiming.slowMs)
+        .sort((a, b) => (heldBy.get(b.player) ?? 0) - (heldBy.get(a.player) ?? 0));
+      if (old.reduce((bytes, other) => bytes + other.bytes(), 0) < over) return false;
+      const wanted = held - over;
+      for (const other of old) {
+        if (held <= wanted) break;
         other.cut();
       }
-      return held <= 2 * most;
+      return true;
     };
 
     const refuse = (status: number, body: Record<string, unknown>) => {

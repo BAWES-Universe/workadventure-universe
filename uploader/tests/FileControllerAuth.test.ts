@@ -167,6 +167,8 @@ describe("chat file uploads, who may upload and delete", () => {
     const tooMuch = await post([big(20), big(20), big(20), big(3)], as("a"));
     expect(tooMuch.status).toBe(413);
     expect(uploadFile).not.toHaveBeenCalled();
+    // What it sent stays counted until its request is over
+    await new Promise((resolve) => setTimeout(resolve, uploadTiming.refusalMs + 500));
 
     let finish: () => void = () => undefined;
     const stored = new Promise<string>((resolve) => (finish = () => resolve("stored.txt")));
@@ -189,7 +191,7 @@ describe("chat file uploads, who may upload and delete", () => {
   }, 60_000);
 
   /** Starts an upload of `mb` and then says nothing more. */
-  function stall(identifier: string, mb: number): Promise<number> {
+  function stall(identifier: string, mb: number, sent: () => void = () => undefined): Promise<number> {
     const form = body([big(mb)]);
     const bytes = form.getBuffer();
     return new Promise((resolve) => {
@@ -204,7 +206,7 @@ describe("chat file uploads, who may upload and delete", () => {
       });
       request.on("error", () => undefined);
       request.on("close", () => resolve(status));
-      request.write(bytes.subarray(0, bytes.length - 100));
+      request.write(bytes.subarray(0, bytes.length - 100), () => sent());
     });
   }
 
@@ -227,14 +229,41 @@ describe("chat file uploads, who may upload and delete", () => {
     uploadTiming.refusalMs = 100;
     try {
       // Two players who send everything but the end, and fill the shared room
-      const parked = ["d", "d", "d", "e", "e", "e"].map((who) => stall(who, 20));
+      let handedOver = 0;
+      const parked = ["d", "d", "d", "e", "e", "e"].map((who) => stall(who, 20, () => handedOver++));
+      while (handedOver < 6) await new Promise((resolve) => setTimeout(resolve, 10));
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       expect((await post([big(3)], as("f"))).status).toBe(200);
       const statuses = await Promise.all(parked);
-      // At least one made way; the rest were cut later for going quiet
-      expect(statuses.filter((status) => status !== 408).length).toBeGreaterThan(0);
+      // At least one made way, and was told why; the rest were cut later for going quiet
+      expect(statuses.filter((status) => status === 503).length).toBeGreaterThan(0);
       expect(statuses.filter((status) => status === 408).length).toBeGreaterThan(0);
     } finally {
+      uploadTiming.idleMs = 60_000;
+      uploadTiming.slowMs = 30_000;
+      uploadTiming.refusalMs = 2_000;
+    }
+  }, 30_000);
+
+  it("cuts nobody when cutting would not free enough", async () => {
+    uploadTiming.idleMs = 3_000;
+    uploadTiming.slowMs = 200;
+    uploadTiming.refusalMs = 100;
+    let finish: () => void = () => undefined;
+    const stored = new Promise<string>((resolve) => (finish = () => resolve("stored.txt")));
+    uploadFile.mockImplementation(() => stored);
+    try {
+      // 120 MB being stored, which is never cut, and one small quiet upload
+      const sent = ["g", "g", "g", "h", "h", "h"].map((who) => post([big(20)], as(who)));
+      while (uploadFile.mock.calls.length < 6) await new Promise((resolve) => setTimeout(resolve, 10));
+      const small = stall("i", 1);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect((await post([big(3)], as("j"))).status).toBe(503);
+      expect(await small).toBe(408);
+      finish();
+      expect((await Promise.all(sent)).map((response) => response.status)).toEqual([200, 200, 200, 200, 200, 200]);
+    } finally {
+      finish();
       uploadTiming.idleMs = 60_000;
       uploadTiming.slowMs = 30_000;
       uploadTiming.refusalMs = 2_000;
