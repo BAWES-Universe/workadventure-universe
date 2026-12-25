@@ -1,11 +1,14 @@
 import type { PostHog } from "posthog-js";
-import { POSTHOG_API_KEY, POSTHOG_URL } from "../Enum/EnvironmentVariable";
+import { POSTHOG_API_KEY, POSTHOG_URL, RELEASE_VERSION } from "../Enum/EnvironmentVariable";
 import type { Emoji } from "../Stores/Utils/emojiSchema";
+import { NavigationLoad } from "./NavigationLoad";
 import {
     isEmailIdentity,
     isSafeAnalyticsId,
     KEEP_OUT_OF_RECORDINGS,
     keepPrivate,
+    loadProperties,
+    READY_EVENT,
     maskedNetworkRequest,
     maskedReplayAddress,
     withoutQueryOrHash,
@@ -20,6 +23,7 @@ export type ExpressionSource = "keyboard" | "emoji_menu" | "express_tray";
 export type ChatOpenSource = "button" | "bubble" | "area" | "notification" | "script" | "person" | "unknown";
 
 class AnalyticsClient {
+    private readonly navigation = new NavigationLoad();
     private posthogPromise: Promise<PostHog> | undefined;
 
     constructor() {
@@ -33,7 +37,7 @@ class AnalyticsClient {
                     // Clicks carry no text: what people read or type is never in an event.
                     mask_all_text: true,
                     // The last check on every event before it leaves the browser (see keepPrivate).
-                    before_send: (event) => keepPrivate(event),
+                    before_send: (event) => keepPrivate(event, postHogApiKey),
                     // Console lines may hold anything: they are never recorded, whatever the project says.
                     enable_recording_console_log: false,
                     // A browser an earlier version identified by email starts again as an anonymous one: PostHog keeps
@@ -98,6 +102,14 @@ class AnalyticsClient {
                 posthog.capture("wa-logged-token");
             })
             .catch((e) => console.error(e));
+    }
+
+    measureJoin(ready: Promise<void>, signedIn: boolean) {
+        return this.navigation.join(ready, signedIn, RELEASE_VERSION, (properties) => {
+            this.posthogPromise
+                ?.then((posthog) => posthog.capture(READY_EVENT, loadProperties(properties)))
+                .catch(() => undefined);
+        });
     }
 
     enteredRoom(roomId: string, roomGroup: string | null): void {
