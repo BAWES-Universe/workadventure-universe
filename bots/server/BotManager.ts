@@ -1329,7 +1329,12 @@ export class BotManager {
             answer = await this.adminApiService.leaveVisit(botId, askerUuid, roomUrl);
             if (!answer.left) return;
             if (afterReplyTo === undefined || !visit) {
-                await this.endVisitor(answer.owner.uuid, botId);
+                try {
+                    await this.endVisitor(answer.owner.uuid, botId);
+                } catch (error) {
+                    // Orbit has ended the visit: the host is answered and the owner told all the same
+                    console.warn(`[BotManager] Could not take ${botId} off the map; the next sync or sighting does:`, error);
+                }
                 return;
             }
             clearTimeout(this.leaving.get(botId)?.timer);

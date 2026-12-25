@@ -71,8 +71,7 @@ export const GUIDE_RESUME_DISTANCE = 80;
 export const GUIDE_CATCH_UP_MS = 2_000;
 /** Less than this is not coming closer. */
 const CLOSER_STEP = 8;
-/** One tile, right beside it: Keep going walks them onto its tile, which from here brings them no closer. */
-const BESIDE_DISTANCE = 32;
+const TILE = 32;
 /** At the target, a follower this close has arrived with it. */
 export const GUIDE_ARRIVE_WITH_DISTANCE = 64;
 /** Once there, the asker further than this has walked off (the same as a summon). */
@@ -182,9 +181,10 @@ export class GuideTrip {
         const bot = this.host.bot;
         const from = this.phase;
         const near = distance(bot.getState().getPosition(), this.target.position) < ARRIVE_DISTANCE;
-        if (!near && !(await this.search())) return false;
-        // Over before it started (called back, or another trip) while the way was being found
+        const found = near || (await this.search());
+        // Over (stopped, called back, another trip) while the way was being looked for: nothing more to say or send
         if (this.phase !== from) return true;
+        if (!found) return false;
         this.phase = 'going';
         this.joinedBubble = false;
         this.outOfBubbleSince = null;
@@ -302,13 +302,25 @@ export class GuideTrip {
         } else if (
             // One who accepted its offer may stay in another bubble, and is asked from there once close again
             (inBubble || (this.asker.tripId !== undefined && gap <= GUIDE_WAIT_DISTANCE)) &&
-            (gap <= this.widestGap - CLOSER_STEP || gap <= BESIDE_DISTANCE) &&
+            this.cameBack(gap) &&
             now - this.stillSince >= GUIDE_STILL_MS &&
             now - this.waitingSince >= GUIDE_STILL_MS
         ) {
             this.askedAgainAt = now;
             this.askToFollow([this.asker.userId]);
         }
+    }
+
+    /**
+     * Whether someone who let go is coming back, and did not just shift about: a tile closer than their furthest, or
+     * beside the Brick after coming closer, or on it (Keep going walks them there, from however near they stood).
+     */
+    private cameBack(gap: number): boolean {
+        return (
+            gap <= this.widestGap - TILE ||
+            (gap <= TILE && gap <= this.widestGap - CLOSER_STEP) ||
+            gap <= CLOSER_STEP
+        );
     }
 
     /** The server says this person walks behind the Brick now. */

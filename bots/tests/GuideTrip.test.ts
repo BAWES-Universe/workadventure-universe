@@ -919,12 +919,89 @@ describe('a Brick guiding someone', () => {
 
     it('goes on once they are a tile from it, however little closer that is', async () => {
         const world = await room('homed');
-        const beside = await standAside(world, 38);
+        const beside = await standAside(world, 40);
         beside(31);
         await world.run(2);
 
         expect(world.requests()).toHaveLength(2);
         expect(world.states().at(-1)).toBe(GuideTripState.GUIDE_GOING);
+    });
+
+    it.each([
+        ['shift 8px closer', 100, 92],
+        ['shift 8px closer from just over a tile', 46, 38],
+        ['stand within a tile without coming closer', 30, 30],
+    ])('does not take someone who let go for coming back when they %s', async (_how, from, to) => {
+        const world = await room('homed');
+        const beside = await standAside(world, from);
+        beside(to);
+        await world.run(3);
+
+        expect(world.requests()).toHaveLength(1);
+        expect(world.states().at(-1)).toBe(GuideTripState.GUIDE_WAITING);
+    });
+
+    it.each([30, 100])('keeps going once "Keep going" has walked them onto it from %spx', async (away) => {
+        const world = await room('homed');
+        const beside = await standAside(world, away);
+        beside(0);
+        await world.run(2);
+
+        expect(world.requests()).toHaveLength(2);
+        expect(world.states().at(-1)).toBe(GuideTripState.GUIDE_GOING);
+    });
+
+    /** The next look for a way answers only when told to, and finds none. */
+    const slowDeadEnd = (world: Awaited<ReturnType<typeof room>>) => {
+        let fail: () => void = () => undefined;
+        const answer = new Promise<boolean>((resolve) => (fail = () => resolve(false)));
+        vi.spyOn(world.bot, 'moveToWithPathfinding').mockImplementationOnce(() => answer);
+        return async () => {
+            fail();
+            await vi.advanceTimersByTimeAsync(5);
+        };
+    };
+    const pressStop = (world: Awaited<ReturnType<typeof room>>, tripId: string) =>
+        world.deliver({
+            $case: 'guideAnswerMessage',
+            guideAnswerMessage: { guide: BOT_ID, tripId, answer: GuideAnswer.GUIDE_STOP },
+        });
+
+    it('says no more when Stop comes while it looks for its way', async () => {
+        const world = await room('homed');
+        const noWay = slowDeadEnd(world);
+        const lead = world.bot.leadPersonToTarget(
+            { userId: 1, arabic: false, tripId: 'offer-1' },
+            { type: 'area', name: 'Stage', position: { ...STAGE } }
+        );
+        const outcome = lead.then(
+            () => 'quiet',
+            () => 'no way'
+        );
+        await pressStop(world, 'offer-1');
+        await noWay();
+
+        expect(await outcome).toBe('quiet');
+        expect(world.states()).toEqual([GuideTripState.GUIDE_ENDED]);
+        expect(world.words()).toEqual([]);
+        expect(world.requests()).toEqual([]);
+    });
+
+    it('says no more when Stop comes while it looks for the way on from the asker', async () => {
+        const world = await room('homed');
+        world.asker.position = { x: 800, y: 480 };
+        (world.behavior as any).engagedWithUsers.clear();
+        await world.lead(STAGE, { tripId: 'offer-1' });
+        await world.run(1);
+        const noWay = slowDeadEnd(world);
+        // They come up to it
+        world.asker.position = { x: world.at().x + 40, y: world.at().y };
+        await world.run(0.2);
+        await pressStop(world, 'offer-1');
+        await noWay();
+
+        expect(world.states()).toEqual([GuideTripState.GUIDE_COMING, GuideTripState.GUIDE_ENDED]);
+        expect(world.words()).toEqual([]);
     });
 
     it('goes on with the trip when a settings save rebuilds its behavior', async () => {

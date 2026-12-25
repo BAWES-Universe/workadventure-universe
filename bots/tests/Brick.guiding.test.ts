@@ -190,6 +190,21 @@ describe('a visit ended by talking or by a host', () => {
         await vi.waitFor(() => expect(despawn).toHaveBeenCalledWith('brick-moss'));
     });
 
+    it('still answers the host, tells the owner and keeps the wait when taking the Brick off the map fails', async () => {
+        const { botManager, admin, visiting, despawn } = manager();
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        visiting(fakeClient({ name: 'Moss' }));
+        const answer = { ...left('host'), backAt: '2026-12-26T10:00:00.000Z' };
+        admin.leaveVisit.mockResolvedValue(answer);
+        despawn.mockRejectedValueOnce(new Error('registry down'));
+        const teller = vi.fn(async () => true);
+        botManager.setLeftTeller(teller);
+
+        expect(await botManager.leaveVisit('brick-moss', NOURA, ROOM)).toEqual(answer);
+        await vi.waitFor(() => expect(teller).toHaveBeenCalledTimes(1));
+        expect((botManager as unknown as { waits: Map<string, unknown> }).waits.get('brick-moss')).toMatchObject({ backAt: answer.backAt });
+    });
+
     it('tells the owner in the Brick\'s own chat when a host sent it home', async () => {
         const { botManager, admin, visiting, despawn } = manager();
         visiting(fakeClient({ name: 'Moss' }));
