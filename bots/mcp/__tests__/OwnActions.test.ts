@@ -13,6 +13,8 @@ import { newControlState, startControlTurn } from '../../ai/ComputerControlTools
 import { ConfirmationQueue } from '../../ai/ComputerTools';
 import { rememberingAsks, sayingCallReplies } from '../../server/CallReplies';
 import { PRIVATE_WORDS_KEY, privateWordsStore, stillShowsLine } from '../PrivateWords';
+import { forgetTaskSettings } from '../../ai/BrickTasks';
+import { memoryItemsOf } from '../../memory/MemoryItems';
 
 vi.mock('../../client/BotClient', () => ({ BotClient: vi.fn() }));
 const keyApps = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>> }));
@@ -20,6 +22,8 @@ vi.mock('../KeyApps', async (original) => ({ ...(await original<Record<string, u
 
 const ROOM = '!dm:matrix.test';
 const SARA = { uuid: 'uuid-sara', name: 'Sara', matrixUserId: '@sara:matrix.test', isGuest: false };
+
+const RUN_WATCH = { kind: 'watch', words: 'Call Ali', condition: 'Ali is free', state: 'on', cadence: { type: 'every', minutes: 60 }, timeZone: 'Asia/Kuwait', nextDueAt: null, lastRunAt: '2026-11-01T08:00:00.000Z' };
 
 /** The shared store's one hash, kept across a restart. */
 const hashStore = () => {
@@ -55,7 +59,8 @@ function setup({ inCall = true, spoken = true, shared = hashStore(), history = [
     };
     const forget = vi.fn(async (_bot: string, _player: number, keys: ReadonlySet<string>) => keys.size);
     const service = new AIService({ getMemory: () => memory, forgetThings: forget, lastPersonLine: () => memory.conversationHistory.at(-1) } as never, null!, '');
-    let items = [{ id: 'i1', kind: 'reminder', words: 'Call Ali', state: 'on' }];
+    // A watch that has already spoken: cancelled, it could not be put back as it was, so it is asked about
+    let items: Array<Record<string, any>> = [{ id: 'i1', ...RUN_WATCH }];
     const admin = {
         isConfigured: () => true,
         listBrickItems: vi.fn(async () => ({ ok: true, items })),
@@ -109,7 +114,7 @@ function setup({ inCall = true, spoken = true, shared = hashStore(), history = [
 }
 
 const CANCEL = ['change_task', { id: 'i1', action: 'cancel' }] as const;
-const CANCEL_QUESTION = 'I\'ll cancel the reminder “Call Ali” for good. Shall I go ahead?';
+const CANCEL_QUESTION = 'I\'ll cancel the watch “Call Ali”. It forgets what it already told you, so I can\'t put it back as it was. OK?';
 
 beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -121,7 +126,7 @@ describe('cancelling a kept thing, said out loud', () => {
         await s.call(...CANCEL);
         expect(s.memory.askedAloud).toBe(CANCEL_QUESTION);
         expect(s.changed).not.toHaveBeenCalled();
-        expect(s.sent[0][ASK_KEY] as AskField).toMatchObject({ title: 'Cancel a reminder', sayYes: true, lines: [{ label: 'Reminder', text: 'Call Ali' }] });
+        expect(s.sent[0][ASK_KEY] as AskField).toMatchObject({ title: 'Cancel a watch', sayYes: true, lines: [{ label: 'Watch', text: 'Call Ali' }] });
         s.heard();
         expect(await s.say('yes')).toBe('yes');
         expect(await s.say('yes')).toBe('none');
@@ -133,7 +138,7 @@ describe('cancelling a kept thing, said out loud', () => {
         const s = setup();
         await s.call(...CANCEL);
         s.heard();
-        s.setItems([{ id: 'i1', kind: 'reminder', words: 'Call the bank', state: 'on' }]);
+        s.setItems([{ id: 'i1', ...RUN_WATCH, words: 'Call the bank' }]);
         await s.say('yes');
         expect(s.changed).not.toHaveBeenCalled();
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'notSent' }]);
@@ -176,16 +181,118 @@ describe('cancelling a kept thing, said out loud', () => {
     });
 });
 
+/**
+ * Cancelling what can be set again as it was is just done, and put back when they take it back; what can't is asked about.
+ */
+describe('cancelling what can be put back', () => {
+    const LATER = '2027-03-01T09:00:00.000Z';
+    const reminder = { id: 'i1', kind: 'reminder', words: 'Call Ali', state: 'on', cadence: { type: 'once', at: LATER }, timeZone: 'Asia/Kuwait', nextDueAt: LATER, lastRunAt: null };
+
+    /** The real task calls, over a stand-in for Orbit's. */
+    function keeping(item: Record<string, any>, others: Array<Record<string, any>> = []) {
+        forgetTaskSettings();
+        const s = setup();
+        const changeBrickItem = vi.fn(async (_bot: string, id: string, body: { action: string }) => ({ ok: true, item: { ...item, id, state: body.action === 'pause' ? 'paused' : 'deleted' } }));
+        const setBrickItem = vi.fn(async (_bot: string, made: Record<string, any>) => ({ ok: true, item: { ...item, ...made, id: 'i2', state: 'on' } }));
+        Object.assign(s.admin, { brickItemSettings: async () => ({ ok: true, timeZone: 'Asia/Kuwait', workdays: null, limits: {} }), changeBrickItem, setBrickItem });
+        delete (s.service as unknown as Record<string, unknown>).runTaskToolCall;
+        s.setItems([item, ...others]);
+        return { ...s, changeBrickItem, setBrickItem };
+    }
+
+    it('cancels at once, and puts it back with the same words, time and zone, once', async () => {
+        const s = keeping(reminder);
+        const result = await s.call(...CANCEL);
+        expect(result).toMatchObject({ cancelled: true, id: 'i1', note: expect.stringContaining('Say only "Cancelled."') });
+        expect(s.changeBrickItem.mock.calls.map((call) => call[2].action)).toEqual(['delete']);
+        expect(s.sent).toHaveLength(0);
+        expect(s.memory.askedAloud).toBeUndefined();
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ put_back: true, id: 'i2', says: 'Call Ali' });
+        expect(s.setBrickItem.mock.calls).toEqual([['b1', { userId: SARA.uuid, kind: 'reminder', words: 'Call Ali', cadence: { type: 'once', at: LATER }, timeZone: 'Asia/Kuwait' }]]);
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ error: expect.stringContaining('nothing cancelled') });
+        expect(s.setBrickItem).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['a snoozed reminder, at its snoozed time', { ...reminder, snoozedUntil: '2027-03-02T09:00:00.000Z', nextDueAt: '2027-03-02T09:00:00.000Z' }, { cadence: { type: 'once', at: '2027-03-02T09:00:00.000Z' } }],
+        ['a daily reminder', { ...reminder, cadence: { type: 'daily', time: '09:00', days: [0, 1] } }, { cadence: { type: 'daily', time: '09:00', days: [0, 1] } }],
+        ['a watch that never ran', { ...reminder, kind: 'watch', condition: 'it is free', cadence: { type: 'every', minutes: 60 } }, { kind: 'watch', condition: 'it is free' }],
+        ['a goal that only waits', { ...reminder, kind: 'goal', outcome: 'booked', cadence: { type: 'none' }, waitingFor: 'their reply', steps: [], statusLine: null }, { outcome: 'booked', waitingFor: 'their reply' }],
+    ])('restores %s', async (_what, item, made) => {
+        const s = keeping(item);
+        expect(await s.call(...CANCEL)).toMatchObject({ cancelled: true });
+        await s.call('change_task', { id: 'i1', action: 'put_back' });
+        expect(s.setBrickItem.mock.calls[0][1]).toMatchObject(made);
+    });
+
+    it('pauses it again when it was paused', async () => {
+        const s = keeping({ ...reminder, state: 'paused', pausedBy: 'owner', nextDueAt: null });
+        await s.call(...CANCEL);
+        await s.call('change_task', { action: 'put_back' });
+        expect(s.changeBrickItem.mock.calls.map((call) => [call[1], call[2].action])).toEqual([['i1', 'delete'], ['i2', 'pause']]);
+    });
+
+    it('says why when Orbit will not take it back, and keeps it for another try', async () => {
+        const s = keeping(reminder);
+        await s.call(...CANCEL);
+        s.setBrickItem.mockResolvedValueOnce({ ok: false, status: 422, code: 'too_many', limit: 3, error: 'too many' } as never);
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ put_back: false, error: expect.stringContaining('3 goals and tasks') });
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ put_back: true });
+    });
+
+    it('cancels nothing more and keeps nothing when the cancel itself failed', async () => {
+        const s = keeping(reminder);
+        s.changeBrickItem.mockResolvedValueOnce({ ok: false, status: 409, code: 'busy', error: 'busy' } as never);
+        expect(await s.call(...CANCEL)).toMatchObject({ error: expect.any(String) });
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ error: expect.stringContaining('nothing cancelled') });
+    });
+
+    const goal = { ...reminder, kind: 'goal', outcome: 'booked', cadence: { type: 'none' }, waitingFor: 'their reply', steps: [], statusLine: null };
+    it.each([
+        ['it is finished', { ...reminder, state: 'done' }, [], "It's finished"],
+        ['it came with a template and is off', { ...reminder, state: 'paused', pausedBy: 'template' }, [], 'template'],
+        ['its time has passed', { ...reminder, cadence: { type: 'once', at: '2020-01-01T00:00:00.000Z' }, nextDueAt: '2020-01-01T00:00:00.000Z' }, [], 'already passed'],
+        ['a run of it is snoozed', { ...reminder, cadence: { type: 'daily', time: '09:00', days: [0] }, snoozedUntil: LATER }, [], 'snooze'],
+        ['a goal has progress', { ...goal, steps: [{ text: 'asked' }] }, [], 'progress'],
+        ['a goal has checks of its own', goal, [{ ...reminder, id: 'c1', parentId: 'i1' }], 'checks'],
+    ])('asks first, and says why, when %s', async (_what, item, others, why) => {
+        const s = keeping(item, others);
+        await s.call(...CANCEL);
+        expect(s.changeBrickItem).not.toHaveBeenCalled();
+        expect(s.memory.askedAloud).toContain(why);
+        expect(s.memory.askedAloud).toMatch(/^I'll cancel the .* OK\?$/);
+    });
+
+    it('is still just done when typed, with nothing held to put back', async () => {
+        const s = keeping(reminder);
+        s.memory.dmSpoken = false;
+        await s.call(...CANCEL);
+        expect(s.changeBrickItem).toHaveBeenCalledTimes(1);
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ error: expect.stringContaining('nothing cancelled') });
+    });
+});
+
 describe('forgetting, said out loud', () => {
     it('names what would go, and forgets exactly that on their yes', async () => {
         const s = setup();
         await s.call('forget_memory', { about: 'tea' });
-        expect(s.memory.askedAloud).toBe("I'll forget this for good: that you like tea. Shall I go ahead?");
+        expect(s.memory.askedAloud).toBe("I'll forget something you like for good. OK?");
         expect(s.forget).not.toHaveBeenCalled();
         s.heard();
         await s.say('yes');
         expect(s.forget).toHaveBeenCalledTimes(1);
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'succeeded' }]);
+    });
+
+    it.each([
+        ['a fact whose name holds its words', new Map([['lives_in_salmiya', 'Salmiya']]), [] as string[], "I'll forget that memory for good. OK?"],
+        ['a fact whose name is a sentence about them', new Map([['allergic_to_nuts', 'yes']]), [], "I'll forget that memory for good. OK?"],
+        ['two of one kind', new Map<string, string>(), ['mint tea', 'green tea'], "I'll forget these 2 memories for good. OK?"],
+    ])('says nothing of %s', async (_what, facts, preferences, question) => {
+        const s = setup();
+        s.memory.personalInfo = { preferences, facts };
+        await s.call('forget_memory', { ids: memoryItemsOf(s.memory as never).map((item) => item.id) });
+        expect(s.memory.askedAloud).toBe(question);
     });
 
     it('forgets nothing when what is remembered changed, or the chat is no longer theirs', async () => {
@@ -201,11 +308,11 @@ describe('forgetting, said out loud', () => {
 });
 
 describe('a remembered fact, said and drawn', () => {
-    it('has one colon in the question, and its name as the card line label', async () => {
+    it('is asked by what kind of thing it is, never its words, which the card shows', async () => {
         const s = setup();
         s.memory.personalInfo = { preferences: [], facts: new Map([['home_address', 'Salmiya, block 4']]) };
         await s.call('forget_memory', { about: 'home address' });
-        expect(s.memory.askedAloud).toBe("I'll forget this for good: home address, Salmiya, block 4. Shall I go ahead?");
+        expect(s.memory.askedAloud).toBe("I'll forget your home address for good. OK?");
         expect((s.sent[1]['m.new_content'][ASK_KEY] as AskField).lines).toEqual([{ label: 'Home address', text: 'Salmiya, block 4' }]);
     });
 });
@@ -237,7 +344,7 @@ describe('what is being forgotten is not kept anywhere', () => {
         expect(s.forget).toHaveBeenCalledTimes(1);
         expect(drawn(s.sent.at(-1)!)).not.toContain('tea');
         expect(drawn(s.sent.at(-1)!)).toContain('1 thing I remember about you');
-        expect(s.memory.askedPrivate).toBe("I'll forget this for good: that you like tea. Shall I go ahead?");
+        expect(s.memory.askedPrivate).toBe("I'll forget something you like for good. OK?");
     });
 
     it('draws a card that was refused, or typed over, without them too', async () => {
@@ -273,7 +380,7 @@ describe('what is being forgotten is not kept anywhere', () => {
 });
 
 describe('the words being forgotten do not stay in the chat', () => {
-    const QUESTION = "I'll forget this for good: that you like tea. Shall I go ahead?";
+    const QUESTION = "I'll forget something you like for good. OK?";
     const asked = async (options: Parameters<typeof setup>[0] = {}) => {
         const s = setup(options);
         await s.call('forget_memory', { about: 'tea' });
@@ -411,17 +518,54 @@ describe('when the yes cannot be taken', () => {
 });
 
 describe('a computer job, said out loud', () => {
-    it('is carried on only after their yes to a question that names it', async () => {
+    const acted = (s: ReturnType<typeof setup>) => s.admin.controlComputerJobs.mock.calls.map((call) => call[2] as { action: string; jobId?: string }).filter((ask) => ask.action !== 'list');
+
+    it('is carried on at once, as a typed request is', async () => {
         const s = setup();
         await s.call('resume_computer_job', { job: 'hotel' });
-        expect(s.memory.askedAloud).toBe('I\'ll carry on the job “Book the hotel” on my computer. It uses your computer time. Shall I go ahead?');
-        expect((s.sent[0][ASK_KEY] as AskField).lines).toEqual([{ label: 'Job', text: 'Book the hotel' }, { text: 'Uses your computer time' }]);
-        expect(s.admin.controlComputerJobs.mock.calls.filter(([, , ask]) => ask.action !== 'list')).toHaveLength(0);
-        s.heard();
-        await s.say('yes');
-        const acted = s.admin.controlComputerJobs.mock.calls.filter(([, , ask]) => ask.action !== 'list');
-        expect(acted).toHaveLength(1);
-        expect(acted[0][2]).toMatchObject({ action: 'resume', jobId: 'j1' });
+        expect(acted(s)).toEqual([expect.objectContaining({ action: 'resume', jobId: 'j1' })]);
+        expect(s.memory.askedAloud).toBeUndefined();
+        expect(s.sent).toHaveLength(0);
+    });
+
+    it('is put first at once', async () => {
+        const s = setup();
+        await s.call('computer_job_first', { job: 'hotel' });
+        expect(acted(s)).toEqual([expect.objectContaining({ action: 'first', jobId: 'j1' })]);
+        expect(s.sent).toHaveLength(0);
+    });
+
+    it.each(['Use 12 March instead', 'Skip the hotel breakfast', 'خلها يوم ١٢ مارس'])('passes "%s" on at once', async (message) => {
+        const s = setup();
+        await s.call('tell_computer_job', { job: 'hotel', message });
+        expect(acted(s)).toEqual([expect.objectContaining({ action: 'note', jobId: 'j1' })]);
+        expect(s.sent).toHaveLength(0);
+    });
+
+    it.each(['Book the 12 March one', 'Pay for it', 'Send Ali the list', 'Delete the old draft', 'Go up to 80 KWD', 'Go ahead and submit it', 'احجز الفندق', 'ادفعها', 'امسح الملف', 'ارسلها لعلي'])(
+        'asks before passing "%s" on',
+        async (message) => {
+            const s = setup();
+            await s.call('tell_computer_job', { job: 'hotel', message });
+            expect(acted(s)).toEqual([]);
+            expect(s.memory.askedAloud).toBe(`I'll tell the job “Book the hotel”: “${message}”. OK?`);
+            s.heard();
+            await s.say('yes');
+            expect(acted(s)).toEqual([expect.objectContaining({ action: 'note', jobId: 'j1' })]);
+        }
+    );
+
+    it.each([
+        ['is waiting to pay', 'pay', 'Use the second card'],
+        ['is waiting to send something off', 'submit', 'The blue one'],
+        ['asked something, and gets a yes', 'answer', 'Yes'],
+        ['asked something, and is told to do it', 'answer', "Let's do it"],
+    ])('asks before passing words to a job that %s', async (_what, waitingFor, message) => {
+        const s = setup();
+        s.admin.controlComputerJobs.mockImplementation(async () => ({ ok: true, view: { job: { id: 'j1', title: 'Book the hotel', status: 'waiting', waitingFor }, queued: [] } }) as never);
+        await s.call('tell_computer_job', { message });
+        expect(acted(s)).toEqual([]);
+        expect(s.memory.askedAloud).toContain('I\'ll tell the job “Book the hotel”');
     });
 
     it('asks "start a new job" out loud, and the yes goes to the turn that starts it', async () => {
@@ -430,7 +574,7 @@ describe('a computer job, said out loud', () => {
         Object.assign(s.service, { runComputerToolCall: computer, computerOnCache: new Map([['b1|uuid-sara', { on: true, read: true, retry: null, jobs: { live: [], ended: [] }, at: Date.now() }]]) });
         await s.call('use_computer', { job: 'Find flights' });
         expect(computer).not.toHaveBeenCalled();
-        expect(s.memory.askedAloud).toBe("I'll start a new job on my computer: Find flights. It uses your computer time. Shall I go ahead?");
+        expect(s.memory.askedAloud).toBe("I'll start a new job on my computer: Find flights. It uses your computer time. OK?");
         expect(s.memory.pendingNewJob).toMatchObject({ title: 'Find flights', sayYes: true });
         s.heard();
         expect(await s.say('yes')).toEqual({ computer: { kind: 'newJob', title: 'Find flights' } });
@@ -457,7 +601,7 @@ describe('a computer job, said out loud', () => {
     it('asks about a file job from what the card holds', () => {
         const shown = { file: 'f1', name: 'visa.pdf', bytes: 10, job: 'Fill in the form.', details: '', writes: true, room: ROOM, archive: false };
         const question = fileQuestion(COMPUTER_FILE_JOB_TOOL, shown, false);
-        expect(question).toBe("I'll use the file visa.pdf on my computer: Fill in the form. It may change or send things. It uses your computer time. Shall I go ahead?");
+        expect(question).toBe("I'll use the file visa.pdf on my computer: Fill in the form. It may change or send things. It uses your computer time. OK?");
     });
 });
 
@@ -475,7 +619,7 @@ describe('taking payments on a page, said out loud', () => {
     it('names the page, the price and the App, and sets it up once on their yes', async () => {
         const s = paying();
         await s.call('take_payments_on_page', ARGS);
-        expect(s.memory.askedAloud).toBe('I\'ll set up the page “Join the club” to take 4.500 KWD through MyFatoorah. Shall I go ahead?');
+        expect(s.memory.askedAloud).toBe('People will pay 4.500 KWD on your Join the club page. OK?');
         expect((s.sent[0][ASK_KEY] as AskField).lines.map((one) => one.label)).toEqual(['Page', 'Price', 'Through']);
         expect(s.paid).not.toHaveBeenCalled();
         s.heard();
@@ -515,6 +659,13 @@ describe('taking payments on a page, said out loud', () => {
         }
     });
 
+    it('names which App takes it only when they have more than one, and what it is for', async () => {
+        const s = paying('Pottery class page');
+        keyApps.list = [{ ...APP }, { ...APP, serverId: 's2', connectionId: 'c2', short: 'Tap', name: 'Tap' }];
+        await s.call('take_payments_on_page', { ...ARGS, description: 'One lesson' });
+        expect(s.memory.askedAloud).toBe('People will pay 4.500 KWD on your Pottery class page, through MyFatoorah. It\'s for “One lesson”. OK?');
+    });
+
     it('is not asked out loud when the page has no name to say', async () => {
         const s = paying('');
         await s.call('take_payments_on_page', ARGS);
@@ -537,8 +688,7 @@ describe('an Instant App, said out loud', () => {
     it('says the price is not known before it runs, and never a figure', async () => {
         const s = instant();
         await s.call('instant_app_exa_search', { query: 'hotels in Muscat' });
-        expect(s.memory.askedAloud).toContain('not known before it runs');
-        expect(s.memory.askedAloud).toContain('hotels in Muscat');
+        expect(s.memory.askedAloud).toBe("I'll search with Exa for “hotels in Muscat”. It uses your credit, and I won't know the price until it's done. OK?");
         expect(s.memory.askedAloud).not.toMatch(/\$|10000|0\.01/);
         expect(s.instantRun).not.toHaveBeenCalled();
     });
@@ -552,8 +702,8 @@ describe('an Instant App, said out loud', () => {
             expect(card.lines.map((one) => one.label)).toEqual(['Query', 'Price']);
             const own = [...s.orbit.actions.values()][0] as unknown as { arguments: { say: { en: string; ar: string } } };
             const question = arabic ? own.arguments.say.ar : own.arguments.say.en;
-            expect(question).toContain(arabic ? 'السعر: غير معروف قبل التشغيل' : 'Price: not known before it runs');
-            expect(question).not.toMatch(arabic ? /السعر غير معروف/ : /price isn't known/i);
+            expect(question.match(arabic ? /السعر/g : /price/gi)).toHaveLength(1);
+            expect(question).not.toMatch(/Price:|Query:/);
         }
     });
 
@@ -563,16 +713,16 @@ describe('an Instant App, said out loud', () => {
         expect((s.sent[0][ASK_KEY] as AskField).title).toBe('Example Studio: Generate image');
     });
 
-    it('words the question as other App questions, "<action> in <App>", with one colon before it', async () => {
-        for (const [name, app, said] of [
-            ['EXA_SEARCH', 'Exa', 'Search in Exa'],
-            ['GENERATE_IMAGE', 'Example Studio', 'Generate image in Example Studio'],
+    it('says what it does with which App, never the names of its inputs', async () => {
+        for (const [name, app, en, ar] of [
+            ['EXA_SEARCH', 'Exa', 'I\'ll search with Exa for “hotels”.', 'سأبحث باستخدام Exa عن «hotels».'],
+            ['GENERATE_IMAGE', 'Example Studio', 'I\'ll make an image with Example Studio: “hotels”.', 'سأصنع صورة باستخدام Example Studio: «hotels».'],
         ]) {
             const s = instant({ ...TOOL, name, app });
             await s.call(`instant_app_${name.toLowerCase()}`, { query: 'hotels' });
             const own = [...s.orbit.actions.values()][0] as unknown as { arguments: { say: { en: string; ar: string } } };
-            expect(own.arguments.say.en.startsWith(`I'll do this: ${said}. `)).toBe(true);
-            expect(own.arguments.say.ar.startsWith(`سأنفّذ هذا: ${said.replace(' in ', ' في ')}. `)).toBe(true);
+            expect(own.arguments.say.en.startsWith(`${en} `)).toBe(true);
+            expect(own.arguments.say.ar.startsWith(`${ar} `)).toBe(true);
         }
     });
 
@@ -607,7 +757,7 @@ describe('the computer questions, once they said yes', () => {
         s.memory.conversationHistory = [{ sender: 'person', message: 'try again', timestamp: Date.now() }];
         await s.call('use_computer', { job: 'Preview', try_again: true });
         expect(computer).not.toHaveBeenCalled();
-        expect(s.memory.askedAloud).toBe('I\'ll try the job “Preview” again on my computer. It uses your computer time. Shall I go ahead?');
+        expect(s.memory.askedAloud).toBe('I\'ll try the job “Preview” again on my computer. It uses your computer time. OK?');
         s.heard();
         expect(await s.say('yes')).toEqual({ computer: { kind: 'retry', id: 'old', title: 'Preview' } });
         Object.assign(s.memory, { dmSaidYes: { kind: 'retry', id: 'old', title: 'Preview' }, askedAloud: undefined, conversationHistory: [{ sender: 'person', message: 'yes', timestamp: Date.now() }] });
@@ -630,7 +780,8 @@ describe('the computer questions, once they said yes', () => {
         // As in a direct chat: the line goes under the reply, and counts as asked once that reply was delivered
         s.memory.computerConfirmations = new ConfirmationQueue();
         await s.call('cancel_computer_job', { job: 'hotel' });
-        expect(s.memory.askedAloud).toBe('Cancel “Book the hotel”? Its files are kept, and the time it used is on its receipt. To come back to it later, I can pause it instead.');
+        expect(s.memory.askedAloud).toBe('I\'ll cancel “Book the hotel”. Its files are kept. OK?');
+        expect(s.memory.askedAloudInstead).toContain('Cancel “Book the hotel”?');
         s.heard();
         expect(await s.say('yes')).toEqual({ computer: { kind: 'control' } });
     });

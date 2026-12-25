@@ -33,10 +33,10 @@ describe('money is asked with who gets it', () => {
     });
 
     it.each([
-        ['BANK_CREATE_TRANSFER', { to: 'Omar', amount: 5, currency: 'KWD' }, 'To: Omar.'],
+        ['BANK_CREATE_TRANSFER', { to: 'Omar', amount: 5, currency: 'KWD' }, 'It goes to Omar.'],
         ['PAYPAL_CREATE_PAYOUT', { recipient_email: 'ali@x.co', amount: 5, currency: 'USD' }, 'ali@x.co'],
-        ['BANK_PAY_BILL', { merchant: 'Zain', amount: 5, currency: 'KWD' }, 'Merchant: Zain.'],
-        ['SHOP_PLACE_ORDER', { total: 4.5, currency: 'KWD' }, 'Price: 4.5 KWD.'],
+        ['BANK_PAY_BILL', { merchant: 'Zain', amount: 5, currency: 'KWD' }, "It's paid to Zain."],
+        ['SHOP_PLACE_ORDER', { total: 4.5, currency: 'KWD' }, "It's 4.5 KWD."],
     ])('%s %o is said', (name, args, part) => {
         expect(question(name, args, 'Shop')).toContain(part);
     });
@@ -54,7 +54,7 @@ describe('no id is read out', () => {
     });
 
     it('still says what a person reads as words', () => {
-        expect(question('GOOGLECALENDAR_DELETE_CALENDAR', { calendar_id: 'primary' }, 'Calendar')).toContain('Shall I go ahead?');
+        expect(question('GOOGLECALENDAR_DELETE_CALENDAR', { calendar_id: 'primary' }, 'Calendar')).toContain('OK?');
         expect(question('GMAIL_DELETE_LABEL', { label_ids: ['STARRED'] }, 'Gmail')).toContain('Starred');
         expect(question('GOOGLETASKS_DELETE_LIST', { tasklist_id: '@default' }, 'Tasks')).not.toBeNull();
     });
@@ -323,7 +323,7 @@ describe('a price that may be wrong is not said', () => {
     });
 
     it('is said for one plain price, also of one item', () => {
-        expect(pay('SHOP_PLACE_ORDER', { total: 4.5, currency: 'KWD', quantity: 1, delivery_fee: 0 })).toContain('Price: 4.5 KWD.');
-        expect(pay('SHOP_PLACE_ORDER', { total: 4.5, amount: '4.50', currency: 'KWD' })).toContain('Price: 4.5 KWD.');
+        expect(pay('SHOP_PLACE_ORDER', { total: 4.5, currency: 'KWD', quantity: 1, delivery_fee: 0 })).toContain("It's 4.5 KWD.");
+        expect(pay('SHOP_PLACE_ORDER', { total: 4.5, amount: '4.50', currency: 'KWD' })).toContain("It's 4.5 KWD.");
     });
 });

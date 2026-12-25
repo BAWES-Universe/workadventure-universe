@@ -54,7 +54,7 @@ describe('the person themselves is nobody it goes to', () => {
     it('sends a draft that names nobody by a tap', () => {
         const s = setup();
         s.note('GMAIL_LIST_DRAFTS', { drafts: [{ id: 'r-9001', subject: 'Lunch' }] });
-        expect(s.question('GMAIL_DELETE_DRAFT', { draft_id: 'r-9001', user_id: 'me' }, 'Gmail')).toContain('Draft: "Lunch".');
+        expect(s.question('GMAIL_DELETE_DRAFT', { draft_id: 'r-9001', user_id: 'me' }, 'Gmail')).toContain('I\'ll delete "Lunch" from Gmail.');
         expect(s.question('GMAIL_SEND_DRAFT', { draft_id: 'r-9001', user_id: 'me' }, 'Gmail')).toBeNull();
     });
 
@@ -95,14 +95,14 @@ describe('a Drive folder is said as a folder', () => {
     it('says everything in it goes with it', () => {
         const s = setup();
         s.note('GOOGLEDRIVE_FIND_FILE', { files: [FOLDER] });
-        expect(s.question('GOOGLEDRIVE_DELETE_FILE', { file_id: '1AbCd9' }, 'Drive')).toContain('Folder: "Taxes", and everything in it.');
-        expect(s.question('GOOGLEDRIVE_DELETE_FILE', { file_id: '1AbCd9' }, 'Drive', true)).toContain('المجلد: "Taxes"، وكل ما فيه.');
+        expect(s.question('GOOGLEDRIVE_DELETE_FILE', { file_id: '1AbCd9' }, 'Drive')).toContain('The folder is "Taxes", and everything in it.');
+        expect(s.question('GOOGLEDRIVE_DELETE_FILE', { file_id: '1AbCd9' }, 'Drive', true)).toContain('المجلد هو "Taxes"، وكل ما فيه.');
     });
 
     it('says a file as before', () => {
         const s = setup();
         s.note('GOOGLEDRIVE_FIND_FILE', { files: [{ id: '1AbCd9', name: 'Taxes', mimeType: 'application/pdf' }] });
-        expect(s.question('GOOGLEDRIVE_DELETE_FILE', { file_id: '1AbCd9' }, 'Drive')).toContain('File: "Taxes".');
+        expect(s.question('GOOGLEDRIVE_DELETE_FILE', { file_id: '1AbCd9' }, 'Drive')).toContain('The file is "Taxes".');
     });
 });
 
@@ -160,12 +160,12 @@ describe('a public post can take a spoken yes', () => {
     const s = setup();
 
     it('names the App and the whole text', () => {
-        expect(s.question('TWITTER_CREATION_OF_A_POST', { text: 'We open on Sunday' }, 'X')).toBe("I'll do this: Twitter creation of a post in X. Text: We open on Sunday. Shall I go ahead?");
+        expect(s.question('TWITTER_CREATION_OF_A_POST', { text: 'We open on Sunday' }, 'X')).toBe("I'll post “We open on Sunday” on X. OK?");
         const long = 'We open on Sunday. '.repeat(14).trim();
         expect(s.question('TWITTER_CREATION_OF_A_POST', { text: long }, 'X')).toContain(long.slice(0, -1));
         const linkedin = s.question('LINKEDIN_CREATE_LINKED_IN_POST', { author: 'urn:li:person:Ab12', commentary: 'We are hiring', visibility: 'PUBLIC' }, 'LinkedIn');
-        expect(linkedin).toContain('in LinkedIn.');
-        expect(linkedin).toContain('Commentary: We are hiring.');
+        expect(linkedin).toContain('on LinkedIn.');
+        expect(linkedin).toContain('“We are hiring”');
         expect(linkedin).not.toContain('urn:');
     });
 

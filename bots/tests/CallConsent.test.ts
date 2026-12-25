@@ -67,13 +67,12 @@ describe('a yes said in a call starts no computer job', () => {
         expect(blockedComputerCall(request, 'use_computer', start, chat.memory)).toBeUndefined();
     });
 
-    it('neither retries, picks, carries a paused job on nor answers a job with it', () => {
+    it('neither retries, picks nor answers a job with it, and carries on or reorders as a typed yes does', () => {
         const retry = computerRequest(offered('Try again', true).memory);
         expect(blockedComputerCall(retry, 'use_computer', { ...start, try_again: true }, undefined)).toBe(SPOKEN_CONSENT_NOTE);
         const yes = computerRequest(offered('yes', true).memory);
-        for (const control of ['resume_computer_job', 'tell_computer_job', 'computer_job_first']) {
-            expect(blockedComputerCall(yes, control, {}, undefined)).toBe(SPOKEN_CONSENT_NOTE);
-        }
+        expect(blockedComputerCall(yes, 'tell_computer_job', {}, undefined)).toBe(SPOKEN_CONSENT_NOTE);
+        for (const control of ['resume_computer_job', 'computer_job_first']) expect(blockedComputerCall(yes, control, {}, undefined)).toBeUndefined();
         expect(askBeforeNewJob(retry, 'use_computer', { ...start, try_again: true })).toBeUndefined();
         const typed = computerRequest(offered('Try again', false).memory);
         expect(blockedComputerCall(typed, 'use_computer', { ...start, try_again: true }, undefined)).toBeUndefined();
@@ -189,10 +188,11 @@ describe('a tool the model calls on words said out loud', () => {
 
     const WAITING: Job[] = [{ id: 'j1', title: 'Book the hotel', status: 'waiting' }];
 
-    it.each(["Let's do it", 'Yes, book it', 'Sounds good', 'تمام احجزه', 'Yes, pay it', 'Yes, resume it'])('"%s" starts, carries on and is passed on to no job', async (words) => {
+    it.each(["Let's do it", 'Yes, book it', 'Sounds good', 'تمام احجزه', 'Yes, pay it', 'Yes, resume it'])('"%s" starts no job, and nothing that names no job is passed on to one', async (words) => {
         for (const live of [[], WAITING, null]) {
             const t = turn(words, live);
-            for (const name of ['use_computer', 'tell_computer_job', 'resume_computer_job', 'computer_job_first']) {
+            // Words for a job are passed on only when its jobs could be read and they need no yes (OwnActions); here they cannot be read
+            for (const name of ['use_computer', 'tell_computer_job']) {
                 const result = await t.call(name, { job: 'Book the hotel', message: words });
                 expect(result.success).toBe(false);
             }

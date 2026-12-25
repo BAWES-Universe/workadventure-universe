@@ -11,16 +11,16 @@ import { isInstantTool } from './InstantTools';
 import { checkPayment, PAYMENT_TOOL } from './KeyTools';
 import type { KeyApp } from '../mcp/KeyApps';
 import { FORGET_MEMORY_TOOL, runMemoryTool, type MemoryToolContext } from './MemoryTools';
-import { JOB_FIRST_TOOL, RESUME_JOB_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
+import { TELL_JOB_TOOL } from './ComputerControlTools';
+import { plainWords } from './ComputerTryAgain';
 import { memoryItemsOf, type MemoryItem } from '../memory/MemoryItems';
 import { cardWords, type AskLine } from '../mcp/ApprovalCard';
 import type { OwnArgs, OwnKind } from '../mcp/OwnActionCard';
 import { composeQuestion } from '../mcp/SpokenAsk';
-import { spendKind } from '../mcp/SaidBack';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { createHash } from 'node:crypto';
 import type { InstantRunResult } from './InstantTools';
-import type { InstantToolInfo } from '../server/AdminApiService';
+import type { BrickItemView, ComputerControlJob, InstantToolInfo } from '../server/AdminApiService';
 
 /** What the actions are made of. Each is the call a typed request makes. */
 export interface OwnDeps {
@@ -32,20 +32,21 @@ export interface OwnDeps {
     /** The Instant App tool as it is offered to them now, or null. */
     instant(name: string): Promise<InstantToolInfo | null>;
     runInstant(tool: InstantToolInfo, args: Record<string, unknown>, callId: string): Promise<InstantRunResult>;
-    items(): Promise<Array<{ id: string; kind: string; words: string; state: string }> | null>;
+    items(): Promise<BrickItemView[] | null>;
     cancelItem(id: string): Promise<Record<string, unknown>>;
-    jobs(): Promise<Array<{ id: string; title: string }> | null>;
-    findJob(words: string, jobs: Array<{ id: string; title: string }>): { job: { id: string; title: string } } | { none: true } | { which: Array<{ title: string }> };
+    /** Holds a cancelled one so it can be put back (BrickTasks.keepCancelled). */
+    keepCancelled(item: BrickItemView): void;
+    jobs(): Promise<ComputerControlJob[] | null>;
+    findJob(words: string, jobs: ComputerControlJob[]): { job: ComputerControlJob } | { none: true } | { which: ComputerControlJob[] };
     control(tool: string, args: Record<string, unknown>, callId: string): Promise<Record<string, unknown>>;
 }
 
 /** `unsaved`: the card's lines and question while it waits, where they must not be saved with it (ProposeInput.unsaved). */
-export type Prepared = { hold: Omit<OwnArgs, 'playerId'>; unsaved?: { lines: AskLine[]; say: OwnArgs['say'] } } | { result: Record<string, unknown> };
-
-const JOB_TOOLS: readonly string[] = [TELL_JOB_TOOL, RESUME_JOB_TOOL, JOB_FIRST_TOOL];
+/** `asTyped`: said out loud, it needs no yes, and goes on as a typed one does. */
+export type Prepared = { hold: Omit<OwnArgs, 'playerId'>; unsaved?: { lines: AskLine[]; say: OwnArgs['say'] } } | { result: Record<string, unknown> } | { asTyped: true };
 
 export function isOwnActionCall(tool: string, args: Record<string, unknown>): boolean {
-    return tool === FORGET_MEMORY_TOOL || tool === PAYMENT_TOOL || isInstantTool(tool) || (tool === CHANGE_TASK_TOOL && args.action === 'cancel') || JOB_TOOLS.includes(tool);
+    return tool === FORGET_MEMORY_TOOL || tool === PAYMENT_TOOL || isInstantTool(tool) || (tool === CHANGE_TASK_TOOL && args.action === 'cancel') || tool === TELL_JOB_TOOL;
 }
 
 const nothing = (error: string): Record<string, unknown> => ({ success: false, outcome: 'not_sent', error });
@@ -81,24 +82,55 @@ const hashOf = (things: readonly MemoryItem[]) => createHash('sha256').update(JS
 /** What is kept but never put on a card or said aloud: a password, a code, a card or account or document number. */
 const SECRET_WORDS = /passw|pass ?code|\bpin\b|\bcvv\b|\bcvc\b|secret|token|api ?key|private key|\bcard\b|credit|\biban\b|account|passport|civil ?id|national ?id|\bssn\b|رمز|السر|سري|بطاقة|بطاقه|حساب|جواز|المدني/i;
 
-/** A remembered thing as it is said (`en`, `ar`) and as its line on the card (`card`). */
-type Told = { en: string; ar: string; card: AskLine };
-const told = (words: { en: string; ar: string }): Told => ({ ...words, card: line(undefined, capital(words.en)) });
-
-/** A remembered thing as it is shown and said: a secret by its label alone ("your bank password"). */
-function shown(item: MemoryItem): Told {
+/** A remembered thing as its line on the card: a secret by its label alone ("Your bank password"). */
+function cardLine(item: MemoryItem): AskLine {
     const words = yours(item);
-    if (item.kind === 'name' || item.kind === 'birthday') return told(words);
+    const plain = () => line(undefined, capital(words.en));
+    if (item.kind === 'name' || item.kind === 'birthday') return plain();
     const label = item.label?.replace(/_/g, ' ').trim() ?? '';
     const secret = hideSecrets(words.en) !== words.en || SECRET_WORDS.test(`${label} ${item.value}`) || /\d[\d\s-]{6,}\d/.test(item.value);
-    if (!secret) {
-        if (!isNamedFact(item)) return told(words);
-        // Said with a comma: the question has its own colon ("I'll forget this for good: home address, ...")
-        const name = factName(item);
-        return { en: `${name}, ${item.value}`, ar: `${name}، ${item.value}`, card: line(name, item.value) };
-    }
+    if (!secret) return isNamedFact(item) ? line(factName(item), item.value) : plain();
     const named = label && !label.toLowerCase().includes(item.value.toLowerCase()) && hideSecrets(label) === label ? label : '';
-    return told(named ? { en: `your ${named}`, ar: `«${named}»` } : { en: 'something private you told me', ar: 'معلومة خاصة قلتها لي' });
+    return line(undefined, named ? `Your ${named}` : 'Something private you told me');
+}
+
+/** Words that make a fact's name a sentence about them ("allergic to peanuts"), not the kind of thing it is. */
+const TELLS = /(^| )(is|are|am|was|has|have|likes|loves|hates|to|of|in|at|with|not|no)( |$)/i;
+
+/**
+ * What kind of thing a remembered one is, said out loud: never what it says, which the card shows. Null where its own name is not
+ * safe to say: not a few plain words, or words that hold some of what it says.
+ */
+function kindSaid(item: MemoryItem): { en: string; ar: string } | null {
+    if (item.kind === 'name') return { en: 'your name', ar: 'اسمك' };
+    if (item.kind === 'birthday') return { en: 'your birthday', ar: 'تاريخ ميلادك' };
+    if (item.kind === 'pref') return { en: 'something you like', ar: 'شيئًا تحبه' };
+    if (item.label?.startsWith('dislike_')) return { en: "something you don't like", ar: 'شيئًا لا تحبه' };
+    if (item.label === 'current_state') return { en: 'what you said about how you were', ar: 'ما قلته عن حالك' };
+    const name = item.label?.replace(/_/g, ' ').trim() ?? '';
+    const value = item.value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3);
+    const safe = /^\p{L}+( \p{L}+){0,2}$/u.test(name) && !TELLS.test(name) && hideSecrets(name) === name && !value.some((word) => name.toLowerCase().includes(word));
+    return safe ? { en: `your ${name}`, ar: `«${name}»` } : null;
+}
+
+/** The question before forgetting: what kind of thing goes, or how many when they can't each be named apart. */
+function forgetQuestion(things: readonly MemoryItem[]): { en: string; ar: string } {
+    const kinds = things.map(kindSaid);
+    const apart = kinds.length <= 3 && kinds.every((kind) => !!kind) && new Set(kinds.map((kind) => kind?.en)).size === kinds.length;
+    const one = things.length === 1;
+    const en = apart ? kinds.map((kind) => kind?.en).join(' and ') : one ? 'that memory' : `these ${things.length} memories`;
+    const ar = apart ? kinds.map((kind) => kind?.ar).join(' و') : one ? 'تلك المعلومة' : `هذه المعلومات وعددها ${things.length}`;
+    return { en: `I'll forget ${en} for good. OK?`, ar: `سأنسى ${ar} نهائيًا. تمام؟` };
+}
+
+/** "People will pay …": the page's name stands among the words when it is plain ones, else in quotes. */
+function paymentQuestion(page: string, price: string, through: string, description: string): { en: string; ar: string } {
+    const plain = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} '&-]*$/u.test(page);
+    const en = !plain ? `your page “${page}”` : /\bpage$/i.test(page) ? `your ${page}` : `your ${page} page`;
+    return {
+        en: `People will pay ${price} on ${en}${through ? `, through ${through}` : ''}.${description ? ` It's for “${description}”.` : ''} OK?`,
+        ar: `سيدفع الناس ${price} في صفحتك «${page}»${through ? ` عبر ${through}` : ''}.${description ? ` وهو مقابل «${description}».` : ''} تمام؟`,
+    };
 }
 
 const ITEM_KINDS: Record<string, { en: string; ar: string }> = {
@@ -107,6 +139,33 @@ const ITEM_KINDS: Record<string, { en: string; ar: string }> = {
     watch: { en: 'watch', ar: 'المتابعة' },
     goal: { en: 'goal', ar: 'الهدف' },
 };
+
+/**
+ * One cancelled thing as it must be set again to be as it was, or why it can't be. Orbit deletes what a briefing, watch or goal
+ * has already told (and a goal's checks and progress) with it, and a new one always starts on.
+ */
+function toPutBack(item: BrickItemView, all: readonly BrickItemView[], now: number): { item: BrickItemView } | { why: { en: string; ar: string } } {
+    const no = (en: string, ar: string) => ({ why: { en, ar } });
+    if (item.state === 'done') return no("It's finished, so putting it back would start it again.", 'هو منتهي، وإرجاعه يشغّله من جديد.');
+    if (item.state === 'paused' && item.pausedBy !== 'owner') {
+        return item.pausedBy === 'template'
+            ? no("It came with a template and isn't turned on yet, so I can't put it back as it was.", 'جاء مع قالب ولم يتم تشغيله بعد، فما أقدر أرجعه كما كان.')
+            : no("It isn't paused by you, so I can't put it back as it was.", 'إيقافه المؤقت ليس منك، فما أقدر أرجعه كما كان.');
+    }
+    if (item.parentId && !all.some((one) => one.id === item.parentId && one.state === 'on')) return no("Its goal isn't running, so I can't put it back.", 'هدفه متوقف، فما أقدر أرجعه.');
+    if (item.kind !== 'reminder' && item.lastRunAt) return no("It forgets what it already told you, so I can't put it back as it was.", 'سينسى ما أخبرك به من قبل، فما أقدر أرجعه كما كان.');
+    if (item.kind === 'goal') {
+        if (all.some((one) => one.parentId === item.id && one.state !== 'deleted')) return no("Its checks are deleted with it, and I can't put them back.", 'متابعاته تنحذف معه، وما أقدر أرجعها.');
+        if (!Array.isArray(item.steps) || item.steps.length > 0 || item.statusLine) return no("Its progress is deleted with it, and I can't put that back.", 'تقدمه ينحذف معه، وما أقدر أرجعه.');
+    }
+    if (item.cadence.type === 'none' && !item.waitingFor) return no("I can't put it back as it was.", 'ما أقدر أرجعه كما كان.');
+    if (item.cadence.type !== 'once') {
+        return item.snoozedUntil ? no("One run of it is snoozed, and I can't put that snooze back.", 'إحدى مراته مؤجلة، وما أقدر أرجع التأجيل.') : { item };
+    }
+    // A one-off comes back at the time it would have come (a snoozed one at its snoozed time)
+    const at = item.nextDueAt ?? item.cadence.at;
+    return Date.parse(at) > now ? { item: { ...item, cadence: { type: 'once', at } } } : no("Its time has already passed, so I can't put it back.", 'وقته فات، فما أقدر أرجعه.');
+}
 
 /** What would be done, held for the card. `result`: nothing to hold, and this is what the model hears. Null: not one of these. */
 export async function prepareOwnAction(tool: string, args: Record<string, unknown>, deps: OwnDeps): Promise<Prepared | null> {
@@ -124,34 +183,31 @@ export async function prepareOwnAction(tool: string, args: Record<string, unknow
         });
         if (!ids) return { result };
         const things = thingsOf(deps.memory, ids);
-        const named = things.map(shown);
-        const count = named.length === 1 ? '1 thing I remember about you' : `${named.length} things I remember about you`;
+        const count = things.length === 1 ? '1 thing I remember about you' : `${things.length} things I remember about you`;
         return {
             // Saved with Orbit: which things and a hash of them, never what they say
             hold: { kind: 'forget', tool, input: { ids, hash: hashOf(things) }, title: 'Forget for good', lines: [{ text: count }], approve: 'Forget', say: { en: null, ar: null } },
-            unsaved: {
-                lines: named.map((one) => one.card),
-                say: {
-                    en: `I'll forget this for good: ${named.map((one) => one.en).join('; ')}. Shall I go ahead?`,
-                    ar: `سأنسى هذا نهائيًا: ${named.map((one) => one.ar).join('؛ ')}. هل أتابع؟`,
-                },
-            },
+            // The card shows what goes; the question names only its kind
+            unsaved: { lines: things.map(cardLine), say: forgetQuestion(things) },
         };
     }
 
     if (tool === PAYMENT_TOOL) {
-        const checked = checkPayment(args, await deps.keyApps());
+        const apps = await deps.keyApps();
+        const checked = checkPayment(args, apps);
         if ('error' in checked) return { result: nothing(checked.error) };
         const { app, artifact, amount, currency, description } = checked;
         if (!/^\d+(\.\d+)?$/.test(amount) || Number(amount) <= 0) return { result: nothing('Say how much, as a number. Nothing was set up. Ask them.') };
         const price = `${amount} ${currency.toUpperCase()}`;
         const page = await deps.pageTitle(artifact);
+        // Which payments App takes it is said only where they have more than one
+        const say = page ? paymentQuestion(page, price, apps.length > 1 ? app.short : '', description ?? '') : null;
         return held(
             'payment', tool, { artifact, connectionId: app.connectionId, amount, currency, ...(description ? { description } : {}) }, 'Take payments on a page',
             [line('page', page ?? artifact), line('price', price), line('through', app.short), ...(description ? [line('description', description)] : [])], 'Set up',
             // With no name for the page the question could not say which one: the card is tapped
-            page ? `I'll set up the page “${page}” to take ${price} through ${app.short}. Shall I go ahead?` : null,
-            page ? `سأجهّز الصفحة «${page}» لتستلم ${price} عبر ${app.short}. هل أتابع؟` : null
+            say?.en ?? null,
+            say?.ar ?? null
         );
     }
 
@@ -167,59 +223,76 @@ export async function prepareOwnAction(tool: string, args: Record<string, unknow
         const said = app && action ? { action: capital(action), app } : undefined;
         const { lines } = cardWords(info.name, title, args, info.inputSchema);
         // What a run costs is not known before it runs (InstantToolInfo.fromMicros is never a price), and the question says so
-        // The price line says it, so the question does not add that the price isn't known. One that reads as moving money is left
-        // to the usual rule: with no price and no one named it is not asked out loud, and the card is tapped
-        const priceSaid = spendKind(info.name, title) !== 'money';
-        const ask = (price: string, arabic: boolean) =>
-            composeQuestion({ toolName: info.name, title, said, lines: [...lines, { label: 'Price', text: price }], notReviewed: false, priceSaid }, arabic);
-        const en = 'not known before it runs, paid from your Instant Apps credit';
-        const ar = 'غير معروف قبل التشغيل، ويُدفع من رصيد التطبيقات الفورية';
-        return held('instant', tool, args, title, [...lines, line('price', en)], 'Run', ask(en, false), ask(ar, true));
+        const ask = (arabic: boolean) => composeQuestion({ toolName: info.name, title, said, lines, notReviewed: false, usesCredit: true }, arabic);
+        const price = 'not known before it runs, paid from your Instant Apps credit';
+        return held('instant', tool, args, title, [...lines, line('price', price)], 'Run', ask(false), ask(true));
     }
 
     if (tool === CHANGE_TASK_TOOL) {
         const id = str(args.id);
-        const item = (await deps.items())?.find((one) => one.id === id && one.state !== 'deleted');
-        if (!item) return { result: nothing('Which one? Look it up with my_tasks. Nothing was cancelled.') };
+        const all = await deps.items();
+        const item = all?.find((one) => one.id === id && one.state !== 'deleted');
+        if (!all || !item) return { result: nothing('Which one? Look it up with my_tasks. Nothing was cancelled.') };
         const kind = ITEM_KINDS[item.kind] ?? ITEM_KINDS.reminder;
+        const back = toPutBack(item, all, Date.now());
+        // It can be set again as it was: cancelled at once, and held for that
+        if ('item' in back) {
+            const result = await deps.cancelItem(id);
+            if (result.cancelled !== true) return { result };
+            deps.keepCancelled(back.item);
+            return {
+                result: {
+                    cancelled: true,
+                    id,
+                    note: 'Done. Say only "Cancelled." in their language: nothing about undoing it. If they then take it back ("no!", "put it back"), call change_task with action put_back and this id.',
+                },
+            };
+        }
         return held(
             'cancelTask', tool, { id, words: item.words }, `Cancel a ${kind.en}`, [line(kind.en, item.words)], 'Cancel it',
-            `I'll cancel the ${kind.en} “${item.words}” for good. Shall I go ahead?`,
-            `سأحذف ${kind.ar} «${item.words}» نهائيًا. هل أتابع؟`
+            `I'll cancel the ${kind.en} “${item.words}”. ${back.why.en} OK?`,
+            `سألغي ${kind.ar} «${item.words}». ${back.why.ar} تمام؟`
         );
     }
 
+    const message = typeof args.message === 'string' ? args.message.trim() : '';
+    // With nothing to pass on, the typed path says so
+    if (!message) return { asTyped: true };
     const jobs = await deps.jobs();
     if (!jobs) return { result: nothing("Their jobs could not be read just now. Say so in one plain sentence.") };
     const found = deps.findJob(str(args.job), jobs);
+    // Where it is not sure which job the words go to, any of them may be the one
+    const targets = 'job' in found && (args.pick === undefined || args.pick === null) ? [found.job] : jobs;
+    if (!needsYes(message, targets)) return { asTyped: true };
     if (!('job' in found)) {
         return { result: { ...nothing('It is not clear which job they mean.'), jobs: ('which' in found ? found.which : jobs).map((job) => job.title), note: 'Nothing was done. Ask which one, by name.' } };
     }
     const { id, title } = found.job;
-    const job = line('job', title);
-    if (tool === TELL_JOB_TOOL) {
-        const message = typeof args.message === 'string' ? args.message.trim() : '';
-        if (!message) return { result: nothing('Say what to tell the job.') };
-        return held(
-            'job', tool, { job: id, title, message }, 'Tell the job', [job, line('message', message)], 'Tell it',
-            `I'll tell the job “${title}”: “${message}”. Shall I go ahead?`,
-            `سأخبر المهمة «${title}»: «${message}». هل أتابع؟`
-        );
-    }
-    const time = line(undefined, 'Uses your computer time');
-    if (tool === RESUME_JOB_TOOL) {
-        return held(
-            'job', tool, { job: id, title }, 'Carry on a job', [job, time], 'Carry on',
-            `I'll carry on the job “${title}” on my computer. It uses your computer time. Shall I go ahead?`,
-            `سأكمل المهمة «${title}» على الكمبيوتر. تستهلك من وقت الكمبيوتر. هل أتابع؟`
-        );
-    }
-    const pause = args.pause_running === true;
     return held(
-        'job', tool, { job: id, title, ...(pause ? { pause_running: true } : {}) }, 'Do a job first', [job, ...(pause ? [line('also', 'pause the one running')] : []), time], 'Do it first',
-        `I'll do the job “${title}” first${pause ? ' and pause the one running' : ''}. It uses your computer time. Shall I go ahead?`,
-        `سأبدأ بالمهمة «${title}» أولًا${pause ? ' وأوقف الجارية مؤقتًا' : ''}. تستهلك من وقت الكمبيوتر. هل أتابع؟`
+        'job', tool, { job: id, title, message }, 'Tell the job', [line('job', title), line('message', message)], 'Tell it',
+        `I'll tell the job “${title}”: “${message}”. OK?`,
+        `سأخبر المهمة «${title}»: «${message}». تمام؟`
     );
+}
+
+/** Words that tell a job to send, spend or delete something, or to go ahead with it. When in doubt it is here: a match only means a question. */
+const ACTS = new RegExp(
+    ' (?:(?:send|sends|sending|resend|email|e mail|mail|message|reply|forward|post|publish|share|invite|submit|apply|pay|pays|paying|payment|buy|buying|purchase|order|book|booking|reserve|checkout|check out|subscribe|unsubscribe|donate|tip|transfer|charge|spend|upgrade|renew|delete|remove|erase|cancel|wipe|trash|drop|close|deactivate|confirm|confirmed|approve|approved|accept|agree|sign|finali[sz]e|place|go ahead|proceed)' +
+        '|[وف]?(?:ارسل|ابعث|دز|ادفع|دفع|اشتر|شتر|احجز|حجز|اطلب|امسح|احذف|الغ|وافق|اكد|اشترك|انشر|شارك|قدم|سجل)\\p{L}*)(?= )',
+    'u'
+);
+const MONEY = /[$€£¥]|(?<![a-z])(kwd|kd|usd|sar|aed|qar|bhd|omr|eur|gbp|dinars?|dollars?|riyals?|dirhams?|euros?|pounds?)(?![a-z])|دينار|دنانير|دولار|ريال|درهم|فلوس/i;
+
+/** A yes in any form: to a job that waits, it may be the go-ahead for what it asked. */
+const ASSENT = / (?:yes|yeah|yep|sure|ok|okay|do it|go for it|sounds good|fine|نعم|اي|ايه|ايوه|ايوا|تمام|اوكي|موافق|موافقه|اكيد|يلا|سوها|سويها)(?= )/;
+
+/**
+ * Whether words said out loud for a job wait for a yes: they speak of sending, spending or deleting, or the job they go to is
+ * waiting to pay or to send something off, or they say yes to a job that waits (whatever it asked).
+ */
+function needsYes(message: string, jobs: readonly ComputerControlJob[]): boolean {
+    if (ACTS.test(plainWords(message)) || MONEY.test(message)) return true;
+    return jobs.some((job) => job.status === 'waiting' && (job.waitingFor === 'pay' || job.waitingFor === 'submit' || ASSENT.test(plainWords(message))));
 }
 
 /** Does what the card holds, after reading it all again. The result is what the card and the model are told. */

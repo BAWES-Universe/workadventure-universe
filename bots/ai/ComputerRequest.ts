@@ -1,5 +1,5 @@
 import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, restartsFromScratch, retryCommand, retryDescription, saysGoOn, talksOfCarryingOn, heldCondition, STOPPING, CONDITION_START } from './ComputerTryAgain';
-import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
+import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import { NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, stillRunningLine } from './ComputerTryAgainWords';
 import { quotedTitle } from './JobStatusLine';
@@ -138,9 +138,13 @@ const assent = /^(?:yes|yeah|yep|sure|ok|okay|نعم|اي|ايه|ايوه|تما
 
 /** What the model is told when a turn said out loud (game #2004) asks for computer work that only a tap or a typed line may start or carry on. */
 export const SPOKEN_CONSENT_NOTE =
-    'Nothing was started or carried on: what is said out loud in a call does not start or carry on computer work. Say that they can type it in the chat, or tap the card when there is one.';
-/** The controls that start or carry on paid work, or pass the person's words to it: never run on words said out loud. */
-export const TYPED_ONLY_CONTROLS: readonly string[] = [TELL_JOB_TOOL, RESUME_JOB_TOOL, JOB_FIRST_TOOL];
+    'Nothing was started or passed on: what is said out loud in a call does not start computer work or try it again. Say that they can type it in the chat, or tap the card when there is one.';
+/**
+ * The controls that words said out loud do not run by themselves: passing words to a job, which may tell it to send, spend or
+ * delete (OwnActions decides, and lets the rest through). Carrying a job on and doing one first ask nothing when typed, so
+ * they run when said too.
+ */
+export const TYPED_ONLY_CONTROLS: readonly string[] = [TELL_JOB_TOOL];
 
 const interruptTools: readonly string[] = [STOP_COMPUTER_TOOL, CANCEL_JOB_TOOL, PAUSE_JOB_TOOL];
 
@@ -466,15 +470,15 @@ export { NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid };
 export function newJobQuestion(title: string, runningLine?: string): { en: string; ar: string } {
     const before = runningLine ? `${runningLine} ` : '';
     return {
-        en: `${before}I'll start a new job on my computer: ${title}. It uses your computer time. Shall I go ahead?`,
-        ar: `${before}سأبدأ مهمة جديدة على الكمبيوتر: ${title}. تستهلك من وقت الكمبيوتر. هل أتابع؟`,
+        en: `${before}I'll start a new job on my computer: ${title}. It uses your computer time. OK?`,
+        ar: `${before}سأبدأ مهمة جديدة على الكمبيوتر: ${title}. تستهلك من وقت الكمبيوتر. تمام؟`,
     };
 }
 
 export function retryQuestion(title: string): { en: string; ar: string } {
     return {
-        en: `I'll try the job “${title}” again on my computer. It uses your computer time. Shall I go ahead?`,
-        ar: `سأعيد المحاولة في المهمة «${title}» على الكمبيوتر. تستهلك من وقت الكمبيوتر. هل أتابع؟`,
+        en: `I'll try the job “${title}” again on my computer. It uses your computer time. OK?`,
+        ar: `سأعيد المحاولة في المهمة «${title}» على الكمبيوتر. تستهلك من وقت الكمبيوتر. تمام؟`,
     };
 }
 

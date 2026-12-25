@@ -178,6 +178,8 @@ export interface BotPlayerMemory {
     dmSaidYes?: import('../mcp/SpokenAsk').ComputerYes;
     /** The question this turn asks the person out loud: it is the whole reply. Runtime only. */
     askedAloud?: string;
+    /** The written line that the question asked out loud stands in for, so both are not said. */
+    askedAloudInstead?: string;
     /** Words of this turn's reply that are not kept in the chat's history: the question about a memory to be forgotten. */
     askedPrivate?: string;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */

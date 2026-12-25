@@ -8,6 +8,7 @@ import { ToolApprovals, type Outcome, type ProposeInput } from '../ToolApprovals
 import { FakeOrbit } from './FakeOrbit';
 import { argumentLines, ASK_KEY, type AskField } from '../ApprovalCard';
 import { cannotSayLine, composeQuestion, notRecordedLine, parseSpokenAnswer, payKey, SpokenAsks } from '../SpokenAsk';
+import { spokenControlAsk } from '../../ai/ComputerControlWords';
 import type { GateDecision } from '../ToolGate';
 import { MCPConnector, type ToolServerEntry } from '../MCPConnector';
 import { ToolGate } from '../ToolGate';
@@ -23,7 +24,7 @@ const SARA = { uuid: 'uuid-sara', name: 'Sara', matrixUserId: '@sara:matrix.test
 const ENTRY: ToolServerEntry = { serverId: 's1', serverUrl: 'https://mcp.example', authType: 'none', fingerprint: 'fp-1', serverName: 'Gmail', title: 'Send email' };
 const ASK: Extract<GateDecision, { kind: 'ask' }> = { kind: 'ask', heading: 'deletesOrSends', notReviewed: false, policyRevision: 4, fingerprint: 'fp-1' };
 const ARGS = { to: 'ali@example.com', subject: 'Lunch at one' };
-const QUESTION = "I'll do this: Send email in Gmail. To: ali@example.com. Subject: Lunch at one. Shall I go ahead?";
+const QUESTION = "I'll send an email to ali@example.com in Gmail, with the subject “Lunch at one”. OK?";
 
 function setup() {
     const orbit = new FakeOrbit();
@@ -251,7 +252,7 @@ describe('asked out loud', () => {
 
     it('asks in Arabic by the language of the person', async () => {
         const s = setup();
-        expect(await s.propose({ askAloud: { arabic: true } })).toMatchObject({ line: 'سأنفّذ هذا: Send email في Gmail. إلى: ali@example.com. الموضوع: Lunch at one. هل أتابع؟' });
+        expect(await s.propose({ askAloud: { arabic: true } })).toMatchObject({ line: 'سأرسل إيميلاً إلى ali@example.com في Gmail، وموضوعه «Lunch at one». تمام؟' });
     });
 
     it('is not asked where nobody is asked out loud: the answer has no line and nothing is armed', async () => {
@@ -290,7 +291,7 @@ describe('the question', () => {
         expect(composeQuestion(facts('Send message', [{ label: 'Text', text: 'hi' }]), false)).toBeNull();
         expect(composeQuestion(facts('Create order', [{ label: 'Item', text: 'Lamp' }], { actsAs: 'Shop' }), false)).toBeNull();
         const priced = { actsAs: 'Shop', args: { item: 'Lamp', price: 4.5, currency: 'kwd' } };
-        expect(composeQuestion(facts('Create order', [{ label: 'Item', text: 'Lamp' }], priced), false)).toBe("I'll do this: Create order in Shop. Item: Lamp. Price: 4.5 KWD. Shall I go ahead?");
+        expect(composeQuestion(facts('Create order', [{ label: 'Item', text: 'Lamp' }], priced), false)).toBe("I'll create an order in Shop. The item is Lamp. It's 4.5 KWD. OK?");
     });
 
     it.each([
@@ -308,7 +309,7 @@ describe('the question', () => {
 
     it('is not said for a tool nobody reviewed', () => {
         expect(composeQuestion(facts('Delete file', [], { notReviewed: true }), false)).toBeNull();
-        expect(composeQuestion(facts('Empty trash', []), false)).toBe("I'll do this: Empty trash. Shall I go ahead?");
+        expect(composeQuestion(facts('Empty trash', []), false)).toBe("I'll empty the trash. OK?");
     });
 });
 
@@ -556,7 +557,7 @@ describe('in a held turn, from the tool call to the yes', () => {
     it('takes the holder\'s yes once the question was heard, and runs the call once', async () => {
         const h = held();
         const question = (await h.toolCall()).sharedLine as string;
-        expect(question).toContain('Shall I go ahead?');
+        expect(question).toContain('OK?');
         expect(h.run).not.toHaveBeenCalled();
         h.playedWhole();
         expect(await h.line('yes')).toBe(true);
@@ -662,7 +663,7 @@ describe('a yes that says the question’s own verb', () => {
     it('runs the action on "yes, delete it" to a question about deleting, and keeps the card open meanwhile', async () => {
         const s = setup();
         await s.propose({ toolName: 'GMAIL_DELETE_DRAFT', toolTitle: 'Delete draft', args: { subject: 'Lunch' } });
-        const question = "I'll do this: Delete draft in Gmail. Subject: Lunch. Shall I go ahead?";
+        const question = "I'll delete the draft in Gmail. The subject is “Lunch”. OK?";
         s.heard(question);
         await s.approvals.onPersonMessage('b1', ROOM, SARA, 'yes, delete it');
         expect(s.orbit.actions.get('act_1')!.status).toBe('waiting');
@@ -682,10 +683,10 @@ describe('a spend is asked with its price', () => {
     });
 
     it('reads the price from the call, with its currency', () => {
-        expect(composeQuestion(facts('SHOP_PLACE_ORDER', { total: '4.5', currency: 'KWD' }), false)).toBe("I'll do this: shop place order in Shop. Price: 4.5 KWD. Shall I go ahead?");
-        expect(composeQuestion(facts('SHOP_PLACE_ORDER', { amount: '$20' }), false)).toContain('Price: 20 $.');
+        expect(composeQuestion(facts('SHOP_PLACE_ORDER', { total: '4.5', currency: 'KWD' }), false)).toBe("I'll place an order in Shop. It's 4.5 KWD. OK?");
+        expect(composeQuestion(facts('SHOP_PLACE_ORDER', { amount: '$20' }), false)).toContain("It's 20 $.");
         expect(composeQuestion(facts('SHOP_PLACE_ORDER', { total_price: { amount: 5, currency: 'USD' } }), true)).toBeNull();
-        expect(composeQuestion(facts('BANK_CREATE_TRANSFER', { amount: 7, currency: 'KWD' }, { actsAs: 'Shop', lines: [{ label: 'To', text: 'Omar' }] }), true)).toContain('السعر: 7 KWD.');
+        expect(composeQuestion(facts('BANK_CREATE_TRANSFER', { amount: 7, currency: 'KWD' }, { actsAs: 'Shop', lines: [{ label: 'To', text: 'Omar' }] }), true)).toContain('المبلغ 7 KWD.');
     });
 
     it.each([
@@ -703,16 +704,16 @@ describe('a spend is asked with its price', () => {
     it('asks for a tap when neither who is paid nor the App is known', () => {
         const args = { amount: 5, currency: 'KWD' };
         expect(composeQuestion(facts('SEND_MONEY', args, {}), false)).toBeNull();
-        expect(composeQuestion(facts('PAY_BILL', args, { lines: [{ label: 'Merchant', text: 'Zain' }] }), false)).toContain('Price: 5 KWD.');
+        expect(composeQuestion(facts('PAY_BILL', args, { lines: [{ label: 'Merchant', text: 'Zain' }] }), false)).toContain("It's 5 KWD.");
     });
 
     it('says the price is not known where the spend has none yet', () => {
-        expect(composeQuestion(facts('UBER_REQUEST_RIDE', { destination: 'airport' }), false)).toContain("The price isn't known.");
-        expect(composeQuestion(facts('APOLLO_PEOPLE_ENRICH', {}), true)).toContain('السعر غير معروف.');
+        expect(composeQuestion(facts('UBER_REQUEST_RIDE', { destination: 'airport' }), false)).toContain("I won't know the price until it's done.");
+        expect(composeQuestion(facts('APOLLO_PEOPLE_ENRICH', {}), true)).toContain('ولا أعرف السعر إلا بعد التنفيذ.');
     });
 
     it('asks nothing about a price for what ends or removes', () => {
-        expect(composeQuestion(facts('CANCEL_SUBSCRIPTION', {}), false)).toBe("I'll do this: cancel subscription in Shop. Shall I go ahead?");
+        expect(composeQuestion(facts('CANCEL_SUBSCRIPTION', {}), false)).toBe("I'll cancel the subscription in Shop. OK?");
         expect(composeQuestion(facts('DELETE_INVOICE', {}), false)).not.toBeNull();
     });
 });
@@ -730,20 +731,20 @@ describe('a payment is one plain sentence', () => {
 
     it('says who and how much once, in English and Arabic', () => {
         const facts = pay('EXAMPLEPAY_SEND_PAYMENT', 'Send payment', noor);
-        expect(composeQuestion(facts, false)).toBe("I'll send 45 KWD to Noor Flowers with Example Pay. Shall I go ahead?");
-        expect(composeQuestion(facts, true)).toBe('سأرسل 45 KWD إلى Noor Flowers عبر Example Pay. هل أتابع؟');
+        expect(composeQuestion(facts, false)).toBe("45 KWD to Noor Flowers, with Example Pay. OK?");
+        expect(composeQuestion(facts, true)).toBe('45 KWD إلى Noor Flowers، عبر Example Pay. تمام؟');
     });
 
     it('has its own form for a purchase', () => {
         const facts = pay('SHOP_PLACE_ORDER', 'Place order', { merchant: 'Noor Flowers', total: '45', currency: 'KWD', item: 'Roses' }, 'Shop');
-        expect(composeQuestion(facts, false)).toBe("I'll buy from Noor Flowers for 45 KWD with Shop. Item: Roses. Shall I go ahead?");
-        expect(composeQuestion(facts, true)).toBe('سأشتري من Noor Flowers بمبلغ 45 KWD عبر Shop. Item: Roses. هل أتابع؟');
+        expect(composeQuestion(facts, false)).toBe("I'll buy from Noor Flowers for 45 KWD with Shop. The item is Roses. OK?");
+        expect(composeQuestion(facts, true)).toBe('سأشتري من Noor Flowers بمبلغ 45 KWD عبر Shop. الصنف هو Roses. تمام؟');
     });
 
     it('still says every other input', () => {
         const args = { ...noor, note: '45 KWD', from_account: 'Savings' };
         expect(composeQuestion(pay('SEND_PAYMENT', 'Send payment', args), false)).toBe(
-            "I'll send 45 KWD to Noor Flowers with Example Pay. Note: 45 KWD. From account: Savings. Shall I go ahead?"
+            "45 KWD to Noor Flowers, with Example Pay. The note says “45 KWD”. It comes from Savings. OK?"
         );
     });
 
@@ -756,16 +757,17 @@ describe('a payment is one plain sentence', () => {
         ['two names in one', 'SEND_PAYMENT', 'Send payment', { to: 'Ali, Omar', amount: 45, currency: 'KWD' }],
     ])('keeps the list, with the price once, for %s', (_what, toolName, title, args) => {
         const question = composeQuestion(pay(toolName, title, args), false)!;
-        expect(question).toContain(`I'll do this: ${title} in Example Pay.`);
+        // Named as the action is, never as the one plain sentence; "send" is not claimed where an input may turn it into something else
+        expect(question).toMatch(title === 'Send payment' ? /^I'll do “Send payment” in Example Pay\./ : /^I'll (schedule a payment|create a refund|request a payment) in Example Pay\./);
         expect(question.match(/45/g)).toHaveLength(1);
-        expect(question).toContain('Price: 45 KWD.');
+        expect(question).toContain("It's 45 KWD.");
         expect(question).not.toContain('Currency');
     });
 
     it('keeps a line that already is the price, and says no second one', () => {
         const question = composeQuestion(pay('CREATE_REFUND', 'Create refund', { recipient: 'Noor Flowers', total: '45 KWD' }), false)!;
-        expect(question).toContain('Total: 45 KWD.');
-        expect(question).not.toContain('Price:');
+        expect(question.match(/45 KWD/g)).toHaveLength(1);
+        expect(question).toContain("It's 45 KWD.");
     });
 
     it('gives the slim bar who and how much, and nothing without a price', () => {
@@ -867,7 +869,7 @@ describe('a payment or a computer job on a spoken yes', () => {
 
     it('asks with the recipient and amount of the held call, and pays that call once on one yes', async () => {
         const s = await paying();
-        expect(s.question).toBe("I'll send 5 KWD to Omar with Bank. Shall I go ahead?");
+        expect(s.question).toBe("5 KWD to Omar, with Bank. OK?");
         expect((s.sent[0].content[ASK_KEY] as AskField).pay).toEqual({ who: 'Omar', amount: '5 KWD' });
         s.heard(s.question);
         expect(await s.say('yes, send it')).toBe('yes');
@@ -882,7 +884,7 @@ describe('a payment or a computer job on a spoken yes', () => {
         s.heard(s.question);
         expect(await s.say('make it 50')).toBe('no');
         const again = (await s.propose({ ...PAY, args: { ...s.args, amount: 50 } })) as { line: string };
-        expect(again.line).toBe("I'll send 50 KWD to Omar with Bank. Shall I go ahead?");
+        expect(again.line).toBe("50 KWD to Omar, with Bank. OK?");
         expect(await s.say('yes')).not.toBe('yes');
         expect(s.run).not.toHaveBeenCalled();
         s.heard(again.line);
@@ -905,5 +907,45 @@ describe('a payment or a computer job on a spoken yes', () => {
         s.heard('Start a new job, “Book the hotel”?');
         expect(await s.say('no, book the flight instead')).toBe('no');
         expect(await s.say('yes')).toBe('none');
+    });
+});
+
+describe('asked in short sentences, ending “OK?”', () => {
+    const facts = (toolName: string, title: string, args: Record<string, unknown>, actsAs: string, extra: Record<string, unknown> = {}) => ({ toolName, title, actsAs, args, lines: argumentLines(args), notReviewed: false, ...extra });
+
+    it.each([
+        ['a message', facts('SLACK_SEND_MESSAGE', 'Send message', { to: 'Sara', text: 'Running late' }, 'Slack'), 'I\'ll send “Running late” to Sara in Slack. OK?', 'سأرسل «Running late» إلى Sara في Slack. تمام؟'],
+        [
+            'a mail with a subject and a body',
+            facts('GMAIL_SEND_EMAIL', 'Send email', { to: 'ali@example.com', subject: 'Lunch', body: 'At one?', is_html: false }, 'Gmail'),
+            'I\'ll send “At one?” to ali@example.com in Gmail. The subject is “Lunch”. OK?',
+            'سأرسل «At one?» إلى ali@example.com في Gmail. الموضوع «Lunch». تمام؟',
+        ],
+        [
+            'an Instant App, on their credit',
+            facts('EXAMPLE_GENERATE_IMAGE', 'Example Studio: Generate image', { prompt: 'A poster for my pottery class.' }, '', { said: { action: 'Generate image', app: 'Example Studio' }, usesCredit: true }),
+            'I\'ll make an image with Example Studio: “A poster for my pottery class”. It uses your credit, and I won\'t know the price until it\'s done. OK?',
+            'سأصنع صورة باستخدام Example Studio: «A poster for my pottery class». تستهلك من رصيدك، ولا أعرف السعر إلا بعد التنفيذ. تمام؟',
+        ],
+    ])('%s', (_what, input, english, arabic) => {
+        expect(composeQuestion(input, false)).toBe(english);
+        expect(composeQuestion(input, true)).toBe(arabic);
+    });
+
+    it('leaves no input out, and reads no field name as a label', () => {
+        const args = { to: 'Sara', cc: 'omar@example.com', bcc: 'boss@example.com', text: 'Running late', send_at: 'tomorrow at nine' };
+        const said = composeQuestion(facts('SLACK_SEND_MESSAGE', 'Send message', args, 'Slack'), false)!;
+        for (const value of Object.values(args)) expect(said).toContain(value);
+        expect(said).not.toMatch(/(Cc|Bcc|Text|Send at):/);
+    });
+
+    it.each([
+        [{ kind: 'cancel' as const, titles: ['Visa form'] }, 'I\'ll cancel “Visa form”. Its files are kept. OK?'],
+        [{ kind: 'cancel' as const, titles: ['Visa form'], unstarted: true }, 'I\'ll cancel “Visa form”. It hasn\'t started. OK?'],
+        [{ kind: 'stop' as const, titles: ['Visa form', 'Taxi'] }, 'I\'ll stop all 2 jobs on my computer, “Visa form” and “Taxi”. Their files are kept. OK?'],
+        [{ kind: 'stop' as const, titles: ['Visa form', 'Taxi'], subset: true }, 'I\'ll cancel “Visa form” and “Taxi”. Their files are kept. OK?'],
+    ])('asks about computer jobs %o', (ask, english) => {
+        expect(spokenControlAsk(ask, false)).toBe(english);
+        expect(spokenControlAsk(ask, true)).toMatch(/تمام؟$/);
     });
 });

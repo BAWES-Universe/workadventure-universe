@@ -50,9 +50,9 @@ describe('a question never names another item than the action touches', () => {
     });
 
     it('still names an item under its own key, one that says its kind, and a record of the same table', () => {
-        expect(ask([['CRM_LIST_PROJECT_TASKS', { tasks: [{ id: 7, name: 'Buy milk' }] }]], 'CRM_DELETE_TASK', { task_id: 7 })).toContain('Task: "Buy milk".');
-        expect(ask([['CRM_GET_CUSTOMER_ORDERS', [{ id: 3, object: 'order', name: '#1001' }]]], 'CRM_CANCEL_ORDER', { order_id: 3 })).toContain('Order: "#1001".');
-        expect(ask([records], 'NOCODB_DELETE_RECORD', { table: 'customers', record_id: 1 })).toContain('Record: "Ali".');
+        expect(ask([['CRM_LIST_PROJECT_TASKS', { tasks: [{ id: 7, name: 'Buy milk' }] }]], 'CRM_DELETE_TASK', { task_id: 7 })).toContain('The task is "Buy milk".');
+        expect(ask([['CRM_GET_CUSTOMER_ORDERS', [{ id: 3, object: 'order', name: '#1001' }]]], 'CRM_CANCEL_ORDER', { order_id: 3 })).toContain('"#1001"');
+        expect(ask([records], 'NOCODB_DELETE_RECORD', { table: 'customers', record_id: 1 })).toContain('The record is "Ali".');
     });
 });
 
@@ -147,7 +147,7 @@ describe('a sender cannot write the question', () => {
 
     it('quotes the name, with no address, when the call says who it goes to', () => {
         const said = reply(mail('Sara Ali <sara@x.co>'), { message_id: '18c9fa', recipient_email: 'ali@x.co', message_body: 'ok' });
-        expect(said).toContain('from "Sara Ali".');
+        expect(said).toContain('from "Sara Ali"');
         expect(said).toContain('ali@x.co');
     });
 });
@@ -157,15 +157,15 @@ describe('a time is said on the right clock or with its zone', () => {
     const del = (zone: string, theirs?: string) => ask([at(zone)], 'OUTLOOK_DELETE_EVENT', { event_id: 'AAMk1' }, 'Outlook', theirs);
 
     it('converts to the person’s zone when it is known', () => {
-        expect(del('UTC', 'Asia/Kuwait')).toContain('"Dentist", Tue 29 Dec, 3 pm.');
-        expect(del('Europe/Berlin', 'Asia/Kuwait')).toContain('"Dentist", Tue 29 Dec, 2 pm.');
+        expect(del('UTC', 'Asia/Kuwait')).toContain('"Dentist", Tue 29 Dec, 3 pm, from Outlook.');
+        expect(del('Europe/Berlin', 'Asia/Kuwait')).toContain('"Dentist", Tue 29 Dec, 2 pm, from Outlook.');
     });
 
     it('else says the zone, and leaves out a time whose zone it cannot say', () => {
-        expect(del('UTC')).toContain('Tue 29 Dec, 12 pm UTC.');
-        expect(del('Europe/Berlin')).toContain('Tue 29 Dec, 12 pm (Europe/Berlin time).');
-        expect(del('Arab Standard Time', 'Asia/Kuwait')).toContain('12 pm (Arab Standard Time).');
-        expect(del('(UTC+03:00) Kuwait, Riyadh')).toContain('"Dentist", Tue 29 Dec. Shall');
+        expect(del('UTC')).toContain('Tue 29 Dec, 12 pm UTC, from Outlook.');
+        expect(del('Europe/Berlin')).toContain('Tue 29 Dec, 12 pm (Europe/Berlin time), from Outlook.');
+        expect(del('Arab Standard Time', 'Asia/Kuwait')).toContain('12 pm (Arab Standard Time), from Outlook.');
+        expect(del('(UTC+03:00) Kuwait, Riyadh')).toContain('"Dentist", Tue 29 Dec, from Outlook. OK?');
     });
 });
 
@@ -264,7 +264,7 @@ describe('on the card asked aloud', () => {
         await taskSettingsFor(admin as never, 'b1', 'sara');
         const { service, input } = approvals();
         service.noteResult('b1', '!dm', 'sara', ENTRY, 'OUTLOOK_LIST_EVENTS', {}, answer({ value: [{ id: 'AAMk1', subject: 'Dentist', start: { dateTime: '2026-12-29T12:00:00', timeZone: 'UTC' } }] }));
-        expect(await service.propose(input('OUTLOOK_DELETE_EVENT', { event_id: 'AAMk1' }))).toMatchObject({ line: expect.stringContaining('"Dentist", Tue 29 Dec, 3 pm.') });
+        expect(await service.propose(input('OUTLOOK_DELETE_EVENT', { event_id: 'AAMk1' }))).toMatchObject({ line: expect.stringContaining('"Dentist", Tue 29 Dec, 3 pm, from Outlook.') });
         forgetTaskSettings();
     });
 
@@ -272,7 +272,7 @@ describe('on the card asked aloud', () => {
         const { service, sara, input } = approvals();
         const asked = await service.propose(input('GMAIL_CANCEL_SCHEDULED_SEND', { recipient_email: 'ali@x.co' }));
         const question = (asked as { line: string }).line;
-        expect(question).toContain('Shall I go ahead?');
+        expect(question).toContain('OK?');
         service.questionHeard('b1', '!dm', sara, question);
         expect(await service.spokenAnswer('b1', '!dm', sara, 'send it', { startedAt: 10_000 })).not.toBe('yes');
     });

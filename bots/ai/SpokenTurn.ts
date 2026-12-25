@@ -1,7 +1,8 @@
 /**
  * A turn whose words were said out loud (game #2004): speech is misheard and overheard. The rule (24 Dec 2026): what can be undone
  * is just done; what can't (it spends, sends or deletes for good) is asked about and done on their yes:
- *  - computer work asks "Start a new job?" (`ComputerRequest.askBeforeNewJob`), its other controls ask too;
+ *  - computer work asks "Start a new job?" (`ComputerRequest.askBeforeNewJob`); carrying a job on and doing one first run as typed
+ *    ones do, and words for a job ask only when they could send, spend or delete (`OwnActions`);
  *  - an App's tool asks on its approval card unless it may run from speech (`ToolGate`, `Undoable`);
  *  - the Brick's own tools that have no card when typed and can't be undone get one (`OwnActions`).
  * Of the Brick's own tools, those listed here run from speech: they read, show, or make what can be taken back (a goal's steps

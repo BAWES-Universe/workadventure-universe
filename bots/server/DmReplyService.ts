@@ -769,6 +769,7 @@ export class DmReplyService extends BaseBehavior {
             this.markSpoken(botId, playerId, person, hooks);
             turnMemory.dmInCall = hooks.inCall === true;
             delete turnMemory.askedAloud;
+            delete turnMemory.askedAloudInstead;
             delete turnMemory.askedPrivate;
             if (hooks.saidYes) turnMemory.dmSaidYes = hooks.saidYes;
             else delete turnMemory.dmSaidYes;
@@ -1082,8 +1083,8 @@ export class DmReplyService extends BaseBehavior {
         // ended), in the SAME text event: that event is the only one that confirms those jobs. The model's own sentence can say anything (or something else: "The clock is ready.")
         const lines = confirmations?.tell() ?? [];
         // A question asked out loud is the reply already: its own line is not put under it a second time
-        const asked = memory.getMemory(botId, playerId)?.askedAloud;
-        replyText = withJobLines(replyText, asked ? lines.filter((line) => line !== asked) : lines);
+        const { askedAloud: asked, askedAloudInstead: instead } = memory.getMemory(botId, playerId) ?? {};
+        replyText = withJobLines(replyText, asked ? lines.filter((line) => line !== asked && line !== instead) : lines);
         // The cards go with the words only when the words that are sent are the ones they were built with (a status line may follow them)
         const cardsOutcome = cardsForReply(pendingCards, replyText);
         if (cardsOutcome.reason) console.log(`[ReplyCards] card_dropped:${cardsOutcome.reason}`);

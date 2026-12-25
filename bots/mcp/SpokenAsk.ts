@@ -16,6 +16,7 @@ import { spokenVersion } from '../voice/SpokenText';
 import { argumentLines, type AskLine } from './ApprovalCard';
 import { asksForMoney, buysAtAShop, priceOf, saysThePrice, spendKind, textsOf, tooBigToRead, wordsOf } from './SaidBack';
 import { isIdInput, kindLabel, kindOfInput, saidItem, type KnownItem } from './KnownItems';
+import { okAsked, saidSentences, type NamedLine } from './SpokenLines';
 
 /* -------------------------------------- the question -------------------------------------- */
 
@@ -34,8 +35,8 @@ export interface QuestionFacts {
     notReviewed: boolean;
     /** What the call runs with: the price of a spend is read from these, never from the card's words. */
     args?: unknown;
-    /** A line of the card already says what is known of the price (an Instant App's: not known before it runs). */
-    priceSaid?: boolean;
+    /** An Instant App: it uses their credit, and what a run costs is not known before it is done. The question says both. */
+    usesCredit?: boolean;
     /** What an id of the call is called, by what its App itself answered in this chat (KnownItems.ts). Absent: ids are tapped. */
     known?: (kind: string, id: string) => KnownItem | null;
     /** The person's own time zone, when the bot knows it: an App's time in UTC or a named zone is then said on their clock. */
@@ -45,7 +46,7 @@ export interface QuestionFacts {
 interface NamedIds {
     /** The card's lines that only hold ids, which the named ones replace. */
     replaced: AskLine[];
-    lines: AskLine[];
+    lines: NamedLine[];
     /** One of them names who is sent to: a channel or a person, or for a reply whose message it answers. */
     someone: boolean;
 }
@@ -83,7 +84,8 @@ function nameIds(facts: QuestionFacts, arabic: boolean): NamedIds | null {
             said.push(saidItem(item, arabic, Date.now(), { address, timeZone: facts.timeZone }));
         }
         found.replaced.push(...argumentLines({ [key]: value }));
-        found.lines.push({ label: kindLabel(folders === said.length ? 'folder' : kind, values.length > 1, arabic), text: said.join(arabic ? ' و ' : ' and ') });
+        const named = folders === said.length ? 'folder' : kind;
+        found.lines.push({ kind: named, label: kindLabel(named, values.length > 1, arabic), text: said.join(arabic ? ' و ' : ' and ') });
     }
     return found;
 }
@@ -135,35 +137,6 @@ function namesSomeone(line: { label: string; text: string }): boolean {
     // "acct_1NvXy", "KW81CBKU00000000" and the like are codes
     return !/^[a-z]+_(?=[A-Za-z0-9]*[A-Z0-9])[A-Za-z0-9]{4,}$|^(?=.*\d)[A-Z0-9]{8,}$|^(?=.*\d)[0-9a-f-]{8,}$/.test(text);
 }
-const ARABIC_LABELS: Readonly<Record<string, string>> = {
-    to: 'إلى',
-    recipient: 'إلى',
-    'recipient email': 'إلى',
-    subject: 'الموضوع',
-    body: 'النص',
-    message: 'النص',
-    text: 'النص',
-    commentary: 'النص',
-    title: 'العنوان',
-    summary: 'العنوان',
-    name: 'الاسم',
-    amount: 'المبلغ',
-    total: 'المبلغ',
-    price: 'السعر',
-    currency: 'العملة',
-    birthday: 'تاريخ الميلاد',
-    likes: 'تحب',
-    page: 'الصفحة',
-    through: 'عبر',
-    job: 'المهمة',
-    'computer time': 'وقت الكمبيوتر',
-    reminder: 'التذكير',
-    briefing: 'الموجز',
-    watch: 'المتابعة',
-    goal: 'الهدف',
-    also: 'وأيضا',
-};
-
 /** A value that can't be said as it is: an address of a page, data, something cut short, or an id nobody can check by ear. */
 const UNSAYABLE = /https?:\/\/|www\.|[{}[\]…]|(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{16,}/;
 
@@ -281,7 +254,11 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
     if (sends && !post && !ids.someone && !others.some((line) => WHO_LABEL.test(line.label))) return null;
     const title = oneLine(facts.title);
     if (!title || UNSAYABLE.test(title)) return null;
-    const spend = facts.priceSaid ? null : spendKind(facts.toolName, facts.title);
+    // An Instant App that reads as moving money is left to the usual rule: with no price and no one named it is tapped. Else no
+    // price is read from its inputs: what a run costs is not known, and each input is said as it is
+    const kind = spendKind(facts.toolName, facts.title);
+    const credit = !!facts.usesCredit && kind !== 'money';
+    const spend = credit ? null : kind;
     const price = spend ? priceOf(facts.toolName, facts.args, app) : null;
     const atAShop = buysAtAShop(facts.toolName, facts.title);
     // Money moved to someone: who gets it is in words of the call itself, never a name looked up for an id
@@ -321,23 +298,22 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
         rest = rest.filter((line) => line !== payee && !holdsPrice(line));
         const who = payee.text.replace(/[.!؟?]+$/, '');
         const through = app && app.toLowerCase() !== who.toLowerCase() ? app : '';
-        if (arabic) sentence = `${atAShop ? `سأشتري من ${who} بمبلغ ${price}` : `سأرسل ${price} إلى ${who}`}${through ? ` عبر ${through}` : ''}.`;
-        else sentence = `${atAShop ? `I'll buy from ${who} for ${price}` : `I'll send ${price} to ${who}`}${through ? ` with ${through}` : ''}.`;
+        if (arabic) sentence = atAShop ? `سأشتري من ${who} بمبلغ ${price}${through ? ` عبر ${through}` : ''}.` : `${price} إلى ${who}${through ? `، عبر ${through}` : ''}.`;
+        else sentence = atAShop ? `I'll buy from ${who} for ${price}${through ? ` with ${through}` : ''}.` : `${price} to ${who}${through ? `, with ${through}` : ''}.`;
     }
-    const details = [
-        ...ids.lines.map((line) => `${line.label}: ${line.text}.`),
-        ...rest.map((line) => {
-            const label = arabic ? (ARABIC_LABELS[line.label.toLowerCase()] ?? line.label) : line.label;
-            const text = line.text.replace(/[.!؟?]+$/, '');
-            return label ? `${label}: ${text}.` : `${text}.`;
-        }),
-    ];
-    if (spend && !price) details.push(arabic ? 'السعر غير معروف.' : "The price isn't known.");
-    else if (price && !whole && !sentence) details.push(arabic ? `السعر: ${price}.` : `Price: ${price}.`);
     const { action, app: place } = facts.said ?? { action: title, app };
-    const opening = sentence ?? (arabic ? `سأنفّذ هذا: ${action}${place ? ` في ${place}` : ''}.` : `I'll do this: ${action}${place ? ` in ${place}` : ''}.`);
-    const question = [opening, ...details, arabic ? 'هل أتابع؟' : 'Shall I go ahead?'].join(' ');
-    return sayable(question);
+    const price1 = whole ? { label: '', text: arabic ? `المبلغ ${price}` : `It's ${price}` } : null;
+    const said = saidSentences(
+        // With the payment sentence no action is named here, so none of the other lines is taken into it
+        { toolName: facts.toolName, action: sentence ? '' : action, app: place, ids: ids.lines, lines: rest.map((line) => (price1 && line === whole ? price1 : line)), post, usesCredit: credit, money: spend === 'money' },
+        arabic
+    );
+    // A payment's one sentence already says the action: only what stands beside who and how much follows it
+    const parts = sentence ? [sentence, ...said.slice(1)] : said;
+    if (credit) parts.push(arabic ? 'تستهلك من رصيدك، ولا أعرف السعر إلا بعد التنفيذ.' : "It uses your credit, and I won't know the price until it's done.");
+    else if (spend && !price) parts.push(arabic ? 'ولا أعرف السعر إلا بعد التنفيذ.' : "I won't know the price until it's done.");
+    else if (price && !whole && !sentence) parts.push(arabic ? `المبلغ ${price}.` : `It's ${price}.`);
+    return sayable([...parts, okAsked(arabic)].join(' '));
 }
 
 /** These words when they can be a question asked out loud, else null. */

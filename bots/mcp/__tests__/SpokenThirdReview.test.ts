@@ -161,7 +161,8 @@ describe('a payment that may be something else is said as the list', () => {
     ])('never "I\'ll send" or "I\'ll buy" with %o', (extra) => {
         for (const [name, title] of [['SEND_PAYMENT', 'Send payment'], ['PLACE_ORDER', 'Place order']]) {
             const said = composeQuestion(facts(name, title, { ...PAY, ...(name === 'PLACE_ORDER' ? { merchant: 'Noor Flowers', recipient: '' } : {}), ...extra }), false)!;
-            expect(said).toMatch(/^I'll do this: /);
+            expect(said).not.toMatch(/^I'll (send|buy)|^45 /);
+            expect(said).toContain('45 KWD');
         }
     });
 
@@ -169,7 +170,7 @@ describe('a payment that may be something else is said as the list', () => {
         const args = { ...PAY, note: 'Roses', message: 'Thanks', description: 'Eid', reference: 'March', memo: 'gift', from_account: 'Savings', date: 'today', item: 'Roses' };
         const few = (keys: string[]) => Object.fromEntries(Object.entries(args).filter(([key]) => ['recipient', 'amount', 'currency', ...keys].includes(key)));
         for (const keys of [['note', 'message'], ['description', 'reference'], ['memo', 'from_account'], ['date', 'item']]) {
-            expect(composeQuestion(facts('SEND_PAYMENT', 'Send payment', few(keys)), false)).toMatch(/^I'll send 45 KWD to Noor Flowers with Bank\. /);
+            expect(composeQuestion(facts('SEND_PAYMENT', 'Send payment', few(keys)), false)).toMatch(/^45 KWD to Noor Flowers, with Bank\. /);
         }
     });
 });
@@ -243,7 +244,7 @@ describe('more folders and repeating items are known as such', () => {
         ['BOX_GET_FOLDER', { id: '7001', name: 'Taxes' }],
     ])('%s: everything in it, by folder_id and by file_id', (look, data) => {
         for (const args of [{ folder_id: '7001' }, { file_id: '7001' }]) {
-            expect(ask(look, data, 'DRIVE_DELETE_ITEM', args)).toContain('Folder: "Taxes", and everything in it.');
+            expect(ask(look, data, 'DRIVE_DELETE_ITEM', args)).toContain('The folder is "Taxes", and everything in it.');
         }
     });
 
@@ -251,9 +252,9 @@ describe('more folders and repeating items are known as such', () => {
         const said = ask('DROPBOX_LIST_FOLDER', { entries: [{ '.tag': 'file', id: '7002', name: 'Taxes.pdf' }] }, 'DRIVE_DELETE_ITEM', { file_id: '7002' });
         expect(said ?? '').not.toContain('everything in it');
         const inside = ask('GOOGLEDRIVE_FIND_FILE_IN_FOLDER', { files: [{ id: '7002', name: 'Taxes' }] }, 'GOOGLEDRIVE_DELETE_FILE', { file_id: '7002' });
-        expect(inside).toContain('File: "Taxes".');
+        expect(inside).toContain('The file is "Taxes".');
         const held = ask('BOX_GET_FOLDER', { id: '7001', name: 'Old', files: [{ id: '7002', name: 'Taxes' }] }, 'DRIVE_DELETE_ITEM', { file_id: '7002' });
-        expect(held).toContain('File: "Taxes".');
+        expect(held).toContain('The file is "Taxes".');
     });
 
     it('says a repeating event by its rrule, and a repeating task by its due date', () => {

@@ -99,6 +99,8 @@ interface ControlAsk {
     answerable: boolean;
     /** The question in the words put under the reply, to ask it out loud in a call. */
     line?: string;
+    /** A cancel of a job that never started (asked only when it was said out loud). */
+    unstarted?: true;
     /** Only for a question a narrowed Stop put again (GPT's eighth note, D): the jobs of the original question this one leaves alone, by title (null: none), said after what was done. */
     leftOut?: Array<string | null>;
 }
@@ -704,7 +706,7 @@ async function control(name: string, args: Record<string, unknown>, context: Com
             // A job that has started (or is paused) is always named back first; one that never started used nothing and goes at once (the approved mock, pictures 13 and 14)
             if (hasStarted(job) && (!ask || !ask.told || !ask.answerable)) return askFirst(context, key, { kind: 'cancel', jobIds: [job.id], titles: [job.title] }, [lineOf(CONTROL_WORDS.askCancel, job.title)]);
             // A job that never started goes with no question when typed. Words said out loud do not delete it: it is asked about, and their yes does it
-            if (context.spoken && !hasStarted(job) && !(ask?.told && ask.answerable)) return askFirst(context, key, { kind: 'cancel', jobIds: [job.id], titles: [job.title] }, [lineOf(CONTROL_WORDS.askCancelQueued, job.title)]);
+            if (context.spoken && !hasStarted(job) && !(ask?.told && ask.answerable)) return askFirst(context, key, { kind: 'cancel', jobIds: [job.id], titles: [job.title], unstarted: true }, [lineOf(CONTROL_WORDS.askCancelQueued, job.title)]);
             context.state.asks.delete(key);
             // A job shown as never started goes without a question, but only if it still has not started when Orbit looks: it says `started` and cancels nothing otherwise
             let startedSince = false;
@@ -830,7 +832,7 @@ async function once(context: ComputerControlContext, key: string, act: () => Pro
 }
 
 /** Cancel and Stop ask first: the question goes under the reply, and counts as asked only once that reply was delivered. */
-function askFirst(context: ComputerControlContext, key: string, ask: Pick<ControlAsk, 'kind' | 'jobIds' | 'titles' | 'leftOut'>, lines: string[]): Record<string, unknown> {
+function askFirst(context: ComputerControlContext, key: string, ask: Pick<ControlAsk, 'kind' | 'jobIds' | 'titles' | 'leftOut' | 'unstarted'>, lines: string[]): Record<string, unknown> {
     const kept = context.state.asks.get(key);
     // The same question again in this turn (or a reply asked again) is the same question: it is not answered by it
     const entry: ControlAsk = kept && !kept.answerable && sameJobs(kept.jobIds, ask.jobIds) ? kept : { ...ask, line: lines[lines.length - 1], told: false, answerable: false };

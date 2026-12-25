@@ -198,8 +198,8 @@ export function fileQuestion(toolName: string, args: unknown, arabic: boolean): 
     const what = shown.details ? `${end(shown.job)}. ${end(shown.details)}` : end(shown.job);
     return sayable(
         arabic
-            ? `سأستخدم الملف ${shown.name} على الكمبيوتر: ${what}. ${shown.writes ? 'قد يغيّر أو يرسل أشياء.' : 'للاطلاع فقط.'} يستهلك من وقت الكمبيوتر. هل أتابع؟`
-            : `I'll use the file ${shown.name} on my computer: ${what}. ${shown.writes ? 'It may change or send things.' : 'It only looks.'} It uses your computer time. Shall I go ahead?`
+            ? `سأستخدم الملف ${shown.name} على الكمبيوتر: ${what}. ${shown.writes ? 'قد يغيّر أو يرسل أشياء.' : 'للاطلاع فقط.'} يستهلك من وقت الكمبيوتر. تمام؟`
+            : `I'll use the file ${shown.name} on my computer: ${what}. ${shown.writes ? 'It may change or send things.' : 'It only looks.'} It uses your computer time. OK?`
     );
 }
 

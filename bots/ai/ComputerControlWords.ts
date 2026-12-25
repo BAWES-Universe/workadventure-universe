@@ -320,3 +320,23 @@ export function lineOf(line: ControlLine, title?: string | null): string {
 
 /** The titles of jobs, each in its quotes (a job with no title reads "your job"). */
 export const quotedTitles = (titles: Array<string | null | undefined>): string[] => titles.map((title) => (title ? quotedTitle(title) : 'your job'));
+
+/**
+ * The same questions as they are asked out loud in a call (the voice rule of 24 Dec 2026): short, what will happen, ending "OK?".
+ * The typed lines above are what is written; these stand in their place only where the question is spoken. `subset`: a Stop that
+ * was narrowed to some of the jobs, which ends those alone.
+ */
+export function spokenControlAsk(ask: { kind: 'cancel' | 'stop'; titles: string[]; unstarted?: boolean; subset?: boolean }, arabic: boolean): string {
+    const titles = ask.titles.map((title) => (title.trim() ? title.replace(/["“”«»]/g, "'") : null));
+    const many = titles.length > 1;
+    if (arabic) {
+        const names = titles.map((title) => (title ? `«${title}»` : 'مهمتك')).join(' و');
+        const kept = ask.unstarted ? 'ما بدأت بعد.' : 'ملفاتها محفوظة.';
+        const what = ask.kind === 'stop' && many && !ask.subset ? `سأوقف كل المهام على الكمبيوتر، وعددها ${titles.length}: ${names}` : `${ask.kind === 'stop' && !ask.subset ? 'سأوقف' : 'سألغي'} ${names}`;
+        return `${what}. ${kept} تمام؟`;
+    }
+    const names = listed(titles.map((title) => (title ? quotedTitle(title) : 'your job')), 'and');
+    const kept = ask.unstarted ? "It hasn't started." : many ? 'Their files are kept.' : 'Its files are kept.';
+    const what = ask.kind === 'stop' && many && !ask.subset ? `I'll stop all ${titles.length} jobs on my computer, ${names}` : `I'll ${ask.kind === 'stop' && !ask.subset ? 'stop' : 'cancel'} ${names}`;
+    return `${what}. ${kept} OK?`;
+}

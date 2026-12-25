@@ -178,6 +178,7 @@ import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLink
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, findJob, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
+import { spokenControlAsk } from './ComputerControlWords';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, newJobCard, newJobQuestion, retryQuestion, SPOKEN_CONSENT_NOTE, TYPED_ONLY_CONTROLS, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { SPOKEN_NOT_RUN_NOTE, waitsForTyping } from './SpokenTurn';
@@ -217,7 +218,7 @@ import {
 import { brickFollowUpRules } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
-import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
+import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, keepCancelled, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
 import { keepSongs, makesSongs, songTitle } from './MusicArtifacts';
@@ -225,6 +226,9 @@ import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type Reply
 
 /** The case an Instant App's run is sent to in the tool switch: its tool names are made from Orbit's list, so none is known ahead. */
 const INSTANT_RUN_CASE = '\u0000instant-run';
+
+/** A control said out loud that needs no yes: it goes on as a typed one does (holdOwnAction). */
+const AS_TYPED = Symbol('as-typed');
 
 /** How long after someone joins a space the game has said who they are (the cards wait as long, see NearbyAsks). */
 /** When a shared try that Orbit did not take is told to it again: three more times, then it stays as it is, counted. */
@@ -5301,7 +5305,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         // In a call, a question this control asked ("Cancel …?") is asked out loud. One at a time: a yes could not say which of two it answers
         const waiting = [...(memory.computerControls?.asks.values() ?? [])].filter((ask) => !ask.told && !ask.answerable);
         if (waiting.length === 1 && waiting[0].line) {
-            this.askAboutComputer(where.botId, where.playerId, { en: waiting[0].line, ar: waiting[0].line }, { kind: 'control' }, waiting[0].kind === 'stop' ? ['stop', 'cancel'] : ['cancel']);
+            const [ask] = waiting;
+            // What was done or left alone before the question stays in front of it; the question itself is the short spoken one
+            const before = ask.line!.includes('\n') ? `${ask.line!.slice(0, ask.line!.lastIndexOf('\n')).replace(/\n/g, ' ')} ` : '';
+            const facts = { kind: ask.kind, titles: ask.titles, unstarted: ask.unstarted, subset: !!ask.leftOut?.length };
+            const words = { en: before + spokenControlAsk(facts, false), ar: before + spokenControlAsk(facts, true) };
+            const said = this.askAboutComputer(where.botId, where.playerId, words, { kind: 'control' }, ask.kind === 'stop' ? ['stop', 'cancel'] : ['cancel']);
+            // The written line says the same: it is not put under the spoken question too
+            if (said) memory.askedAloudInstead = ask.line;
         }
         return result;
     }
@@ -5388,6 +5399,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 return answer.ok ? answer.items : null;
             },
             cancelItem: (id) => this.runTaskToolCall(CHANGE_TASK_TOOL, { id, action: 'cancel' }, where),
+            keepCancelled: (item) => keepCancelled(botId, userId, item),
             jobs: async () => {
                 if (!this.ownBricks.has(botId)) return null;
                 const listed = await admin.controlComputerJobs(botId, userId, { action: 'list', ...(typeof memory.isGuest === 'boolean' ? { isGuest: memory.isGuest } : {}) });
@@ -5409,16 +5421,19 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
     /**
      * Said out loud, and it can't be undone: what would be done is read now and put on a card, and in a call asked out loud. The
-     * result the model hears, or undefined when this isn't one of those actions.
+     * result the model hears, undefined when this isn't one of those actions, or `AS_TYPED` when it needs no yes after all.
      */
     private async holdOwnAction(botId: string | undefined, tool: string, args: Record<string, unknown>, playerId: number | undefined, adminApiService?: AdminApiService): Promise<unknown> {
-        if (!botId || playerId === undefined || !this.approvals || !isOwnActionCall(tool, args)) return undefined;
+        if (!botId || playerId === undefined || !isOwnActionCall(tool, args)) return undefined;
         const deps = this.ownDeps(botId, playerId, adminApiService);
         if (!deps) return undefined;
         try {
             const prepared = await prepareOwnAction(tool, args, deps);
             if (!prepared) return undefined;
             if ('result' in prepared) return prepared.result;
+            if ('asTyped' in prepared) return AS_TYPED;
+            // With nowhere to put the card, nothing is done
+            if (!this.approvals) return undefined;
             const name = ownToolName(prepared.hold.kind);
             const entry = ownEntry(botId, name);
             if (!entry) return undefined;
@@ -6377,12 +6392,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     const note = blockedComputerCall(request, toolCall.name, args ?? {}, memory);
                     // A typed yes, or a tap on the card (its title is `newJobAsked`), starts the task the card showed and nothing else: the model's own `job` and `details` never reach the start
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
+                    let asTyped = false;
                     if (note === SPOKEN_CONSENT_NOTE && memory) {
-                        // Telling a job, carrying one on, doing one first: asked on a card that names the job
+                        // Words for a job that could send, spend or delete are asked about on a card that names the job
                         if (TYPED_ONLY_CONTROLS.includes(toolCall.name)) {
                             if (replyCutOff) return { id: toolCall.id, name: toolCall.name, result: cutOffRequest(), endedAt: Date.now() };
                             const held = await this.holdOwnAction(botId, toolCall.name, args ?? {}, playerId, adminApiService);
-                            if (held) return { id: toolCall.id, name: toolCall.name, result: held, endedAt: Date.now() };
+                            asTyped = held === AS_TYPED;
+                            if (held && !asTyped) return { id: toolCall.id, name: toolCall.name, result: held, endedAt: Date.now() };
                         }
                         // "Try again" said in a call: asked out loud about the job Orbit names
                         if (toolCall.name === COMPUTER_TOOL && args?.try_again === true && request.retry) {
@@ -6392,7 +6409,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             }
                         }
                     }
-                    if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
+                    if (note && !asTyped) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
                 switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':

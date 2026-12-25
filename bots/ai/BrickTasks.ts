@@ -147,12 +147,13 @@ export function taskToolDefinitions(): ToolDefinition[] {
                 description:
                     'Change one the person asked you to keep, when they ask: snooze (a reminder comes back after a while, also right after it went off), run_now (run it once now, an extra run: its schedule is not moved and a pause they chose stays), pause, resume, cancel (stop it for good), or change (its words, its time or how often it checks, a watch\'s condition, a goal\'s outcome). ' +
                     'For a goal that asked them a question (my_tasks shows asking): close (they say it is done, so it stops and is marked done) or keep_going (they say carry on: it goes on as it was and does not ask that again). ' +
+                    'put_back sets again, as it was, one that was cancelled when they asked for that out loud: use it when they take that cancel back. ' +
                     'Get its id from my_tasks. Tell them plainly what you did, and when it comes next.',
                 parameters: {
                     type: 'object',
                     properties: {
-                        id: { type: 'string', description: 'Its id from my_tasks.' },
-                        action: { type: 'string', enum: ['snooze', 'run_now', 'pause', 'resume', 'cancel', 'change', 'close', 'keep_going'] },
+                        id: { type: 'string', description: 'Its id from my_tasks. put_back: the id it had, or leave it out for the last one cancelled.' },
+                        action: { type: 'string', enum: ['snooze', 'run_now', 'pause', 'resume', 'cancel', 'change', 'close', 'keep_going', 'put_back'] },
                         text: { type: 'string', description: 'change: the new words.' },
                         when: { type: 'string', description: 'change: the new date and time on THEIR clock, like "2026-11-15 16:00".' },
                         in_minutes: { type: 'integer', description: 'change: the new time as minutes from now.' },
@@ -162,7 +163,7 @@ export function taskToolDefinitions(): ToolDefinition[] {
                         outcome: { type: 'string', description: 'change, a goal: the new outcome that counts as reached.' },
                         time_zone: { type: 'string', description: 'Only when no time zone is kept for them yet, they told you where they are and the new time is a date and time: a name like "Asia/Kuwait".' },
                     },
-                    required: ['id', 'action'],
+                    required: ['action'],
                 },
             },
         },
@@ -240,6 +241,7 @@ export function forgetTaskSettings(botId?: string, userId?: string): void {
     kept.clear();
     owners.clear();
     runKeys.clear();
+    cancelled.clear();
 }
 
 /**
@@ -419,6 +421,68 @@ const JUST_SET_MS = 60_000;
 const runKeys = new Map<string, { key: string; at: number }>();
 const RUN_KEY_MS = 120_000;
 
+/**
+ * What was cancelled on words said out loud, so it can be put back as it was (the voice rule of 24 Dec 2026). Kept by this
+ * process alone: a restart forgets it. The newest last, per Brick and person.
+ */
+const cancelled = new Map<string, BrickItemView[]>();
+const CANCELLED_PER_PERSON = 10;
+const CANCELLED_PEOPLE = 500;
+
+export function keepCancelled(botId: string, userId: string, item: BrickItemView): void {
+    const key = keyOf(botId, userId);
+    const list = [...(cancelled.get(key) ?? []).filter((one) => one.id !== item.id), item].slice(-CANCELLED_PER_PERSON);
+    cancelled.delete(key);
+    cancelled.set(key, list);
+    if (cancelled.size > CANCELLED_PEOPLE) cancelled.delete(cancelled.keys().next().value!);
+}
+
+/** Sets one cancelled by voice again, through the same call that made it: Orbit's owner checks and limits are the usual ones. */
+async function putBack(args: Record<string, unknown>, settings: TaskSettings, context: TaskToolContext, now: number): Promise<Record<string, unknown>> {
+    const key = keyOf(context.botId, context.userId);
+    const list = cancelled.get(key) ?? [];
+    const id = text(args.id, 64);
+    const item = id ? list.find((one) => one.id === id) : list[list.length - 1];
+    if (!item) return { error: 'There is nothing cancelled that I still hold to put back. Say so, and offer to set it again if they say what it was.' };
+    // Taken out before the call, so the same one asked twice is set once
+    cancelled.set(key, list.filter((one) => one !== item));
+    const hold = () => keepCancelled(context.botId, context.userId, item);
+    let answer: Awaited<ReturnType<AdminApiService['setBrickItem']>>;
+    try {
+        answer = await context.admin.setBrickItem(context.botId, {
+            userId: context.userId,
+            kind: item.kind,
+            words: item.words,
+            ...(item.condition ? { condition: item.condition } : {}),
+            ...(item.outcome ? { outcome: item.outcome } : {}),
+            cadence: item.cadence,
+            timeZone: item.timeZone,
+            ...(item.waitingFor ? { waitingFor: item.waitingFor } : {}),
+            ...(item.parentId ? { parentId: item.parentId } : {}),
+        });
+    } catch (error) {
+        console.warn('[BrickTasks] Putting one back was not confirmed:', error instanceof Error ? error.message : error);
+        return { error: 'I could not tell whether it was put back. Look with my_tasks before saying either way.' };
+    }
+    if (refused(answer)) {
+        if (answer.code === 'past') return { error: 'Its time has passed, so it was not put back. Say so, and ask what time they want.' };
+        hold();
+        return { ...refusal(answer), put_back: false };
+    }
+    let made = answer.item;
+    let on = false;
+    if (item.state === 'paused') {
+        const paused = await context.admin.changeBrickItem(context.botId, made.id, { userId: context.userId, action: 'pause' }).catch(() => null);
+        if (paused && !refused(paused)) made = paused.item;
+        else on = true;
+    }
+    return {
+        put_back: true,
+        ...view(made, now, settings.workdays),
+        note: on ? 'It is back, but it was paused before and could not be paused again, so it is on. Say that plainly.' : 'Tell them in a few words that it is back.',
+    };
+}
+
 /** Runs one of the four tools. Never throws: the model is told in plain words what happened. */
 export async function runTaskTool(name: string, args: Record<string, unknown>, context: TaskToolContext): Promise<Record<string, unknown>> {
     const now = (context.now ?? Date.now)();
@@ -597,6 +661,7 @@ async function createItem(
 }
 
 async function changeTask(args: Record<string, unknown>, settings: TaskSettings, context: TaskToolContext, now: number): Promise<Record<string, unknown>> {
+    if (args.action === 'put_back') return putBack(args, settings, context, now);
     const id = text(args.id, 64);
     if (!id) return { error: 'Which one? Look it up with my_tasks.' };
     const action = args.action;
