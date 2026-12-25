@@ -591,16 +591,17 @@ describe('reply limits', () => {
 });
 
 describe('telling Orbit how the providers did', () => {
-    async function connected(parts: { recognition: string; speech: string }, ids = { ears: 'ears', voice: 'voice-a' }) {
+    async function connected(parts: { recognition: string; speech: string }, ids = { ears: 'ears', voice: 'voice-a' }, served: { keyVersion?: string } = {}) {
         const o = orbit();
         o.state.active.alice = speaking({
             parts: parts as never,
             profile: profile({ recognition: { providerId: ids.ears, model: 'stt-v1' }, speech: { providerId: ids.voice, model: 'tts-v1', voiceId: 'voice-1' } }),
         });
         o.state.providers[ids.ears] = provider(ids.ears, 'soniox', KEYS.ears);
-        o.state.providers[ids.voice] = provider(ids.voice, 'elevenlabs', KEYS.voiceA);
+        o.state.providers[ids.voice] = { ...provider(ids.voice, 'elevenlabs', KEYS.voiceA), ...served };
         const alice = bot('alice', o.fake);
         await alice.connect();
+        expect(JSON.stringify(alice.opens()[0])).not.toContain('keyVersion');
         return { o, alice, session: alice.opens()[0].sessionId };
     }
 
@@ -612,6 +613,12 @@ describe('telling Orbit how the providers did', () => {
             ['voice-a', { part: 'speech', ok: true, botId: 'alice' }],
             ['voice-a', { part: 'speech', ok: true, botId: 'alice' }],
         ]);
+    });
+
+    it('names back the version of the key each session was served, never one fetched later, and sends the worker none', async () => {
+        const { o, alice, session } = await connected({ recognition: 'owner', speech: 'owner' }, undefined, { keyVersion: 'v1' });
+        alice.fromWorker({ type: 'provider.failed', sessionId: session, part: 'speech', adapter: 'elevenlabs', status: 403 });
+        expect(o.fake.reportVoiceHealth.mock.calls.at(-1)?.[1]).toEqual({ part: 'speech', ok: false, botId: 'alice', status: 403, keyVersion: 'v1' });
     });
 
     it("sends each part's outcome to the provider that part runs on", async () => {
