@@ -7,13 +7,19 @@
      */
     export let saved: () => { contact: string; note: string };
     export let send: (contact: string, note: string) => Promise<boolean>;
+    /** Whether the seller was given anything, now or before */
+    export let sent: () => boolean;
+    export let remove: () => Promise<boolean>;
 
-    let step: "closed" | "open" | "sending" | "sent" | "failed" = "closed";
+    let step: "closed" | "open" | "sending" | "sent" | "failed" | "ask" | "removing" | "notRemoved" | "removed" =
+        "closed";
     let contact = "";
     let note = "";
     // The seller was given something: emptying both fields is then a thing to send (it removes it)
     let given = false;
     $: empty = !contact.trim() && !note.trim() && !given;
+    // Asked again at every step: what was just sent or removed changes it
+    $: has = step !== "sending" && sent();
 
     function open() {
         ({ contact, note } = saved());
@@ -24,21 +30,61 @@
     function submit() {
         if (empty || step === "sending") return;
         step = "sending";
-        // With everything removed there is nothing the seller sees, so no "Sent" line: the form just closes
+        // With everything emptied this takes it back, and says so
         const left = !!(contact.trim() || note.trim());
         send(contact.trim(), note.trim())
-            .then((kept) => (step = !kept ? "failed" : left ? "sent" : "closed"))
+            .then((kept) => (step = !kept ? "failed" : left ? "sent" : "removed"))
             .catch(() => (step = "failed"));
+    }
+
+    function takeBack() {
+        step = "removing";
+        remove()
+            .then((done) => (step = done ? "removed" : "notRemoved"))
+            .catch(() => (step = "notRemoved"));
     }
 </script>
 
-{#if step === "closed" || step === "sent"}
+{#if step === "closed" || step === "sent" || step === "removed"}
     {#if step === "sent"}
         <p class="pc-s" role="status" data-testid="artifactReachSent">{$LL.chat.artifacts.reachSent()}</p>
+    {:else if step === "removed"}
+        <p class="pc-s" role="status" data-testid="artifactReachRemoved">
+            {$LL.chat.artifacts.reachRemoved()}
+            {$LL.chat.artifacts.reachSeen()}
+        </p>
     {/if}
     <button type="button" class="pc-btn pc-open" data-testid="artifactReachOpen" on:click={open}
         >{$LL.chat.artifacts.reachOpen()}</button
     >
+    {#if has}
+        <button type="button" class="pc-link" data-testid="artifactReachRemove" on:click={() => (step = "ask")}
+            >{$LL.chat.artifacts.reachRemoveWhat()}</button
+        >
+    {/if}
+{:else if step === "ask" || step === "removing" || step === "notRemoved"}
+    <div class="pc-form" data-testid="artifactReachAsk">
+        <p class="pc-s pc-mid">{$LL.chat.artifacts.reachSeen()}</p>
+        {#if step === "notRemoved"}
+            <p class="pc-s pc-mid pc-bad" role="alert">{$LL.chat.artifacts.reachRemoveFailed()}</p>
+        {/if}
+        <div class="pc-row">
+            <button
+                type="button"
+                class="pc-btn"
+                disabled={step === "removing"}
+                data-testid="artifactReachRemoveYes"
+                on:click={takeBack}>{$LL.chat.artifacts.reachRemove()}</button
+            >
+            <button
+                type="button"
+                class="pc-btn"
+                disabled={step === "removing"}
+                data-testid="artifactReachKeep"
+                on:click={() => (step = "closed")}>{$LL.chat.artifacts.reachKeep()}</button
+            >
+        </div>
+    </div>
 {:else}
     <form class="pc-form" data-testid="artifactReachForm" on:submit|preventDefault={submit}>
         <label class="pc-field">
@@ -54,7 +100,9 @@
             {$LL.chat.artifacts.reachNote()}
             <input maxlength="500" data-testid="artifactReachNote" bind:value={note} />
         </label>
-        <p class="pc-s">{$LL.chat.artifacts.reachOnly()}</p>
+        <p class="pc-s">
+            {given && !contact.trim() && !note.trim() ? $LL.chat.artifacts.reachSeen() : $LL.chat.artifacts.reachOnly()}
+        </p>
         {#if step === "failed"}
             <p class="pc-s pc-bad" role="alert">{$LL.chat.artifacts.reachFailed()}</p>
         {/if}
@@ -124,5 +172,27 @@
     }
     .pc-open {
         justify-self: center;
+    }
+    .pc-mid {
+        text-align: center;
+    }
+    .pc-row {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+    }
+    .pc-link {
+        display: block;
+        min-height: 44px;
+        margin: 0 auto;
+        padding: 0 8px;
+        border: 0;
+        background: none;
+        font: inherit;
+        font-size: 13px;
+        text-decoration: underline;
+        color: #b3acc7;
+        cursor: pointer;
     }
 </style>

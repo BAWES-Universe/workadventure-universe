@@ -156,6 +156,11 @@ const PayAnswer = z.object({
     reused: z.boolean().optional(),
     /** The buyer's word to the seller was kept */
     saved: z.boolean().optional(),
+    /** The seller holds a contact or a note from this buyer. Only `true` is kept: anything else never costs the answer its status */
+    sentWords: z
+        .unknown()
+        .transform((value) => (value === true ? true : undefined))
+        .optional(),
     /** What Orbit used for the person who asked (a real account, or the recovery code): the asking person's kind, not the order's */
     // A word this does not know is dropped (see `pay`), never a reason to lose the rest of the answer (a paid status)
     buyer: z.string().optional(),

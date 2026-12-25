@@ -230,6 +230,10 @@ export interface PagePayments {
     leaveContact: (contact: string, note: string) => Promise<boolean>;
     /** What Orbit was last given for the seller while this page was open, for the form to show, so it can be changed or removed. */
     savedWords: () => { contact: string; note: string };
+    /** Whether the seller was given a contact or a note: while this page was open, or before (Orbit says so with a paid purchase). */
+    hasSent: () => boolean;
+    /** "Remove what I sent": the contact and note are taken off all of this buyer's orders of this page. True when Orbit did. */
+    removeSent: () => Promise<boolean>;
     /** The buyer closed a line that can be closed (a quiet offer, or "no purchase found"). A payment on its way is never hidden. */
     dismiss: () => void;
     /** The receipt link to keep, when the buyer is a guest and the page can be opened by link: the code rides in the fragment. */
@@ -281,6 +285,8 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
     let tabWatch: ReturnType<typeof setInterval> | undefined;
     let destroyed = false;
     const given = { contact: "", note: "" };
+    // Orbit said a paid purchase of theirs holds a contact or a note, given before this page was opened
+    let sentBefore = false;
     // The id the page gave the request that is on its way (or whose start has not ended): every status about it carries it,
     // and the opening it came from: a request of another opening is never taken for it
     let activeRequest = "";
@@ -352,6 +358,7 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
         return asked.then((answer) => {
             // An answer that came after its question was given up on says nothing about who is asking now
             if (wanted() && (answer?.buyer === "account" || answer?.buyer === "guest")) askedAs = answer.buyer;
+            if (wanted() && answer?.sentWords === true) sentBefore = true;
             return answer;
         });
     };
@@ -643,6 +650,11 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
     let ordering: { request: string; from: number; session: string } | null = null;
     /** What the buyer last wrote on "Your order": there again if it is shown again, until a checkout is made with it */
     let written = { note: "", contact: "" };
+    const forgetSent = () => {
+        Object.assign(given, { contact: "", note: "" });
+        written = { note: "", contact: "" };
+        sentBefore = false;
+    };
 
     /** What the page sells, asked fresh each time; null when it has no items (or it could not be asked). */
     const readMenu = async (): Promise<PayMenu | null> => {
@@ -1204,6 +1216,20 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
                 });
                 if (answer?.saved !== true) return false;
                 Object.assign(given, { contact: contact.trim(), note: note.trim() });
+                // Both fields emptied: nothing is left with the seller, and nothing is written into the next order by itself
+                if (contactSent === "" && noteSent === "") forgetSent();
+                return true;
+            } catch {
+                return false;
+            }
+        },
+        hasSent: () => sentBefore || !!(given.contact || given.note),
+        async removeSent() {
+            if (destroyed) return false;
+            try {
+                const answer = await askWithin({ reach: { contact: "", note: "" } });
+                if (answer?.saved !== true) return false;
+                forgetSent();
                 return true;
             } catch {
                 return false;

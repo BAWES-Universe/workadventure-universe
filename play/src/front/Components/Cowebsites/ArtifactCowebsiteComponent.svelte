@@ -1707,6 +1707,8 @@
                             <PayContactForm
                                 saved={() => payments.savedWords()}
                                 send={(contact, note) => payments.leaveContact(contact, note)}
+                                sent={() => payments.hasSent()}
+                                remove={() => payments.removeSent()}
                             />
                         {/if}
                         {#if receiptByHand}

@@ -260,6 +260,8 @@ export interface ArtifactPay {
     reused?: boolean;
     /** Of `reach`: the buyer's word was kept for the seller */
     saved?: boolean;
+    /** Of a paid purchase: the seller holds a contact or a note from this buyer. Never the words themselves. */
+    sentWords?: boolean;
     /**
      * What Orbit used for the person who ASKED: `account` for a real signed-in account, `guest` for the recovery code (a signed-in person
      * whose Orbit account is a guest account is a guest). It is the asking person's kind, not the order's: never given to the page.

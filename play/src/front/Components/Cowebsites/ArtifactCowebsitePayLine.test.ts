@@ -277,6 +277,50 @@ describe("the line under a paying page in the artifact window (the approved mock
             recoveryCode: expect.any(String),
         });
         expect(byId("artifactReachSent")).toBeNull();
+        expect(byId("artifactReachRemoved")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+            "Removed. The seller may already have seen it."
+        );
+        expect(byId("artifactReachRemove")).toBeNull();
+        view.$destroy();
+    });
+
+    it('offers "Remove what I sent" only when something was sent, and says the seller may have seen it', async () => {
+        const found = { status: "paid", testPayment: false, orderId: "o9", via: "own" };
+        const restore = { universe: "use-app", app: "examplepay", request: "load1", session: "s1", restore: true };
+        api.payOnArtifact.mockResolvedValue(found);
+        const nothing = await mount();
+        await nothing.say(restore);
+        expect(nothing.target.querySelector('[data-testid="artifactReachOpen"]')).not.toBeNull();
+        expect(nothing.target.querySelector('[data-testid="artifactReachRemove"]')).toBeNull();
+        nothing.view.$destroy();
+
+        // Sent before this page was opened: Orbit says so with the purchase, never what was sent
+        api.payOnArtifact.mockResolvedValue({ ...found, sentWords: true });
+        const { say, target, view } = await mount();
+        await say(restore);
+        const byId = (id: string) => target.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+        const press = async (id: string) => {
+            byId(id)?.click();
+            await settle();
+        };
+        api.payOnArtifact.mockClear();
+        await press("artifactReachRemove");
+        expect(byId("artifactReachAsk")?.textContent).toContain("The seller may already have seen it.");
+        await press("artifactReachKeep");
+        expect(api.payOnArtifact).not.toHaveBeenCalled();
+
+        await press("artifactReachRemove");
+        api.payOnArtifact.mockResolvedValueOnce({ saved: false });
+        await press("artifactReachRemoveYes");
+        expect(byId("artifactReachAsk")?.textContent).toContain("Couldn’t remove it. Try again.");
+        api.payOnArtifact.mockResolvedValue({ saved: true });
+        await press("artifactReachRemoveYes");
+        expect(api.payOnArtifact).toHaveBeenLastCalledWith("a1", undefined, {
+            reach: { contact: "", note: "" },
+            recoveryCode: expect.any(String),
+        });
+        expect(byId("artifactReachRemoved")).not.toBeNull();
+        expect(byId("artifactReachRemove")).toBeNull();
         view.$destroy();
     });
 

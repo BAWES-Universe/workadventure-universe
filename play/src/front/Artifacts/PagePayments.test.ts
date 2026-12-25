@@ -3003,6 +3003,24 @@ describe("a page with items, in the game's window", () => {
         payments.destroy();
     });
 
+    it("writes nothing removed into the next order by itself", async () => {
+        const { payments, say } = make(
+            () => Promise.resolve({ orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example" }),
+            { status: "paid", testPayment: false }
+        );
+        await say({ request: "r1", items: [{ id: "i1", qty: 1 }] });
+        payments.confirmBasket("Reception", "maya@example.test");
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(get(payments.line).paid).toBeTruthy();
+        expect(payments.hasSent()).toBe(true);
+        expect(await payments.removeSent()).toBe(true);
+        expect(payments.hasSent()).toBe(false);
+        expect(payments.savedWords()).toEqual({ note: "", contact: "" });
+        await say({ request: "r2", items: [{ id: "i2", qty: 1 }] });
+        expect(get(payments.line).basket).toMatchObject({ note: "", contact: "" });
+        payments.destroy();
+    });
+
     it("tells the page cancelled when the buyer goes back, and makes nothing", async () => {
         const { payments, say, starts } = make(() => Promise.resolve({}));
         await say({ request: "r1", items: [{ id: "i1", qty: 1 }] });
