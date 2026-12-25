@@ -10,6 +10,7 @@ import { MapDataService } from './MapDataService';
 import type { BotConfiguration } from './AdminApiService';
 import { ConversationMemory } from '../memory/ConversationMemory';
 import { PersistentMemory } from '../memory/PersistentMemory';
+import { HeldSaves, type HeldSavesRedis } from '../memory/HeldSaves';
 import { RedisForgetQueue } from '../memory/ForgetQueue';
 import { MemoryStorage } from '../memory/MemoryStorage';
 import { ResponseProcessor } from '../ai/ResponseProcessor';
@@ -351,6 +352,7 @@ export class BotManager {
                     () => this.botRegistry.forgetQueueClient(),
                     () => this.botRegistry.forgetQueueInUse()
                 ));
+        await this.takeUnsentMemory();
         
         // Register this server with capacity
         const capacity = parseInt(process.env.BOT_SERVER_CAPACITY || '100', 10);
@@ -1952,6 +1954,20 @@ export class BotManager {
     /**
      * Shutdown all bots gracefully
      */
+    /** Where memory Orbit has not taken waits between two bot servers. */
+    private heldSaves(): HeldSaves {
+        return new HeldSaves(() => this.botRegistry.forgetQueueClient() as unknown as HeldSavesRedis | null);
+    }
+
+    private async takeUnsentMemory(): Promise<void> {
+        if (!(this.conversationMemory instanceof PersistentMemory)) return;
+        try {
+            await this.conversationMemory.takeFromLastServer(this.heldSaves());
+        } catch (error) {
+            console.warn(`[BotManager] Could not fetch the memory the last bot server left: ${error instanceof Error ? error.message : 'unknown error'}`);
+        }
+    }
+
     /** Waiting and in-flight saves of memory, within what is left of the container's stop time. */
     private async saveMemoryBeforeStopping(): Promise<void> {
         if (!(this.conversationMemory instanceof PersistentMemory)) return;
@@ -1962,6 +1978,11 @@ export class BotManager {
         const saved = await Promise.race([this.conversationMemory.flushAllPendingSaves().then(() => true), late]);
         clearTimeout(limit);
         if (!saved) console.warn('[BotManager] Some memory was still being saved at shutdown');
+        try {
+            await this.conversationMemory.keepForNextServer(this.heldSaves());
+        } catch (error) {
+            console.error(`[BotManager] Memory Orbit has not taken is lost with this process: ${error instanceof Error ? error.message : 'unknown error'}`);
+        }
     }
 
     async shutdown(): Promise<void> {

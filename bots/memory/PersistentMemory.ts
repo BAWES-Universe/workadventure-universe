@@ -12,6 +12,7 @@ import { withoutFileNotes } from '../services/ChatFiles';
 import { ConversationMemory, MAX_DISLIKES, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo, type FeltChange } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
+import type { HeldSave, HeldSaves } from './HeldSaves';
 import { DISLIKE_LABEL, dislikeLabel, plainThing } from './PersonalInfoRules';
 import type { ItemForgetNotice, MemoryForgetNotice } from './ForgetNotice';
 import { dropItems, memoryItemsOf } from './MemoryItems';
@@ -1268,6 +1269,9 @@ export class PersistentMemory extends ConversationMemory {
         this.armReadAgain();
     }
 
+    /** Copies the last bot server held for a bot it had read: they are compared with Orbit's by age, not put on top of it. */
+    private readonly heldFromRead = new Set<string>();
+
     /** The saves on their way to Orbit: shutting down waits for them. */
     private readonly sends = new Set<Promise<unknown>>();
 
@@ -1702,6 +1706,49 @@ export class PersistentMemory extends ConversationMemory {
         }
     }
 
+    /** Everything Orbit has not taken, one copy a person: left in the shared store for the next bot server. */
+    async keepForNextServer(store: HeldSaves): Promise<void> {
+        const people = new Map<string, { botId: string; userUuid: string; copies: BotPlayerMemory[] }>();
+        const add = (botId: string, userUuid: string, copy?: BotPlayerMemory) => {
+            if (!userUuid || userUuid.startsWith('temp-')) return;
+            const key = savedKey(botId, userUuid);
+            const person = people.get(key) ?? { botId, userUuid, copies: [] };
+            if (copy) person.copies.push(copy);
+            people.set(key, person);
+        };
+        for (const waiting of this.waitingForRead.values()) add(waiting.botId, waiting.userUuid);
+        for (const saving of this.beingSaved) add(saving.botId, saving.userUuid, saving.memory);
+        for (const [key, memory] of this.pendingSaves) add(key.slice(0, key.lastIndexOf('_')), this.personOf(key, memory), memory);
+        const saves: HeldSave[] = [];
+        for (const [key, { botId, userUuid, copies }] of people) {
+            const kept = this.loadedMemoriesByUuid.get(key);
+            const all = [...copies, ...this.activeOf(botId, userUuid), ...(kept ? [kept] : [])];
+            // None: they were forgotten meanwhile
+            if (all.length === 0) continue;
+            const freshest = all.reduce((a, b) => (b.lastUpdated > a.lastUpdated ? b : a));
+            const memory = { ...this.withEveryChat(botId, userUuid, freshest), userUuid };
+            saves.push({ botId, userUuid, late: this.unread.has(botId) && !this.readOnce.has(botId), memory });
+        }
+        await store.keep(saves);
+    }
+
+    /**
+     * What the last bot server left unsent is held again, and goes out once its bot has been read. Called before any bot is
+     * up, so every Forget from here on finds these copies.
+     */
+    async takeFromLastServer(store: HeldSaves): Promise<void> {
+        await this.forgetQueueReady;
+        for (const { botId, userUuid, late, memory } of await store.take()) {
+            const key = savedKey(botId, userUuid);
+            this.dropRecordedForgets(botId, memory, userUuid);
+            this.loadedMemoriesByUuid.set(key, memory);
+            if (!late) this.heldFromRead.add(key);
+            this.waitingForRead.set(key, { botId, userUuid });
+            this.unread.add(botId);
+        }
+        this.armReadAgain();
+    }
+
     /**
      * Send what still waits, and wait for every save on its way (for shutdown)
      */
@@ -1789,11 +1836,12 @@ export class PersistentMemory extends ConversationMemory {
             for (const memory of memories) {
                 if (memory.userUuid) {
                     const loadedMemoryKey = savedKey(botId, memory.userUuid);
+                    const startedBlank = late && !this.heldFromRead.delete(loadedMemoryKey);
                     // A connection that just ended may have left a newer copy than Orbit has taken: that one stays
-                    if (!late && (this.loadedMemoriesByUuid.get(loadedMemoryKey)?.lastUpdated ?? 0) > memory.lastUpdated) continue;
+                    if (!startedBlank && (this.loadedMemoriesByUuid.get(loadedMemoryKey)?.lastUpdated ?? 0) > memory.lastUpdated) continue;
                     // What Orbit hands back may hold a thing the person forgot (it could not be told, or an older copy was restored): it is dropped again
                     this.dropRecordedForgets(botId, memory);
-                    if (late) this.takeLate(botId, memory, memory.userUuid);
+                    if (startedBlank) this.takeLate(botId, memory, memory.userUuid);
                     else this.loadedMemoriesByUuid.set(loadedMemoryKey, memory);
                     storedCount++;
                 } else {

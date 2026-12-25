@@ -1,0 +1,181 @@
+/**
+ * What Orbit has not taken when a bot server stops waits in the shared store for the next one: nothing a person said is lost
+ * to a redeploy while Orbit is away, and nothing they forgot comes back with it.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { PersistentMemory } from '../memory/PersistentMemory';
+import { HeldSaves, type HeldSavesRedis } from '../memory/HeldSaves';
+import type { BotPlayerMemory } from '../memory/ConversationMemory';
+import { memoryItemKey } from '../memory/MemoryItems';
+
+const BOT = 'bot-1';
+const NUMBER = 7;
+
+/** One hash, as the shared store keeps it. */
+function store() {
+    const hash = new Map<string, string>();
+    const client: HeldSavesRedis = {
+        hGetAll: async () => Object.fromEntries(hash),
+        multi: () => {
+            const writes: Array<() => void> = [];
+            return {
+                hSet: (_key: string, field: string, value: string) => writes.push(() => hash.set(field, value)),
+                hDel: (_key: string, field: string) => writes.push(() => hash.delete(field)),
+                expire: () => undefined,
+                exec: async () => writes.forEach((write) => write()),
+            };
+        },
+    };
+    return { hash, saves: new HeldSaves(() => client) };
+}
+
+describe('PersistentMemory: saves left for the next bot server', () => {
+    let taken: BotPlayerMemory[];
+
+    beforeEach(() => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', '');
+        vi.useFakeTimers();
+        taken = [];
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+    });
+
+    function server(orbit: { away: boolean; holds?: () => BotPlayerMemory[] }): PersistentMemory {
+        const memory = new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false });
+        const storage = memory.getMemoryStorage();
+        vi.spyOn(storage, 'saveMemory').mockImplementation(async (_bot: string, one: BotPlayerMemory) => {
+            if (orbit.away) return false;
+            taken.push(structuredClone(one));
+            return true;
+        });
+        vi.spyOn(storage, 'loadMemories').mockImplementation(async () => {
+            if (orbit.away) throw new Error('Orbit is away');
+            return orbit.holds?.() ?? [];
+        });
+        return memory;
+    }
+
+    async function annaSays(memory: PersistentMemory, line: string): Promise<void> {
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.addMessage(BOT, NUMBER, line, 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+    }
+
+    /** The bot server stops as BotManager stops it. */
+    async function stop(memory: PersistentMemory, saves: HeldSaves): Promise<void> {
+        await memory.flushAllPendingSaves();
+        await memory.keepForNextServer(saves);
+    }
+
+    const lines = (one?: BotPlayerMemory) => one?.conversationHistory.map((m) => m.message);
+
+    it('sends what Orbit did not take once the next server has read the bot', async () => {
+        const { hash, saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        expect(taken).toEqual([]);
+        expect(hash.size).toBe(1);
+
+        // The first process has ended: what it sees of Orbit no longer matters
+        const later = { ...orbit };
+        orbit.away = true;
+        const next = server(later);
+        await next.takeFromLastServer(saves);
+        expect(hash.size).toBe(0);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken).toEqual([]);
+        later.away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(lines(taken.at(-1))).toEqual(['I like green tea']);
+        expect(taken.at(-1)?.personalInfo.preferences).toEqual(['green tea']);
+    });
+
+    it('puts what was begun without Orbit on top of what Orbit holds', async () => {
+        const { saves } = store();
+        let older: BotPlayerMemory;
+        {
+            const before = server({ away: false });
+            await annaSays(before, 'I like jazz');
+            older = taken.at(-1)!;
+            taken = [];
+        }
+        vi.setSystemTime(Date.now() + 60_000);
+        const orbit = { away: true, holds: () => [{ ...structuredClone(older), personalInfo: older.personalInfo }] };
+        const first = server(orbit);
+        await first.loadMemories(BOT).catch(() => undefined);
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+
+        // The first process has ended: what it sees of Orbit no longer matters
+        const later = { ...orbit };
+        orbit.away = true;
+        const next = server(later);
+        await next.takeFromLastServer(saves);
+        later.away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(lines(taken.at(-1))).toEqual(['I like jazz', 'I like green tea']);
+        expect(taken.at(-1)?.personalInfo.preferences).toEqual(expect.arrayContaining(['jazz', 'green tea']));
+    });
+
+    it('leaves nothing behind of a person who was forgotten before it stopped', async () => {
+        const { hash, saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        first.forget(BOT, { everyone: false, userUuids: ['anna'] });
+        await stop(first, saves);
+        expect(hash.size).toBe(0);
+    });
+
+    it('lets a Forget that reaches the next server take what was left', async () => {
+        const { saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+
+        // The first process has ended: what it sees of Orbit no longer matters
+        const later = { ...orbit };
+        orbit.away = true;
+        const next = server(later);
+        await next.takeFromLastServer(saves);
+        next.forget(BOT, { everyone: false, userUuids: ['anna'] });
+        later.away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken).toEqual([]);
+    });
+
+    it('drops a thing forgotten since from what was left', async () => {
+        const { saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea and jazz');
+        await annaSays(first, 'I like jazz');
+        await stop(first, saves);
+
+        // The first process has ended: what it sees of Orbit no longer matters
+        const later = { ...orbit };
+        orbit.away = true;
+        const next = server(later);
+        await next.takeFromLastServer(saves);
+        const like = memoryItemKey('pref', null, 'jazz');
+        next.forgetItems(BOT, [{ id: 'f1', userUuid: 'anna', itemKey: like, at: Date.now() }]);
+        later.away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken.at(-1)?.personalInfo.preferences ?? []).not.toContain('jazz');
+    });
+});
