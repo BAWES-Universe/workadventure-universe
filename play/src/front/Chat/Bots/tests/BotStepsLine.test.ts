@@ -252,3 +252,50 @@ describe("a steps line still working over an hour after it began (game #2131)", 
         expect(target.querySelector(".bad")).not.toBeNull();
     });
 });
+
+describe("a step that made a file or wrote a mail", () => {
+    let target: HTMLElement;
+    let component: { $destroy(): void } | undefined;
+
+    beforeEach(() => {
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+    afterEach(() => {
+        component?.$destroy();
+        component = undefined;
+        target.remove();
+    });
+
+    function mount(steps: BotStep[]) {
+        component = new BotStepsLine({
+            target,
+            props: { steps: readable<BotSteps | undefined>({ state: "done", line: "Done", startedAt: 0, steps }) },
+        });
+    }
+
+    it("goes to the file when the lone step is tapped", () => {
+        const message = document.createElement("div");
+        message.setAttribute("data-event-id", "$song");
+        const scrolled = vi.fn();
+        message.scrollIntoView = scrolled;
+        // jsdom has no CSS.escape
+        vi.stubGlobal("CSS", { escape: (value: string) => value });
+        document.body.appendChild(message);
+        mount([{ ...read, done: "Made a song", open: "$song" }]);
+        target.querySelector<HTMLButtonElement>('[data-testid="botStepGo"]')!.click();
+        expect(scrolled).toHaveBeenCalledTimes(1);
+        message.remove();
+        vi.unstubAllGlobals();
+    });
+
+    it("opens to a link to the draft in Gmail, built only from the conversation's id", async () => {
+        mount([{ ...read, done: "Used Create email draft", gmail: "18c2f0a1b2c3d4e5" }]);
+        expect(target.querySelector('[data-testid="botStepGo"]')).toBeNull();
+        target.querySelector<HTMLButtonElement>('[data-testid="botStepOpen"]')!.click();
+        await tick();
+        const link = target.querySelector<HTMLAnchorElement>('[data-testid="botStepGmail"]')!;
+        expect(link.getAttribute("href")).toBe("https://mail.google.com/mail/u/0/#all/18c2f0a1b2c3d4e5");
+        expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    });
+});

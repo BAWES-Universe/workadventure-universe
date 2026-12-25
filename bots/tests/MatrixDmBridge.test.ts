@@ -1159,6 +1159,20 @@ describe('MatrixDmBridge', () => {
         expect(client.sendText).toHaveBeenLastCalledWith(BOT_USER, ROOM, 'Here they are.');
     });
 
+    it('tells the reply where each card landed, then sends the steps line again, after the answer', async () => {
+        const card = { id: 'art-1', version: 1, title: 'Moon base', kind: 'app' as const, maker: 'Brick' };
+        const order: string[] = [];
+        client.sendMessage.mockResolvedValueOnce('$card');
+        client.sendText.mockImplementationOnce(async () => (order.push('text'), '$text'));
+        const fileSent = vi.fn(() => void order.push('linked'));
+        const showFileLinks = vi.fn(async () => void order.push('line again'));
+        deps.reply.mockResolvedValueOnce({ text: 'Here you go.', media: [], artifacts: [card], fileSent, showFileLinks });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('make a page'));
+        expect(fileSent).toHaveBeenCalledWith(['artifact:art-1'], '$card');
+        expect(order).toEqual(['text', 'linked', 'line again']);
+    });
+
     it('still answers when the steps line fails to send', async () => {
         client.sendMessage.mockRejectedValueOnce(new Error('timeout'));
         deps.reply.mockImplementationOnce(async (_b: string, _p: unknown, _t: string, _a: unknown, hooks: any) => {
@@ -4094,6 +4108,25 @@ describe('DmReplyService history', () => {
             { doing: 'Make a song', done: 'Make a song', detail: 'funk', state: 'done' },
             { doing: 'Make a song', done: 'Make a song', detail: 'disco', state: 'failed', note: 'daily limit reached' },
         ]);
+    });
+
+    it('lets each step open to its file once the chat says where the file went', async () => {
+        const service = await stepsService(async function* () {
+            yield { content: '', done: false, toolSteps: [{ id: 'a', doing: 'Making a song', done: 'Made a song', group: 'tool:song' }] };
+            yield { content: '', done: false, toolStepResults: [{ id: 'a', ok: true, files: ['https://cdn.test/song.mp3'] }] };
+            yield { content: 'Here it is.', done: false };
+            yield { content: '', done: true, metadata: {} };
+        });
+        const shown: Array<[any, boolean | undefined]> = [];
+        const reply = await (service as any).replyNow(BOT, { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false }, 'make a song', [], {
+            onSteps: async (field: any, _text: string, _fromReview?: boolean, answered?: boolean) => void shown.push([structuredClone(field), answered]),
+        });
+        const before = shown.length;
+        await reply.showFileLinks();
+        expect(shown).toHaveLength(before);
+        reply.fileSent(['https://cdn.test/song.mp3'], '$song');
+        await reply.showFileLinks();
+        expect(shown.at(-1)).toMatchObject([{ state: 'done', steps: [{ open: '$song' }] }, true]);
     });
 
     it('says the line before a tool and starts the steps as the tool begins, so the chat shows the work from the first second', async () => {

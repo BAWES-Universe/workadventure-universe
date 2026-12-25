@@ -129,6 +129,16 @@ export function appActionMakesFiles(slug: string): boolean {
  */
 export function appFileLinksOf(result: unknown): string[] {
     const found: string[] = [];
+    for (const { slug, response } of batchRecords(result)) {
+        if (!appActionMakesFiles(slug)) continue;
+        for (const link of fileLinksOf(response, { fieldsOnly: true })) if (!found.includes(link)) found.push(link);
+    }
+    return found;
+}
+
+/** What each action of a batch call answered, whichever way the answer is wrapped. Empty for anything that is not a batch answer. */
+export function batchRecords(result: unknown): Array<{ slug: string; response: unknown }> {
+    const records: Array<{ slug: string; response: unknown }> = [];
     // The answers to read: the batch's own answer, or each answer a batch that was split (some actions off or waiting for an OK) wrapped under `done`, at the top only
     const answers: unknown[] = [];
     // `done` is followed once (the composed wrapper is ours, at the top); lists inside it (an answer that is an MCP content array, a list of such answers) are walked 3 deep
@@ -161,9 +171,8 @@ export function appFileLinksOf(result: unknown): string[] {
         for (const record of results) {
             if (typeof record !== 'object' || record === null) continue;
             const { tool_slug: slug, response } = record as { tool_slug?: unknown; response?: unknown };
-            if (typeof slug !== 'string' || !appActionMakesFiles(slug)) continue;
-            for (const link of fileLinksOf(response, { fieldsOnly: true })) if (!found.includes(link)) found.push(link);
+            if (typeof slug === 'string') records.push({ slug, response });
         }
     }
-    return found;
+    return records;
 }

@@ -13,7 +13,8 @@ import { COMPUTER_JOBS_TOOL } from './ComputerControlTools';
 import { CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
 import { instantSlugOf, isInstantTool } from './InstantTools';
 import { hideSecrets } from '../server/hideSecretsInChat';
-import { actionName, batchExtras, describeBatch, plainLabel, plainWords, readsAsWords, withoutProvider } from '../mcp/AppBatch';
+import { actionName, batchCalls, batchExtras, describeBatch, plainLabel, plainWords, readsAsWords, withoutProvider } from '../mcp/AppBatch';
+import { batchRecords } from './ToolFileLinks';
 
 /** What a step is about, for the working emoji beside the bot's Woka (#1667): reading ("📖"), searching ("🔎") or writing ("✍️"). */
 export type StepKind = 'read' | 'search' | 'write';
@@ -63,6 +64,12 @@ export interface ToolStepResult {
     noChange?: boolean;
     /** What the step says once it has ended, when "Forgot" or "Read a page" would be untrue ("Didn't forget anything"). */
     done?: string;
+    /** In a direct message: a name the call is about (a mail's subject, a sheet's or page's name), when the step had none. */
+    detail?: string;
+    /** In a direct message: what the files this call handed over are known by (a link, `name:<file>`, `artifact:<id>`). Never shown. */
+    files?: string[];
+    /** In a direct message: the Gmail conversation the call wrote a draft or a mail in. The game builds the link. */
+    gmail?: string;
 }
 
 /** unknown: the call went out and no answer came back, so it may have run (#1692). waiting: a card waits for the person's OK (#2061). */
@@ -84,6 +91,10 @@ export interface ShownStep {
     ms?: number;
     /** What it sent and got back (#2061). */
     shows?: StepLine[];
+    /** The chat message of the file this step made: tapping the step goes to it. */
+    open?: string;
+    /** The Gmail conversation of the draft or mail this step wrote: "Open in Gmail". */
+    gmail?: string;
 }
 
 /** What the `universe.steps` field carries. */
@@ -278,7 +289,7 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
  * result only changes the step it belongs to.
  */
 export class ReplySteps {
-    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; ms?: number; shows?: StepLine[] }> = [];
+    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; ms?: number; shows?: StepLine[]; files?: string[]; open?: string; gmail?: string }> = [];
     private state: StepsField['state'] = 'working';
     private endedAt: number | undefined;
     readonly startedAt: number;
@@ -323,9 +334,23 @@ export class ReplySteps {
             if (result.shows?.length) step.shows = result.shows;
             if (result.note) step.note = result.note;
             if (result.done) step.done = result.done;
+            if (result.detail && !step.detail) step.detail = result.detail;
+            if (result.ok && result.files?.length) step.files = result.files;
+            if (result.ok && result.gmail) step.gmail = result.gmail;
             changed = true;
         }
         return changed;
+    }
+
+    /**
+     * A file reached the chat as `eventId`: the step that made it opens to it. The first file of a step is the one it opens to.
+     * True when a step changed, so the line is sent again.
+     */
+    link(keys: string[], eventId: string): boolean {
+        const step = this.steps.find((s) => s.files?.some((key) => keys.includes(key)));
+        if (!step || step.open) return false;
+        step.open = eventId;
+        return true;
     }
 
     /** The answer came: anything still running counts as done, since its result was used. */
@@ -359,7 +384,7 @@ export class ReplySteps {
             ...(this.endedAt !== undefined && this.state !== 'working' ? { tookMs: msBetween(this.startedAt, this.endedAt) } : {}),
             // Every word a step carries is read through the secret hider once more here, where the field is made: a detail or a line that came from a tool's
             // answer or arguments by any route never shows part of a key, token or login code
-            steps: this.steps.map(({ doing, done, detail, state, again, note, kind, ms, shows }) => ({
+            steps: this.steps.map(({ doing, done, detail, state, again, note, kind, ms, shows, open, gmail }) => ({
                 doing: hideSecrets(doing),
                 done: hideSecrets(done),
                 ...(detail ? { detail: hideSecrets(detail) } : {}),
@@ -368,6 +393,8 @@ export class ReplySteps {
                 ...(note ? { note: hideSecrets(note) } : {}),
                 ...(kind ? { kind } : {}),
                 ...(ms !== undefined ? { ms } : {}),
+                ...(open ? { open } : {}),
+                ...(gmail ? { gmail } : {}),
                 ...(shows ? { shows: shows.map((line) => ({ ...line, text: hideSecrets(line.text), ...(line.label ? { label: hideSecrets(line.label) } : {}) })) } : {}),
             })),
         };
@@ -552,6 +579,60 @@ export function stepDetails(rawArgs: unknown, result?: unknown, resultIsSafeToSh
     const answer = resultIsSafeToShow ? plainAnswer(result) : undefined;
     if (answer) lines.push({ label: 'Result', text: answer });
     return lines.length ? lines : undefined;
+}
+
+/** What a mail, sheet, page or file is called, among a call's inputs. */
+const NAME_KEYS = ['subject', 'sheet_name', 'sheetname', 'spreadsheet_name', 'spreadsheetname', 'page_name', 'pagename', 'page_title', 'pagetitle', 'file_name', 'filename'];
+
+/**
+ * The name an App call is about: a mail's subject, a sheet's, page's or file's name, from the call's own inputs (a batch call: the first of
+ * its actions that has one). For a direct message only: in nearby chat everyone would read it.
+ */
+export function namedIn(rawArgs: unknown): string | undefined {
+    const args = parseArgs(rawArgs);
+    const batch = batchCalls(args);
+    for (const inputs of batch ? batch.map((call) => call.args) : [args]) {
+        for (const key of NAME_KEYS) {
+            const found = Object.keys(inputs).find((k) => k.toLowerCase() === key);
+            const value = found ? shown(inputs[found]) : undefined;
+            if (value) return value;
+        }
+    }
+    return undefined;
+}
+
+/** Gmail actions that leave a conversation the person can open. */
+const GMAIL_WRITES = /^GMAIL_(CREATE_EMAIL_DRAFT|UPDATE_DRAFT|SEND_DRAFT|SEND_EMAIL|REPLY_TO_THREAD)$/i;
+/** Gmail's own ids for a conversation or a message: what its web address takes. A draft's own id ("r-12…") is not one. */
+const GMAIL_ID = /^[0-9a-f]{12,20}$/i;
+
+const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+
+/** The conversation one Gmail answer names, wherever it wraps it; never one of an action that failed. */
+function gmailIdIn(answer: unknown): string | undefined {
+    let value = answer;
+    if (Array.isArray(value)) value = value.map(record).find((item) => item.type === 'text')?.text;
+    if (typeof value === 'string') {
+        try {
+            value = JSON.parse(value);
+        } catch {
+            return undefined;
+        }
+    }
+    const top = record(value);
+    if (top.successful === false || top.success === false || top.error) return undefined;
+    const data = record(top.data ?? top.response_data ?? top);
+    const inner = record(data.response_data ?? data);
+    const message = record(inner.message);
+    return [message.threadId, inner.threadId, message.id, inner.id].find((id): id is string => typeof id === 'string' && GMAIL_ID.test(id));
+}
+
+/** The Gmail conversation a call wrote in (the last one, when a batch wrote several), from what Gmail answered. */
+export function gmailOf(name: string, result: unknown): string | undefined {
+    if (GMAIL_WRITES.test(name)) return gmailIdIn(result);
+    let found: string | undefined;
+    for (const { slug, response } of batchRecords(result)) if (GMAIL_WRITES.test(slug)) found = gmailIdIn(response) ?? found;
+    return found;
 }
 
 function oneLine(value: unknown, max = DETAIL_MAX): string | undefined {

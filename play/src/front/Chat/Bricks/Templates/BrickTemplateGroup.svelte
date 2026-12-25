@@ -5,8 +5,9 @@
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../../external-modules/bots/components/page/PageGroup.svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
-    import { NO_CHOICES, type MakerChoices, type MakerTemplate, type TemplateLook } from "./Template";
+    import { isOwnApp, NO_CHOICES, type MakerChoices, type MakerTemplate, type TemplateLook } from "./Template";
     import TemplateLookSheet from "./TemplateLookSheet.svelte";
+    import TemplateNeedExample from "./TemplateNeedExample.svelte";
     import { readMakerTemplate, readTemplateLook, stopSharingTemplate } from "./Templates";
     import { IconCheck, IconChevronRight, IconLock, IconPlugConnected, IconSparkles, IconTemplate } from "@wa-icons";
     import "../BrickGroups.css";
@@ -41,17 +42,45 @@
 
     $: t = $LL.chat.brick.templates;
     $: shared = !!template?.shared;
+    // Orbit says whether the Brick changed; an example added or changed here and not published yet is a change too
+    $: changed = !!template && (template.hasChanges || !sameExamples(choices.examples, template.choices.examples));
+    $: ownApps = look?.needs.filter(isOwnApp) ?? [];
     $: brief =
         phase !== "ready" || !template
             ? ""
             : shared
-            ? template.hasChanges
+            ? changed
                 ? t.briefChanges()
                 : template.madeFrom > 0
                 ? t.briefShared({ count: template.madeFrom })
                 : t.briefSharedNone()
             : t.briefNotShared();
     $: firstThing = look?.firstThing ?? null;
+
+    function sameExamples(one: Record<string, string> = {}, other: Record<string, string> = {}): boolean {
+        const keys = Object.keys({ ...one, ...other });
+        return keys.every((key) => one[key] === other[key]);
+    }
+
+    /** Keeps the link when Orbit's check takes it; otherwise says what is wrong and keeps nothing. */
+    async function saveExample(key: string, link: string): Promise<string | undefined> {
+        if (link && !/^https:\/\//i.test(link)) return t.exampleHttps();
+        const withLink = (from: MakerChoices): MakerChoices => {
+            const examples = { ...from.examples };
+            if (link) examples[key] = link;
+            else delete examples[key];
+            return { ...from, examples };
+        };
+        const answer = await readTemplateLook(brickId, withLink(choices), template?.audience);
+        if (gone) return undefined;
+        if (!answer.ok) return t.lookFailed();
+        const refused = answer.value.findings.find((finding) => finding.where === `example ${key}`);
+        if (refused) return `${t.found({ what: refused.what })}. ${t.exampleRefused()}`;
+        // The row shows it at once; the look is read again with whatever else was chosen meanwhile
+        look = answer.value;
+        choose(withLink(choices));
+        return undefined;
+    }
 
     async function load() {
         phase = "loading";
@@ -179,13 +208,13 @@
                 <span class="bkg-cap tp-flush">{t.sharedAs()} <span class="tp-tag">{t.publishedTag()}</span></span>
                 <span class="tp-mid">{t.madeFromCount({ count: template.madeFrom })}</span>
                 <span class="bkg-cn">{t.publishedOn({ name })}</span>
-                {#if template.hasChanges}
+                {#if changed}
                     <span class="tp-draft" data-testid="templateUnpublished"
                         ><span class="tp-dot" />{t.unpublishedChanges()}</span
                     >
                 {/if}
             </div>
-            {#if template.hasChanges}
+            {#if changed}
                 <div class="bkg-acts">
                     <!-- The sheet shows what goes out, and is where it is published: nothing is sent from the group itself -->
                     <PageButton tall go testId="templateShareLatest" on:click={openLook}>{t.shareLatest()}</PageButton>
@@ -196,6 +225,18 @@
             <p class="bkg-note">
                 <IconSparkles font-size="14" /><span>{t.updatesNote()}</span>
             </p>
+            {#if ownApps.length > 0}
+                <!-- Already shared: an example can still be added or changed here, then published -->
+                <div class="bkg-cap gap">{t.theyNeed()}</div>
+                {#each ownApps as need (need.key)}
+                    <TemplateNeedExample
+                        {brickId}
+                        {need}
+                        hint={need.required ? t.needHint() : t.needOptional()}
+                        onSave={(link) => saveExample(need.key, link)}
+                    />
+                {/each}
+            {/if}
             <div class="bkg-off">
                 <PageButton tall danger disabled={stopping} testId="templateStop" on:click={stop}
                     >{t.stopSharing()}</PageButton
@@ -273,20 +314,30 @@
             <div class="bkg-cap gap">{t.theyNeed()}</div>
             {#if look && look.needs.length > 0}
                 {#each look.needs as need (need.key)}
-                    <div class="bkg-tap" data-testid="templateRowNeed">
-                        <span class="bkg-ico"><IconPlugConnected font-size="20" /></span>
-                        <span class="bkg-mtx">
-                            <span class="bkg-t"
-                                >{need.kind === "computer"
-                                    ? t.aComputer()
-                                    : t.appOfTheirOwn({ label: need.label })}</span
+                    {#if isOwnApp(need)}
+                        <TemplateNeedExample
+                            {brickId}
+                            {need}
+                            hint={need.required ? t.needHint() : t.needOptional()}
+                            onSave={(link) => saveExample(need.key, link)}
+                            onToggle={() => toggleNeed(need.key)}
+                        />
+                    {:else}
+                        <div class="bkg-tap" data-testid="templateRowNeed">
+                            <span class="bkg-ico"><IconPlugConnected font-size="20" /></span>
+                            <span class="bkg-mtx">
+                                <span class="bkg-t"
+                                    >{need.kind === "computer"
+                                        ? t.aComputer()
+                                        : t.appOfTheirOwn({ label: need.label })}</span
+                                >
+                                <span class="bkg-cn">{need.required ? t.needHint() : t.needOptional()}</span>
+                            </span>
+                            <PageButton testId="templateToggleNeed" on:click={() => toggleNeed(need.key)}
+                                >{need.required ? t.notNeeded() : t.needed()}</PageButton
                             >
-                            <span class="bkg-cn">{need.required ? t.needHint() : t.needOptional()}</span>
-                        </span>
-                        <PageButton testId="templateToggleNeed" on:click={() => toggleNeed(need.key)}
-                            >{need.required ? t.notNeeded() : t.needed()}</PageButton
-                        >
-                    </div>
+                        </div>
+                    {/if}
                 {/each}
             {:else if lookState === "reading"}
                 <p class="bkg-note" data-testid="templateNeedsLoading">{$LL.chat.brick.loading()}</p>

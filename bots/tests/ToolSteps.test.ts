@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { artifactCutOffResult, ARTIFACT_CUT_OFF_MESSAGE } from '../ai/ArtifactTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE } from '../ai/MakeFileTool';
-import { ReplySteps, describeStep, resultOf, showsAsStep, stepDetails, summaryOf, tidyName } from '../ai/ToolSteps';
+import { ReplySteps, describeStep, gmailOf, namedIn, resultOf, showsAsStep, stepDetails, summaryOf, tidyName } from '../ai/ToolSteps';
 
 describe('a forget that removed nothing, as the line shows it (CodeRabbit)', () => {
     it('does not read "Forgot" once it ended without forgetting', () => {
@@ -483,5 +483,80 @@ describe('a make or change cut off at the length limit, as the line shows it (8 
     it('leaves other tools and other errors as they were', () => {
         expect(resultOf('c', artifactCutOffResult(), 'read_artifact')).not.toMatchObject({ done: "Couldn't finish the artifact" });
         expect(resultOf('d', { error: 'Something else' }, 'make_artifact')).not.toMatchObject({ done: "Couldn't finish the artifact" });
+    });
+});
+
+describe('a step opens to the file it made (#1545 follow-up)', () => {
+    const made = () => {
+        const steps = new ReplySteps(0);
+        steps.start([
+            { id: 'a', doing: 'Using Generate music', done: 'Used Generate music', group: 'tool:generate_music' },
+            { id: 'b', doing: 'Using Generate music', done: 'Used Generate music', group: 'tool:generate_music' },
+            { id: 'c', doing: 'Making a file', done: 'Made a file', group: 'make_file' },
+        ]);
+        steps.finish([
+            { id: 'a', ok: true, files: ['https://cdn.test/one.mp3'] },
+            { id: 'b', ok: true, files: ['https://cdn.test/two.mp3', 'https://cdn.test/three.mp3'] },
+            { id: 'c', ok: false, files: ['name:plan.md'] },
+        ]);
+        return steps;
+    };
+
+    it('links each step to its own first file, and never shows what it was known by', () => {
+        const steps = made();
+        expect(JSON.stringify(steps.field())).not.toContain('cdn.test');
+        expect(steps.link(['https://cdn.test/two.mp3'], '$two')).toBe(true);
+        expect(steps.link(['https://cdn.test/three.mp3'], '$three')).toBe(false);
+        expect(steps.link(['https://cdn.test/one.mp3'], '$one')).toBe(true);
+        expect(steps.field().steps.map((step) => step.open)).toEqual(['$one', '$two', undefined]);
+    });
+
+    it('links nothing for a call that failed or a file no step made', () => {
+        const steps = made();
+        expect(steps.link(['name:plan.md'], '$plan')).toBe(false);
+        expect(steps.link(['https://cdn.test/other.png'], '$other')).toBe(false);
+    });
+
+    it('takes a name and a Gmail conversation from the result only when the step had no detail of its own', () => {
+        const steps = new ReplySteps(0);
+        steps.start([
+            { id: 'a', doing: 'x', done: 'x', group: 'g' },
+            { id: 'b', doing: 'x', done: 'x', detail: 'kept', group: 'g' },
+        ]);
+        steps.finish([
+            { id: 'a', ok: true, detail: 'Visa renewal', gmail: '18c2f0a1b2c3d4e5' },
+            { id: 'b', ok: true, detail: 'other' },
+        ]);
+        expect(steps.field().steps).toMatchObject([{ detail: 'Visa renewal', gmail: '18c2f0a1b2c3d4e5' }, { detail: 'kept' }]);
+    });
+});
+
+describe('the name a call is about', () => {
+    it("reads a mail's subject or a sheet's name, also inside a batch call", () => {
+        expect(namedIn({ to: 'a@b.test', subject: 'Visa renewal' })).toBe('Visa renewal');
+        expect(namedIn(JSON.stringify({ tools: [{ tool_slug: 'GOOGLESHEETS_BATCH_UPDATE', arguments: { spreadsheet_id: '1x', sheet_name: 'Leads' } }] }))).toBe('Leads');
+        expect(namedIn({ query: 'x' })).toBeUndefined();
+    });
+
+    it('shows no subject that carries an address', () => {
+        expect(namedIn({ subject: 'For sara@example.com' })).toBeUndefined();
+    });
+});
+
+describe('the Gmail conversation a call wrote in', () => {
+    const draft = { successful: true, data: { id: 'r-8812', message: { id: '18c2f0a1b2c3d4e6', threadId: '18c2f0a1b2c3d4e5' } } };
+
+    it('takes the conversation of a draft, directly or inside a batch answer', () => {
+        expect(gmailOf('GMAIL_CREATE_EMAIL_DRAFT', draft)).toBe('18c2f0a1b2c3d4e5');
+        expect(gmailOf('GMAIL_SEND_EMAIL', [{ type: 'text', text: JSON.stringify({ data: { id: '18c2f0a1b2c3d4e7' } }) }])).toBe('18c2f0a1b2c3d4e7');
+        expect(gmailOf('COMPOSIO_MULTI_EXECUTE_TOOL', { data: { results: [{ tool_slug: 'GMAIL_CREATE_EMAIL_DRAFT', response: draft }] } })).toBe('18c2f0a1b2c3d4e5');
+    });
+
+    it('takes none from a failed call, another App, a read, or a draft id', () => {
+        expect(gmailOf('GMAIL_CREATE_EMAIL_DRAFT', { successful: false, data: draft.data })).toBeUndefined();
+        expect(gmailOf('GMAIL_FETCH_EMAILS', draft)).toBeUndefined();
+        expect(gmailOf('SLACK_SEND_MESSAGE', draft)).toBeUndefined();
+        expect(gmailOf('GMAIL_CREATE_EMAIL_DRAFT', { data: { id: 'r-8812' } })).toBeUndefined();
+        expect(gmailOf('GMAIL_CREATE_EMAIL_DRAFT', { data: { message: { threadId: 'javascript:alert(1)' } } })).toBeUndefined();
     });
 });

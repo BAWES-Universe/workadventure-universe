@@ -65,6 +65,8 @@
         if (finding.where === "description") return t.whereLine();
         if (finding.where === "instructions") return t.whereInstructions();
         if (finding.where === "firstThing") return t.whereFirst();
+        const need = look?.needs.find((one) => finding.where === `example ${one.key}`);
+        if (need) return t.whereExample({ label: need.label });
         return finding.where;
     }
 
@@ -225,6 +227,12 @@
                             <span class="bkg-mtx">
                                 <span class="bkg-t">{need.kind === "computer" ? t.aComputer() : need.label}</span>
                                 <span class="bkg-cn">{need.required ? t.needRequired() : t.needOptional()}</span>
+                                {#if need.example}
+                                    <!-- The whole link: this is what goes out -->
+                                    <span class="bkg-cn tp-link" data-testid="templateLookExample"
+                                        >{t.exampleSite({ site: need.example })}</span
+                                    >
+                                {/if}
                             </span>
                         </div>
                     {/each}

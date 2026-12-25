@@ -26,7 +26,7 @@
         takeAppPageStart,
         type AppBrickTarget,
     } from "./AppLink";
-    import { appsSearchStart } from "./AppsSearch";
+    import { appsAddOwnStart, appsSearchStart } from "./AppsSearch";
     import { loadMyApps, myAppsFailed, myAppsSettled, myAppsStore } from "./AppsStore";
     import { connectApp } from "./ConnectApp";
     import {
@@ -77,6 +77,8 @@
     let missing = false;
     // "Add a custom App" is open over the page
     let addingOwn = false;
+    /** The name "Add your own app" starts with, when something else asked for it. */
+    let addingName = "";
     $: openUniverse = universes.find((universe) => universe.id === openUniverseId);
 
     // The list: read a page at a time, narrowed on Orbit
@@ -115,6 +117,12 @@
     $: if ($appsSearchStart !== undefined) {
         query = $appsSearchStart;
         appsSearchStart.set(undefined);
+    }
+    // "Add your own app" asked for from a Brick's page: the sheet opens with the name, taken once
+    $: if ($appsAddOwnStart !== undefined) {
+        addingName = $appsAddOwnStart;
+        addingOwn = true;
+        appsAddOwnStart.set(undefined);
     }
     // "Connect Buffer" in the chat note that says an App they asked for is ready: that App's page opens, taken once
     $: if ($appKeyStart !== undefined) {
@@ -425,6 +433,7 @@
     /** A custom App was added and the person chose Done: its page opens, to choose which Bricks use it */
     function ownAppAdded(appId: string) {
         addingOwn = false;
+        addingName = "";
         missing = false;
         openAppId = appId;
         loadMyApps(true).catch((error) => console.error(error));
@@ -807,13 +816,16 @@
 
 {#if addingOwn}
     <AddAppSheet
+        startName={addingName}
         onClose={() => {
             addingOwn = false;
+            addingName = "";
             loadMyApps(true).catch((error) => console.error(error));
         }}
         onDone={ownAppAdded}
         onOpenListed={(listed) => {
             addingOwn = false;
+            addingName = "";
             missing = false;
             openRow = undefined;
             openKey = listed.key;

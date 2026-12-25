@@ -291,6 +291,22 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
             expect(sendMessage).toHaveBeenNthCalledWith(3, BRICK_USER, ROOM, expect.objectContaining({ msgtype: 'm.image', filename: 'photo.png' }), 'computer-told:j:done:file:f2');
         });
 
+        it('changes the "Worked on its computer" line so its step opens to the first file', async () => {
+            const { bridge, sendMessage } = bridgeWith({});
+            sendMessage.mockResolvedValueOnce('$steps').mockResolvedValueOnce('$said').mockResolvedValueOnce('$file1');
+            const field = { v: 1, state: 'done', line: 'Worked on its computer', startedAt: 1, steps: [{ doing: 'Working on its computer', done: 'Worked on its computer', state: 'done' }] } as never;
+            await bridge.speakInDirectChat(BRICK, SARA, 'Visa form is done.', 'computer-told:j:done', { steps: { field, text: 'Worked on its computer' }, files: [file('f1', 'visa-receipt.pdf', 'application/pdf', Buffer.from('%PDF'))] });
+            expect(sendMessage).toHaveBeenLastCalledWith(
+                BRICK_USER,
+                ROOM,
+                expect.objectContaining({
+                    'm.relates_to': { rel_type: 'm.replace', event_id: '$steps' },
+                    'm.new_content': expect.objectContaining({ 'universe.steps': expect.objectContaining({ steps: [expect.objectContaining({ open: '$file1' })] }) }),
+                }),
+                'computer-told:j:done:steps:open'
+            );
+        });
+
         it('says each file is delivered only after the chat took it, so a restart never uploads one twice, and a file that did not go is never marked', async () => {
             marked.length = 0;
             const { bridge, uploadMedia, sendMessage } = bridgeWith({});

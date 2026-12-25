@@ -3,10 +3,10 @@
     import { openModal } from "svelte-modals";
     import LL from "../../../../i18n/i18n-svelte";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
-    import { joinNames, missingNeeds, type MadeFromView, type UpdateField } from "./Template";
+    import { isOwnApp, joinNames, missingNeeds, siteOf, type MadeFromView, type UpdateField } from "./Template";
     import TemplateUpdateSheet from "./TemplateUpdateSheet.svelte";
     import { readMadeFrom } from "./Templates";
-    import { IconPlugConnectedX, IconSparkles, IconTemplate } from "@wa-icons";
+    import { IconExternalLink, IconPlugConnectedX, IconSparkles, IconTemplate } from "@wa-icons";
     import "../BrickGroups.css";
     import "./Templates.css";
 
@@ -21,6 +21,8 @@
     export let onOpenGroup: (id: string) => void;
     /** Opens the Apps page looking for this app: "Connect Gmail". */
     export let onConnect: (label: string) => void;
+    /** Opens "Add your own app" with this name, for an app the maker added by hand: there is nothing ready to connect. */
+    export let onAddApp: (label: string) => void;
     /** Called with the parts the owner took from an update, so the page can show them (its Personality, its line, its look). */
     export let onTaken: (taken: UpdateField[]) => void = () => undefined;
     /** When this changes, the page is read again (a computer was given, a group moved): the setup it shows is never old. */
@@ -67,6 +69,10 @@
         // Once per change of the key, so no loop.
         // eslint-disable-next-line svelte/infinite-reactive-loop
         if (view || !answered) load();
+    }
+
+    function openExample(link: string) {
+        window.open(link, "_blank", "noopener,noreferrer");
     }
 
     function review() {
@@ -119,6 +125,27 @@
                     {#if need.kind === "computer"}
                         <PageButton tall go testId="brickSetupComputer" on:click={() => onOpenGroup("computer")}
                             >{t.giveComputer()}</PageButton
+                        >
+                    {:else if isOwnApp(need)}
+                        {#if need.example}
+                            <PageButton
+                                tall
+                                go
+                                testId="brickSetupExample"
+                                on:click={() => need.example && openExample(need.example)}
+                                >{t.openExample({ label: need.label })}<IconExternalLink font-size="16" /></PageButton
+                            >
+                            <span class="bkg-cn" data-testid="brickSetupExampleSite"
+                                >{maker
+                                    ? t.opensSite({ site: siteOf(need.example), maker })
+                                    : t.opensSiteNoMaker({ site: siteOf(need.example) })}</span
+                            >
+                        {/if}
+                        <PageButton
+                            tall
+                            go={!need.example}
+                            testId="brickSetupAddApp"
+                            on:click={() => onAddApp(need.label)}>{t.addOwnApp()}</PageButton
                         >
                     {:else}
                         <PageButton tall go testId="brickSetupConnect" on:click={() => onConnect(need.label)}
