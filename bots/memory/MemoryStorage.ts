@@ -170,8 +170,10 @@ export class MemoryStorage {
                         },
                     }
                 );
-                this.applyForgetNotice(botId, response?.data?.forget);
-                this.applyItemForgets(botId, response?.data?.forgetItems);
+                // Only Orbit's own answer counts: a proxy's page with a 200 stored nothing
+                if (response?.data?.status !== 'saved') throw new Error(`Not an answer to a save (status ${response?.status})`);
+                this.applyForgetNotice(botId, response.data.forget);
+                this.applyItemForgets(botId, response.data.forgetItems);
                 return true;
             } catch (error: any) {
                 retries++;

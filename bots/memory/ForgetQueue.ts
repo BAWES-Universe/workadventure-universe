@@ -99,11 +99,20 @@ export interface ForgetQueueRedis {
  */
 const ONE_OF = `
 local function rank(since) if since == 0 then return math.huge end return since end
-local function entryIn(field)
+-- Whether a stored entry has all that one like \`like\` needs to be read back (a waiting one has a \`first\` and a kind)
+local function whole(entry, like)
+  for _, name in ipairs({ 'botId', 'userUuid', 'itemKey' }) do
+    if type(entry[name]) ~= 'string' or entry[name] == '' then return false end
+  end
+  if entry.kind ~= nil and type(entry.kind) ~= 'string' then return false end
+  if type(like.first) ~= 'number' then return true end
+  return type(entry.first) == 'number' and type(entry.kind) == 'string'
+end
+local function entryIn(field, like)
   local raw = redis.call('HGET', KEYS[1], field)
   if not raw then return nil, false end
   local ok, entry = pcall(cjson.decode, raw)
-  if ok and type(entry) == 'table' and type(entry.since) == 'number' then return entry, true end
+  if ok and type(entry) == 'table' and type(entry.since) == 'number' and (not like or whole(entry, like)) then return entry, true end
   return nil, true
 end
 local function oneOf(mine, stored)
@@ -121,11 +130,12 @@ end
  * With a fourth argument of "existing" it only updates: an entry that is gone (another server saw Orbit take it) is not created again.
  */
 export const PUT_SCRIPT = `${ONE_OF}
-local entry, there = entryIn(ARGV[1])
+local mine = cjson.decode(ARGV[2])
+local entry, there = entryIn(ARGV[1], mine)
 if not there and ARGV[4] == 'existing' then return 0 end
 local value = ARGV[2]
 if entry then
-  local later, kept, patched = oneOf(cjson.decode(ARGV[2]), entry)
+  local later, kept, patched = oneOf(mine, entry)
   if patched then value = cjson.encode(later) elseif kept then return 0 end
 end
 redis.call('HSET', KEYS[1], ARGV[1], value)
@@ -141,7 +151,7 @@ export const MOVE_SCRIPT = `${ONE_OF}
 local moved = entryIn(ARGV[1])
 if not moved then return 0 end
 moved.userUuid = ARGV[3]
-local there = entryIn(ARGV[2])
+local there = entryIn(ARGV[2], moved)
 if there then
   local same, first, second = rank(moved.since) == rank(there.since), moved.refusedSince, there.refusedSince
   moved = oneOf(moved, there)

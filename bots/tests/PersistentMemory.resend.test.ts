@@ -23,7 +23,7 @@ describe('PersistentMemory: a save tried again after a Forget', () => {
             if (url.endsWith('/forgotten')) return { data: {} };
             saves += 1;
             if (saves === 1) throw new Error('socket hang up');
-            return { data: {} };
+            return { data: { status: 'saved' } };
         });
     });
 
@@ -46,6 +46,14 @@ describe('PersistentMemory: a save tried again after a Forget', () => {
     }
 
     const saidSaved = () => vi.mocked(console.log).mock.calls.filter(([line]) => /\[PersistentMemory\] .*saved/i.test(String(line))).length;
+
+    it('does not take a 200 that is not the answer to a save as saved', async () => {
+        vi.mocked(axios.post).mockImplementation(async () => ({ data: '<html>gateway</html>', status: 200 }));
+        const storage = new PersistentMemory({ adminApiUrl: 'http://orbit.local' }).getMemoryStorage();
+        const sent = storage.saveMemory(BOT, { userUuid: UUID, personalInfo: { facts: new Map() }, conversationHistory: [], emotions: {}, relationship: {} } as never, 'periodic');
+        await vi.advanceTimersByTimeAsync(60_000);
+        await expect(sent).resolves.toBe(false);
+    });
 
     for (const immediate of [false, true]) {
         const kind = immediate ? 'immediate' : 'periodic';

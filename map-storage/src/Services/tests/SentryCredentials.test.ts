@@ -170,6 +170,16 @@ describe("what Sentry is sent", () => {
         ["/x?user[access_token]=ENCSECRET", "/x?user[access_token]=[Filtered]"],
         [String.raw`{"password":"a?x%5Ftoken=b\"ENCSECRET"}`, '{"password":"[Filtered]"}'],
         [String.raw`{"password":"a?token=b\"ENCSECRET"}`, '{"password":"[Filtered]"}'],
+        ['{"password":12345678,"page":2}', '{"password":[Filtered],"page":2}'],
+        [String.raw`{\"api_key\": -12.5e3}`, String.raw`{\"api_key\": [Filtered]}`],
+        ['{"input_tokens":900,"tokenCount":7}', '{"input_tokens":900,"tokenCount":7}'],
+        ["Authorization: Basic dXNlcjpwYXNz", "Authorization: [Filtered]"],
+        ['Authorization: Digest username="u", response="SECRET"', "Authorization: [Filtered]"],
+        ["authorization: abcdef0123456789 end", "authorization: [Filtered] end"],
+        ["authorization: Bearer abcdefgh12345678 end", "authorization: Bearer [Filtered] end"],
+        ["cookie: session=COOKIESECRET; other=TWO", "cookie: [Filtered]"],
+        ["Set-Cookie: sid=COOKIESECRET", "Set-Cookie: [Filtered]"],
+        ["the cookie: not found", "the cookie: not found"],
     ])("leaves nothing of the secret in %s", (message, expected) => {
         expect(withoutCredentials({ message }).message).toBe(expected);
     });

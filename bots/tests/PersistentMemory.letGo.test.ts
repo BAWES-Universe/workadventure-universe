@@ -185,6 +185,21 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(saved).toEqual([]);
     });
 
+    it('counts a late line and keeps what it says about them in the copy kept for their return', () => {
+        annaSpeaks();
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        benArrives();
+
+        annasTurn(() => ConversationMemory.ofTurn(BOT, NUMBER)!.addMessage(BOT, NUMBER, 'my name is Anna and I love tea', 'person', 'bubble'));
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+
+        const back = memory.getMemory(BOT, NUMBER + 1)!;
+        expect(back.relationship.totalMessages).toBe(2);
+        expect(back.personalInfo.name).toBe('Anna');
+        expect(back.personalInfo.preferences).toContain('tea');
+    });
+
     it('starts the next holder with nothing, also for a line that arrives before the game says who they are', () => {
         annaSpeaks();
         memory.release(BOT, NUMBER);

@@ -44,7 +44,7 @@ describe('a saved memory of a person known here by their email', () => {
 /** The game names such a person by their email and Orbit by the saved id: the ledger keeps one forget of one thing (#505). */
 describe('a thing forgotten by a person known here by their email', () => {
     it('takes one place in the ledger, whichever id it came under, and no email', async () => {
-        const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { status: 'saved' } });
         vi.stubEnv('BOT_SERVICE_TOKEN', 'service-secret');
         const memory: any = new PersistentMemory({ adminApiUrl: 'http://orbit.local' });
         memory.addMessage(BOT, SARA, 'I love lo-fi', 'person', 'dm', false);
@@ -90,7 +90,7 @@ describe('a thing forgotten under both names, come back from Orbit', () => {
     const ID = playerIdOf(EMAIL);
     const held = () => {
         vi.stubEnv('BOT_SERVICE_TOKEN', 'service-secret');
-        vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+        vi.spyOn(axios, 'post').mockResolvedValue({ data: { status: 'saved' } });
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         const memory: any = new PersistentMemory({ adminApiUrl: 'http://orbit.local' });
         memory.addMessage(BOT, SARA, 'x', 'person', 'dm', false);
@@ -178,7 +178,7 @@ describe('forgets kept in the shared store', () => {
 /** Orbit only names a person by their saved id to a bot server that says it matches them so (#505). */
 describe('what Orbit is told when it is asked for Forgets', () => {
     it('says this server matches saved ids, on a save and on the privacy check', async () => {
-        const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { status: 'saved' } });
         const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: { hidden: false } });
         vi.stubEnv('BOT_SERVICE_TOKEN', 'service-secret');
         const memory: any = new PersistentMemory({ adminApiUrl: 'http://orbit.local' });

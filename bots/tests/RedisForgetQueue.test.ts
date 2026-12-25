@@ -331,6 +331,20 @@ describe.skipIf(!REAL_REDIS)('the forget queue against a real Redis (the scripts
         await empty();
     });
 
+    it('keeps a whole entry under an email when what is under the saved id is damaged', async () => {
+        await empty();
+        const at = forgetKeyOf(bySavedId(pending('a')));
+        await left('bots:forgets:pending', byEmail(pending('a', 300)));
+        await client.hSet('bots:forgets:pending', at, '{"since":500}');
+        expect(await queue.load()).toEqual({ pending: [bySavedId(pending('a', 300))], ledger: [] });
+        expect(await read('bots:forgets:pending')).toEqual({ [at]: bySavedId(pending('a', 300)) });
+        // A put is not held back by a damaged entry that says it is later either
+        await client.hSet('bots:forgets:pending', at, '{"since":500}');
+        await queue.write({ pending: { put: [bySavedId(pending('a', 300))], del: [] }, ledger: { put: [], del: [] } });
+        expect(await read('bots:forgets:pending')).toEqual({ [at]: bySavedId(pending('a', 300)) });
+        await empty();
+    });
+
     it('does not bring back an entry another server moved, and Orbit took, after this one had read it', async () => {
         await empty();
         await left('bots:forgets:pending', byEmail(pending('a', 300)));

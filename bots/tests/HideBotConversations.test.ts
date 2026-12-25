@@ -510,7 +510,7 @@ describe("ConversationStorage: transcripts", () => {
 describe("memory: always kept, and forgotten when Orbit says so", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        hoisted.axios.post.mockReset().mockResolvedValue({ data: { success: true } });
+        hoisted.axios.post.mockReset().mockResolvedValue({ data: { success: true, status: "saved" } });
         hoisted.axios.get.mockReset();
         process.env.BOT_SERVICE_TOKEN = "service-secret";
     });
@@ -574,7 +574,7 @@ describe("memory: always kept, and forgotten when Orbit says so", () => {
         const memory: any = await newMemory();
         seed(memory, "uuid-bob", 7);
         seed(memory, "uuid-sara", 8);
-        hoisted.axios.post.mockResolvedValue({ data: { success: true, forget: { everyone: false, userUuids: ["uuid-bob"] } } });
+        hoisted.axios.post.mockResolvedValue({ data: { success: true, status: "saved", forget: { everyone: false, userUuids: ["uuid-bob"] } } });
 
         await memory.getMemoryStorage().saveMemories("bot-1", [memory.memories.get("bot-1_8")]);
 
@@ -596,7 +596,7 @@ describe("memory: always kept, and forgotten when Orbit says so", () => {
         const otherBot: any = { ...memory.memories.get("bot-1_7") };
         memory.memories.set("bot-2_7", otherBot);
         memory.loadedMemoriesByUuid.set("bot-2_uuid-bob", otherBot);
-        hoisted.axios.post.mockResolvedValue({ data: { success: true, forget: { everyone: true, userUuids: [] } } });
+        hoisted.axios.post.mockResolvedValue({ data: { success: true, status: "saved", forget: { everyone: true, userUuids: [] } } });
 
         await memory.getMemoryStorage().saveMemories("bot-1", [memory.memories.get("bot-1_7")]);
 
@@ -868,7 +868,7 @@ describe("memory: always kept, and forgotten when Orbit says so", () => {
         const memory: any = await newMemory();
         seed(memory, "uuid-bob", 7);
         for (const forget of ["bob", 5, [], { everyone: "yes" }, { userUuids: "uuid-bob" }, { userUuids: [42, null] }]) {
-            hoisted.axios.post.mockClear().mockResolvedValue({ data: { success: true, forget } });
+            hoisted.axios.post.mockClear().mockResolvedValue({ data: { success: true, status: "saved", forget } });
             await memory.getMemoryStorage().saveMemories("bot-1", [memory.memories.get("bot-1_7")]);
             expect(hoisted.axios.post).toHaveBeenCalledTimes(1);
             expect(memory.memories.has("bot-1_7")).toBe(true);

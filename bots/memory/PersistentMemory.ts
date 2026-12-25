@@ -8,6 +8,7 @@
  * - AI-driven emotion updates (unified in AI response, not separate EmotionAnalyzer)
  */
 
+import { withoutFileNotes } from '../services/ChatFiles';
 import { ConversationMemory, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
@@ -1114,9 +1115,13 @@ export class PersistentMemory extends ConversationMemory {
      * read): it goes with them, wherever they are kept now. `held` is the turn's own copy, all there is of someone whose
      * first line this was. Nothing is kept of someone who has been forgotten meanwhile.
      */
-    private keepLateLine(botId: string, owner: string, line: ConversationMessage, held: BotPlayerMemory): void {
+    private keepLateLine(botId: string, owner: string, line: ConversationMessage, held: BotPlayerMemory, learn: boolean): void {
         const add = (memory: BotPlayerMemory) => {
             memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, [line], Math.max(this.historyLimit(botId), memory.maxHistorySize || 0));
+            // It counts, and says what it says about them, as it did for the turn's own copy
+            memory.relationship.totalMessages++;
+            memory.relationship.lastMet = Math.max(memory.relationship.lastMet, line.timestamp);
+            if (learn) this.learnFrom(memory, withoutFileNotes(line.message), line.heard, line.timestamp);
             memory.lastUpdated = Date.now();
         };
         const key = savedKey(botId, owner);
@@ -1236,7 +1241,7 @@ export class PersistentMemory extends ConversationMemory {
             const owner = past.holder.owner;
             if (sender === 'person' && line && held && owner && !owner.startsWith('temp-') && !this.forgottenSince(botId, owner, past.forgets)) {
                 // This is the memory's own work: the number the turn began on may be theirs again, and is saved as usual then
-                ConversationMemory.outsideTurns(() => this.keepLateLine(botId, owner, line, held));
+                ConversationMemory.outsideTurns(() => this.keepLateLine(botId, owner, line, held, learn));
             }
             return;
         }

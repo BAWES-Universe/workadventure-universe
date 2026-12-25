@@ -27,7 +27,6 @@ export interface Holder {
 export interface MemoryTurn {
     memory: ConversationMemory;
     key: string;
-    letGo: number;
     held?: BotPlayerMemory;
     /** Whose the number is, shared by the turns of one holding of it: that may only be learnt after a turn began. */
     holder: Holder;
@@ -325,7 +324,6 @@ function hiddenByEither(text: string, outs: (string | Uint8Array)[]): string | n
 
 export class ConversationMemory {
     private memories: Map<string, BotPlayerMemory> = new Map(); // key: "botId_playerId"
-    private readonly letGoCounts: Map<string, number> = new Map(); // key: "botId_playerId"
     private readonly holders: Map<string, Holder> = new Map(); // key: "botId_playerId"
     private maxHistorySize: number = 50; // Keep last 50 messages per player
     /** "Messages it remembers" for each bot (Orbit #666): how many recent messages a reply reads. */
@@ -680,8 +678,11 @@ export class ConversationMemory {
      */
     extractPersonalInfo(botId: string, playerId: number, message: string, where?: string | Heard, at: number = Date.now()): void {
         const memory = this.getOrCreateMemory(botId, playerId);
-        const lowerMessage = message.toLowerCase();
-        const heard = typeof where === 'string' ? this.heardIn(botId, playerId, where) : copyHeard(where);
+        this.learnFrom(memory, message, typeof where === 'string' ? this.heardIn(botId, playerId, where) : copyHeard(where), at);
+    }
+
+    /** Takes into `memory` what a line of the person says about them. */
+    protected learnFrom(memory: BotPlayerMemory, message: string, heard: Heard | undefined, at: number): void {
         const info = memory.personalInfo;
 
         // What the person says about themselves and only that (PersonalInfoRules): not what a line says about the bot, about
@@ -880,7 +881,7 @@ export class ConversationMemory {
         const turn =
             outer && outer.key === key
                 ? outer
-                : { memory: this, key, letGo: this.letGoCounts.get(key) ?? 0, held: this.memories.get(key), holder: this.holderOf(key), forgets: this.forgetsSoFar() };
+                : { memory: this, key, held: this.memories.get(key), holder: this.holderOf(key), forgets: this.forgetsSoFar() };
         return (work) => turns.run(turn, work);
     }
 
@@ -908,7 +909,6 @@ export class ConversationMemory {
     }
 
     protected noteLetGo(key: string): void {
-        this.letGoCounts.set(key, (this.letGoCounts.get(key) ?? 0) + 1);
         this.holders.delete(key);
     }
 
@@ -932,7 +932,7 @@ export class ConversationMemory {
     /** The turn this work is part of, when the number has been let go since it began. */
     protected pastTurn(key: string): MemoryTurn | undefined {
         const turn = turns.getStore();
-        return turn && turn.memory === this && turn.key === key && turn.letGo !== (this.letGoCounts.get(key) ?? 0) ? turn : undefined;
+        return turn && turn.memory === this && turn.key === key && turn.holder !== this.holders.get(key) ? turn : undefined;
     }
 
     /** What a turn reads once its number is let go. Where Forgets are applied (PersistentMemory), one since then empties it. */
