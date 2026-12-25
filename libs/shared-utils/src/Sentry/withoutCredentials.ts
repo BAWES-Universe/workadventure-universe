@@ -46,6 +46,8 @@ const NAMES_A_SECRET = /token|secret|password|api[-_]?key|^code$/i;
 const PARAM_VALUE = /(?:(?!\\{1,8}["'])[^&#;\s"'])+/y;
 const ENCODED_PARAM_VALUE = /(?:(?!%26(?:[\w.[\]-]|%(?!3[DF]|2[36])[0-9a-f]{2}){1,64}%3D|\\{1,8}["'])[^&#;\s"'])+/y;
 const SESSION_VALUE = /[^&#\s"']+/y;
+/** The same value written in quotes (`pass%77ord="…"`): its opening quote, then what `SECRET_QUOTED` takes. */
+const ENCODED_QUOTED_VALUE = /(\s{0,8}\\{0,3}['"])(?:[^'"\\]|\\(?!\\{0,3}['"]))+/y;
 
 /** A `session_uri` first, as when its name is plain: it takes what follows a `;`, which a value read past a `%26` would leave. */
 function withoutEncodedSecrets(text: string): string {
@@ -61,11 +63,13 @@ function withoutEncodedNamed(text: string, sessions: boolean): string {
         const name = found[1].replace(/%([0-9a-f]{2})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
         const session = name.toLowerCase() === "session_uri";
         const secret = session ? SESSION_VALUE : found[0].endsWith("=") ? PARAM_VALUE : ENCODED_PARAM_VALUE;
+        if (start < from || session !== sessions || !(session || NAMES_A_SECRET.test(name))) continue;
+        ENCODED_QUOTED_VALUE.lastIndex = start;
+        const quote = session ? undefined : ENCODED_QUOTED_VALUE.exec(text)?.[1];
         secret.lastIndex = start;
-        if (start < from || session !== sessions || !(session || NAMES_A_SECRET.test(name)) || !secret.test(text))
-            continue;
-        out += text.slice(from, start) + FILTERED;
-        from = secret.lastIndex;
+        if (quote === undefined && !secret.test(text)) continue;
+        out += text.slice(from, start) + (quote ?? "") + FILTERED;
+        from = quote === undefined ? secret.lastIndex : ENCODED_QUOTED_VALUE.lastIndex;
     }
     return out + text.slice(from);
 }

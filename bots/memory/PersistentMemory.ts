@@ -8,7 +8,7 @@
  * - AI-driven emotion updates (unified in AI response, not separate EmotionAnalyzer)
  */
 
-import { ConversationMemory, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo } from './ConversationMemory';
+import { ConversationMemory, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
 import type { ItemForgetNotice, MemoryForgetNotice } from './ForgetNotice';
@@ -73,6 +73,10 @@ export class PersistentMemory extends ConversationMemory {
     private forgetCount = 0;
     /** The forgetCount at which each person ("botId|saved id", or "botId|*" for everyone) was last forgotten, whole or one thing. */
     private readonly lastForgetOf = new Map<string, number>();
+    /** As lastForgetOf, for Forgets of a whole person (or everyone) only. */
+    private readonly lastWholeForgetOf: Map<string, number> = new Map();
+    /** How far the copy a turn holds past its number has been brought up to date with Forgets. */
+    private readonly heldUpTo = new WeakMap<BotPlayerMemory, number>();
     /** Saves that may still ask whether a Forget came after they began: once there is none, the notes above are dropped. */
     private savesAsking = 0;
     private forgetQueue: ForgetQueueStore | null = null;
@@ -301,13 +305,8 @@ export class PersistentMemory extends ConversationMemory {
         return person;
     }
 
-    /**
-     * Takes out of a memory just loaded from Orbit everything this person forgot: what Orbit has not taken yet, and what it
-     * took before (a restored archive or an older copy can bring it back). A thing that came back after Orbit had taken the
-     * forget is told to Orbit again, so Orbit keeps it gone too.
-     */
-    private dropRecordedForgets(botId: string, memory: BotPlayerMemory, userUuid: string | undefined = memory.userUuid): void {
-        if (!userUuid || (this.unreportedItemForgets.size === 0 && this.forgottenLedger.size === 0)) return;
+    /** The things this person forgot that are on record here, waiting for Orbit or taken by it, and when each was asked. */
+    private recordedForgetsOf(botId: string, userUuid: string): { keys: Set<string>; at: Map<string, number>; returned: ForgottenItem[] } {
         const keys = new Set<string>();
         const at = new Map<string, number>();
         const note = (itemKey: string, since: number) => {
@@ -324,6 +323,18 @@ export class PersistentMemory extends ConversationMemory {
             note(entry.itemKey, entry.since);
             returned.push(entry);
         }
+        return { keys, at, returned };
+    }
+
+    /**
+     * Takes out of a memory just loaded from Orbit everything this person forgot: what Orbit has not taken yet, and what it
+     * took before (a restored archive or an older copy can bring it back). A thing that came back after Orbit had taken the
+     * forget is told to Orbit again, so Orbit keeps it gone too.
+     */
+    private dropRecordedForgets(botId: string, memory: BotPlayerMemory, userUuid: string | undefined = memory.userUuid): void {
+        if (!userUuid || (this.unreportedItemForgets.size === 0 && this.forgottenLedger.size === 0)) return;
+        const person = playerIdOf(userUuid);
+        const { keys, at, returned } = this.recordedForgetsOf(botId, userUuid);
         if (keys.size === 0) return;
         // What is there now that must go, found before it is dropped
         const back = new Set(
@@ -532,6 +543,25 @@ export class PersistentMemory extends ConversationMemory {
 
     protected override forgetsSoFar(): number {
         return this.forgetCount;
+    }
+
+    /** A turn whose number was let go reads a copy of its own, which no Forget finds by number: it is brought up to date when read. */
+    protected override heldOf(turn: MemoryTurn): BotPlayerMemory | undefined {
+        const held = turn.held;
+        if (!held) return undefined;
+        const since = this.heldUpTo.get(held) ?? turn.forgets;
+        if (since === this.forgetCount) return held;
+        const cut = turn.key.lastIndexOf('_');
+        const botId = turn.key.slice(0, cut);
+        const whole = ['*', playerIdOf(held.userUuid)].some((who) => (this.lastWholeForgetOf.get(`${botId}|${who}`) ?? 0) > since);
+        // Replaced, not emptied: another turn holding the same copy finds it out for itself
+        if (whole) turn.held = this.blankMemory(Number(turn.key.slice(cut + 1)), turn.holder);
+        else if (this.forgottenSince(botId, held.userUuid, since)) {
+            const { keys, at } = this.recordedForgetsOf(botId, held.userUuid);
+            if (keys.size > 0) dropItems(held, keys, at);
+        }
+        this.heldUpTo.set(turn.held!, this.forgetCount);
+        return turn.held;
     }
 
     /** Whether this person, or everyone, has been forgotten (whole or one thing) since forgetsSoFar() answered `since`. */
@@ -757,7 +787,10 @@ export class PersistentMemory extends ConversationMemory {
         const forgotten = new Set(userUuids.map(playerIdOf));
         for (const seen of this.forgetsDuringLoad) seen.push({ botId, everyone, userUuids: forgotten, items: new Map() });
         const at = ++this.forgetCount;
-        for (const who of everyone ? ['*', ...forgotten] : forgotten) this.lastForgetOf.set(`${botId}|${who}`, at);
+        for (const who of everyone ? ['*', ...forgotten] : forgotten) {
+            this.lastForgetOf.set(`${botId}|${who}`, at);
+            this.lastWholeForgetOf.set(`${botId}|${who}`, at);
+        }
         // Noted only for a save that is under way: one that begins later already comes after this Forget
         if (this.savesAsking > 0) {
             if (everyone) this.forgottenAt.set(`${botId}|*`, at);
