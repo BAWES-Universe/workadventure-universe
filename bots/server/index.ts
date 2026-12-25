@@ -373,6 +373,7 @@ async function setupMatrix(): Promise<void> {
     // A Brick that was just deleted, or taken back with Undo, is read again before its next message (#1996)
     // On every bot server, not only this one
     brickChanged = brickChangedEverywhere(botRegistry, (botId, ownerId) => dmReplyService.forgetBrickOf(botId, ownerId));
+    dmReplyService.brickChangedItself = (botId, ownerId) => void brickChanged?.(botId, ownerId);
     // A guest's chat is brought into the Brick they now have (#1997), and only into the one Brick everyone gets
     carryBrick = async (botId) => {
         const config = await dmReplyService.getBotConfig(botId);

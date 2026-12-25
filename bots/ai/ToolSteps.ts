@@ -5,6 +5,7 @@
  */
 import { CHANGE_ARTIFACT_TOOL, CUT_OFF_STEP_NOTE, LIST_ARTIFACTS_TOOL, MAKE_ARTIFACT_TOOL, cutOffStepDone } from './ArtifactTools';
 import { MAKE_BRICK_TOOL } from './BrickTools';
+import { CHANGE_MYSELF_TOOL, VOICES_FOR_ME_TOOL } from './BrickSelf';
 import { MAKE_FILE_TOOL } from './MakeFileTool';
 import { REPORT_TOOL } from './ReportTools';
 import { FORGET_MEMORY_TOOL } from './MemoryTools';
@@ -133,6 +134,8 @@ const OWN_STEPS: Record<string, (args: Record<string, unknown>) => Omit<ToolStep
     // A note to the Universe team (mock "Brick reports inbox"): "Sent to the Universe team", with its title under it
     [REPORT_TOOL]: () => ({ doing: 'Sending to the Universe team', done: 'Sent to the Universe team', group: 'send_to_universe_team', kind: 'write' }),
     // Forgetting something about the person (game #2003): "Forgot", with their own words under it
+    [CHANGE_MYSELF_TOOL]: () => ({ doing: 'Changing myself', done: 'Changed myself', group: CHANGE_MYSELF_TOOL, kind: 'write' }),
+    [VOICES_FOR_ME_TOOL]: () => ({ doing: 'Looking for voices', done: 'Looked for voices', group: VOICES_FOR_ME_TOOL, kind: 'read' }),
     [FORGET_MEMORY_TOOL]: (args) => ({ doing: 'Forgetting', done: 'Forgot', detail: shown(args.about), group: 'forget_memory', kind: 'write' }),
     // A job on the Brick's own computer (game #2000)
     [COMPUTER_TOOL]: (args) => ({ doing: 'Starting its computer, this takes a minute', done: 'Worked on its computer', detail: shown(args.job), group: 'computer', kind: 'write' }),

@@ -97,6 +97,8 @@ export interface BotVoice {
      */
     serverProviderIds: string[];
     revision: number | null;
+    /** The version a save just made. Absent from an older Orbit, and on every other answer. */
+    published?: number;
     revisions: VoiceRevision[];
     lentKeys: VoiceKey[];
     universeAi: { recognition: UniverseAiPart | null; speech: UniverseAiSpeech | null };
@@ -272,6 +274,7 @@ export function readBotVoice(data: unknown): BotVoice | null {
             ? data.serverProviderIds.filter((id): id is string => typeof id === "string" && id !== "")
             : [],
         revision: count(data.revision) ?? null,
+        ...(count(data.published) === undefined ? {} : { published: count(data.published) }),
         revisions: data.revisions.flatMap((item) => {
             if (!isRecord(item)) return [];
             const number = count(item.number);
