@@ -102,7 +102,12 @@ export async function bringBrickAlong(brickId: string): Promise<BringAlongOutcom
         return present === true ? undefined : "not_yet";
     } catch (error) {
         const status = (error as { status?: number } | undefined)?.status;
-        const refusal = error as { status?: number; reason?: string; place?: string } | undefined;
+        const refusal = error as { status?: number; reason?: string; place?: string; retryAt?: string } | undefined;
+        if (status === 409 && refusal?.reason === "wait" && refusal.retryAt) {
+            // A host asked it to leave: the page is read again, so it says so and until when
+            readBrickVisit(brickId).catch((failure: unknown) => console.warn(failure));
+            return { place: refusal.place ?? "", retryAt: refusal.retryAt };
+        }
         if (status === 409 && refusal?.reason === "lives_in") {
             // It has a home in a room (made so since the page was read): the page now shows where, and what to do first
             refreshBrickHome(brickId).catch((failure: unknown) => console.warn(failure));

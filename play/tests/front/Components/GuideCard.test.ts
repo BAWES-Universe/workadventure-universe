@@ -92,14 +92,26 @@ describe("the guide's card", () => {
         clearGuide();
     });
 
-    it.each([
-        [GuideTripState.GUIDE_COMING, "Nora is coming to you Then you go to Meeting room together."],
-        [GuideTripState.GUIDE_GOING, "Nora is taking you to Meeting room Nora walks ahead. Follow along."],
-    ])("ends the trip on X while on the way (%s)", async (state, words) => {
-        await show(state);
+    it.each([[GuideTripState.GUIDE_GOING, "Nora is taking you to Meeting room Nora walks ahead. Follow along."]])(
+        "ends the trip on X while on the way (%s)",
+        async (state, words) => {
+            await show(state);
 
-        expect(text()).toBe(words);
-        expect(button("guide-stop")?.getAttribute("aria-label")).toBe("Stop");
+            expect(text()).toBe(words);
+            expect(button("guide-stop")?.getAttribute("aria-label")).toBe("Stop");
+            expect(button("guide-close")).toBeNull();
+            button("guide-stop")?.click();
+            await tick();
+            expect(scene.connection.emitGuideStop).toHaveBeenCalledWith(7, "trip");
+            expect(get(guideTripStore)).toBeUndefined();
+        }
+    );
+
+    it("says Stop in words, not an X, while it is still coming", async () => {
+        await show(GuideTripState.GUIDE_COMING);
+
+        expect(text()).toBe("Nora is coming to you Then you go to Meeting room together. Stop");
+        expect(button("guide-stop")?.querySelector("svg")).toBeNull();
         button("guide-stop")?.click();
         await tick();
         expect(scene.connection.emitGuideStop).toHaveBeenCalledWith(7, "trip");

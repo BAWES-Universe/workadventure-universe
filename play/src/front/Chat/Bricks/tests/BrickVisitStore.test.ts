@@ -182,6 +182,20 @@ describe("what the Brick page knows about visiting (#2005)", () => {
         expect(api.syncVisitingBrick).not.toHaveBeenCalled();
     });
 
+    it("gives the place and time when a host asked it to leave, and reads the page again (game #2406)", async () => {
+        const retryAt = "2026-12-26T15:40:00.000Z";
+        api.startBrickVisit.mockRejectedValue(
+            Object.assign(new Error("conflict"), { status: 409, reason: "wait", place: "Universe", retryAt })
+        );
+        api.getBrickVisit.mockResolvedValue({ state: "wait", place: "Universe", retryAt });
+        await loadBrickVisit(A);
+        api.getBrickVisit.mockClear();
+        await expect(bringBrickAlong(A)).resolves.toEqual({ place: "Universe", retryAt });
+        expect(api.getBrickVisit).toHaveBeenCalled();
+        expect(get(brickVisitStore)).toEqual({ state: "wait", place: "Universe", retryAt });
+        expect(api.syncVisitingBrick).not.toHaveBeenCalled();
+    });
+
     it("names the room it lives in when Orbit refuses a Brick that has a home, and reads where it lives", async () => {
         api.startBrickVisit.mockRejectedValue(
             Object.assign(new Error("conflict"), { status: 409, reason: "lives_in", place: "Studio" })

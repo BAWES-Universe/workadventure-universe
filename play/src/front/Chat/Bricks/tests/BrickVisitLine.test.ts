@@ -85,4 +85,21 @@ describe("a Brick's direct message about its visit (game #2406)", () => {
         );
         note.$destroy();
     });
+
+    it("says why under the reply when a host asked it to leave, and until when", async () => {
+        const target = document.body.appendChild(document.createElement("div"));
+        const retryAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+        bring.mockResolvedValue({ place: "Lantern Souk", retryAt });
+        new BrickVisitNote({
+            target,
+            props: { messageId: "$wait", name: "Moss", visit: { did: "come", brickId: BOT } },
+        });
+
+        await comeFromChat("$wait", BRICK, { did: "come", brickId: BOT }, [ME, BRICK]);
+        await tick();
+
+        expect(target.textContent?.trim()).toMatch(
+            /^A host asked Moss to leave Lantern Souk\. It can come back tomorrow at \d{1,2}:\d\d\s[AP]M\.$/
+        );
+    });
 });

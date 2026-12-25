@@ -122,14 +122,21 @@
                     >{$LL.follow.guide.walkMeThere()}</button
                 >
             {/if}
-            <!-- On the way the X ends the trip; after it, the X only closes the card. -->
-            <button
-                type="button"
-                class="guide-x"
-                aria-label={onTheWay ? $LL.follow.stop() : $LL.follow.guide.close()}
-                data-testid={onTheWay ? "guide-stop" : "guide-close"}
-                on:click={onTheWay ? endGuide : closeGuide}><IconX font-size="20" /></button
-            >
+            <!-- While it is still coming the way to say no is the word. After that an X: on the way it ends the trip,
+                 afterwards it only closes the card. -->
+            {#if trip.state === "coming"}
+                <button type="button" class="guide-stop" data-testid="guide-stop" on:click={endGuide}
+                    >{$LL.follow.stop()}</button
+                >
+            {:else}
+                <button
+                    type="button"
+                    class="guide-x"
+                    aria-label={onTheWay ? $LL.follow.stop() : $LL.follow.guide.close()}
+                    data-testid={onTheWay ? "guide-stop" : "guide-close"}
+                    on:click={onTheWay ? endGuide : closeGuide}><IconX font-size="20" /></button
+                >
+            {/if}
         </div>
     {/if}
 </div>
@@ -181,6 +188,27 @@
         font-weight: 700;
         white-space: nowrap;
     }
+    .guide-stop {
+        flex: none;
+        min-height: 36px;
+        margin: 0;
+        margin-inline-end: 4px;
+        padding: 0 16px;
+        border: 0;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.1);
+        color: #fff;
+        font-size: 13.5px;
+        font-weight: 700;
+        white-space: nowrap;
+        cursor: pointer;
+    }
+    .guide-stop:hover {
+        background: rgba(255, 255, 255, 0.16);
+    }
+    .guide-stop:focus-visible {
+        outline: 2px solid #a78bfa;
+    }
     .guide-x {
         flex: none;
         display: grid;
@@ -210,6 +238,10 @@
         }
         .guide-words {
             flex-basis: 180px;
+        }
+        /* Stop is a short word: it stays beside them */
+        [data-state="coming"] .guide-words {
+            flex-basis: 140px;
         }
         .guide-go {
             order: 1;

@@ -88,6 +88,8 @@
     import { isVoiceNoteFileName, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
     import { askForNotifications, replyMoment } from "../../../Notification/Push/NotificationAsk";
     import { typingExceptWorkingBots, workingBotIds } from "../../Bots/BotTyping";
+    import TakeMeRow from "../../Bricks/TakeMeRow.svelte";
+    import { myBricksByChatId } from "../../Bricks/MyBricksStore";
     import { holdsKeys, uploadAvailability } from "./ComposerRules";
     import { appendEmoji } from "./AppendEmoji";
     import { withoutBlankEdges } from "./BlankEdges";
@@ -418,6 +420,8 @@
     // Tracked on its own: a partner that turns out to be a bot after the box opened holds the text too (Sentry on #2048)
     $: keysHeldHere = holdsKeys(partner, room instanceof GuestBrickChatRoom || room instanceof PendingBrickChatRoom);
     $: keyHeld = keysHeldHere && looksLikeAKeyPastedWords(message);
+    /** The person's own Brick, in its own chat. */
+    $: ownBrick = partner?.chatId ? $myBricksByChatId.get(partner.chatId) : undefined;
 
     function clearHeldKey() {
         const held = message;
@@ -1544,6 +1548,14 @@
             {/if}
         </div>
     </div>
+{/if}
+<!-- "Take me to " in the chat with your own Brick: the places of the room, to tap -->
+{#if ownBrick && !keyHeld}
+    <TakeMeRow
+        brickId={ownBrick.id}
+        {message}
+        on:pick={(event) => sendMessage(event.detail).catch((error) => console.error(error))}
+    />
 {/if}
 <div
     class="message-bar flex w-full flex-none items-center border border-solid border-b-0 border-x-0 border-t-1 border-white/10 bg-contrast/50 relative"
