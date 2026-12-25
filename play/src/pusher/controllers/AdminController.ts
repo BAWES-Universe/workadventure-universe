@@ -427,7 +427,7 @@ export class AdminController extends BaseHttpController {
      *          type: string
      *     responses:
      *       200:
-     *         description: "{ people: { [roomUrl]: string[] } }, with every room asked about"
+     *         description: "{ people: { [roomUrl]: string[] }, talking: string[] }, with every room asked about; talking holds those of them in a talk right now"
      *       503:
      *         description: A back server did not answer, so who is inside is not known.
      */
@@ -445,15 +445,20 @@ export class AdminController extends BaseHttpController {
                 return;
             }
             const inside = new Map<string, Set<string>>();
+            const talking = new Set<string>();
             for (const room of rooms) {
                 const path = roomPath(room.roomId);
                 const people = inside.get(path) ?? new Set<string>();
                 for (const userUuid of room.peopleUuids) people.add(userUuid);
                 inside.set(path, people);
+                for (const userUuid of room.talkingUuids) talking.add(userUuid);
             }
             res.setHeader("Cache-Control", "no-store");
             res.json({
                 people: Object.fromEntries(body.roomUrls.map((url) => [url, [...(inside.get(roomPath(url)) ?? [])]])),
+                talking: [...talking].filter((userUuid) =>
+                    body.roomUrls.some((url) => inside.get(roomPath(url))?.has(userUuid))
+                ),
             });
         });
     }

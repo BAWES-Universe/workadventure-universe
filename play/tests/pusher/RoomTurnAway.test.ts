@@ -36,6 +36,7 @@ const room = (roomId: string, peopleUuids: string[]) => ({
     nbBots: 0,
     peopleNames: peopleUuids,
     peopleUuids,
+    talkingUuids: [] as string[],
 });
 
 describe("turning people away from a room", () => {
@@ -70,7 +71,17 @@ describe("turning people away from a room", () => {
         const response = await askWho(["http://other.host/@/u/w/finance", "https://play.test/@/u/w/empty"]);
         expect(await response.json()).toEqual({
             people: { "http://other.host/@/u/w/finance": ["ali", "sara"], "https://play.test/@/u/w/empty": [] },
+            talking: [],
         });
+    });
+
+    it("says who of those listed is in a talk, and no one from a room not asked about", async () => {
+        getRooms.mockReturnValue([
+            { ...room("https://play.test/@/u/w/finance", ["ali", "sara"]), talkingUuids: ["sara"] },
+            { ...room("https://play.test/@/u/w/lobby", ["omar"]), talkingUuids: ["omar"] },
+        ]);
+        const response = await askWho(["https://play.test/@/u/w/finance"]);
+        expect(await response.json()).toMatchObject({ talking: ["sara"] });
     });
 
     it("asks for the admin token", async () => {

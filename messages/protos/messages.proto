@@ -1960,6 +1960,8 @@ message RoomDescription {
   repeated string peopleNames = 4;
   // The same people by their id, one per account, in no particular order. For the admin API only.
   repeated string peopleUuids = 5;
+  // Those of peopleUuids who are in a talk right now (a bubble, a meeting, speaking or listening). For the admin API only.
+  repeated string talkingUuids = 6;
 }
 
 message RoomsList {
