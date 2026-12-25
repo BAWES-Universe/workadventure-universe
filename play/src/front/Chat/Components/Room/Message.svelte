@@ -387,12 +387,7 @@
                     {/if}
                     {#if artifactCard}
                         <div class="artifact-card-holder">
-                            <ArtifactCardView
-                                card={artifactCard}
-                                makerName={sender?.username}
-                                mine={isMyMessage}
-                                senderUuid={sender?.uuid}
-                            />
+                            <ArtifactCardView card={artifactCard} makerName={sender?.username} mine={isMyMessage} />
                         </div>
                     {:else if cardsDrawn && replyCards}
                         <ReplyCards
@@ -409,7 +404,6 @@
                                 mine={isMyMessage}
                                 alone={false}
                                 brick={message.brickDirect === true}
-                                senderUuid={sender?.uuid}
                             />
                         {/if}
                     {:else if !hasLinkCard}
@@ -432,7 +426,6 @@
                             mine={isMyMessage}
                             alone={shownBody === ""}
                             brick={message.brickDirect === true}
-                            senderUuid={sender?.uuid}
                         />
                     {/if}
                     {#if cardsAvailable}

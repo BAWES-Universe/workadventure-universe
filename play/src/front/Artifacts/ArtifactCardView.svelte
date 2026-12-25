@@ -1,21 +1,20 @@
 <script lang="ts">
-    import { getContext, hasContext, onDestroy } from "svelte";
-    import { merge } from "rxjs";
+    import { getContext, hasContext } from "svelte";
     import LL from "../../i18n/i18n-svelte";
     import { IconApps, IconFileText, IconPhoto, IconWorld } from "../Components/Icons";
     import { coWebsites } from "../Stores/CoWebsiteStore";
-    import { blackListManager } from "../WebRtc/BlackListManager";
     import { ArtifactCoWebsite } from "../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat } from "./ArtifactApi";
     import { artifactKindName } from "./artifactBadge";
     import type { ArtifactCard } from "./artifactCard";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
-    import { cardPreview, isDrawnKind, type CardPreview } from "./artifactPreview";
     import { openArtifactFromCard } from "./openArtifact";
+    import { versionMadeAt } from "./versionMadeAt";
     import { whenLabel } from "./whenLabel";
 
-    /** A bot's artifact as a card in the chat, a page drawn on it: tap it to open the artifact in the window. */
+    /** A bot's artifact as a card in the chat: tap it to open the artifact in the window. Nothing the artifact holds is
+        read or drawn here: a card shows with no tap, so a page on it could hold up the game or tell who is looking. */
     export let card: ArtifactCard;
     /** The name of the bot that sent the message, when the card itself does not say. */
     export let makerName: string | undefined = undefined;
@@ -23,8 +22,6 @@
     export let fromLink = false;
     /** On the sender's own (blue) bubble the card is darker, as a link's card is. */
     export let mine = false;
-    /** Who sent the message: nothing is drawn for someone who is blocked. */
-    export let senderUuid: string | undefined = undefined;
 
     const chatOf: ArtifactChatOf | undefined = hasContext(ARTIFACT_CHAT_CONTEXT)
         ? getContext(ARTIFACT_CHAT_CONTEXT)
@@ -41,22 +38,9 @@
     $: shownCard = tapped?.id === card.id ? tapped : card;
     $: isOpen = openWindow !== undefined && $shownVersion === shownCard.version;
 
-    let blockChanges = 0;
-    const blocks = merge(blackListManager.onBlockStream, blackListManager.onUnBlockStream).subscribe(
-        () => blockChanges++
-    );
-    onDestroy(() => blocks.unsubscribe());
-    $: blocked = isBlocked(senderUuid, blockChanges);
-    function isBlocked(uuid: string | undefined, _changes: number): boolean {
-        return uuid !== undefined && blackListManager.isBlackListed(uuid);
-    }
-
-    /* The page is drawn only while its card is on screen or near it. */
+    /* Its date is asked only while the card is on screen or near it. */
     let near = false;
-    let preview: CardPreview | undefined;
-    let asked = false;
-    let turn = 0;
-    let width = 0;
+    let madeAt: { version: number; date: string | undefined } | undefined;
     let observer: IntersectionObserver | undefined;
 
     function watch(node: HTMLElement) {
@@ -72,26 +56,21 @@
     }
 
     async function ask(id: string, version: number) {
-        const mine = ++turn;
-        const answer = await cardPreview(id, version, shownCard.kind, chatOf?.());
-        if (mine !== turn) return;
-        preview = answer;
-        asked = true;
+        madeAt = { version, date: await versionMadeAt(id, version, chatOf?.()) };
     }
 
-    $: if (near && !blocked) {
+    $: linkMaker = shownCard.maker ?? makerName;
+    /* A pasted link's card names its maker, so it has nothing to ask. */
+    $: if (near && !(fromLink && linkMaker)) {
         ask(card.id, shownCard.version).catch((error) => console.error(error));
     }
-    onDestroy(() => turn++);
 
     $: kind = shownCard.kind;
     $: kindName = artifactKindName(kind, $LL);
     $: KindIcon =
         kind === "markdown" ? IconFileText : kind === "svg" ? IconPhoto : kind === "app" ? IconApps : IconWorld;
-    /* The picture's place is held from the start, so the chat doesn't jump when the page arrives. */
-    $: hasPicture = !blocked && (asked ? preview?.still !== undefined : isDrawnKind(shownCard.kind));
-    $: linkMaker = shownCard.maker ?? makerName;
-    $: sub = line(kindName, fromLink ? linkMaker : undefined, preview?.updatedAt, shownCard.version, $LL);
+    $: updatedAt = madeAt?.version === shownCard.version ? madeAt.date : undefined;
+    $: sub = line(kindName, fromLink ? linkMaker : undefined, updatedAt, shownCard.version, $LL);
 
     function line(
         kind: string,
@@ -107,12 +86,6 @@
         if (Date.now() - Date.parse(updatedAt) < 2 * 60_000) return words.cardUpdatedNow({ kind });
         return words.cardUpdated({ kind, when });
     }
-
-    /* The page is laid out as on a narrow phone, then shrunk to the card's width. The picture keeps one shape, so a
-       narrower card shows the same top part, smaller. */
-    const PAGE_WIDTH = 370;
-    const PAGE_HEIGHT = 221;
-    $: scale = width > 0 ? width / PAGE_WIDTH : 0;
 
     async function open() {
         const chat: ArtifactChat | undefined = chatOf?.();
@@ -130,28 +103,7 @@
 </script>
 
 <div class="artifact-card" class:open={isOpen} class:mine use:watch>
-    {#if hasPicture}
-        <div class="picture" style:aspect-ratio="{PAGE_WIDTH} / {PAGE_HEIGHT}" bind:clientWidth={width} inert={true}>
-            {#if near && preview?.still && scale}
-                <!-- A still: the frame runs nothing (see stillDocument) -->
-                <iframe
-                    title={shownCard.title}
-                    srcdoc={preview.still}
-                    sandbox=""
-                    referrerpolicy="no-referrer"
-                    allow=""
-                    tabindex="-1"
-                    aria-hidden="true"
-                    scrolling="no"
-                    data-testid="artifactCardPicture"
-                    style:width="{PAGE_WIDTH}px"
-                    style:height="{PAGE_HEIGHT}px"
-                    style:transform="scale({scale})"
-                />
-            {/if}
-        </div>
-    {/if}
-    <!-- Its hit area covers the whole card, the picture too -->
+    <!-- Its hit area covers the whole card -->
     <button
         type="button"
         class="foot"
@@ -198,21 +150,6 @@
     .artifact-card:focus-within {
         outline: 2px solid #c4b5fd;
         outline-offset: 2px;
-    }
-    .picture {
-        position: relative;
-        overflow: hidden;
-        background: linear-gradient(150deg, #2f2845, #1d1a2a);
-    }
-    .picture iframe {
-        display: block;
-        border: 0;
-        /* The page is left to right whatever the chat is: it shrinks from its own top left corner */
-        position: absolute;
-        top: 0;
-        left: 0;
-        transform-origin: 0 0;
-        pointer-events: none;
     }
     .foot {
         display: flex;
