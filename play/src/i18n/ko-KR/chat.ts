@@ -664,6 +664,13 @@ const chat: DeepPartial<Translation["chat"]> = {
                     off: "무시",
                 },
             },
+            keyTapIntro:
+                "먼저 키를 테스트하려면 Universe가 이 요청 하나를 {host}(으)로 보낼 수 있으며, 키는 {where}에 담깁니다. “확인하고 저장”을 누르지 않으면 아무것도 전송되지 않습니다.",
+            keyTapInHeader: "“{name}” 헤더",
+            keyTapInQuery: "주소의 “{name}” 부분",
+            keyTapBody: "보내는 내용:",
+            keyCheckSave: "확인하고 저장",
+            keySaveOnly: "확인 없이 저장",
         },
         computer: {
             screenInControl: "직접 조작 중 · {name}은(는) 기다리는 중",

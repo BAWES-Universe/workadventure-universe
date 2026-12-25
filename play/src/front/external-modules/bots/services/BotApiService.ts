@@ -1740,12 +1740,21 @@ export class BotApiService {
     /**
      * The key, typed into the safe form. It goes straight to Orbit and nowhere else, and is never read back: the answer holds the
      * app's id and name. A refusal is thrown with Orbit's `status` and `code` (rejected, mode_change, invalid_key, unreachable,
-     * expired, used, too_many).
+     * expired, used, too_many). `checkNow` is the person's tap for the check a setup a Brick wrote showed them: without it nothing is sent to the service.
      */
-    async submitKey(formId: string, key: string, confirmChange = false): Promise<{ id: string; name: string }> {
+    async submitKey(
+        formId: string,
+        key: string,
+        confirmChange = false,
+        checkNow = false
+    ): Promise<{ id: string; name: string }> {
         const answer = (await this.appsCall(`/api/me/apps/key-forms/${encodeURIComponent(formId)}/key`, {
             method: "POST",
-            body: JSON.stringify({ key, ...(confirmChange ? { confirmChange: true } : {}) }),
+            body: JSON.stringify({
+                key,
+                ...(confirmChange ? { confirmChange: true } : {}),
+                ...(checkNow ? { checkNow: true } : {}),
+            }),
         })) as { id?: unknown; name?: unknown } | undefined;
         if (typeof answer?.id !== "string" || !answer.id) throw new Error("The key was not saved");
         return { id: answer.id, name: typeof answer.name === "string" ? answer.name : "" };

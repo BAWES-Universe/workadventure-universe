@@ -429,6 +429,13 @@ const chat: DeepPartial<Translation["chat"]> = {
                     off: "Negeren",
                 },
             },
+            keyTapIntro:
+                "Om de sleutel eerst te testen, kan Universe dit ene verzoek naar {host} sturen, met je sleutel in {where}. Er wordt niets verzonden tenzij je op “Controleren en opslaan” tikt.",
+            keyTapInHeader: "de header “{name}”",
+            keyTapInQuery: "het deel “{name}” van het adres",
+            keyTapBody: "Met deze inhoud:",
+            keyCheckSave: "Controleren en opslaan",
+            keySaveOnly: "Opslaan zonder controle",
         },
         computer: {
             screenInControl: "Jij hebt de controle · {name} wacht",

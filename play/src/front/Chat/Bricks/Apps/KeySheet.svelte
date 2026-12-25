@@ -4,11 +4,14 @@
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import AppSheet from "./AppSheet.svelte";
+    import KeyTapRequest from "./KeyTapRequest.svelte";
     import {
         afterKeySaved,
+        cancelBlocked,
         isModeChange,
         keyProblemOf,
         parseKeyForm,
+        singleFlight,
         type KeyFormView,
         type KeyProblem,
     } from "./KeyForm";
@@ -30,6 +33,8 @@
     let done: { name: string } | undefined;
     // After a key of the other kind (test / real) than the one in use: the person is asked once, then it is sent again
     let confirming = false;
+    // Whether the key is being sent with the tap for the check: asked again with the same choice after a switch between a test and a real key
+    let checkingNow = false;
 
     onMount(async () => {
         try {
@@ -74,13 +79,15 @@
         key = "";
     }
 
-    async function send(confirmChange = false) {
+    // Two taps in the same moment send once: `canSend` is only updated after the tap's own work, so one send at a time is held here
+    const send = singleFlight(async (confirmChange?: boolean, checkNow?: boolean) => {
         if (!canSend) return;
         busy = true;
+        checkingNow = checkNow === true;
         problem = undefined;
         const typed = key;
         try {
-            const saved = await botApiService.submitKey(formId, typed, confirmChange);
+            const saved = await botApiService.submitKey(formId, typed, confirmChange === true, checkNow === true);
             // The key leaves this window the moment it is saved
             clearKey();
             confirming = false;
@@ -97,14 +104,28 @@
         } finally {
             busy = false;
         }
+    });
+
+    // Cancel, Escape and a tap on the dimmed page all come here. While a check is out the sheet stays, so its answer is seen
+    function close() {
+        if (!done && cancelBlocked(busy, checkingNow)) return;
+        onClose();
     }
+
+    // The exact request a tap would send, and where the key goes in it (the key itself is never part of what is shown)
+    $: tap = form?.tapCheck ?? null;
+    $: tapWhere = tap
+        ? tap.keyIn.in === "query"
+            ? text.keyTapInQuery({ name: tap.keyIn.name })
+            : text.keyTapInHeader({ name: tap.keyIn.name })
+        : "";
 
     $: modeNow = form?.replacing?.mode ?? null;
     $: modeFrom = modeNow === "live" ? text.keyModeLive() : text.keyModeTest();
     $: modeTo = modeNow === "live" ? text.keyModeTest() : text.keyModeLive();
 </script>
 
-<AppSheet {title} {onClose} testId="keySheet">
+<AppSheet {title} onClose={close} testId="keySheet">
     {#if loading}
         <p class="ks-note" data-testid="keySheetLoading">…</p>
     {:else if done}
@@ -154,6 +175,9 @@
             {/if}
         </form>
         {#if form.check}<p class="ks-note">{text.keyChecked({ check: form.check })}</p>{/if}
+        {#if tap}
+            <KeyTapRequest {tap} host={shownHost} where={tapWhere} />
+        {/if}
         {#if form.payments}
             <p class="ks-note" data-testid="keySheetPayments">
                 {text.keyPayments({
@@ -172,10 +196,25 @@
         {#if done || !form}
             <PageButton tall go testId="keySheetClose" on:click={onClose}>{text.keyClose()}</PageButton>
         {:else}
-            <PageButton tall testId="keySheetCancel" on:click={onClose}>{text.cancel()}</PageButton>
+            <!-- A request that was sent cannot be taken back: closing is not offered while the check runs -->
+            <PageButton tall disabled={cancelBlocked(busy, checkingNow)} testId="keySheetCancel" on:click={close}
+                >{text.cancel()}</PageButton
+            >
             {#if confirming}
-                <PageButton tall go disabled={busy} testId="keySheetSwitch" on:click={() => void send(true)}
-                    >{text.keyModeSwitch()}</PageButton
+                <PageButton
+                    tall
+                    go
+                    disabled={busy}
+                    testId="keySheetSwitch"
+                    on:click={() => void send(true, checkingNow)}>{text.keyModeSwitch()}</PageButton
+                >
+            {:else if tap}
+                <!-- Neither way is the pre-selected one: the check is sent only by the button that says so -->
+                <PageButton tall disabled={!canSend} testId="keySheetSave" on:click={() => void send(false)}
+                    >{text.keySaveOnly()}</PageButton
+                >
+                <PageButton tall go disabled={!canSend} testId="keySheetCheck" on:click={() => void send(false, true)}
+                    >{busy && checkingNow ? text.keyChecking() : text.keyCheckSave()}</PageButton
                 >
             {:else}
                 <PageButton tall go disabled={!canSend} testId="keySheetSave" on:click={() => void send(false)}

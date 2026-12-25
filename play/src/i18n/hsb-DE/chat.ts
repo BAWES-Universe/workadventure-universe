@@ -341,6 +341,13 @@ const chat: DeepPartial<Translation["chat"]> = {
                     off: "Ignorować",
                 },
             },
+            keyTapIntro:
+                "Zo by so klúč najprjedy testował, móže Universe tute jedne naprašowanje na {host} pósłać, z twojim klučom w {where}. Ničo so njepósćele, doniž njepótłóčiš „Přepruwować a składować“.",
+            keyTapInHeader: "hłowowej lince „{name}“",
+            keyTapInQuery: "dźělu „{name}“ adresy",
+            keyTapBody: "Z tutym wobsahom:",
+            keyCheckSave: "Přepruwować a składować",
+            keySaveOnly: "Bjez přepruwowanja składować",
         },
         computer: {
             screenInControl: "Ty maš kontrolu · {name} čaka",

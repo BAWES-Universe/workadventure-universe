@@ -343,6 +343,13 @@ const chat: DeepPartial<Translation["chat"]> = {
                     off: "Ignorěrowaś",
                 },
             },
+            keyTapIntro:
+                "Aby se kluc nejpjerwjej testował, móžo Universe toś to jadne napšašowanje na {host} pósłaś, z twójim klucom w {where}. Nic se njepósćelo, daniž njepótłocyš „Pśeglědaś a składowaś“.",
+            keyTapInHeader: "głowowej smužce „{name}“",
+            keyTapInQuery: "źělu „{name}“ adrese",
+            keyTapBody: "Z toś tym wopśimjeśim:",
+            keyCheckSave: "Pśeglědaś a składowaś",
+            keySaveOnly: "Bźez pśeglědanja składowaś",
         },
         computer: {
             screenInControl: "Ty maš kontrolu · {name} caka",
