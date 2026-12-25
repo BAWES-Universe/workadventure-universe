@@ -337,6 +337,8 @@ function requestNeverRan(error: any, sentSessionId: boolean): boolean {
 }
 
 interface JsonRpcOutcome {
+    /** Orbit's own refusal before dispatch, never inferred from the App's error text. */
+    refused?: string;
     /** The response, or null on failure */
     data: any;
     /** The request failed and provably never ran on the server (see requestNeverRan) */
@@ -461,7 +463,7 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
                 maxRedirects: 0,
             }
         );
-        return response.data as { status?: number; contentType?: string | null; sessionId?: string | null; body?: string };
+        return response.data as { dispatch?: 'refused'; status?: number; contentType?: string | null; sessionId?: string | null; body?: string };
     };
     // Set once the call itself is on its way: a cancellation after that may have come too late, so it is not "never sent"
     let callSubmitted = false;
@@ -530,6 +532,10 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
             }
         }
         const parsed = parseMcpResponse({ headers: { 'content-type': answer.contentType || '' }, data, status: answer.status }, requestId);
+        if (method === 'tools/call' && answer.dispatch === 'refused') {
+            const reason = parsed.data?.result?.content?.[0]?.text;
+            return { ...NOT_SENT, refused: typeof reason === 'string' && reason.trim() ? reason : NOT_SENT_ERROR };
+        }
         return { data: parsed.data, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
     } catch (error: any) {
         forgetUsed();
@@ -541,6 +547,7 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
         }
         const status = axios.isAxiosError(error) ? error.response?.status : undefined;
         console.warn(`[MCPConnector] Orbit could not send ${method} to a ready-made App${status ? ` (HTTP ${status})` : ''}`);
+        if (status === 503 && error.response?.data?.code === 'paused') return { ...NOT_SENT, refused: 'Apps are paused for a while.' };
         // Orbit said no (not allowed, not found, a message it does not pass): nothing reached the link. Anything else, and a
         // call Orbit already counted (409), may have run.
         return status !== undefined && [400, 403, 404].includes(status) ? NOT_SENT : NOT_ANSWERED;
@@ -1337,6 +1344,8 @@ export class MCPConnector {
                 response = attempt.data;
             }
         }
+
+        if (attempt.refused) return { error: attempt.refused, outcome: 'not_sent' satisfies ToolCallOutcome };
 
         // The tool server turned the sign-in away (401 or 403): nothing ran, and trying again is no use (#1819)
         if (!response && isSignInRefusal(attempt.status)) {

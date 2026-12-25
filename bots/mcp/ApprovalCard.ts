@@ -7,6 +7,7 @@
  * a new revision, so the game redraws it in place. The notice's body says the same in plain words for chat apps that
  * can't draw it.
  */
+import type { PartOutcome } from './AppActions';
 import type { RememberScope, SavedAction } from './OrbitActions';
 import type { ToolHeading } from './ToolCatalog';
 import { fitAppAnswer, RUN_ANSWER_MAX } from '../server/BrickAppAnswer';
@@ -26,6 +27,8 @@ export interface AskLine {
 
 /** How a card ended, as the game reads it. A card still waiting has none. */
 export interface AskAnswer {
+    /** In the saved approval's tools order. No arguments or remote result data. */
+    operations?: PartOutcome[];
     option?: AskDecision;
     allowedMore?: string;
     result?: string;

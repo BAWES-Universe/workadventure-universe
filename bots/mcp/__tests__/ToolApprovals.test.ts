@@ -961,6 +961,106 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
     const ASK_LABEL: Extract<GateDecision, { kind: 'ask' }> = { kind: 'ask', heading: 'changesThings', notReviewed: false, policyRevision: 9, fingerprint: 'fp-batch' };
     const labelInput = (over: Partial<ProposeInput> = {}) => input({ toolName: 'GMAIL_ADD_LABEL_TO_EMAIL', toolTitle: 'Add label to email', entry: LABEL_ENTRY, args: LABEL_ARGS, decision: ASK_LABEL, ...over });
 
+    it.each([true, false])('asks once for a pending read with reordered object keys (concurrent %s)', async (concurrent) => {
+        const decision = { ...ASK_LABEL, heading: 'looksUp' as const };
+        const t = setup({ entry: GMAIL, verdict: decision });
+        const read = (args: Record<string, unknown>) => t.approvals.propose(input({ toolName: 'GMAIL_FETCH_EMAILS', entry: GMAIL, decision, args }));
+        const first = read({ filter: { from: 'shop', labels: ['A', 'B'] } });
+        if (!concurrent) await first;
+        await Promise.all([first, read({ filter: { labels: ['A', 'B'], from: 'shop' } })]);
+        expect(t.orbit.actions.size).toBe(1);
+        expect(t.sent).toHaveLength(1);
+        expect(t.run).not.toHaveBeenCalled();
+        await read({ filter: { labels: ['B', 'A'], from: 'shop' } });
+        expect(t.orbit.actions.size).toBe(2);
+    });
+
+    const tools = ['North', 'West', 'South'].map((label) => ({ tool_slug: LABEL_ENTRY.appAction!.slug, arguments: { label } }));
+    const rows = tools.map(({ tool_slug }, index) => ({ index, tool_slug, response: { successful: true } }));
+    const approveBatch = async (results: unknown[], answer?: unknown) => {
+        const runResult = [{ type: 'text', text: JSON.stringify(answer ?? { data: { results } }) }];
+        const t = setup({ entry: GMAIL, verdict: ASK_LABEL, runResult });
+        await t.approvals.propose(labelInput({ entry: GMAIL, toolName: LABEL_ENTRY.appAction!.batchTool, args: { tools } }));
+        expect(field(t.sent[0].content).lines).toHaveLength(3);
+        const approve = () => t.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await approve();
+        await settle();
+        return { ...t, approve };
+    };
+
+    it('confirms a grouped approval only when all three operations answered successfully', async () => {
+        const t = await approveBatch(rows);
+        expect(t.orbit.finished).toEqual([{ id: 'act_1', outcome: 'succeeded' }]);
+        expect(t.outcomes[0].state).toBe('done');
+        expect(field(t.sent.at(-1)!.content).answer?.operations).toEqual(['succeeded', 'succeeded', 'succeeded']);
+    });
+
+    it('keeps results in approval order and ties them to the original card on repeated taps', async () => {
+        const t = await approveBatch([rows[2], rows[0], { ...rows[1], error: 'no answer' }]);
+        await t.approve();
+        await settle();
+        const card = field(t.sent.at(-1)!.content);
+        expect(card.id).toBe('act_1');
+        expect(card.answer?.operations).toEqual(['succeeded', 'uncertain', 'succeeded']);
+        expect(t.run).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not treat a successful envelope without operation results as three successes', async () => {
+        const t = await approveBatch([], { successful: true });
+        expect(t.outcomes[0].state).toBe('unknown');
+    });
+
+    it.each([
+        { why: 'wrong operation', results: [rows[0], { ...rows[1], tool_slug: 'OTHER' }, rows[2]] },
+        { why: 'empty', results: [{}, {}, {}] },
+        { why: 'out of range', results: [rows[0], { ...rows[1], index: 7 }, rows[2]] },
+        { why: 'conflicting', results: [...rows, { ...rows[0], error: 'uncertain' }] },
+        { why: 'missing', results: [rows[0], rows[2]] },
+        { why: 'error', results: [rows[0], { ...rows[1], error: 'unknown' }, rows[2]] },
+        { why: 'nested failure', results: [rows[0], { ...rows[1], response: { successful: false } }, rows[2]] },
+        { why: 'duplicate', results: [rows[0], rows[0], rows[2]] },
+    ])('keeps a $why result uncertain across the saved action, edited card and follow-up without replay', async ({ results }) => {
+        const t = await approveBatch(results);
+        expect(t.orbit.finished).toEqual([{ id: 'act_1', outcome: 'uncertain' }]);
+        expect(field(t.sent.at(-1)!.content).answer?.unknown).toBe(true);
+        expect(t.outcomes[0].state).toBe('unknown');
+        await t.approve();
+        await settle();
+        expect(t.run).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the local refusal and retains a separate outcome for each operation', async () => {
+        const reason = 'Apps are busy right now. Nothing was done. Try again in a moment.';
+        const t = setup({ entry: GMAIL, verdict: ASK_LABEL, runResult: { error: reason, outcome: 'not_sent' } });
+        await t.approvals.propose(labelInput({ entry: GMAIL, toolName: LABEL_ENTRY.appAction!.batchTool, args: { tools } }));
+        await t.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(t.orbit.finished).toEqual([{ id: 'act_1', outcome: 'notSent' }]);
+        expect(field(t.sent.at(-1)!.content).answer).toMatchObject({ result: reason, operations: ['notSent', 'notSent', 'notSent'] });
+        expect(t.outcomes[0]).toMatchObject({ state: 'failed', result: reason });
+    });
+
+    it('treats an App error with the same words as uncertain and never retries on a second tap', async () => {
+        const runResult = { error: 'Tool error: Apps are busy right now. Nothing was done. Try again in a moment.', outcome: 'failed' };
+        const t = setup({ entry: LABEL_ENTRY, verdict: ASK_LABEL, runResult });
+        await t.approvals.propose(labelInput());
+        for (let i = 0; i < 2; i++) {
+            await t.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+            await settle();
+        }
+        expect(t.orbit.finished).toEqual([{ id: 'act_1', outcome: 'uncertain' }]);
+        expect(t.run).toHaveBeenCalledTimes(1);
+        expect(t.outcomes[0].state).toBe('unknown');
+    });
+
+    it('also checks the batch of one behind an individual action card', async () => {
+        const t = setup({ entry: LABEL_ENTRY, verdict: ASK_LABEL, runResult: [{ type: 'text', text: '{"successful":false}' }] });
+        await t.approvals.propose(labelInput());
+        await t.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(t.orbit.finished).toEqual([{ id: 'act_1', outcome: 'uncertain' }]);
+    });
+
     it('saves one action by its own slug, names the card by it, and links to what the Brick may do with the App', async () => {
         const t = setup({ entry: LABEL_ENTRY, verdict: ASK_LABEL });
         await t.approvals.propose(labelInput());
