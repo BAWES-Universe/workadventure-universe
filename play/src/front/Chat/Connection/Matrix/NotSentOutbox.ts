@@ -93,6 +93,8 @@ export class NotSentOutbox {
     private readonly restoring = new Set<string>();
     /** Which of them this page wrote to the device or read back from it. */
     private readonly stored = new Set<string>();
+    /** Which of them another tab took away from there, also when this page has yet to hear that its own send of it was refused. */
+    private readonly takenAway = new Set<string>();
     private readonly list = writable<readonly NotSentEntry[]>([]);
     readonly entries: Readable<readonly NotSentEntry[]> = { subscribe: this.list.subscribe };
     /** Settled once what the device kept from before is back. */
@@ -134,8 +136,9 @@ export class NotSentOutbox {
 
     /** Lets go what another tab deleted or saw go, now and whenever one does. Returns how to stop. */
     followOtherTabs(): () => void {
-        const letGo = () => {
+        const letGo = (takenAway?: string) => {
             this.clearAfterSignOut();
+            if (takenAway !== undefined) this.takenAway.add(takenAway);
             // One on its way is left to its outcome
             for (const txnId of Array.from(this.records.keys())) if (this.isOver(txnId)) this.discard(txnId);
         };
@@ -146,7 +149,7 @@ export class NotSentOutbox {
     /** Kept on the device before and gone from there: another tab deleted it or saw it go. A sign-out empties the device too. */
     private isOver(txnId: string): boolean {
         return (
-            this.stored.has(txnId) &&
+            (this.stored.has(txnId) || this.takenAway.has(txnId)) &&
             this.generation === notSentGeneration() &&
             !hasNotSent(this.userId, this.room.roomId, txnId)
         );
@@ -255,7 +258,7 @@ export class NotSentOutbox {
         const owned = this.owned.get(txnId);
         if (owned === "keep") {
             this.unlist(event);
-        } else if (owned === "drop") {
+        } else if (owned === "drop" || this.isOver(txnId)) {
             this.client.cancelPendingEvent(event);
         } else if (readBack) {
             if (!this.dropIfNotMine(event) && !this.recover(event)) this.onLeftover?.();

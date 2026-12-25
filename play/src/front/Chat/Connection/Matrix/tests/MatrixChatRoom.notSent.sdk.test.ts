@@ -584,6 +584,27 @@ describe("a message the chat server does not take", () => {
         expect(words(chat)).toEqual(["late"]);
     });
 
+    it("does not come back from the tab it was sent in, still trying, once deleted in one opened meanwhile", async () => {
+        answer = () => "trouble";
+        const sender = open({ browserStore: true });
+        sender.chat.sendMessage("hello");
+        await settle();
+        // The second one finds the SDK's copy of it, sends it too and is refused
+        answer = () => "refuse";
+        const second = open({ browserStore: true });
+        await settle();
+        expect(words(second.chat)).toEqual(["hello"]);
+        const [key] = Object.keys(localStorage).filter((kept) => kept.startsWith("universe-chat-not-sent:"));
+        rows(second.chat)[0].unsent!.discard();
+        window.dispatchEvent(new StorageEvent("storage", { key, newValue: null }));
+        // The SDK's own next try in the first one
+        const before = requests.length;
+        await vi.waitFor(() => expect(requests.length).toBeGreaterThan(before), { timeout: 6_000 });
+        await settle();
+        expect(rows(sender.chat)).toEqual([]);
+        expect(onDevice()).not.toContain("hello");
+    }, 15_000);
+
     describe("on a browser two people share", () => {
         const OTHER = "@other:hs.test";
         const saved = (sender: string, more: object = {}) => ({

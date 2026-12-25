@@ -109,11 +109,17 @@ export function hasNotSent(userId: string, roomId: string, txnId: string): boole
     }
 }
 
-/** Calls back when another tab changes what is kept for a chat, or signs out. Returns how to stop. */
-export function onNotSentElsewhere(userId: string, roomId: string, changed: () => void): () => void {
+/**
+ * Calls back when another tab changes what is kept for a chat (with the transaction id of an entry it took away), or signs out.
+ * Returns how to stop.
+ */
+export function onNotSentElsewhere(userId: string, roomId: string, changed: (takenAway?: string) => void): () => void {
     const prefix = chatPrefix(userId, roomId);
     const onStorage = (event: StorageEvent) => {
-        if (event.key === SIGNED_OUT_KEY || event.key?.startsWith(prefix)) changed();
+        if (event.key === SIGNED_OUT_KEY) changed();
+        else if (event.key?.startsWith(prefix)) {
+            changed(event.newValue === null ? event.key.slice(prefix.length) : undefined);
+        }
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
