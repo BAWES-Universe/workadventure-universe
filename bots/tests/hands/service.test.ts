@@ -1,0 +1,118 @@
+/** Direct messages joined to the Brick's own loop: who is taken, what is said and kept, and nothing waiting behind work. */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BrickHandsService, mimeOfName, type HandsPeople, type HandsSurface } from '../../server/BrickHandsService';
+import type { HostOrbit } from '../../server/BrickHandsHost';
+import { model, orbit, sleep } from './orbitHarness';
+
+const person = { matrixUserId: '@sara:x', uuid: 'u1', name: 'Sara', isGuest: false };
+const services: BrickHandsService[] = [];
+afterEach(async () => {
+    for (const service of services.splice(0)) await service.stop();
+});
+
+function service(more: { computer?: boolean; allowance?: { resting: string } | null; spokeFails?: number } = {}) {
+    const scripted = model();
+    const spoken: { text: string; files: string[]; room: string }[] = [];
+    const kept: string[] = [];
+    let fails = more.spokeFails ?? 0;
+    let jobs = 0;
+    const o = Object.assign(orbit(), {
+        startHandsJob: () => Promise.resolve({ ok: true as const, jobId: `job-0000000${++jobs}` }),
+        computerJobAction: () => Promise.resolve({ ok: true, epoch: 1 }),
+        handsRunningJobs: () => Promise.resolve([]),
+        cancelHandsJob: () => Promise.resolve(),
+        handsEndingTold: () => Promise.resolve(),
+    }) as unknown as HostOrbit;
+    const people: HandsPeople = {
+        config: () => Promise.resolve({ providerId: 'p', instructions: 'You are a Brick.' }),
+        ready: () => Promise.resolve(-1),
+        history: () => [{ role: 'assistant', content: 'Earlier.' }],
+        said: (_bot, _player, text) => void kept.push(text),
+        made: () => ({ media: [], artifacts: [] }),
+    };
+    const surface: HandsSurface = {
+        speak: (_bot, _user, text, _id, extra) => {
+            if (fails-- > 0) return Promise.resolve({ ok: false, reason: 'unsure' });
+            spoken.push({ text, files: (extra.files ?? []).map((f) => `${f.name}:${f.mime}`), room: extra.room });
+            return Promise.resolve({ ok: true, eventId: `$${spoken.length}` });
+        },
+        sendMade: () => Promise.resolve(),
+        approve: () => Promise.resolve(true),
+    };
+    const extras = vi.fn(() => Promise.resolve({ tools: [], run: () => Promise.resolve('done') }));
+    const made = new BrickHandsService({
+        orbit: o,
+        ai: {
+            handsSees: () => Promise.resolve(false),
+            streamHandsCall: (_ask, _use, system, turns, tools, signal) =>
+                scripted.stream(system, turns as never, tools, signal, 'test') as AsyncGenerator<never>,
+            recordHandsAnswer: () => Promise.resolve(),
+            handsOn: () => Promise.resolve(more.computer ?? true),
+            handsAllowance: () => Promise.resolve(more.allowance ?? null),
+            handsExtras: extras,
+        },
+        people,
+        surface,
+        run: 'r1',
+        firstWordsMs: 2_000,
+        timing: { watchMs: 1_000_000, beatMs: 1_000_000, restMs: 1_000_000, retryMs: 10 },
+    });
+    services.push(made);
+    const files = vi.fn(() => Promise.resolve([]));
+    return { service: made, model: scripted, spoken, kept, files, extras };
+}
+
+describe('direct messages and the Brick’s own work', () => {
+    it('takes the message, says the answer in that chat and keeps it, with no computer job for talk', async () => {
+        const s = service();
+        s.model.script.push(() => ({ content: 'Hello Sara.' }));
+        expect(await s.service.take('b', person, '!dm:x', 'hi', s.files)).toEqual({ taken: true });
+        expect(s.spoken).toEqual([{ text: 'Hello Sara.', files: [], room: '!dm:x' }]);
+        expect(s.kept).toEqual(['Hello Sara.']);
+        expect(s.files).toHaveBeenCalledOnce();
+    });
+
+    it('leaves a person with no computer to the reply as before, and reads no file', async () => {
+        const s = service({ computer: false });
+        expect(await s.service.take('b', person, '!dm:x', 'hi', s.files)).toBeNull();
+        expect(s.files).not.toHaveBeenCalled();
+        expect(s.spoken).toEqual([]);
+    });
+
+    it('says a resting key’s line, or the limit card, before anything is taken', async () => {
+        const s = service({ allowance: { resting: 'Not just now.' } });
+        expect(await s.service.take('b', person, '!dm:x', 'hi', s.files)).toEqual({ resting: 'Not just now.' });
+        expect(s.files).not.toHaveBeenCalled();
+    });
+
+    it('returns after the first words while work goes on, and a further message does not wait for it', async () => {
+        const s = service();
+        s.model.script.push(
+            () => ({ content: 'On it.', calls: [['run', { command: 'sleep 1' }]] }),
+            () => ({ content: 'Still going.' }),
+        );
+        const started = Date.now();
+        await s.service.take('b', person, '!dm:x', 'build it', s.files);
+        expect(Date.now() - started).toBeLessThan(900);
+        expect(s.service.working('b', '!dm:x')).toBe(true);
+        const again = Date.now();
+        expect(await s.service.take('b', person, '!dm:x', 'and make it blue', s.files)).toEqual({ taken: true });
+        expect(Date.now() - again).toBeLessThan(200);
+        for (let i = 0; i < 200 && s.service.working('b', '!dm:x'); i++) await sleep(20);
+        expect(s.spoken.map((m) => m.text)).toContain('Still going.');
+    });
+
+    it('sends again what the chat did not take, and keeps it once', async () => {
+        const s = service({ spokeFails: 1 });
+        s.model.script.push(() => ({ content: 'Hello.' }));
+        await s.service.take('b', person, '!dm:x', 'hi', s.files);
+        for (let i = 0; i < 100 && s.spoken.length === 0; i++) await sleep(20);
+        expect(s.spoken.map((m) => m.text)).toEqual(['Hello.']);
+        expect(s.kept).toEqual(['Hello.']);
+    });
+
+    it('names a file’s kind from its name', () => {
+        expect(mimeOfName('A.PNG')).toBe('image/png');
+        expect(mimeOfName('notes')).toBe('application/octet-stream');
+    });
+});

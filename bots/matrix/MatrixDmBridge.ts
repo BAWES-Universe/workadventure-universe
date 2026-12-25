@@ -26,7 +26,7 @@ import { PaidFenceError, type ClosedWhy } from './MatrixEventInbox';
 import { sendGroupOf } from './SendGroup';
 import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
 import { BotWokaAvatar } from './BotWokaAvatar';
-import { ARTIFACT_KEY, artifactDirectMessage } from '../ai/ArtifactTools';
+import { ARTIFACT_KEY, artifactDirectMessage, type ArtifactCard } from '../ai/ArtifactTools';
 import { CARD_PICTURES_EVENT, REPLY_BLOCKS_FIELD, buildCardPictures, parseReplyBlocks, type ReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
 import { addPictures, CARD_PICTURES_BUDGET_MS, FINAL_CHECK_RESERVE_MS, pictureReportLine, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
@@ -1377,6 +1377,28 @@ export class MatrixDmBridge implements MatrixEventHandler {
             console.warn(`[MatrixDmBridge] Could not speak in the direct chat of bot ${botId}:`, error?.message ?? error);
             // The chat turned the message down for good (the bot may no longer speak there): trying it again will not change that. A server that did not answer is not this.
             return { ok: false, reason: chatRefusedForGood(error) ? 'refused' : 'unsure' };
+        }
+    }
+
+    /**
+     * What a Brick's own work made besides words and computer files (ai/hands): pictures and files of its Apps, and live artifacts.
+     * Only into a chat still theirs alone, asked before each.
+     */
+    async sendMade(botId: string, matrixUserId: string, roomId: string, made: { media: PendingMedia[]; artifacts: ArtifactCard[] }): Promise<void> {
+        const botUserId = this.botUserId(botId);
+        const theirs = () => this.roomStillTheirs(botId, roomId, matrixUserId);
+        for (const card of made.artifacts) {
+            if (!theirs()) return;
+            const { body, field } = artifactDirectMessage(card);
+            await this.say(botId, () => this.client.sendMessage(botUserId, roomId, { msgtype: 'm.text', body, [ARTIFACT_KEY]: field })).catch((error: any) =>
+                console.warn(`[MatrixDmBridge] Could not send an artifact card from bot ${botId}:`, error?.message ?? error)
+            );
+        }
+        for (const item of made.media) {
+            if (!theirs()) return;
+            await this.say(botId, () => this.sendMedia(botUserId, roomId, item, undefined, theirs)).catch((error: any) =>
+                console.warn(`[MatrixDmBridge] Could not send media from bot ${botId}:`, error?.message ?? error)
+            );
         }
     }
 

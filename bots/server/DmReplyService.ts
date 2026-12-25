@@ -10,6 +10,8 @@
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
 import { hideSecrets } from './hideSecretsInChat';
+import { HANDS_FILE_MOST, type BrickHandsService, type HandsPeople } from './BrickHandsService';
+import { readUpTo } from './readUpTo';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
@@ -39,6 +41,8 @@ import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
 export const DM_SPACE_NAME = 'matrix-dm';
+/** How much of a chat's history a new loop of the Brick's own work starts with. */
+const HANDS_HISTORY = 30;
 const DEFAULT_INSTRUCTIONS = 'You are a helpful bot.';
 
 /** How a Brick talks until its owner writes its own instructions (#1995). */
@@ -280,6 +284,58 @@ export class DmReplyService extends BaseBehavior {
         });
     }
 
+    private hands?: BrickHandsService;
+
+    /** Direct messages with a Brick that has a computer are its own loop's from here on (server/BrickHandsService). */
+    useHands(hands: BrickHandsService): void {
+        this.hands = hands;
+    }
+
+    /** The direct chat as that loop sees it: the same settings and the same memory a reply uses. */
+    handsPeople(): HandsPeople {
+        return {
+            config: async (botId) => {
+                const config = await this.getBotConfig(botId);
+                if (!config?.aiProviderRef || config.brick?.deleted) return null;
+                this.aiService?.noteBrick?.(botId, config.brick, config.name);
+                return { providerId: config.aiProviderRef, instructions: instructionsFor(config), roomUrl: config.roomUrl, toolTimeoutSeconds: config.toolTimeoutSeconds };
+            },
+            ready: async (botId, person) => {
+                const playerId = this.playerIdFor(person.matrixUserId);
+                await this.ensureMemoriesLoaded(botId);
+                const memory = this.conversationMemory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
+                memory.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
+                return playerId;
+            },
+            history: (botId, playerId) => {
+                const said = (this.conversationMemory?.getMemory(botId, playerId)?.conversationHistory ?? []).filter((m) => m.spaceName === DM_SPACE_NAME);
+                // What they said and nothing answered yet comes to the loop as a message, not as history
+                while (said.at(-1)?.sender === 'person') said.pop();
+                return said.slice(-HANDS_HISTORY).map((m) => ({ role: m.sender === 'bot' ? ('assistant' as const) : ('user' as const), content: m.message }));
+            },
+            said: (botId, playerId, text) => this.conversationMemory?.addMessage(botId, playerId, text, 'bot', DM_SPACE_NAME),
+            made: (botId, playerId) => {
+                const memory = this.conversationMemory?.getMemory(botId, playerId);
+                return { media: memory?.pendingMedia?.splice(0) ?? [], artifacts: memory?.pendingArtifacts?.splice(0) ?? [] };
+            },
+        };
+    }
+
+    /** The bytes of what a message came with, for the computer. One that cannot be read is left to the words, which name it. */
+    private async handsFiles(attachments: DmAttachment[]): Promise<{ name: string; bytes: Buffer }[]> {
+        const files: { name: string; bytes: Buffer }[] = [];
+        for (const attachment of attachments) {
+            const name = attachment.name || attachment.url.split('?')[0].split('/').pop() || attachment.mediaType || 'file';
+            try {
+                const bytes = await readUpTo(attachment.url, HANDS_FILE_MOST);
+                if (bytes) files.push({ name, bytes });
+            } catch (error) {
+                console.warn('[DmReplyService] Could not fetch a file for the computer:', error instanceof Error ? error.message : error);
+            }
+        }
+        return files;
+    }
+
     /** Bricks whose settings must be read again before their next answer (#1996): one that was just deleted stops at once. */
     forgetConfig(botId: string): void {
         this.configCache.delete(botId);
@@ -357,6 +413,8 @@ export class DmReplyService extends BaseBehavior {
      */
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[] = [], hooks: DmReplyHooks = {}): Promise<DmReply | null> {
         const key = `${botId}|${person.matrixUserId}`;
+        // The Brick is at work in this chat: what they write joins it now, and never waits behind the reply that began it
+        if (hooks.roomId && this.hands?.working(botId, hooks.roomId)) return this.replyNow(botId, person, text, attachments, hooks);
         // One reply at a time (#1159): messages that come in while the bot is answering wait, and the ones that are
         // only words get one answer together. A message with a file is answered on its own, as before.
         const waiting = this.waiting.get(key);
@@ -674,6 +732,17 @@ export class DmReplyService extends BaseBehavior {
             // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
             if (hooks.newJobAsked) turnMemory.newJobAsked = { title: hooks.newJobAsked.title };
             else delete turnMemory.newJobAsked;
+        }
+
+        // A Brick with a computer does the work itself: its own loop takes the message and says what there is to say
+        const taken =
+            this.hands && hooks.roomId && !hooks.newJobAsked
+                ? await this.hands.take(botId, person, hooks.roomId, augmented, () => this.handsFiles(attachments))
+                : null;
+        if (taken) {
+            if ('replyLimit' in taken) return { text: '', media: [], replyLimit: taken.replyLimit };
+            if ('resting' in taken) return { text: taken.resting, media: [] };
+            return { text: '', media: [], answeredTogether: true };
         }
 
         const context = memory.getConversationContext(botId, playerId);

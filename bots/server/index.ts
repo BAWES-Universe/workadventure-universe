@@ -46,6 +46,8 @@ import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './Compu
 import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { linkOfStore } from '../services/ChatFiles';
+import { BrickHandsService } from './BrickHandsService';
+import { handsOrbitFor } from './BrickHandsHost';
 import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, fileJobEntry, fileJobVerdict, isBuiltInFileAction } from '../mcp/ComputerFileCard';
 import { handsClickEntry, handsClickVerdict, HandsClicks, isHandsClick } from '../mcp/HandsClickCard';
 import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
@@ -266,6 +268,7 @@ let brickSweepInterval: NodeJS.Timeout | undefined;
 let matrixRecoverInterval: NodeJS.Timeout | undefined;
 let computerSweepInterval: NodeJS.Timeout | undefined;
 let computerRunner: ComputerRunner | undefined;
+let brickHands: BrickHandsService | undefined;
 /** Clears the chat rooms of Bricks Orbit purged for good (register R29). */
 let chatPurges: ChatPurgeSweeper | undefined;
 /** Ends the retries of listening for Brick changes from other bot servers, at shutdown. */
@@ -359,6 +362,24 @@ async function setupMatrix(): Promise<void> {
         waiting: botRegistry,
         wokaPicture: (config) => botWokaPicture(config, { wokaList: (roomUrl, botId) => adminApiService.getBotWokaList(roomUrl, botId) }),
     });
+    // Direct messages with a Brick that has a computer: the Brick does the work itself (server/BrickHandsService). After a restart it
+    // takes up what was left, so it starts with the chat it answers in. A development server that pretends a computer has no loop.
+    if (!pretendRunnerOn()) {
+        const bridge = matrixBridge;
+        brickHands = new BrickHandsService({
+            orbit: handsOrbitFor(adminApiService),
+            ai: aiService,
+            people: dmReplyService.handsPeople(),
+            surface: {
+                speak: (brickId, matrixUserId, text, transactionId, extra) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra),
+                sendMade: (brickId, matrixUserId, roomId, made) => bridge.sendMade(brickId, matrixUserId, roomId, made),
+                approve: (place, click, signal) => handsClicks.approve(place, click, signal),
+            },
+            run: `hands-${randomUUID()}`,
+        });
+        dmReplyService.useHands(brickHands);
+        brickHands.start();
+    }
     // An answer one person got in nearby chat, with others around, is found again in their direct messages (#1993)
     const answersBridge = matrixBridge;
     aiService.keepPrivateAnswersIn({
@@ -498,6 +519,8 @@ async function shutdown(signal: string) {
         stopBrickListening?.();
         brickRunner?.stop();
         computerReports?.stop();
+        // The Brick's own work: what it has to write down is written, and the next server takes its jobs up
+        await brickHands?.stop();
         
         // Stop movement analysis
         stopMovementAnalysis();

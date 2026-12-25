@@ -91,7 +91,7 @@ export function handsOrbitFor(
 export interface HostDeps {
     orbit: HostOrbit;
     /** Null: this Brick, person or chat cannot be served here (any more). */
-    brick(where: HandsWhere): Promise<HandsBrick | null>;
+    brick(where: HandsWhere, jobId: () => string | undefined): Promise<HandsBrick | null>;
     /** This server's name on the jobs it claims. */
     run: string;
     timing?: { watchMs?: number; beatMs?: number; restMs?: number; idleMs?: number; retryMs?: number };
@@ -281,7 +281,7 @@ export class BrickHandsHost {
     private async live(key: string, where: HandsWhere): Promise<Session | null> {
         const old = this.sessions.get(key);
         if (old && !old.brick.over) return old;
-        const brick = await this.deps.brick(where);
+        const brick = await this.deps.brick(where, () => this.sessions.get(key)?.jobId);
         if (!brick) return null;
         // Taken only now that there is somewhere for them to go
         const unread = !old ? [] : old.brick.filled ? await this.retire(old) : old.brick.unread();
@@ -312,6 +312,12 @@ export class BrickHandsHost {
         } catch (error) {
             this.warn('Orbit did not take the end of a job yet', error);
         }
+    }
+
+    /** The chat's work going on now, and when it next comes to a stop. */
+    working(botId: string, room: string): Promise<void> | null {
+        const brick = this.sessions.get(`${botId}:${room}`)?.brick;
+        return brick?.working ? brick.idle() : null;
     }
 
     /** Whether this chat's messages are this host's: a loop is going, or has a computer job. */
@@ -579,7 +585,7 @@ export class BrickHandsHost {
         const where: HandsWhere = { botId: row.botId, matrixUserId, room, ...(userId ? { userId, isGuest: isGuest === true } : {}) };
         const opened = await this.inOrder(`${row.botId}:${room}`, async (key) => {
             if (this.sessions.has(key)) return null;
-            const brick = await this.deps.brick(where);
+            const brick = await this.deps.brick(where, () => this.sessions.get(key)?.jobId);
             if (!brick) return this.giveUpOn(row, ownerEpoch);
             this.unserved.delete(row.jobId);
             const epoch = await this.claim(row.botId, row.jobId, ownerEpoch);
