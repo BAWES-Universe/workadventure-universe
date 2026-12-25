@@ -714,10 +714,12 @@ export class ChatAccountJobs {
         const asked = this.options.now();
         let job = await this.records.read(key);
         const unnoted = this.unnoted.get(key);
-        if (unnoted && (!job || job.owner === this.owner)) job = unnoted;
-        this.unnoted.delete(key);
+        // Only while the record is still this server's: without it, or under another's, it could answer a later request
+        if (unnoted && job?.owner === this.owner) job = unnoted;
+        else this.unnoted.delete(key);
         if (job && job.state !== "working") {
             await this.records.write(key, undefined);
+            this.unnoted.delete(key);
             if (job.state === "done") return "done";
             if (job.notTheirs) throw new NotTheirChatAccount();
             throw new Error(job.error ?? "Unknown failure");
@@ -788,7 +790,11 @@ export class ChatAccountJobs {
         // One after another, so an earlier one never lands on a later one. Taken over by another server, it is theirs to note
         let beating: Promise<void> = Promise.resolve();
         const noteIfMine = async (job: JobRecord) => {
-            if (await this.isMine(key)) await this.records.write(key, job);
+            const now = await this.records.read(key);
+            // A claim that never started work, landed late over this one, does not take it away
+            if (now?.owner === this.owner || (now?.state === "working" && !now.started)) {
+                await this.records.write(key, job);
+            }
         };
         const working = () => ({ ...this.note("working"), started: true });
         const beat = setInterval(() => {

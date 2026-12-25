@@ -422,7 +422,7 @@ describe("a long job", () => {
         const { work, finish } = held();
         await server().ask("a", work);
         await tick();
-        const theirs: JobRecord = { state: "working", owner: "other", beat: clock.now };
+        const theirs: JobRecord = { state: "working", owner: "other", beat: clock.now, started: true };
         notes.set("a", theirs);
         await new Promise<void>((resolve) => {
             setTimeout(resolve, 20);
@@ -430,6 +430,38 @@ describe("a long job", () => {
         finish();
         await tick();
         expect(notes.get("a")).toEqual(theirs);
+    });
+
+    it("keeps its note when a claim that never started lands on it", async () => {
+        const { server, notes, clock } = shared();
+        const { work, finish } = held();
+        await server().ask("a", work);
+        await tick();
+        notes.set("a", { state: "working", owner: "late", beat: clock.now });
+        finish();
+        await tick();
+        expect(notes.get("a")).toMatchObject({ state: "done" });
+    });
+
+    it("does not answer a later request with an end it could not note", async () => {
+        const { server, records, notes } = shared();
+        const write = records.write.bind(records);
+        const jobs = server();
+        const { work, finish } = held();
+        await jobs.ask("a", work);
+        await tick();
+        records.write = () => Promise.reject(new Error("down"));
+        finish();
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 20);
+        });
+        records.write = write;
+        // Another server did it over and said so: the note is gone, and this is a new request
+        notes.delete("a");
+        expect(await jobs.ask("a", work)).toBe("working");
+        expect(work).toHaveBeenCalledTimes(2);
+        finish();
+        await tick();
     });
 
     it("is not started on a claim that took longer to note than others wait", async () => {
