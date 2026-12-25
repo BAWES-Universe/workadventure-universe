@@ -410,6 +410,7 @@ const mapEditor: BaseTranslation = {
                         "{server} não a aceitou. Copie a chave de novo e tente outra vez. A chave anterior continua salva.",
                     keyOnAppPage: "Troque-a na página do próprio app, em Apps.",
                     replaceKey: "Trocar chave",
+                    headersForNewAddress: "O endereço mudou: digite os cabeçalhos extras novamente ou remova-os.",
                 },
             },
         },

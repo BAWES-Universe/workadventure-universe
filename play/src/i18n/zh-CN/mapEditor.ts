@@ -18,6 +18,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     keyDidntWork: "{server} 未接受该密钥。请重新复制后再试。原来的密钥仍然保存着。",
                     keyOnAppPage: "请在“Apps”中该应用的页面更换。",
                     replaceKey: "更换密钥",
+                    headersForNewAddress: "地址已更改，请重新输入额外的请求头，或将其删除。",
                 },
             },
         },

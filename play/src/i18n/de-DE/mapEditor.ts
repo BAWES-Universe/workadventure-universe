@@ -463,6 +463,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                         "{server} hat ihn nicht angenommen. Kopiere den Schlüssel erneut und versuche es noch einmal. Dein bisheriger Schlüssel bleibt gespeichert.",
                     keyOnAppPage: "Ersetze ihn auf der Seite der App unter Apps.",
                     replaceKey: "Schlüssel ersetzen",
+                    headersForNewAddress:
+                        "Die Adresse hat sich geändert. Gib die zusätzlichen Header erneut ein oder entferne sie.",
                 },
             },
         },

@@ -1287,6 +1287,7 @@ const mapEditor: BaseTranslation = {
                         "{server:string} didn't accept it. Copy the key again, then try once more. The key you had is still saved.",
                     keyOnAppPage: "Replace it on the app's own page, in Apps.",
                     replaceKey: "Replace key",
+                    headersForNewAddress: "The address changed, so enter the extra headers again, or remove them.",
                     asksForSignIn: "{server:string} now asks for a sign-in. Edit server to add one.",
                     toCheck: "{count:number} to check",
                     sorted: "{server:string}'s {tools:string} are sorted by what they do. For each heading, pick whether {bot:string} uses those tools right away, asks first, or never.",

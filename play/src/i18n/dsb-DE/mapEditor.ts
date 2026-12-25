@@ -215,6 +215,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                         "{server} jen njejo akceptěrował. Kopěrujśo kluc znowego a wopytajśo hyšći raz. Waš dotychměst kluc wóstanjo skłaźony.",
                     keyOnAppPage: "Wuměńśo jen na boku nałoženja w Apps.",
                     replaceKey: "Kluc wuměniś",
+                    headersForNewAddress:
+                        "Adresa jo se změniła. Zapódajśo pśidatne header hyšći raz abo wótwónoźćo je.",
                 },
             },
         },

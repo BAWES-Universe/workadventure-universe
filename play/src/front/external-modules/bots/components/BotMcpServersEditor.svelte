@@ -46,6 +46,8 @@
     let modalOauthClientSecret = "";
     let modalOauthScopes = "";
     let modalHeaders: { key: string; value: string }[] = [];
+    // The saved header values were emptied because the address changed, to be typed again for the new one
+    let headersAskedAgain = false;
     let modalLoading = false;
     let modalError: string | null = null;
 
@@ -145,6 +147,7 @@
         modalOauthClientSecret = "";
         modalOauthScopes = "";
         modalHeaders = [];
+        headersAskedAgain = false;
         modalError = null;
         showModal = true;
     }
@@ -163,6 +166,7 @@
         modalOauthClientSecret = "";
         modalOauthScopes = "";
         modalHeaders = server.headers ? Object.entries(server.headers).map(([key, value]) => ({ key, value })) : [];
+        headersAskedAgain = false;
         modalError = null;
         showModal = true;
 
@@ -214,6 +218,43 @@
         _prevOauthServerUrl = null;
     }
 
+    const addressOf = (url: string): string => {
+        try {
+            return new URL(url).href;
+        } catch {
+            return url;
+        }
+    };
+
+    /**
+     * Extra headers were given for one address, so a new one does not get them unasked: their saved values are emptied for the
+     * person to type again (or remove the row). Going back to the old address brings them back. True = ask before saving.
+     */
+    function headersMustBeGivenAgain(): boolean {
+        const saved: Record<string, string> = editingServer?.headers ?? {};
+        const moved = !!editingServer && addressOf(modalServerUrl.trim()) !== addressOf(editingServer.serverUrl);
+        const isSaved = (key: string) => Object.prototype.hasOwnProperty.call(saved, key);
+        if (!moved) {
+            if (headersAskedAgain) {
+                modalHeaders = modalHeaders.map((h) =>
+                    isSaved(h.key) && !h.value ? { key: h.key, value: saved[h.key] } : h
+                );
+                headersAskedAgain = false;
+            }
+            return false;
+        }
+        const waiting = modalHeaders.some(
+            (h) => isSaved(h.key) && (headersAskedAgain ? !h.value.trim() : h.value === saved[h.key])
+        );
+        if (waiting && !headersAskedAgain) {
+            modalHeaders = modalHeaders.map((h) =>
+                isSaved(h.key) && h.value === saved[h.key] ? { key: h.key, value: "" } : h
+            );
+            headersAskedAgain = true;
+        }
+        return waiting;
+    }
+
     async function handleSaveServer() {
         // Validate
         if (!modalName.trim()) {
@@ -222,6 +263,10 @@
         }
         if (!modalServerUrl.trim()) {
             modalError = "Server URL is required";
+            return;
+        }
+        if (headersMustBeGivenAgain()) {
+            modalError = $LL.mapEditor.edit.bots.page.tools.headersForNewAddress();
             return;
         }
 

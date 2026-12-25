@@ -29,6 +29,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                         "{server} no l'ha acceptada. Torna a copiar la clau i prova-ho de nou. La clau que tenies continua desada.",
                     keyOnAppPage: "Substitueix-la a la pàgina de l'aplicació, a Apps.",
                     replaceKey: "Substitueix la clau",
+                    headersForNewAddress:
+                        "L'adreça ha canviat: torna a introduir les capçaleres addicionals o elimina-les.",
                 },
             },
         },

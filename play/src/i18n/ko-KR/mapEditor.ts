@@ -448,6 +448,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                         "{server}이(가) 이 키를 받지 않았습니다. 키를 다시 복사해 시도하세요. 이전 키는 그대로 저장되어 있습니다.",
                     keyOnAppPage: "Apps의 해당 앱 페이지에서 교체하세요.",
                     replaceKey: "키 교체",
+                    headersForNewAddress: "주소가 바뀌었으니 추가 헤더를 다시 입력하거나 삭제하세요.",
                 },
             },
         },

@@ -21,6 +21,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                         "{server} no la aceptó. Copia la clave otra vez y vuelve a intentarlo. La clave que tenías sigue guardada.",
                     keyOnAppPage: "Sustitúyela en la página de la aplicación, en Apps.",
                     replaceKey: "Sustituir clave",
+                    headersForNewAddress:
+                        "La dirección ha cambiado: vuelve a introducir las cabeceras adicionales o quítalas.",
                 },
             },
         },

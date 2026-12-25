@@ -453,6 +453,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                         "{server} がこのキーを受け付けませんでした。もう一度コピーしてお試しください。以前のキーは保存されたままです。",
                     keyOnAppPage: "「Apps」のアプリのページで入れ替えてください。",
                     replaceKey: "キーを入れ替える",
+                    headersForNewAddress: "アドレスが変わったため、追加ヘッダーを入力し直すか、削除してください。",
                 },
             },
         },

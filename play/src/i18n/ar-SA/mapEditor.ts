@@ -476,6 +476,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                         "لم يقبله {server}. انسخ المفتاح من جديد ثم حاول مرة أخرى. ما زال مفتاحك السابق محفوظًا.",
                     keyOnAppPage: "استبدله من صفحة التطبيق نفسه في التطبيقات.",
                     replaceKey: "استبدال المفتاح",
+                    headersForNewAddress: "تغيّر العنوان، لذا أدخل الترويسات الإضافية من جديد، أو احذفها.",
                 },
                 voice: {
                     title: "الصوت",

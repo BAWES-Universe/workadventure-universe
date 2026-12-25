@@ -476,6 +476,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                         "{server} ne l’a pas acceptée. Copiez de nouveau la clé puis réessayez. Votre ancienne clé est toujours enregistrée.",
                     keyOnAppPage: "Remplacez-la sur la page de l’application, dans Apps.",
                     replaceKey: "Remplacer la clé",
+                    headersForNewAddress:
+                        "L’adresse a changé : saisissez à nouveau les en-têtes supplémentaires, ou retirez-les.",
                 },
             },
         },
