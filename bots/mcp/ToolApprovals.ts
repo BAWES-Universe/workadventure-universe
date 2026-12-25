@@ -24,7 +24,6 @@ import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } 
 import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
-import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
 import { HANDS_CLICK_FINGERPRINT } from './HandsClickCard';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
@@ -201,8 +200,9 @@ interface Card {
     lineTitle?: string;
 }
 
-/** A card of the built-in file actions (a job that uses the person's file, the computer being off for it): its words name the file, the job and the brief. */
-const isFileCard = (card: Card): boolean => card.facts.action.toolFingerprint === COMPUTER_FILE_JOB_FINGERPRINT || card.facts.action.toolFingerprint === COMPUTER_FILE_OFF_FINGERPRINT;
+/** Cards an older version showed for a chat file going to the computer. Nothing makes one now, but one still in a chat names the file, so where it may be sent stays ruled. */
+const OLD_FILE_CARDS: ReadonlySet<string> = new Set(['universe-computer-file-job-v1', 'universe-computer-file-off-v1']);
+const isFileCard = (card: Card): boolean => OLD_FILE_CARDS.has(card.facts.action.toolFingerprint);
 const isClickCard = (card: Card): boolean => card.facts.action.toolFingerprint === HANDS_CLICK_FINGERPRINT;
 /** A card that shows the person's own things (their file, job, or what is filled in on a page): only for a chat still only theirs. */
 const isPrivateCard = (card: Card): boolean => isFileCard(card) || isClickCard(card);

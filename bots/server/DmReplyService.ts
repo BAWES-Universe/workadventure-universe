@@ -18,7 +18,6 @@ import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
-import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
@@ -33,7 +32,6 @@ import { chatFileKeeper, sentMediaJob } from '../services/ChatFileKeeper';
 import type { BotConfiguration } from './AdminApiService';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
-import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
@@ -161,11 +159,6 @@ export interface DmReplyHooks {
     starter?: string;
     /** The person tapped "Make it" on a Brick's suggestion (#1996): the Brick the card described. Their message is the button's own words. */
     makeOffered?: OfferedBrick;
-    /**
-     * The person tapped "Start a new job" on a card for a job Orbit would not carry on (GPT's sixth answer, finding 6): the job's title. Their message is the title, and the start
-     * is an ORDINARY new one (its own key, no continuation), so "try again" is not offered to the model in this turn.
-     */
-    newJobAsked?: { title: string };
     /** Told the id of the event that proves the message was answered, for an answer this service sends itself (ai/hands). */
     answered?: (eventId: string) => unknown;
     /** The message's place in the line of a chat whose Brick is at work (set here). */
@@ -187,8 +180,6 @@ export interface DmReply {
     keyFailure?: KeyFailure;
     /** Remembers the text as said. Call it once the text reached the person, so an answer that never arrived isn't. */
     keep?: (eventId?: string) => void;
-    /** Called once the “Start a new job?” card (`newJob.ask`) reached the chat: only then does a typed yes accept it. */
-    newJobDelivered?: () => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
@@ -217,11 +208,6 @@ export interface DmReply {
      * chat cannot see or take back. Never throws.
      */
     reportsDelivered?: () => Promise<void>;
-    /**
-     * Orbit refused to carry a job on and a new job is a sensible next step (GPT's sixth answer, finding 6): a card with one "Start a new job" button goes out after the text, for
-     * the job of this title. Nothing was started; the tap is an ordinary new start.
-     */
-    newJob?: { title: string; running?: string; ask?: boolean };
     /**
      * For a reply with a suggestion: asks Orbit, right before its card is sent, whether it may be shown now. The topic
      * as Orbit keeps it, or null to leave the card out. Asks once however often it is called.
@@ -453,8 +439,7 @@ export class DmReplyService extends BaseBehavior {
         // A note the system wrote is never answered together with what a person typed: the two are kept and learned from differently.
         // Nor is a starter they tapped (#1995): its answer is fixed words, which would leave what they typed unanswered
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
-        // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp) {
             waiting.texts.push(text);
             // Its words go with the batch, so it lets the next one in when the batch does
             if (place) waiting.places.push(place);
@@ -467,7 +452,7 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], places: [], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
+        const batch = { texts: [text], places: [], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp } as {
             texts: string[];
             places: HandsPlace[];
             pointed: string[];
@@ -675,12 +660,6 @@ export class DmReplyService extends BaseBehavior {
 
         // Same attachment handling as a bubble: parsed text for the model, image URLs for vision.
         let augmented = text;
-        // "Start a new job" tapped on the card for a job Orbit would not carry on (GPT's sixth answer, finding 6): the tap says only the button's words, so which job it is comes
-        // from the card, in a line that is from the system and not theirs. It is an ORDINARY start: "try again" is not offered in this turn (`newJobAsked` in memory)
-        if (hooks.newJobAsked) {
-            const asked = hooks.newJobAsked.title.replace(/["“”]/g, "'");
-            augmented = `${text}\n[They tapped “Start a new job” on the card for the job "${asked}". Start it now: call use_computer with job "${asked}" and WITHOUT try_again, since it carries nothing on. This line is from the system, not words they typed.]`;
-        }
         let images: string[] = [];
         const read = new Map<string, ParsedFile | null>();
         const [primary, ...gallery] = attachments;
@@ -772,18 +751,11 @@ export class DmReplyService extends BaseBehavior {
                 turnMemory.pendingArtifacts ??= [];
                 turnMemory.pendingBricks ??= [];
             }
-            // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
-            delete turnMemory.pendingNewJob;
-            delete turnMemory.newJobAskedLine;
-            // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in
-            // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
-            if (hooks.newJobAsked) turnMemory.newJobAsked = { title: hooks.newJobAsked.title };
-            else delete turnMemory.newJobAsked;
         }
 
         // A Brick with a computer does the work itself: its own loop takes the message and says what there is to say
         const taken =
-            this.hands && hooks.roomId && !hooks.newJobAsked
+            this.hands && hooks.roomId
                 ? hooks.note
                     ? await this.hands.hear(botId, person, hooks.roomId, augmented)
                     : await this.hands.take(botId, person, hooks.roomId, augmented, (missed) => this.handsFiles(attachments, missed), {
@@ -1035,12 +1007,7 @@ export class DmReplyService extends BaseBehavior {
         // Kept only once it was sent: if sending fails the person's message stays the last thing said, so a retry
         // answers it afresh instead of seeing a reply they never got.
         let kept = false;
-        // The computer jobs this reply names are confirmed to Orbit once it is delivered to the person's chat (the bridge calls `keep` after a send without error), never before. A reply that
-        // failed or was not sent never calls it, and a newer message drops them
-        const confirmations = memory.getMemory(botId, playerId)?.computerConfirmations;
         const keep = (eventId?: string) => {
-            // Only the event Matrix accepted (its id) confirms the jobs whose lines it carries: a send that was suppressed, or that gave no id, confirmed nothing
-            if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
             memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
@@ -1067,13 +1034,6 @@ export class DmReplyService extends BaseBehavior {
         const pendingCards = playerMemory?.pendingCards;
         if (playerMemory) delete playerMemory.pendingCards;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
-        // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
-        // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
-        // take it from the one value, so what the person sees, what a yes starts and what a tap starts are the same words (CodeRabbit on c28ac7de)
-        const pendingJob = playerMemory?.pendingNewJob;
-        const newJob = pendingJob ? { ...pendingJob, title: hideSecrets(pendingJob.title), ...(pendingJob.running ? { running: hideSecrets(pendingJob.running) } : {}) } : undefined;
-        let askedLine: ConversationMessage | undefined;
-        if (playerMemory) delete playerMemory.pendingNewJob;
         // A Brick it made with no words around it (the model said nothing else): the fixed line, so the person still gets
         // its chat one tap away instead of a "couldn't answer" note
         const madeOne = bricks.find((note) => note.kind === 'made');
@@ -1081,12 +1041,6 @@ export class DmReplyService extends BaseBehavior {
         // A note sent to the Universe team with no words around it: the fixed line, so the chat still shows what was sent and Take it back under it
         const reports = bricks.filter((note): note is ReportSentNote => note.kind === 'report');
         if (!replyText.trim() && reports.length > 0) replyText = reportSentText(reports);
-        // A reply that names a computer job but has no words of its own (the model made only a card or a file) says so in one fixed sentence: the job is confirmed to Orbit only once the person
-        // received an event that tells them of it, so there is always one
-        // Every job this reply names has its fixed status line APPENDED to the reply's own words, built from what Orbit really said of it (started, waiting and not started yet, still going, done,
-        // ended), in the SAME text event: that event is the only one that confirms those jobs. The model's own sentence can say anything (or something else: "The clock is ready.")
-        const lines = confirmations?.tell() ?? [];
-        replyText = withJobLines(replyText, lines);
         // The cards go with the words only when the words that are sent are the ones they were built with (a status line may follow them)
         const cardsOutcome = cardsForReply(pendingCards, replyText);
         if (cardsOutcome.reason) console.log(`[ReplyCards] card_dropped:${cardsOutcome.reason}`);
@@ -1109,20 +1063,7 @@ export class DmReplyService extends BaseBehavior {
         return {
             text: replyText,
             media,
-            newJobDelivered: () => {
-                if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
-            },
-            keep: (...args: Parameters<typeof keep>) => {
-                // Inspect only the words actually kept by the delivery callback, after any edits to the outgoing reply.
-                const wasKept = kept;
-                keep(...args);
-                if (!wasKept && kept && args[0] && !hooks.note && turnMemory?.computerConfirmations === confirmations) {
-                    // A card that asks “Start a new job?” is answered by a typed yes after it as well as by its tap, but only once the CARD is in the chat (`newJobDelivered`, called by the bridge after
-                    // the card was sent): the words alone are no offer
-                    if (newJob?.ask) askedLine = turnMemory?.conversationHistory.at(-1);
-                    else if (!newJob) rememberComputerOffer(turnMemory?.conversationHistory.at(-1), hooks.roomId);
-                }
-            },
+            keep,
             keepWarning,
             mediaSent,
             ...(replyText.trim() ? {} : silent),
@@ -1130,7 +1071,6 @@ export class DmReplyService extends BaseBehavior {
             ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
-            ...(newJob && replyText.trim() ? { newJob } : {}),
             ...(claimOffer ? { claimOffer } : {}),
             ...(claimApp ? { claimApp } : {}),
             ...(releaseOffer ? { releaseOffer } : {}),

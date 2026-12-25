@@ -72,7 +72,7 @@ function build(talker: string | undefined, orbit: (botId: string, asker?: { aske
         isConfigured: () => true,
         getAIProviderCredentials: vi.fn().mockResolvedValue(served()),
         getBotAiCredentials: vi.fn(async (botId: string, asker?: { asker: string; roomUrl?: string }) => orbit(botId, asker)),
-        computerIsOn: vi.fn(async () => false),
+        computerState: vi.fn(async () => ({ on: false })),
         appsOfferableFor: vi.fn(async () => null),
         brickOffersFor: vi.fn(async () => null),
         reportAiHealth: vi.fn().mockResolvedValue(undefined),

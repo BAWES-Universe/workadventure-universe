@@ -16,8 +16,6 @@ import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation,
 import { brickLimitFrom } from '../ai/BrickLimit';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
-import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
-import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
 
 // Optional Sentry integration (uncomment if @sentry/node is installed)
 // import * as Sentry from '@sentry/node';
@@ -599,7 +597,6 @@ const COMPUTER_FINISH_TIMEOUT_MS = 6 * 60_000;
  */
 export const COMPUTER_START_TIMEOUT_MS = 6 * 60_000;
 /** How long the confirmation of a start waits for Orbit: it is best effort, and never holds an answer to the person for long. */
-const ACK_TIMEOUT_MS = 5000;
 /** When Orbit cannot look up who the question is about it answers 503 `retry: true`: the question is asked again after each of these waits (ms), then it is unknown. */
 const COMPUTER_STARTED_RETRY_MS = [1000, 2000];
 /** The header a start carries its own key in, and the query parameter the read asks for it by (Orbit's contract: ^[A-Za-z0-9_-]{8,64}$, a uuid fits). */
@@ -1997,17 +1994,6 @@ export class AdminApiService {
         }
     }
 
-    /** Is this Brick's computer on for its owner (#2000)? Read only: it never makes or wakes anything. False when Orbit cannot be asked. */
-    async computerIsOn(viaBotId: string, userId: string): Promise<boolean> {
-        try {
-            const response = await this.brickCall<{ on?: unknown; available?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs`, undefined, { userId });
-            return response.data?.available === true && response.data?.on === true;
-        } catch (error) {
-            console.warn("[AdminApiService] Could not read a Brick's computer:", error instanceof Error ? error.message : error);
-            return false;
-        }
-    }
-
     /** One call about a long review (file reading, step 8). Never throws: Orbit not answering is `unavailable`, and nothing is then claimed about the review. */
     private async reviewCall(method: 'get' | 'post', path: string, body?: unknown, params?: Record<string, string>): Promise<ReviewAnswer> {
         try {
@@ -2052,49 +2038,17 @@ export class AdminApiService {
     }
 
     /**
-     * The same read, with the job "try again" would carry on (piece 8, `retry=1`): the person's latest ended job on this Brick that failed as ours or that we ended, or null (none, or an
-     * Orbit that does not say). One request. Read only. Off and no job when Orbit cannot be asked.
+     * Whether this Brick's computer is on for its owner, and whether one could be given (#2000). Read only: it never makes or wakes anything.
+     * Off when Orbit cannot be asked (`read` says which).
      */
-    async computerState(viaBotId: string, userId: string): Promise<{ on: boolean; retry: RetryJob | null; available?: boolean; jobs?: ComputerJobsNow | null; read?: boolean }> {
+    async computerState(viaBotId: string, userId: string): Promise<{ on: boolean; available?: boolean; read?: boolean }> {
         try {
-            // `jobs=1` (the Brick chat audit, 26 Nov): the person's jobs on this Brick, live and lately ended, for the note the Brick gets with every message. An Orbit without it sends none
-            const response = await this.brickCall<{ on?: unknown; available?: unknown; retry?: unknown; jobs?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs`, undefined, { userId, retry: '1', jobs: '1' });
+            const response = await this.brickCall<{ on?: unknown; available?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs`, undefined, { userId });
             const available = response.data?.available === true;
-            const on = available && response.data?.on === true;
-            return { on, retry: on ? retryJobOf(response.data?.retry) : null, available, jobs: on ? computerJobsNowOf(response.data?.jobs) : null, read: true };
+            return { on: available && response.data?.on === true, available, read: true };
         } catch (error) {
             console.warn("[AdminApiService] Could not read a Brick's computer:", error instanceof Error ? error.message : error);
-            return { on: false, retry: null, available: false, jobs: null, read: false };
-        }
-    }
-
-    /**
-     * The ended jobs of this person on this Brick that Orbit would carry on, newest first (GPT seventh note, E): what "which job do you mean?" lists when "try again" is said and no job is
-     * named for the turn. Orbit's `ended` (`{ id, title, how, endedAt, continuable }` each, asked for up to 5): only the ones with `continuable: true` are offered (Orbit still decides after the
-     * pick). An Orbit that sends no `ended` list is answered with the one `retry` job it names. `null` when Orbit cannot be asked or the computer is not on (nothing is listed, and nothing is
-     * started either way). One request, read only.
-     */
-    async computerEndedJobs(viaBotId: string, userId: string): Promise<Array<{ id: string; title: string; endedAt?: number }> | null> {
-        try {
-            const response = await this.brickCall<{ on?: unknown; available?: unknown; retry?: unknown; ended?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs`, undefined, { userId, retry: '1', ended: '5' });
-            if (!(response.data?.available === true && response.data?.on === true)) return null;
-            const jobs: Array<{ id: string; title: string; endedAt?: number }> = [];
-            if (Array.isArray(response.data.ended)) {
-                for (const raw of response.data.ended) {
-                    if (typeof raw !== 'object' || raw === null || (raw as { continuable?: unknown }).continuable !== true) continue;
-                    const one = retryJobOf({ ...raw, how: 'ended' });
-                    // When it ended (milliseconds), as Orbit says it (a time, or a number): the question that tells two jobs of one title apart says how long ago
-                    const rawEnd = (raw as { endedAt?: unknown }).endedAt;
-                    const endedAt = typeof rawEnd === 'number' ? rawEnd : typeof rawEnd === 'string' ? Date.parse(rawEnd) : NaN;
-                    if (one && !jobs.some((seen) => seen.id === one.id)) jobs.push({ id: one.id, title: one.title, ...(Number.isFinite(endedAt) && endedAt > 0 ? { endedAt } : {}) });
-                }
-                return jobs;
-            }
-            const single = retryJobOf(response.data.retry);
-            return single ? [{ id: single.id, title: single.title }] : [];
-        } catch (error) {
-            console.warn("[AdminApiService] Could not read a Brick's ended computer jobs:", error instanceof Error ? error.message : error);
-            return null;
+            return { on: false, available: false, read: false };
         }
     }
 
@@ -2315,50 +2269,6 @@ export class AdminApiService {
     }
 
     /**
-     * Says to Orbit that this game has seen the job of the start with this key (the answer named it, a look-up found it, or Orbit said `earlier` of it): it stops being unconfirmed, so
-     * it no longer stands in the way of the person's next start. Best effort and never throws: an ack that is lost only means the next start meets `earlier` once more. An Orbit
-     * that does not know it (400) or cannot look the person up (503) changes nothing. True when Orbit said it took the ack.
-     */
-    async ackComputerStart(viaBotId: string, userId: string, ack: { isGuest?: boolean; attempt: string }): Promise<boolean> {
-        try {
-            const response = await this.brickCall<{ ok?: unknown }>(
-                'post',
-                `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs`,
-                { action: 'start-ack', userId, ...(typeof ack.isGuest === 'boolean' ? { isGuest: ack.isGuest } : {}), attempt: ack.attempt },
-                undefined,
-                ACK_TIMEOUT_MS
-            );
-            return response.data?.ok === true;
-        } catch (error) {
-            console.warn('[AdminApiService] Could not confirm a computer start to Orbit:', error instanceof Error ? error.message : error);
-            return false;
-        }
-    }
-
-    /**
-     * Retires a start key that Orbit never saw (CodeRabbit on 24dea75c, item 4): the person asked for something ELSE while that key was still open, so the old request may never be
-     * sent again behind their back. Orbit marks the key (a tombstone, under the person's lock) so that a start with it is answered `retired`, never made. Same door as `start-ack`:
-     * `{ action: 'start-retire', userId, isGuest?, attempt }`. `{ retired: true }`: the key is dead. `{ retired: false }`: that start DID happen (Orbit has a job or an attempt for it), so it is
-     * looked up as before. `undefined`: Orbit cannot say (an Orbit without it, the call failed): nothing is assumed. Never throws.
-     */
-    async retireComputerStart(viaBotId: string, userId: string, retire: { isGuest?: boolean; attempt: string }): Promise<{ retired: boolean } | undefined> {
-        try {
-            const response = await this.brickCall<{ ok?: unknown; retired?: unknown }>(
-                'post',
-                `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs`,
-                { action: 'start-retire', userId, ...(typeof retire.isGuest === 'boolean' ? { isGuest: retire.isGuest } : {}), attempt: retire.attempt },
-                undefined,
-                ACK_TIMEOUT_MS
-            );
-            if (response.data?.ok !== true || typeof response.data.retired !== 'boolean') return undefined;
-            return { retired: response.data.retired };
-        } catch (error) {
-            console.warn('[AdminApiService] Could not retire a computer start at Orbit:', error instanceof Error ? error.message : error);
-            return undefined;
-        }
-    }
-
-    /**
      * Starts a job on the Brick's computer for its owner (#2000). Throws when Orbit cannot be reached. Every start carries a key of its own (`startKey`, one random id
      * per start), which Orbit keeps with the job it makes. A start whose answer did not come back whole (it took longer than we wait, a gateway cut it, the connection
      * was reset or broken, or a server or proxy answered 5xx: see `mayHaveStarted`) is not a failure of the computer when Orbit says that the job of THIS key was made.
@@ -2531,12 +2441,6 @@ export class AdminApiService {
         }
     }
 
-    /** Whether the steps an app has taken in one answer already cost what the job would on the computer, so the Brick should look again at the way. Throws when Orbit cannot be reached. */
-    async reviewAppSteps(viaBotId: string, userId: string, app: string, steps: number): Promise<boolean> {
-        const response = await this.brickCall<{ review?: unknown }>('post', `api/bots/${encodeURIComponent(viaBotId)}/computer-route-review`, { userId, app, steps });
-        return response.data?.review === true;
-    }
-
     /** The job as Orbit has it (#2000), with its control generation when Orbit gives one; null only when Orbit says it is not there (404). Any other failure throws, so the runner asks again rather than take a hiccup for a deleted job. */
     async getComputerJob(viaBotId: string, jobId: string): Promise<{ id: string; status: string; control: string; generation?: number; ownerEpoch?: number; finishPending?: { outcome: 'done' | 'failed'; cause?: 'ours' | 'agent'; why?: string; turns?: number[]; run?: string; generation?: number } | null; resumed?: boolean; askAgain?: boolean; restarts?: number; restartAsk?: { kind: 'details' | 'signin' | 'upload' | 'pay' | 'submit' | 'answer' | 'person'; what: string | null; where: string | null }; notes?: Array<{ seq: number; text: string }>; /** A job the Brick does itself: how long a question to the person waits. */ answerMinutes?: number; endedBy?: string; pausedWhy?: string; queuedFor?: string } | null> {
         try {
@@ -2693,41 +2597,6 @@ export class AdminApiService {
             throw error;
         });
         return { status: response.status, data: response.data && typeof response.data === 'object' ? response.data : {} };
-    }
-
-    /** One call to a computer's broker route in Orbit that answers with JSON (prepare, cancel): the status is passed on, never thrown for a 4xx or 5xx. */
-    async computerBroker(jobId: string, step: 'prepare' | 'cancel' | 'bring', body: Record<string, unknown>, timeoutMs?: number): Promise<{ status: number; data: Record<string, unknown> }> {
-        const response = await this.brickCall<Record<string, unknown>>('post', `api/computer/jobs/${encodeURIComponent(jobId)}/${step}`, body, undefined, timeoutMs).catch((error: unknown) => {
-            if (axios.isAxiosError(error) && error.response) return error.response as AxiosResponse<Record<string, unknown>>;
-            throw error;
-        });
-        return { status: response.status, data: response.data ?? {} };
-    }
-
-    /**
-     * Opens a computer's turn in Orbit as a stream: `turn` sends the agent a message, `stream` reconnects to the turn it is on. A 200 is
-     * the events; any other answer is its JSON ({ reason, responseId? }). Throws when Orbit cannot be reached.
-     */
-    async computerOpenTurn(
-        jobId: string,
-        step: 'turn' | 'stream',
-        input: string | null,
-        signal: AbortSignal,
-        epoch?: number
-    ): Promise<{ ok: true; body: ReadableStream<Uint8Array> } | { ok: false; status: number; reason: string; responseId?: string; superseded?: true }> {
-        const botServiceToken = process.env.BOT_SERVICE_TOKEN;
-        if (!this.isConfigured() || !botServiceToken) throw new Error('Orbit is not set up for Bricks');
-        // The ownership epoch the runner holds the job under: in the body of a turn, in the query of a reconnect (a GET has no body)
-        const address = resolveAdminApiEndpoint(this.adminApiUrl, `api/computer/jobs/${encodeURIComponent(jobId)}/${step}`);
-        const answer = await fetch(step === 'stream' && epoch !== undefined ? `${address}${address.includes('?') ? '&' : '?'}epoch=${epoch}` : address, {
-            method: step === 'turn' ? 'POST' : 'GET',
-            headers: { Authorization: `Bearer ${botServiceToken}`, 'Cache-Control': 'no-store', ...(step === 'turn' ? { 'Content-Type': 'application/json' } : {}), Accept: 'text/event-stream' },
-            ...(step === 'turn' ? { body: JSON.stringify({ input, ...(epoch === undefined ? {} : { epoch }) }) } : {}),
-            signal,
-        });
-        if (answer.ok && answer.body) return { ok: true, body: answer.body };
-        const data = (await answer.json().catch(() => ({}))) as { reason?: unknown; responseId?: unknown; run?: unknown };
-        return { ok: false, status: answer.status, reason: typeof data.reason === 'string' ? data.reason : 'failed', ...(typeof data.responseId === 'string' ? { responseId: data.responseId } : {}), ...(data.reason === 'stale' && data.run === 'superseded' ? { superseded: true as const } : {}) };
     }
 
     /** Has Orbit stop jobs that stopped renewing and try the ones in line again (#2000). Never throws. */
