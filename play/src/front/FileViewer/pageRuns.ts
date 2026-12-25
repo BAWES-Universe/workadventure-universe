@@ -4,9 +4,9 @@
  * and it would happen again each time its chat was opened.
  *
  * Each window of the game keeps its own note of what runs in it, with the time, refreshed while it is alive. A window
- * that is hidden or closed takes its note away; one that froze cannot. A note found at a later start that nobody
- * refreshes any more is from a game that did not end normally: its pages wait for a tap, as does a page the person
- * stopped.
+ * that is hidden or closed takes its note away; one that froze cannot. A note that nobody refreshes any more is from
+ * a game that did not end normally: its pages, and every page from their senders, wait for a tap, as does a page the
+ * person stopped.
  */
 const RUNNING = "universe.pages.running.";
 const HELD = "universe.pages.held";
@@ -72,17 +72,28 @@ function notesLeft(): string[] {
     }
 }
 
-/** Once per start of the game: what a window that stopped was running is held from now on. */
-function start(): void {
-    if (started) return;
-    started = true;
-    for (const key of notesLeft()) {
-        const left = readJson(key) as { at?: unknown; pages?: unknown } | null;
+type Note = { at?: unknown; pages?: unknown } | null;
+
+function otherNotes(): [string, Note][] {
+    return notesLeft()
+        .filter((key) => key !== note)
+        .map((key) => [key, readJson(key) as Note]);
+}
+
+/** What a window that stopped was running is held from now on. */
+function sweep(): void {
+    for (const [key, left] of otherNotes()) {
         // Another window of the game, still alive.
         if (typeof left?.at === "number" && Date.now() - left.at < STALE_MS) continue;
         hold(strings(left?.pages));
         write(key, undefined);
     }
+}
+
+function start(): void {
+    sweep();
+    if (started) return;
+    started = true;
     // For as long as the game is open: nothing to take off again.
     /* eslint-disable listeners/no-missing-remove-event-listener */
     window.addEventListener("pagehide", forgetNote);
@@ -91,10 +102,35 @@ function start(): void {
     /* eslint-enable listeners/no-missing-remove-event-listener */
 }
 
-/** Whether this page waits for a tap: it was stopped, or was running when the game stopped without closing. */
-export function isPageHeld(key: string): boolean {
+const senderMark = (from: string | undefined) => (from ? [`from:${from}`] : []);
+
+/**
+ * A game that froze and was started again at once leaves a note that still looks alive. Where such a note names this
+ * page or its sender, waits to see it beat again, and holds what it names if it does not.
+ */
+export function settlePage(key: string, from?: string): Promise<void> | undefined {
     start();
-    return heldPages().includes(key);
+    const wanted = [key, ...senderMark(from)];
+    const seen = otherNotes().filter(([, left]) => strings(left?.pages).some((page) => wanted.includes(page)));
+    if (seen.length === 0) return undefined;
+    return new Promise((resolve) => {
+        setTimeout(() => {
+            for (const [name, before] of seen) {
+                const now = readJson(name) as Note;
+                if (!now || now.at !== before?.at) continue;
+                hold(strings(now.pages));
+                write(name, undefined);
+            }
+            resolve();
+        }, BEAT_MS * 2 + 500);
+    });
+}
+
+/** Whether this page waits for a tap: it was stopped, or it or its sender was running when the game froze. */
+export function isPageHeld(key: string, from?: string): boolean {
+    start();
+    const held = heldPages();
+    return [key, ...senderMark(from)].some((page) => held.includes(page));
 }
 
 export function holdPage(key: string): void {
@@ -111,14 +147,16 @@ export function releasePage(key: string): void {
 }
 
 /** Notes that a page runs, until the function it returns is called. */
-export function runningPage(key: string): () => void {
+export function runningPage(key: string, from?: string): () => void {
     start();
-    mine.push(key);
+    const pages = [key, ...senderMark(from)];
+    mine.push(...pages);
     keepNote();
+    let over = false;
     return () => {
-        const at = mine.indexOf(key);
-        if (at < 0) return;
-        mine.splice(at, 1);
+        if (over) return;
+        over = true;
+        for (const page of pages) mine.splice(mine.indexOf(page), 1);
         keepNote();
     };
 }

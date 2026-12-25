@@ -1,0 +1,81 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { keepTyping } from "../../../src/front/FileViewer/keepTyping";
+import { isPageHeld, settlePage } from "../../../src/front/FileViewer/pageRuns";
+
+describe("a game that froze and was started again at once", () => {
+    beforeEach(() => {
+        localStorage.clear();
+        vi.useFakeTimers();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    const leave = (key: string) =>
+        localStorage.setItem(key, JSON.stringify({ at: Date.now(), pages: ["$frozen", "from:sara"] }));
+
+    it("holds the page, and the sender's others, once the note is seen not to beat", async () => {
+        leave("universe.pages.running.dead");
+        const settled = settlePage("$other", "sara");
+        expect(settled).toBeDefined();
+        await vi.advanceTimersByTimeAsync(2500);
+        await settled;
+
+        expect(isPageHeld("$frozen")).toBe(true);
+        expect(isPageHeld("$other", "sara")).toBe(true);
+        expect(isPageHeld("$other", "omar")).toBe(false);
+    });
+
+    it("leaves alone what a live window runs", async () => {
+        leave("universe.pages.running.live");
+        const settled = settlePage("$frozen");
+        await vi.advanceTimersByTimeAsync(1000);
+        leave("universe.pages.running.live");
+        await vi.advanceTimersByTimeAsync(1500);
+        await settled;
+
+        expect(isPageHeld("$frozen")).toBe(false);
+    });
+});
+
+describe("a page's frame and the field you type in", () => {
+    let box: HTMLDivElement;
+    let frame: HTMLIFrameElement;
+    let field: HTMLInputElement;
+    let action: { destroy: () => void };
+
+    beforeEach(() => {
+        box = document.createElement("div");
+        frame = document.createElement("iframe");
+        field = document.createElement("input");
+        box.appendChild(frame);
+        document.body.append(box, field);
+        action = keepTyping(frame);
+    });
+    afterEach(() => {
+        action.destroy();
+        box.remove();
+        field.remove();
+    });
+
+    const pointer = (type: string, pointerType: string) =>
+        box.dispatchEvent(Object.assign(new Event(type), { pointerType }));
+
+    it("is out of reach while a field has the keyboard and the mouse is elsewhere", () => {
+        expect(frame.hasAttribute("inert")).toBe(false);
+        field.focus();
+        expect(frame.hasAttribute("inert")).toBe(true);
+        pointer("pointerenter", "mouse");
+        expect(frame.hasAttribute("inert")).toBe(false);
+        pointer("pointerleave", "mouse");
+        expect(frame.hasAttribute("inert")).toBe(true);
+    });
+
+    it("gives the field up on a first tap", () => {
+        field.focus();
+        pointer("pointerenter", "touch");
+        expect(frame.hasAttribute("inert")).toBe(true);
+        pointer("pointerdown", "touch");
+
+        expect(document.activeElement).not.toBe(field);
+        expect(frame.hasAttribute("inert")).toBe(false);
+    });
+});

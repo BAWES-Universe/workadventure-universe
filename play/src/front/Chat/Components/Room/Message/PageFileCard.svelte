@@ -1,5 +1,6 @@
 <script lang="ts">
     import { getContext, onDestroy } from "svelte";
+    import { readable } from "svelte/store";
     import LL from "../../../../../i18n/i18n-svelte";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import { bytesMatchKind, formatFileSize } from "../../../../FileViewer/fileKinds";
@@ -9,16 +10,21 @@
         openChatFileInViewer,
         openFileViewerKeys,
     } from "../../../../FileViewer/openFileViewer";
-    import { holdPage, isPageHeld, releasePage, runningPage } from "../../../../FileViewer/pageRuns";
+    import { keepTyping } from "../../../../FileViewer/keepTyping";
+    import { isOurFile } from "../../../../FileViewer/ownFiles";
+    import { holdPage, isPageHeld, releasePage, runningPage, settlePage } from "../../../../FileViewer/pageRuns";
+    import { onPageSlotFree, takePageSlot } from "../../../../FileViewer/pageSlots";
     import { decodeText } from "../../../../FileViewer/textFiles";
+    import { senderBlocked } from "../../../Services/ChatBlockSync";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
     import ViewableFileCard from "./ViewableFileCard.svelte";
     import { IconCode, IconDownload, IconFileTypeHtml, IconMaximize, IconPlayerStop } from "@wa-icons";
 
     /**
      * A web page file in the chat. A small one runs by itself, in the same locked box as the window's (htmlPage.ts). A
-     * big one says its size and waits for a tap. One that was stopped, or that the game did not close normally around
-     * (pageRuns.ts), waits too. A page well out of view is let go, and starts again when it is back.
+     * big one says its size and waits for a tap. So does one that was stopped or that the game did not close normally
+     * around (pageRuns.ts), one whose sender you blocked, one whose nearby file is not on our uploader, and one over a
+     * phone's limit (pageSlots.ts). A page well out of view is let go, and starts again when it is back.
      */
 
     /** Where the chat reads the file from: missing while it is held back or on its way. */
@@ -32,6 +38,9 @@
     const LINGER_MS = 10_000;
 
     const sender = getContext<MessageSenderInfo | undefined>(MESSAGE_SENDER_CONTEXT);
+    const theirs = sender && !sender.isMine ? sender : undefined;
+    const from = theirs ? theirs.uuid ?? theirs.chatId : undefined;
+    const blocked = theirs ? senderBlocked(theirs.chatId, theirs.uuid) : readable(false);
 
     let size: number | undefined;
     let srcdoc: string | undefined;
@@ -40,8 +49,13 @@
     /** Not something to show as a page (unreadable, or not text): the plain file card. */
     let plain = false;
     let tapped = false;
-    /** Stopped, or held since a start that did not close normally: it runs on a tap. */
-    let held = false;
+    /** Why it waits for a tap, when not for its size. */
+    let pause: "stopped" | "blocked" | "elsewhere" | "crowded" | undefined;
+    let wasBlocked = false;
+    let inView = false;
+    /** Gave its place to another page while out of view: it starts again when it is back. */
+    let evicted = false;
+    let release: (() => void) | undefined;
     /** Nothing is read or run until the card is about to be on screen. */
     let near = false;
     let abort: AbortController | undefined;
@@ -50,6 +64,9 @@
     let running = false;
     let done: (() => void) | undefined;
 
+    // Before `held`: a block sets `pause`, and what reads it has to run after.
+    $: onBlock($blocked);
+    $: held = pause !== undefined;
     $: wanted = asked === true || tapped;
     $: if (near && url) read(url, wanted).catch((error) => console.error(error));
     $: shownSize = size ?? deferred?.size;
@@ -61,16 +78,60 @@
     $: busy = wanted && !held;
     $: isOpen = url !== undefined && $openFileViewerKeys.has(`chat:${url}`);
 
-    const keyOf = () => `${name}|${size}`;
+    const keyOf = () => sender?.messageId ?? `${name}|${size}`;
+
+    const slot = {
+        inView: () => inView,
+        evict: () => {
+            tapped = false;
+            unload();
+            if (inView) pause = "crowded";
+            else evicted = true;
+        },
+    };
+
+    function resume(): void {
+        reading = undefined;
+        if (near && url) read(url, asked === true || tapped).catch((error) => console.error(error));
+    }
+
+    /** A block stops a running page; lifting it lets the page run by itself again. */
+    function onBlock(isBlocked: boolean): void {
+        if (isBlocked === wasBlocked) return;
+        wasBlocked = isBlocked;
+        if (isBlocked) {
+            pause = "blocked";
+            tapped = false;
+            unload();
+        } else if (pause === "blocked") {
+            pause = undefined;
+            resume();
+        }
+    }
+
+    const stopWaiting = onPageSlotFree(() => {
+        if (pause !== "crowded" || !inView) return;
+        pause = undefined;
+        resume();
+    });
 
     async function read(address: string, everything: boolean): Promise<void> {
         const key = `${everything}:${address}`;
-        if (reading === key || running || (held && !tapped)) return;
+        if (reading === key || running || (pause && !tapped)) return;
         reading = key;
         abort?.abort();
         const mine = new AbortController();
         abort = mine;
         try {
+            if (!everything && theirs?.nearby) {
+                const ours = await isOurFile(address);
+                if (mine.signal.aborted) return;
+                if (!ours) {
+                    // eslint-disable-next-line require-atomic-updates
+                    pause = "elsewhere";
+                    return;
+                }
+            }
             const response = await fetch(address, { signal: mine.signal });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             // Nearby chat's files are on a server: a big one is left there until asked for.
@@ -99,14 +160,26 @@
                 plain = true;
                 return;
             }
-            if (!tapped && isPageHeld(keyOf())) {
-                // eslint-disable-next-line require-atomic-updates
-                held = true;
-                return;
+            if (!tapped) {
+                await settlePage(keyOf(), from);
+                if (mine.signal.aborted) return;
+                if (isPageHeld(keyOf(), from)) {
+                    // eslint-disable-next-line require-atomic-updates
+                    pause = "stopped";
+                    return;
+                }
             }
             const page = pageFrameDocument(decodeText(new Uint8Array(bytes), bytes.byteLength).text);
+            release = takePageSlot(slot, tapped);
+            if (!release) {
+                // eslint-disable-next-line require-atomic-updates
+                pause = "crowded";
+                // eslint-disable-next-line require-atomic-updates
+                reading = undefined;
+                return;
+            }
             // Noted before the frame draws, so a page that freezes the game is known at the next start.
-            done = runningPage(keyOf());
+            done = runningPage(keyOf(), from);
             // Only one read reaches here: a newer one aborts this one first.
             // eslint-disable-next-line require-atomic-updates
             running = true;
@@ -121,12 +194,16 @@
     function load(): void {
         // A file the chat holds back says itself that it was asked for, and asks again if it did not come.
         if (notHere) {
+            if (pause) {
+                pause = undefined;
+                tapped = true;
+            }
             deferred?.load();
             return;
         }
         tapped = true;
-        if (!held) return;
-        held = false;
+        if (!pause) return;
+        pause = undefined;
         releasePage(keyOf());
         reading = undefined;
         if (url) read(url, true).catch((error) => console.error(error));
@@ -140,17 +217,20 @@
         srcdoc = undefined;
         running = false;
         reading = undefined;
+        release?.();
+        release = undefined;
     }
 
     function stop(): void {
         holdPage(keyOf());
-        held = true;
+        pause = "stopped";
         tapped = false;
         unload();
     }
 
     function whenNear(node: HTMLElement) {
         if (typeof IntersectionObserver === "undefined") {
+            inView = true;
             near = true;
             return {};
         }
@@ -158,8 +238,15 @@
         const observer = new IntersectionObserver((entries) => {
             const seen = entries[entries.length - 1].isIntersecting;
             clearTimeout(leaving);
-            if (seen) near = true;
-            else if (near)
+            inView = seen;
+            if (seen) {
+                near = true;
+                if (evicted || pause === "crowded") {
+                    evicted = false;
+                    pause = undefined;
+                    resume();
+                }
+            } else if (near)
                 leaving = setTimeout(() => {
                     near = false;
                     unload();
@@ -170,52 +257,6 @@
             destroy: () => {
                 clearTimeout(leaving);
                 observer.disconnect();
-            },
-        };
-    }
-
-    /**
-     * A page the person has clicked may pull the keyboard back for a few seconds, while they are typing in the chat:
-     * the field they went to gets it again. Only where there is no touch screen: a touch inside a frame cannot be told
-     * from the page's own doing.
-     */
-    function keepTyping(frame: HTMLIFrameElement) {
-        let over = false;
-        let field: HTMLElement | undefined;
-        let leftAt = 0;
-        let tabbedAt = 0;
-        const enter = () => (over = true);
-        const leave = () => (over = false);
-        const onFocusOut = (event: FocusEvent) => {
-            if (!(event.target instanceof HTMLElement)) return;
-            if (!event.target.matches("input, textarea, [contenteditable]")) return;
-            field = event.target;
-            leftAt = Date.now();
-        };
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === "Tab") tabbedAt = Date.now();
-        };
-        const onBlur = () => {
-            setTimeout(() => {
-                const mouseOnly =
-                    window.matchMedia?.("(pointer: fine)").matches &&
-                    !window.matchMedia("(any-pointer: coarse)").matches;
-                if (over || document.activeElement !== frame || !mouseOnly) return;
-                if (Date.now() - leftAt < 200 && Date.now() - tabbedAt > 500) field?.focus();
-            }, 0);
-        };
-        frame.addEventListener("pointerenter", enter);
-        frame.addEventListener("pointerleave", leave);
-        document.addEventListener("focusout", onFocusOut, true);
-        document.addEventListener("keydown", onKeyDown, true);
-        window.addEventListener("blur", onBlur);
-        return {
-            destroy: () => {
-                frame.removeEventListener("pointerenter", enter);
-                frame.removeEventListener("pointerleave", leave);
-                document.removeEventListener("focusout", onFocusOut, true);
-                document.removeEventListener("keydown", onKeyDown, true);
-                window.removeEventListener("blur", onBlur);
             },
         };
     }
@@ -232,7 +273,10 @@
         else open(false);
     }
 
-    onDestroy(unload);
+    onDestroy(() => {
+        stopWaiting();
+        unload();
+    });
 </script>
 
 {#if plain && url}

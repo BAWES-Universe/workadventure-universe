@@ -81,6 +81,33 @@ async function locationOf(bucket: string | undefined, fileUuid: string): Promise
 }
 
 /**
+ * Where the files this uploader hands out are read, besides its own path: the buckets' public links, or the start of their signed ones.
+ * The game runs a nearby chat web page by itself only from one of these.
+ */
+export async function fileAddresses(): Promise<string[]> {
+  const buckets: [string | undefined, string | undefined][] = [
+    [S3_CDN_USER_REFS_BUCKET, S3_CDN_USER_REFS_PUBLIC_URL],
+    [S3_CDN_BOT_GENS_BUCKET, S3_CDN_BOT_GENS_PUBLIC_URL],
+  ];
+  const addresses: string[] = [];
+  for (const [bucket, publicUrl] of buckets) {
+    if (publicUrl) {
+      addresses.push(`${publicUrl.replace(/\/+$/, "")}/`);
+      continue;
+    }
+    const provider = bucket ? getCdnProvider(bucket) : null;
+    if (!provider) continue;
+    try {
+      const signed = new URL(await provider.getSignedUrl("any"));
+      addresses.push(`${signed.origin}${signed.pathname.replace(/any$/, "")}`);
+    } catch (error) {
+      console.warn("Could not tell where a bucket's files are read", error);
+    }
+  }
+  return addresses;
+}
+
+/**
  * For a file kept in a bucket whose link is signed (it runs out), the uploader's own lasting link to it, written with the address this
  * uploader is reached at from outside: a bot server may know the uploader only by a name inside its network, which a browser cannot open.
  */
@@ -554,9 +581,10 @@ export class FileController {
   }
 
   config() {
-    this.App.get("/config", (req, res) => {
+    this.App.get("/config", async (req, res) => {
       res.json({
         cdnConfigured: isCdnConfigured(),
+        fileAddresses: await fileAddresses(),
       });
     });
   }

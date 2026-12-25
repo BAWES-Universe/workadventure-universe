@@ -23,6 +23,9 @@ vi.mock("../../../src/front/FileViewer/openFileViewer", async () => {
     const { writable } = await import("svelte/store");
     return { ...actions, openFileViewerKeys: writable(new Set<string>()) };
 });
+vi.mock("../../../src/front/FileViewer/ownFiles", () => ({
+    isOurFile: vi.fn((address: string) => Promise.resolve(!address.startsWith("https://elsewhere.test/"))),
+}));
 // Every text is the key it comes from, so the test reads the buttons by their test ids.
 vi.mock("../../../src/i18n/i18n-svelte", () => {
     const deep = (): unknown => new Proxy(() => "", { get: () => deep() });
@@ -30,6 +33,11 @@ vi.mock("../../../src/i18n/i18n-svelte", () => {
 });
 
 import PageFileCard from "../../../src/front/Chat/Components/Room/Message/PageFileCard.svelte";
+import {
+    MESSAGE_SENDER_CONTEXT,
+    type MessageSenderInfo,
+} from "../../../src/front/Chat/Components/Room/Message/messageSenderContext";
+import { blackListManager } from "../../../src/front/WebRtc/BlackListManager";
 import { PAGE_AUTO_BYTES, PAGE_SANDBOX } from "../../../src/front/FileViewer/htmlPage";
 
 const find = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
@@ -177,5 +185,84 @@ describe("a web page file in the chat", () => {
 
         await vi.waitFor(() => expect(find("fileCard")).not.toBeNull());
         expect(find("pageCardFrame")).toBeNull();
+    });
+});
+
+describe("when a web page file in the chat waits instead", () => {
+    let target: HTMLElement;
+    const cards: PageFileCard[] = [];
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        localStorage.clear();
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+
+    afterEach(() => {
+        cards.splice(0).forEach((card) => card.$destroy());
+        target.remove();
+        blackListManager.cancelBlackList("sara");
+        vi.unstubAllGlobals();
+    });
+
+    function mount(sender?: Partial<MessageSenderInfo>): void {
+        const context = sender
+            ? new Map([[MESSAGE_SENDER_CONTEXT, { name: "Sara", isMine: false, ...sender }]])
+            : undefined;
+        cards.push(
+            new PageFileCard({ target, context, props: { url: "https://elsewhere.test/week.html", name: "week.html" } })
+        );
+    }
+
+    const frames = () => document.querySelectorAll('[data-testid="pageCardFrame"]').length;
+
+    it("stops when you block its sender, and runs again when you lift the block", async () => {
+        answer("<p>hi</p>");
+        mount({ uuid: "sara", messageId: "$one" });
+        await vi.waitFor(() => expect(frames()).toBe(1));
+
+        blackListManager.blackList("sara");
+        await tick();
+        expect(frames()).toBe(0);
+        expect(find("pageCardLoad")).not.toBeNull();
+
+        blackListManager.cancelBlackList("sara");
+        await vi.waitFor(() => expect(frames()).toBe(1));
+    });
+
+    it("does not fetch a blocked sender's page until asked", async () => {
+        answer("<p>hi</p>");
+        blackListManager.blackList("sara");
+        mount({ uuid: "sara", messageId: "$one" });
+        await vi.waitFor(() => expect(find("pageCardLoad")).not.toBeNull());
+
+        expect(global.fetch).not.toHaveBeenCalled();
+        find("pageCardLoad")?.click();
+        await vi.waitFor(() => expect(frames()).toBe(1));
+    });
+
+    it("leaves a nearby file that is not on our uploader until asked", async () => {
+        answer("<p>hi</p>");
+        mount({ nearby: true, messageId: "$one" });
+        await vi.waitFor(() => expect(find("pageCardLoad")).not.toBeNull());
+
+        expect(frames()).toBe(0);
+        find("pageCardLoad")?.click();
+        await vi.waitFor(() => expect(frames()).toBe(1));
+    });
+
+    it("runs two at once on a touch screen, and the next on a tap or a free place", async () => {
+        vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+        answer("<p>hi</p>");
+        mount({ messageId: "$one" });
+        mount({ messageId: "$two" });
+        await vi.waitFor(() => expect(frames()).toBe(2));
+        mount({ messageId: "$three" });
+        await vi.waitFor(() => expect(find("pageCardLoad")).not.toBeNull());
+        expect(frames()).toBe(2);
+
+        find("pageCardStop")?.click();
+        await vi.waitFor(() => expect(frames()).toBe(2));
     });
 });
