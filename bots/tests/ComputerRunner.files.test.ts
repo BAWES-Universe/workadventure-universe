@@ -371,4 +371,38 @@ describe('a file the person gave a job that is already running', () => {
         await run(orbit, { ...NOTED, hasTurn: true, files: ['old.txt'] }, link);
         expect(seen.turns.join('\n')).toContain('Inputs/job-1/song.mp3');
     });
+
+    it('whose copy is still running when the time is up is left out: the job goes on', async () => {
+        const COPYING: BringAnswer = { ok: true, ready: [], pending: [], copying: ['song.mp3'], copyingAdded: ['song.mp3'] };
+        const { orbit, seen } = withNote([COPYING]);
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0], bringPollMs: 0, bringWaitMs: 0 } });
+        orbit.running = async () => [NOTED];
+        await runner.tick();
+        await runner.idle();
+        expect(seen.turns[0]).toContain('could not be put on the computer (song.mp3)');
+        expect(finishes(seen)).toMatchObject([{ outcome: 'done' }]);
+    });
+
+    it('that Orbit names as never copied is told to the agent (an answer that was lost loses nothing)', async () => {
+        const { orbit, seen } = withNote([{ ok: true, ready: [], pending: [], skipped: ['song.mp3'] }]);
+        await run(orbit, NOTED, link);
+        expect(seen.turns[0]).toContain('could not be put on the computer (song.mp3)');
+    });
+
+    it('copied by the look a job taken up again makes: its place goes with the next words', async () => {
+        const HEARD: BringAnswer = { ok: true, ready: [{ name: 'song.mp3', path: 'Inputs/job-1/song.mp3', added: true }], pending: [] };
+        const { orbit, seen } = withNote([ADDED_PENDING, HEARD, HEARD]);
+        await run(orbit, { ...NOTED, hasTurn: true, files: ['song.mp3'] }, link);
+        expect(seen.turns.join('\n').split('Inputs/job-1/song.mp3')).toHaveLength(2);
+    });
+
+    it('many files are brought a few links at a time', async () => {
+        const rows = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, name: `${id}.txt`, bytes: 1, store: { bucket: 'chat', fileId: id }, added: true as const }));
+        const copied = (names: typeof rows): BringAnswer => ({ ok: true, ready: names.map((row) => ({ name: row.name, path: `Inputs/job-1/${row.name}`, added: true })), pending: rows.filter((row) => !names.includes(row)) });
+        const { orbit, seen } = withNote([{ ok: true, ready: [], pending: rows }, copied(rows.slice(0, 4)), copied(rows.slice(0, 4)), copied(rows)]);
+        await run(orbit, NOTED, link);
+        expect(seen.brings.filter(Boolean).map((links) => Object.keys(links!))).toEqual([['a', 'b', 'c', 'd'], ['e', 'f']]);
+        for (const row of rows) expect(seen.turns[0]).toContain(`Inputs/job-1/${row.name}`);
+        expect(seen.turns[0]).not.toContain('could not be put on the computer');
+    });
 });

@@ -123,7 +123,7 @@ export interface RunnerOrbit {
 
 /** What Orbit answered to `bring`. */
 export type BringAnswer =
-    | { ok: true; ready: JobCopy[]; pending: Array<{ id: string; name: string; bytes: number; store: FileStoreLike | null; /** Given to the job after it was made: it goes on without it if the copy fails. */ added?: true }>; /** Files whose copy is running right now (one request copies a file; asking again without links tells how it is going). */ copying?: string[] }
+    | { ok: true; ready: JobCopy[]; pending: Array<{ id: string; name: string; bytes: number; store: FileStoreLike | null; /** Given to the job after it was made: it goes on without it if the copy fails. */ added?: true }>; /** Files whose copy is running right now (one request copies a file; asking again without links tells how it is going). */ copying?: string[]; /** Which of `copying` were given to the job after it was made. */ copyingAdded?: string[]; /** Added files that could not be copied, named on every ask. */ skipped?: string[] }
     | { ok: false; reason: string; file?: string; why?: string; added?: true };
 
 /** Where a chat file is kept (the same two shapes `linkOfStore` reads). */
@@ -254,7 +254,7 @@ export const WATCH_RULE_LOOK_ONLY =
     `The person may be watching your screen. Keep the page you are looking at in front. ${TARGET_RULE} For background work with no requested tab, bring the Home page to the front (open file:///usr/local/share/universe/home/index.html in a separate tab if its tab is gone). Never leave a blank tab in front.`;
 
 /** A file the person brought for this job, as it now lies on the computer (path from the home folder). */
-export type JobCopy = { name: string; path: string };
+export type JobCopy = { name: string; path: string; /** Given to the job after it was made. */ added?: true };
 
 /** A name in a line someone reads: no control character, line separator or direction mark, kept to one short line. */
 const fileName = (name: string): string => name.replace(/[\u0000-\u001f\u007f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ').trim().slice(0, 60) || 'the file';
@@ -374,8 +374,11 @@ const over = (status: string) => status === 'done' || status === 'stopped' || st
 /** How many jobs the runner remembers the note numbers of (the oldest is forgotten first): far more than it ever works on at once. */
 const NOTES_KEPT = 5000;
 
-/** The most added files of one job that are tried and left out in one look (a person gives them one message at a time). */
-const ADDED_FILES_MAX = 10;
+/** The most links Orbit takes in one ask (its `bring` route): more files than this are brought a few at a time. */
+const BRING_LINKS_MAX = 4;
+
+/** The most asks of one look, one for each batch of links or each added file left out (a person gives files one message at a time). */
+const BRING_ROUNDS_MAX = 25;
 
 /** How many jobs the runner remembers another worker's lease for (finding 3). The oldest is forgotten first; a job forgotten early is read again and held off afresh. */
 const HELD_KEPT = 5000;
@@ -633,6 +636,15 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
      * or a replacement does not tell the same restart again, and a restart turn that was refused or cut short before the agent took it is told again. Forgotten when the job is over.
      */
     const restartsGiven = new Map<string, number>();
+    // What the agent has been told of a job's files: where each lies (`at:<path>`), and each that did not reach the computer (`out:<name>`)
+    const toldFiles = new Map<string, Set<string>>();
+    const tellFiles = (jobId: string, keys: string[]): void => {
+        if (keys.length === 0) return;
+        const told = toldFiles.get(jobId) ?? new Set<string>();
+        for (const key of keys) told.add(key);
+        toldFiles.set(jobId, told);
+        if (toldFiles.size > NOTES_KEPT) toldFiles.delete(toldFiles.keys().next().value as string);
+    };
     /**
      * The highest note number the agent of a job has had and Orbit was not told (its answer was lost, or it was never asked): kept with `notesGiven`, by job, so a worker after a pause
      * or a replacement tells Orbit under its own epoch, and never gives the agent the text again. Forgotten when the job is over.
@@ -887,6 +899,18 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         }
     }
 
+    /** The copies still running: the first of a file the job was started with, and the names of the files added to it since. */
+    function underWay(answer: { copying?: string[]; copyingAdded?: string[] }): { original: string | undefined; added: string[] } {
+        const added = [...(answer.copyingAdded ?? [])];
+        const originals = (answer.copying ?? []).filter((name) => {
+            const at = added.indexOf(name);
+            if (at === -1) return true;
+            added.splice(at, 1);
+            return false;
+        });
+        return { original: originals[0], added: answer.copyingAdded ?? [] };
+    }
+
     /**
      * File reading, step 5: before the first words of a job that was started with a chat file, the file is on the computer. Orbit says which files are still to copy, a fresh link is made for each
      * here (the bot server holds the file store's key, Orbit does not), and Orbit has the computer download them (it checks the person, the file and its size again first). A copy that fails ends
@@ -898,21 +922,39 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
      * person's own file and still on the computer; a copy that is missing then stops the job. A file the person gave the job AFTER it was made (`added`) is copied in any mode, and one that cannot be
      * copied is left out: the job goes on and the agent is told (`notCopied`). `added`: the look made when a message of theirs reaches the job; like `check`, but it never ends the job for want of an answer.
      */
-    async function brought(job: RunnableJob, epoch: number | undefined, signal: AbortSignal, mode: 'start' | 'check' | 'added' = 'start'): Promise<{ kind: 'ready'; copies: JobCopy[]; notCopied: string[] } | { kind: 'look' | 'stopped' | 'superseded' } | { kind: 'failed'; why: string }> {
-        const notCopied: string[] = [];
+    async function brought(job: RunnableJob, epoch: number | undefined, signal: AbortSignal, mode: 'start' | 'check' | 'added' = 'start'): Promise<{ kind: 'ready'; copies: JobCopy[]; notCopied: string[] } | { kind: 'look'; notCopied: string[] } | { kind: 'stopped' | 'superseded' } | { kind: 'failed'; why: string }> {
+        const notCopied = new Set<string>();
+        // Files no link could be made for in this look: not tried again for the next batch
+        const unlinkable = new Set<string>();
+        const told = toldFiles.get(job.jobId);
         // Orbit sets an added file that failed aside, so asking again is about what is left. Bounded: the same answer for ever must not keep a job waiting
         for (let round = 0; ; round++) {
-            const got = await bringOnce(job, epoch, signal, mode);
+            const got = await bringOnce(job, epoch, signal, mode, unlinkable);
             if (got.kind === 'left_out') {
-                notCopied.push(got.file);
-                if (round < ADDED_FILES_MAX) continue;
-                return { kind: 'ready', copies: [], notCopied };
+                notCopied.add(got.file);
+                if (round < BRING_ROUNDS_MAX) continue;
+                return { kind: 'ready', copies: [], notCopied: [...notCopied] };
             }
-            return got.kind === 'ready' ? { kind: 'ready', copies: got.copies, notCopied: [...notCopied, ...got.notCopied] } : got;
+            if (got.kind === 'ready' || got.kind === 'more') {
+                for (const name of got.notCopied) notCopied.add(name);
+                // Orbit names a file it could not copy on every ask: the agent is told of it once
+                for (const name of got.skipped) if (!told?.has(`out:${name}`)) notCopied.add(name);
+                if (got.kind === 'more' && round < BRING_ROUNDS_MAX) continue;
+                return { kind: 'ready', copies: got.copies, notCopied: [...notCopied] };
+            }
+            // What earlier rounds could not copy is kept for the words that go after the job is looked at again
+            if (got.kind === 'look') return { kind: 'look', notCopied: [...notCopied] };
+            return got.kind === 'failed' ? got : { kind: got.kind };
         }
     }
 
-    async function bringOnce(job: RunnableJob, epoch: number | undefined, signal: AbortSignal, mode: 'start' | 'check' | 'added'): Promise<{ kind: 'ready'; copies: JobCopy[]; notCopied: string[] } | { kind: 'left_out'; file: string } | { kind: 'look' | 'stopped' | 'superseded' } | { kind: 'failed'; why: string }> {
+    async function bringOnce(
+        job: RunnableJob,
+        epoch: number | undefined,
+        signal: AbortSignal,
+        mode: 'start' | 'check' | 'added',
+        unlinkable: Set<string>,
+    ): Promise<{ kind: 'ready' | 'more'; copies: JobCopy[]; notCopied: string[]; skipped: string[] } | { kind: 'left_out'; file: string } | { kind: 'look' | 'stopped' | 'superseded' } | { kind: 'failed'; why: string }> {
         const held = epoch === undefined ? {} : { epoch };
         const named = job.files?.[0] ?? 'the file';
         const failed = (file: string, code: string): { kind: 'failed'; why: string } => ({ kind: 'failed', why: bringFailureWhy(file, code, mode !== 'start') });
@@ -932,12 +974,12 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 await sleep(timing.prepareMs[attempt], signal);
             }
         };
-        const outcome = (answer: BringAnswer): { kind: 'look' | 'superseded' } | { kind: 'left_out'; file: string } | { kind: 'ready'; copies: JobCopy[]; notCopied: string[] } | { kind: 'failed'; why: string } | null => {
+        const outcome = (answer: BringAnswer): { kind: 'look' | 'superseded' } | { kind: 'left_out'; file: string } | { kind: 'ready'; copies: JobCopy[]; notCopied: string[]; skipped: string[] } | { kind: 'failed'; why: string } | null => {
             if (!('reason' in answer)) return null;
             if (answer.reason === 'superseded') return { kind: 'superseded' };
             if (answer.reason === 'file_failed') return answer.added ? { kind: 'left_out', file: answer.file ?? 'the file' } : failed(answer.file ?? named, answer.why ?? 'machine');
             // A message reached a running job and Orbit could not say what files it has: the job goes on, and the agent is told it may not have one
-            if (answer.reason === 'failed' && mode === 'added') return { kind: 'ready', copies: [], notCopied: ['a file that may have come with their message'] };
+            if (answer.reason === 'failed' && mode === 'added') return { kind: 'ready', copies: [], notCopied: ['a file that may have come with their message'], skipped: [] };
             // Not Brick's to work on now (taken over, over): looked at again, nothing is ended
             return answer.reason === 'failed' ? failed(named, 'machine') : { kind: 'look' };
         };
@@ -964,24 +1006,28 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         const stop = outcome(first);
         if (stop) return stop;
         if ('reason' in first) return { kind: 'look' };
-        // A copy still running when the time ran out is a copy that did not finish
-        if ((first.copying?.length ?? 0) > 0) return failed(first.copying![0], 'machine');
-        if (first.pending.length === 0) return { kind: 'ready', copies: first.ready, notCopied: [] };
+        // A copy still running when the time ran out is a copy that did not finish. That ends the job only for a file it was started with; one added later is left out
+        const stuck = underWay(first);
+        if (stuck.original !== undefined) return failed(stuck.original, 'machine');
+        const skipped = first.skipped ?? [];
         // A job that already had a turn finds its copy gone (the computer was restored, the folder removed): nothing is copied for it now. A file given to it since is still to be copied
         const lost = mode === 'start' ? undefined : first.pending.find((one) => !one.added);
         if (lost) return failed(lost.name, 'machine');
-        // A link for each file still to copy, made now (they run out)
+        // A link for each file still to copy, made now (they run out), a few at a time
         const links: Record<string, string> = {};
-        const unlinked: string[] = [];
+        const left: string[] = [...stuck.added];
         for (const one of first.pending) {
+            if (Object.keys(links).length >= BRING_LINKS_MAX) break;
+            if (unlinkable.has(one.id)) continue;
             const link = one.store && deps.fileLink ? await deps.fileLink(one.store).catch(() => null) : null;
             if (signal.aborted) return { kind: 'stopped' };
             if (link) links[one.id] = link;
-            else if (one.added) unlinked.push(one.id);
-            else return failed(one.name, 'link');
+            else if (one.added) {
+                unlinkable.add(one.id);
+                left.push(one.name);
+            } else return failed(one.name, 'link');
         }
-        const left = first.pending.filter((one) => unlinked.includes(one.id)).map((one) => one.name);
-        if (Object.keys(links).length === 0) return { kind: 'ready', copies: first.ready, notCopied: left };
+        if (Object.keys(links).length === 0) return { kind: 'ready', copies: first.ready, notCopied: left, skipped };
         // The ask with the links is made ONCE. If its answer is lost (the wait ended, the connection broke) the copy may still be running on the computer: the links are never sent again, and what is
         // asked next, without links, says how it went
         const sent = await call(links);
@@ -997,10 +1043,14 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         const last = outcome(done);
         if (last) return last;
         if ('reason' in done) return { kind: 'look' };
-        // Still to copy, or still copying, after the one ask with links: it did not work (the runner never makes a second copy of the same file)
-        const unfinished = done.pending.filter((one) => !unlinked.includes(one.id));
-        if (unfinished.some((one) => !one.added) || (done.copying?.length ?? 0) > 0) return failed(unfinished[0]?.name ?? done.copying![0], 'machine');
-        return { kind: 'ready', copies: done.ready, notCopied: [...left, ...unfinished.map((one) => one.name)] };
+        // Still to copy, or still copying, after the one ask with its link: it did not work (the runner never makes a second copy of the same file). A file that had no link in that ask waits for the next
+        const unfinished = done.pending.filter((one) => one.id in links);
+        const running = underWay(done);
+        const original = unfinished.find((one) => !one.added)?.name ?? running.original;
+        if (original !== undefined) return failed(original, 'machine');
+        const more = done.pending.some((one) => !(one.id in links) && !unlinkable.has(one.id));
+        const notCopied = [...left, ...unfinished.map((one) => one.name), ...running.added];
+        return { kind: more ? 'more' : 'ready', copies: done.ready, notCopied, skipped: done.skipped ?? [] };
     }
 
     /** When a job's room is next asked to be renewed. Each renewal holds more room, so it is by the clock across turns, never once per turn. */
@@ -1842,6 +1892,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                     return;
                 }
                 if (brings.kind === 'look') {
+                    leftOut = [...new Set([...leftOut, ...brings.notCopied])];
                     turns--;
                     await sleep(timing.waitMs, signal);
                     continue;
@@ -1856,7 +1907,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 }
                 const got = brings as { kind: 'ready'; copies: JobCopy[]; notCopied: string[] };
                 copies = got.copies;
-                leftOut = got.notCopied;
+                leftOut = [...new Set([...leftOut, ...got.notCopied])];
+                tellFiles(job.jobId, copies.map((one) => `at:${one.path}`));
                 // The first words, made again with the files in them (they may already have been put in `input` as they were)
                 const rebuilt = firstWords(copies);
                 if (input === pending) input = rebuilt;
@@ -1873,6 +1925,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                     return;
                 }
                 if (looked.kind === 'look') {
+                    leftOut = [...new Set([...leftOut, ...looked.notCopied])];
                     turns--;
                     await sleep(timing.waitMs, signal);
                     continue;
@@ -1887,7 +1940,10 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 }
                 const got = looked as { kind: 'ready'; copies: JobCopy[]; notCopied: string[] };
                 copies = got.copies;
-                leftOut = got.notCopied;
+                leftOut = [...new Set([...leftOut, ...got.notCopied])];
+                // A file added to the job whose place the agent has not been told by this worker (copied just now, or before a restart) goes with the next words
+                const unheard = got.copies.filter((one) => one.added && !toldFiles.get(job.jobId)?.has(`at:${one.path}`) && !newCopies.some((had) => had.path === one.path));
+                newCopies.push(...unheard);
                 // Only a check that SUCCEEDED counts as made for this run: a check that stopped the job (and a finish that was stale and is tried again) looks again, never goes on to a turn unchecked
                 filesChecked = true;
             }
@@ -1902,6 +1958,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                     return;
                 }
                 if (came.kind === 'look') {
+                    leftOut = [...new Set([...leftOut, ...came.notCopied])];
                     turns--;
                     await sleep(timing.waitMs, signal);
                     continue;
@@ -1916,14 +1973,16 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 }
                 const got = came as { kind: 'ready'; copies: JobCopy[]; notCopied: string[] };
                 const had = new Set((copies ?? []).map((one) => one.path));
-                const news = got.copies.filter((one) => !had.has(one.path));
+                const news = got.copies.filter((one) => !had.has(one.path) && !newCopies.some((queued) => queued.path === one.path));
                 if (got.copies.length > 0) copies = got.copies;
-                leftOut = [...new Set([...leftOut, ...got.notCopied])];
+                // One that was left out before and is on the computer now is no longer one the agent does not have
+                leftOut = [...new Set([...leftOut.filter((name) => !news.some((one) => one.name === name)), ...got.notCopied])];
                 if (pending !== null && news.length > 0) {
                     // The agent has not had its first words yet: they are made again with the file in them
                     const rebuilt = firstWords(copies ?? []);
                     if (input === pending) input = rebuilt;
                     pending = rebuilt;
+                    tellFiles(job.jobId, news.map((one) => `at:${one.path}`));
                 } else newCopies.push(...news);
             }
 
@@ -1954,6 +2013,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 fresh.length > 0 || restartTold !== null || fileNews.length > 0
                     ? () => {
                           if (fileNews.length > 0) {
+                              tellFiles(job.jobId, [...newCopies.map((one) => `at:${one.path}`), ...leftOut.map((name) => `out:${name}`)]);
                               newCopies = [];
                               leftOut = [];
                           }
@@ -2351,8 +2411,8 @@ export function runnerOrbitFor(admin: Pick<AdminApiService, 'computerRunningJobs
             const data = answer.data;
             if (answer.status === 200 && data.ok === true) {
                 const ready = (Array.isArray(data.ready) ? data.ready : []).flatMap((one: unknown) => {
-                    const row = one as { name?: unknown; path?: unknown };
-                    return typeof row?.name === 'string' && typeof row.path === 'string' ? [{ name: row.name, path: row.path }] : [];
+                    const row = one as { name?: unknown; path?: unknown; added?: unknown };
+                    return typeof row?.name === 'string' && typeof row.path === 'string' ? [{ name: row.name, path: row.path, ...(row.added === true ? { added: true as const } : {}) }] : [];
                 });
                 const pending = (Array.isArray(data.pending) ? data.pending : []).flatMap((one: unknown) => {
                     const row = one as { id?: unknown; name?: unknown; bytes?: unknown; store?: unknown };
@@ -2362,8 +2422,10 @@ export function runnerOrbitFor(admin: Pick<AdminApiService, 'computerRunningJobs
                         store && typeof store.bucket === 'string' && typeof store.fileId === 'string' ? { bucket: store.bucket, fileId: store.fileId } : store && typeof store.url === 'string' ? { url: store.url } : null;
                     return [{ id: row.id, name: row.name, bytes: row.bytes, store: kept, ...((one as { added?: unknown }).added === true ? { added: true as const } : {}) }];
                 });
-                const copying = (Array.isArray(data.copying) ? data.copying : []).filter((name: unknown): name is string => typeof name === 'string');
-                return { ok: true, ready, pending, copying };
+                const names = (list: unknown): string[] => (Array.isArray(list) ? list : []).filter((name: unknown): name is string => typeof name === 'string');
+                const copyingAdded = names(data.copyingAdded);
+                const skipped = names(data.skipped);
+                return { ok: true, ready, pending, copying: names(data.copying), ...(copyingAdded.length ? { copyingAdded } : {}), ...(skipped.length ? { skipped } : {}) };
             }
             if (answer.status === 200 && data.reason === 'file_failed') {
                 return { ok: false, reason: 'file_failed', file: typeof data.file === 'string' ? data.file : 'the file', why: typeof data.why === 'string' ? data.why : 'machine', ...(data.added === true ? { added: true as const } : {}) };
