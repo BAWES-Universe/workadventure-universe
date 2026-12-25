@@ -312,7 +312,8 @@
     }
 
     onMount(() => {
-        emoteMenuStore.openEmoteMenu();
+        // Closed again while its code was still loading: it mounts hidden, and must not hold the game's keys.
+        if (isShown()) emoteMenuStore.openEmoteMenu();
     });
 
     onDestroy(() => {

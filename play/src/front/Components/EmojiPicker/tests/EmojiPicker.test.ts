@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as SvelteRuntime from "svelte";
+import { get } from "svelte/store";
 import rows from "../emojiData.json";
+
+// The tests run Svelte's server build, where onMount does nothing: the panel takes the game's keys as it mounts
+vi.mock("svelte", async (importOriginal) => {
+    const svelte = await importOriginal<typeof SvelteRuntime>();
+    // eslint-disable-next-line svelte/no-svelte-internal
+    const { onMount, onDestroy } = await import("svelte/internal");
+    return { ...svelte, onMount, onDestroy };
+});
 
 vi.mock("../../../../i18n/i18n-svelte", async () => {
     const { readable } = await import("svelte/store");
@@ -40,6 +50,7 @@ vi.mock("../../../Stores/EmoteStore", async () => {
     };
 });
 
+import { emoteMenuStore } from "../../../Stores/EmoteStore";
 import EmojiPicker from "../EmojiPicker.svelte";
 
 const onPick = vi.fn();
@@ -133,5 +144,16 @@ describe("EmojiPicker", () => {
         expect(onClose).toHaveBeenCalledTimes(1);
         document.body.click();
         expect(onClose).toHaveBeenCalledTimes(2);
+    });
+
+    it("holds the game's keys only while it is shown", async () => {
+        // Closed while its code was still loading: it mounts hidden.
+        picker = new EmojiPicker({ target: document.body, props: { onPick, onClose, isShown: () => false } });
+        await vi.waitFor(() => expect(document.querySelector("[data-pos]")).not.toBeNull());
+        expect(get(emoteMenuStore)).toBe(false);
+        picker.$destroy();
+
+        await open();
+        expect(get(emoteMenuStore)).toBe(true);
     });
 });
