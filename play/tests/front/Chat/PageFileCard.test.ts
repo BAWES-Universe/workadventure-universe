@@ -55,6 +55,7 @@ describe("a web page file in the chat", () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        localStorage.clear();
         target = document.createElement("div");
         document.body.appendChild(target);
     });
@@ -120,6 +121,54 @@ describe("a web page file in the chat", () => {
         expect(global.fetch).not.toHaveBeenCalled();
         find("pageCardLoad")?.click();
         expect(load).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops on Stop, stays stopped, and runs again on Run", async () => {
+        answer("<p>pulling the chat about</p>");
+        mount();
+        await vi.waitFor(() => expect(find("pageCardStop")).not.toBeNull());
+
+        find("pageCardStop")?.click();
+        await tick();
+        expect(find("pageCardFrame")).toBeNull();
+
+        component?.$destroy();
+        mount();
+        await vi.waitFor(() => expect(find("pageCardLoad")).not.toBeNull());
+        expect(find("pageCardFrame")).toBeNull();
+
+        find("pageCardLoad")?.click();
+        await vi.waitFor(() => expect(find("pageCardFrame")).not.toBeNull());
+    });
+
+    it("lets a page go once it has been out of view for a while, and starts it again on return", async () => {
+        let see: (seen: boolean) => void = () => {};
+        vi.stubGlobal(
+            "IntersectionObserver",
+            class {
+                constructor(report: (entries: { isIntersecting: boolean }[]) => void) {
+                    see = (seen) => report([{ isIntersecting: seen }]);
+                }
+                observe() {}
+                disconnect() {}
+            }
+        );
+        vi.useFakeTimers();
+        answer("<p>hi</p>");
+        mount();
+        await tick();
+        expect(global.fetch).not.toHaveBeenCalled();
+
+        see(true);
+        await vi.waitFor(() => expect(find("pageCardFrame")).not.toBeNull());
+        see(false);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(find("pageCardFrame")).toBeNull();
+        see(true);
+        await vi.waitFor(() => expect(find("pageCardFrame")).not.toBeNull());
+
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
     });
 
     it("shows the plain file card for a file that is not text", async () => {

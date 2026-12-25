@@ -297,6 +297,8 @@ const chat: BaseTranslation = {
         loadSize: "Load {size}",
         notDownloaded: "Large file. Nothing is downloaded yet.",
         largeFile: "Large file.",
+        run: "Run",
+        stop: "Stop",
         openFile: "Open {name}",
         downloadFile: "Download {name}",
         pdfKind: "PDF",

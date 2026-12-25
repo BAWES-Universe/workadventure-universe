@@ -62,8 +62,23 @@ describe("a big web page file in chat", () => {
         await vi.waitFor(() => expect(get(message.content).url).toBe("blob:https://play.test/file"));
 
         expect(media.holdMatrixMedia).toHaveBeenCalledTimes(1);
-        expect(get(message.content).deferred).toBeUndefined();
         expect(get(message.content).asked).toBe(true);
+        stop();
+    });
+
+    it("goes back to asking when the download fails, and can still be saved", async () => {
+        media.holdMatrixMedia.mockReturnValueOnce({ url: Promise.reject(new Error("offline")), release: vi.fn() });
+        vi.spyOn(console, "error").mockImplementationOnce(() => {});
+        const message = file("tour.html", PAGE_AUTO_BYTES + 1);
+        const stop = message.content.subscribe(() => {});
+
+        get(message.content).deferred?.load();
+        expect(getSaveableFiles(message.type, get(message.content))).toHaveLength(1);
+        await vi.waitFor(() => expect(get(message.content).asked).toBeUndefined());
+
+        expect(get(message.content).mediaFailed).toBeUndefined();
+        get(message.content).deferred?.load();
+        await vi.waitFor(() => expect(get(message.content).url).toBe("blob:https://play.test/file"));
         stop();
     });
 

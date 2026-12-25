@@ -40,7 +40,11 @@ export const PAGE_POLICY = [
  * Runs inside the page, before its own scripts. The page has no address of its own, so a link would resolve against
  * the game's: a web link opens in a new tab, a jump within the page stays in the page, and any other goes nowhere.
  * A web link is marked on the way down, so a page that stops the click still opens it in a tab. The rest waits until
- * the page has had its say (`defaultPrevented`).
+ * the page has had its say (`defaultPrevented`). A jump within the page replaces the history entry instead of adding
+ * one, or the game's own Back would step the page instead of the chat.
+ *
+ * `scrollIntoView` scrolls only the page: the browser's own also scrolls the chat or window around it. A page that
+ * sets out to do that can get the browser's own back from a frame it makes; the card's Stop button ends it.
  */
 const LINK_SCRIPT = `(function () {
 var WEB = /^(https?:|mailto:|tel:|\\/\\/)/i;
@@ -61,8 +65,21 @@ addEventListener("click", function (event) {
 var link = linkOf(event);
 if (!link || event.defaultPrevented || WEB.test(link.href) || /^javascript:/i.test(link.href)) return;
 event.preventDefault();
-if (link.href.charAt(0) === "#") location.hash = link.href;
+if (link.href.charAt(0) === "#") location.replace("about:srcdoc" + link.href);
 });
+var here = function (where) {
+var block = where === false ? "end" : (where && where.block) || "start";
+var gap = function (of, inside) { return block === "end" ? of.bottom - inside.bottom : block === "center" ? (of.top + of.bottom - inside.top - inside.bottom) / 2 : of.top - inside.top; };
+for (var box = this.parentElement; box && box !== document.body && box !== document.documentElement; box = box.parentElement) {
+var of = this.getBoundingClientRect(), inside = box.getBoundingClientRect();
+box.scrollTop += gap(of, inside);
+box.scrollLeft += of.left - inside.left;
+}
+var last = this.getBoundingClientRect();
+scrollBy(last.left, gap(last, { top: 0, bottom: innerHeight }));
+};
+Element.prototype.scrollIntoView = here;
+if (Element.prototype.scrollIntoViewIfNeeded) Element.prototype.scrollIntoViewIfNeeded = here;
 })();`;
 
 /**

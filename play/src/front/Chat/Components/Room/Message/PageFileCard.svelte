@@ -9,14 +9,16 @@
         openChatFileInViewer,
         openFileViewerKeys,
     } from "../../../../FileViewer/openFileViewer";
+    import { holdPage, isPageHeld, releasePage, runningPage } from "../../../../FileViewer/pageRuns";
     import { decodeText } from "../../../../FileViewer/textFiles";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
     import ViewableFileCard from "./ViewableFileCard.svelte";
-    import { IconMaximize, IconCode, IconDownload, IconFileTypeHtml } from "@wa-icons";
+    import { IconCode, IconDownload, IconFileTypeHtml, IconMaximize, IconPlayerStop } from "@wa-icons";
 
     /**
      * A web page file in the chat. A small one runs by itself, in the same locked box as the window's (htmlPage.ts). A
-     * big one says its size and waits for a tap.
+     * big one says its size and waits for a tap. One that was stopped, or that the game did not close normally around
+     * (pageRuns.ts), waits too. A page well out of view is let go, and starts again when it is back.
      */
 
     /** Where the chat reads the file from: missing while it is held back or on its way. */
@@ -25,6 +27,9 @@
     export let deferred: ChatMessageContent["deferred"] = undefined;
     /** The person already asked for this file (the chat was holding it back). */
     export let asked: boolean | undefined = false;
+
+    /** How long a page stays running after its card has left the view. */
+    const LINGER_MS = 10_000;
 
     const sender = getContext<MessageSenderInfo | undefined>(MESSAGE_SENDER_CONTEXT);
 
@@ -35,24 +40,32 @@
     /** Not something to show as a page (unreadable, or not text): the plain file card. */
     let plain = false;
     let tapped = false;
+    /** Stopped, or held since a start that did not close normally: it runs on a tap. */
+    let held = false;
     /** Nothing is read or run until the card is about to be on screen. */
     let near = false;
     let abort: AbortController | undefined;
     let reading: string | undefined;
     /** The page is in its frame: it is not read again, whatever changes. */
     let running = false;
+    let done: (() => void) | undefined;
 
     $: wanted = asked === true || tapped;
     $: if (near && url) read(url, wanted).catch((error) => console.error(error));
     $: shownSize = size ?? deferred?.size;
     $: kindWords = $LL.chat.fileViewer.webPageFile();
     $: line = shownSize === undefined ? kindWords : `${kindWords} · ${formatFileSize(shownSize)}`;
-    $: waiting = !srcdoc && (deferred !== undefined || large || wanted);
+    /** Held back by the chat: not downloaded yet. */
+    $: notHere = url === undefined && deferred !== undefined;
+    $: waiting = !srcdoc && (held || notHere || large || wanted);
+    $: busy = wanted && !held;
     $: isOpen = url !== undefined && $openFileViewerKeys.has(`chat:${url}`);
+
+    const keyOf = () => `${name}|${size}`;
 
     async function read(address: string, everything: boolean): Promise<void> {
         const key = `${everything}:${address}`;
-        if (reading === key || running) return;
+        if (reading === key || running || (held && !tapped)) return;
         reading = key;
         abort?.abort();
         const mine = new AbortController();
@@ -86,10 +99,18 @@
                 plain = true;
                 return;
             }
-            srcdoc = pageFrameDocument(decodeText(new Uint8Array(bytes), bytes.byteLength).text);
+            if (!tapped && isPageHeld(keyOf())) {
+                // eslint-disable-next-line require-atomic-updates
+                held = true;
+                return;
+            }
+            const page = pageFrameDocument(decodeText(new Uint8Array(bytes), bytes.byteLength).text);
+            // Noted before the frame draws, so a page that freezes the game is known at the next start.
+            done = runningPage(keyOf());
             // Only one read reaches here: a newer one aborts this one first.
             // eslint-disable-next-line require-atomic-updates
             running = true;
+            srcdoc = page;
         } catch (error) {
             if (mine.signal.aborted) return;
             console.warn("Could not read a web page file", error);
@@ -98,8 +119,34 @@
     }
 
     function load(): void {
+        // A file the chat holds back says itself that it was asked for, and asks again if it did not come.
+        if (notHere) {
+            deferred?.load();
+            return;
+        }
         tapped = true;
-        deferred?.load();
+        if (!held) return;
+        held = false;
+        releasePage(keyOf());
+        reading = undefined;
+        if (url) read(url, true).catch((error) => console.error(error));
+    }
+
+    /** The frame goes, and with it everything the page was doing. */
+    function unload(): void {
+        abort?.abort();
+        done?.();
+        done = undefined;
+        srcdoc = undefined;
+        running = false;
+        reading = undefined;
+    }
+
+    function stop(): void {
+        holdPage(keyOf());
+        held = true;
+        tapped = false;
+        unload();
     }
 
     function whenNear(node: HTMLElement) {
@@ -107,16 +154,67 @@
             near = true;
             return {};
         }
-        const observer = new IntersectionObserver(
-            (entries) => {
-                if (!entries.some((entry) => entry.isIntersecting)) return;
-                near = true;
+        let leaving: ReturnType<typeof setTimeout> | undefined;
+        const observer = new IntersectionObserver((entries) => {
+            const seen = entries[entries.length - 1].isIntersecting;
+            clearTimeout(leaving);
+            if (seen) near = true;
+            else if (near)
+                leaving = setTimeout(() => {
+                    near = false;
+                    unload();
+                }, LINGER_MS);
+        });
+        observer.observe(node);
+        return {
+            destroy: () => {
+                clearTimeout(leaving);
                 observer.disconnect();
             },
-            { rootMargin: "200px" }
-        );
-        observer.observe(node);
-        return { destroy: () => observer.disconnect() };
+        };
+    }
+
+    /**
+     * A page the person has clicked may pull the keyboard back for a few seconds, while they are typing in the chat:
+     * the field they went to gets it again. Only with a mouse: a touch inside a frame cannot be told from the page's
+     * own doing.
+     */
+    function keepTyping(frame: HTMLIFrameElement) {
+        let over = false;
+        let field: HTMLElement | undefined;
+        let leftAt = 0;
+        let tabbedAt = 0;
+        const enter = () => (over = true);
+        const leave = () => (over = false);
+        const onFocusOut = (event: FocusEvent) => {
+            if (!(event.target instanceof HTMLElement)) return;
+            if (!event.target.matches("input, textarea, [contenteditable]")) return;
+            field = event.target;
+            leftAt = Date.now();
+        };
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Tab") tabbedAt = Date.now();
+        };
+        const onBlur = () => {
+            setTimeout(() => {
+                if (over || document.activeElement !== frame || !window.matchMedia?.("(pointer: fine)").matches) return;
+                if (Date.now() - leftAt < 200 && Date.now() - tabbedAt > 500) field?.focus();
+            }, 0);
+        };
+        frame.addEventListener("pointerenter", enter);
+        frame.addEventListener("pointerleave", leave);
+        document.addEventListener("focusout", onFocusOut, true);
+        document.addEventListener("keydown", onKeyDown, true);
+        window.addEventListener("blur", onBlur);
+        return {
+            destroy: () => {
+                frame.removeEventListener("pointerenter", enter);
+                frame.removeEventListener("pointerleave", leave);
+                document.removeEventListener("focusout", onFocusOut, true);
+                document.removeEventListener("keydown", onKeyDown, true);
+                window.removeEventListener("blur", onBlur);
+            },
+        };
     }
 
     function open(showCode: boolean): void {
@@ -131,7 +229,7 @@
         else open(false);
     }
 
-    onDestroy(() => abort?.abort());
+    onDestroy(unload);
 </script>
 
 {#if plain && url}
@@ -147,28 +245,31 @@
                     referrerpolicy="no-referrer"
                     allow=""
                     data-testid="pageCardFrame"
+                    use:keepTyping
                 />
             {:else if waiting}
                 <button
                     type="button"
                     class="load"
                     on:click={load}
-                    disabled={wanted}
-                    aria-busy={wanted}
+                    disabled={busy}
+                    aria-busy={busy}
                     data-testid="pageCardLoad"
                 >
-                    <IconDownload font-size="18" />
-                    {shownSize === undefined
-                        ? $LL.chat.fileViewer.download()
-                        : $LL.chat.fileViewer.loadSize({ size: formatFileSize(shownSize) })}
+                    {#if held}
+                        {$LL.chat.fileViewer.run()}
+                    {:else}
+                        <IconDownload font-size="18" />
+                        {shownSize === undefined
+                            ? $LL.chat.fileViewer.download()
+                            : $LL.chat.fileViewer.loadSize({ size: formatFileSize(shownSize) })}
+                    {/if}
                 </button>
-                <p>
-                    {wanted
-                        ? $LL.chat.loader()
-                        : deferred
-                        ? $LL.chat.fileViewer.notDownloaded()
-                        : $LL.chat.fileViewer.largeFile()}
-                </p>
+                {#if busy}
+                    <p>{$LL.chat.loader()}</p>
+                {:else if !held}
+                    <p>{notHere ? $LL.chat.fileViewer.notDownloaded() : $LL.chat.fileViewer.largeFile()}</p>
+                {/if}
             {:else}
                 <p>{$LL.chat.loader()}</p>
             {/if}
@@ -193,7 +294,19 @@
                     <div class="sub"><IconFileTypeHtml font-size="14" />{line}</div>
                 </div>
             {/if}
-            {#if srcdoc && url}
+            {#if (srcdoc || held) && url}
+                {#if srcdoc}
+                    <button
+                        type="button"
+                        class="round"
+                        title={$LL.chat.fileViewer.stop()}
+                        aria-label={$LL.chat.fileViewer.stop()}
+                        on:click={stop}
+                        data-testid="pageCardStop"
+                    >
+                        <IconPlayerStop font-size="18" />
+                    </button>
+                {/if}
                 <button
                     type="button"
                     class="round"
@@ -287,8 +400,8 @@
     .foot {
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 10px 12px 10px 14px;
+        gap: 6px;
+        padding: 10px 10px 10px 14px;
     }
 
     .about {

@@ -689,7 +689,7 @@ export class MatrixChatMessage implements ChatMessage {
     private loadMediaUrl() {
         this.releaseMedia();
         if (!this.isShown || this.type === "text" || this.event.isDecryptionFailure()) return;
-        if (this.heldBackSize() !== undefined) return;
+        if (!this.mediaAsked && this.heldBackSize() !== undefined) return;
         const content = this.event.getOriginalContent();
         // In an encrypted chat, files sent by other apps (Element) are encrypted too: they come as `file`, not `url`.
         const info: unknown = content.info;
@@ -705,7 +705,15 @@ export class MatrixChatMessage implements ChatMessage {
             typeof mimetype === "string" ? mimetype : undefined
         );
         this.mediaHold = hold;
-        const failed = () => this.content.update((content) => ({ ...content, mediaFailed: true }));
+        const failed = () => {
+            // A held-back file that did not come goes back to asking: its Load button is there again.
+            if (this.mediaAsked && this.heldBackSize() !== undefined) {
+                this.mediaAsked = false;
+                this.content.update((content) => ({ ...content, asked: undefined }));
+                return;
+            }
+            this.content.update((content) => ({ ...content, mediaFailed: true }));
+        };
         hold.url
             .then((url) => {
                 if (this.mediaHold !== hold) return;
@@ -729,7 +737,7 @@ export class MatrixChatMessage implements ChatMessage {
      * checks the real one before it runs the page.
      */
     private heldBackSize(): number | undefined {
-        if (this.mediaAsked || this.type !== "file" || this.event.isRedacted()) return undefined;
+        if (this.type !== "file" || this.event.isRedacted()) return undefined;
         const content = this.event.getOriginalContent();
         // Read from the content: an encrypted message's `groupTag` is set only after its content is first read.
         if (readMediaGroup(content) !== undefined || !isPageFile(this.getMediaFileName(content))) return undefined;
@@ -741,20 +749,24 @@ export class MatrixChatMessage implements ChatMessage {
     private loadHeldBack(): void {
         if (this.mediaAsked) return;
         this.mediaAsked = true;
-        this.content.update((content) => ({ ...content, deferred: undefined, asked: true }));
+        this.content.update((content) => ({ ...content, asked: true }));
         this.loadMediaUrl();
     }
 
     private getMessageContent(): ChatMessageContent {
         const content = this.getArrivedContent();
-        if (this.mediaAsked) return { ...content, asked: true };
         const size = this.heldBackSize();
         if (size === undefined) return content;
         const original = this.event.getOriginalContent();
         const address = laterAddress(this.id, () =>
             resolveMatrixMediaUrl(this.room.client, original.url ?? original.file)
         );
-        return { ...content, deferred: { size, address, load: () => this.loadHeldBack() } };
+        // It stays on the content once loaded too: released and shown again, the file is still one that is asked for.
+        return {
+            ...content,
+            deferred: { size, address, load: () => this.loadHeldBack() },
+            asked: this.mediaAsked || undefined,
+        };
     }
 
     /** What the message says, without its file's address. */

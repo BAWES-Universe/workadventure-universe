@@ -22,6 +22,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         loadSize: "تحميل {size}",
         notDownloaded: "ملف كبير. لم يتم تنزيل أي شيء بعد.",
         largeFile: "ملف كبير.",
+        run: "تشغيل",
+        stop: "إيقاف",
     },
     loader: "جار التحميل...",
     typing: "يكتب...",
