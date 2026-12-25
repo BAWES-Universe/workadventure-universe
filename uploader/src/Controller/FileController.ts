@@ -68,12 +68,12 @@ async function locationOf(bucket: string | undefined, fileUuid: string): Promise
  * The game runs a nearby chat web page by itself only from one of these.
  */
 export async function fileAddresses(): Promise<string[]> {
-  const buckets: [string | undefined, string | undefined][] = [
-    [S3_CDN_USER_REFS_BUCKET, S3_CDN_USER_REFS_PUBLIC_URL],
-    [S3_CDN_BOT_GENS_BUCKET, S3_CDN_BOT_GENS_PUBLIC_URL],
+  const buckets = [
+    { bucket: S3_CDN_USER_REFS_BUCKET, publicUrl: S3_CDN_USER_REFS_PUBLIC_URL },
+    { bucket: S3_CDN_BOT_GENS_BUCKET, publicUrl: S3_CDN_BOT_GENS_PUBLIC_URL },
   ];
   const addresses: string[] = [];
-  for (const [bucket, publicUrl] of buckets) {
+  for (const { bucket, publicUrl } of buckets) {
     if (publicUrl) {
       addresses.push(`${publicUrl.replace(/\/+$/, "")}/`);
       continue;
@@ -610,11 +610,10 @@ export class FileController {
   }
 
   config() {
-    this.App.get("/config", async (req, res) => {
-      res.json({
-        cdnConfigured: isCdnConfigured(),
-        fileAddresses: await fileAddresses(),
-      });
+    this.App.get("/config", (req, res, next) => {
+      fileAddresses()
+        .then((addresses) => res.json({ cdnConfigured: isCdnConfigured(), fileAddresses: addresses }))
+        .catch(next);
     });
   }
 }
