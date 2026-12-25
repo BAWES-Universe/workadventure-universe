@@ -943,6 +943,11 @@ export class ConversationMemory {
         return turn.held;
     }
 
+    /** A copy of its own for a turn that holds nothing of its person any more, or never did. */
+    protected beginHeld(turn: MemoryTurn): BotPlayerMemory {
+        return (turn.held = this.blankMemory(Number(turn.key.slice(turn.key.lastIndexOf('_') + 1)), turn.holder));
+    }
+
     /** A turn keeps hold of what its number holds while the number is still theirs. */
     private holdForTurn(key: string, memory: BotPlayerMemory): void {
         const turn = turns.getStore();
@@ -981,7 +986,7 @@ export class ConversationMemory {
     /**
      * Get or create memory (internal use)
      */
-    protected blankMemory(playerId: number, holder?: Holder): BotPlayerMemory {
+    private blankMemory(playerId: number, holder?: Holder): BotPlayerMemory {
         const now = Date.now();
         return {
             userUuid: holder?.owner ?? `temp-${playerId}`, // Temporary UUID - will be set by PersistentMemory if available
@@ -1036,7 +1041,7 @@ export class ConversationMemory {
         const key = `${botId}_${playerId}`;
         const past = this.pastTurn(key);
         // A turn whose number has been let go writes into a copy of its own, never into the next holder's
-        if (past) return this.heldOf(past) ?? (past.held = this.blankMemory(playerId, past.holder));
+        if (past) return this.heldOf(past) ?? this.beginHeld(past);
 
         if (!this.memories.has(key)) {
             this.memories.set(key, this.startingMemory(key, playerId));

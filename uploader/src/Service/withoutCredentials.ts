@@ -32,7 +32,7 @@ const SECRET_JSON_FIELD =
 
 /** The same written another way: `authorization: 'value'`, `token="value"`, or JSON with its quotes escaped. */
 const SECRET_QUOTED =
-    /((?:authorization|cookie|password|secret|token|api[-_]?key)[\w.-]{0,64}\\{0,3}['"]?\s{0,8}[:=]\s{0,8}\\{0,3}['"])(?:[^'"\\]|\\(?!\\{0,3}['"]))+/gi;
+    /((?:authorization|cookie|password|secret|token|api[-_]?key)[\w.-]{0,64}\\{0,3}['"]?\s{0,8}(?:[:=]|%3D)\s{0,8}\\{0,3}['"])(?:[^'"\\]|\\(?!\\{0,3}['"]))+/gi;
 
 const BEARER = /\b(Bearer\s+)[\w.~+/=-]{8,}/gi;
 
@@ -48,7 +48,29 @@ const PARAM_VALUE = /(?:(?!\\{1,8}["'])[^&#;\s"'])+/y;
 const ENCODED_PARAM_VALUE = /(?:(?!%26(?:[\w.[\]-]|%(?!3[DF]|2[36])[0-9a-f]{2}){1,64}%3D|\\{1,8}["'])[^&#;\s"'])+/y;
 const SESSION_VALUE = /[^&#\s"']+/y;
 /** The same value written in quotes (`pass%77ord="…"`): its opening quote, then what `SECRET_QUOTED` takes. */
-const ENCODED_QUOTED_VALUE = /(\s{0,8}\\{0,3}['"])(?:[^'"\\]|\\(?!\\{0,3}['"]))+/y;
+const OPENING_QUOTE = /\s{0,8}\\{0,3}['"]/y;
+const QUOTED_VALUE = /(?:[^'"\\]|\\(?!\\{0,3}['"]))+/y;
+
+/** A name written in `%` codes, as it reads. */
+const readName = (name: string) =>
+    name.replace(/%([0-9a-f]{2})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
+
+/** `pass%77ord="…"`: with the other quoted secrets, before a parameter's value can take the name in front of the quote. */
+function withoutEncodedQuoted(text: string): string {
+    if (!text.includes("%")) return text;
+    let out = "";
+    let from = 0;
+    for (const found of text.matchAll(ENCODED_NAME)) {
+        OPENING_QUOTE.lastIndex = (found.index ?? 0) + found[0].length;
+        if (OPENING_QUOTE.lastIndex < from || !NAMES_A_SECRET.test(readName(found[1])) || !OPENING_QUOTE.test(text))
+            continue;
+        const start = (QUOTED_VALUE.lastIndex = OPENING_QUOTE.lastIndex);
+        if (!QUOTED_VALUE.test(text)) continue;
+        out += text.slice(from, start) + FILTERED;
+        from = QUOTED_VALUE.lastIndex;
+    }
+    return out + text.slice(from);
+}
 
 /** A `session_uri` first, as when its name is plain: it takes what follows a `;`, which a value read past a `%26` would leave. */
 function withoutEncodedSecrets(text: string): string {
@@ -61,16 +83,14 @@ function withoutEncodedNamed(text: string, sessions: boolean): string {
     let from = 0;
     for (const found of text.matchAll(ENCODED_NAME)) {
         const start = (found.index ?? 0) + found[0].length;
-        const name = found[1].replace(/%([0-9a-f]{2})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
+        const name = readName(found[1]);
         const session = name.toLowerCase() === "session_uri";
         const secret = session ? SESSION_VALUE : found[0].endsWith("=") ? PARAM_VALUE : ENCODED_PARAM_VALUE;
-        if (start < from || session !== sessions || !(session || NAMES_A_SECRET.test(name))) continue;
-        ENCODED_QUOTED_VALUE.lastIndex = start;
-        const quote = session ? undefined : ENCODED_QUOTED_VALUE.exec(text)?.[1];
         secret.lastIndex = start;
-        if (quote === undefined && !secret.test(text)) continue;
-        out += text.slice(from, start) + (quote ?? "") + FILTERED;
-        from = quote === undefined ? secret.lastIndex : ENCODED_QUOTED_VALUE.lastIndex;
+        if (start < from || session !== sessions || !(session || NAMES_A_SECRET.test(name)) || !secret.test(text))
+            continue;
+        out += text.slice(from, start) + FILTERED;
+        from = secret.lastIndex;
     }
     return out + text.slice(from);
 }
@@ -78,7 +98,7 @@ function withoutEncodedNamed(text: string, sessions: boolean): string {
 function cleanText(value: string): string {
     // First what ends at a quote or a space: a parameter's value is read past a `%26`, and could take the name such a secret goes by
     // (and a `session_uri` is read on past a `;`, where theirs ends)
-    const text = value
+    const text = withoutEncodedQuoted(value)
         .replace(SECRET_JSON_FIELD, `$1${FILTERED}`)
         .replace(SECRET_QUOTED, `$1${FILTERED}`)
         .replace(BEARER, `$1${FILTERED}`)
