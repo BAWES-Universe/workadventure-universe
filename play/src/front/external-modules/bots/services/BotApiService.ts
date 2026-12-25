@@ -36,6 +36,7 @@ import {
 } from "../voiceModel";
 import { classifySummonFailure, type SummonResult } from "./summonFailure";
 import { classifyCallFailure, type CallResult } from "./callFailure";
+import { answerSignInReturns, noteSignInStarted, notSent, type SignInReturn } from "./signInReturn";
 
 interface AuthError extends Error {
     isAuthError: boolean;
@@ -174,6 +175,8 @@ export class BotApiService {
     private sessionTokenPromise: Promise<string | null> | null = null; // Cache login attempt to avoid multiple simultaneous calls
     private readonly initializeListeners = new Set<() => void>();
     private readonly identityListeners = new Set<() => void>();
+    /** Set once this page answers the sign-in windows of apps (see signInReturn) */
+    private stopAnsweringSignIns: (() => void) | null = null;
 
     /**
      * Initialize the API service with extension options
@@ -235,6 +238,14 @@ export class BotApiService {
             this.stopVisitRecheck();
         }
         this.roomId = roomId;
+        // From now on this page finishes the sign-ins of apps that the person started, whichever window they come back to
+        if (!this.stopAnsweringSignIns && this.adminUrl && this.accessToken) {
+            this.stopAnsweringSignIns = answerSignInReturns(
+                (back) => this.finishAppSignIn(back),
+                () => !!(this.adminUrl && this.accessToken),
+                () => this.signInAccount()
+            );
+        }
         this.initializeListeners.forEach((listener) => listener());
         return roomIdChanged;
     }
@@ -453,6 +464,16 @@ export class BotApiService {
      * Extract OIDC access token from JWT (same pattern as admin-api module)
      */
     private getAccessTokenFromJwt(jwtToken: string | null): string | null {
+        return (this.getJwtClaims(jwtToken)?.accessToken as string) || null;
+    }
+
+    /** Which account this page is signed in as: what an app's sign-in it starts is for. */
+    private signInAccount(): string {
+        const identifier = this.getJwtClaims(this.gameToken?.userAccessToken ?? null)?.identifier;
+        return typeof identifier === "string" ? identifier : "";
+    }
+
+    private getJwtClaims(jwtToken: string | null): Record<string, unknown> | null {
         if (!jwtToken) {
             return null;
         }
@@ -465,8 +486,7 @@ export class BotApiService {
                     .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
                     .join("")
             );
-            const payload = JSON.parse(jsonPayload);
-            return payload.accessToken || null;
+            return JSON.parse(jsonPayload) as Record<string, unknown>;
         } catch (e) {
             if (process.env.NODE_ENV === "development" || process.env.ENABLE_BOT_DEBUG === "true") {
                 console.error("[BotApiService] Error parsing JWT:", e);
@@ -551,7 +571,7 @@ export class BotApiService {
      */
     private async fetch(endpoint: string, options: RequestInit = {}): Promise<Response> {
         if (!this.adminUrl) {
-            throw new Error("BotApiService not initialized. Missing adminUrl.");
+            throw notSent("BotApiService not initialized. Missing adminUrl.");
         }
 
         // Which Orbit and account this request started with: when the game moves to another one while it is on its way, a 401 is not
@@ -568,7 +588,7 @@ export class BotApiService {
             (options.keepalive ? this.unexpiredSessionToken() : null) ?? (await this.getAdminApiSessionToken());
 
         if (startedWith !== this.timeZoneGeneration || origin !== this.adminUrl) {
-            throw new Error("The game moved to another Orbit or account before this request went out.");
+            throw notSent("The game moved to another Orbit or account before this request went out.");
         }
 
         const url = `${origin}${endpoint}`;
@@ -581,7 +601,7 @@ export class BotApiService {
         if (sessionToken) {
             headers.Authorization = `Bearer ${sessionToken}`;
         } else {
-            throw new Error("BotApiService not initialized. Missing Orbit session.");
+            throw notSent("BotApiService not initialized. Missing Orbit session.");
         }
 
         const response = await fetch(url, {
@@ -1970,6 +1990,8 @@ export class BotApiService {
 
     /** The address of the app's own sign-in page, for Reconnect. The return fills the app once, for everyone who uses it. */
     async startAppSignIn(appId: string, redirectUrl: string, callbackUrl: string): Promise<string> {
+        // Who it is for, taken before anything is waited for: the game may move to another account meanwhile
+        const account = this.signInAccount();
         const answer = (await this.appsCall(
             `/api/me/apps/${encodeURIComponent(appId)}/sign-in?redirectUrl=${encodeURIComponent(
                 redirectUrl
@@ -1978,7 +2000,16 @@ export class BotApiService {
         if (typeof answer?.authorizeUrl !== "string" || !answer.authorizeUrl) {
             throw new Error("The app's sign-in did not start");
         }
+        noteSignInStarted(answer.authorizeUrl, account);
         return answer.authorizeUrl;
+    }
+
+    /** Finishes an app's sign-in with the person's own session: only the person who started it can (see signInReturn). */
+    async finishAppSignIn(back: SignInReturn): Promise<void> {
+        await this.appsCall("sessionUri" in back ? "/api/me/apps/ready-made/finish" : "/api/me/apps/sign-in/finish", {
+            method: "POST",
+            body: JSON.stringify(back),
+        });
     }
 
     /** "Connect another": the apps a super admin put on the list, which sign in on their own official page. */
@@ -2008,6 +2039,7 @@ export class BotApiService {
 
     /** "Connect" on a ready-made app: the person's connection and the address of the app's own sign-in page, unless already signed in. */
     async connectReadyMadeApp(key: string, returnUrl: string): Promise<unknown> {
+        noteSignInStarted(undefined, this.signInAccount());
         return await this.appsCall("/api/me/apps/ready-made", {
             method: "POST",
             body: JSON.stringify({ key, returnUrl }),
@@ -3320,6 +3352,7 @@ export class BotApiService {
 
     async startOAuth(botId: string, serverId: string, redirectUrl: string, callbackUrl?: string): Promise<string> {
         if (!this.isInitialized()) throw new Error("BotApiService not initialized");
+        const account = this.signInAccount();
         let endpoint = `/api/bots/${botId}/mcp-servers/${serverId}/oauth/start?redirectUrl=${encodeURIComponent(
             redirectUrl
         )}`;
@@ -3331,6 +3364,7 @@ export class BotApiService {
         if (!data.authorizeUrl) {
             throw new Error("OAuth start failed: server did not return an authorization URL");
         }
+        noteSignInStarted(data.authorizeUrl, account);
         return data.authorizeUrl;
     }
 

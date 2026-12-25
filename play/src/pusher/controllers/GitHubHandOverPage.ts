@@ -1,5 +1,5 @@
 /** A value safe to put inside a <script> block (quotes, new lines and a closing script tag cannot break out). */
-const scriptValue = (value: string) => JSON.stringify(value).replace(/</g, "\\u003c");
+export const scriptValue = (value: string) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 /**
  * The page GitHub's sign-in comes back to (game #2041): it hands the code to the window that opened the sign-in (same site only),
