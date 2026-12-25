@@ -559,14 +559,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     payerSplitTitle: "{listens} يستمع. {speaks} يتكلم.",
                     payerTwoKeysLine: "شركتان، وأنت تدفع للاثنتين. من يتحدث مع {bot} لا يدفع شيئًا.",
                     payerTwoKeysLineTheirs: "شركتان، و{owner} يدفع للاثنتين. من يتحدث مع {bot} لا يدفع شيئًا.",
-                    sideTalk: {
-                        title: "عندما تتحدث إلى شخص آخر",
-                        all: "الرد على كل شيء",
-                        allLine: "في المجموعة، يردّ عندما يسمع اسمه",
-                        check: "تحقّق مع من أتحدث",
-                        checkLine: "يتجاهل الأحاديث الجانبية، ويسألك عند الشك. تُرسَل الكلمات إلى {company}.",
-                        noCheckLine: "لا يوجد تحقّق مُعدّ. في المجموعة، يردّ {bot} عندما يسمع اسمه.",
-                    },
+                    groupCheck:
+                        "في المجموعة، يتجاهل الأحاديث الجانبية ويسأل المتحدّث عند الشك. تُرسَل الكلمات إلى {company}.",
                     bothCaption: "شركة واحدة للمهمتين",
                     bothKeyCard: "يستمع ويتكلم · أنت تدفع",
                     bothKeyCardTheirs: "يستمع ويتكلم · {owner} يدفع",

@@ -928,21 +928,6 @@ export class BotApiService {
     }
 
     /**
-     * Whether a Brick checks who a line spoken in a group is for before answering it. The bot server reads it with the next line,
-     * so nothing is told to reconnect. Answers with how its voice stands.
-     */
-    async setBotVoiceSideTalk(botId: string, check: boolean): Promise<BotVoice> {
-        return this.withPermissionsTimeout(async (signal) => {
-            const response = await this.fetch(`/api/bots/${encodeURIComponent(botId)}/voice`, {
-                method: "PUT",
-                body: JSON.stringify({ sideTalkCheck: check }),
-                signal,
-            });
-            return this.voiceAnswer(await response.json());
-        });
-    }
-
-    /**
      * Saves a finished voice profile as the next version the bot speaks with: the draft is replaced, then published
      * (the page has no draft of its own, every change is a version). Answers with how it stands.
      */

@@ -69,7 +69,6 @@
     import VoicePayerPicker from "./VoicePayerPicker.svelte";
     import VoiceHello from "./VoiceHello.svelte";
     import VoiceTyped from "./VoiceTyped.svelte";
-    import VoiceSideTalk from "./VoiceSideTalk.svelte";
     import {
         IconAlertTriangle,
         IconCheck,
@@ -1377,14 +1376,14 @@
                         />
                     </PageField>
 
-                    {#if voice.sideTalk}
-                        <VoiceSideTalk
-                            check={voice.sideTalk.check}
-                            company={voice.sideTalk.company}
-                            {botName}
-                            {saving}
-                            onPick={(check) => void run(() => botApiService.setBotVoiceSideTalk(bot.id, check))}
-                        />
+                    {#if voice.checkCompany}
+                        <!-- Every Brick checks who a line said in a group was for. The words go to this company, so its maker is told.
+                             The name is isolated, so a Latin name keeps its place in a right-to-left line. -->
+                        <p class="bp-note" data-testid="bot-voice-check-company">
+                            <IconInfoCircle font-size="14" /><span
+                                >{v.groupCheck({ company: `\u2068${voice.checkCompany}\u2069` })}</span
+                            >
+                        </p>
                     {/if}
 
                     {#if !moreOpen}
