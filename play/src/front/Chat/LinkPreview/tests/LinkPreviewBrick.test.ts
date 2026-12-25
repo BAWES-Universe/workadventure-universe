@@ -11,7 +11,7 @@ vi.mock("../../../Stores/CoWebsiteStore", () => ({
 vi.mock("../../ChatSheetStore", () => ({ lowerChatSheet: vi.fn() }));
 vi.mock("../../../WebRtc/CoWebsite/SimpleCoWebsite", () => ({ SimpleCoWebsite: class {} }));
 vi.mock("../../../WebRtc/CoWebsite/ArtifactCoWebsite", () => ({ ArtifactCoWebsite: class {} }));
-vi.mock("../../../Artifacts/versionMadeAt", () => ({ versionMadeAt: vi.fn(() => Promise.resolve(undefined)) }));
+vi.mock("../../../Artifacts/versionPicture", () => ({ versionPicture: vi.fn(() => Promise.resolve(undefined)) }));
 vi.mock("../../../Artifacts/artifactLinkCard", () => ({
     artifactIdOfLink: () => undefined,
     linkedArtifactCard: vi.fn(),

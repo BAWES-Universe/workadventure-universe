@@ -10,11 +10,11 @@
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
     import { openArtifactFromCard } from "./openArtifact";
-    import { versionMadeAt } from "./versionMadeAt";
+    import { versionPicture } from "./versionPicture";
     import { whenLabel } from "./whenLabel";
 
-    /** A bot's artifact as a card in the chat: tap it to open the artifact in the window. Nothing the artifact holds is
-        read or drawn here: a card shows with no tap, so a page on it could hold up the game or tell who is looking. */
+    /** A bot's artifact as a card in the chat: tap it to open the artifact in the window. A card shows with no tap, so
+        nothing the artifact holds is read or run here: its picture is an image Orbit took of it. */
     export let card: ArtifactCard;
     /** The name of the bot that sent the message, when the card itself does not say. */
     export let makerName: string | undefined = undefined;
@@ -38,9 +38,11 @@
     $: shownCard = tapped?.id === card.id ? tapped : card;
     $: isOpen = openWindow !== undefined && $shownVersion === shownCard.version;
 
-    /* Its date is asked only while the card is on screen or near it. */
+    /* Its picture and date are asked only while the card is on screen or near it. */
     let near = false;
-    let madeAt: { version: number; date: string | undefined } | undefined;
+    let answer: { version: number; date: string | undefined; picture: string | undefined } | undefined;
+    /** A picture that would not load, so it is not tried again. */
+    let broken: string | undefined;
     let observer: IntersectionObserver | undefined;
 
     function watch(node: HTMLElement) {
@@ -56,12 +58,15 @@
     }
 
     async function ask(id: string, version: number) {
-        madeAt = { version, date: await versionMadeAt(id, version, chatOf?.()) };
+        const found = await versionPicture(id, version, chatOf?.());
+        const picture = found?.picture && /^https?:\/\//i.test(found.picture) ? found.picture : undefined;
+        answer = { version, date: found?.createdAt, picture };
     }
 
     $: linkMaker = shownCard.maker ?? makerName;
-    /* A pasted link's card names its maker, so it has nothing to ask. */
-    $: if (near && !(fromLink && linkMaker)) {
+    /* A document has no picture, and a pasted link's card names its maker, so that one has nothing to ask. */
+    $: pictured = shownCard.kind === "page" || shownCard.kind === "app" || shownCard.kind === "svg";
+    $: if (near && (pictured || !(fromLink && linkMaker))) {
         ask(card.id, shownCard.version).catch((error) => console.error(error));
     }
 
@@ -69,7 +74,11 @@
     $: kindName = artifactKindName(kind, $LL);
     $: KindIcon =
         kind === "markdown" ? IconFileText : kind === "svg" ? IconPhoto : kind === "app" ? IconApps : IconWorld;
-    $: updatedAt = madeAt?.version === shownCard.version ? madeAt.date : undefined;
+    $: current = answer?.version === shownCard.version ? answer : undefined;
+    $: updatedAt = current?.date;
+    $: picture = pictured && current?.picture !== broken ? current?.picture : undefined;
+    /* The picture's place is held from the start, so the chat doesn't jump when it arrives. */
+    $: hasPicture = pictured && (current === undefined || picture !== undefined);
     $: sub = line(kindName, fromLink ? linkMaker : undefined, updatedAt, shownCard.version, $LL);
 
     function line(
@@ -103,7 +112,20 @@
 </script>
 
 <div class="artifact-card" class:open={isOpen} class:mine use:watch>
-    <!-- Its hit area covers the whole card -->
+    {#if hasPicture}
+        <div class="picture">
+            {#if picture}
+                <img
+                    src={picture}
+                    alt=""
+                    draggable="false"
+                    data-testid="artifactCardPicture"
+                    on:error={() => (broken = picture)}
+                />
+            {/if}
+        </div>
+    {/if}
+    <!-- Its hit area covers the whole card, the picture too -->
     <button
         type="button"
         class="foot"
@@ -150,6 +172,19 @@
     .artifact-card:focus-within {
         outline: 2px solid #c4b5fd;
         outline-offset: 2px;
+    }
+    /* One shape whatever the card's width, as Orbit takes it */
+    .picture {
+        aspect-ratio: 370 / 221;
+        overflow: hidden;
+        background: linear-gradient(150deg, #2f2845, #1d1a2a);
+    }
+    .picture img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top;
     }
     .foot {
         display: flex;

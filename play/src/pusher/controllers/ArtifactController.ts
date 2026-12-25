@@ -149,6 +149,9 @@ export class ArtifactController extends BaseHttpController {
         this.app.options("/artifacts/:id/versions/:number", (req: Request, res: Response) => {
             res.status(200).send("");
         });
+        this.app.options("/artifacts/:id/versions/:number/picture", (req: Request, res: Response) => {
+            res.status(200).send("");
+        });
         this.app.options("/artifacts/:id/restore", (req: Request, res: Response) => {
             res.status(200).send("");
         });
@@ -250,6 +253,19 @@ export class ArtifactController extends BaseHttpController {
                     const body = ViewerBody.safeParse(req.body ?? {});
                     if (!number.success || !body.success) throw new ArtifactsError("invalid_request", 400);
                     return artifactsService.readCode(id, number.data, viewer(body.data.chat));
+                });
+            }
+        );
+
+        this.app.post(
+            "/artifacts/:id/versions/:number/picture",
+            [authenticated],
+            async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(req, res, "picture", async (viewer, id) => {
+                    const number = z.coerce.number().int().min(1).safeParse(req.params.number);
+                    const body = ViewerBody.safeParse(req.body ?? {});
+                    if (!number.success || !body.success) throw new ArtifactsError("invalid_request", 400);
+                    return artifactsService.readPicture(id, number.data, viewer(body.data.chat));
                 });
             }
         );

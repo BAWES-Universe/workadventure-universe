@@ -29,7 +29,7 @@ vi.mock("../../../src/i18n/i18n-svelte", () => {
 const api = vi.hoisted(() => ({
     fetchArtifact: vi.fn(),
     fetchArtifactCode: vi.fn(),
-    fetchArtifactVersions: vi.fn(),
+    fetchArtifactPicture: vi.fn(),
     ArtifactRequestError: class extends Error {
         constructor(public readonly status: number, public readonly code: string) {
             super(code);
@@ -42,7 +42,7 @@ const api = vi.hoisted(() => ({
 vi.mock("../../../src/front/Artifacts/ArtifactApi", () => api);
 
 import ArtifactCardView from "../../../src/front/Artifacts/ArtifactCardView.svelte";
-import { forgetVersionDates } from "../../../src/front/Artifacts/versionMadeAt";
+import { forgetVersionPictures, PICTURE_KEPT_MS } from "../../../src/front/Artifacts/versionPicture";
 import { ARTIFACT_CHAT_CONTEXT } from "../../../src/front/Artifacts/artifactChatContext";
 import { openArtifactWindow } from "../../../src/front/Artifacts/openArtifact";
 import { coWebsites } from "../../../src/front/Stores/CoWebsiteStore";
@@ -118,15 +118,18 @@ describe("an artifact card in the chat", () => {
         expect(sheet.bringOpenHereInFront).toHaveBeenCalledTimes(2);
     });
 
-    describe("its line under the title", () => {
+    describe("its picture and the line under the title", () => {
         /** Says which cards are on screen, as the browser's observer would. */
         let show: (visible: boolean) => void = () => undefined;
-        const made = (number: number) => ({ number, createdAt: new Date().toISOString() });
+        const PICTURE = "https://files.example/a/.card.webp";
+        const made = (picture: string | null = PICTURE) => ({ createdAt: new Date().toISOString(), picture });
         const page = (version: number) => ({ card: { ...card(version), kind: "page" } });
+        const image = () => target.querySelector<HTMLImageElement>('[data-testid="artifactCardPicture"]');
+        const CHAT = { kind: "nearby", ref: "bubble" };
 
         beforeEach(() => {
-            forgetVersionDates();
-            api.fetchArtifactVersions.mockResolvedValue([made(2), made(1)]);
+            forgetVersionPictures();
+            api.fetchArtifactPicture.mockResolvedValue(made());
             vi.stubGlobal(
                 "IntersectionObserver",
                 class {
@@ -139,41 +142,84 @@ describe("an artifact card in the chat", () => {
             );
         });
 
-        afterEach(() => vi.unstubAllGlobals());
+        afterEach(() => {
+            vi.unstubAllGlobals();
+            vi.useRealTimers();
+        });
 
-        it("asks for the date only when the card is on screen, and reads or draws nothing of the page", async () => {
+        it("asks only when the card is on screen, then shows Orbit's image and reads or runs nothing", async () => {
             mountCard(2, page(2));
             await tick();
-            expect(api.fetchArtifactVersions).not.toHaveBeenCalled();
+            expect(api.fetchArtifactPicture).not.toHaveBeenCalled();
+            // Its place is held meanwhile
+            expect(target.querySelector(".picture")).not.toBeNull();
 
             show(true);
-            await vi.waitFor(() => expect(target.textContent).toContain("chat.artifacts.cardUpdatedNow("));
-            expect(api.fetchArtifactVersions).toHaveBeenCalledWith(ID, { kind: "nearby", ref: "bubble" });
+            await vi.waitFor(() => expect(image()?.getAttribute("src")).toBe(PICTURE));
+            expect(api.fetchArtifactPicture).toHaveBeenCalledWith(ID, 2, CHAT);
+            expect(target.textContent).toContain("chat.artifacts.cardUpdatedNow(");
             // Neither an opening (counted) nor the page's text, and nothing that could run
             expect(api.fetchArtifact).not.toHaveBeenCalled();
             expect(api.fetchArtifactCode).not.toHaveBeenCalled();
-            expect(target.querySelector("iframe,img")).toBeNull();
+            expect(target.querySelector("iframe")).toBeNull();
         });
 
         it.each([
-            ["may not open it", () => Promise.reject(new api.ArtifactRequestError(404, "not_found"))],
-            ["is not shown that version", () => Promise.resolve([made(1)])],
-        ])("says the version when this person %s", async (_, answer) => {
-            api.fetchArtifactVersions.mockImplementation(answer);
+            ["has none", null],
+            ["is not at a web address", "javascript:alert(1)"],
+        ])("is a plain card when the version %s", async (_, picture) => {
+            api.fetchArtifactPicture.mockResolvedValue(made(picture));
+            mountCard(2, page(2));
+            show(true);
+            await vi.waitFor(() => expect(target.querySelector(".picture")).toBeNull());
+            expect(target.textContent).toContain("chat.artifacts.cardUpdatedNow(");
+        });
+
+        it("is a plain card when the image will not load", async () => {
+            mountCard(2, page(2));
+            show(true);
+            await vi.waitFor(() => expect(image()).not.toBeNull());
+            image()?.dispatchEvent(new Event("error"));
+            await tick();
+            expect(target.querySelector(".picture")).toBeNull();
+        });
+
+        it("says the version when this person may not see it", async () => {
+            api.fetchArtifactPicture.mockRejectedValue(new api.ArtifactRequestError(404, "not_found"));
             const button = mountCard(2, page(2));
             show(true);
-            await vi.waitFor(() => expect(api.fetchArtifactVersions).toHaveBeenCalled());
-            await tick();
+            await vi.waitFor(() => expect(target.querySelector(".picture")).toBeNull());
             expect(button.textContent).toContain("Quests board");
             expect(button.textContent).toContain("chat.artifacts.cardVersion(");
         });
 
-        it("names the maker of a pasted link's card, and asks nothing", async () => {
+        it("asks again after a few minutes", async () => {
+            vi.useFakeTimers({ toFake: ["Date"] });
+            mountCard(2, page(2));
+            show(true);
+            await vi.waitFor(() => expect(image()).not.toBeNull());
+            api.fetchArtifactPicture.mockResolvedValue(made(null));
+            vi.setSystemTime(Date.now() + PICTURE_KEPT_MS + 1);
+            show(false);
+            await tick();
+            show(true);
+            await vi.waitFor(() => expect(image()).toBeNull());
+            expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(2);
+        });
+
+        it("names the maker under a pasted link's page, with its picture", async () => {
             const button = mountCard(2, { ...page(2), fromLink: true });
             show(true);
-            await tick();
+            await vi.waitFor(() => expect(image()).not.toBeNull());
             expect(button.textContent).toContain("chat.artifacts.cardBy(");
-            expect(api.fetchArtifactVersions).not.toHaveBeenCalled();
+        });
+
+        it("asks nothing for a pasted link's document", async () => {
+            mountCard(2, { card: { ...card(2), kind: "markdown" }, fromLink: true });
+            show(true);
+            await tick();
+            expect(api.fetchArtifactPicture).not.toHaveBeenCalled();
+            expect(target.querySelector(".picture")).toBeNull();
         });
     });
 });

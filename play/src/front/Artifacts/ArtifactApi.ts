@@ -225,6 +225,21 @@ export function fetchArtifactCode(
     return post(`${encodeURIComponent(id)}/versions/${number}`, { chat });
 }
 
+/** What a chat card asks of one version: when it was made, and the picture Orbit took of it, if it has one. */
+export interface ArtifactVersionPicture {
+    createdAt: string;
+    picture: string | null;
+}
+
+/** Not counted as opening it. */
+export function fetchArtifactPicture(
+    id: string,
+    number: number,
+    chat: ArtifactChat | undefined
+): Promise<ArtifactVersionPicture> {
+    return post(`${encodeURIComponent(id)}/versions/${number}/picture`, { chat });
+}
+
 /** The payment side of a page that takes payments (game #2044): nothing but what the page's window may know. */
 export interface ArtifactPay {
     enabled?: boolean;
