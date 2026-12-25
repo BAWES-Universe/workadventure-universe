@@ -619,6 +619,25 @@ describe("a message the chat server does not take", () => {
             first.client.stopClient();
         });
 
+        it("keeps the next person's copy when an old tab of the first one goes on", async () => {
+            answer = () => "trouble";
+            const old = open({ browserStore: true });
+            old.chat.sendMessage("private");
+            await settle();
+            forgetNotSentMessages();
+            const next = open({ browserStore: true, user: OTHER });
+            next.chat.sendMessage("mine");
+            await settle();
+            answer = () => "refuse";
+            old.chat.sendMessage("private too");
+            await settle();
+            const copy = localStorage.getItem(`mx_pending_events_${ROOM_ID}`);
+            expect(copy).toContain("mine");
+            expect(copy).not.toContain("private");
+            old.client.stopClient();
+            next.client.stopClient();
+        });
+
         it("drops what the SDK still had of the first person, and sends the second's own", async () => {
             answer = () => "refuse";
             const deletion = saved(USER_ID, {

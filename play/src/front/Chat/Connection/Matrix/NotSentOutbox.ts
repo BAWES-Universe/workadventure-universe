@@ -54,9 +54,25 @@ const signedInSince = new WeakMap<MatrixClient, string>();
  * tab is not taken for one of a new sign-in.
  */
 export function signInOf(client: MatrixClient): string {
-    const generation = signedInSince.get(client) ?? notSentGeneration();
+    const known = signedInSince.get(client);
+    if (known !== undefined) return known;
+    const generation = notSentGeneration();
     signedInSince.set(client, generation);
+    stopSavingAfterSignOut(client, generation);
     return generation;
+}
+
+/** Once signed out, here or in another tab, the SDK in this page saves nothing more: the copy may be the next person's by then. */
+function stopSavingAfterSignOut(client: MatrixClient, generation: string): void {
+    const store = client.store as Partial<MatrixClient["store"]> | undefined;
+    const save = store?.setPendingEvents?.bind(store);
+    if (!store || !save) return;
+    store.setPendingEvents = async (roomId, events) => {
+        if (generation !== notSentGeneration()) return;
+        await save(roomId, events);
+        // Signed out at that very moment
+        if (generation !== notSentGeneration()) removeSavedBySdk(roomId);
+    };
 }
 
 export class NotSentOutbox {
@@ -136,11 +152,10 @@ export class NotSentOutbox {
         );
     }
 
-    /** Signed out here or in another tab: what this one, or the SDK in it, wrote at that very moment or since goes too. */
+    /** Signed out here or in another tab: what this one wrote at that very moment goes too. */
     private clearAfterSignOut(): void {
         if (this.generation === notSentGeneration()) return;
         for (const txnId of this.stored) removeNotSent(this.userId, this.room.roomId, txnId);
-        removeSavedBySdk(this.room.roomId);
     }
 
     /** Lets a kept message go, on this device only: nothing is asked of the server. */
@@ -208,9 +223,6 @@ export class NotSentOutbox {
             }
         } catch (error) {
             console.warn("Unable to look after an unsent message", error);
-        } finally {
-            // The SDK saves again at each of these
-            this.clearAfterSignOut();
         }
     };
 
