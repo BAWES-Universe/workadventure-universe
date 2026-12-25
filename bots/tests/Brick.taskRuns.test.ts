@@ -233,14 +233,6 @@ describe('a watch, a briefing or a goal runs on a model', () => {
         expect(reports[0].report).toMatchObject({ state: 'done', outcome: 'waiting', progress });
     });
 
-    it('closes a goal that reached its outcome, with the evidence as the result', async () => {
-        const { runner, say, reports } = setUp([run({ kind: 'goal' })], result({ kind: 'result', result: { kind: 'reached', message: 'Your visa is approved.', evidence: 'The site shows Issued and the PDF is attached', progress: {} } }));
-        await runner.tick();
-        await runner.idle();
-        expect(say.mock.calls[0][2]).toBe('Your visa is approved.');
-        expect(reports[0].report).toMatchObject({ state: 'done', outcome: 'spoke', reached: true, result: 'The site shows Issued and the PDF is attached' });
-    });
-
     describe('a goal that asks its person once', () => {
         const asks = (over: Partial<Extract<TaskResult, { kind: 'ask' }>> = {}): TaskOutcome => ({
             kind: 'result',
@@ -369,8 +361,8 @@ describe('a watch, a briefing or a goal runs on a model', () => {
 
     it('reports a goal that was said but could not be reported whole when it is handed out again, not as a plain “said”', async () => {
         const due = [run({ kind: 'goal', condition: null, outcome: 'My visa in hand' })];
-        const reached: TaskOutcome = { kind: 'result', result: { kind: 'reached', message: 'Your visa is approved', evidence: 'The site shows Issued', progress: { statusLine: 'Done' } } };
-        const { runner, say, api, reports } = setUp(due, result(reached));
+        const told: TaskOutcome = { kind: 'result', result: { kind: 'tell', message: 'Your visa is being printed', needsYou: true, progress: { statusLine: 'Printing' } } };
+        const { runner, say, api, reports } = setUp(due, result(told));
         // Orbit does not take the first report
         vi.mocked(api.report).mockImplementationOnce(async () => null);
         await runner.tick();
@@ -382,17 +374,16 @@ describe('a watch, a briefing or a goal runs on a model', () => {
         await runner.idle();
         expect(say).toHaveBeenCalledTimes(1);
         expect(reports).toHaveLength(1);
-        expect(reports[0].report).toMatchObject({ attempt: 2, state: 'done', outcome: 'spoke', result: 'The site shows Issued', reached: true, progress: { statusLine: 'Done' } });
+        expect(reports[0].report).toMatchObject({ attempt: 2, state: 'done', outcome: 'waiting', result: 'Your visa is being printed', progress: { statusLine: 'Printing' } });
         // Reported now: the next hand out is a plain “said”
         due.splice(0, 1, run({ kind: 'goal', attempt: 3, deliveredEventId: '$e1' }));
         await runner.tick();
         await runner.idle();
         expect(reports[1].report).toMatchObject({ attempt: 3, result: 'Said in chat' });
-        expect(reports[1].report).not.toHaveProperty('reached');
     });
 
-    it('reports a goal that reached its outcome whole after a restart, from what Orbit kept with the delivery', async () => {
-        const kept = { outcome: 'spoke' as const, result: 'The site shows Issued', reached: true, progress: { statusLine: 'Done' } };
+    it('reports a run whole after a restart, from what Orbit kept with the delivery', async () => {
+        const kept = { outcome: 'waiting' as const, result: 'Your visa is being printed', progress: { statusLine: 'Printing' } };
         const { runner, say, modelRun, reports } = setUp([run({ kind: 'goal', condition: null, outcome: 'My visa in hand', attempt: 2, deliveredEventId: '$e1', deliveredReport: kept })], result({ kind: 'unsure' }));
         await runner.tick();
         await runner.idle();
@@ -402,12 +393,18 @@ describe('a watch, a briefing or a goal runs on a model', () => {
         expect(reports[0].report).toEqual({ attempt: 2, state: 'done', ...kept });
     });
 
-    it('keeps a goal’s whole report with where it went, so it is there to be handed back', async () => {
-        const reached: TaskOutcome = { kind: 'result', result: { kind: 'reached', message: 'Your visa is approved', evidence: 'The site shows Issued', progress: { statusLine: 'Done' } } };
-        const { runner, api } = setUp([run({ kind: 'goal', condition: null, outcome: 'My visa in hand' })], result(reached));
+    it('asks the person about a found outcome saved by an earlier version, and never sends completion', async () => {
+        const kept = { outcome: 'spoke' as const, result: 'The site shows Issued', reached: true, progress: { statusLine: 'Done' } };
+        const { runner, say, api, modelRun, reports } = setUp([run({ kind: 'goal', condition: null, outcome: 'My visa in hand', attempt: 2, deliveredEventId: '$e1', deliveredReport: kept })], result({ kind: 'unsure' }), { askPerson: 'unsure' });
         await runner.tick();
         await runner.idle();
-        expect(api.keepDelivered).toHaveBeenCalledWith('run-1', '$e1', { outcome: 'spoke', result: 'The site shows Issued', reached: true, progress: { statusLine: 'Done' } });
+        expect(modelRun).not.toHaveBeenCalled();
+        expect(reports).toHaveLength(1);
+        expect(reports[0].report).toEqual({ attempt: 2, state: 'done', outcome: 'waiting', result: 'The site shows Issued', ask: 'unsure', askAgain: true, progress: { statusLine: 'Done' } });
+        expect(say).toHaveBeenCalledTimes(1);
+        expect(say.mock.calls[0][2]).toContain('close it, keep going, or change it');
+        expect(say.mock.calls[0][3]).toBe('brick-ask:run-1');
+        expect(api.keepAsked).toHaveBeenCalledWith('run-1');
     });
 
     it('reads what Orbit kept only when it is well formed', () => {

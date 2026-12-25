@@ -100,7 +100,7 @@ export class CheckReads {
         return this.reads.length > 0;
     }
 
-    verify(refs: RaisedRef[]): { original: RaisedRef; actual: RaisedRef }[] {
+    verify(refs: RaisedRef[]): { original: RaisedRef; actual: RaisedRef; conflicted: boolean }[] {
         return refs.flatMap((original) => {
             if (original.ref.length < 4) return [];
             const hits = this.reads.filter((read) => read.ids.has(original.ref));
@@ -113,9 +113,11 @@ export class CheckReads {
             if (!actual) return [];
             const latest = this.latest(actual.ref, source, hits);
             // The receipt's word, so a thing is recorded the same way each time; the model's own when two of one time cannot say which is later
-            // Only a receipt with a time. One without cannot be placed before or after it: if it says something else, neither is known to be later
-            if (latest && latest.at !== null && !latest.tie && !latest.untimed.some((state) => differs(latest.state, state)) && meaning(actual.state)) actual.state = latest.state;
-            return [{ original, actual }];
+            // Only a receipt with a time. One without cannot be placed before or after it, so when they disagree the dated one never calls the
+            // money fine, and news against it is never held back. Either way the check has not settled it
+            const conflicted = !!latest && (latest.tie || (latest.at !== null && latest.untimed.some((state) => differs(latest.state, state))));
+            if (latest && latest.at !== null && !latest.tie && (!conflicted || meaning(latest.state) !== 'paid') && meaning(actual.state)) actual.state = latest.state;
+            return [{ original, actual, conflicted }];
         });
     }
 

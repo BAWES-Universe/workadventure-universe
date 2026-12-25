@@ -1,7 +1,7 @@
 /** The checks' final decision is local. Model text alone cannot establish a read, identify a sender or settle an item. */
 import { toldWord, meaning, sameState, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
 import type { CheckReads } from './BrickCheckReads';
-import type { DueRun } from './BrickRunner';
+import type { DecidedResult, DueRun } from './BrickRunner';
 import type { TaskResult } from './BrickTaskRun';
 import { hideSecrets } from './hideSecretsInChat';
 
@@ -15,17 +15,22 @@ const line = (raw: unknown, max: number) => typeof raw === 'string' ? hideSecret
 
 type Display = { name: string | null; detail: string };
 
-/** Whether the model listed a row that is not a well formed reference (it was left out when the lists were read). */
-function droppedRows(list: unknown): boolean {
-    if (!Array.isArray(list)) return false;
-    if (list.length > MAX_RAISED * 2 || list.some((row) => refOf(row) === null)) return true;
-    // Distinct references past the limit are dropped too: a thing nobody could keep is never "a repeat"
-    return new Set(list.map((row) => keyOf(refOf(row)!))).size > MAX_RAISED;
+/** As many rows of one list as a check looks at. */
+const MAX_ROWS = MAX_RAISED * 2;
+
+/** Every thing the model listed as new, each once (the last state wins). What they were already told is taken out before the report's limit. */
+function listed(list: unknown): RaisedRef[] {
+    if (!Array.isArray(list)) return [];
+    const found = list.slice(0, MAX_ROWS).map(refOf).filter((one): one is RaisedRef => one !== null);
+    return [...new Map(found.map((one) => [keyOf(one), one])).values()];
 }
 
-/** More things than one report lists: the ones past it were never looked at here. */
-function overflowed(list: unknown): boolean {
-    return Array.isArray(list) && new Set(list.map(refOf).filter((one) => one !== null).map((one) => keyOf(one!))).size > MAX_RAISED;
+/** Whether the model listed a row that was left out: not a well formed reference, or past what is looked at (`most` distinct things). */
+function droppedRows(list: unknown, most: number): boolean {
+    if (!Array.isArray(list)) return false;
+    if (list.length > MAX_ROWS || list.some((row) => refOf(row) === null)) return true;
+    // Distinct references past the limit are dropped too: a thing nobody could keep is never "a repeat"
+    return new Set(list.map((row) => keyOf(refOf(row)!))).size > most;
 }
 
 /** Only the actual chat delivery uses these fields. We never add display strings to the record or to progress. */
@@ -71,7 +76,7 @@ function nameFrom(at: string, timeZone: string): string {
 }
 
 /** A picked reminder runs without a model, App calls, or a second pass over the whole task. */
-export function itemReminder(run: DueRun): TaskResult | null {
+export function itemReminder(run: DueRun): DecidedResult | null {
     if (!run.checkpoint) return null;
     const due = run.checkpoint.told.filter((one) => one.toldAt && one.settlement === 'remind' && one.remindAt && Date.parse(one.remindAt) <= Date.parse(run.dueAt)).slice(0, MAX_RAISED);
     if (!due.length) return null;
@@ -88,7 +93,7 @@ export function itemReminder(run: DueRun): TaskResult | null {
  * receipt that says otherwise, or an App that answered only in part, is said under the question and keeps nobody from being asked.
  * `askAgain`: a "keep going" from before does not silence it; Orbit holds it to once a day.
  */
-export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, args: Record<string, unknown>, waiting: boolean): TaskResult {
+export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, args: Record<string, unknown>, waiting: boolean): DecidedResult {
     const schedule = run.kind === 'schedule';
     if (result.kind === 'cannot') {
         if (!schedule) return result;
@@ -98,7 +103,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const partial = !waiting && (reads.incomplete || args.complete === false || ((args.complete === true || !!checkpoint) && !reads.readAnything));
     const { display, crossing } = displayFor(args);
     if (crossing && 'message' in result) result = { ...result, message: '[hidden]' };
-    const named = result.records?.raised ?? [];
+    const named = result.records ? listed(args.raised) : [];
     const verified = reads.verify(named);
     const heldRefs = reads.verify(result.records?.held ?? []);
     const held = new Map<string, RaisedRef>();
@@ -129,12 +134,11 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const records: CheckRecords = {
         raised,
         held: [...held.values()].slice(0, MAX_RAISED),
-        complete: !!result.records?.complete && !partial && !waiting && fresh.size === raised.length && held.size <= MAX_RAISED && identified,
+        complete: !!result.records?.complete && !partial && !waiting && fresh.size === raised.length && held.size <= MAX_RAISED && identified && ![...heldRefs, ...verified].some((one) => one.conflicted),
     };
-    const { records: _original, ...bare } = result;
     const facts = result.records || raised.length || held.size ? { records } : {};
     // A named thing the parser dropped (a malformed reference, or one past the cap) is as unverified as one the reads never showed
-    const unverified = named.length !== verified.length || droppedRows(args.raised) || droppedRows(args.held);
+    const unverified = named.length !== verified.length || droppedRows(args.raised, MAX_ROWS) || droppedRows(args.held, MAX_RAISED);
     const quiet = !raised.length && !unverified && (named.length || held.size);
     const uncertain = partial && !raised.length;
     // A watch that has spoken and is still on gets one more look for the rest. Something was read and nothing is new: that is its look,
@@ -153,6 +157,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         under = [...(differs ? [changeLine(differs.actual)] : []), ...(partial ? [INCOMPLETE] : [])].join('\n');
         result = { kind: 'ask', ask: 'unsure', message: result.message.slice(0, MESSAGE_MAX), progress: result.progress, ...(result.records ? { records: result.records } : {}) };
     }
+    const { records: _original, ...bare } = result;
     if (!schedule && result.kind === 'tell' && quiet) return { kind: 'nothing_new', progress: result.progress, ...facts };
     if (result.kind === 'nothing_new' && !raised.length) return { ...bare, ...facts };
     const names = raised.map((one) => labels.get(keyOf(one))?.name ?? null);
@@ -248,9 +253,11 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         records.raised = carried;
         records.complete = false;
     }
-    // A watch speaks once. News known to be left keeps it on until it is said; what was told is on record, so it is not said again. A look
-    // that was not whole, or a cut message that could record nothing, keeps it on for one more check only: not once it has spoken before
-    const left = carried.length > 0 && (carried.length < raised.length || overflowed(args.raised));
+    // A watch speaks once. News known to be left keeps it on until it is said, also when this message could carry none of it: an earlier try
+    // at saying it never counts as said. What was told is on record, so it is not said again. A look that was not whole, or a cut message
+    // with nothing to name, keeps it on for one more check only: not once it has spoken before
+    // (`fresh` is every new thing, also past what one report records; rows past what is looked at count as left when this one carried some)
+    const left = carried.length < fresh.size || (carried.length > 0 && Array.isArray(args.raised) && args.raised.length > MAX_ROWS);
     const once = !spokeBefore && (partial || (untold && carried.length === 0));
     const more = run.kind === 'watch' && (left || once);
     return {

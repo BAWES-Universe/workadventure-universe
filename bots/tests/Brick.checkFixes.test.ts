@@ -164,6 +164,25 @@ describe('receipts with and without a time', () => {
     });
 });
 
+describe('receipts that disagree and cannot be put in order', () => {
+    const rows = (...list: Array<Record<string, unknown>>) => ({ receipts: list.map((row) => ({ id: 'inv_00042', ...row })) });
+    const watch = (state: string) => ({ lastCompleteAt: null, told: [{ source: thing('inv_00042').source, ref: 'inv_00042', state, toldState: state, toldAt: '2026-12-20T00:00:00.000Z', settlement: 'open' as const, remindAt: null }] });
+    const still = { result: 'nothing_new', held: [thing('inv_00042', 'paid')], complete: true };
+
+    it('never holds back a dated reversal because a record with no time says paid', async () => {
+        const { outcome } = await ends(rows({ status: 'paid' }, { status: 'reversed', date: '2026-12-22' }), [still, still], { kind: 'watch', checkpoint: watch('paid') });
+        if (outcome.kind !== 'result' || outcome.result.kind !== 'tell') throw new Error('not told');
+        expect(outcome.result.message).toBe('The payment was reversed.');
+        expect(outcome.result.records).toMatchObject({ complete: false });
+    });
+
+    it('does not call the money fine on a dated paid when a record with no time says otherwise, nor the check complete', async () => {
+        const { outcome } = await ends(rows({ status: 'reversed' }, { status: 'paid', date: '2026-12-22' }), [still], { kind: 'watch', checkpoint: watch('paid') });
+        if (outcome.kind !== 'result' || !('records' in outcome.result)) throw new Error('no records');
+        expect(outcome.result.records).toMatchObject({ held: [thing('inv_00042', 'paid')], complete: false });
+    });
+});
+
 describe('money given back, under a found goal’s question', () => {
     it.each([['refunded', 'The payment was refunded.'], ['disputed', 'The payment is disputed.']])('says a payment was %s in those words', async (flag, line) => {
         const page = { receipts: [{ id: 'inv_00042', status: 'paid', [flag]: true, date: '2026-12-22' }] };
@@ -247,17 +266,34 @@ describe('a long message', () => {
         expect(result.more).toBe(true);
     });
 
-    it('keeps a watch on one more time when its cut message could record nothing, and no longer', async () => {
-        const bare = [thing('shp_00001', 'seen'), thing('shp_00002', 'seen')];
+    it('keeps a watch on while a cut message could carry none of its new things, also after it has spoken', async () => {
+        const bare = Array.from({ length: 6 }, (_one, index) => thing(`shp_1000${index}`, 'seen'));
+        const all = { shipments: bare.map((row) => ({ id: row.ref })) };
         const finish = [tell(words(2000), bare), tell(words(2000), bare)];
-        const first = said((await ends(page, finish)).outcome);
+        const first = said((await ends(all, finish)).outcome);
         expect(first.records?.raised).toEqual([]);
         expect(first.more).toBe(true);
-        // An ordinary run before that read only part of things is no reason to end it: it has said nothing yet
-        const partly = { lastRun: { at: '2026-12-07T07:00:00.000Z', outcome: 'partial' as const, complete: false }, lastMessage: null };
-        expect(said((await ends(page, finish, { history: partly })).outcome).more).toBe(true);
-        const history = { lastRun: partly.lastRun, lastMessage: { at: '2026-12-07T08:00:00.000Z', result: 'x' } };
+        const history = { lastRun: { at: '2026-12-07T07:00:00.000Z', outcome: 'partial' as const, complete: false }, lastMessage: { at: '2026-12-07T08:00:00.000Z', result: 'x' } };
+        const again = said((await ends(all, finish, { history })).outcome);
+        expect(again.records?.raised).toEqual([]);
+        expect(again.more).toBe(true);
+    });
+
+    it('keeps a watch on one more time when its cut message named nothing, and no longer', async () => {
+        const finish = [tell(words(2000), []), tell(words(2000), [])];
+        expect(said((await ends(page, finish)).outcome).more).toBe(true);
+        const history = { lastRun: { at: '2026-12-07T07:00:00.000Z', outcome: 'partial' as const, complete: false }, lastMessage: { at: '2026-12-07T08:00:00.000Z', result: 'x' } };
         expect(said((await ends(page, finish, { history })).outcome)).not.toHaveProperty('more');
+    });
+
+    it('takes what was told out before the report’s limit, so things past it are still reached', async () => {
+        const rows = Array.from({ length: 60 }, (_one, index) => ({ ...thing(`shp_2${String(index).padStart(4, '0')}`, 'seen'), name: 'Shipment', detail: `Box ${index}.` }));
+        const all = { shipments: rows.map((row) => ({ id: row.ref })) };
+        const told = rows.slice(0, 55).map(({ source, ref, state }) => ({ source, ref, state, toldState: state, toldAt: '2026-12-06T08:00:00.000Z' }));
+        const { outcome } = await ends(all, [tell('Five more arrived.', rows), tell('Five more arrived.', rows)], { checkpoint: { lastCompleteAt: null, told } });
+        const result = said(outcome);
+        expect(result.records?.raised.map((one) => one.ref)).toEqual(rows.slice(55).map((row) => row.ref));
+        expect(result).not.toHaveProperty('more');
     });
 
     const spoken = { lastRun: { at: '2026-12-07T08:00:00.000Z', outcome: 'partial' as const, complete: false }, lastMessage: { at: '2026-12-07T08:00:00.000Z', result: 'One shipment arrived.' } };

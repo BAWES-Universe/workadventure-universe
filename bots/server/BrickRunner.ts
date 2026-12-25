@@ -66,8 +66,6 @@ export interface RunReport {
     error?: string;
     /** A goal's progress after this run. */
     progress?: { statusLine?: string | null; steps?: { text: string; state: 'todo' | 'doing' | 'done' }[]; waitingFor?: string | null };
-    /** A goal that reached the outcome the person named; the evidence is in `result`. */
-    reached?: boolean;
     /** A goal that cannot tell if it reached the outcome, or whose date passed: Orbit says whether its person is to be asked (once). */
     ask?: GoalAsk;
     /** The question is about something its person was never told of. */
@@ -83,7 +81,10 @@ export interface RunReport {
 }
 
 /** How a run that said something was to be reported, kept with where its message went so a run handed out again after a restart reports that. */
-export type KeptReport = Pick<RunReport, 'outcome' | 'result' | 'progress' | 'reached' | 'raised' | 'held' | 'complete' | 'more'>;
+export type KeptReport = Pick<RunReport, 'outcome' | 'result' | 'progress' | 'raised' | 'held' | 'complete' | 'more'> & {
+    /** Saved by an earlier version, which sent a found outcome as completion: its person is asked instead. */
+    reached?: boolean;
+};
 
 /** What a run says about the things it saw, as the report carries it (nothing when it said none). */
 function recordsOfReport(records: CheckRecords | undefined): Pick<RunReport, 'raised' | 'held' | 'complete'> {
@@ -153,7 +154,10 @@ export interface BrickTaskModel {
 }
 
 /** How a run on a model ended. `stopped` and `unsure` leave it unreported: it was changed meanwhile, or a blip says nothing (the lease hands it out again). */
-export type TaskOutcome = { kind: 'result'; result: TaskResult } | { kind: 'stopped' } | { kind: 'unsure' } | { kind: 'failed'; error: string };
+/** What a run ends with once decided here: a found outcome is a question by then, never completion. */
+export type DecidedResult = Exclude<TaskResult, { kind: 'reached' }>;
+
+export type TaskOutcome = { kind: 'result'; result: DecidedResult } | { kind: 'stopped' } | { kind: 'unsure' } | { kind: 'failed'; error: string };
 
 /**
  * What came of saying it. `no_chat` and `not_allowed` are certain answers that will not fix themselves; `unsure` is "could not tell"
@@ -569,6 +573,12 @@ export class BrickRunner {
         if (run.deliveredEventId) {
             // Reported as it was meant to be: from this server's memory, else from what Orbit kept with the delivery, else as plain "said"
             const kept = this.unreported.get(run.runId);
+            const saved = run.deliveredReport;
+            // Only a goal's owner closes it: a found outcome saved with the delivery is asked about now, under its own message
+            if (!kept && saved?.reached) {
+                await this.askPerson(run, { kind: 'ask', ask: 'unsure', askAgain: true, message: saved.result, progress: saved.progress ?? {} });
+                return;
+            }
             const stored: RunReport | undefined = run.deliveredReport ? { ...run.deliveredReport, attempt: run.attempt, state: 'done' } : undefined;
             const answer = await this.api.report(run.runId, kept ? { ...kept, attempt: run.attempt } : stored ?? { attempt: run.attempt, state: 'done', outcome: 'spoke', result: 'Said in chat' });
             if (answer !== null) this.unreported.delete(run.runId);
@@ -619,22 +629,19 @@ export class BrickRunner {
             await this.askPerson(run, result);
             return;
         }
-        const reached = result.kind === 'reached';
         const report: RunReport = {
             attempt: run.attempt,
             state: 'done',
-            outcome: !reached && result.needsYou ? 'waiting' : 'spoke',
-            // A goal that reached its outcome says what shows it; anything else, what was said
-            result: (reached ? result.evidence : result.message).slice(0, RESULT_MAX),
-            ...(reached ? { reached: true } : {}),
-            ...(result.kind === 'tell' && result.more ? { more: true } : {}),
+            outcome: result.needsYou ? 'waiting' : 'spoke',
+            result: result.message.slice(0, RESULT_MAX),
+            ...(result.more ? { more: true } : {}),
             ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}),
             ...recordsOfReport(result.records),
         };
         // Kept with where the message went, so a run handed out again after a restart is reported as this, not as a plain "said". What the message carried
         // (its things, by id) is TOLD from the moment it was delivered: Orbit keeps that with the delivery, whatever the run does afterwards
         const chat: { earlier?: EarlierWords } = {};
-        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}), ...(report.held?.length ? { held: report.held } : {}), ...(report.complete ? { complete: true } : {}), ...(report.more ? { more: true } : {}) }, result.names, chat);
+        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, ...(report.raised?.length ? { raised: report.raised } : {}), ...(report.held?.length ? { held: report.held } : {}), ...(report.complete ? { complete: true } : {}), ...(report.more ? { more: true } : {}) }, result.names, chat);
         const whole = chat.earlier ? inChatReport(report, chat.earlier, run.kind) : report;
         if (said === 'left') {
             // What the run meant to report goes with the receipt: it is reported when Orbit has the delivery
