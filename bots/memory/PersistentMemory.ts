@@ -1084,8 +1084,11 @@ export class PersistentMemory extends ConversationMemory {
      */
     private releaseSlot(botId: string, playerId: number): void {
         const key = `${botId}_${playerId}`;
-        const owner = this.uuidTracking.get(key)?.userUuid;
+        const tracked = this.uuidTracking.get(key);
+        const owner = tracked?.userUuid;
         const memory = this.getMemory(botId, playerId) ?? this.pendingSaves.get(key);
+        // The copy kept of them may be what is saved later: it says whether they were signed in, as a save of theirs does
+        if (tracked && memory) memory.isGuest = !tracked.isLogged;
         // They may be back before Orbit has this: what they come back to is what they left, not the older copy
         if (owner && memory && (memory.userUuid.startsWith('temp-') || samePerson(memory.userUuid, owner))) this.keepForReturn(botId, owner, memory);
         // It reads whose save this is before its first wait, so the next person cannot be taken for them
@@ -1198,7 +1201,7 @@ export class PersistentMemory extends ConversationMemory {
         void this.send(botId, owner, { ...this.cloneMemory(kept), userUuid: owner }, 'periodic').then((taken) => (taken ? undefined : wait()), wait);
     }
 
-    /** A save Orbit did not take, of someone nothing else will save: sent again later, from their copies as they are then. */
+    /** A save Orbit did not take: sent again later, from their copies as they are then. */
     private waitToSend(botId: string, userUuid: string): void {
         this.waitingForRead.set(savedKey(botId, userUuid), { botId, userUuid });
         this.armReadAgain();
@@ -1253,8 +1256,8 @@ export class PersistentMemory extends ConversationMemory {
                 // A Forget of the whole person that came while Orbit was being told is not written over by what this save holds
                 if (!stands()) return;
                 if (!(await this.memoryStorage.saveMemory(botId, memory, saveType, () => stands() && newest()))) {
-                    // Not sent because it was forgotten meanwhile is not a refusal
-                    taken = !stands();
+                    // Not sent because it was forgotten meanwhile, or because a newer save goes in its place, is not a refusal
+                    taken = !stands() || !newest();
                     return;
                 }
 
@@ -1579,10 +1582,8 @@ export class PersistentMemory extends ConversationMemory {
         }
 
         // Save to storage (periodic save for conversation history)
-        // The number may be let go while this is under way: with nobody of theirs on one, what is not taken waits
-        const unsent = () => {
-            if (this.activeOf(botId, uuidInfo.userUuid).length === 0) this.waitToSend(botId, uuidInfo.userUuid);
-        };
+        // What Orbit does not take waits, also while they are still here: they may leave without another word to save
+        const unsent = () => this.waitToSend(botId, uuidInfo.userUuid);
         try {
             if (!(await this.send(botId, uuidInfo.userUuid, memory, 'periodic'))) unsent();
         } catch (error) {
@@ -1616,7 +1617,10 @@ export class PersistentMemory extends ConversationMemory {
             }
             
             // Use "immediate" saveType for emotion-only updates
-            await this.send(botId, uuidInfo.userUuid, memory, 'immediate');
+            const { userUuid } = uuidInfo;
+            const taken = await this.send(botId, userUuid, memory, 'immediate').catch(() => false);
+            // It took the place of any save before it, so what it holds must still get there
+            if (!taken) this.waitToSend(botId, userUuid);
         } catch (error) {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.error('[PersistentMemory] Error saving memory immediately:', error);

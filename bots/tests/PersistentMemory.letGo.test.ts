@@ -216,6 +216,24 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(saved.at(-1)).toEqual({ userUuid: 'anna', lines: ['my door code is 4711', 'and here is the plan'] });
     });
 
+    it('sends again what Orbit did not take while they were still here, with who they are, though they left without another word', async () => {
+        let refuses = true;
+        vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockImplementation(async (_bot: string, one: BotPlayerMemory) => {
+            if (refuses) return false;
+            guests.push([one.userUuid, one.isGuest]);
+            saved.push({ userUuid: one.userUuid, lines: one.conversationHistory.map((m) => m.message) });
+            return true;
+        });
+        annaSpeaks();
+        await vi.advanceTimersByTimeAsync(40_000);
+        memory.release(BOT, NUMBER);
+        refuses = false;
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved).toEqual([{ userUuid: 'anna', lines: ['my door code is 4711'] }]);
+        expect(guests).toEqual([['anna', false]]);
+    });
+
     it('sends the next save of a person only when the one under way has been answered', async () => {
         const answers: Array<() => void> = [];
         const sent: string[][] = [];
