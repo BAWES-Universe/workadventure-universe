@@ -1380,15 +1380,50 @@ export class BotApiService {
      */
     async getLiveView(): Promise<unknown> {
         if (!this.adminUrl) return null;
+        const stop = new AbortController();
         let timer: ReturnType<typeof setTimeout> | undefined;
+        // Raced as well as aborted: a sign-in renewed on the way does not listen for the abort
         const late = new Promise<null>((resolve) => {
-            timer = setTimeout(() => resolve(null), DM_STATUS_TIMEOUT_MS);
+            timer = setTimeout(() => {
+                stop.abort();
+                resolve(null);
+            }, DM_STATUS_TIMEOUT_MS);
         });
         const asking = (async () => {
             try {
-                return (await (await this.fetch("/api/live")).json()) as unknown;
+                return (await (await this.fetch("/api/live", { signal: stop.signal })).json()) as unknown;
             } catch {
                 return null;
+            }
+        })();
+        return Promise.race([asking, late]).finally(() => {
+            clearTimeout(timer);
+        });
+    }
+
+    /**
+     * What Orbit lets this person see of a room, for the card of a room link sent in chat: asked with their sign-in, or
+     * as a guest without one. Undefined when there is no Orbit, no answer in time or any error.
+     */
+    async getRoomCard(path: string): Promise<unknown> {
+        if (!this.adminUrl) return undefined;
+        const endpoint = `/api/room-card?path=${encodeURIComponent(path)}`;
+        const stop = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<undefined>((resolve) => {
+            timer = setTimeout(() => {
+                stop.abort();
+                resolve(undefined);
+            }, DM_STATUS_TIMEOUT_MS);
+        });
+        const asking = (async () => {
+            try {
+                const response = this.accessToken
+                    ? await this.fetch(endpoint, { signal: stop.signal })
+                    : await fetch(`${this.adminUrl}${endpoint}`, { signal: stop.signal });
+                return response.ok ? ((await response.json()) as unknown) : undefined;
+            } catch {
+                return undefined;
             }
         })();
         return Promise.race([asking, late]).finally(() => {
@@ -1401,6 +1436,11 @@ export class BotApiService {
      * passport shows to their friends (#1585). Null when they have no profile; undefined when signed out, on no answer
      * in time, or on any error, so a copy already shown stays as it is.
      */
+    /** Whether the player has signed in (what a guest may ask Orbit is less). */
+    get signedIn(): boolean {
+        return this.accessToken !== null;
+    }
+
     /** Orbit's address (an origin), to tell its profile cards from any other page. */
     get adminOrigin(): string | null {
         return this.adminUrl;
