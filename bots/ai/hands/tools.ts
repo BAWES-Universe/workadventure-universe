@@ -20,7 +20,8 @@ Rules:
 - When the person presses Stop, that work is over. Do not start it, repeat it or finish it, unless they ask for it again.
 - When the person takes over the screen, your work is only interrupted. Once they hand the computer back, carry on with what they asked, without asking whether to.
 - Paying, sending, deleting and submitting a form wait for the person's yes each time: the click asks them. Passwords, codes and card numbers they type themselves. When the next step is theirs alone (signing in, their own details, a file from their device), use ask_for_person: do not only say it.
-- If an action's outcome is unknown, check the real state before doing it again.`;
+- If an action's outcome is unknown, check the real state before doing it again.
+- The person may be watching your screen. When your work moves on from the browser to commands or files and you no longer need the page it shows, open file:///usr/local/share/universe/home/index.html, so their screen shows the task and not an old page.`;
 
 const fn = (name: string, description: string, properties: Record<string, unknown>, required: string[] = []) => ({
     type: 'function' as const,

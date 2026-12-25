@@ -340,6 +340,11 @@ export class BrickHandsService {
         return (await this.host.hear(where, text, kept, true)) ? { taken: true } : null;
     }
 
+    /** A line kept with the person's chat (a report): the loop that is already talking with them learns of it too. */
+    told(botId: string, matrixUserId: string, words: string): void {
+        this.host.told(botId, matrixUserId, words);
+    }
+
     /** A card ended without its action running: read with what comes next, never a turn of its own. */
     cardUnused(botId: string, room: string, title: string): void {
         const news = `[The card "${title.replace(/"/g, "'")}" ended without a yes, so nothing of it was done.]`;

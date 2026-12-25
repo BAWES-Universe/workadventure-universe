@@ -31,6 +31,7 @@ const base: ComputerReport = {
     through: null,
     pausedWhy: null,
     heldScreen: false,
+    notStarted: false,
 };
 const report = (over: Partial<ComputerReport>): ComputerReport => ({ ...base, ...over });
 
@@ -1170,6 +1171,11 @@ describe('a job an agent was working when the Brick began to do its work itself'
         const moved = report({ kind: 'moved' });
         expect(reportText(moved)).toBe('“Visa form” wasn’t finished when I was updated, so I stopped it. Anything it made is still on my computer. Say carry on and I’ll pick it up.');
         expect(reportWords(moved)).toEqual({ words: 'moved', name: 'Visa form' });
+        // One still in line made nothing, and is not said to have been stopped part way
+        const waiting = computerReportOf({ key: 'k', jobId: 'j', botId: 'b', matrixUserId: '@a:x', title: 'Visa form', kind: 'moved', notStarted: true }) as ComputerReport;
+        expect(reportText(waiting)).toMatch(/hadn’t started when I was updated, so I took it off the list\./);
+        expect(reportText(waiting)).not.toContain('Anything it made');
+        expect(reportWords(waiting)).toMatchObject({ words: 'movedNotStarted' });
         const paid = report({ kind: 'moved', effects: [{ kind: 'pay', state: 'unknown', where: 'shop.example' }] });
         expect(reportText(paid)).toContain('went through, so check it before you rely on it.');
         // The fixed sentence alone would drop what is on record

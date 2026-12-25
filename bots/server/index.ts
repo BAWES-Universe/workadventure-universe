@@ -272,6 +272,8 @@ function startComputers(): void {
     deadLetterReplay.unref?.();
     // Rows close to the end of the time they are kept are told to the operators (Sentry) in time to replay them: at start (the store may not be up yet) and then every hour
     startAgedEvidence(computerRefusals);
+    // And once now: someone who writes in the first minute after an update must not be ahead of the word that their job was moved
+    void adminApiService.sweepComputers();
     computerSweepInterval = setInterval(() => void adminApiService.sweepComputers(), COMPUTER_SWEEP_EVERY_MS);
     computerSweepInterval.unref?.();
 }

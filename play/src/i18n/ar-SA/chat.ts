@@ -636,16 +636,6 @@ const chat: DeepPartial<Translation["chat"]> = {
         unreadChats: "رسائل غير مقروءة",
     },
     brick: {
-        // The card that asks before a paid start (the 17 Dec mock): a job of theirs is on record, so the new one waits for a tap or a typed yes
-        newJobCard: {
-            ask: "هل أبدأ \u00ab{title}\u00bb كمهمة جديدة؟",
-            start: "ابدأ مهمة جديدة",
-            startLine: "من البداية",
-            head: "{name} بحاجة إلى إجابتك",
-            startsWhen: "تبدأ عندما ينتهي \u00ab{running}\u00bb",
-            notNow: "ليس الآن",
-            notNowLine: "لن يبدأ شيء جديد",
-        },
         apps: {
             github: {
                 repoKeyTitle: "مفتاح {repo}",
@@ -850,6 +840,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 backInLine: "عادت «{name}» إلى قائمة الانتظار، وتُستأنف تلقائيًا عندما يحين دورها.",
                 canCarryOn: "يمكن استئناف «{name}» الآن. هل أتابع؟",
                 moved: "لم تكن «{name}» قد اكتملت عند تحديثي، فأوقفتها. كل ما صنعته ما زال على حاسوبي. قل تابع وسأكمل.",
+                movedNotStarted: "لم تكن «{name}» قد بدأت عند تحديثي، فأزلتها من القائمة. قل تابع وسأتولاها.",
                 stopped: "توقفت. ما كنت أعمل عليه لم يكتمل.",
                 modelFailed: "تعذّر عليّ الوصول إلى النموذج، فلم يكتمل هذا.",
                 stepLimit: "بلغت الحد الأقصى لخطواتي وحفظت موضعي.",

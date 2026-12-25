@@ -74,6 +74,8 @@ export interface ComputerReport {
     outward: boolean;
     /** Whole micros of a refund Orbit has promised and not paid yet (0 when none, or from an older Orbit): said as pending, never as given back. */
     refundPendingMicros: number;
+    /** Only for `moved`: the job was still in line and never began. */
+    notStarted: boolean;
     /** Only for `late`: the Apps (display names, in the order they were confirmed) that went out after all. Empty for every other kind. */
     apps: string[];
     /** Only for `late`: how many distinct Apps Orbit named in all (the whole of them, before `apps` keeps the few that are said), so "and N more" counts every one. 0 for every other kind. */
@@ -196,6 +198,7 @@ export function computerReportOf(raw: unknown): ComputerReport | null {
         givenBack: report.givenBack === true,
         outward: report.outward !== false,
         refundPendingMicros: typeof report.refundPendingMicros === 'number' && Number.isFinite(report.refundPendingMicros) && report.refundPendingMicros > 0 ? Math.round(report.refundPendingMicros) : 0,
+        notStarted: report.notStarted === true,
         apps,
         appsTotal,
         searchApps,
@@ -317,7 +320,7 @@ export function reportWords(report: ComputerReport): ComputerWords | undefined {
             return { words: 'canCarryOn', name };
         case 'moved':
             // With something on record to add, the whole message goes as written: the fixed sentence alone would drop it
-            return movedRecord(report) ? undefined : { words: 'moved', name };
+            return movedRecord(report) ? undefined : { words: report.notStarted ? 'movedNotStarted' : 'moved', name };
         default:
             return undefined;
     }
@@ -386,6 +389,7 @@ export function reportText(report: ComputerReport): string {
             return `“${name}” can carry on now. Want me to?`;
         // A job an agent was working when the Brick began to do its work itself: where it stands, and how to go on
         case 'moved':
+            if (report.notStarted) return `“${name}” hadn’t started when I was updated, so I took it off the list.${thenReceipt(movedRecord(report))} Say carry on and I’ll pick it up.`;
             return `“${name}” wasn’t finished when I was updated, so I stopped it.${thenReceipt(movedRecord(report))} Anything it made is still on my computer. Say carry on and I’ll pick it up.`;
         case 'late': {
             // Only what Orbit's record proves: the provider's log confirmed it later, nothing was ever charged for it. Said once, as one message, whatever the number of Apps

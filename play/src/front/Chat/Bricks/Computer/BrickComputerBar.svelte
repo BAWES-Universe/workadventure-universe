@@ -393,7 +393,8 @@
     .cb-screen {
         display: block;
         width: 100%;
-        aspect-ratio: 16 / 9;
+        /* The computer's screen is 1440x900 (Orbit AGENT37_SCREEN_GEOMETRY), so the picture has no bars */
+        aspect-ratio: 16 / 10;
         margin: 0;
         padding: 0;
         overflow: hidden;

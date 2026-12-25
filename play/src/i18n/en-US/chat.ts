@@ -1343,18 +1343,6 @@ const chat: BaseTranslation = {
             // Connected and this Brick may use it, but the Brick could not be told to carry on: they ask it again
             couldNotResume: "{name} is connected and this Brick may use it. Ask it again to carry on.",
         },
-        // The one button under an answer that says a computer job cannot be carried on (GPT's sixth answer, finding 6): starting it afresh.
-        // The answer's own words already say why it cannot carry on, so the card says only what the button does.
-        newJobCard: {
-            ask: "Start \u201c{title}\u201d as a new job?",
-            start: "Start a new job",
-            startLine: "From the beginning",
-            // The card that asks BEFORE a paid start, while a job of theirs is on record (the 17 Dec mock)
-            head: "{name} needs your answer",
-            startsWhen: "Starts when \u201c{running}\u201d ends",
-            notNow: "Not now",
-            notNowLine: "Nothing new starts",
-        },
         // The starter that opens the Apps page (#2001)
         connectMyApps: "Connect my apps",
         connectMyAppsLine: "Email, calendar, GitHub and more",
@@ -1896,6 +1884,8 @@ const chat: BaseTranslation = {
                 backInLine: "“{name}” is back in line. It carries on by itself when its turn comes.",
                 canCarryOn: "“{name}” can carry on now. Want me to?",
                 moved: "“{name}” wasn’t finished when I was updated, so I stopped it. Anything it made is still on my computer. Say carry on and I’ll pick it up.",
+                movedNotStarted:
+                    "“{name}” hadn’t started when I was updated, so I took it off the list. Say carry on and I’ll pick it up.",
                 stopped: "Stopped. What I was doing is not finished.",
                 modelFailed: "I could not reach the model, so this is not finished.",
                 stepLimit: "I reached my step limit and saved where I was.",

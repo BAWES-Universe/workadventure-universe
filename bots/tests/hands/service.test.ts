@@ -181,6 +181,26 @@ describe('direct messages and the Brick’s own work', () => {
         expect(s.spoken.map((m) => m.text)).toContain('Still going.');
     });
 
+    it('lets a chat already open know of a line the Brick said on its own, and only for that person', async () => {
+        const s = service();
+        s.model.script.push(
+            () => ({ content: 'Hello Sara.' }),
+            () => ({ content: 'Picking it up.' })
+        );
+        await s.service.take('b', person, '!dm:x', 'hi', s.files);
+        await s.settled();
+        // A report sent outside the loop, such as a job moved off the computer
+        s.service.told('b', person.matrixUserId, 'Compare stall fees wasn’t finished when I was updated.');
+        s.service.told('b', '@someone-else:x', 'Their own private job.');
+        await s.service.take('b', person, '!dm:x', 'carry on', s.files);
+        await s.settled();
+        const seen = JSON.stringify(s.model.seen.at(-1));
+        expect(seen).toContain('Compare stall fees');
+        expect(seen).not.toContain('Their own private job');
+        // It is read with the next message, never a turn of its own
+        expect(s.spoken.map((m) => m.text)).toEqual(['Hello Sara.', 'Picking it up.']);
+    });
+
     it('sends again what the chat did not take, and keeps it once', async () => {
         const s = service({ spokeFails: 1 });
         s.model.script.push(() => ({ content: 'Hello.' }));

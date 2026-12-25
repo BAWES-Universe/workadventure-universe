@@ -101,51 +101,6 @@ export function brickAppCard(offer: AppOffer, ll: TranslationFunctions): BotAsk 
     return ownCard(BRICK_APP_CARD, offer.ask || text.askByName({ name: offer.name }), choices);
 }
 
-export const BRICK_NEW_JOB_CARD = "brick.new_job";
-export const NEW_JOB_START = "start";
-/** "Not now" on the card that asks before a paid start: nothing is sent, the card closes. */
-export const NEW_JOB_NOT_NOW = "not_now";
-
-/**
- * The one button under a Brick's answer that Orbit would not carry a job on (GPT's sixth answer, finding 6): starting it
- * afresh. Why it cannot carry on is in the answer's own words, so the card only offers the next step.
- *
- * With `ask` (the Brick has a job on record and did not start this one) it is the question that comes BEFORE a paid start, with "Not now" beside the start: the start's line says when it starts
- * ("Starts when “…” ends" while a job runs), and "Not now" says nothing new starts.
- */
-export function brickNewJobCard(
-    job: { title: string; ask?: boolean; running?: string },
-    ll: TranslationFunctions
-): BotAsk {
-    const text = ll.chat.brick.newJobCard;
-    if (!job.ask) {
-        return ownCard(BRICK_NEW_JOB_CARD, text.ask({ title: job.title }), [
-            { id: NEW_JOB_START, label: text.start(), line: text.startLine() },
-        ]);
-    }
-    return ownCard(BRICK_NEW_JOB_CARD, text.ask({ title: job.title }), [
-        {
-            id: NEW_JOB_START,
-            label: text.start(),
-            line: job.running ? text.startsWhen({ running: job.running }) : text.startLine(),
-        },
-        { id: NEW_JOB_NOT_NOW, label: text.notNow(), line: text.notNowLine() },
-    ]);
-}
-
-/**
- * What a tap on the new-job card does: "start" sends the person's words for that job; "close" (Not now, only on the card that asks first) sends NOTHING and starts nothing; any other
- * choice, or Not now on a card that has no such button, does nothing.
- */
-export function newJobTap(
-    job: { ask?: boolean } | undefined,
-    choice: string | undefined
-): "start" | "close" | undefined {
-    if (!job) return undefined;
-    if (choice === NEW_JOB_START) return "start";
-    return job.ask && choice === NEW_JOB_NOT_NOW ? "close" : undefined;
-}
-
 export const BRICK_IDEAS = ["brief", "watch", "goal", "write", "web", "file", "think"] as const;
 export type BrickIdea = (typeof BRICK_IDEAS)[number];
 

@@ -100,6 +100,20 @@ describe('MatrixDmBridge', () => {
         bridge = new MatrixDmBridge(config, client as never, deps);
     });
 
+    it('lets a tap on a card release an answer still waiting for first words, as a new message does', async () => {
+        deps.hurry = vi.fn();
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('build it'));
+        deps.hurry.mockClear();
+        const tap: MatrixEvent = { ...message('yes'), type: 'universe.ask.answer', event_id: '$tap', content: {} };
+        bridge.seen(tap);
+        expect(deps.hurry).toHaveBeenCalledWith(BOT, ROOM, '$tap');
+        // The Brick's own events never do
+        deps.hurry.mockClear();
+        bridge.seen({ ...tap, sender: BOT_USER });
+        expect(deps.hurry).not.toHaveBeenCalled();
+    });
+
     it('shows the fixed reply limit card instead of an answer, and does not try the message again (#1159)', async () => {
         await bridge.onEvent(invite());
         deps.reply.mockResolvedValue({ text: '', media: [], replyLimit: { limit: 'universe-ai', resetsAt: '2026-10-27T20:20:00.000Z', who: 'member' } });

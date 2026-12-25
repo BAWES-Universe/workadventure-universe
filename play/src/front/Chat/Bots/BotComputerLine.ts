@@ -70,6 +70,7 @@ export const COMPUTER_WORDS = [
     "backInLine",
     "canCarryOn",
     "moved",
+    "movedNotStarted",
     "stopped",
     "modelFailed",
     "stepLimit",

@@ -79,7 +79,6 @@ export function handsOrbitFor(
             if (!userId) return { ok: false, reason: 'no_person' };
             const started = await admin.startComputerJob(botId, userId, {
                 title,
-                hands: true,
                 origin: { kind: 'dm', ref: room },
                 ...(typeof isGuest === 'boolean' ? { isGuest } : {}),
             });
@@ -331,6 +330,15 @@ export class BrickHandsHost {
             session.brick.say(text, files, ref);
             return true;
         });
+    }
+
+    /** A line the Brick said to this person outside a chat's loop (a report): a loop already open reads it with what comes next. */
+    told(botId: string, matrixUserId: string, words: string): void {
+        const line = `[You told them: ${JSON.stringify(words)}]`;
+        for (const session of this.sessions.values()) {
+            if (session.where.botId !== botId || session.where.matrixUserId !== matrixUserId) continue;
+            void this.hear(session.where, line, line, false);
+        }
     }
 
     /** Word from the system for a chat's loop. `wake` false: only a loop that is there hears it, with what comes next. */

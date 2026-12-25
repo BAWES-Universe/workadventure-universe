@@ -2615,8 +2615,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * one leaving is still taken as there, which can only keep a card back. Never throws.
      */
     seen(event: MatrixEvent): void {
-        // A person's next message in a Brick's chat: an answer still waiting for the first words of its work lets the room go on
-        if (event.type === 'm.room.message' && typeof event.event_id === 'string' && this.deps.hurry) {
+        // A person's next message in a Brick's chat, or their tap on a card: an answer still waiting for the first words of its work lets the room go on
+        if ((event.type === 'm.room.message' || event.type === ANSWER_EVENT) && typeof event.event_id === 'string' && this.deps.hurry) {
             const botId = this.roomBots.get(event.room_id);
             if (botId && event.sender !== this.botUserId(botId)) this.deps.hurry(botId, event.room_id, event.event_id);
         }
@@ -3276,7 +3276,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 ...(!catchUp && offeredBrickOf(content[BRICK_MAKE_KEY]) ? { makeOffered: offeredBrickOf(content[BRICK_MAKE_KEY])! } : {}),
                 // An App was connected from a card (game #2001): a line from the system, nothing is learned about the person from it
                 ...(connectedApp ? { note: true, connectedApp } : {}),
-                // "Start a new job" tapped on a card for a job Orbit would not carry on (finding 6): an ordinary new start of that job, never a continuation
                 ...(hooks?.answered ? { answered: hooks.answered } : {}),
                 onInterimMessage: async (interim, fromReview) => {
                     // A line said while a review's notes are in the reply is the person's own file material: it goes only while the room is still theirs alone (right before it is sent)
