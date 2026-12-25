@@ -136,6 +136,7 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 // PostHog LLM Analytics — captures $ai_trace + $ai_generation events alongside Sentry
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
+import { HandsUse, type HandsAsk } from './hands/use';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
@@ -1143,6 +1144,72 @@ export class AIService {
             return resolved.resting ? null : resolved.source;
         } catch {
             return null;
+        }
+    }
+
+    /** Whether the model a Brick's own work would run on can be given pictures. */
+    async handsSees(ask: HandsAsk): Promise<boolean> {
+        const resolved = await this.resolveProvider(ask.providerId, ask.botId, this.brickAsk(ask.botId, ask.asker, ask.roomUrl));
+        return !resolved.resting && this.providerRegistry.supportsVision(resolved.config);
+    }
+
+    /**
+     * One call of a Brick's own model for the work it does itself on its computer (ai/hands): the same providers and keys as a reply,
+     * served to the same person. The calls of one answer add up in one `use`, which `recordHandsAnswer` saves as one reply.
+     */
+    async *streamHandsCall(ask: HandsAsk, use: HandsUse, system: string, conversation: Record<string, unknown>[], tools: unknown[], signal: AbortSignal): AsyncGenerator<AIStreamChunk> {
+        const resolved = await this.resolveProvider(ask.providerId, ask.botId, this.brickAsk(ask.botId, ask.asker, ask.roomUrl));
+        if (resolved.resting) {
+            // Its key is down and its owner chose Stop replying: the one fixed line, as a reply says it, and no call
+            this.restingLines.add(resolved.line.trim());
+            yield { content: resolved.line, done: false };
+            yield { content: '', done: true };
+            return;
+        }
+        const config = resolved.config;
+        use.route = { config, ownKey: resolved.source === 'own-key', forOthers: resolved.forOthers === true };
+        const sentAt = Date.now();
+        try {
+            for await (const chunk of this.meteredStream(use.ledger, config.providerId, system, '', config, tools as any[], signal, undefined, { steps: [], conversation })) {
+                if (chunk.done && !chunk.metadata?.cancelled) use.add(chunk.metadata);
+                yield chunk;
+            }
+        } finally {
+            use.latency += Date.now() - sentAt;
+        }
+    }
+
+    /** One reply's row for all the calls of one answer, and how the person's own key did. Nothing when no call ran. */
+    async recordHandsAnswer(ask: HandsAsk, use: HandsUse, runId?: string): Promise<void> {
+        if (!use.route) return;
+        const { config, ownKey, forOthers } = use.route;
+        const outcome = use.ledger.lastOutcome();
+        const failed = outcome?.failed === true;
+        await this.trackUsage(
+            ask.botId,
+            config.providerId,
+            {
+                tokensUsed: use.tokensUsed,
+                promptTokens: use.promptTokens,
+                completionTokens: use.completionTokens,
+                ...(use.cacheReadTokens || use.cacheWriteTokens ? { cacheReadTokens: use.cacheReadTokens, cacheWriteTokens: use.cacheWriteTokens } : {}),
+                latency: use.latency,
+                error: failed,
+            },
+            use.ledger.summary(),
+            { channel: 'dm', ...(ask.asker ? { userId: ask.asker } : {}), ...(ask.asker && ask.isGuest !== undefined ? { isGuest: ask.isGuest } : {}), ...(runId ? { runId } : {}) }
+        );
+        // As a reply tells Orbit: the model and the choice only for the Brick's own, never for an answer served to someone else
+        if (ownKey && outcome) {
+            const ownChoice = config.ownKey?.assignment !== undefined && !forOthers;
+            const sentOn = {
+                ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
+                ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
+                ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
+            };
+            await this.adminApiService
+                .reportAiHealth(ask.botId, { ...(failed ? { ok: false, rejected: outcome.status === 401 || outcome.status === 403, ...(outcome.status ? { status: outcome.status } : {}) } : { ok: true }), ...sentOn })
+                .catch(() => {});
         }
     }
 

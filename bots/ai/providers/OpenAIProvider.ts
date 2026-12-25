@@ -16,7 +16,7 @@ import { resolveVisionSupport } from './visionModels';
 import * as Sentry from '@sentry/node';
 import { providerFailureLine } from '../../utils/sanitizedError';
 import { asChatResponse, requiresResponses, responsesBody, responsesStream } from './openAIResponses';
-import { stepMessages, tooLongOf, type ReplySteps } from '../replySteps';
+import { messagesAfterSystem, tooLongOf, type ReplySteps } from '../replySteps';
 
 /**
  * True only for OpenAI's own API. The prompt-cache hints below are OpenAI
@@ -402,9 +402,8 @@ export class OpenAIProvider implements AIProvider {
             model: config.model,
             messages: [
                 { role: 'system', content: systemPrompt },
-                { role: 'user', content: userMessage },
-                // The reply's steps so far, with the reasoning a thinking model gave for each (it wants it back)
-                ...stepMessages(steps, { reasoning: true }),
+                // The person's message and the reply's steps so far, with the reasoning a thinking model gave for each (it wants it back)
+                ...messagesAfterSystem(userMessage, steps, { reasoning: true }),
             ],
             stream,
         };

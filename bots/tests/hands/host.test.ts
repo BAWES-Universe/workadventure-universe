@@ -27,6 +27,8 @@ function withJobs(fake: FakeOrbit) {
             return Promise.resolve({ ok: true, epoch: fake.job.ownerEpoch });
         },
         handsRunningJobs: () => Promise.resolve(o.running),
+        cancelHandsJob: () => Promise.resolve(),
+        handsEndingTold: () => Promise.resolve(),
     }) satisfies HostOrbit;
     return { o, actions, jobs: () => jobs };
 }
@@ -104,7 +106,7 @@ describe('the host of the Brick’s own work', () => {
         await sleep(300);
         o.job.status = 'stopped';
         await h.host.tick();
-        expect(h.sent.join()).toMatch(/Stopped/);
+        await until(() => /Stopped/.test(h.sent.join()));
         expect(h.host.holds('b', '!dm:x')).toBe(false);
         o.job.status = 'running';
         h.model.script.push(
@@ -132,7 +134,7 @@ describe('the host of the Brick’s own work', () => {
         first.o.running = [{ jobId: 'job-00000001', botId: 'b', asked: { matrixUserId: '@sara:x', room: '!dm:x', ownerEpoch: fake.job.ownerEpoch } }];
         b.model.script.push(() => ({ content: 'Picking up.' }));
         await b.host.tick();
-        expect(b.host.holds('b', '!dm:x')).toBe(true);
+        await until(() => b.host.holds('b', '!dm:x'));
         await b.host.say(where, 'how is it going?');
         await until(() => b.sent.length > 0);
         expect(JSON.stringify(b.model.seen[0])).toMatch(/build it/);

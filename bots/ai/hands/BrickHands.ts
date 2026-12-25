@@ -18,6 +18,7 @@ import { HANDS_RULES, HANDS_TOOLS } from './tools';
 import {
     StepRefused,
     type ComputerStep,
+    type EndedWhy,
     type HandsChat,
     type HandsFile,
     type HandsModel,
@@ -79,6 +80,7 @@ const WORDS: LoopWords = {
     broke: 'Something went wrong on my side, so this is not finished. Write to me and I carry on.',
     recordFull: 'This has run very long, so I stopped here. What I made is still on the computer. Say go on and I carry on.',
 };
+export const STOPPED = WORDS.stopped;
 
 export interface BrickHandsOptions {
     model: HandsModel;
@@ -280,7 +282,9 @@ export class BrickHands {
     /** How often Stop, Pause or Take over was pressed: what was decided or begun before a press does not run after it. */
     private halts = 0;
     /** A pause or take over the model has not been told the end of yet. */
-    private interrupted: { how: 'paused' | 'taken over'; from: string } | null = null;
+    private interrupted: { how: 'paused' | 'taken over'; from: string; why?: string } | null = null;
+    /** Why the stop or pause that holds now is not the person's button. */
+    private why: EndedWhy | undefined;
     private wakers: (() => void)[] = [];
     private running: Promise<void> | null = null;
     /** Pictures the last calls asked to see, put into the talk after those calls' results. */
@@ -382,6 +386,7 @@ export class BrickHands {
         this.call.abort();
         for (const wait of this.waits) wait.abort('gone');
         this.wake();
+        this.options.model.settle?.();
     }
 
     /** Nothing more happens here: the job is another server's, it is over, or its record is full. */
@@ -398,18 +403,36 @@ export class BrickHands {
         return this.running ?? Promise.resolve();
     }
 
+    /** Nothing is being done, asked for or waiting to go out: the computer's job can end. */
+    get resting(): boolean {
+        return !this.running && !this.unfinished && this.unsent.length === 0 && this.inbox.length === 0 && this.copies.size === 0 && this.control === 'go';
+    }
+
+    /** Work is still to do and nothing is doing it: the model is down, the loop broke, or the chat would not take the words. */
+    get stalled(): boolean {
+        return !this.running && (this.unfinished || this.unsent.length > 0) && this.control === 'go';
+    }
+
     /** Stop, Pause and Take over never wait for the model. */
-    stop(how: StopKind = 'stopped'): void {
+    stop(how: StopKind = 'stopped', why?: EndedWhy): void {
         if (this.control === 'gone') return;
         // Nothing to stop: nothing is written down as stopped, and the next message starts as usual
-        if (how === 'stopped' && !this.running && !this.unfinished) return;
-        this.options.record.add('control', { how });
+        if (how === 'stopped' && !this.running && !this.unfinished) {
+            if (this.held) {
+                this.control = 'go';
+                this.interrupted = null;
+                this.why = undefined;
+            }
+            return;
+        }
+        this.options.record.add('control', { how, ...(why ? { why: why.told } : {}) });
         this.control = how;
+        this.why = why;
         this.halts++;
         if (how === 'stopped') {
             this.stoppedAt = Date.now();
             this.interrupted = null;
-        } else this.interrupted ??= { how, from: new Date().toISOString() };
+        } else this.interrupted ??= { how, from: new Date().toISOString(), why: why?.told };
         this.call.abort();
         if (how === 'stopped' && this.current) this.stopped.add(this.current.call);
         for (const wait of this.waits) wait.abort(how);
@@ -426,10 +449,16 @@ export class BrickHands {
         if (how === 'stopped' && !this.running) this.start();
     }
 
+    /** The computer is another one now, or has rested: it is made ready again before the next step. */
+    renew(): void {
+        this.prepared = null;
+    }
+
     /** Hand back, or the end of a pause. */
     carryOn(): void {
         if (this.control !== 'taken over' && this.control !== 'paused') return;
         this.control = 'go';
+        this.why = undefined;
         // The computer may have rested meanwhile: it is made ready again
         this.prepared = null;
         this.options.record.add('control', { how: 'carry on' });
@@ -468,6 +497,7 @@ export class BrickHands {
     private atRest(): void {
         if (this.control === 'gone' || this.unfinished || this.unsent.length > 0) return;
         this.options.record.add('rest', { upTo: this.readUpTo });
+        this.options.model.settle?.();
         this.asked = [];
     }
 
@@ -508,7 +538,7 @@ export class BrickHands {
         const press = live.filter((e) => e.kind === 'control').pop();
         if (press?.how === 'paused' || press?.how === 'taken over') {
             this.control = press.how;
-            this.interrupted = { how: press.how, from: press.at };
+            this.interrupted = { how: press.how, from: press.at, ...(press.why ? { why: String(press.why) } : {}) };
         }
         if (now === 'paused' || now === 'taken over') {
             this.control = now;
@@ -525,10 +555,12 @@ export class BrickHands {
         // Stop was pressed and never said: it is said now
         if ((stop && !announced) || now === 'stopped') {
             this.options.record.add('stopped', {});
+            this.options.model.settle?.();
             await this.tell((this.options.words ?? WORDS).stopped, []);
         }
         if (unfinished && now !== 'stopped' && (this.control as string) !== 'gone') this.start();
-        else this.atRest();
+        // A message that came meanwhile has the loop going: it is not at rest
+        else if (!this.running) this.atRest();
     }
 
     /** Words written down as going out and never as sent: sent again under the same id, which the chat shows once. */
@@ -620,7 +652,10 @@ export class BrickHands {
             if (this.control === 'go') this.stop('taken over');
         } else if (reason === 'paused') {
             if (this.control === 'go') this.stop('paused');
-        } else if (reason === 'superseded' || reason === 'not_running' || reason === 'finish_pending' || reason === 'not_found') {
+        } else if (
+            this.control !== 'stopped' &&
+            (reason === 'superseded' || reason === 'not_running' || reason === 'finish_pending' || reason === 'not_found')
+        ) {
             // Another server has the work now, or it is over: this loop does nothing more
             this.control = 'gone';
             this.call.abort();
@@ -1088,6 +1123,7 @@ export class BrickHands {
             ms: Date.now() - started,
             cut,
             calls: [...calls.values()].map((c) => c.name),
+            ...(meta?.tokensUsed ? { tokens: meta.tokensUsed } : {}),
             ...(failed ? { error: failed } : {}),
         });
         const status = meta?.errorStatus ?? (Number(/\b([45]\d\d)\b/.exec(failed ?? '')?.[1]) || undefined);
@@ -1648,13 +1684,13 @@ export class BrickHands {
             if (this.unsent.length > 0) await this.sendUnsent();
             // Said also when the hand back came before the loop got here
             if (this.interrupted && (this.control as string) === 'go') {
-                const { how, from } = this.interrupted;
+                const { how, from, why } = this.interrupted;
                 this.interrupted = null;
                 owed = false;
                 if (this.asked.length > 0) {
                     this.messages.push({
                         role: 'user',
-                        content: `(from the system, not the person) ${how === 'paused' ? `The person paused you from ${from} to ${new Date().toISOString()} and has now let you go on.` : `The person had the screen from ${from} to ${new Date().toISOString()} and has now handed the computer back to you. You have control again; the screen may look different.`} Nothing was cancelled. What they asked is not finished yet: ${this.asked.map((a) => `“${a}”`).join(' and ')}. Carry on with it now, from where you were, and do an interrupted step again. Do not ask whether to go on.${spokeHeld ? ' What you already answered meanwhile needs nothing more.' : ''}`,
+                        content: `(from the system, not the person) ${why ? `${why} That has passed.` : how === 'paused' ? `The person paused you from ${from} to ${new Date().toISOString()} and has now let you go on.` : `The person had the screen from ${from} to ${new Date().toISOString()} and has now handed the computer back to you. You have control again; the screen may look different.`} Nothing was cancelled. What they asked is not finished yet: ${this.asked.map((a) => `“${a}”`).join(' and ')}. Carry on with it now, from where you were, and do an interrupted step again. Do not ask whether to go on.${spokeHeld ? ' What you already answered meanwhile needs nothing more.' : ''}`,
                     });
                     given = Date.now();
                 }
@@ -1662,8 +1698,11 @@ export class BrickHands {
             }
             if (this.control === 'stopped') {
                 this.unfinished = false;
+                const why = this.why;
+                this.why = undefined;
                 record.add('stopped', {});
-                await this.tell(words.stopped, []);
+                if (!why) await this.tell(words.stopped, []);
+                else if (why.said) await this.tell(why.said, []);
                 this.control = 'go';
                 owed = false;
                 // What was sent before Stop belongs to the stopped work; what came after it is new
@@ -1674,7 +1713,7 @@ export class BrickHands {
                 }
                 this.messages.push({
                     role: 'user',
-                    content: `(from the system, not the person) The person pressed Stop at ${new Date(this.stoppedAt).toISOString()}, and was told: “${words.stopped}” It was their choice, not a fault or a time limit. This work is over: ${this.asked.map((a) => `“${a}”`).join(' and ')}. Its commands were ended. Do not start it again, repeat it or finish it, unless a later message asks for it. Go only by what they write next.`,
+                    content: `(from the system, not the person) ${why ? `${why.told}${why.said ? ` The person was told: “${why.said}”` : ''}` : `The person pressed Stop at ${new Date(this.stoppedAt).toISOString()}, and was told: “${words.stopped}” It was their choice, not a fault or a time limit.`} This work is over: ${this.asked.map((a) => `“${a}”`).join(' and ')}. Its commands were ended. Do not start it again, repeat it or finish it, unless a later message asks for it. Go only by what they write next.`,
                 });
                 this.asked = [];
                 this.unmarked.clear();
@@ -1705,7 +1744,7 @@ export class BrickHands {
                 heldTries = 0;
                 this.messages.push({
                     role: 'user',
-                    content: `(from the system, not the person) The person ${this.control === 'paused' ? 'has paused the work' : 'has the screen'}, so nothing can run on your computer now. Answer their message in words. The work goes on when they ${this.control === 'paused' ? 'let you continue' : 'hand back'}.`,
+                    content: `(from the system, not the person) ${this.why ? this.why.told : `The person ${this.control === 'paused' ? 'has paused the work' : 'has the screen'},`} so nothing can run on your computer now. Answer their message in words. The work goes on when they ${this.control === 'paused' ? 'let you continue' : 'hand back'}.`,
                 });
             }
             if ((this.control as string) !== 'go' && !(this.held && owed)) continue;
@@ -1823,9 +1862,11 @@ export class BrickHands {
                                         ? 'Not run: the person took over the screen.'
                                         : error.reason === 'paused'
                                           ? 'Not run: the person paused the work.'
-                                          : error.reason === 'starting'
-                                            ? 'Not done yet: your computer is still starting. It has not failed. Answer what was asked, then do this again.'
-                                            : `Not run: the computer did not take it (${error.reason}).`
+                                          : error.why
+                                            ? `${error.reason === 'starting' ? 'Not done yet' : 'Not run'}: ${error.why}.`
+                                            : error.reason === 'starting'
+                                              ? 'Not done yet: your computer is still starting. It has not failed. Answer what was asked, then do this again.'
+                                              : `Not run: the computer did not take it (${error.reason}).`
                                   : `failed: ${error instanceof Error ? error.message : String(error)}`;
                     }
                     this.current = null;

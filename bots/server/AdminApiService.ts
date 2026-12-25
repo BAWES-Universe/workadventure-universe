@@ -2538,9 +2538,9 @@ export class AdminApiService {
     }
 
     /** The job as Orbit has it (#2000), with its control generation when Orbit gives one; null only when Orbit says it is not there (404). Any other failure throws, so the runner asks again rather than take a hiccup for a deleted job. */
-    async getComputerJob(viaBotId: string, jobId: string): Promise<{ id: string; status: string; control: string; generation?: number; ownerEpoch?: number; finishPending?: { outcome: 'done' | 'failed'; cause?: 'ours' | 'agent'; why?: string; turns?: number[]; run?: string; generation?: number } | null; resumed?: boolean; askAgain?: boolean; restarts?: number; restartAsk?: { kind: 'details' | 'signin' | 'upload' | 'pay' | 'submit' | 'answer' | 'person'; what: string | null; where: string | null }; notes?: Array<{ seq: number; text: string }>; /** A job the Brick does itself: how long a question to the person waits. */ answerMinutes?: number } | null> {
+    async getComputerJob(viaBotId: string, jobId: string): Promise<{ id: string; status: string; control: string; generation?: number; ownerEpoch?: number; finishPending?: { outcome: 'done' | 'failed'; cause?: 'ours' | 'agent'; why?: string; turns?: number[]; run?: string; generation?: number } | null; resumed?: boolean; askAgain?: boolean; restarts?: number; restartAsk?: { kind: 'details' | 'signin' | 'upload' | 'pay' | 'submit' | 'answer' | 'person'; what: string | null; where: string | null }; notes?: Array<{ seq: number; text: string }>; /** A job the Brick does itself: how long a question to the person waits. */ answerMinutes?: number; endedBy?: string; pausedWhy?: string; queuedFor?: string } | null> {
         try {
-            const response = await this.brickCall<{ job?: { id?: unknown; status?: unknown; control?: unknown; generation?: unknown; ownerEpoch?: unknown; finishPending?: unknown; resumed?: unknown; askAgain?: unknown; restarts?: unknown; restartAsk?: unknown; notes?: unknown; answerMinutes?: unknown } }>('get', `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs/${encodeURIComponent(jobId)}`);
+            const response = await this.brickCall<{ job?: { id?: unknown; status?: unknown; control?: unknown; generation?: unknown; ownerEpoch?: unknown; finishPending?: unknown; resumed?: unknown; askAgain?: unknown; restarts?: unknown; restartAsk?: unknown; notes?: unknown; answerMinutes?: unknown; endedBy?: unknown; pausedWhy?: unknown; queuedFor?: unknown } }>('get', `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs/${encodeURIComponent(jobId)}`);
             const job = response.data?.job;
             if (job && typeof job.id === 'string' && typeof job.status === 'string') {
                 // The control generation, when Orbit gives one (an Orbit that does not is not asked to fence)
@@ -2566,6 +2566,9 @@ export class AdminApiService {
                     ...(restartAskOf(job.restartAsk) ? { restartAsk: restartAskOf(job.restartAsk) as NonNullable<ReturnType<typeof restartAskOf>> } : {}),
                     ...(notes.length > 0 ? { notes } : {}),
                     ...(typeof job.answerMinutes === 'number' && job.answerMinutes > 0 ? { answerMinutes: job.answerMinutes } : {}),
+                    ...(typeof job.endedBy === 'string' ? { endedBy: job.endedBy } : {}),
+                    ...(typeof job.pausedWhy === 'string' ? { pausedWhy: job.pausedWhy } : {}),
+                    ...(typeof job.queuedFor === 'string' ? { queuedFor: job.queuedFor } : {}),
                 };
             }
             throw new Error('Orbit gave no job');
@@ -2643,8 +2646,8 @@ export class AdminApiService {
      * The jobs Brick is working on now, with the words for the agent (#2000). Orbit gives them a page at a time and every page is read, so no
      * running job stays out of sight when there are many. Throws when Orbit cannot be reached.
      */
-    async computerRunningJobs(/** The jobs the Brick does itself, or those an agent turn works: never both. */ hands = false): Promise<Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; files?: string[]; asked?: { matrixUserId: string | null; room: string | null; ownerEpoch: number } }>> {
-        const found: Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; files?: string[]; asked?: { matrixUserId: string | null; room: string | null; ownerEpoch: number } }> = [];
+    async computerRunningJobs(/** The jobs the Brick does itself, or those an agent turn works: never both. */ hands = false): Promise<Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; files?: string[]; asked?: { matrixUserId: string | null; userId: string | null; isGuest: boolean; room: string | null; ownerEpoch: number } }>> {
+        const found: Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; files?: string[]; asked?: { matrixUserId: string | null; userId: string | null; isGuest: boolean; room: string | null; ownerEpoch: number } }> = [];
         const seen = new Set<string>();
         let cursor: string | null = null;
         for (let page = 0; page < RUNNING_PAGES_MAX; page++) {
@@ -2660,8 +2663,8 @@ export class AdminApiService {
                 const job = entry as Record<string, unknown>;
                 if (typeof job?.jobId === 'string' && typeof job.botId === 'string' && typeof job.title === 'string' && !seen.has(job.jobId)) {
                     seen.add(job.jobId);
-                    const asked = hands ? (job.asked as { matrixUserId?: unknown; room?: unknown; ownerEpoch?: unknown } | undefined) : undefined;
-                    found.push({ ...(asked && typeof asked.ownerEpoch === 'number' ? { asked: { matrixUserId: typeof asked.matrixUserId === 'string' ? asked.matrixUserId : null, room: typeof asked.room === 'string' ? asked.room : null, ownerEpoch: asked.ownerEpoch } } : {}), jobId: job.jobId, botId: job.botId, title: job.title, brief: typeof job.brief === 'string' ? job.brief : null, writes: job.writes !== false, hasTurn: job.hasTurn === true, ...(typeof job.continuesJobId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(job.continuesJobId) ? { continuesJobId: job.continuesJobId } : {}), ...(Array.isArray(job.files) && job.files.some((name: unknown) => typeof name === 'string') ? { files: (job.files as unknown[]).filter((name): name is string => typeof name === 'string').slice(0, 4) } : {}) });
+                    const asked = hands ? (job.asked as { matrixUserId?: unknown; userId?: unknown; isGuest?: unknown; room?: unknown; ownerEpoch?: unknown } | undefined) : undefined;
+                    found.push({ ...(asked && typeof asked.ownerEpoch === 'number' ? { asked: { matrixUserId: typeof asked.matrixUserId === 'string' ? asked.matrixUserId : null, userId: typeof asked.userId === 'string' ? asked.userId : null, isGuest: asked.isGuest === true, room: typeof asked.room === 'string' ? asked.room : null, ownerEpoch: asked.ownerEpoch } } : {}), jobId: job.jobId, botId: job.botId, title: job.title, brief: typeof job.brief === 'string' ? job.brief : null, writes: job.writes !== false, hasTurn: job.hasTurn === true, ...(typeof job.continuesJobId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(job.continuesJobId) ? { continuesJobId: job.continuesJobId } : {}), ...(Array.isArray(job.files) && job.files.some((name: unknown) => typeof name === 'string') ? { files: (job.files as unknown[]).filter((name): name is string => typeof name === 'string').slice(0, 4) } : {}) });
                 }
             }
             const next: unknown = response.data?.nextCursor;

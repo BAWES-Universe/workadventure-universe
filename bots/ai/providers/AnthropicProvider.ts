@@ -21,6 +21,7 @@ import { refusalReason } from '../replyProblem';
 import { statedOutputCeiling } from './OpenAIProvider';
 import { linkExternalAbort } from './abortUtils';
 import { tooLongOf, withStepsAsText, type ReplySteps } from '../replySteps';
+import { claudeMessages } from './claudeConversation';
 import { resolveVisionSupport } from './visionModels';
 import * as Sentry from '@sentry/node';
 import { providerFailureLine } from '../../utils/sanitizedError';
@@ -256,6 +257,16 @@ export class AnthropicProvider implements AIProvider {
         if (blocks.some((block) => block.cache_control)) body.system = blocks;
     }
 
+    private sendConversation(body: Record<string, any>, conversation: Record<string, unknown>[], tools: any[] | undefined, config: AIProviderConfig): void {
+        const names = this.toolNames(tools);
+        const messages = claudeMessages(conversation, (name) => names.get(name) ?? name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64));
+        body.messages = messages;
+        // The conversation only grows: its end is marked, so the next call reads all of it from the cache
+        const marked = [...(Array.isArray(body.system) ? body.system : []), ...(body.tools ?? [])].filter((block: any) => block.cache_control).length;
+        const last = messages.at(-1)?.content.at(-1);
+        if (last && marked < MAX_CACHE_MARKS && cacheMinimumTokens(config.model)) last.cache_control = CACHE_CONTROL;
+    }
+
     private buildRequestBody(
         systemPrompt: string,
         userMessage: string,
@@ -399,6 +410,8 @@ export class AnthropicProvider implements AIProvider {
             const apiKey = this.getApiKey(config);
             // The reply's earlier steps go in as text after the message, so a later round still sees what the first ones found
             const requestBody = this.buildRequestBody(systemPrompt, withStepsAsText(userMessage, steps), config, true, tools, images);
+            // A loop that keeps its own conversation (ai/hands) sends it as calls and results, not as text
+            if (steps?.conversation) this.sendConversation(requestBody, steps.conversation, tools, config);
             const { response, controller } = await this.post(endpoint, apiKey, requestBody, config, timeout, externalSignal, cleanups);
 
             if (!response.body) {

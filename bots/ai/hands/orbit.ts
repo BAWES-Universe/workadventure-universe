@@ -11,6 +11,10 @@ export interface OrbitJob {
     ownerEpoch?: number;
     /** How long the person has to answer a question (Orbit's rule for a job nobody answers). */
     answerMinutes?: number;
+    /** Who or what ended a job that is over, and why a paused one is paused or a waiting one waits. */
+    endedBy?: string;
+    pausedWhy?: string;
+    queuedFor?: string;
 }
 
 export interface OrbitAnswer {

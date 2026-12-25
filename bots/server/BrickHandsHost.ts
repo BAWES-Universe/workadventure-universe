@@ -4,12 +4,13 @@
  * the job's lease, watches what the person presses in the bar, finishes the job once the work has rested, and after a restart takes
  * up the jobs that were left and answers in the chat each was asked in.
  */
-import { BrickHands, type Attachment, type BrickHandsOptions } from '../ai/hands/BrickHands';
+import { BrickHands, STOPPED, type Attachment, type BrickHandsOptions } from '../ai/hands/BrickHands';
 import { OrbitComputer, OrbitRecord, readRecord, type HandsOrbit, type OrbitJob, type OrbitJobRef } from '../ai/hands/orbit';
 import {
     MemoryRecord,
     StepRefused,
     type ComputerStep,
+    type EndedWhy,
     type HandsChat,
     type HandsModel,
     type HandsRecord,
@@ -44,18 +45,25 @@ export interface HandsBrick {
 export interface HandsJobRow {
     jobId: string;
     botId: string;
-    asked?: { matrixUserId: string | null; room: string | null; ownerEpoch: number };
+    asked?: { matrixUserId: string | null; userId?: string | null; isGuest?: boolean; room: string | null; ownerEpoch: number };
 }
 
 export interface HostOrbit extends HandsOrbit {
     startHandsJob(where: HandsWhere, title: string): Promise<{ ok: true; jobId: string } | { ok: false; reason: string }>;
+    /** A job that never got its turn is taken out of the line. */
+    cancelHandsJob(where: HandsWhere, jobId: string): Promise<void>;
+    /** The person was told how a job ended: Orbit does not tell them again. */
+    handsEndingTold(jobId: string, kind: ToldEnding): Promise<void>;
     computerJobAction(botId: string, jobId: string, body: Record<string, unknown>): Promise<Record<string, unknown>>;
     handsRunningJobs(): Promise<HandsJobRow[]>;
 }
 
 /** The host's Orbit, from the bot server's client of it. */
 export function handsOrbitFor(
-    admin: Pick<AdminApiService, 'computerHands' | 'getComputerJob' | 'computerJobAction' | 'computerRunningJobs' | 'startComputerJob'>,
+    admin: Pick<
+        AdminApiService,
+        'computerHands' | 'getComputerJob' | 'computerJobAction' | 'computerRunningJobs' | 'startComputerJob' | 'controlComputerJobs' | 'keepComputerReportTold'
+    >,
 ): HostOrbit {
     return {
         computerHands: (jobId, route, send) => admin.computerHands(jobId, route, send),
@@ -70,8 +78,12 @@ export function handsOrbitFor(
                 origin: { kind: 'dm', ref: room },
                 ...(typeof isGuest === 'boolean' ? { isGuest } : {}),
             });
-            return started.ok ? { ok: true, jobId: started.job.id } : { ok: false, reason: started.reason };
+            return started.ok ? { ok: true, jobId: started.job.id } : { ok: false, reason: (started as { reason: string }).reason };
         },
+        cancelHandsJob: async ({ botId, userId }, jobId) => {
+            if (userId) await admin.controlComputerJobs(botId, userId, { action: 'cancel', jobId });
+        },
+        handsEndingTold: async (jobId, kind) => void (await admin.keepComputerReportTold({ jobId, kind, seq: null })),
     };
 }
 
@@ -87,6 +99,73 @@ export interface HostDeps {
 
 const TITLE_MOST = 120;
 
+/** How a job that ended without the person's own Stop is said, in the words the product has for each cause; null says nothing, as today. */
+const ENDINGS = {
+    allowance: {
+        said: "My computer time for this month ran out partway through this. What I'd done is saved. To go on, tap Ask for more in Usage, then ask me to carry on.",
+        told: 'Their month of computer time ran out, so Universe ended the work on your computer. They did not press Stop.',
+    },
+    rule: {
+        said: 'I stopped because of a spending limit you set. My computer kept what I had ready.',
+        told: 'A spending limit they set ended the work on your computer. They did not press Stop.',
+    },
+    unanswered: {
+        said: "I stopped waiting for you. I waited at a step that needed you and nobody came, so my computer went to rest. Everything is saved: tell me when you're ready and I'll pick it up from there.",
+        told: 'Nobody came to a step that needed them in time, so your computer went to rest. They did not press Stop.',
+    },
+    failed: {
+        said: "I couldn't finish this. My computer kept what I had ready. Want me to try again?",
+        told: 'The work on your computer was ended by a fault of the computer or of Universe, not by them.',
+    },
+    closed: {
+        said: "That computer job was closed before I finished. What I'd done is saved.",
+        told: 'The computer job was closed from outside before you finished. They did not press Stop.',
+    },
+    off: { said: null, told: 'The computer was turned off for this Brick, so the work on it ended. They did not press Stop.' },
+    deleted: { said: null, told: 'The computer was deleted, so the work on it ended. They did not press Stop.' },
+} satisfies Record<string, EndedWhy>;
+
+type Cause = 'person' | keyof typeof ENDINGS;
+
+/** The endings Orbit would otherwise tell them itself, by the name it has for each. */
+const TOLD_AS = { allowance: 'month', rule: 'rule', unanswered: 'unanswered', failed: 'failed' } as const;
+export type ToldEnding = (typeof TOLD_AS)[keyof typeof TOLD_AS];
+
+/** A pause the person did not press. Orbit's own message tells them; the model is told the true cause. */
+const PAUSES: Record<string, EndedWhy> = {
+    allowance: { said: null, told: 'Their month of computer time is used up, so Universe paused the work. They did not press Pause.' },
+    rule: { said: null, told: 'The work reached a spending limit they set, so Universe paused it. They did not press Pause.' },
+};
+
+/** Why there is no computer, for the model to pass on. */
+const NO_JOB: Record<string, string> = {
+    no_person: 'it is not known who is asking, so there is no computer for them',
+    not_owner: 'only the owner of this Brick can have it work on a computer',
+    off: 'the computer is turned off for this Brick',
+    not_open: 'computers are not taking new work just now',
+    broken_start: 'the computer could not be started',
+    paused: 'they paused the computer work',
+    not_set: 'no computer allowance is set up for them',
+    allowance: 'their month of computer time (the allowance) is used up',
+    rule: 'a spending limit they set does not allow it',
+};
+
+/** A job waiting its turn, by why. */
+const WAITING: Record<string, string> = {
+    turn: 'your computer is finishing other work first; this is next in line',
+    busy: 'every computer is busy just now; this is in line',
+    pool: 'every computer is busy just now; this is in line',
+};
+
+const ended = (status: string): boolean => status === 'done' || status === 'failed' || status === 'stopped';
+
+function causeOf(job: OrbitJob): Cause {
+    const by = job.endedBy;
+    if (by === 'allowance' || by === 'rule' || by === 'unanswered' || by === 'off' || by === 'deleted') return by;
+    if (by === 'error' || by === 'pool' || job.status === 'failed') return 'failed';
+    return job.status === 'done' ? 'closed' : 'person';
+}
+
 /** The record before there is a job, and Orbit's once there is one: the loop writes to it either way. */
 class LaterRecord implements HandsRecord {
     private inner: MemoryRecord | OrbitRecord = new MemoryRecord();
@@ -101,6 +180,14 @@ class LaterRecord implements HandsRecord {
 
     add(kind: string, data: Record<string, unknown>): number {
         return this.inner.add(kind, data);
+    }
+
+    /** The job is over or given back: what was written stays here, for the loop and for the job that comes next. */
+    detach(): void {
+        if (!(this.inner instanceof OrbitRecord)) return;
+        const memory = new MemoryRecord();
+        memory.entries.push(...this.inner.entries);
+        this.inner = memory;
     }
 
     /** What was written before the job existed goes to it, under the same numbers. */
@@ -127,25 +214,30 @@ interface Session {
     readonly where: HandsWhere;
     readonly brick: BrickHands;
     readonly record: LaterRecord;
+    readonly chat: HandsChat;
     /** The job asked for, claimed or not yet. */
     jobId?: string;
     job?: OrbitJobRef;
     computer?: OrbitComputer;
     claiming?: Promise<OrbitComputer>;
+    /** The job is being closed: a step waits for that, and then makes a new one. */
+    closing?: Promise<void>;
     /** What the job in Orbit was last seen as, so a press is passed on once. */
-    pressed: 'go' | 'paused' | 'taken over' | 'stopped';
+    pressed: 'go' | 'paused' | 'taken over';
     beat: number;
     title: string;
     idleSince: number;
     answerMs?: number;
-    ending?: boolean;
+    looking?: boolean;
 }
 
 export class BrickHandsHost {
     private readonly sessions = new Map<string, Session>();
     private readonly opening = new Map<string, Promise<unknown>>();
+    /** Jobs being taken up now, and jobs whose Brick cannot be served here, since when. */
+    private readonly taking = new Set<string>();
+    private readonly unserved = new Map<string, number>();
     private timer: ReturnType<typeof setInterval> | undefined;
-    private watching = false;
 
     constructor(private readonly deps: HostDeps) {}
 
@@ -153,19 +245,29 @@ export class BrickHandsHost {
         return this.deps.log ?? console;
     }
 
+    private get timing() {
+        const { restMs = 60_000, idleMs = 30 * 60_000, beatMs = 30_000 } = this.deps.timing ?? {};
+        return { restMs, idleMs, beatMs };
+    }
+
+    private warn(what: string, error: unknown): void {
+        this.log.warn(`[BrickHands] ${what}:`, error instanceof Error ? error.message : error);
+    }
+
     /** A message in a chat. Messages of one chat are taken in the order they came. */
     say(where: HandsWhere, text: string, files: Attachment[] = []): Promise<boolean> {
         return this.inOrder(`${where.botId}:${where.room}`, async (key) => {
             let session = this.sessions.get(key);
-            const unread = session?.brick.over || session?.ending ? session.brick.unread() : [];
-            if (!session || session.brick.over || session.ending) {
+            if (!session || session.brick.over) {
                 const brick = await this.deps.brick(where);
                 if (!brick) return false;
+                // Taken only now that there is somewhere for them to go
+                const unread = session?.brick.unread() ?? [];
                 session = this.open(key, where, brick);
+                for (const one of unread) session.brick.say(one.text, one.files);
             }
             session.title = text.trim().slice(0, TITLE_MOST) || session.title;
             session.idleSince = Date.now();
-            for (const one of unread) session.brick.say(one.text, one.files);
             session.brick.say(text, files);
             return true;
         });
@@ -174,7 +276,7 @@ export class BrickHandsHost {
     /** Whether this chat's messages are this host's: a loop is going, or has a computer job. */
     holds(botId: string, room: string): boolean {
         const session = this.sessions.get(`${botId}:${room}`);
-        return !!session && !session.brick.over;
+        return !!session && !session.brick.over && (session.brick.working || !!session.jobId || !session.brick.resting);
     }
 
     start(everyMs = this.deps.timing?.watchMs ?? 3_000): void {
@@ -191,24 +293,26 @@ export class BrickHandsHost {
             [...this.sessions.values()].map(async (session) => {
                 session.brick.close();
                 await session.record.flush().catch(() => undefined);
-                if (session.job) await this.act(session, { action: 'release', epoch: session.job.epoch });
+                if (session.job) await this.act(session.job, { action: 'release', epoch: session.job.epoch });
             }),
         );
         this.sessions.clear();
     }
 
-    /** Looks at every job held here, and takes up the ones nobody holds. Never throws. */
+    /** Looks at every job held here, each by itself, and takes up the ones nobody holds. Never throws. */
     async tick(): Promise<void> {
-        if (this.watching) return;
-        this.watching = true;
-        try {
-            for (const session of [...this.sessions.values()]) await this.watch(session);
-            await this.takeUpLeft();
-        } catch (error) {
-            this.log.warn('[BrickHands] Could not look at the jobs:', error instanceof Error ? error.message : error);
-        } finally {
-            this.watching = false;
-        }
+        const looks = [...this.sessions.values()].map(async (session) => {
+            if (session.looking || session.closing) return;
+            session.looking = true;
+            try {
+                await this.watch(session);
+            } catch (error) {
+                this.warn('Could not look at a job', error);
+            } finally {
+                session.looking = false;
+            }
+        });
+        await Promise.all([...looks, this.takeUpLeft().catch((error: unknown) => this.warn('Could not look for jobs left behind', error))]);
     }
 
     private inOrder<T>(key: string, work: (key: string) => Promise<T>): Promise<T> {
@@ -234,6 +338,7 @@ export class BrickHandsHost {
             key,
             where,
             record,
+            chat: brick.chat,
             brick: hands,
             pressed: 'go',
             beat: Date.now(),
@@ -246,9 +351,21 @@ export class BrickHandsHost {
     }
 
     private async step(session: Session, id: string, action: StepAction, purpose?: string): Promise<ComputerStep> {
-        session.claiming ??= session.computer ? Promise.resolve(session.computer) : this.claimNew(session).finally(() => (session.claiming = undefined));
-        const computer = session.computer ?? (await session.claiming);
-        return computer.step(id, action, purpose);
+        await session.closing;
+        // Nothing to end or look at on a computer the work does not have: no job is made for that
+        if (!session.computer && !session.claiming && (action.kind === 'end' || action.kind === 'check')) throw new StepRefused('not_running');
+        const computer = session.computer ?? (await (session.claiming ??= this.claimNew(session).finally(() => (session.claiming = undefined))));
+        const job = session.job;
+        try {
+            return await computer.step(id, action, purpose);
+        } catch (error) {
+            // The job may have been ended by a button or by Universe before the next look: that is read now, so it is said
+            if (error instanceof StepRefused && job && job === session.job && ['not_running', 'not_found', 'finish_pending'].includes(error.reason)) {
+                const seen = await this.deps.orbit.getComputerJob(job.botId, job.jobId).catch(() => null);
+                if (seen && job === session.job && ended(seen.status) && (seen.ownerEpoch ?? job.epoch) === job.epoch) this.over(session, seen);
+            }
+            throw error;
+        }
     }
 
     /** The job is made at the first step that needs the computer, and claimed. Waiting its turn reads as still starting. */
@@ -257,13 +374,16 @@ export class BrickHandsHost {
         const { botId } = session.where;
         if (!session.jobId) {
             const started = await orbit.startHandsJob(session.where, session.title);
-            if (!started.ok) throw new StepRefused('no_machine');
+            if ('reason' in started) throw new StepRefused('no_machine', NO_JOB[started.reason] ?? `a computer job could not be made (${started.reason})`);
             session.jobId = started.jobId;
         }
         const jobId = session.jobId;
         const epoch = await this.claim(botId, jobId, 0);
-        if (epoch === null) throw new StepRefused('starting');
         const seen = await orbit.getComputerJob(botId, jobId);
+        if (epoch === null) {
+            if (seen?.queuedFor === 'allowance') throw new StepRefused('no_machine', NO_JOB.allowance);
+            throw new StepRefused('starting', WAITING[seen?.queuedFor ?? '']);
+        }
         if (!seen) throw new StepRefused('not_found');
         if (seen.answerMinutes) session.answerMs = seen.answerMinutes * 60_000;
         const job: OrbitJobRef = { botId, jobId, epoch, generation: seen.generation ?? 0 };
@@ -285,12 +405,11 @@ export class BrickHandsHost {
         return null;
     }
 
-    private async act(session: Session, body: Record<string, unknown>): Promise<Record<string, unknown> | null> {
-        const job = session.job!;
+    private async act(job: OrbitJobRef, body: Record<string, unknown>): Promise<Record<string, unknown> | null> {
         try {
             return await this.deps.orbit.computerJobAction(job.botId, job.jobId, body);
         } catch (error) {
-            this.log.warn(`[BrickHands] Orbit did not take "${String(body.action)}":`, error instanceof Error ? error.message : error);
+            this.warn(`Orbit did not take "${String(body.action)}"`, error);
             return null;
         }
     }
@@ -300,76 +419,136 @@ export class BrickHandsHost {
         if (this.sessions.get(session.key) === session) this.sessions.delete(session.key);
     }
 
+    /** The work goes on without its job: the loop and what it knows stay, and its next step on a computer makes a new one. */
+    private detach(session: Session): void {
+        session.record.detach();
+        session.brick.renew();
+        session.jobId = undefined;
+        session.job = undefined;
+        session.computer = undefined;
+        session.answerMs = undefined;
+        session.pressed = 'go';
+    }
+
+    /** Orbit says the job is over, and this server did not end it: it is said, with the true cause. */
+    private over(session: Session, seen: OrbitJob): void {
+        const { brick } = session;
+        const jobId = session.job!.jobId;
+        const cause = causeOf(seen);
+        const why = cause === 'person' ? undefined : ENDINGS[cause];
+        const gone = brick.over;
+        const last = session.record.entries.at(-1)?.kind;
+        const busy = gone ? last !== 'rest' && last !== 'stopped' : !brick.resting;
+        this.detach(session);
+        if (!busy) return;
+        if (!gone) brick.stop('stopped', why);
+        else if (why?.said !== null) void Promise.resolve(session.chat.say(why?.said ?? STOPPED, [], `end-${jobId}`)).catch(() => undefined);
+        const told = TOLD_AS[cause as keyof typeof TOLD_AS];
+        if (told) void this.deps.orbit.handsEndingTold(jobId, told).catch((error: unknown) => this.warn('Could not keep that an ending was told', error));
+    }
+
+    /** The computer is given back. The job stays held if Orbit will not take that, and it is tried again. */
+    private close(session: Session, job: OrbitJobRef, body: Record<string, unknown>): Promise<void> {
+        session.closing = (async () => {
+            await session.record.flush().catch(() => undefined);
+            const answer = await this.act(job, { action: 'finish', epoch: job.epoch, ...body });
+            if (answer && answer.ok !== false && session.job === job) this.detach(session);
+        })().finally(() => (session.closing = undefined));
+        return session.closing;
+    }
+
     private async watch(session: Session): Promise<void> {
         const { brick, job } = session;
         const now = Date.now();
-        const { restMs = 60_000, idleMs = 30 * 60_000, beatMs = 30_000 } = this.deps.timing ?? {};
+        const { restMs, idleMs, beatMs } = this.timing;
         if (brick.working) session.idleSince = now;
-        if (brick.over) return this.drop(session);
         if (!job) {
-            // Talk only: kept a while for what follows, then let go
-            if (!brick.working && !session.jobId && now - session.idleSince >= idleMs) this.drop(session);
+            if (brick.over) return this.drop(session);
+            if (brick.working || session.claiming) return;
+            // A job that never got its turn and that nobody waits on any more
+            if (session.jobId && (brick.resting || brick.stalled) && now - session.idleSince >= restMs) {
+                const jobId = session.jobId;
+                session.jobId = undefined;
+                await this.deps.orbit.cancelHandsJob(session.where, jobId);
+            } else if (!session.jobId && brick.resting && now - session.idleSince >= idleMs) this.drop(session);
             return;
         }
         const seen: OrbitJob | null = await this.deps.orbit.getComputerJob(job.botId, job.jobId);
-        if (!seen || seen.status === 'done' || seen.status === 'failed' || (seen.ownerEpoch ?? job.epoch) !== job.epoch) return this.drop(session);
-        const pressed =
-            seen.status === 'stopped'
-                ? 'stopped'
-                : seen.control === 'person' || seen.status === 'waiting'
-                  ? 'taken over'
-                  : seen.status === 'queued'
-                    ? 'paused'
-                    : 'go';
+        if (session.job !== job) return;
+        // Another server has it now
+        if (!seen || (seen.ownerEpoch ?? job.epoch) !== job.epoch) return this.drop(session);
+        if (ended(seen.status)) {
+            const gone = brick.over;
+            this.over(session, seen);
+            if (gone) this.drop(session);
+            return;
+        }
+        if (brick.over) return this.drop(session);
+        const pressed = seen.control === 'person' || seen.status === 'waiting' ? 'taken over' : seen.status === 'queued' ? 'paused' : 'go';
         if (pressed !== session.pressed) {
             session.pressed = pressed;
             job.generation = seen.generation ?? job.generation;
             if (pressed === 'go') brick.carryOn();
-            else brick.stop(pressed);
-        }
-        if (pressed === 'stopped') {
-            // The job is over in Orbit. The loop says so, and what comes next is a new job
-            session.ending = true;
-            await brick.idle();
-            return this.drop(session);
+            else brick.stop(pressed, pressed === 'paused' ? PAUSES[seen.pausedWhy ?? ''] : undefined);
         }
         if (now - session.beat >= beatMs) {
             session.beat = now;
-            const answer = await this.act(session, { action: 'beat', epoch: job.epoch });
+            const answer = await this.act(job, { action: 'beat', epoch: job.epoch });
             if (answer?.ok === false) return this.drop(session);
         }
+        if (pressed !== 'go' || brick.working) return;
         // Finished work ends its job, so the computer is backed up and can rest
-        const rested = !brick.working && session.record.entries.at(-1)?.kind === 'rest';
-        if (rested && pressed === 'go' && now - session.idleSince >= restMs) {
-            session.ending = true;
-            const answer = await this.act(session, { action: 'finish', epoch: job.epoch, outcome: 'done' });
-            if (answer && answer.ok !== false) this.drop(session);
-            else session.ending = false;
-        }
+        if (brick.resting && now - session.idleSince >= restMs) return this.close(session, job, { outcome: 'done' });
+        // Work that nothing is doing keeps no computer: after as long as a job nobody answers, it is given back, and the loop remembers what is left
+        if (brick.stalled && now - session.idleSince >= (session.answerMs ?? idleMs))
+            return this.close(session, job, { outcome: 'failed', why: 'The Brick could not go on with it.' });
     }
 
     private async takeUpLeft(): Promise<void> {
         const held = new Set([...this.sessions.values()].map((session) => session.jobId));
         for (const row of await this.deps.orbit.handsRunningJobs()) {
-            const { matrixUserId, room, ownerEpoch } = row.asked ?? { matrixUserId: null, room: null, ownerEpoch: 0 };
-            if (held.has(row.jobId) || !matrixUserId || !room) continue;
-            const where: HandsWhere = { botId: row.botId, matrixUserId, room };
-            await this.inOrder(`${row.botId}:${room}`, async (key) => {
-                if (this.sessions.has(key)) return;
-                const brick = await this.deps.brick(where);
-                if (!brick) return;
-                const epoch = await this.claim(row.botId, row.jobId, ownerEpoch);
-                if (epoch === null) return;
-                const seen = await this.deps.orbit.getComputerJob(row.botId, row.jobId);
-                if (!seen) return;
-                const job: OrbitJobRef = { botId: row.botId, jobId: row.jobId, epoch, generation: seen.generation ?? 0 };
-                const taken = await readRecord(this.deps.orbit, job);
-                if (!taken) return;
-                const record = new OrbitRecord(this.deps.orbit, job, taken.entries, this.deps.timing?.retryMs);
-                const session = this.open(key, where, brick, { job, record, earlier: taken.earlier });
-                if (seen.answerMinutes) session.answerMs = seen.answerMinutes * 60_000;
-                await session.brick.takeUp(taken.steps, seen.control === 'brick' ? 'go' : 'taken over');
-            });
+            if (held.has(row.jobId) || this.taking.has(row.jobId)) continue;
+            // On its own: a computer that is slow to wake holds up nobody else
+            this.taking.add(row.jobId);
+            void this.takeUp(row)
+                .catch((error: unknown) => this.warn('Could not take up a job', error))
+                .finally(() => this.taking.delete(row.jobId));
         }
+    }
+
+    private async takeUp(row: HandsJobRow): Promise<void> {
+        const { matrixUserId, room, ownerEpoch } = row.asked ?? { matrixUserId: null, room: null, ownerEpoch: 0 };
+        if (!matrixUserId || !room) return;
+        const { userId, isGuest } = row.asked!;
+        const where: HandsWhere = { botId: row.botId, matrixUserId, room, ...(userId ? { userId, isGuest: isGuest === true } : {}) };
+        const opened = await this.inOrder(`${row.botId}:${room}`, async (key) => {
+            if (this.sessions.has(key)) return null;
+            const brick = await this.deps.brick(where);
+            if (!brick) return this.giveUpOn(row, ownerEpoch);
+            this.unserved.delete(row.jobId);
+            const epoch = await this.claim(row.botId, row.jobId, ownerEpoch);
+            if (epoch === null) return null;
+            const seen = await this.deps.orbit.getComputerJob(row.botId, row.jobId);
+            if (!seen) return null;
+            const job: OrbitJobRef = { botId: row.botId, jobId: row.jobId, epoch, generation: seen.generation ?? 0 };
+            const taken = await readRecord(this.deps.orbit, job);
+            if (!taken) return null;
+            const record = new OrbitRecord(this.deps.orbit, job, taken.entries, this.deps.timing?.retryMs);
+            const session = this.open(key, where, brick, { job, record, earlier: taken.earlier });
+            if (seen.answerMinutes) session.answerMs = seen.answerMinutes * 60_000;
+            return { session, steps: taken.steps, now: seen.control === 'brick' ? ('go' as const) : ('taken over' as const) };
+        });
+        if (opened) await opened.session.brick.takeUp(opened.steps, opened.now);
+    }
+
+    /** A job whose Brick cannot be served here (deleted, moved) is ended once that has lasted: its computer is not left on. */
+    private async giveUpOn(row: HandsJobRow, ownerEpoch: number): Promise<null> {
+        const since = this.unserved.get(row.jobId) ?? Date.now();
+        this.unserved.set(row.jobId, since);
+        if (Date.now() - since < this.timing.idleMs) return null;
+        const epoch = await this.claim(row.botId, row.jobId, ownerEpoch);
+        if (epoch !== null) await this.act({ botId: row.botId, jobId: row.jobId, epoch, generation: 0 }, { action: 'finish', epoch, outcome: 'failed' });
+        this.unserved.delete(row.jobId);
+        return null;
     }
 }

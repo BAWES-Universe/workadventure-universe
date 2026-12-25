@@ -18,6 +18,8 @@ export interface HandsModel {
     readonly sees?: boolean;
     /** One call of the Brick's model with its instructions and the whole conversation. `purpose` says why, for how use is counted. */
     stream(system: string, turns: Turn[], tools: unknown[], signal: AbortSignal, purpose: string): AsyncIterable<AIStreamChunk>;
+    /** An answer is over (the work rested, was stopped or is let go): what its calls used is saved, once. */
+    settle?(): void;
 }
 
 export type StepState = 'running' | 'done' | 'failed' | 'cut' | 'unknown';
@@ -74,9 +76,21 @@ export type StepRefusal =
     | 'failed';
 
 export class StepRefused extends Error {
-    constructor(readonly reason: StepRefusal) {
+    constructor(
+        readonly reason: StepRefusal,
+        /** Why there is no computer, in words the model can pass on. */
+        readonly why?: string,
+    ) {
         super(`the computer did not take the step: ${reason}`);
     }
+}
+
+/** Why work was ended or paused by something other than the person's own button. */
+export interface EndedWhy {
+    /** What the person is told; null says nothing (they did it elsewhere, and know). */
+    said: string | null;
+    /** What the model is told happened. */
+    told: string;
 }
 
 export interface StepComputer {
@@ -133,7 +147,7 @@ export class MemoryRecord implements HandsRecord {
     readonly entries: RecordEntry[] = [];
 
     add(kind: string, data: Record<string, unknown>): number {
-        const n = this.entries.length + 1;
+        const n = (this.entries.at(-1)?.n ?? 0) + 1;
         this.entries.push({ ...data, n, at: new Date().toISOString(), kind });
         return n;
     }
