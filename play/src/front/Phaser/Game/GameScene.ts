@@ -3939,6 +3939,8 @@ export class GameScene extends DirtyScene {
         urlManager.pushStartLayerNameToUrl(hash);
         this.tryMovePlayerWithMoveToParameter();
         this.tryMovePlayerWithMoveToUserParameter();
+        // A place the map does not have leaves its "#moveTo=" behind: cleared, or a reload would try it again.
+        urlManager.clearHashParameter();
         return true;
     }
 
