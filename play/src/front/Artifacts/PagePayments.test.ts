@@ -129,7 +129,6 @@ describe("a page that takes payments, in the game's window", () => {
             undefined,
             {
                 start: true,
-                named: true,
                 intentId: expect.stringMatching(/^0+1$/),
                 recoveryCode: expect.stringMatching(/^0+\d$/),
             },
@@ -1060,7 +1059,8 @@ describe("buying, checking and getting a purchase back, in the game's window (th
         await flush();
         const sent = pay.mock.calls[0][2] as { start: boolean; intentId: string; recoveryCode: string };
         // The wish and the code are the window's: whatever the page put in its message is not used
-        expect(sent).toEqual({ start: true, named: true, intentId: WISH_1, recoveryCode: CODE(2) });
+        // One price, started by the page's own tap: the buyer was not told first, so is not named
+        expect(sent).toEqual({ start: true, intentId: WISH_1, recoveryCode: CODE(2) });
         expect(storage.kept.get("universe-pay-recovery:a1")).toBe(CODE(2));
         first.destroy();
         // The same browser, the same page, the next time: the same code, a new wish
@@ -2956,6 +2956,8 @@ describe("a page with items, in the game's window", () => {
         payments.confirmBasket(" Reception ", "");
         await flush();
         expect(starts()[0][2]).toMatchObject({
+            // "Your order" says the seller sees their name, above its button
+            named: true,
             basket: {
                 items: [
                     { id: "i1", qty: 1 },

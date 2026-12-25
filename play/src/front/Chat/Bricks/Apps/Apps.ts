@@ -277,6 +277,8 @@ export interface Sale {
     number: number | null;
     /** The payment service's id of the payment, to find it there */
     ref: string | null;
+    /** The service the money went through; null when that app is no longer connected */
+    app?: string | null;
     /** Only a buyer who was told that the seller sees their name */
     buyer: SaleBuyer | null;
 }
@@ -360,6 +362,7 @@ function parseSalesList(value: unknown): SalesList | undefined {
             ...(lines ? { lines } : {}),
             number: count(item.number) ?? null,
             ref: text(item.ref) ?? null,
+            app: text(item.app) ?? null,
             buyer: buyerName
                 ? {
                       name: buyerName,

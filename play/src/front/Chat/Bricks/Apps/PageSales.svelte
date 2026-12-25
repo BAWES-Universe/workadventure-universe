@@ -40,6 +40,8 @@
     let copied = false;
     // Sales marked as sent on this visit: a mis-tap can be taken back here
     let justSent = new Set<string>();
+    // The sale just marked, as it is now, kept open when it has left the chosen filter's list
+    let marked: { sale: Sale; test: boolean } | undefined;
     // Each reading is numbered: only the latest is shown
     let reading = 0;
     let gone = false;
@@ -89,6 +91,7 @@
     function choose(next: Filter) {
         filter = next;
         chosen = undefined;
+        marked = undefined;
         void load();
     }
 
@@ -124,7 +127,12 @@
     async function mark(sale: Sale, sent: boolean) {
         // The sale stays on screen when it leaves the chosen filter's list
         chosen = sale.id;
+        const test =
+            !!sales?.test.orders.some((one) => one.id === sale.id) || (marked?.sale.id === sale.id && marked.test);
         if (!(await change(() => botApiService.markSale(sale.id, sent)))) return;
+        // A part refund is still said as one; anything else is now sent, or paid again
+        const state = sale.state === "partly_refunded" ? sale.state : sent ? "sent" : "paid";
+        marked = { sale: { ...sale, sent, state }, test };
         if (sent) justSent.add(sale.id);
         else justSent.delete(sale.id);
         justSent = justSent;
@@ -295,8 +303,12 @@
         : [];
     $: shown = groups.flatMap((group) => group.list.orders);
     // A computer always has one order open beside the list; a phone only the one tapped
-    $: detail = shown.find((sale) => sale.id === chosen) ?? (narrow ? undefined : shown[0]);
-    $: detailIsTest = !!detail && !!sales?.test.orders.some((sale) => sale.id === detail?.id);
+    $: detail =
+        shown.find((sale) => sale.id === chosen) ??
+        (marked && marked.sale.id === chosen ? marked.sale : narrow ? undefined : shown[0]);
+    $: detailIsTest =
+        !!detail &&
+        (!!sales?.test.orders.some((sale) => sale.id === detail?.id) || (marked?.sale.id === detail.id && marked.test));
     $: filtered = filter !== "all" || query.trim() !== "";
 
     function portal(node: HTMLElement) {
@@ -648,15 +660,15 @@
 {#if sheet?.kind === "refund"}
     <AppSheet
         title={words.refundTitle({ number: numberOf(sheet.sale) })}
-        sub={words.refundThere({ app: sales?.app ?? "" })}
+        sub={words.refundThere({ app: sheet.sale.app ?? sales?.app ?? "" })}
         onClose={closeSheet}
         testId="refundSheet"
     >
         {#if sheet.sale.ref}<p class="sl-ref" data-testid="refundRef"><bdi>{sheet.sale.ref}</bdi></p>{/if}
         <p class="sl-m">
             {sales?.refundsReported
-                ? words.refundShows({ app: sales?.app ?? "" })
-                : words.refundNotShown({ app: sales?.app ?? "" })}
+                ? words.refundShows({ app: sheet.sale.app ?? sales?.app ?? "" })
+                : words.refundNotShown({ app: sheet.sale.app ?? sales?.app ?? "" })}
         </p>
         <svelte:fragment slot="buttons">
             <PageButton tall testId="refundClose" on:click={closeSheet}>{words.close()}</PageButton>

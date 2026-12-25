@@ -779,7 +779,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         frameTitle: "{title}, di {maker}",
         payChecking: "Verifica del pagamento in corso…",
         payCheckingSub: "Chiediamo direttamente al servizio di pagamento.",
-        payNameSeen: "Il venditore vede il tuo nome.",
+        payNameSeen: "Il venditore vede il tuo nome e può scriverti.",
         payTakingLonger: "Ci sta mettendo più del solito…",
         payTakingLongerSub: "Il pagamento è ancora in fase di verifica.",
         payPaidAccount: "Pagato. Grazie.",

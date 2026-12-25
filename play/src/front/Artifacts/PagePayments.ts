@@ -625,10 +625,11 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
         try {
             // The answer of a start that was dropped says nothing about who the buyer is
             return await ask(
-                // The line under the page says the seller sees the buyer's name, from the moment the start is sent
+                // A buyer is named only where they were told before paying: "Your order" says so above its button. A page with one
+                // price starts on the page's own tap, with nothing of ours to read first, so its buyer is not named
                 {
                     start: true,
-                    named: true,
+                    ...(basket ? { named: true } : {}),
                     intentId,
                     ...(shownVersion ? { shownVersion } : {}),
                     ...(basket ? { basket } : {}),
@@ -719,9 +720,6 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
         if (open.from !== opening() || open.session !== speaker) return cancelBasket();
         if (basket.picked.some((one) => basket.menu.items.find((item) => item.id === one.id)?.soldOut)) return;
         ordering = null;
-        // What goes with the order is what the contact form shows after paying. A field left blank takes nothing back, so what an
-        // earlier order was given stays in the form, where it can be emptied
-        Object.assign(given, { contact: contact.trim() || given.contact, note: note.trim() || given.note });
         sessions.set(open.request, open.session);
         show({ checking: true, named: true });
         begin(open.request, open.from, { line: basket, note, contact });
@@ -788,7 +786,7 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
                 if (first === "slow") {
                     popup?.close();
                     popup = null;
-                    if (!destroyed) show({ checking: true, slow: true, named: true });
+                    if (!destroyed) show({ checking: true, slow: true, ...(basket ? { named: true } : {}) });
                     const gaveUp = new Promise<"gave_up">((resolve) => {
                         giveUpTimer = setTimeout(() => resolve("gave_up"), STALLED_START_FOR_MS - START_FOR_MS);
                     });
@@ -824,9 +822,17 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
                     // An answer with no checkout to show may still stand for an order that is paid: it can be checked
                     return end({ problem: "unavailable", canCheck: true }, "unavailable", request, from, false, asker);
                 }
+                // What went with the order is what the contact form shows after paying. A field left blank takes nothing back, so
+                // what an earlier order was given stays in the form, where it can be emptied
+                if (basket) {
+                    Object.assign(given, {
+                        contact: basket.contact.trim() || given.contact,
+                        note: basket.note.trim() || given.note,
+                    });
+                }
                 written = { note: "", contact: "" };
                 if (popup) popup.location.href = url;
-                adopt(answer.orderId, { url, app: answer.app ?? "", popup }, request, from, asker, true);
+                adopt(answer.orderId, { url, app: answer.app ?? "", popup }, request, from, asker, !!basket);
                 if (opening() === from && stillSpeaking(request)) tellRequest("started", request);
             } catch (error) {
                 popup?.close();

@@ -2951,7 +2951,7 @@ const chat: BaseTranslation = {
         // A page that takes payments (Keys for Apps, game #2044). The wording of the approved mock M1; Orbit's public page says the same.
         payChecking: "Checking your payment…",
         payCheckingSub: "Asking the payment service directly.",
-        payNameSeen: "The seller sees your name.",
+        payNameSeen: "The seller sees your name and can message you.",
         payTakingLonger: "This is taking longer than usual…",
         payTakingLongerSub: "Your payment is still being checked.",
         payPaidAccount: "Paid. Thank you.",

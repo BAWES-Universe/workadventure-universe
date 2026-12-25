@@ -608,7 +608,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         frameTitle: "{title}, wot {maker}",
         payChecking: "Twoje płaćenje so přepruwuje…",
         payCheckingSub: "Prašamy so direktnje pola płaćenskeje słužby.",
-        payNameSeen: "Předawar widźi twoje mjeno.",
+        payNameSeen: "Předawar widźi twoje mjeno a móže ći pisać.",
         payTakingLonger: "To traje dlěje hač zwjetša…",
         payTakingLongerSub: "Twoje płaćenje so hišće přepruwuje.",
         payPaidAccount: "Zapłaćene. Dźakujemy so.",

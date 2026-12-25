@@ -435,7 +435,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         frameTitle: "{title}，作者：{maker}",
         payChecking: "正在确认你的付款…",
         payCheckingSub: "正在直接向支付服务查询。",
-        payNameSeen: "卖家会看到你的名字。",
+        payNameSeen: "卖家会看到你的名字,并可以给你发消息。",
         payTakingLonger: "耗时比平时更长…",
         payTakingLongerSub: "你的付款仍在确认中。",
         payPaidAccount: "已付款。谢谢。",
