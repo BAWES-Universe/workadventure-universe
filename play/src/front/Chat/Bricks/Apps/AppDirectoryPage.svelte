@@ -4,6 +4,7 @@
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import PageNote from "../../../external-modules/bots/components/page/PageNote.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
+    import { loadMyBricks, myBricksStore } from "../MyBricksStore";
     import AppLogo from "./AppLogo.svelte";
     import AppsShell from "./AppsShell.svelte";
     import { connectApp } from "./ConnectApp";
@@ -16,7 +17,7 @@
         type DirectoryHeading,
     } from "./Directory";
     import KeyConnectSheet from "./KeyConnectSheet.svelte";
-    import { IconShieldLock } from "@wa-icons";
+    import { IconChecks, IconCurrencyDollar, IconLogin2, IconShieldLock } from "@wa-icons";
 
     /**
      * The page of an App the person has not connected yet: its picture and name, what it is, a Connect button that fits how it
@@ -69,6 +70,10 @@
     $: name = app?.name ?? "";
     $: groupName = groups.find((one) => app?.groups[0] === one.key)?.name ?? "";
     $: asked = askedNow || (app?.asked ?? false);
+    // The App signs people in itself, with no company in between: the page says what that means in three lines, then Connect
+    $: ownWay = !!detail?.ownSignIn && detail.connect === "signIn";
+    $: if (ownWay) loadMyBricks().catch((error: unknown) => console.warn(error));
+    $: helper = $myBricksStore?.find((brick) => brick.isDefault) ?? $myBricksStore?.[0];
     // The list could not be read and this App may connect through it (GitHub, with no connection yet): nothing is started, the page says so
     $: listUnknown = connectReady && !!app && connectWaitsForList(listRead, app.key, app.connectionId);
     let readingList = false;
@@ -193,14 +198,16 @@
     onMount(() => void load());
 </script>
 
-<AppsShell title="" backLabel={$LL.chat.brick.apps.backToApps()} {onBack} testId="appDirectoryPage">
+<AppsShell title={ownWay ? name : ""} backLabel={$LL.chat.brick.apps.backToApps()} {onBack} testId="appDirectoryPage">
     {#if app}
         <div class="dp-hero">
             <AppLogo {name} logo={app.logo} size={56} />
             <div class="dp-hero-tx">
                 <h2 data-testid="appDirectoryName">{name}</h2>
                 <span class="dp-m"
-                    >{groupName
+                    >{ownWay && detail
+                        ? detail.blurb || detail.description
+                        : groupName
                         ? text.heroLine({ group: groupName, count: app.actions })
                         : text.heroLineNoGroup({ count: app.actions })}</span
                 >
@@ -228,7 +235,37 @@
             <PageNote>{$LL.chat.brick.apps.loading()}</PageNote>
         {/if}
     {:else}
-        <p class="dp-desc" data-testid="appDirectoryDescription">{detail.description}</p>
+        {#if ownWay}
+            <ul class="dp-steps" data-testid="appDirectoryOwnSteps">
+                <li>
+                    <span class="dp-round dp-into" aria-hidden="true"><IconLogin2 font-size="20" /></span>
+                    <span class="dp-step">
+                        <b>{text.ownSignInTitle({ app: name })}</b>
+                        <span>{text.ownSignInLine({ app: name })}</span>
+                    </span>
+                </li>
+                <li>
+                    <span class="dp-round" aria-hidden="true"><IconChecks font-size="20" /></span>
+                    <span class="dp-step">
+                        <b>{text.ownDoneTitle()}</b>
+                        <span
+                            >{helper
+                                ? text.ownDoneLine({ brick: helper.name, app: name })
+                                : text.ownDoneLineNoBrick({ app: name })}</span
+                        >
+                    </span>
+                </li>
+                <li data-testid="appDirectoryOwnFee">
+                    <span class="dp-round" aria-hidden="true"><IconCurrencyDollar font-size="20" /></span>
+                    <span class="dp-step">
+                        <b>{text.ownFeeTitle()}</b>
+                        <span>{text.ownFeeLine({ app: name })}</span>
+                    </span>
+                </li>
+            </ul>
+        {:else}
+            <p class="dp-desc" data-testid="appDirectoryDescription">{detail.description}</p>
+        {/if}
 
         {#if detail.connect === "setup"}
             {#if asked}
@@ -302,17 +339,21 @@
                     <button
                         type="button"
                         class="dp-cta"
+                        class:own={ownWay}
                         disabled={!connectReady}
                         data-testid="appDirectoryConnect"
                         on:click={() => void connect()}>{text.connectApp({ app: name })}</button
                     >
-                    <p class="dp-small">
-                        {detail.connect === "none" ? text.noSignInNote({ app: name }) : text.signInNote({ app: name })}
-                    </p>
+                    {#if !ownWay}
+                        <p class="dp-small">
+                            {detail.connect === "none"
+                                ? text.noSignInNote({ app: name })
+                                : text.signInNote({ app: name })}
+                        </p>
+                    {/if}
                     {#if detail.ownSignIn}
-                        <p class="dp-small" data-testid="appDirectoryOwnFee">{text.ownFee({ app: name })}</p>
-                        <p class="dp-small" data-testid="appDirectoryOwnAddress">
-                            {text.ownAddress({ app: name, address: detail.ownSignIn.host })}
+                        <p class="dp-small dp-where" data-testid="appDirectoryOwnAddress">
+                            {text.ownAddress({ address: detail.ownSignIn.host })}
                         </p>
                         {#if !detail.ownSignIn.secure}
                             <p class="dp-small dp-unsafe" data-testid="appDirectoryOwnInsecure">
@@ -328,50 +369,54 @@
             {/if}
         {/if}
 
-        <div class="dp-card" data-testid="appDirectoryCan">
-            <h3>{text.whatItCan()}</h3>
-            {#if detail.actionsByHeading}
-                {@const by = detail.actionsByHeading}
-                <div class="dp-kinds">
-                    {#each KINDS as one (one.heading)}
-                        <span data-testid="appDirectoryKind">{text[one.kind]({ count: by[one.heading] })}</span>
-                    {/each}
-                </div>
-                {#each showAll && everyAction ? everyAction : detail.sampleActions.slice(0, 3) as action (action.name)}
-                    <div class="dp-act" data-testid="appDirectorySample">
-                        <span>{action.name}</span>
-                        <span class="dp-pill"
-                            >{text[KINDS.find((one) => one.heading === action.heading)?.pill ?? "pillChange"]()}</span
-                        >
+        {#if !ownWay}
+            <div class="dp-card" data-testid="appDirectoryCan">
+                <h3>{text.whatItCan()}</h3>
+                {#if detail.actionsByHeading}
+                    {@const by = detail.actionsByHeading}
+                    <div class="dp-kinds">
+                        {#each KINDS as one (one.heading)}
+                            <span data-testid="appDirectoryKind">{text[one.kind]({ count: by[one.heading] })}</span>
+                        {/each}
                     </div>
-                {/each}
-                {#if showAll && everyCut}
-                    <span class="dp-sub" data-testid="appDirectoryCut"
-                        >{text.actionsCut({ count: everyAction?.length ?? 0 })}</span
-                    >
+                    {#each showAll && everyAction ? everyAction : detail.sampleActions.slice(0, 3) as action (action.name)}
+                        <div class="dp-act" data-testid="appDirectorySample">
+                            <span>{action.name}</span>
+                            <span class="dp-pill"
+                                >{text[
+                                    KINDS.find((one) => one.heading === action.heading)?.pill ?? "pillChange"
+                                ]()}</span
+                            >
+                        </div>
+                    {/each}
+                    {#if showAll && everyCut}
+                        <span class="dp-sub" data-testid="appDirectoryCut"
+                            >{text.actionsCut({ count: everyAction?.length ?? 0 })}</span
+                        >
+                    {/if}
+                    {#if showAll}
+                        <button
+                            type="button"
+                            class="dp-more"
+                            data-testid="appDirectoryShowFewer"
+                            on:click={() => (showAll = false)}>{text.showFewer()}</button
+                        >
+                    {:else if !seeAllGone && detail.actions > detail.sampleActions.slice(0, 3).length}
+                        <button
+                            type="button"
+                            class="dp-more"
+                            disabled={seeAllBusy}
+                            data-testid="appDirectorySeeAll"
+                            on:click={() => void seeAll()}>{text.seeAllActions({ count: detail.actions })}</button
+                        >
+                    {/if}
+                {:else}
+                    <span class="dp-sub" data-testid="appDirectoryNotRead">{text.actionsNotRead({ app: name })}</span>
                 {/if}
-                {#if showAll}
-                    <button
-                        type="button"
-                        class="dp-more"
-                        data-testid="appDirectoryShowFewer"
-                        on:click={() => (showAll = false)}>{text.showFewer()}</button
-                    >
-                {:else if !seeAllGone && detail.actions > detail.sampleActions.slice(0, 3).length}
-                    <button
-                        type="button"
-                        class="dp-more"
-                        disabled={seeAllBusy}
-                        data-testid="appDirectorySeeAll"
-                        on:click={() => void seeAll()}>{text.seeAllActions({ count: detail.actions })}</button
-                    >
-                {/if}
-            {:else}
-                <span class="dp-sub" data-testid="appDirectoryNotRead">{text.actionsNotRead({ app: name })}</span>
+            </div>
+            {#if detail.connect !== "setup"}
+                <p class="dp-note"><IconShieldLock font-size="16" /><span>{text.afterConnect()}</span></p>
             {/if}
-        </div>
-        {#if detail.connect !== "setup"}
-            <p class="dp-note"><IconShieldLock font-size="16" /><span>{text.afterConnect()}</span></p>
         {/if}
     {/if}
 </AppsShell>
@@ -475,6 +520,56 @@
     .dp-cta:focus-visible {
         outline: 2px solid #a78bfa;
         outline-offset: 2px;
+    }
+    .dp-cta.own {
+        margin-top: 12px;
+        padding: 15px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #8629fc, #4156f6);
+    }
+    .dp-where {
+        text-align: center;
+    }
+    .dp-steps {
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        margin: 10px 0 6px;
+        padding: 0 4px;
+        list-style: none;
+    }
+    .dp-steps li {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+    }
+    .dp-round {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        background: rgba(134, 41, 252, 0.22);
+        color: #c7b2ff;
+    }
+    /* Into the door, the way the line reads */
+    :global([dir="rtl"]) .dp-into :global(svg) {
+        transform: scaleX(-1);
+    }
+    .dp-step {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        font-size: 13.5px;
+        line-height: 1.4;
+        color: rgba(244, 242, 250, 0.65);
+        overflow-wrap: anywhere;
+    }
+    .dp-step b {
+        font-size: 15px;
+        color: #fff;
     }
     .dp-cta.ghost {
         background: #24212d;

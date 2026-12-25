@@ -1732,6 +1732,16 @@ export class BotApiService {
         return body ? (JSON.parse(body) as unknown) : undefined;
     }
 
+    /** The words for "Start with {Brick}" on an App's page in Orbit: Orbit writes them, for the token its button carried. */
+    async getRegisterHelp(token: string): Promise<string> {
+        const answer = (await this.appsCall("/api/me/apps/register-help", {
+            method: "POST",
+            body: JSON.stringify({ token }),
+        })) as { words?: unknown } | undefined;
+        if (typeof answer?.words !== "string" || !answer.words) throw new Error("Orbit sent no words");
+        return answer.words;
+    }
+
     /** The apps the person connected, with the Bricks of theirs that use each, and the Bricks they have. */
     async getMyApps(): Promise<unknown> {
         return await this.appsCall("/api/me/apps");
