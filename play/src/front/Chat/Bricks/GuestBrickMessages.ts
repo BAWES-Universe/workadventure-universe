@@ -47,6 +47,8 @@ interface LocalMessage {
     at: Date | null;
     replyLimit?: BotReplyLimit;
     guestKeep?: boolean;
+    /** The Brick's own line in this direct chat (never the guest's): its text and links ask no outside site on their own, as in every Brick direct chat. */
+    brickDirect?: boolean;
     /** A picture, file or voice note: drawn by the same bubbles as every chat's. */
     type?: ChatMessageType;
     media?: Partial<ChatMessageContent>;
@@ -82,6 +84,7 @@ export function localMessage(one: LocalMessage): ChatMessage {
         local: true,
         ...(one.replyLimit ? { replyLimit: one.replyLimit } : {}),
         ...(one.guestKeep ? { guestKeep: true } : {}),
+        ...(one.brickDirect ? { brickDirect: true } : {}),
     };
 }
 
@@ -94,6 +97,7 @@ export function guestLineMessage(brick: BrickCard, line: GuestLine, index: numbe
         text: line.text,
         at: new Date(line.at),
         guestKeep: line.needsAccount === true,
+        brickDirect: line.from === "brick",
     });
 }
 
@@ -248,6 +252,7 @@ export function expandGuestChats(
                     mine: line.from === "guest",
                     text: line.text,
                     at: line.at > 0 ? new Date(line.at) : message.date,
+                    brickDirect: line.from === "brick",
                 })
             );
         });
@@ -259,6 +264,7 @@ export function expandGuestChats(
                 mine: false,
                 text: name ? ll.chat.brick.guest.welcome({ name }) : ll.chat.brick.guest.welcomeNoName(),
                 at: message.date,
+                brickDirect: true,
             })
         );
     }
