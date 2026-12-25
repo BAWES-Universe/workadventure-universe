@@ -13,7 +13,7 @@ import { priceMetadata } from '../ai/pricing/ledger';
 import { hideSecrets } from './hideSecretsInChat';
 import { GUEST_REPLY_CEILING_MS } from './GuestBrickService';
 import type { AdminApiService, WebsiteClaim, WebsiteDelivery, WebsiteTurnClaimed } from './AdminApiService';
-import type { AttachedFile, ComputerSpoke } from './ComputerReports';
+import { missedText, type AttachedFile, type ComputerSpoke } from './ComputerReports';
 
 /** What a visitor's bubble sends for one reply. */
 export interface WebsiteAsk {
@@ -62,6 +62,8 @@ type Orbit = Pick<
 >;
 
 const AI_FAILED = 'The AI did not answer';
+/** The most replies kept to be closed again, while Orbit cannot be told. */
+const UNCLOSED_MAX = 500;
 const FAILED: WebsiteAnswer = { status: 502, body: { error: 'Could not answer just now' } };
 
 export class WebsiteBrickService {
@@ -71,6 +73,8 @@ export class WebsiteBrickService {
     private readonly clock: () => Date;
     private timer: ReturnType<typeof setInterval> | undefined;
     private ticking = false;
+    /** What came of replies Orbit could not be told about yet, by try: closing one twice changes nothing there. */
+    private readonly unclosed = new Map<string, { failed: boolean; text: string; called: boolean }>();
 
     constructor(
         private readonly admin: Orbit,
@@ -111,14 +115,20 @@ export class WebsiteBrickService {
         let called = false;
         try {
             const reply = await this.generate(answer, () => (called = true));
-            await this.admin.finishWebsiteTurn(answer.turnId, { failed: false, text: reply, called });
+            await this.close(answer.turnId, { failed: false, text: reply, called });
             return { status: 200, body: { reply } };
         } catch (error) {
             console.warn('[WebsiteBrick] The reply failed:', error instanceof Error ? error.message : error);
             // The visitor can send the same try again. It stops counting only if the AI was never called
-            await this.admin.finishWebsiteTurn(answer.turnId, { failed: true, text: '', called });
+            await this.close(answer.turnId, { failed: true, text: '', called });
             return FAILED;
         }
+    }
+
+    private async close(turnId: string, result: { failed: boolean; text: string; called: boolean }): Promise<void> {
+        if ((await this.admin.finishWebsiteTurn(turnId, result)) !== false) return;
+        this.unclosed.set(turnId, result);
+        if (this.unclosed.size > UNCLOSED_MAX) this.unclosed.delete(this.unclosed.keys().next().value!);
     }
 
     private async generate(claim: WebsiteTurnClaimed, calling: () => void): Promise<string> {
@@ -183,15 +193,24 @@ export class WebsiteBrickService {
             });
         };
         calling();
+        // One deadline for the whole call: a provider's own timer can stop at the headers and leave the answer's body unbounded
+        const deadline = new AbortController();
+        const timer = setTimeout(() => deadline.abort(), (config.settings as { timeout: number }).timeout);
+        const late = new Promise<never>((_, reject) => deadline.signal.addEventListener('abort', () => reject(new Error(AI_FAILED))));
         let response;
         try {
-            response = images.length
-                ? await provider.generate(claim.system, turn, config, undefined, undefined, images)
-                : await provider.generate(claim.system, turn, config);
+            response = await Promise.race([
+                images.length
+                    ? provider.generate(claim.system, turn, config, undefined, deadline.signal, images)
+                    : provider.generate(claim.system, turn, config, undefined, deadline.signal),
+                late,
+            ]);
         } catch (error) {
             // A call that ran out of time may still have been billed: it is kept with its cost not known, never as free
             await report({ tokensUsed: 0, latency: this.clock().getTime() - sentAt.getTime(), failed: true }, {});
             throw error;
+        } finally {
+            clearTimeout(timer);
         }
         const failed = Boolean(response.error) || !response.content?.trim();
         await report(
@@ -245,8 +264,14 @@ export class WebsiteBrickService {
             });
             if (spoke.ok === true) {
                 // A file that may still go is tried again with the same ids, so nothing already there goes twice
-                outcome = spoke.files?.missed.some((file) => file.again) ? 'unsure' : 'sent';
+                const missed = spoke.files?.missed ?? [];
+                outcome = missed.some((file) => file.again) ? 'unsure' : 'sent';
                 eventId = spoke.eventId;
+                // One that will never go is said once, so the owner knows something of the request is not there
+                if (outcome === 'sent' && missed.length > 0) {
+                    const noted = await this.deps.say(delivery.botId, delivery.matrixUserId, missedText(missed, false), `${delivery.transactionId}:missed`);
+                    if (noted.ok === false && noted.reason === 'unsure') outcome = 'unsure';
+                }
             } else outcome = spoke.reason === 'unsure' ? 'unsure' : 'refused';
         }
         try {
@@ -261,9 +286,15 @@ export class WebsiteBrickService {
 
     /** What is still to be said: requests whose first send never finished, and owners whose extra replies were added. */
     async tick(): Promise<void> {
-        if (this.ticking || !this.deps.say) return;
+        if (this.ticking) return;
         this.ticking = true;
         try {
+            for (const [turnId, result] of this.unclosed) {
+                // Orbit still cannot be told: the next round tries again
+                if ((await this.admin.finishWebsiteTurn(turnId, result)) === false) break;
+                this.unclosed.delete(turnId);
+            }
+            if (!this.deps.say) return;
             const outbox = await this.admin.websiteOutbox();
             for (const delivery of outbox.handoffs) await this.deliver(delivery);
             for (const note of outbox.told) {

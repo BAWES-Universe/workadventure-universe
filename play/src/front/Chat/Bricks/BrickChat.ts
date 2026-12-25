@@ -273,12 +273,12 @@ export function openBrickChat(brickId: string): Promise<ChatRoom | undefined> {
 /**
  * Makes the chat with one of the person's own Bricks when there is none yet, without opening it. A website visitor who asks
  * for a person is told to the owner in that chat, and a Brick can't start a chat itself (item 73). Nothing changes on screen;
- * a failure is only logged, and the next call tries again.
+ * a failure is only logged, and the next call tries again. True once the chat is there.
  */
-export async function ensureBrickChat(brickId: string): Promise<void> {
+export async function ensureBrickChat(brickId: string): Promise<boolean> {
     try {
         const connection = await gameManager.getChatConnection();
-        await openBrickChatWith<true>(
+        const made = await openBrickChatWith<true>(
             brickId,
             {
                 myChatId: localUserStore.getChatId(),
@@ -299,8 +299,10 @@ export async function ensureBrickChat(brickId: string): Promise<void> {
             },
             makeIt
         );
+        return made === true;
     } catch (error) {
         console.warn("Could not make the chat with a Brick", error);
+        return false;
     }
 }
 

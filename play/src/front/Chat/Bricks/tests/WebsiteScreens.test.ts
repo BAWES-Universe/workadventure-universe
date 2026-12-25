@@ -10,7 +10,7 @@ const game = vi.hoisted(() => ({
     getBrickWebsiteChats: vi.fn<(brickId: string, before?: string) => Promise<unknown>>(),
     getBrickWebsiteChat: vi.fn<(brickId: string, visitorId: string) => Promise<unknown>>(),
     carryOnBrickWebsiteChat: vi.fn<(brickId: string, visitorId: string) => Promise<unknown>>(),
-    ensureBrickChat: vi.fn<(brickId: string) => Promise<void>>(),
+    ensureBrickChat: vi.fn<(brickId: string) => Promise<boolean>>(),
     openBrickChat: vi.fn<(brickId: string) => Promise<void>>(),
     openOrbitPage: vi.fn<(path: string) => void>(),
     openUsagePage: vi.fn<() => void>(),
@@ -105,7 +105,7 @@ describe("the owner's website screens (item 73)", () => {
         vi.clearAllMocks();
         forgetBrickWebsites();
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
-        game.ensureBrickChat.mockResolvedValue(undefined);
+        game.ensureBrickChat.mockResolvedValue(true);
         game.openBrickChat.mockResolvedValue(undefined);
         target = document.createElement("div");
         document.body.appendChild(target);
@@ -238,6 +238,33 @@ describe("the owner's website screens (item 73)", () => {
         forgetBrickWebsites();
         await website();
         expect(game.ensureBrickChat).toHaveBeenCalledWith("b1");
+    });
+
+    it("asks for that chat again after a change when it could not be made, and no more once it is there", async () => {
+        game.ensureBrickChat.mockResolvedValueOnce(false);
+        game.saveBrickWebsite.mockResolvedValue(view({ keepMonths: 3 }));
+        await website();
+        expect(game.ensureBrickChat).toHaveBeenCalledTimes(1);
+        typeIn("websiteKeepMonths", "3");
+        byId("websiteKeepMonths")?.dispatchEvent(new Event("change"));
+        await settle();
+        expect(game.ensureBrickChat).toHaveBeenCalledTimes(2);
+        game.saveBrickWebsite.mockResolvedValue(view({ keepMonths: 4 }));
+        typeIn("websiteKeepMonths", "4");
+        byId("websiteKeepMonths")?.dispatchEvent(new Event("change"));
+        await settle();
+        expect(game.ensureBrickChat).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps what was typed as the total when the save is turned down", async () => {
+        await website(total);
+        game.saveBrickWebsite.mockRejectedValue(new Error("down"));
+        byId("websiteEditTotal")?.click();
+        await settle();
+        typeIn("websiteTotalReplies", "250");
+        byId("websiteSave")?.click();
+        await settle();
+        expect(byId<HTMLInputElement>("websiteTotalReplies")?.value).toBe("250");
     });
 
     it("saves a changed limit and draws back a number that can't be taken", async () => {

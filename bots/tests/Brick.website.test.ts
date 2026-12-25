@@ -145,7 +145,44 @@ describe('A website visitor gets a reply', () => {
     });
 });
 
+describe('A reply that stalls, and an Orbit that cannot be told', () => {
+    it('ends a call to the AI that runs past the wait, and gives the try back as failed', async () => {
+        vi.useFakeTimers();
+        try {
+            const { service, admin, generate } = make();
+            // Headers came and the body never does
+            generate.mockImplementation(() => new Promise(() => undefined));
+            const answer = service.reply(ask());
+            await vi.advanceTimersByTimeAsync(7_000);
+            expect((await answer).status).toBe(502);
+            expect((generate.mock.calls[0][4] as AbortSignal).aborted).toBe(true);
+            expect(admin.finishWebsiteTurn).toHaveBeenCalledWith('turn-0001', { failed: true, text: '', called: true });
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('keeps what came of a reply until Orbit has it, without running the model again', async () => {
+        const { service, admin, generate } = make({ say: null });
+        admin.finishWebsiteTurn.mockResolvedValueOnce(false as never).mockResolvedValueOnce(false as never);
+        expect((await service.reply(ask())).status).toBe(200);
+        await service.tick();
+        await service.tick();
+        await service.tick();
+        expect(admin.finishWebsiteTurn.mock.calls).toEqual(Array(3).fill(['turn-0001', { failed: false, text: 'Yes, two.', called: true }]));
+        expect(generate).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('Talk to a person', () => {
+    it('tells the owner once when a file of the request will never arrive', async () => {
+        const say = vi.fn(async (..._args: Parameters<WebsiteSay>) => ({ ok: true as const, eventId: '$1', files: { attached: [], missed: [{ id: FILE, name: 'report.pdf', again: false }] } }));
+        const { service } = make({ say });
+        expect(await service.handoff(person())).toEqual({ status: 200, body: { state: 'received' } });
+        expect(say).toHaveBeenLastCalledWith('brick-1', '@owner:test', "I couldn't attach report.pdf here.", `${DELIVERY.transactionId}:missed`);
+        expect(say).toHaveBeenCalledTimes(2);
+    });
+
     it("says received only when the owner's chat has it", async () => {
         const { service, admin, say } = make();
         expect(await service.handoff(person())).toEqual({ status: 200, body: { state: 'received' } });

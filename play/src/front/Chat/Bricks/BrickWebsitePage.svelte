@@ -66,16 +66,25 @@
     // A change Orbit refused is drawn back as Orbit has it
     let redraw = 0;
     let now = Date.now();
-    let chatMade = false;
+    // The chat a visitor's request is told in: asked for again after a change until it is there
+    let chat: "none" | "making" | "made" = "none";
     let payerPart: HTMLElement | undefined;
 
     $: view = $data.view;
     $: selected = pendingPay?.payer ?? (ownKeyPicked ? "own-key" : view?.payer ?? null);
     $: out = !!view && view.allowance.out && view.payer === "universe-ai";
     // A visitor who asks for a person is told to the owner in their chat with the Brick: it has to exist before then
-    $: if (view && view.sites.length > 0 && !chatMade) {
-        chatMade = true;
-        ensureBrickChat(botId).catch((error) => console.error(error));
+    $: if (view && view.sites.length > 0) makeChat();
+
+    function makeChat() {
+        if (chat !== "none") return;
+        chat = "making";
+        ensureBrickChat(botId)
+            .then((made) => (chat = made ? "made" : "none"))
+            .catch((error) => {
+                chat = "none";
+                console.error(error);
+            });
     }
 
     async function save(change: WebsiteChange): Promise<WebsiteView | undefined> {
@@ -104,13 +113,13 @@
         notes = which === "material" && view ? [...view.notes] : [];
     }
 
-    function closeEditor(saved: WebsiteView | undefined) {
-        if (saved) editing = "";
-    }
-
     function closeOnSave(change: WebsiteChange) {
+        // Only the editor that was saved closes: another may have been opened while Orbit answered
+        const saving = editing;
         save(change)
-            .then(closeEditor)
+            .then((saved) => {
+                if (saved && editing === saving) editing = "";
+            })
             .catch((error) => console.error(error));
     }
 
@@ -165,8 +174,11 @@
     }
 
     async function saveNumbers(change: WebsiteChange) {
+        const saving = editing;
+        const pick = pendingPay;
         if (!(await save(change))) return;
-        editing = "";
+        if (editing === saving) editing = "";
+        if (pendingPay !== pick) return;
         pendingPay = null;
         ownKeyPicked = false;
     }
@@ -267,6 +279,7 @@
             return;
         }
         // One key: choosing "Your own key" is choosing that key. Several or none: the person picks or connects one first
+        if (pendingPay && view.keys.length !== 1) dropPick();
         ownKeyPicked = true;
         if (view.keys.length === 1) await payWith(view.keys[0].id);
     }
@@ -922,28 +935,31 @@
                             : $LL.chat.brick.website.edit()}</button
                     >
                 </div>
-                {#if editing === "total" && !pendingPay}
-                    <BrickWebsiteNumbers
-                        hint={view.payer === "own-key"
-                            ? $LL.chat.brick.website.totalHintOwnKey()
-                            : $LL.chat.brick.website.totalHint()}
-                        first={{
-                            label: $LL.chat.brick.website.total(),
-                            unit: $LL.chat.brick.website.repliesIn(),
-                            testId: "websiteTotalReplies",
-                            value: view.totalReplies,
-                        }}
-                        second={{
-                            label: $LL.chat.brick.website.hours(),
-                            unit: $LL.chat.brick.website.hours(),
-                            testId: "websiteTotalHours",
-                            value: view.totalHours,
-                        }}
-                        {busy}
-                        onSave={saveTotal}
-                        onCancel={cancelNumbers}
-                    />
-                {/if}
+            {/key}
+            <!-- Outside the redraw: what was typed stays when Orbit turns the save down -->
+            {#if editing === "total" && !pendingPay}
+                <BrickWebsiteNumbers
+                    hint={view.payer === "own-key"
+                        ? $LL.chat.brick.website.totalHintOwnKey()
+                        : $LL.chat.brick.website.totalHint()}
+                    first={{
+                        label: $LL.chat.brick.website.total(),
+                        unit: $LL.chat.brick.website.repliesIn(),
+                        testId: "websiteTotalReplies",
+                        value: view.totalReplies,
+                    }}
+                    second={{
+                        label: $LL.chat.brick.website.hours(),
+                        unit: $LL.chat.brick.website.hours(),
+                        testId: "websiteTotalHours",
+                        value: view.totalHours,
+                    }}
+                    {busy}
+                    onSave={saveTotal}
+                    onCancel={cancelNumbers}
+                />
+            {/if}
+            {#key redraw}
                 <div class="bw-row">
                     <span class="bw-k">{$LL.chat.brick.website.keep()}</span>
                     <span class="bw-v">

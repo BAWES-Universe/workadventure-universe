@@ -1815,11 +1815,20 @@ export class AdminApiService {
         return { claim: answer.data };
     }
 
-    /** Closes a claimed reply: the words are kept for the visitor; a failed one whose AI call was never made is given back. Never throws. */
-    async finishWebsiteTurn(turnId: string, result: { failed: boolean; text: string; called: boolean }): Promise<void> {
-        await this.brickCall('put', `api/website-brick/turns/${encodeURIComponent(turnId)}`, result).catch((error) => {
+    /**
+     * Closes a claimed reply: the words are kept for the visitor; a failed one whose AI call was never made is given back.
+     * False when Orbit could not be told and may be on another try. Never throws.
+     */
+    async finishWebsiteTurn(turnId: string, result: { failed: boolean; text: string; called: boolean }): Promise<boolean> {
+        try {
+            await this.brickCall('put', `api/website-brick/turns/${encodeURIComponent(turnId)}`, result);
+            return true;
+        } catch (error) {
             console.warn('[AdminApiService] Could not close a website reply:', error instanceof Error ? error.message : error);
-        });
+            // A reply Orbit does not know, or words it will not take, will not be taken later either
+            const status = (error as { response?: { status?: number } }).response?.status;
+            return status === 400 || status === 404 || status === 413;
+        }
     }
 
     async askWebsitePerson(ask: { key: string; token: string; requestId: string; question: string; email: string; includeChat: boolean; files: string[]; ip: string }): Promise<WebsiteHandoffClaim> {

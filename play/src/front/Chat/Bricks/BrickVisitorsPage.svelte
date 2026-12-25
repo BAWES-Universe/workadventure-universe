@@ -29,6 +29,8 @@
     let next: string | null = null;
     let state: "loading" | "ready" | "failed" = "loading";
     let openId: string | undefined;
+    // Each look at a chat: an answer to an earlier one, also of the same chat, is dropped
+    let look = 0;
     let chat: VisitorChat | undefined;
     let chatProblem = "";
     let busy = false;
@@ -64,16 +66,17 @@
     }
 
     async function open(id: string) {
+        const mine = ++look;
         openId = id;
         chat = undefined;
         chatProblem = "";
         try {
             const read = visitorChat(await botApiService.getBrickWebsiteChat(botId, id));
-            if (openId !== id) return;
+            if (mine !== look) return;
             chat = read;
             now = Date.now();
         } catch (error) {
-            if (openId !== id) return;
+            if (mine !== look) return;
             console.warn("Could not read a visitor's chat", error);
             chatProblem =
                 refusalCode(error) === "chat_gone"
@@ -83,6 +86,7 @@
     }
 
     function back() {
+        look += 1;
         openId = undefined;
         chat = undefined;
     }
