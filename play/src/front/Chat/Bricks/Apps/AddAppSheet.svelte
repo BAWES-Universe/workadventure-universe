@@ -148,6 +148,15 @@
         (isNotSecure(oauth.authorizeUrl) || isNotSecure(oauth.tokenUrl));
     $: signInAddresses = `${oauth.authorizeUrl.trim()} ${oauth.tokenUrl.trim()}`;
     $: askSignInFirst = signInNotSecure && !(notSecure && !askFirst) && usedSignInAnyway !== signInAddresses;
+    // A sign-in that finishes at another site than its page is asked about too, for those exact addresses
+    let usedElsewhere = "";
+    $: goesElsewhere =
+        (phase === "found" || (phase === "pick" && signIn === "oauth")) &&
+        oauth.authorizeUrl === discovery.authorizeUrl &&
+        oauth.tokenUrl === discovery.tokenUrl
+            ? discovery.elsewhere
+            : undefined;
+    $: askElsewhereFirst = goesElsewhere !== undefined && usedElsewhere !== signInAddresses;
     $: who = discovery.signsInWith ?? discovery.name ?? name;
     $: oauthDone = oauthFieldsDone(oauth, discovery.registration);
     $: canAdd = signIn === "key" ? key.trim() !== "" : signIn === "none";
@@ -394,6 +403,7 @@
             clientSecret: discovery.clientSecret,
             scopes: discovery.scopes,
             revocationUrl: discovery.revocationUrl,
+            issuer: discovery.issuer,
         };
         signIn = "oauth";
         phase = signsInByItself(discovery) ? "found" : "pick";
@@ -446,10 +456,19 @@
         clearLink();
     }
 
+    function hostTyped(typed: string): string {
+        try {
+            return new URL(withScheme(typed)).host;
+        } catch {
+            return typed.trim().split(/[/?#\s]/)[0];
+        }
+    }
+
     /** Asks the person's own Brick, in its chat, to look for the link */
     function askToFind() {
         if (!helper) return;
-        const words = text.askToFindWords({ address: link.trim() });
+        // The host only: what was typed after it can hold a key, and a chat is not the place for one
+        const words = text.askToFindWords({ address: hostTyped(link) });
         const brickId = helper.id;
         close();
         openBrickChat(brickId)
@@ -473,7 +492,8 @@
             signIn: phase === "found" ? "oauth" : signIn,
             sentAs,
             key,
-            oauth,
+            // Who the sign-in said it is goes with the address it named for the code, not with one typed over it
+            oauth: oauth.tokenUrl === discovery.tokenUrl ? oauth : { ...oauth, issuer: undefined },
             headers,
         });
     }
@@ -555,7 +575,7 @@
 
     /** Opens the app's own sign-in page. Called straight from the tap, so the browser lets the window open. */
     async function startSignIn() {
-        if (busy || askFirst || askSignInFirst || !headersFine()) return;
+        if (busy || askFirst || askSignInFirst || askElsewhereFirst || !headersFine()) return;
         busy = true;
         trouble = "";
         const creating = theApp();
@@ -1018,6 +1038,20 @@
         </div>
     {/if}
 
+    {#if goesElsewhere !== undefined}
+        <div class="warn unsafe" data-testid="addAppSignInElsewhere">
+            <span>⚠ {text.signInElsewhere({ host: goesElsewhere })}</span>
+            {#if askElsewhereFirst}
+                <button
+                    type="button"
+                    class="lnk"
+                    data-testid="addAppUseElsewhereAnyway"
+                    on:click={() => (usedElsewhere = signInAddresses)}>{text.useAnyway()}</button
+                >
+            {/if}
+        </div>
+    {/if}
+
     {#if phase !== "notFound" && phase !== "connected"}
         <p class="trust" data-testid="addAppWarning">
             <span class="ti"><IconAlertTriangle font-size="16" /></span>{text.warning()}
@@ -1043,7 +1077,7 @@
                     <PageButton
                         tall
                         go
-                        disabled={busy || askFirst || askSignInFirst}
+                        disabled={busy || askFirst || askSignInFirst || askElsewhereFirst}
                         testId="addAppSignIn"
                         on:click={() => void startSignIn()}
                         >{busy ? text.waiting() : text.signsInWithButton({ who })}</PageButton
@@ -1062,7 +1096,7 @@
                     <PageButton
                         tall
                         go
-                        disabled={busy || !oauthDone || askFirst || askSignInFirst}
+                        disabled={busy || !oauthDone || askFirst || askSignInFirst || askElsewhereFirst}
                         testId="addAppSaveSignIn"
                         on:click={() => void startSignIn()}>{busy ? text.waiting() : text.next()}</PageButton
                     >

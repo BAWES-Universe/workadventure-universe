@@ -682,6 +682,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 notSecure: "هذا العنوان غير آمن. قد يقرأ آخرون ما يُرسل إليه، بما في ذلك تسجيلات الدخول.",
                 useAnyway: "استخدمه على أي حال",
                 signInNotSecure: "عنوان تسجيل الدخول غير آمن. قد يقرأ آخرون بيانات دخولك.",
+                signInElsewhere:
+                    "يكتمل تسجيل دخولك لدى {host}، وهو موقع مختلف عن صفحة تسجيل الدخول. لا تتابع إلا إذا كنت تثق به.",
                 warning: "لا يتحقق Universe من Apps المخصصة. أضف فقط ما تثق به.",
                 name: "الاسم",
                 namePlaceholder: "مثل Firecrawl",

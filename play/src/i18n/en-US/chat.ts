@@ -2559,6 +2559,8 @@ const chat: BaseTranslation = {
                 notSecure: "This address isn't secure. Others could read what is sent to it, including sign-ins.",
                 useAnyway: "Use it anyway",
                 signInNotSecure: "The sign-in address isn't secure. Others could read your sign-in.",
+                signInElsewhere:
+                    "Your sign-in finishes at {host:string}, a different site from the sign-in page. Continue only if you trust it.",
                 warning: "Custom Apps aren't checked by Universe. Only add ones you trust.",
                 name: "Name",
                 namePlaceholder: "Like Firecrawl",

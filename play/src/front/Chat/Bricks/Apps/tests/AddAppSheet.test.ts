@@ -312,6 +312,14 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         expect(game.addMyApp).not.toHaveBeenCalled();
     });
 
+    it("asks the Brick with the website's host only, never with what was typed after it", async () => {
+        game.findAppLink.mockResolvedValue({ status: "not_found", website: "quaybakery.example" });
+        await open();
+        await paste("https://quaybakery.example/start?key=s3cret#part");
+        await click("addAppAskBrick");
+        expect(game.sendMessage).toHaveBeenCalledWith("Can you find the MCP link for quaybakery.example?");
+    });
+
     it("says so when an address is private, and offers to try again", async () => {
         game.findAppLink.mockResolvedValueOnce({ status: "refused", reason: "private_address" });
         await open();
@@ -398,6 +406,28 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         expect((byId("addAppSignIn") as HTMLButtonElement).disabled).toBe(false);
         await click("addAppSignIn");
         expect(game.addMyApp).toHaveBeenCalledTimes(1);
+    });
+
+    it("holds a sign-in that finishes at another site until the person says so, and keeps who it says it is", async () => {
+        game.discoverMcpOAuthEndpoints.mockResolvedValue({
+            ...found,
+            tokenUrl: "https://codes.other.example/token",
+            issuer: "https://other.example",
+            tokenHost: "codes.other.example",
+            tokenElsewhere: true,
+        });
+        await open();
+        await paste(ZAPIER);
+        expect(words(byId("addAppSignInElsewhere"))).toContain("Your sign-in finishes at codes.other.example");
+        expect((byId("addAppSignIn") as HTMLButtonElement).disabled).toBe(true);
+        await click("addAppSignIn");
+        expect(game.addMyApp).not.toHaveBeenCalled();
+
+        await click("addAppUseElsewhereAnyway");
+        expect((byId("addAppSignIn") as HTMLButtonElement).disabled).toBe(false);
+        await click("addAppSignIn");
+        const sent = game.addMyApp.mock.calls[0][0] as { authConfig: string };
+        expect(JSON.parse(sent.authConfig)).toMatchObject({ issuer: "https://other.example" });
     });
 
     it("checks a pasted link at once and, when the app says how it signs in, offers one button", async () => {
