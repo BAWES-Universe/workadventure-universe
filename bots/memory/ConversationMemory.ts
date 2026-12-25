@@ -938,7 +938,7 @@ export class ConversationMemory {
         return turn && turn.memory === this && turn.key === key && turn.letGo !== (this.letGoCounts.get(key) ?? 0) ? turn : undefined;
     }
 
-    /** What a turn reads once its number is let go. Where Forgets are applied (PersistentMemory), they reach this copy too. */
+    /** What a turn reads once its number is let go. Where Forgets are applied (PersistentMemory), one since then empties it. */
     protected heldOf(turn: MemoryTurn): BotPlayerMemory | undefined {
         return turn.held;
     }
@@ -951,8 +951,13 @@ export class ConversationMemory {
     /** A turn keeps hold of what its number holds while the number is still theirs. */
     private holdForTurn(key: string, memory: BotPlayerMemory): void {
         const turn = turns.getStore();
-        if (turn && turn.memory === this && turn.key === key) turn.held = memory;
+        if (!turn || turn.memory !== this || turn.key !== key) return;
+        turn.held = memory;
+        this.noteCurrent(memory);
     }
+
+    /** A memory a turn has just read while its number was theirs. */
+    protected noteCurrent(_memory: BotPlayerMemory): void {}
 
     protected forgetsSoFar(): number {
         return 0;
