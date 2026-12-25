@@ -938,6 +938,11 @@ export class ConversationMemory {
         return turn && turn.memory === this && turn.key === key && turn.letGo !== (this.letGoCounts.get(key) ?? 0) ? turn : undefined;
     }
 
+    /** What a turn reads once its number is let go. Where Forgets are applied (PersistentMemory), they reach this copy too. */
+    protected heldOf(turn: MemoryTurn): BotPlayerMemory | undefined {
+        return turn.held;
+    }
+
     /** A turn keeps hold of what its number holds while the number is still theirs. */
     private holdForTurn(key: string, memory: BotPlayerMemory): void {
         const turn = turns.getStore();
@@ -956,7 +961,7 @@ export class ConversationMemory {
     getMemory(botId: string, playerId: number): BotPlayerMemory | null {
         const key = `${botId}_${playerId}`;
         const past = this.pastTurn(key);
-        if (past) return past.held ?? null;
+        if (past) return this.heldOf(past) ?? null;
         const memory = this.memories.get(key);
         if (memory) {
             this.holdForTurn(key, memory);
@@ -976,7 +981,7 @@ export class ConversationMemory {
     /**
      * Get or create memory (internal use)
      */
-    private blankMemory(playerId: number, holder?: Holder): BotPlayerMemory {
+    protected blankMemory(playerId: number, holder?: Holder): BotPlayerMemory {
         const now = Date.now();
         return {
             userUuid: holder?.owner ?? `temp-${playerId}`, // Temporary UUID - will be set by PersistentMemory if available
@@ -1031,7 +1036,7 @@ export class ConversationMemory {
         const key = `${botId}_${playerId}`;
         const past = this.pastTurn(key);
         // A turn whose number has been let go writes into a copy of its own, never into the next holder's
-        if (past) return (past.held ??= this.blankMemory(playerId, past.holder));
+        if (past) return this.heldOf(past) ?? (past.held = this.blankMemory(playerId, past.holder));
 
         if (!this.memories.has(key)) {
             this.memories.set(key, this.startingMemory(key, playerId));

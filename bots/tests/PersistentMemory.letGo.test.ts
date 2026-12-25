@@ -230,6 +230,56 @@ describe('PersistentMemory: a player number that was let go', () => {
         await vi.advanceTimersByTimeAsync(120_000);
 
         expect(saved.at(-1)?.lines).toEqual(['my door code is 4711', 'and here is the plan']);
+        expect(saved.at(-1)?.userUuid).toBe('anna');
+    });
+
+    it('takes a thing forgotten meanwhile out of the copy a running turn still reads', async () => {
+        annaSpeaks();
+        memory.addMessage(BOT, NUMBER, 'my cat is called Miso', 'person', 'bubble');
+        const held = memory.getMemory(BOT, NUMBER)!;
+        held.personalInfo.name = 'Anna';
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        benArrives();
+        // Once the save on the way out is done, only the turn holds her copy
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(annasTurn(() => memory.getMemory(BOT, NUMBER)?.personalInfo.name)).toBe('Anna');
+
+        memory.forgetItems(BOT, [{ id: 'f1', userUuid: 'anna', itemKey: memoryItemKey('name', null, 'Anna'), at: 0 }]);
+
+        expect(annasTurn(() => memory.getMemory(BOT, NUMBER)?.personalInfo.name)).toBeUndefined();
+        expect(lines()).toEqual(['hello']);
+    });
+
+    it('leaves a running turn nothing to read of a person forgotten as a whole', () => {
+        annaSpeaks();
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        const otherTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        const read = () => memory.getMemory(BOT, NUMBER)?.conversationHistory.map((m) => m.message);
+        expect(annasTurn(read)).toEqual(['my door code is 4711']);
+
+        memory.forget(BOT, { everyone: false, userUuids: ['anna'] });
+
+        expect(annasTurn(read)).toEqual([]);
+        expect(otherTurn(read)).toEqual([]);
+        // What the turn writes from here on is kept in its copy, and is not emptied again by the same Forget
+        annasTurn(() => memory.addMessage(BOT, NUMBER, 'done', 'bot', 'bubble'));
+        expect(annasTurn(read)).toEqual(['done']);
+    });
+
+    it('saves a late line when its person is back under another number', async () => {
+        annaSpeaks();
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        await vi.advanceTimersByTimeAsync(120_000);
+        saved.length = 0;
+
+        annasTurn(() => ConversationMemory.ofTurn(BOT, NUMBER)!.addMessage(BOT, NUMBER, 'and here is the plan', 'person', 'bubble'));
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved.at(-1)?.lines).toEqual(['my door code is 4711', 'and here is the plan']);
     });
 
     it('keeps a late line when it was somebody else who was forgotten meanwhile', async () => {

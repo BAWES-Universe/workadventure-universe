@@ -123,6 +123,44 @@ describe("what Sentry is sent", () => {
         });
     });
 
+    it("reads a parameter name written in % codes as the plain one", () => {
+        const message = [
+            "/x?access%5Ftoken=ENCSECRET&page=2",
+            "/x?%74oken=ENCSECRET",
+            "next=/y?client%5Fsecret=ENCSECRET",
+            "a?n=1%26api%2Dkey%3DENCSECRET%26page%3D2",
+            "/x?page%5Fsize=20",
+        ].join(" ");
+        const clean = withoutCredentials({ message }).message;
+        expect(clean).not.toContain("ENCSECRET");
+        expect(clean).toContain("&page=2");
+        expect(clean).toContain("%26page%3D2");
+        expect(clean).toContain("page%5Fsize=20");
+        const started = Date.now();
+        withoutCredentials({ a: "?a%41=".repeat(20_000), b: "%26".repeat(30_000), c: "?token%5F=x&".repeat(10_000) });
+        expect(Date.now() - started).toBeLessThan(2_000);
+    });
+
+    it.each([
+        ["/x?session%5Furi=https%3A%2F%2Fh%2Fs%3Fa%3D1%26sig%3DENCSECRET&b=2", "/x?session%5Furi=[Filtered]&b=2"],
+        ["/x?user[access%5Ftoken]=ENCSECRET", "/x?user[access%5Ftoken]=[Filtered]"],
+        ["/x?password=ONE%26TWOSECRET&b=2", "/x?password=[Filtered]&b=2"],
+        ["/x?access%5Ftoken=ONE%26a%3DTWOSECRET", "/x?access%5Ftoken=[Filtered]"],
+        ["n=%2Fx%3Ftoken%3DONE%26TWOSECRET%26page%3D2", "n=%2Fx%3Ftoken%3D[Filtered]%26page%3D2"],
+        ["/x?code=ONE%26authorization=Bearer TWOSECRET end", "/x?code=[Filtered] [Filtered] end"],
+        ['/x?code=ONE%26password="TWO SECRET" end', '/x?code=[Filtered]"[Filtered]" end'],
+        ["/x?%74oken=ONE%26session_uri%3Dh;sig=TWOSECRET&b=2", "/x?%74oken=[Filtered]&b=2"],
+        ["/x?%74oken=ONE%26session%5Furi=h;sig=TWOSECRET&b=2", "/x?%74oken=[Filtered]&b=2"],
+        ['/x?pass%77ord="TWO SECRET"&b=2', '/x?pass%77ord="[Filtered]"&b=2'],
+        ["/x?%74oken='TWOSECRET' end", "/x?%74oken='[Filtered]' end"],
+        [String.raw`/x?pass%77ord=\"TWOSECRET\"`, String.raw`/x?pass%77ord=\"[Filtered]\"`],
+        ["/x?user[access_token]=ENCSECRET", "/x?user[access_token]=[Filtered]"],
+        [String.raw`{"password":"a?x%5Ftoken=b\"ENCSECRET"}`, '{"password":"[Filtered]"}'],
+        [String.raw`{"password":"a?token=b\"ENCSECRET"}`, '{"password":"[Filtered]"}'],
+    ])("leaves nothing of the secret in %s", (message, expected) => {
+        expect(withoutCredentials({ message }).message).toBe(expected);
+    });
+
     it("is cleaned the same way by the uploader's copy", () => {
         const code = (path: string) => {
             const source = readFileSync(resolve(__dirname, path), "utf8");
