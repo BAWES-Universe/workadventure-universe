@@ -149,8 +149,12 @@ export interface HandsChat {
     approve?(ask: HeldClick, signal: AbortSignal): Promise<boolean | null>;
     /** The computer is the person's to take, for a step only they can do: they are shown that they are needed. False: it could not be. */
     handOver?(ask: ForThem): Promise<boolean>;
-    /** They answered in words instead: the computer is the Brick's again. */
-    takeBack?(): Promise<void>;
+    /** They answered in words instead: the computer is the Brick's again. False: Universe did not take that yet. */
+    takeBack?(): Promise<boolean | void>;
+    /** Nothing can be done just now because of our side: the time on the computer is not counted until the next step. */
+    still?(): void;
+    /** A message is being answered: it is one reply, however often this is said. */
+    answered?(ref: string): void;
     /** A few words on what the Brick is doing now, for its computer's card. */
     doing?(words: string): void;
     /** One line in the chat about the computer: the work is done, or what the person pressed. The same `id` is never shown twice. */

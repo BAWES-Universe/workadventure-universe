@@ -268,9 +268,8 @@ export class BrickHandsService {
         }
         try {
             // A file that did not get here is said with the message, so the Brick never looks for one that is not there
-            if (!(await this.host.say(where, [text, ...missed].join('\n'), carried))) return null;
-            // Each typed message is one reply, whatever the work it asks for then costs
-            if (mine) void this.countReply(where, mine);
+            // Each typed message is one reply, whatever the work it asks for then costs: counted as the loop starts to answer it
+            if (!(await this.host.say(where, [text, ...missed].join('\n'), carried, mine))) return null;
             place.done();
             taken?.();
             // Messages of a chat are answered one at a time: a message to work already under way never holds up the next one
@@ -380,6 +379,7 @@ export class BrickHandsService {
                     this.unsent.delete(id);
                     this.waiting.get(key)?.(spoke.eventId);
                 },
+                answered: (ref) => void this.countReply(where, ref),
                 mark: async (what, jobId, id) => {
                     const shown = await surface.mark(botId, matrixUserId, room, { jobId, what }, id);
                     if (shown.ok === false) throw new Error(`the chat did not take it (${shown.reason})`);

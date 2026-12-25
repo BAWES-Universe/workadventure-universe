@@ -66,6 +66,52 @@ describe('words about loudness and bass', () => {
     });
 });
 
+describe('each thing said is held against the stretch beside it', () => {
+    /** Quiet and thin until 0:40, loud to 2:30, then softer to the end at 3:20. */
+    const other: Measured = {
+        ...song,
+        seconds: 200,
+        sections: (
+            [
+                [0, 40, -38, -25],
+                [40, 150, -11, -13],
+                [150, 200, -24, -21],
+            ] as const
+        ).map(([from, to, low, middle]) => ({ ...song.sections[0], from, to, level_db: { low, middle, high: -45 } })),
+    };
+    const wrong = (text: string) => unsupported(text, [other]).filter((why) => why.startsWith('It says "')).length > 0;
+
+    it.each([
+        'Soft for the first 40 seconds, then it turns loud.',
+        'You get a hushed intro and a loud stretch from 0:40 to 2:30.',
+        'From 0:40 it is loud, but the outro is quieter.',
+        'The beginning is quiet, while the middle is loud.',
+        'It is never quiet between 0:40 and 2:30.',
+        'Nowhere in the intro is it loud.',
+        'The ending is far from the loudest.',
+        'A warm, soft orange light comes up at 1:00.',
+        'At 0:40 the glow turns from soft to bright as it gets loud.',
+        'The outro is quieter than the middle.',
+        'In the intro, the bass is light and it feels hushed.',
+        'المقدمة هادئة ثم يصبح صاخبا عند 0:40.',
+        'Is the intro loud?',
+    ])('lets through what is so: %s', (text) => {
+        expect(wrong(text)).toBe(false);
+    });
+
+    it.each([
+        'It kicks off loud and bass-heavy.',
+        'Quiet until 0:40, then quiet again until 2:30.',
+        'If you press play, the intro is loud.',
+        'The opening is thunderous, can you hear it?',
+        'It gets quiet in the middle.',
+        'النهاية صاخبة.',
+        'The intro has a heavy low end.',
+    ])('holds back what is not: %s', (text) => {
+        expect(wrong(text)).toBe(true);
+    });
+});
+
 describe('a tempo that could be counted two ways', () => {
     it('is told to the Brick as one plain figure', () => {
         expect(measuredWords(song)).toContain('about 89 BPM');

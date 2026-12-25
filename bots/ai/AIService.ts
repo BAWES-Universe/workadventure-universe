@@ -478,6 +478,18 @@ const appsOf = (entry: ToolServerEntry): ToolServerEntry[] => [entry, ...(entry.
 type AppPart = JudgedPart & { entry: ToolServerEntry; whole?: true };
 
 
+/** What must reach Orbit's books: tried again for a moment when it did not get there. Every such report is safe to say twice. */
+async function sentAgain<T>(send: () => Promise<T>): Promise<T> {
+    for (const wait of [1_000, 3_000]) {
+        try {
+            return await send();
+        } catch {
+            await new Promise((resolve) => setTimeout(resolve, wait));
+        }
+    }
+    return send();
+}
+
 export class AIService {
     private adminApiService: AdminApiService;
     private conversationMemory: ConversationMemory;
@@ -1324,11 +1336,12 @@ export class AIService {
         const { source } = use.route;
         const cost = use.ledger.summary();
         const failed = use.ledger.lastOutcome()?.failed === true;
-        // Whose own key it is: what the model relay books its calls on
-        const relay = source === 'own-key' ? await this.relayRoute(ask.botId).catch(() => null) : null;
+        // Whose own key it is: what the model relay books its calls on. Orbit fills it in when it cannot be read here
+        const relay = source === 'own-key' ? await sentAgain(() => this.relayRoute(ask.botId)).catch(() => null) : null;
         const keyOwner = relay && 'keyOwnerId' in relay ? relay.keyOwnerId : null;
         const unknown = !use.cut && cost?.micros === null;
-        await this.adminApiService.computerRelayCall('settle', {
+        // None missing: a settle that did not get there is sent again, as the model relay does. It is safe to say twice
+        await sentAgain(() => this.adminApiService.computerRelayCall('settle', {
             jobId: job.jobId,
             callId,
             sent: true,
@@ -1339,11 +1352,11 @@ export class AIService {
             tokens: { input: use.promptTokens, output: use.completionTokens, cached: use.cacheReadTokens },
             ...(use.cut ? { cutShort: true } : {}),
             ...(failed && source !== 'own-key' ? { ours: true } : {}),
-        });
+        }));
     }
 
     async releaseHandsCall(job: HandsJobRef, callId: string): Promise<void> {
-        await this.adminApiService.computerRelayCall('settle', { jobId: job.jobId, callId, sent: false });
+        await sentAgain(() => this.adminApiService.computerRelayCall('settle', { jobId: job.jobId, callId, sent: false }));
     }
 
     /** A call of the loop that is chat: its tokens and cost, and no reply (the message is counted once, by `recordHandsReply`). */
@@ -1352,9 +1365,11 @@ export class AIService {
         const failed = use.ledger.lastOutcome()?.failed === true;
         // Stopped before it said what it used: there is no figure to keep
         if (!use.tokensUsed && !failed) return;
-        await this.trackUsage(
+        const report = { eventId: `hands-${crypto.randomUUID()}` };
+        const { route } = use;
+        await sentAgain(() => this.trackUsage(
             ask.botId,
-            use.route.config.providerId,
+            route.config.providerId,
             {
                 tokensUsed: use.tokensUsed,
                 promptTokens: use.promptTokens,
@@ -1364,22 +1379,24 @@ export class AIService {
                 error: failed,
             },
             use.ledger.summary(),
-            { channel: 'dm', notReply: true, ...(ask.asker ? { userId: ask.asker } : {}), ...(ask.asker && ask.isGuest !== undefined ? { isGuest: ask.isGuest } : {}) }
-        );
+            { channel: 'dm', notReply: true, ...(ask.asker ? { userId: ask.asker } : {}), ...(ask.asker && ask.isGuest !== undefined ? { isGuest: ask.isGuest } : {}) },
+            report
+        ));
     }
 
     /** One typed message to a Brick that works on its computer: one reply, whatever the work then costs. */
     async recordHandsReply(ask: HandsAsk, replyTo: string): Promise<void> {
-        const resolved = await this.resolveProvider(ask.providerId, ask.botId, this.brickAsk(ask.botId, ask.asker, ask.roomUrl));
+        const resolved = await sentAgain(() => this.resolveProvider(ask.providerId, ask.botId, this.brickAsk(ask.botId, ask.asker, ask.roomUrl)));
         if (resolved.resting) return;
         const config = (resolved as Extract<ResolvedProvider, { resting: false }>).config;
-        await this.trackUsage(
+        await sentAgain(() => this.trackUsage(
             ask.botId,
             config.providerId,
             { tokensUsed: 0, apiCalls: 0 },
             null,
-            { channel: 'dm', replyTo, ...(ask.asker ? { userId: ask.asker } : {}), ...(ask.asker && ask.isGuest !== undefined ? { isGuest: ask.isGuest } : {}) }
-        );
+            { channel: 'dm', replyTo, ...(ask.asker ? { userId: ask.asker } : {}), ...(ask.asker && ask.isGuest !== undefined ? { isGuest: ask.isGuest } : {}) },
+            {}
+        ));
     }
 
     /** As a reply tells Orbit how the person's own key did: the model and the choice only for the Brick's own. */
@@ -4386,7 +4403,9 @@ ${toolsOffClosing()}`;
         providerId: string,
         metadata: AIUsageMetadata,
         turn: TurnCost | null,
-        talker?: UsageTalker
+        talker?: UsageTalker,
+        /** A report that must not be lost: a failure is thrown so it is sent again, under the same id so it is one row. */
+        must?: { eventId?: string }
     ): Promise<void> {
         try {
             const cost: TurnCost = turn ?? {
@@ -4423,12 +4442,14 @@ ${toolsOffClosing()}`;
                 error: metadata.error || false,
                 timestamp: new Date().toISOString(),
                 ...(talker ?? {}),
+                ...(must ? { mustLand: true, ...(must.eventId ? { eventId: must.eventId } : {}) } : {}),
             });
 
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[AIService] Usage tracked successfully for ${providerId}`);
             }
         } catch (error) {
+            if (must) throw error;
             // Fire-and-forget: don't throw
             console.error('[AIService] Error tracking usage:', error);
             if (process.env.ENABLE_BOT_DEBUG === 'true' && error instanceof Error) {

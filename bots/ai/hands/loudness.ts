@@ -26,32 +26,45 @@ const BASS: [Claim, RegExp][] = [
     ],
     [
         'bass-heavy',
-        /\bbass[- ]?heavy\b|\b(?:heavy|big|deep|strong|booming|thick|lots of|plenty of)\s+bass\b|\bbass\s+(?:is\s+|stays\s+|feels\s+)?(?:heavy|strong|big|loud|thick|deep)\b|(?:الباس|البيس|باس|بيس)\s+(?:قوي|ثقيل|عميق)/i,
+        /\bbass[- ]?heavy\b|\b(?:heavy|big|deep|strong|booming|thick|punchy|lots of|plenty of)\s+(?:bass\b|low[- ]end\b)|\bbass\s+(?:is\s+|stays\s+|feels\s+|gets\s+)?(?:heavy|strong|big|loud|thick|deep)\b|(?:الباس|البيس|باس|بيس)\s+(?:قوي|ثقيل|عميق)/i,
     ],
 ];
 const LEVEL: [Claim, RegExp][] = [
     ['quietest', /\b(?:quietest|softest)\b|الأهدأ/i],
     ['loudest', /\bloudest\b|الأعلى صوت|الأكثر صخب/i],
     ['quiet', /\b(?:quiet|quieter|soft|softer|hushed)\b|هادئ|خافت|أهدأ/i],
-    ['loud', /\b(?:loud|louder)\b|صاخب|عالي الصوت/i],
+    ['loud', /\b(?:loud|louder|thunderous|full volume)\b|صاخب|عالي[ةه]? الصوت/i],
 ];
 
-/** A wish, an offer or a question states nothing. */
+/** A wish or an offer states nothing: only the part of the sentence that holds it is let be. */
 const NOT_STATED = /[?؟]\s*$|\b(?:make|add|could|would|should|i'd|i can|shall|let's|want|wants|if|try|turn|instead)\b/i;
-const DENIED = /\b(?:not|never|isn'?t|aren'?t|no longer)\s+(?:very\s+|that\s+|so\s+|too\s+|really\s+|exactly\s+|actually\s+)?$/i;
+const ASKED = /^\W*(?:(?:is|are|was|were|does|do|did|should|would|could|can|shall|will|want|how about|what if)\b|هل\s).*[?؟]\s*$/i;
+const DENIED = /\b(?:not|never|no|nothing|nowhere|none|neither|isn'?t|aren'?t|doesn'?t|don'?t|without|far from|anything but)\b|(?:^|\s)(?:ليس|ليست|غير|لا)\s/i;
+/** Words about what is seen: "a soft glow" says nothing about the sound, and which is meant is not clear. */
+const SEEN = /\b(?:lights|lighting|glow(?:s|ing)?|colou?rs?|background|font|shadow|gradient|purple|blue|pink|red|green|yellow|orange|neon|text|button|visuals?)\b|ألوان|لون|إضاءة|الخلفية/i;
 /** A name the Brick gave a part itself: without a time there is nothing to measure it against. */
 const OWN_NAME = /\b(?:drop|chorus|verse|bridge|build(?:-?up)?|break(?:down)?|hook)\b/i;
 const SOME_PART = /\b(?:part|section|stretch|passage|moment)\b/i;
-const OPENING = /\b(?:opening|intro|beginning|starts? of)\b|البداية|المقدمة|الافتتاح/i;
+const OPENING =
+    /\b(?:opening|intro|beginning|starts? of|the start)\b|\b(?:it|song|track|music)\s+(?:starts|opens|begins|kicks off)\b|\b(?:starts|opens|kicks off)\s+(?:out\s+|off\s+)?(?=quiet|soft|loud|with|at\s+full)|البداية|المقدمة|الافتتاح/i;
 const ENDING = /\b(?:ending|outro|finale|closing|the end|final part|last part)\b|النهاية|الخاتمة/i;
+const MIDDLE = /\bmiddle\b|الوسط|المنتصف/i;
+/** Where one statement ends and the next begins. */
+const NEXT =
+    /\s*;\s*|\s*،\s*|\s+ثم\s+|(?<!\b(?:anything|all)),?\s+(?:then|but|while|whereas|after which)\s+|,?\s+and\s+(?=(?:the|it|then|a|an|from|at|by|after)\b)|,\s+(?=(?:the|it|then|after|before|from|at|could|can|would|shall|should|if)\b)/i;
 
 type Stretch = [number, number];
+interface Ref {
+    at: number;
+    end: number;
+    stretch: Stretch;
+}
 
 const clockSeconds = (minutes: string, seconds: string) => Number(minutes) * 60 + Number(seconds);
 
-/** The stretches of the song a sentence points at, in the order it names them. */
-function pointedAt(text: string, song: Levels): Stretch[] {
-    const found: { at: number; stretch: Stretch }[] = [];
+/** The stretches of the song one statement points at. `reached`: where the statement before it left off, for "until". */
+function pointedAt(text: string, song: Levels, reached: number): Ref[] {
+    const found: Ref[] = [];
     const end = song.seconds;
     const sectionAt = (time: number): Stretch => {
         const section = [...song.sections].reverse().find((s) => time >= s.from - THE_SAME_DB) ?? song.sections[0];
@@ -61,25 +74,26 @@ function pointedAt(text: string, song: Levels): Stretch[] {
     const take = (pattern: RegExp, stretch: (m: RegExpExecArray) => Stretch) => {
         const all = new RegExp(pattern.source, 'gi');
         for (let m = all.exec(rest); m; m = all.exec(rest)) {
-            found.push({ at: m.index, stretch: stretch(m) });
+            found.push({ at: m.index, end: m.index + m[0].length, stretch: stretch(m) });
             // What was read once is not read again as something else
             rest = rest.slice(0, m.index) + ' '.repeat(m[0].length) + rest.slice(m.index + m[0].length);
         }
     };
     take(/(\d{1,2}):(\d{2})\s*(?:-|–|—|→|to|until|and)\s*(\d{1,2}):(\d{2})/, (m) => [clockSeconds(m[1], m[2]), clockSeconds(m[3], m[4])]);
     take(/\b(?:after|from|since)\s+(\d{1,2}):(\d{2})/, (m) => [clockSeconds(m[1], m[2]), end]);
-    take(/\b(?:before|until|up to)\s+(\d{1,2}):(\d{2})/, (m) => [0, clockSeconds(m[1], m[2])]);
+    take(/\b(?:before|until|up to)\s+(\d{1,2}):(\d{2})/, (m) => {
+        const to = clockSeconds(m[1], m[2]);
+        return [reached < to ? reached : 0, to];
+    });
     take(/(\d{1,2}):(\d{2})/, (m) => sectionAt(clockSeconds(m[1], m[2])));
     take(/\b(?:first|opening)\s+(\d{1,3})\s*(?:s\b|sec|seconds)/, (m) => [0, Number(m[1])]);
     take(/\b(?:last|final)\s+(\d{1,3})\s*(?:s\b|sec|seconds)/, (m) => [end - Number(m[1]), end]);
     take(/\bfirst half\b/, () => [0, end / 2]);
     take(/\b(?:second|last) half\b/, () => [end / 2, end]);
-    // A time or a length already says which stretch "the opening" is
-    if (found.length === 0) {
-        take(OPENING, () => [song.sections[0].from, song.sections[0].to]);
-        take(ENDING, () => [song.sections.at(-1)!.from, end]);
-    }
-    return found.sort((a, b) => a.at - b.at).map((f) => f.stretch);
+    take(OPENING, () => [song.sections[0].from, song.sections[0].to]);
+    take(ENDING, () => [song.sections.at(-1)!.from, end]);
+    take(MIDDLE, () => [end / 3, (end * 2) / 3]);
+    return found.sort((a, b) => a.at - b.at);
 }
 
 const power = (db: number) => 10 ** (db / 10);
@@ -126,35 +140,58 @@ function holds(claim: Claim, stretch: Stretch, other: Stretch | undefined, song:
     }
 }
 
-function claimsIn(sentence: string): Claim[] {
-    let rest = sentence;
-    const claims: Claim[] = [];
+function claimsIn(clause: string): { claim: Claim; at: number; end: number }[] {
+    let rest = clause;
+    const claims: { claim: Claim; at: number; end: number }[] = [];
     for (const [claim, pattern] of [...BASS, ...LEVEL]) {
         const found = pattern.exec(rest);
         if (!found) continue;
+        const denied = DENIED.test(rest.slice(0, found.index));
         // "The bass is quiet" is about the bass only
         rest = rest.slice(0, found.index) + ' '.repeat(found[0].length) + rest.slice(found.index + found[0].length);
-        if (!DENIED.test(sentence.slice(0, found.index))) claims.push(claim);
+        if (!denied) claims.push({ claim, at: found.index, end: found.index + found[0].length });
     }
     return claims;
 }
 
-/** What the sentence says about loudness or bass that the measured levels do not bear out; null when it says nothing of the kind. */
+/**
+ * What the sentence says about loudness or bass that the measured levels do not bear out; null when it says nothing of the kind.
+ * Each thing said is held against the stretch nearest to it in its own part of the sentence. Where it is not clear which stretch or
+ * which thing is meant, nothing is said against it: a true sentence held back costs more than a miss.
+ */
 export function loudnessFault(sentence: string, song: Levels): string | null {
-    if (NOT_STATED.test(sentence) || song.sections.length === 0) return null;
-    const claims = claimsIn(sentence);
-    if (claims.length === 0) return null;
-    const [stretch, other] = pointedAt(sentence, song);
-    for (const claim of claims) {
-        if (stretch) {
-            if (!holds(claim, stretch, / than |أكثر من/.test(sentence) ? other : undefined, song)) return claim;
-        } else if (OWN_NAME.test(sentence)) {
-            return `${claim}, of a part with no time (say the time, so it can be held against the measurement)`;
-        } else if (SOME_PART.test(sentence)) {
-            // "There is a quiet part": so when any part is
-            if (!song.sections.some((s) => holds(claim, [s.from, s.to], undefined, song))) return claim;
+    if (song.sections.length === 0 || ASKED.test(sentence)) return null;
+    let carried: Ref[] = [];
+    let reached = 0;
+    for (const clause of sentence.split(NEXT)) {
+        const refs = pointedAt(clause, song, reached);
+        if (refs.length > 0) reached = refs.at(-1)!.stretch[1];
+        const claims = claimsIn(clause);
+        if (claims.length === 0) {
+            // "In the intro, ...": where it is said of comes first
+            carried = refs;
+            continue;
         }
-        // Said of the song as a whole there is nothing inside it to compare with
+        const here = refs.length > 0 ? refs : carried;
+        carried = [];
+        if (NOT_STATED.test(clause) || SEEN.test(clause)) continue;
+        const than = / than |أكثر من|أهدأ من|من (?=النهاية|المقدمة|البداية|الوسط)/.exec(clause)?.index;
+        for (const { claim, at, end } of claims) {
+            const gap = (ref: Ref) => Math.max(0, ref.at - end, at - ref.end);
+            const nearest = [...(than === undefined ? here : here.filter((r) => r.at < than))].sort((a, b) => gap(a) - gap(b))[0];
+            const other = than === undefined ? undefined : here.find((r) => r.at >= than);
+            // Compared with something that cannot be placed: nothing to hold it against
+            if (than !== undefined && (!nearest || !other)) continue;
+            if (nearest) {
+                if (!holds(claim, nearest.stretch, other?.stretch, song)) return claim;
+            } else if (OWN_NAME.test(clause)) {
+                return `${claim}, of a part with no time (say the time, so it can be held against the measurement)`;
+            } else if (SOME_PART.test(clause)) {
+                // "There is a quiet part": so when any part is
+                if (!song.sections.some((s) => holds(claim, [s.from, s.to], undefined, song))) return claim;
+            }
+            // Said of the song as a whole there is nothing inside it to compare with
+        }
     }
     return null;
 }

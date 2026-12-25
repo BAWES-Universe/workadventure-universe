@@ -54,6 +54,11 @@ export interface Incoming {
     n: number;
 }
 
+/** What the person has not handed back, told to a model that asks for the computer meanwhile. */
+const STILL_THEIRS =
+    'the computer is still with them: you asked them in, and they have not handed it back or answered. Say what is new in words if it matters, then end your turn';
+const NOT_YET_BACK = 'Universe did not answer just now, so the computer is not yours yet: try this again in a moment';
+
 /** Words on their way to the person. */
 interface Outgoing {
     id: string;
@@ -165,6 +170,8 @@ interface Page {
 /** How long the person waits before the loop reminds the model to make something of what it knows. */
 const STUDY_MS = 60_000;
 /** Said to the Brick when the person it asked in hands the computer back. */
+const PAUSE_OVER =
+    'The work was paused while you waited for them, and nobody handed anything back. The computer is yours again: look at the screen, and if the step still needs them, ask them again.';
 const HANDED_BACK =
     'They have handed the computer back after you asked them in. Look at the screen to see what they did, then carry on with what you were doing. Do not ask for the same thing again unless the screen shows it is still needed.';
 const PICTURES_KEPT = 4;
@@ -339,6 +346,10 @@ export class BrickHands {
     private unfinished = false;
     /** The person was asked to step in, and has neither handed back nor written. */
     private asking = false;
+    /** Universe still holds the computer for them: they answered in words and it has not taken that yet, or they have not answered. */
+    private handedOver = false;
+    /** Messages counted as a reply by this loop. Said twice (after a restart) it is still one reply. */
+    private readonly counted = new Set<string>();
     private takingBack: Promise<void> | null = null;
     private holds = 0;
     /** The last message the loop has read, by its entry in the record: what `rest` covers. */
@@ -400,18 +411,29 @@ export class BrickHands {
         return this.asking;
     }
 
+    /** Universe still holds the computer for them, whether or not they have answered in words. */
+    get stillTheirs(): boolean {
+        return this.handedOver;
+    }
+
+    /** A command it started is still running: the computer is in use, whatever else is the matter. */
+    get commandRunning(): boolean {
+        return [...this.jobs.values()].some((job) => !job.done);
+    }
+
     /** Work is under way: going on now, or held by the person (Stop, Take over). Work that only keeps its job for a while is not. */
     get underWay(): boolean {
         return this.running !== null || this.asking || this.control === 'paused' || this.control === 'taken over';
     }
 
     /** A message from the person. It is written down at once; the loop picks it up before its next step. */
-    say(text: string, files: Attachment[] = []): string {
+    say(text: string, files: Attachment[] = [], ref?: string): string {
         const id = `m${randomUUID().slice(0, 6)}`;
         const n = this.options.record.add('message', {
             id,
             text,
             files: files.map((f) => ({ name: f.name, sha256: sha256(f.bytes), bytes: f.bytes.length })),
+            ...(ref ? { ref } : {}),
         });
         const message = { id, at: Date.now(), text, files, n };
         this.inbox.push(message);
@@ -483,7 +505,7 @@ export class BrickHands {
     stop(how: StopKind = 'stopped', why?: EndedWhy): void {
         if (this.control === 'gone') return;
         // Nothing to stop: nothing is written down as stopped, and the next message starts as usual
-        if (how === 'stopped' && !this.running && !this.unfinished) {
+        if (how === 'stopped' && !this.running && !this.unfinished && !this.asking) {
             if (this.held) {
                 this.control = 'go';
                 this.interrupted = null;
@@ -492,7 +514,7 @@ export class BrickHands {
             return;
         }
         this.options.record.add('control', { how, ...(why ? { why: why.told } : {}) });
-        if (how === 'stopped') this.asking = false;
+        if (how === 'stopped') this.asking = this.handedOver = false;
         this.control = how;
         this.why = why;
         this.halts++;
@@ -525,28 +547,53 @@ export class BrickHands {
     /** Hand back, or the end of a pause. */
     carryOn(): void {
         if (this.control !== 'taken over' && this.control !== 'paused') return;
+        const paused = this.control === 'paused';
         this.control = 'go';
         this.why = undefined;
         // The computer may have rested meanwhile: it is made ready again
         this.prepared = null;
         this.options.record.add('control', { how: 'carry on' });
         this.wake();
+        // A hand back, or the end of a pause: either way the computer is the Brick's again
+        this.handedOver = false;
         if (!this.asking) return;
         // It had asked them in and ended its turn: the work goes on now
         this.asking = false;
-        this.news.push(HANDED_BACK);
+        this.news.push(paused ? PAUSE_OVER : HANDED_BACK);
         this.start();
+    }
+
+    /** Asked in, they took the computer and handed it back before anybody looked: the same as a hand back that was seen. */
+    handedBack(): void {
+        if (!this.asking || this.control !== 'go') return;
+        this.control = 'taken over';
+        this.carryOn();
     }
 
     /** Asked in, they wrote instead of taking the computer: it is the Brick's again before its next step. */
     private answeredInWords(): void {
         if (!this.asking || this.takingBack || this.control === 'taken over') return;
-        this.takingBack = Promise.resolve(this.options.chat.takeBack?.())
-            .catch(() => undefined)
-            .then(() => {
-                this.asking = false;
-                this.takingBack = null;
-            });
+        this.takingBack = this.takeBack().then(() => {
+            this.asking = false;
+            this.takingBack = null;
+        });
+    }
+
+    private async takeBack(): Promise<void> {
+        const taken = await Promise.resolve(this.options.chat.takeBack?.()).catch(() => false);
+        if (taken !== false) this.handedOver = false;
+    }
+
+    /** Before anything is asked of the computer: it is the Brick's. A take back Universe missed is tried again here. */
+    private async theirs(): Promise<void> {
+        await this.takingBack;
+        if (!this.handedOver) return;
+        if (this.asking) throw new StepRefused('starting', STILL_THEIRS);
+        for (let attempt = 1; attempt <= 3 && this.handedOver; attempt++) {
+            await this.takeBack();
+            if (this.handedOver) await this.rest(this.retryMs * attempt);
+        }
+        if (this.handedOver) throw new StepRefused('starting', NOT_YET_BACK);
     }
 
     private async askForPerson(args: Record<string, unknown>): Promise<string> {
@@ -568,6 +615,7 @@ export class BrickHands {
             this.asking = false;
             return 'They were told, but the computer could not be marked as waiting for them: say in one line that they can tap Watch, then Take over, and hand it back when done.';
         }
+        this.handedOver = true;
         record.add('asked', { ...ask });
         return 'asked. The computer is theirs to take: end your turn without a word. You go on when they hand it back or write.';
     }
@@ -624,7 +672,7 @@ export class BrickHands {
      */
     async takeUp(steps: { stepId: string; kind: string; state: string }[], now?: 'go' | 'asked' | StopKind): Promise<void> {
         // The server restarted while the person was asked in: it goes on waiting for them
-        if (now === 'asked') this.asking = true;
+        if (now === 'asked') this.asking = this.handedOver = true;
         const entries = [...this.options.record.entries];
         const rested = entries.map((e) => e.kind).lastIndexOf('rest');
         const after = entries.slice(rested + 1);
@@ -814,6 +862,7 @@ export class BrickHands {
         const wake = this.options.timing?.wakeMs ?? WAKE_MS;
         let lost = 0;
         const call = this.tooling.getStore();
+        await this.theirs();
         for (;;) {
             if (this.halts !== halts || this.control !== 'go') throw new Interrupted();
             if (call?.left) throw new StepRefused('starting');
@@ -1841,6 +1890,18 @@ export class BrickHands {
 
     // ---- The loop ----
 
+    /** Every message read so far is being answered by the model: each is one reply. One it could never be reached for is none. */
+    private countReplies(): void {
+        const entries = this.options.record.entries;
+        const rested = entries.map((e) => e.kind).lastIndexOf('rest');
+        const from = rested < 0 ? 0 : Number(entries[rested].upTo ?? 0);
+        for (const e of entries) {
+            if (e.kind !== 'message' || typeof e.ref !== 'string' || e.n <= from || e.n > this.readUpTo || this.counted.has(e.ref)) continue;
+            this.counted.add(e.ref);
+            this.options.chat.answered?.(e.ref);
+        }
+    }
+
     private async work(): Promise<void> {
         const { record } = this.options;
         const words = this.options.words ?? WORDS;
@@ -1965,6 +2026,8 @@ export class BrickHands {
             }
             if (answer.error) {
                 record.add('failed', { error: answer.error });
+                // Down on our side and nothing of theirs running: none of this time is use of their computer
+                if (answer.failed === 'down' && !this.commandRunning) this.options.chat.still?.();
                 if (answer.failed === 'refused' && refusals < 2 && this.takeOutRefused(answer.error)) {
                     refusals++;
                     continue;
@@ -1989,6 +2052,7 @@ export class BrickHands {
                 return;
             }
             purpose = 'continue';
+            this.countReplies();
             refusals = 0;
             downs = 0;
             pauses = 0;

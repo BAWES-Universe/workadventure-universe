@@ -3673,6 +3673,8 @@ export class AdminApiService {
         greeting?: boolean;
         /** A look Universe AI's vision took at an image (G7): the person's Universe AI use, never counted as a reply. */
         imageRead?: boolean;
+        /** A report that must not be lost: thrown when it did not get there, so the caller sends it again. */
+        mustLand?: boolean;
     }): Promise<void> {
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -3737,6 +3739,8 @@ export class AdminApiService {
                 console.log(`[AdminApiService] Usage tracking response:`, response.status, JSON.stringify(response.data, null, 2));
             }
         } catch (error: any) {
+            // Orbit saying no (a 4xx) is an answer: only what may not have arrived is worth sending again
+            if (usage.mustLand && !(error?.response?.status < 500)) throw error;
             // Fire-and-forget: don't throw, just log
             console.error('[AdminApiService] Error tracking AI usage:', error);
             if (error.response) {

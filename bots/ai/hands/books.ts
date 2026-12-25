@@ -109,7 +109,9 @@ export class HandsBooks {
 
     /** A call placed after it ran. */
     private async count(job: HandsJobRef, callId: string, use: HandsUse): Promise<void> {
-        const room = await this.ai.authorizeHandsCall(job, callId, use, use.costMicros());
+        const ask = () => this.ai.authorizeHandsCall(job, callId, use, use.costMicros());
+        // It has already run, so it must reach the books: asked again (under the same id, so it is one call) when Orbit was away
+        const room = await ask().catch(() => new Promise((resolve) => setTimeout(resolve, 2_000)).then(ask));
         if (room.ok) await this.ai.settleHandsCall(this.ask, job, callId, use);
         else await this.ai.recordHandsChat(this.ask, use);
     }

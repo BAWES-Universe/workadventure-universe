@@ -252,6 +252,11 @@ interface Session {
     doingSteps?: number;
     /** The last "done" line shown. */
     doneId?: string;
+    /** Whether the job's clock should stand still (a question, a wait that is ours), and what Universe was last told. */
+    still: boolean;
+    stillSaid: boolean;
+    /** The control generation the computer was handed to them at, while they are asked in. */
+    handedAt?: number;
 }
 
 export class BrickHandsHost {
@@ -280,13 +285,13 @@ export class BrickHandsHost {
     }
 
     /** A message in a chat. Messages of one chat are taken in the order they came. */
-    say(where: HandsWhere, text: string, files: Attachment[] = []): Promise<boolean> {
+    say(where: HandsWhere, text: string, files: Attachment[] = [], ref?: string): Promise<boolean> {
         return this.inOrder(`${where.botId}:${where.room}`, async (key) => {
             const session = await this.live(key, where);
             if (!session) return false;
             session.title = text.trim().slice(0, TITLE_MOST) || session.title;
             session.idleSince = Date.now();
-            session.brick.say(text, files);
+            session.brick.say(text, files, ref);
             return true;
         });
     }
@@ -410,16 +415,18 @@ export class BrickHandsHost {
         const approve = brick.chat.approve?.bind(brick.chat);
         const chat: HandsChat = {
             say: (text, files, id) => brick.chat.say(text, files, id),
+            ...(brick.chat.answered ? { answered: brick.chat.answered.bind(brick.chat) } : {}),
+            still: () => void this.clock(session, true),
             ...(brick.chat.mark ? { mark: brick.chat.mark.bind(brick.chat) } : {}),
             ...(approve
                 ? {
                       approve: async (ask, signal) => {
-                          const job = session.job;
-                          if (job) await this.act(job, { action: 'wait', epoch: job.epoch, waiting: true });
+                          await this.clock(session, true);
                           try {
                               return await approve(ask, signal);
                           } finally {
-                              if (job) await this.act(job, { action: 'wait', epoch: job.epoch, waiting: false });
+                              // Not taken: it is told again at each look until Universe has it
+                              await this.clock(session, false);
                           }
                       },
                   }
@@ -435,11 +442,17 @@ export class BrickHandsHost {
                     epoch: job.epoch,
                     generation: job.generation,
                 });
-                return answer !== null && answer.ok !== false;
+                const handed = answer !== null && answer.ok !== false;
+                if (handed) session.handedAt = job.generation;
+                return handed;
             },
             takeBack: async () => {
                 const job = session.job;
-                if (job) await this.act(job, { action: 'wait', epoch: job.epoch, waiting: false });
+                if (!job) return true;
+                const answer = await this.act(job, { action: 'wait', epoch: job.epoch, waiting: false });
+                const taken = answer !== null && answer.ok !== false;
+                if (taken) session.still = session.stillSaid = false;
+                return taken;
             },
             doing: (words) => {
                 session.doing = words;
@@ -462,6 +475,8 @@ export class BrickHandsHost {
             chat: brick.chat,
             brick: hands,
             pressed: 'go',
+            still: false,
+            stillSaid: false,
             beat: Date.now(),
             title: 'Working on your computer',
             idleSince: Date.now(),
@@ -477,6 +492,8 @@ export class BrickHandsHost {
         if (!session.computer && !session.claiming && (action.kind === 'end' || action.kind === 'check')) throw new StepRefused('not_running');
         const computer = session.computer ?? (await (session.claiming ??= this.claimNew(session).finally(() => (session.claiming = undefined))));
         const job = session.job;
+        // A step is use of the computer again
+        if (job && (session.still || session.stillSaid) && action.kind !== 'end') await this.clock(session, false);
         if (job) this.sayDoing(session, job);
         try {
             return await computer.step(id, action, purpose);
@@ -488,6 +505,15 @@ export class BrickHandsHost {
             }
             throw error;
         }
+    }
+
+    /** Stops or starts the count of the job's time. What Universe did not take is told again at the next look. */
+    private async clock(session: Session, still: boolean): Promise<void> {
+        session.still = still;
+        const job = session.job;
+        if (!job || session.stillSaid === still) return;
+        const answer = await this.act(job, { action: 'wait', epoch: job.epoch, waiting: still });
+        if (answer !== null && answer.ok !== false && session.job === job) session.stillSaid = still;
     }
 
     /** The computer's card names what is being done: told once, when it changes. Never waited for. */
@@ -565,6 +591,8 @@ export class BrickHandsHost {
         session.answerMs = undefined;
         session.doingSent = undefined;
         session.doingSteps = undefined;
+        session.still = session.stillSaid = false;
+        session.handedAt = undefined;
         session.pressed = 'go';
     }
 
@@ -649,11 +677,24 @@ export class BrickHandsHost {
         }
         if (brick.over) return this.drop(session);
         // Waiting because the Brick asked them in is not a press of theirs: nothing is stopped until they take the screen
-        const asked = seen.status === 'waiting' && seen.control === 'brick' && brick.waitingForThem;
+        const asked = seen.status === 'waiting' && seen.control === 'brick' && (brick.waitingForThem || brick.stillTheirs);
         const pressed = seen.control === 'person' || (seen.status === 'waiting' && !asked) ? 'taken over' : seen.status === 'queued' ? 'paused' : 'go';
+        // Asked in, they took the screen and handed it back between two looks: only the control generation tells
+        const missed = brick.waitingForThem && session.pressed === 'go' && seen.status === 'running' && seen.control === 'brick';
+        if (missed && session.handedAt !== undefined && (seen.generation ?? 0) > session.handedAt) {
+            session.handedAt = undefined;
+            job.generation = seen.generation ?? job.generation;
+            const change = `hands-mark:${job.jobId}:${job.generation}`;
+            this.mark(session, 'took over', job.jobId, `${change}:took`);
+            this.mark(session, 'handed back', job.jobId, `${change}:back`);
+            brick.handedBack();
+        }
         if (pressed !== session.pressed) {
             const was = session.pressed;
             session.pressed = pressed;
+            // Their take over starts a stretch of its own, which is counted
+            session.still = session.stillSaid = false;
+            session.handedAt = undefined;
             job.generation = seen.generation ?? job.generation;
             const change = `hands-mark:${job.jobId}:${job.generation}`;
             if (pressed === 'taken over') this.mark(session, 'took over', job.jobId, `${change}:took`);
@@ -666,7 +707,12 @@ export class BrickHandsHost {
             const answer = await this.act(job, { action: 'beat', epoch: job.epoch });
             if (answer?.ok === false) return this.drop(session);
         }
-        if (pressed !== 'go' || brick.working) return;
+        if (pressed !== 'go') return;
+        // What Universe did not take about the count is told again
+        if (seen.status === 'running' && session.still !== session.stillSaid) await this.clock(session, session.still);
+        if (brick.working) return;
+        // Nothing is being done: from the last words on, the time is not use of the computer
+        if (seen.status === 'running' && (brick.resting || brick.stalled) && !brick.commandRunning) await this.clock(session, true);
         if (brick.resting) this.markDone(session, job);
         // Finished work ends its job, so the computer is backed up and can rest
         if (brick.resting && now - session.idleSince >= restMs) return void (await this.close(session, job, { outcome: 'done' }));
@@ -712,6 +758,10 @@ export class BrickHandsHost {
             const session = this.open(key, where, brick, { job, record, earlier: taken.earlier });
             if (seen.answerMinutes) session.answerMs = seen.answerMinutes * 60_000;
             const now = seen.control !== 'brick' ? ('taken over' as const) : seen.status === 'waiting' ? ('asked' as const) : ('go' as const);
+            if (now === 'asked') session.handedAt = job.generation;
+            // A question the last server had open went with it: the count goes on from here
+            session.stillSaid = now === 'go';
+            if (now === 'go') await this.clock(session, false);
             return { session, steps: taken.steps, now };
         });
         if (opened) await opened.session.brick.takeUp(opened.steps, opened.now);
