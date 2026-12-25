@@ -86,7 +86,7 @@ export interface ToolRunner {
     /** `serverId`: the server the saved action was made for, so a ready-made App's action on its own card is found in that App. */
     find(botId: string, toolName: string, serverId?: string): Promise<ToolServerEntry | null>;
     /** `use` says which attempt this is and what heading the saved action was under, for the check an App on a connection gets (#2001). */
-    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string; afterCard?: (task: () => Promise<void>) => void; approvedAt?: number; spoken?: boolean; askedAt?: number }): Promise<unknown>;
+    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string; approved?: boolean; afterCard?: (task: () => Promise<void>) => void; approvedAt?: number; spoken?: boolean; askedAt?: number }): Promise<unknown>;
 }
 
 export interface Asker {
@@ -1341,7 +1341,7 @@ export class ToolApprovals {
             started = true;
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
             const requestEpoch = this.made.epochOf(this.countKey(botId, roomId, person));
-            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(card.spoken !== undefined ? { spoken: card.spoken } : {}), ...(card.askedAt !== undefined ? { askedAt: card.askedAt } : {}), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}) });
+            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, approved: true, afterCard: (task) => void afterCard.push(task), ...(card.spoken !== undefined ? { spoken: card.spoken } : {}), ...(card.askedAt !== undefined ? { askedAt: card.askedAt } : {}), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}) });
             // GitHub's card is taken out first, so no line the card or the bot reads holds it; it goes to the owner once the run is told
             const access = pluckGitHubAccess(result);
             this.noteResult(botId, roomId, person.uuid, entry, action.toolName, action.arguments, result);

@@ -667,8 +667,8 @@ export class AIService {
         args: Record<string, unknown>,
         playerUuid: string,
         toolTimeoutSeconds?: number | null,
-        /** The saved action's heading and this attempt's id, for the check on an App on a connection (#2001). */
-        use?: Pick<AppUseRequest, 'heading' | 'callId'>
+        /** The saved action's heading and this attempt's id, for Orbit's check of the use (#2001); `approved` says a card was tapped for it. */
+        use?: Pick<AppUseRequest, 'heading' | 'callId'> & { approved?: boolean }
     ): Promise<unknown> {
         // One action of a ready-made App runs as its App's batch of one, as the link expects
         const call = entry.appAction && toolName === entry.appAction.slug ? { name: entry.appAction.batchTool, args: { tools: [{ tool_slug: toolName, arguments: args }] } } : { name: toolName, args };
@@ -688,7 +688,7 @@ export class AIService {
         playerUuid: string | undefined,
         abortSignal: AbortSignal | undefined,
         toolTimeoutSeconds: number | null | undefined,
-        use: (AppUseRequest & { botId: string; forOthers?: boolean }) | undefined
+        use: (AppUseRequest & { botId: string; forOthers?: boolean; approved?: boolean }) | undefined
     ): Promise<any> {
         const answer = await this.callMcpTool(entry, toolName, args, playerUuid, abortSignal, toolTimeoutSeconds, use);
         const bare = use ? retryWithoutSession(entry, toolName, args, answer) : undefined;
@@ -714,7 +714,7 @@ export class AIService {
         abortSignal?: AbortSignal,
         toolTimeoutSeconds?: number | null,
         /** Who is asking, which call this is and what heading the tool is under: needed when the App sits on a connection (#2001). */
-        use?: AppUseRequest & { botId: string; forOthers?: boolean }
+        use?: AppUseRequest & { botId: string; forOthers?: boolean; approved?: boolean }
     ): Promise<any> {
         // Set when someone else is asking for a job its owner shared (#2006); an error then reaches them in the bot's words only
         let shared: { returns: string[] | null } | undefined;
@@ -770,6 +770,13 @@ export class AIService {
                     await this.settleShared(use, entry.serverId, refused);
                     return refused;
                 }
+            }
+            // A Brick's own tool server is called straight from here, with the key read from the server list, which may have been read after a
+            // new key was saved. So a call with an OK behind it (a card, or "allow more") asks Orbit, which refuses once that OK has ended. What
+            // is then sent is what `entry` already holds: a key saved after the check is never the one used. A call that needed no OK is not asked.
+            if (!entry.connectionId && !entry.readyMade && use && (use.approved || use.grantIds?.length)) {
+                const answer: AppUseAnswer = this.appUse ? await this.appUse(use.botId, entry.serverId, use) : { allowed: false, reason: 'unavailable' };
+                if (!answer.allowed) return { error: appNotUsedLine(answer.reason ?? 'gone'), outcome: 'not_sent' };
             }
             // A ready-made App is reached only through Orbit, which holds the key its link needs: with no route through Orbit (no address for it, or no
             // check of who asks, as on a call a person approved on a card) its stored link is never called, whatever else is known about it
