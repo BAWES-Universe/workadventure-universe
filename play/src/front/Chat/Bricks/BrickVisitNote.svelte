@@ -1,6 +1,5 @@
 <script lang="ts">
-    import LL, { locale } from "../../../i18n/i18n-svelte";
-    import { waitLine } from "./BrickVisit";
+    import LL from "../../../i18n/i18n-svelte";
     import { comeFailures } from "./BrickVisitLine";
     import type { BrickVisitDid } from "./BrickVisitField";
     import { IconHome } from "@wa-icons";
@@ -18,8 +17,6 @@
                 : $LL.chat.brick.leftRoom({ name })
             : !failure
             ? undefined
-            : typeof failure.outcome === "object" && "retryAt" in failure.outcome
-            ? waitLine($LL.chat.brick, $locale, { name, ...failure.outcome })
             : typeof failure.outcome === "object"
             ? $LL.chat.brick.bringAlongLivesIn({ room: failure.outcome.livesIn })
             : failure.outcome === "not_taken"

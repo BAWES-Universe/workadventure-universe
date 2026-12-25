@@ -355,8 +355,6 @@ async function setupMatrix(): Promise<void> {
     matrixRecoverInterval.unref?.();
     // The game shows a bot's state in its chat header and the People list. Same cached lookup the replies use.
     const bridge = matrixBridge;
-    // A visiting Brick a host sent home says so in its owner's chat (#2406)
-    botManager.setLeftTeller((botId, chatId, words, visit) => bridge.sayItLeft(botId, chatId, words, visit));
     dmStatus = async (botIds) =>
         Object.fromEntries(
             await Promise.all(

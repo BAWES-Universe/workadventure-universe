@@ -9,14 +9,13 @@
     import { endBrickVisit } from "../../Chat/Bricks/BrickVisitStore";
     import { loadMyBricks, myBricksStore } from "../../Chat/Bricks/MyBricksStore";
     import { composerStarterStore } from "../../Chat/Stores/ComposerStarterStore";
-    import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import BrickFace from "../Guide/BrickFace.svelte";
     import type { CardAction } from "./personCardModel";
-    import { IconChevronRight, IconDoorExit, IconHome, IconMessageCircle, IconWalk, IconX } from "@wa-icons";
+    import { IconChevronRight, IconHome, IconMessageCircle, IconWalk, IconX } from "@wa-icons";
 
     /**
      * The card of a Brick that walks beside someone: its owner talks to it, asks to be taken somewhere or sends it home;
-     * a host of the room can ask it to leave; anyone can talk to it. Other actions it has stay, as plain rows.
+     * anyone can talk to it. Other actions it has stay, as plain rows.
      */
     export let name: string;
     export let botId: string;
@@ -33,16 +32,13 @@
 
     /** Undefined until known, so no row appears late and moves the others. */
     let mine: boolean | undefined;
-    let host = false;
-    let busy: "home" | "leave" | undefined;
-    let failed: "home" | "leave" | undefined;
+    let busy = false;
+    let failed = false;
 
     onMount(() => {
         (async () => {
             if (get(userIsConnected) && !get(myBricksStore)) await loadMyBricks();
-            const own = get(myBricksStore)?.some((brick) => brick.id === botId) === true;
-            if (!own && get(userIsConnected)) host = await botApiService.hostsThisRoom();
-            mine = own;
+            mine = get(myBricksStore)?.some((brick) => brick.id === botId) === true;
         })().catch((error) => {
             console.warn("Could not tell whose Brick this is", error);
             mine = false;
@@ -53,11 +49,7 @@
     // "Chat with" is the card's Message button; on your own Brick it opens its own chat, which is always there.
     $: message = actions.find((action) => action.testId === "wokamenu-message-button");
     $: others = actions.filter((action) => action !== message);
-    $: subtitle = mine
-        ? $LL.chat.brick.yourVisiting()
-        : host
-        ? $LL.chat.brick.ownersVisitingYours({ name: owner })
-        : $LL.chat.brick.ownersVisiting({ name: owner });
+    $: subtitle = mine ? $LL.chat.brick.yourVisiting() : $LL.chat.brick.ownersVisiting({ name: owner });
 
     function chat() {
         if (mine) {
@@ -76,32 +68,14 @@
     }
 
     async function sendHome() {
-        busy = "home";
-        failed = undefined;
+        busy = true;
+        failed = false;
         if (await endBrickVisit(botId)) {
             wokaMenuStore.removeRemotePlayer(`bot-${botId}`);
         } else {
-            failed = "home";
+            failed = true;
         }
-        busy = undefined;
-    }
-
-    async function askToLeave() {
-        busy = "leave";
-        failed = undefined;
-        try {
-            const answer = await botApiService.askBrickToLeave(botId);
-            // Already gone ("not_visiting") is what was asked for
-            if (answer.left || answer.reason === "not_visiting") {
-                wokaMenuStore.removeRemotePlayer(`bot-${botId}`);
-            } else {
-                failed = "leave";
-            }
-        } catch (error) {
-            console.warn("Could not ask a Brick to leave", error);
-            failed = "leave";
-        }
-        busy = undefined;
+        busy = false;
     }
 
     function close() {
@@ -160,45 +134,17 @@
                     type="button"
                     class="u-menu-row row"
                     data-testid="brickCardSendHome"
-                    disabled={busy !== undefined}
-                    aria-busy={busy === "home"}
+                    disabled={busy}
+                    aria-busy={busy}
                     on:click={sendHome}
                 >
                     <span class="disc"><IconHome font-size="20" /></span>
                     <span class="words">
                         <b>{$LL.chat.brick.sendHome()}</b>
-                        {#if failed === "home"}
+                        {#if failed}
                             <span class="failed" role="alert">{$LL.chat.brick.sendHomeFailed({ name })}</span>
                         {:else}
-                            <span
-                                >{busy === "home"
-                                    ? $LL.chat.brick.sendingHome()
-                                    : $LL.chat.brick.sendHomeLine({ name })}</span
-                            >
-                        {/if}
-                    </span>
-                    <IconChevronRight class="go rtl:-scale-x-100" font-size="18" aria-hidden="true" />
-                </button>
-            {:else if host}
-                <button
-                    type="button"
-                    class="u-menu-row row"
-                    data-testid="brickCardAskToLeave"
-                    disabled={busy !== undefined}
-                    aria-busy={busy === "leave"}
-                    on:click={askToLeave}
-                >
-                    <span class="disc orange"><IconDoorExit font-size="20" /></span>
-                    <span class="words">
-                        <b>{$LL.chat.brick.askLeave({ name })}</b>
-                        {#if failed === "leave"}
-                            <span class="failed" role="alert">{$LL.chat.brick.askLeaveFailed({ name })}</span>
-                        {:else}
-                            <span
-                                >{busy === "leave"
-                                    ? $LL.chat.brick.askingLeave({ name })
-                                    : $LL.chat.brick.askLeaveLine({ name, owner })}</span
-                            >
+                            <span>{busy ? $LL.chat.brick.sendingHome() : $LL.chat.brick.sendHomeLine({ name })}</span>
                         {/if}
                     </span>
                     <IconChevronRight class="go rtl:-scale-x-100" font-size="18" aria-hidden="true" />
@@ -328,10 +274,6 @@
         height: 40px;
         border-radius: 50%;
         background: rgba(255, 255, 255, 0.08);
-    }
-    .disc.orange {
-        background: rgba(251, 146, 60, 0.16);
-        color: #fdba74;
     }
     .disc :global(svg),
     .disc img {

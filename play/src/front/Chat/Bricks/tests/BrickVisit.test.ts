@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canOfferBringAlong, parseBrickVisit, visitingWith, waitLine } from "../BrickVisit";
+import { canOfferBringAlong, parseBrickVisit, visitingWith } from "../BrickVisit";
 
 describe("what Orbit says about a Brick's visit (#2005)", () => {
     it("reads the three answers, with the place trimmed", () => {
@@ -55,35 +55,5 @@ describe("who a visiting Brick walks with, read from its tags (#2005)", () => {
         expect(visitingWith(["bot", "admin"])).toBeUndefined();
         expect(visitingWith(["visiting:"])).toBeUndefined();
         expect(visitingWith(["visiting:   "])).toBeUndefined();
-    });
-});
-
-describe("a wait after a host asked it to leave (game #2406)", () => {
-    const words = {
-        bringAlongWait: ({ name, place, when }: { name: string; place: string; when: string }) =>
-            `${name}|${place}|${when}`,
-        waitToday: ({ time }: { time: string }) => `today ${time}`,
-        waitTomorrow: ({ time }: { time: string }) => `tomorrow ${time}`,
-        waitOn: ({ day, time }: { day: string; time: string }) => `${day} ${time}`,
-    };
-    const now = new Date(2026, 11, 25, 12, 0);
-    const line = (at: Date) =>
-        waitLine(words, "en-US", { name: "Moss", place: "Souk", retryAt: at.toISOString() }, now).replace(/\s/g, " ");
-
-    it("says today, tomorrow or the date, with the clock time", () => {
-        expect(line(new Date(2026, 11, 25, 15, 40))).toBe("Moss|Souk|today 3:40 PM");
-        expect(line(new Date(2026, 11, 26, 15, 40))).toBe("Moss|Souk|tomorrow 3:40 PM");
-        expect(line(new Date(2026, 11, 28, 9, 5))).toBe("Moss|Souk|December 28 9:05 AM");
-    });
-
-    it("reads Orbit's wait only with a place and a time, and offers no Bring along", () => {
-        const retryAt = "2026-12-26T15:40:00.000Z";
-        expect(parseBrickVisit({ state: "wait", place: "Souk", retryAt })).toEqual({
-            state: "wait",
-            place: "Souk",
-            retryAt,
-        });
-        expect(parseBrickVisit({ state: "wait", place: "Souk" })).toBeUndefined();
-        expect(canOfferBringAlong({ enabled: true }, { state: "wait", place: "Souk", retryAt })).toBe(false);
     });
 });

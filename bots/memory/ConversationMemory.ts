@@ -170,7 +170,7 @@ export interface BotPlayerMemory {
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
     /** A visit ended or asked for by talking (game #2406): carried with this direct-message reply. */
-    pendingVisit?: import('../server/BrickGuides').BrickVisitNote;
+    pendingVisit?: import('../server/BrickVisitNote').BrickVisitNote;
     /**
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.

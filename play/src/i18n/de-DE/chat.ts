@@ -261,16 +261,11 @@ const chat: DeepPartial<Translation["chat"]> = {
         // A visiting Brick's card, the line its chat shows when it leaves, and the card offering the room's Brick
         yourVisiting: "Dein Brick, mit dir zu Besuch in diesem Raum",
         ownersVisiting: "Brick von {name}, zu Besuch in diesem Raum",
-        ownersVisitingYours: "Brick von {name}, zu Besuch in deinem Raum",
         chatWith: "Mit {name} chatten",
         chatWithLine: "Der Chat damit zählt zu deiner eigenen Nutzung",
         takeMe: "Bring mich irgendwohin",
         takeMeLine: "{name} geht vor dir her",
         takeMeStart: "Bring mich zu ",
-        bringAlongWait: "Ein Gastgeber von {place} hat {name} gebeten zu gehen. Es kann {when} zurückkommen.",
-        waitToday: "heute um {time}",
-        waitTomorrow: "morgen um {time}",
-        waitOn: "am {day} um {time}",
         bringAlongLivesIn: "Es wohnt in {room}. Nimm es dort zuerst heraus oder setze es woanders hin.",
         notTaken:
             "{place} nimmt keine Besuchs-Bricks auf. {name} antwortet hier weiterhin in deinen Direktnachrichten.",
@@ -282,11 +277,6 @@ const chat: DeepPartial<Translation["chat"]> = {
         sendingHome: "Auf dem Heimweg…",
         sendHomeFailed: "{name} konnte nicht nach Hause geschickt werden. Versuch es noch einmal.",
         tellIt: 'Oder sag einfach: "{name}, geh nach Hause."',
-        askLeave: "{name} bitten zu gehen",
-        askLeaveLine:
-            "Du bist Gastgeber dieses Raums, also geht {name} sofort und kann eine Zeit lang nicht zurückkommen. {owner} erfährt davon.",
-        askingLeave: "{name} wird gebeten zu gehen…",
-        askLeaveFailed: "{name} konnte nicht gebeten werden zu gehen. Versuch es noch einmal.",
         leftPlace: "{name} hat {place} verlassen",
         leftRoom: "{name} hat den Raum verlassen",
         roomBrick: "Der Brick dieses Raums",

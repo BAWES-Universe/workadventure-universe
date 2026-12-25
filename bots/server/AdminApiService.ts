@@ -1034,19 +1034,7 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
     assignment?: number;
 };
 
-export type BrickLeaveAnswer =
-    | {
-          left: true;
-          by: 'owner' | 'host';
-          place: string;
-          owner: { uuid: string; name: string | null; matrixUserId: string | null; language: string | null; timeZone?: string | null };
-          host: { name: string | null };
-          /** A host sent it away: when it can come back. Null or missing: at once. */
-          backAt?: string | null;
-          /** Orbit told its person already. */
-          told?: boolean;
-      }
-    | { left: false; reason: 'not_visiting' | 'not_allowed' };
+export type BrickLeaveAnswer = { left: true; place: string } | { left: false; reason: 'not_visiting' | 'not_allowed' };
 
 export class AdminApiService {
     private adminApiUrl: string;
@@ -1285,18 +1273,10 @@ export class AdminApiService {
         return typeof response.data?.alive === 'boolean' ? response.data.alive : undefined;
     }
 
-    /**
-     * Ends a visit for this asker (game #2406): Orbit lets its owner, and a host of the room it is in. Throws when Orbit
-     * cannot answer.
-     */
-    async leaveVisit(botId: string, askerUuid: string, roomUrl: string): Promise<BrickLeaveAnswer> {
-        const { data } = await this.brickCall<BrickLeaveAnswer>('post', 'api/brick-visits/leave', { botId, askerUuid, roomUrl });
+    /** Ends a visit for its owner (game #2406). Throws when Orbit cannot answer. */
+    async leaveVisit(botId: string, askerUuid: string): Promise<BrickLeaveAnswer> {
+        const { data } = await this.brickCall<BrickLeaveAnswer>('post', 'api/brick-visits/leave', { botId, askerUuid });
         return data;
-    }
-
-    /** A notice on Orbit for an owner with no chat to hear that their Brick left. */
-    async noticeBrickLeft(botId: string, ownerUuid: string, title: string, body: string): Promise<void> {
-        await this.brickCall('post', 'api/brick-visits/notice', { botId, ownerUuid, title, body });
     }
 
     /**

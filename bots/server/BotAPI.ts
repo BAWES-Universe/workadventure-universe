@@ -1331,27 +1331,6 @@ export class BotAPI {
             }
         });
 
-        // A host of the room asks a visiting Brick to leave (game #2406). Orbit decides whether this person may; no model is asked.
-        this.app.post('/api/bricks/visit/leave', requireSession, async (req: BotAPIRequest, res: Response) => {
-            const roomId = req.body?.roomId;
-            const botId = req.body?.botId;
-            if (typeof roomId !== 'string' || !roomId.trim() || roomId.length > 2000 || typeof botId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(botId) || !req.sessionUuid) {
-                res.status(400).json({ error: 'Missing roomId or botId' });
-                return;
-            }
-            if (!req.sessionUserId || !this.visitSyncAllowed(`leave:${req.sessionUserId}`, 30)) {
-                res.status(429).json({ error: 'Too many changes, try again in a minute' });
-                return;
-            }
-            try {
-                const answer = await this.botManager.leaveVisit(botId, req.sessionUuid, roomId);
-                res.json(answer.left ? { left: true, backAt: answer.backAt ?? null } : { left: false, reason: 'reason' in answer ? answer.reason : undefined });
-            } catch (error) {
-                console.error('[BotAPI] Error sending a visiting Brick home:', error instanceof Error ? error.message : error);
-                res.status(500).json({ error: 'Could not send the Brick home' });
-            }
-        });
-
         // "Not now" on a Brick's suggestion (game #1996). Orbit closed the topic when the card was shown; this keeps what
         // the person tapped. The person is the one the Orbit session names, and Orbit keeps it only for the Brick's owner.
         this.app.post('/api/bots/:botId/brick-offer', requireSession, async (req: BotAPIRequest, res: Response) => {

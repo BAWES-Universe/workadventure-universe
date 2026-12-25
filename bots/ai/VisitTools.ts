@@ -5,7 +5,6 @@
 import type { BotClient } from '../client/BotClient';
 import type { GuideTarget } from '../behaviors/GuideTrip';
 import type { MapDataService } from '../server/MapDataService';
-import { backWhen } from '../server/BrickLeftWords';
 import type { BrickPort } from '../server/BrickGuides';
 import type { ConversationMemory } from '../memory/ConversationMemory';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
@@ -143,36 +142,24 @@ export async function runVisitTool(name: string, args: Record<string, unknown>, 
     const visit = port.visitOf(botId);
     if (name === GO_HOME_TOOL) {
         const askerUuid = client ? client.personUuid(playerId) : memory?.userUuid;
-        const roomUrl = client?.getRoomUrl() ?? visit?.roomUrl;
-        if (!askerUuid || !roomUrl) return no('You are not visiting anywhere right now. Say so.');
-        const answer = await port.leave(botId, askerUuid, roomUrl, client ? playerId : undefined);
+        if (!askerUuid || (!client && !visit)) return no('You are not visiting anywhere right now. Say so.');
+        const answer = await port.leave(botId, askerUuid, client ? playerId : undefined);
         if (!answer.left) {
             return no(
                 'reason' in answer && answer.reason === 'not_allowed'
-                    ? 'Only your owner or a host of this room can ask you to leave. Say so in one short sentence, and stay.'
+                    ? 'Only your owner can send you home. Say so in one short sentence, and stay.'
                     : 'You are not visiting anywhere right now. Say so.'
             );
         }
         if (!client && memory) memory.pendingVisit = { did: 'left', brickId: botId, place: answer.place };
-        // In hours, not a clock time: the host asking may be on another clock than its owner
-        const wait = answer.backAt ? ` You cannot come back to this place ${backWhen('en', answer.backAt, null)}. Say that too.` : '';
-        return yes(
-            answer.by === 'owner'
-                ? 'You are going home now. Reply with these words, in their language: "Heading home. Say my name in any room and I\'ll come back."'
-                : `You are leaving this room now. Reply with one short line like "Heading home.", in their language.${wait}`
-        );
+        return yes('You are going home now. Reply with these words, in their language: "Heading home. Say my name in any room and I\'ll come back."');
     }
     // The two below are only for the owner, in their own chat with the Brick
     if (client || !memory?.userUuid) return no('That only works in your own chat with them.');
     if (name === COME_ALONG_TOOL) {
         if (visit) return no(visit.ownerUuid === memory.userUuid ? 'You are already visiting with them. Say so.' : 'You cannot come right now. Say so.');
         memory.pendingVisit = { did: 'come', brickId: botId };
-        const wait = port.waitOf(botId);
-        // Where they are is not known here: if that is the place, the line under the reply says why it did not come
-        const held = wait
-            ? ` A host asked you to leave ${wait.place}: you cannot go back there until ${backWhen('en', wait.backAt, wait.timeZone)} (their clock). If that is where they are, say when you can come instead.`
-            : '';
-        return yes(`You are being brought to them now. Say in one short line that you are on your way. You have not arrived: do not say you are there.${held}`);
+        return yes('You are being brought to them now. Say in one short line that you are on your way. You have not arrived: do not say you are there.');
     }
     const owner = visit?.ownerUuid === memory.userUuid ? visit.client.getAllPeople().find((p) => visit.client.personUuid(p.userId) === memory.userUuid) : undefined;
     if (!visit || !owner) return no('You are not with them in a room right now, so you cannot walk them anywhere. Say so, and offer to come.');

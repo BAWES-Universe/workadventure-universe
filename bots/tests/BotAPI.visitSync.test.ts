@@ -16,7 +16,7 @@ const ROOM = 'http://play.test/@/team/universe/room';
 
 describe('POST /api/bricks/visit/sync', () => {
     const adminApiService = { validateSessionToken: vi.fn() };
-    const botManager = { getAccessGate: vi.fn(), syncVisitingBrick: vi.fn(), hasPlayersIn: vi.fn(), leaveVisit: vi.fn() };
+    const botManager = { getAccessGate: vi.fn(), syncVisitingBrick: vi.fn(), hasPlayersIn: vi.fn() };
     let server: Server;
     let base: string;
 
@@ -135,27 +135,5 @@ describe('POST /api/bricks/visit/sync', () => {
         expect((await sync({ roomId: ROOM }, {})).status).toBe(401);
         expect((await sync({})).status).toBe(400);
         expect(botManager.syncVisitingBrick).not.toHaveBeenCalled();
-    });
-
-    const leave = (body: unknown, headers: Record<string, string> = { Authorization: `Bearer ${SESSION}` }) =>
-        fetch(`${base}/api/bricks/visit/leave`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
-
-    it('asks a visiting Brick to leave for the person the session names, and says why when it stays (game #2406)', async () => {
-        botManager.leaveVisit.mockResolvedValue({ left: true, by: 'host', place: 'Lantern Souk', owner: { uuid: 'uuid-khalid' }, host: { name: 'Alice' } });
-        const answer = await leave({ roomId: ROOM, botId: 'brick-1', uuid: 'uuid-someone-else' });
-        expect(answer.status).toBe(200);
-        // Nothing about the owner goes back to the host's screen
-        expect(await answer.json()).toEqual({ left: true, backAt: null });
-        expect(botManager.leaveVisit).toHaveBeenCalledWith('brick-1', 'uuid-alice', ROOM);
-
-        botManager.leaveVisit.mockResolvedValue({ left: false, reason: 'not_allowed' });
-        expect(await (await leave({ roomId: ROOM, botId: 'brick-1' })).json()).toEqual({ left: false, reason: 'not_allowed' });
-    });
-
-    it('takes no request without a session, a room or a Brick id', async () => {
-        expect((await leave({ roomId: ROOM, botId: 'brick-1' }, {})).status).toBe(401);
-        expect((await leave({ botId: 'brick-1' })).status).toBe(400);
-        expect((await leave({ roomId: ROOM, botId: '../x' })).status).toBe(400);
-        expect(botManager.leaveVisit).not.toHaveBeenCalled();
     });
 });

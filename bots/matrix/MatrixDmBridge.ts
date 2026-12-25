@@ -1,4 +1,3 @@
-import type { BrickVisitNote } from '../server/BrickGuides';
 import { createHash } from 'crypto';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
@@ -74,7 +73,7 @@ export const ANSWERED_NEARBY_KEY = 'universe.answered_nearby';
 export const STARTER_KEY = 'universe.starter';
 /** On a Brick's reply: these are its fixed "what I can do" words, and the game shows its ideas to tap with them (game #1995). */
 export const BRICK_IDEAS_KEY = 'universe.brick_ideas';
-/** A reply or a note of a visiting Brick that left (`did: 'left'`) or is being brought along (`did: 'come'`), game #2406. */
+/** On a reply of a visiting Brick that left (`did: 'left'`) or is being brought along (`did: 'come'`), game #2406. */
 export const BRICK_VISIT_KEY = 'universe.brick_visit';
 /**
  * On a Brick's reply: the Bricks it made in that reply (game #1996), `[{ id, name, line, look, made }]`. The game shows a
@@ -1433,18 +1432,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
         }
         return { attached, missed };
-    }
-
-    /** A visiting Brick a host sent home says so in its owner's chat (#2406). False when there is no chat to say it in. */
-    async sayItLeft(botId: string, matrixUserId: string, words: string, visit: BrickVisitNote): Promise<boolean> {
-        const room = await this.roomToSpeakIn(botId, matrixUserId);
-        if (!room.ok) return false;
-        try {
-            return !!(await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: words, [BRICK_VISIT_KEY]: visit })));
-        } catch (error: any) {
-            console.warn(`[MatrixDmBridge] Could not say bot ${botId} left in ${room.roomId}:`, error?.message ?? error);
-            return false;
-        }
     }
 
     /**

@@ -1,6 +1,6 @@
 /**
  * A Brick that walks you there (game #2406): a visiting Brick guides only its owner and offers the room's own Brick to
- * anyone else; "Go with" is checked and good once; and a visit ends by talking or when a host asks.
+ * anyone else; "Go with" is checked and good once; and its owner ends a visit by talking.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GuideTripState } from '@workadventure/messages';
@@ -13,7 +13,6 @@ import { BotClient } from '../client/BotClient';
 import { runVisitTool, staysWithOwner, visitTools, whereFrom } from '../ai/VisitTools';
 import { BotManager } from '../server/BotManager';
 import { GUIDE_OFFER_MS, GuideOffers, type BrickPort } from '../server/BrickGuides';
-import { backWhen, brickLeftWords } from '../server/BrickLeftWords';
 import { ConversationMemory } from '../memory/ConversationMemory';
 
 const KHALID = 'uuid-khalid';
@@ -48,7 +47,7 @@ function fakeClient(options: { name?: string; userId?: number; position?: { x: n
 }
 
 function manager() {
-    const admin = { isConfigured: () => true, leaveVisit: vi.fn(), noticeBrickLeft: vi.fn(async () => undefined) };
+    const admin = { isConfigured: () => true, leaveVisit: vi.fn() };
     const botManager = new BotManager(admin as never, {} as never);
     const internals = botManager as unknown as {
         bots: Map<string, unknown>;
@@ -169,115 +168,31 @@ describe('the card under a reply', () => {
     });
 });
 
-describe('a visit ended by talking or by a host', () => {
-    const left = (by: 'owner' | 'host') => ({
-        left: true,
-        by,
-        place: 'Lantern Souk',
-        owner: { uuid: KHALID, name: 'Khalid', matrixUserId: '@khalid:matrix.test', language: 'en' },
-        host: { name: 'Noura' },
-    });
+describe('a visit ended by talking', () => {
+    const left = { left: true, place: 'Lantern Souk' };
 
     it('keeps the Brick on the map until its answer is out', async () => {
         const { botManager, admin, visiting, despawn } = manager();
         visiting(fakeClient({ name: 'Moss' }));
-        admin.leaveVisit.mockResolvedValue(left('owner'));
+        admin.leaveVisit.mockResolvedValue(left);
 
-        await botManager.leaveVisit('brick-moss', KHALID, ROOM, 8);
+        await botManager.leaveVisit('brick-moss', KHALID, 8);
+        expect(admin.leaveVisit).toHaveBeenCalledWith('brick-moss', KHALID);
         expect(despawn).not.toHaveBeenCalled();
         botManager.bricks.replied('brick-moss', 7);
         botManager.bricks.replied('brick-moss', 8);
         await vi.waitFor(() => expect(despawn).toHaveBeenCalledWith('brick-moss'));
     });
 
-    it('still answers the host, tells the owner and keeps the wait when taking the Brick off the map fails', async () => {
+    it('takes it off the map at once when told in its chat, and still answers when that fails', async () => {
         const { botManager, admin, visiting, despawn } = manager();
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         visiting(fakeClient({ name: 'Moss' }));
-        const answer = { ...left('host'), backAt: '2026-12-26T10:00:00.000Z' };
-        admin.leaveVisit.mockResolvedValue(answer);
+        admin.leaveVisit.mockResolvedValue(left);
         despawn.mockRejectedValueOnce(new Error('registry down'));
-        const teller = vi.fn(async () => true);
-        botManager.setLeftTeller(teller);
 
-        expect(await botManager.leaveVisit('brick-moss', NOURA, ROOM)).toEqual(answer);
-        await vi.waitFor(() => expect(teller).toHaveBeenCalledTimes(1));
-        expect((botManager as unknown as { waits: Map<string, unknown> }).waits.get('brick-moss')).toMatchObject({ backAt: answer.backAt });
-    });
-
-    it('tells the owner in the Brick\'s own chat when a host sent it home', async () => {
-        const { botManager, admin, visiting, despawn } = manager();
-        visiting(fakeClient({ name: 'Moss' }));
-        admin.leaveVisit.mockResolvedValue(left('host'));
-        const teller = vi.fn(async () => true);
-        botManager.setLeftTeller(teller);
-
-        await botManager.leaveVisit('brick-moss', NOURA, ROOM);
-
+        expect(await botManager.leaveVisit('brick-moss', KHALID)).toEqual(left);
         expect(despawn).toHaveBeenCalledWith('brick-moss');
-        await vi.waitFor(() =>
-            expect(teller).toHaveBeenCalledWith('brick-moss', '@khalid:matrix.test', 'A host of Lantern Souk asked me to leave, so I went home. We can still talk here any time.', {
-                did: 'left',
-                brickId: 'brick-moss',
-                place: 'Lantern Souk',
-            })
-        );
-        expect(admin.noticeBrickLeft).not.toHaveBeenCalled();
-    });
-
-    it('tells the owner when it can go back, on their clock, and keeps that to say again', async () => {
-        const { botManager, admin, visiting } = manager();
-        visiting(fakeClient({ name: 'Moss' }));
-        const backAt = new Date(Date.now() + 24 * 3_600_000).toISOString();
-        admin.leaveVisit.mockResolvedValue({ ...left('host'), owner: { ...left('host').owner, timeZone: 'Asia/Kuwait' }, backAt });
-        const teller = vi.fn(async (..._args: unknown[]) => true);
-        botManager.setLeftTeller(teller);
-
-        await botManager.leaveVisit('brick-moss', NOURA, ROOM);
-
-        await vi.waitFor(() => expect(teller).toHaveBeenCalled());
-        expect(teller.mock.calls[0][2]).toMatch(/^A host of Lantern Souk asked me to leave, so I went home\. I can go back there tomorrow at \d{1,2}:\d\d\s[AP]M\. We can still talk here any time\.$/);
-        expect(botManager.bricks.waitOf('brick-moss')).toMatchObject({ place: 'Lantern Souk', backAt });
-    });
-
-    it('says nothing more where Orbit told its person already (a room Brick a host sent home)', async () => {
-        const { botManager, admin, visiting, despawn } = manager();
-        visiting(fakeClient({ name: 'Moss' }));
-        admin.leaveVisit.mockResolvedValue({ ...left('host'), told: true });
-        const teller = vi.fn(async () => true);
-        botManager.setLeftTeller(teller);
-
-        await botManager.leaveVisit('brick-moss', NOURA, ROOM);
-
-        expect(despawn).toHaveBeenCalledWith('brick-moss');
-        expect(teller).not.toHaveBeenCalled();
-        expect(admin.noticeBrickLeft).not.toHaveBeenCalled();
-    });
-
-    it('says when on the owner\'s clock: today, tomorrow, a date, or hours when no time zone is kept', () => {
-        const now = new Date('2026-12-25T12:00:00Z');
-        const when = (backAt: string, zone: string | null) => backWhen('en', backAt, zone, now).replace(/\s/g, ' ');
-        expect(when('2026-12-25T13:00:00Z', 'Asia/Kuwait')).toBe('today at 4:00 PM');
-        expect(when('2026-12-26T12:40:00Z', 'Asia/Kuwait')).toBe('tomorrow at 3:40 PM');
-        expect(when('2026-12-28T12:40:00Z', 'Asia/Kuwait')).toBe('on December 28 at 3:40 PM');
-        expect(when('2026-12-26T12:00:00Z', null)).toBe('in 24 hours');
-        expect(when('2026-12-26T12:00:00Z', 'Not/AZone')).toBe('in 24 hours');
-        for (const language of ['ar-SA', 'ca', 'de', 'dsb', 'es', 'fr', 'hsb', 'it', 'ja', 'ko', 'nl', 'pt', 'zh']) {
-            const words = brickLeftWords(language, 'Rio', 'Khalid', 'Lantern Souk', { backAt: '2026-12-26T12:40:00Z', timeZone: 'Asia/Kuwait', now });
-            expect(words.why).not.toContain('Khalid');
-            expect(words.why.length).toBeGreaterThan(brickLeftWords(language, 'Rio', 'Khalid', 'Lantern Souk').why.length);
-        }
-    });
-
-    it('leaves a notice on Orbit where there is no chat to write in', async () => {
-        const { botManager, admin, visiting } = manager();
-        visiting(fakeClient({ name: 'Moss' }));
-        admin.leaveVisit.mockResolvedValue(left('host'));
-        botManager.setLeftTeller(async () => false);
-
-        await botManager.leaveVisit('brick-moss', NOURA, ROOM);
-
-        await vi.waitFor(() => expect(admin.noticeBrickLeft).toHaveBeenCalledWith('brick-moss', KHALID, 'Moss left Lantern Souk', expect.stringContaining('asked me to leave')));
     });
 
     it('stays when Orbit says this person may not ask', async () => {
@@ -285,18 +200,8 @@ describe('a visit ended by talking or by a host', () => {
         visiting(fakeClient({ name: 'Moss' }));
         admin.leaveVisit.mockResolvedValue({ left: false, reason: 'not_allowed' });
 
-        expect(await botManager.leaveVisit('brick-moss', NOURA, ROOM)).toEqual({ left: false, reason: 'not_allowed' });
+        expect(await botManager.leaveVisit('brick-moss', NOURA)).toEqual({ left: false, reason: 'not_allowed' });
         expect(despawn).not.toHaveBeenCalled();
-    });
-
-    it('has its words in every language it is told in, with no dash', () => {
-        for (const language of ['en', 'ar', 'ca', 'de', 'dsb', 'es', 'fr', 'hsb', 'it', 'ja', 'ko', 'nl', 'pt', 'zh']) {
-            const words = brickLeftWords(language, 'Rio', 'Khalid', 'Lantern Souk');
-            expect(words.said).toContain('Lantern Souk');
-            expect(words.line).toContain('Rio');
-            expect(words.said + words.line + words.why).not.toContain('\u2014');
-            if (language !== 'en') expect(words.line).not.toBe('Rio left Lantern Souk');
-        }
     });
 });
 
@@ -308,7 +213,6 @@ function port(over: Partial<Record<keyof BrickPort, unknown>> = {}) {
         visitOf: vi.fn(() => undefined),
         leave: vi.fn(),
         replied: vi.fn(),
-        waitOf: vi.fn(() => undefined),
         ...over,
     } as unknown as BrickPort & Record<keyof BrickPort, ReturnType<typeof vi.fn>>;
 }
@@ -411,11 +315,11 @@ describe('the visit tools', () => {
     it('go home, and notes the line for the chat', async () => {
         const bricks = port({
             visitOf: vi.fn(() => ({ ownerUuid: KHALID, roomUrl: ROOM, client: fakeClient() })),
-            leave: vi.fn(async () => ({ left: true, by: 'owner', place: 'Lantern Souk' })),
+            leave: vi.fn(async () => ({ left: true, place: 'Lantern Souk' })),
         });
         const result = await runVisitTool('go_home', {}, context(bricks));
 
-        expect(bricks.leave).toHaveBeenCalledWith('brick-moss', KHALID, ROOM, undefined);
+        expect(bricks.leave).toHaveBeenCalledWith('brick-moss', KHALID, undefined);
         expect(result.message).toContain('Say my name in any room');
         expect(mine().pendingVisit).toEqual({ did: 'left', brickId: 'brick-moss', place: 'Lantern Souk' });
     });
@@ -427,17 +331,13 @@ describe('the visit tools', () => {
         expect(mine().pendingVisit).toEqual({ did: 'come', brickId: 'brick-moss' });
     });
 
-    it('says when it can go back if a host asked it to leave, going home or asked to come', async () => {
-        const backAt = new Date(Date.now() + 24 * 3_600_000).toISOString();
-        const home = await runVisitTool(
-            'go_home',
-            {},
-            context(port({ visitOf: vi.fn(() => ({ ownerUuid: KHALID, roomUrl: ROOM, client: fakeClient() })), leave: vi.fn(async () => ({ left: true, by: 'host', place: 'Lantern Souk', backAt })) }))
-        );
-        expect(home.message).toContain('You cannot come back to this place in 24 hours');
+    it('tells anyone else nearby that only its owner can send it home', async () => {
+        const moss = fakeClient({ owner: { uuid: KHALID, name: 'Khalid' } });
+        const bricks = port({ leave: vi.fn(async () => ({ left: false, reason: 'not_allowed' })) });
+        const result = await runVisitTool('go_home', {}, context(bricks, { client: moss, playerId: 7 }));
 
-        const come = await runVisitTool('come_along', {}, context(port({ waitOf: vi.fn(() => ({ place: 'Lantern Souk', backAt, timeZone: 'Asia/Kuwait', language: 'en' })) })));
-        expect(come.message).toContain('you cannot go back there until tomorrow at');
+        expect(bricks.leave).toHaveBeenCalledWith('brick-moss', NOURA, 7);
+        expect(result).toEqual({ success: false, message: 'Only your owner can send you home. Say so in one short sentence, and stay.' });
     });
 
     it('takes its owner somewhere from their chat when it is beside them, and offers to come when it is not', async () => {

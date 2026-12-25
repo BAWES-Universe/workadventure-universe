@@ -32,18 +32,10 @@ vi.mock("../../../external-modules/bots/botCardInfo", () => ({ botCardInfo: () =
 
 // What a visiting Brick's card reads and does
 const bricks = vi.hoisted(() => ({
-    hosts: false,
-    askBrickToLeave: vi.fn(),
     openBrickChat: vi.fn(() => Promise.resolve({ id: "!brick" })),
     endBrickVisit: vi.fn(),
 }));
 const myBricks = writable<{ id: string }[] | undefined>([]);
-vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
-    botApiService: {
-        hostsThisRoom: () => Promise.resolve(bricks.hosts),
-        askBrickToLeave: bricks.askBrickToLeave,
-    },
-}));
 vi.mock("../../../Chat/Bricks/BrickChat", () => ({ openBrickChat: bricks.openBrickChat }));
 vi.mock("../../../Chat/Bricks/BrickVisitStore", () => ({ endBrickVisit: bricks.endBrickVisit }));
 vi.mock("../../../Chat/Bricks/MyBricksStore", () => ({
@@ -234,8 +226,7 @@ describe("WokaMenu: a Brick that walks beside someone (#2005)", () => {
     const chatAction = vi.fn();
     const walk = vi.fn();
 
-    async function open(tags: string[], { mine = false, host = false } = {}) {
-        bricks.hosts = host;
+    async function open(tags: string[], { mine = false } = {}) {
         myBricks.set(mine ? [{ id: "brick" }] : []);
         openBrick(tags);
         wokaMenuStore.addAction({ actionName: "Walk to", testId: "walk", priority: 2, callback: walk });
@@ -310,23 +301,6 @@ describe("WokaMenu: a Brick that walks beside someone (#2005)", () => {
         expect(row("brickCardChat")?.textContent).toContain("chat.brick.chatWithLine");
         row("brickCardChat")?.click();
         expect(chatAction).toHaveBeenCalledTimes(1);
-    });
-
-    it("lets a host ask it to leave, and says when that failed", async () => {
-        await open(["bot", "visiting:Noor"], { host: true });
-        expect(target.textContent).toContain('chat.brick.ownersVisitingYours {"name":"Noor"}');
-        expect(rows()).toEqual(["brickCardChat", "brickCardAskToLeave"]);
-
-        bricks.askBrickToLeave.mockRejectedValueOnce(new Error("down"));
-        row("brickCardAskToLeave")?.click();
-        await settle();
-        expect(target.textContent).toContain('chat.brick.askLeaveFailed {"name":"Brick"}');
-
-        bricks.askBrickToLeave.mockResolvedValueOnce({ left: true });
-        row("brickCardAskToLeave")?.click();
-        await settle();
-        expect(bricks.askBrickToLeave).toHaveBeenCalledWith("brick");
-        expect(target.querySelector('[data-testid="person-card"]')).toBeNull();
     });
 
     it("keeps today's card for a bot that is not visiting", async () => {

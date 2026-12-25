@@ -1,11 +1,11 @@
 <script lang="ts">
-    import LL, { locale } from "../../../i18n/i18n-svelte";
+    import LL from "../../../i18n/i18n-svelte";
     import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import { livesHere } from "../../external-modules/bots/roomBricksModel";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { brickHomeStore, loadBrickHome, showBrickOnMap, takeBrickOutOfHome } from "./BrickHomeStore";
-    import { canOfferBringAlong, waitLine } from "./BrickVisit";
+    import { canOfferBringAlong } from "./BrickVisit";
     import { bringBrickAlong, brickVisitStore, endBrickVisit, loadBrickVisit } from "./BrickVisitStore";
     import { changeMyBrick } from "./MyBricksStore";
     import { IconCurrentLocation, IconWalk } from "@wa-icons";
@@ -43,11 +43,7 @@
         visitBusy = true;
         bringBrickAlong(brick.id)
             .then((refusal) => {
-                if (refusal && typeof refusal === "object" && "retryAt" in refusal)
-                    warningMessageStore.addWarningMessage(
-                        waitLine($LL.chat.brick, $locale, { name: brick.name, ...refusal })
-                    );
-                else if (refusal && typeof refusal === "object")
+                if (refusal && typeof refusal === "object")
                     warningMessageStore.addWarningMessage(
                         refusal.livesIn
                             ? $LL.chat.brick.bringAlongLivesIn({ room: refusal.livesIn })
@@ -138,12 +134,6 @@
     <div class="bvc-block" class:framed>
         <p class="bvc-line bvc-blocked" data-testid="brickVisitBlocked">
             {$LL.chat.brick.notTaken({ place: visit.place, name: brick.name })}
-        </p>
-    </div>
-{:else if visit?.state === "wait"}
-    <div class="bvc-block" class:framed>
-        <p class="bvc-line bvc-blocked" data-testid="brickVisitWait">
-            {waitLine($LL.chat.brick, $locale, { name: brick.name, place: visit.place, retryAt: visit.retryAt })}
         </p>
     </div>
 {:else if canOfferBringAlong(brick, visit) && home === null}
