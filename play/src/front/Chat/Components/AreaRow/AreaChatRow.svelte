@@ -8,6 +8,7 @@
     } from "../../Connection/ChatConnection";
     import { selectedRoomStore } from "../../Stores/SelectRoomStore";
     import EncryptionBadge from "../EncryptionBadge.svelte";
+    import RowPreview from "../RowPreview.svelte";
     import { previewLine } from "../Room/MessageActions/messageActions";
     import RoomMenu from "../Room/RoomMenu/RoomMenu.svelte";
     import { formatTypingLine } from "../TopRow/TopRowSummary";
@@ -72,7 +73,7 @@
             ? $LL.chat.topRow.you()
             : latestMessage.sender?.username ?? $LL.chat.topRow.someone()
         : "";
-    $: preview = latestMessageText ? `${latestMessageSender}: ${latestMessageText}` : undefined;
+    $: previewLead = `${latestMessageSender}: `;
 </script>
 
 <div
@@ -119,9 +120,11 @@
                     {#if typingLine}
                         <span class="shrink-0" aria-hidden="true">{$LL.chat.topRow.separator()}</span>
                         <span class="truncate text-secondary-400">{typingLine}…</span>
-                    {:else if preview}
+                    {:else if latestMessageText}
                         <span class="shrink-0" aria-hidden="true">{$LL.chat.topRow.separator()}</span>
-                        <span class="truncate" data-testid="areaChatRowPreview">{preview}</span>
+                        <span class="flex min-w-0" data-testid="areaChatRowPreview"
+                            ><RowPreview lead={previewLead} words={latestMessageText} /></span
+                        >
                     {/if}
                 </div>
             </div>

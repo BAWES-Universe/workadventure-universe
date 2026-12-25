@@ -15,6 +15,7 @@
     import { chatSearchBarValue } from "../Stores/ChatStore";
     import { PERSON_COLOUR_CONTEXT } from "../Stores/ChatUserWokaStore";
     import type { PersonColourOf } from "../Stores/ChatUserWokaStore";
+    import RowPreview from "../Components/RowPreview.svelte";
     import { brickChatId, brickMadeAt, type BrickCard } from "./Brick";
     import { brickHello } from "./BrickHello";
     import { openBrickChat, openingBrickChats, unopenedBricksOf } from "./BrickChat";
@@ -106,7 +107,7 @@
             {/if}
         </div>
         <div class="flex min-w-0 items-center gap-2 text-xs text-white/60">
-            <span class="min-w-0 grow truncate" data-testid="roomRowPreview">{preview}</span>
+            <span class="flex min-w-0 grow" data-testid="roomRowPreview"><RowPreview words={preview} /></span>
             {#if isNew}
                 <span
                     class="shrink-0 min-w-5 h-5 px-1.5 rounded-full u-badge text-white text-[11px] font-bold flex items-center justify-center"

@@ -13,6 +13,7 @@
     import { minuteClock } from "../OneList/MinuteClock";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { createPersonColourOf, PERSON_COLOUR_CONTEXT, type PersonColourOf } from "../../Stores/ChatUserWokaStore";
+    import RowPreview from "../RowPreview.svelte";
     import TopRowAvatar from "./TopRowAvatar.svelte";
     import { formatPeopleNames } from "./TopRowSummary";
     import { IconMapPin, IconScript } from "@wa-icons";
@@ -135,15 +136,16 @@
         lastMessage !== undefined &&
         !lastMessage.isMyMessage &&
         (lastMessage.sender?.username ?? "").trim() === title.trim();
-    $: preview = session.unsentDraft
-        ? `${$LL.chat.session.unsentDraft()}: ${toPlainText(session.unsentDraft)}`
+    $: previewLead = session.unsentDraft
+        ? `${$LL.chat.session.unsentDraft()}: `
+        : session.unsentVoiceNote || !lastText || senderIsTitle
+        ? ""
+        : `${lastSender}: `;
+    $: previewWords = session.unsentDraft
+        ? toPlainText(session.unsentDraft)
         : session.unsentVoiceNote
         ? $LL.chat.session.unsentVoiceNote()
-        : lastText
-        ? senderIsTitle
-            ? lastText
-            : `${lastSender}: ${lastText}`
-        : "";
+        : lastText;
     // Wokas: the people who wrote, else the people who were there.
     $: talkers = withWorldPictures(talkersOf(session.messages), participants);
     $: shownTalkers = (talkers.length > 0 ? talkers : participants).slice(0, MAX_AVATARS);
@@ -222,8 +224,8 @@
         </div>
         <div class="flex min-w-0 items-center gap-2">
             <span
-                class="min-w-0 grow truncate text-sm {hasUnread ? 'text-white/85' : 'text-white/60'}"
-                data-testid="proximitySessionRowPreview">{preview}</span
+                class="flex min-w-0 grow text-sm {hasUnread ? 'text-white/85' : 'text-white/60'}"
+                data-testid="proximitySessionRowPreview"><RowPreview lead={previewLead} words={previewWords} /></span
             >
             <!-- What kind of chat this was, under the time, where DM rows keep their menu. -->
             <span class="session-tag shrink-0" data-testid="proximitySessionRowKind">{kind}</span>

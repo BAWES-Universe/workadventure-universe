@@ -36,6 +36,7 @@
     import { brickPicture, myBricksByChatId } from "../../Bricks/MyBricksStore";
     import { ownBrickInChat } from "../../Bricks/Brick";
     import { brickHello } from "../../Bricks/BrickHello";
+    import RowPreview from "../RowPreview.svelte";
     import { previewLine } from "./MessageActions/messageActions";
     import RoomMenu from "./RoomMenu/RoomMenu.svelte";
     import { IconBellOff } from "@wa-icons";
@@ -134,10 +135,9 @@
         : undefined;
     // Your own Brick's chat with nothing written yet keeps its hello under its name, as before the chat existed (#1995)
     $: ownBrick = partnerId ? $myBricksByChatId.get(partnerId) : undefined;
-    $: preview = latestMessageText
-        ? latestMessageSender
-            ? `${latestMessageSender}: ${latestMessageText}`
-            : latestMessageText
+    $: previewLead = latestMessageText && latestMessageSender ? `${latestMessageSender}: ` : "";
+    $: previewWords = latestMessageText
+        ? latestMessageText
         : ownBrick && $messages.length === 0
         ? brickHello(ownBrick.name, $LL, gameManager.getPlayerName(), ownBrick.hello)
         : "";
@@ -207,11 +207,11 @@
             {/if}
         </div>
         <div class="flex min-w-0 items-center gap-2 text-xs text-white/60">
-            <span class="min-w-0 grow truncate" data-testid="roomRowPreview">
+            <span class="flex min-w-0 grow" data-testid="roomRowPreview">
                 {#if typingLine}
-                    <span class="text-secondary-400">{typingLine}…</span>
+                    <span class="truncate text-secondary-400">{typingLine}…</span>
                 {:else}
-                    {preview}
+                    <RowPreview lead={previewLead} words={previewWords} />
                 {/if}
             </span>
             {#if $areNotificationsMuted}
