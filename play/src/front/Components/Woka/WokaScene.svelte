@@ -77,7 +77,8 @@
                 return;
             }
             if (inRoom) {
-                close();
+                // Closed while it was saving: the screen open now, if any, is not this one's to close
+                if (mounted) close();
                 return;
             }
             gameManager.setCharacterTextureIds(texturesId);

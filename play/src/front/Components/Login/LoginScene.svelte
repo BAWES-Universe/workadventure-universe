@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import { cleanUserName } from "@workadventure/shared-utils/src/String/cleanUserName";
     import type { Game } from "../../Phaser/Game/Game";
     import type { LoginScene } from "../../Phaser/Login/LoginScene";
@@ -28,6 +29,8 @@
     // Opened from the menu, the room is waiting: the screen can lead back into it without a change.
     const canGoBack = inRoom || gameManager.canResumeGame;
     let saving = false;
+    let closed = false;
+    onDestroy(() => (closed = true));
 
     let name = gameManager.getPlayerName() || "";
     let startValidating = false;
@@ -59,8 +62,10 @@
         try {
             analyticsClient.validationName();
             const outcome = await changeName(cleanUserName(typed));
-            if (outcome === "saved") back();
-            else errorName = outcome === "notShown" ? $LL.you.notShown() : $LL.you.nameFailed();
+            // Closed while it was saving: the screen open now, if any, is not this one's to close
+            if (outcome === "saved") {
+                if (!closed) back();
+            } else errorName = outcome === "notShown" ? $LL.you.notShown() : $LL.you.nameFailed();
         } finally {
             setSaving(false);
         }

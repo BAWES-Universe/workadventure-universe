@@ -71,6 +71,7 @@
     }
 
     let saving = false;
+    let closed = false;
     // Why the last Continue did not save: the companion you have is unchanged
     let error = "";
 
@@ -107,7 +108,8 @@
         saved
             .then((result) => {
                 if (result === "saved") {
-                    if (inRoom) back();
+                    // Closed while it was saving: the screen open now, if any, is not this one's to close
+                    if (inRoom && !closed) back();
                     return;
                 }
                 // The screen stays open and Continue works again, so you can retry
@@ -182,6 +184,7 @@
     });
 
     onDestroy(() => {
+        closed = true;
         document.removeEventListener("keydown", onKeyDown);
         document.removeEventListener("keyup", onKeyUp);
     });

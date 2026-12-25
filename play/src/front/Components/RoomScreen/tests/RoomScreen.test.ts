@@ -229,6 +229,27 @@ describe("a screen opened on top of the room", () => {
         expect(mocks.changeCompanion).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ["avatar", ".selectCharacterSceneFormSubmit", ".selectCharacterSceneClose"],
+        ["companion", ".selectCompanionSceneFormSubmit", ".selectCompanionSceneClose"],
+    ] as const)("does not close the next screen when a slow %s save ends", async (screen, submit, close) => {
+        let finish: (outcome: string) => void = () => undefined;
+        const slow = new Promise((resolve) => {
+            finish = resolve;
+        });
+        mocks.changeAvatar.mockReturnValue(slow);
+        mocks.changeCompanion.mockReturnValue(slow);
+        await open(screen);
+        await click(submit);
+        await click(close);
+        component?.$destroy();
+        await open("name");
+
+        finish("saved");
+        await settle();
+        expect(get(roomScreenStore)).toBe("name");
+    });
+
     async function typeName(name: string) {
         const input = target.querySelector<HTMLInputElement>("[data-testid=loginSceneNameInput]");
         expect(input?.value).toBe("Rana");
