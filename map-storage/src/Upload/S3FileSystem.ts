@@ -365,15 +365,15 @@ export class S3FileSystem implements FileSystemInterface {
                         throw new Error("No key on object : " + JSON.stringify(object));
                     }
 
-                    // The move lock covers the source itself and its descendants, never a sibling like a2/.
+                    // A copy or a move takes the source itself and its descendants, never a sibling like a2/.
                     // An empty source is the bucket's root.
                     const prefix = virtualPath === "" || virtualPath.endsWith("/") ? virtualPath : virtualPath + "/";
-                    if (deletePrevious && objectKey !== virtualPath && !objectKey.startsWith(prefix)) return;
+                    if (virtualPath !== "" && objectKey !== virtualPath && !objectKey.startsWith(prefix)) return;
                     const target = newVirtualPath.replace(/\/$/, "");
                     // A later page of the root's listing shows what was already moved into the destination.
                     if (virtualPath === "" && target && objectKey.startsWith(target + "/")) return;
                     const targetObjectKey =
-                        virtualPath === "" || (deletePrevious && objectKey !== virtualPath)
+                        virtualPath === "" || objectKey !== virtualPath
                             ? (target ? target + "/" : "") + objectKey.slice(prefix.length)
                             : objectKey.replace(virtualPath, newVirtualPath);
                     await limit(async () => {

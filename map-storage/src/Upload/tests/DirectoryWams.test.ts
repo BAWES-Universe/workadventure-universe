@@ -320,9 +320,33 @@ describe("folder changes and unsaved edits", () => {
             expect((await request(source, key)).ok).toBe(true);
             expect(await disk.readFileAsString(key)).toBe(blank);
             // And a file that is there is still never written over.
-            expect((await request(kept.replace("rooms/a", "rooms/none"), key)).ok).toBe(false);
+            await disk.writeStringAsFile("rooms/c/map.wam", "another");
+            expect((await request("rooms/c/map.wam", key)).status).toBe(409);
+            expect(await disk.readFileAsString(key)).toBe(blank);
         }
     );
+
+    it.each([
+        ["rooms/a", "rooms/b", ["rooms/b/map.wam", "rooms/b/map.wam.bak"]],
+        ["rooms/a/", "rooms/b", ["rooms/b/map.wam", "rooms/b/map.wam.bak"]],
+        ["rooms/a/map.wam", "rooms/b/map.wam", ["rooms/b/map.wam"]],
+    ])("copies %s on an S3 store without what merely starts like it", async (source, destination, targets) => {
+        const keys = ["rooms/a/map.wam", "rooms/a/map.wam.bak", "rooms/a2/map.wam", "rooms/a.png"];
+        const copied: string[] = [];
+        const send = vi.fn((command: unknown) => {
+            if (command instanceof ListObjectsV2Command) {
+                const prefix = command.input.Prefix ?? "";
+                const found = keys.filter((name) => name.startsWith(prefix));
+                return Promise.resolve({ Contents: found.map((Key) => ({ Key })) });
+            }
+            if (command instanceof CopyObjectCommand) copied.push(command.input.Key ?? "");
+            return Promise.resolve({});
+        });
+
+        await new S3FileSystem({ send } as unknown as S3, "bucket").copy(source, destination);
+
+        expect(copied.sort()).toEqual(targets);
+    });
 
     it.each(["absent", "present", "unknown"])(
         "rechecks an ambiguous DELETE before conditional PUT (%s)",
