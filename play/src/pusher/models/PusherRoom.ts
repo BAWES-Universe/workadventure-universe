@@ -34,11 +34,6 @@ export class PusherRoom {
         this.positionNotifier.setViewport(socket, viewport);
     }
 
-    /** Every connection that is in this room through this pusher. */
-    public get sockets(): ReadonlySet<Socket> {
-        return this.listeners;
-    }
-
     public join(socket: Socket): void {
         if (this.isClosing) {
             throw new Error(`Cannot join room ${this.roomUrl}, connection is closing`);

@@ -1126,6 +1126,14 @@ export class SocketManager {
         }
     }
 
+    /** A room's "Who can enter" changed: the pusher of everybody inside is told, and shows them to others by it. */
+    public async tellRoomRule(roomId: string, openTo: string): Promise<void> {
+        const room = await this.roomsPromises.get(roomId);
+        for (const user of room?.getUsers().values() ?? []) {
+            user.write({ $case: "roomRuleMessage", roomRuleMessage: { openTo } });
+        }
+    }
+
     public async banUser(
         roomId: string,
         recipientUuid: string,

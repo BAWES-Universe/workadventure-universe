@@ -12,23 +12,37 @@ export function pathOf(playUri: string): string {
     }
 }
 
+export interface RoomViewer {
+    roomId: string;
+    tags: string[];
+    userUuid: string;
+}
+
+type Placed = Pick<SpaceUser, "playUri" | "roomName" | "roomOpenTo">;
+
+export function isInRoom(viewer: RoomViewer, user: Placed): boolean {
+    return pathOf(viewer.roomId) === pathOf(user.playUri);
+}
+
+/**
+ * Whether this viewer holds something that may open the room (a role, or one of the accounts listed with the roles).
+ * Only they are worth asking Orbit about: the tags are as old as the viewer's connection, so they never decide alone.
+ */
+export function mayBeAllowed(viewer: RoomViewer, user: Placed): boolean {
+    if (!user.roomOpenTo) return false;
+    const opens = user.roomOpenTo.split(",");
+    return opens.includes(viewer.userUuid) || viewer.tags.some((tag) => opens.includes(tag));
+}
+
 /**
  * A space user as one viewer may see them. In a room open to chosen roles only, its name and address go to those who
- * are in it and to holders of a role that opens it; which roles those are goes to no browser.
+ * are in it and to those Orbit said may be told (`told`); which roles those are goes to no browser.
  */
-export function asSeenBy<T extends Pick<SpaceUser, "playUri" | "roomName" | "roomOpenTo">>(
-    viewer: { roomId: string; tags: string[] },
-    user: T
-): T {
+export function asSeenBy<T extends Placed>(viewer: RoomViewer, user: T, told?: boolean): T {
     if (user.roomOpenTo === undefined) {
         return user;
     }
-    const opens = user.roomOpenTo.split(",");
-    const shown =
-        !user.roomOpenTo ||
-        pathOf(viewer.roomId) === pathOf(user.playUri) ||
-        viewer.tags.some((tag) => opens.includes(tag));
-    return shown
+    return !user.roomOpenTo || told === true || isInRoom(viewer, user)
         ? { ...user, roomOpenTo: undefined }
         : { ...user, roomOpenTo: undefined, playUri: "", roomName: PRIVATE_ROOM_NAME };
 }

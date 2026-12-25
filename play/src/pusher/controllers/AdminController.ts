@@ -560,9 +560,11 @@ export class AdminController extends BaseHttpController {
      *       200:
      *         description: Will always return "ok".
      *         example: "ok"
+     *       503:
+     *         description: A back server did not answer; not everybody may have been reached.
      */
     setRoomRule(): void {
-        this.app.post("/room/rule", [adminToken], (req: Request, res: Response) => {
+        this.app.post("/room/rule", [adminToken], async (req: Request, res: Response) => {
             debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
             const body = validatePostQuery(req, res, z.object({ roomUrl: z.string().min(1), openTo: z.string() }));
 
@@ -570,7 +572,21 @@ export class AdminController extends BaseHttpController {
                 return;
             }
 
-            socketManager.setRoomRule(pathOf(body.roomUrl), body.openTo);
+            const wanted = pathOf(body.roomUrl);
+            const rooms = await this.describeOpenRooms(true).catch(() => undefined);
+            if (rooms === undefined) {
+                res.status(503).send("Could not check every back server");
+                return;
+            }
+            const results = await Promise.allSettled(
+                rooms
+                    .filter((room) => pathOf(room.roomId) === wanted)
+                    .map((room) => socketManager.emitRoomRule(room.roomId, body.openTo))
+            );
+            if (results.some((result) => result.status === "rejected")) {
+                res.status(503).send("Could not tell every back server");
+                return;
+            }
             res.send("ok");
         });
     }

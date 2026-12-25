@@ -650,10 +650,11 @@ export class FriendsPresence<S extends FriendsSocket> {
             }
         } catch (e) {
             console.warn("FriendsPresence => could not look up room names", e);
-            // Keep any older names and do not ask again for a while.
+            // Keep any older names and do not ask again for a while. Not a viewer's: an older yes may not stand.
             const expiresAt = this.now() + this.placesFailureTtlMs;
             for (const uri of chunk) {
-                this.places.set(keyOf(uri), { place: this.places.get(keyOf(uri))?.place ?? null, expiresAt });
+                const older = viewerUuid ? null : this.places.get(keyOf(uri))?.place ?? null;
+                this.places.set(keyOf(uri), { place: older, expiresAt });
             }
         }
         this.sweepPlaces();

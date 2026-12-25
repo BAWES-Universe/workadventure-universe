@@ -1224,6 +1224,8 @@ message RoomJoinedMessage {
   repeated AreaPropertyVariableMessage areaPropertyVariable = 21;
   // The objects' clicked sounds still playing when the player arrives (see ObjectSoundMessage)
   repeated ObjectSoundMessage objectSounds = 22;
+  // The id this connection goes by in spaces, set by the pusher. It does not say which room it is in.
+  string spaceUserId = 23;
 }
 
 // The roles Orbit named to this player, highest first.
@@ -1716,7 +1718,14 @@ message ServerToClientMessage {
     ExternalModuleMessage externalModuleMessage = 35;
     LocatePositionMessage locatePositionMessage = 36;
     FriendsUpdateMessage friendsUpdateMessage = 37;
+    // Back to pusher only: never sent on to a browser
+    RoomRuleMessage roomRuleMessage = 38;
   }
+}
+
+// The room's "Who can enter" changed while this user is in it: the role keys that open it, joined by commas.
+message RoomRuleMessage {
+  string openTo = 1;
 }
 
 

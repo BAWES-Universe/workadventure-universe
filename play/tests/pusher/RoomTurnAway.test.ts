@@ -3,7 +3,7 @@ import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The pusher's environment is checked when its services are imported
-const { getRooms, backError, emitTurnAway, setRoomRule } = vi.hoisted(() => {
+const { getRooms, backError, emitTurnAway, emitRoomRule } = vi.hoisted(() => {
     process.env.SECRET_KEY ??= "test-secret";
     process.env.API_URL ??= "localhost:50051";
     process.env.MAP_STORAGE_API_TOKEN ??= "test-token";
@@ -14,7 +14,7 @@ const { getRooms, backError, emitTurnAway, setRoomRule } = vi.hoisted(() => {
         getRooms: vi.fn(),
         backError: vi.fn(),
         emitTurnAway: vi.fn().mockResolvedValue(undefined),
-        setRoomRule: vi.fn(),
+        emitRoomRule: vi.fn().mockResolvedValue(undefined),
     };
 });
 
@@ -33,7 +33,7 @@ vi.mock("../../src/pusher/services/ApiClientRepository", () => ({
             ]),
     },
 }));
-vi.mock("../../src/pusher/services/SocketManager", () => ({ socketManager: { emitTurnAway, setRoomRule } }));
+vi.mock("../../src/pusher/services/SocketManager", () => ({ socketManager: { emitTurnAway, emitRoomRule } }));
 
 const room = (roomId: string, peopleUuids: string[]) => ({
     roomId,
@@ -124,7 +124,7 @@ describe("turning people away from a room", () => {
         expect(emitTurnAway).not.toHaveBeenCalled();
     });
 
-    it("passes a room's new rule on, matched by its path, with the admin token only", async () => {
+    it("has the back tell everybody in the room its new rule, with the admin token only", async () => {
         const body = JSON.stringify({ roomUrl: "http://other.host/@/u/w/finance", openTo: "admin,finance" });
         const refused = await fetch(`${base}/room/rule`, {
             method: "POST",
@@ -134,7 +134,7 @@ describe("turning people away from a room", () => {
         expect(refused.status).toBe(401);
         const response = await fetch(`${base}/room/rule`, { method: "POST", headers, body });
         expect(response.status).toBe(200);
-        expect(setRoomRule).toHaveBeenCalledTimes(1);
-        expect(setRoomRule).toHaveBeenCalledWith("/@/u/w/finance", "admin,finance");
+        expect(emitRoomRule).toHaveBeenCalledTimes(1);
+        expect(emitRoomRule).toHaveBeenCalledWith("https://play.test/@/u/w/finance", "admin,finance");
     });
 });

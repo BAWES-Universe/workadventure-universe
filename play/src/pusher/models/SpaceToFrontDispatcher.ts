@@ -17,7 +17,10 @@ import type { Socket } from "../services/SocketManager";
 import { forgetSpeakInvitation, recordSpeakInvitation } from "./MegaphoneRights";
 import type { EventProcessor } from "./EventProcessor";
 import type { SpaceUserExtended, Space, PartialSpaceUser } from "./Space";
-import { asSeenBy } from "./RoomPrivacy";
+import { asSeenBy, isInRoom, mayBeAllowed } from "./RoomPrivacy";
+import type { RoomViewer } from "./RoomPrivacy";
+import { roomVerdicts } from "./RoomVerdicts";
+import type { RoomVerdicts } from "./RoomVerdicts";
 
 /** The person an event says it is for alone, when it says so (whoever said it). */
 function targetOf(event: NonNullable<PublicEvent["spaceEvent"]>["event"]): string | undefined {
@@ -84,7 +87,11 @@ export interface SpaceToFrontDispatcherInterface {
 export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
     private initDeferred = new Deferred<void>();
 
-    constructor(private readonly _space: Space, private readonly eventProcessor: EventProcessor) {}
+    constructor(
+        private readonly _space: Space,
+        private readonly eventProcessor: EventProcessor,
+        private readonly verdicts: RoomVerdicts = roomVerdicts
+    ) {}
     handleMessage(message: BackToPusherSpaceMessage): void {
         if (!message.message) {
             console.warn("spaceStreamToBack => Empty message received.", message);
@@ -224,9 +231,62 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
             return;
         }
         // In a room kept to chosen roles, each watcher gets their own view
-        this.forEachWatcher((watcher) =>
-            this.notifyMe(watcher, this.addMessage(asSeenBy(watcher.getUserData(), spaceUser)))
-        );
+        this.forEachWatcher((watcher) => this.addFor(watcher, spaceUser));
+    }
+
+    /** Somebody as one viewer may see them, by what has been answered so far. */
+    private viewFor<T extends SpaceUser>(viewer: RoomViewer, user: T): T {
+        const told = mayBeAllowed(viewer, user) && this.verdicts.known(viewer.userUuid, user.playUri);
+        return asSeenBy(viewer, user, told);
+    }
+
+    private addFor(watcher: Socket, user: SpaceUser) {
+        this.notifyMe(watcher, this.addMessage(this.viewFor(watcher.getUserData(), user)));
+        this.confirm(watcher, user);
+    }
+
+    /** Somebody who may hold a way into the room is shown it once Orbit says they may be told. */
+    private confirm(watcher: Socket, user: SpaceUser) {
+        const viewer = watcher.getUserData();
+        if (!mayBeAllowed(viewer, user) || isInRoom(viewer, user)) return;
+        if (this.verdicts.known(viewer.userUuid, user.playUri) !== undefined) return;
+        void this.verdicts.ask(viewer.userUuid, user.playUri).then((may) => {
+            if (may) this.showAgain(watcher, user.spaceUserId);
+        });
+    }
+
+    /**
+     * Takes someone off and puts them back for one watcher: a browser files people by room when they arrive.
+     */
+    private showAgain(watcher: Socket, spaceUserId: string) {
+        const user = this._space.users.get(spaceUserId);
+        const viewer = watcher.getUserData();
+        // They may have left meanwhile, or the watcher may have
+        if (!user || viewer.disconnecting || !this._space._localWatchers.has(viewer.spaceUserId)) return;
+        this.notifyMe(watcher, {
+            message: {
+                $case: "removeSpaceUserMessage",
+                removeSpaceUserMessage: { spaceName: this._space.localName, spaceUserId },
+            },
+        });
+        this.notifyMe(watcher, this.addMessage(this.viewFor(viewer, user)));
+    }
+
+    /** The room somebody is in was told its rule: who sees its name may have changed. */
+    private ruleTold(before: SpaceUserExtended, after: SpaceUserExtended) {
+        this.verdicts.forget(after.playUri);
+        this.forEachWatcher((watcher) => {
+            const viewer = watcher.getUserData();
+            if (isInRoom(viewer, after) || (!before.roomOpenTo && !after.roomOpenTo)) return;
+            const wasHidden = !!before.roomOpenTo && !mayBeAllowed(viewer, before);
+            if (mayBeAllowed(viewer, after)) {
+                void this.verdicts
+                    .ask(viewer.userUuid, after.playUri)
+                    .then(() => this.showAgain(watcher, after.spaceUserId));
+            } else if (!wasHidden || !after.roomOpenTo) {
+                this.showAgain(watcher, after.spaceUserId);
+            }
+        });
     }
 
     private addMessage(user: SpaceUser): SubMessage {
@@ -257,7 +317,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
         // The room's rule is the pusher's own business: it is never passed on, only what it changes
         const passedOn = updateMask.filter((field) => field !== "roomOpenTo");
         if (passedOn.length !== updateMask.length) {
-            this.showAgain(before, user);
+            this.ruleTold(before, user);
             if (passedOn.length === 0) return;
         }
         const subMessage: SubMessage = {
@@ -271,25 +331,6 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
             },
         };
         this.notifyAll(subMessage);
-    }
-
-    /**
-     * Takes someone off and puts them back for the watchers whose view of their room changed: a browser files people by
-     * room when they arrive.
-     */
-    private showAgain(before: SpaceUserExtended, after: SpaceUserExtended) {
-        this.forEachWatcher((watcher) => {
-            const was = asSeenBy(watcher.getUserData(), before);
-            const now = asSeenBy(watcher.getUserData(), after);
-            if (was.playUri === now.playUri && was.roomName === now.roomName) return;
-            this.notifyMe(watcher, {
-                message: {
-                    $case: "removeSpaceUserMessage",
-                    removeSpaceUserMessage: { spaceName: this._space.localName, spaceUserId: after.spaceUserId },
-                },
-            });
-            this.notifyMe(watcher, this.addMessage(now));
-        });
     }
 
     // This function is called when we received a message from the back
@@ -385,11 +426,12 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
                 $case: "addSpaceUserMessage",
                 addSpaceUserMessage: {
                     spaceName: this._space.localName,
-                    user: asSeenBy(watcher.getUserData(), user),
+                    user: this.viewFor(watcher.getUserData(), user),
                 },
             },
         };
         this.notifyMe(watcher, subMessage);
+        this.confirm(watcher, user);
     }
 
     public async notifyMeInit(watcher: Socket) {
@@ -399,11 +441,12 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
                 $case: "initSpaceUsersMessage",
                 initSpaceUsersMessage: {
                     spaceName: this._space.localName,
-                    users: Array.from(this._space.users.values(), (user) => asSeenBy(watcher.getUserData(), user)),
+                    users: Array.from(this._space.users.values(), (user) => this.viewFor(watcher.getUserData(), user)),
                 },
             },
         };
         this.notifyMe(watcher, subMessage);
+        for (const user of this._space.users.values()) this.confirm(watcher, user);
     }
 
     private sendPublicEvent(message: NonUndefinedFields<PublicEvent>) {
@@ -483,7 +526,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
         }
 
         const extendedSender = {
-            ...asSeenBy(receiverSocket.getUserData(), message.sender),
+            ...this.viewFor(receiverSocket.getUserData(), message.sender),
             lowercaseName: message.sender.name.toLowerCase(),
         };
 
