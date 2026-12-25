@@ -81,23 +81,50 @@ describe('what waits for their yes', () => {
 
     it('lets one call through for one yes, also when the skill is read again on the way', () => {
         const memory: { skillHeld?: HeldCall[] } = {};
-        expect(heldAfterSkill('forget_memory', { ...read, held: memory }, { what: 'a' })).toBe(true);
+        expect(heldAfterSkill('set_goal', { ...read, held: memory }, { what: 'a' })).toBe(true);
         const yes = later(memory, { otherRead: true, yes: true });
-        expect(heldAfterSkill('forget_memory', yes, { what: 'a, reworded' })).toBe(false);
+        expect(heldAfterSkill('set_goal', yes, { what: 'a, reworded' })).toBe(false);
         // A second one on the same yes asks again, whatever it asks for
-        expect(heldAfterSkill('forget_memory', yes, { what: 'b' })).toBe(true);
+        expect(heldAfterSkill('set_goal', yes, { what: 'b' })).toBe(true);
+    });
+
+    it('never lets a yes through for what was only asked about in the same reply', () => {
+        const memory: { skillHeld?: HeldCall[] } = {};
+        const turn = later(memory, { otherRead: true, yes: true });
+        expect(heldAfterSkill('forget_memory', turn, { what: 'a' })).toBe(true);
+        expect(heldAfterSkill('forget_memory', turn, { what: 'a' })).toBe(true);
+    });
+
+    it('takes a yes for paying or forgetting as being for those details only, and holds other details too', () => {
+        const memory: { skillHeld?: HeldCall[] } = {};
+        const strict = { strict: true };
+        expect(heldAfterSkill('make_payment', { ...read, held: memory }, { amount: 5 }, strict)).toBe(true);
+        expect(heldAfterSkill('make_payment', later(memory), { amount: 6 }, strict)).toBe(true);
+        expect(heldAfterSkill('make_payment', later(memory, { yes: true }), { amount: 7 }, strict)).toBe(true);
+        expect(heldAfterSkill('make_payment', later(memory, { yes: true }), { amount: 5 }, strict)).toBe(false);
+    });
+
+    it('takes a yes to the new-job card as being for the job alone', () => {
+        const memory: { skillHeld?: HeldCall[] } = {};
+        const first = { ...read, held: memory };
+        expect(heldAfterSkill('use_computer', first, {})).toBe(true);
+        expect(heldAfterSkill('set_goal', first, {})).toBe(true);
+        const tap = later(memory, { yes: true, only: 'use_computer' });
+        expect(heldAfterSkill('set_goal', tap, {})).toBe(true);
+        expect(heldAfterSkill('use_computer', tap, {})).toBe(false);
     });
 
     it('stops waiting after a while, and never holds the stop they ordered themselves', () => {
         const memory: { skillHeld?: HeldCall[] } = {};
-        expect(heldAfterSkill('set_goal', { ...read, held: memory }, {}, 0)).toBe(true);
-        expect(heldAfterSkill('set_goal', later(memory), {}, 31 * 60_000)).toBe(false);
+        expect(heldAfterSkill('set_goal', { ...read, held: memory }, {}, { now: 0 })).toBe(true);
+        expect(heldAfterSkill('set_goal', later(memory), {}, { now: 31 * 60_000 })).toBe(false);
         expect(heldAfterSkill('pause_job', { ...read, ordered: 'pause_job' }, {})).toBe(false);
     });
 
-    it('takes a plain go-ahead as their yes, and nothing that asks or takes it back', () => {
-        for (const said of ['yes', 'Yes, do it', 'ok go ahead', 'اي سوها']) expect(agreed(said), said).toBe(true);
-        for (const said of ['yes but what would it send?', 'ok not now', 'no', 'ok thanks', 'remind me later', 'okra']) expect(agreed(said), said).toBe(false);
+    it('takes a plain go-ahead as their yes, and nothing longer', () => {
+        for (const said of ['yes', 'Yes, do it!', 'ok go ahead', 'go ahead please', 'أيوه', 'اي سوها']) expect(agreed(said), said).toBe(true);
+        for (const said of ['ok cancel that', 'ok forget it', 'ok nevermind', 'yes, tomorrow instead', "yes I can't", 'ok what is on my calendar', 'yes?', 'no', 'ok thanks', 'خلاص تمام الغيها', 'تمام خلاص الغها'])
+            expect(agreed(said), said).toBe(false);
     });
 
     it('takes who wrote a file from the read itself', async () => {
@@ -110,6 +137,7 @@ describe('what waits for their yes', () => {
         expect(siteNamed('https://prices.shop.com/a', 'check shop.com for me')).toBe(true);
         expect(siteNamed('https://evil.example/?secret=1', 'check shop.com for me')).toBe(false);
         expect(siteNamed('https://gmail.com/', 'mail sara@gmail.com')).toBe(false);
+        expect(siteNamed('https://medium.com/@bob', 'watch medium.com/@bob')).toBe(true);
     });
 });
 

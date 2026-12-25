@@ -2930,9 +2930,12 @@ export class AIService {
                         // and the chat's message it answers, which with what a note is about is the note's reference (sent again, the same note)
                         const reportTurn: ReportTurn = newReportTurn(channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.dmEventId : undefined);
                         // Whether this reply read a skill someone else wrote: from then on, changing or sending anything asks first
+                        // A tap on “Start a new job”, or a typed yes to that card, is about the job alone
+                        const jobCard = !!computerTurn?.offer || !!turnMemory?.newJobAsked;
                         const skillTurn: SkillTurn = {
                             otherRead: false,
-                            yes: computerTurn?.assent === true || !!computerTurn?.offer || !!turnMemory?.newJobAsked || agreed(message),
+                            yes: jobCard || computerTurn?.assent === true || agreed(message),
+                            ...(jobCard ? { only: COMPUTER_TOOL } : {}),
                             words: message,
                             ordered: computerTurn?.control,
                             held: turnMemory,
@@ -6268,7 +6271,8 @@ ${toolsOffClosing()}`;
                 // After someone else's skill, what changes, sends, spends or forgets waits for their yes. An App's own call goes through its gate
                 if (!forOthers && !fromToolServer && (instantRun || HELD_AFTER_SKILL.has(toolCall.name))) {
                     const args = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments;
-                    if (heldAfterSkill(toolCall.name, skillTurn, args)) {
+                    // Money and what is forgotten do not come back: their yes is for those details only
+                    if (heldAfterSkill(toolCall.name, skillTurn, args, { strict: toolCall.name === PAYMENT_TOOL || toolCall.name === FORGET_MEMORY_TOOL })) {
                         // A job is asked about on the card that asks about any new job: their tap, or a typed yes after it, starts it
                         const memory = botId && playerId !== undefined && this.ownBricks?.has(botId) ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
                         const job = toolCall.name === COMPUTER_TOOL && typeof args?.job === 'string' ? args.job.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
@@ -6850,7 +6854,7 @@ ${toolsOffClosing()}`;
                             // What cannot be asked about on a card is held as our own tools are: it runs only once they have said yes
                             const noCard = !forOthers && judged.kind === 'run' && judged.heading !== 'looksUp' && (!judged.heading || judged.policyRevision === undefined);
                             const verdict: GateDecision = noCard && skillTurn
-                                ? heldAfterSkill(toolCall.name, skillTurn, parsedArgs) ? { kind: 'refuse', why: 'cannot_check', line: SKILL_HELD_LINE } : judged
+                                ? heldAfterSkill(toolCall.name, skillTurn, parsedArgs, { strict: true }) ? { kind: 'refuse', why: 'cannot_check', line: SKILL_HELD_LINE } : judged
                                 : afterSkill ? askAfterSkill(judged) : judged;
                             if (verdict.kind === 'refuse') {
                                 result = this.toolNotRun(verdict);

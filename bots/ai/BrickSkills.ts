@@ -5,6 +5,7 @@
  * Skills are their owner's: nobody else in a chat is told of them or reads them.
  */
 import { domainToUnicode } from 'node:url';
+import { plainWords } from './ComputerTryAgain';
 import { stableJson } from './InstantTools';
 import type { GateDecision } from '../mcp/ToolGate';
 
@@ -27,6 +28,10 @@ export interface SkillTurn {
     /** They said yes: in words, or by tapping the card that asked. */
     yes?: boolean;
     words?: string;
+    /** Their yes answered the card about one tool (Start a new job): it lets that one through and nothing else. */
+    only?: string;
+    /** What waited when their message came: a yes is for one of these, never for something asked about in this very reply. */
+    before?: HeldCall[];
     /** The control their own words ordered (stop, pause, cancel): that one is theirs, not a skill's, and is not held. */
     ordered?: string;
     /** Tools let through by that yes in this reply: one call each, so a second one asks again. */
@@ -67,33 +72,36 @@ export function skillsNote(skills: BrickSkillText[] | undefined): string {
     return `${SKILLS_PREFACE}\n${skills.map((skill) => `- ${skill.name}: ${skill.third ? WRITTEN_BY_ANOTHER : skill.description.replace(/\s+/g, ' ').trim()}`).join('\n')}`;
 }
 
-const YES_WORDS = /^(?:yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|please do|نعم|اي|ايه|ايوه|تمام|موافق|يلا)(?=$|[^\p{L}\p{N}])/u;
-const NOT_WORDS = /(?:^|[^\p{L}])(?:no|not|don't|dont|never|stop|wait|thank|thanks|لا|مو|ليس|شكرا)(?=$|[^\p{L}])/u;
+// The whole message, as `plainWords` leaves it: a yes, alone or with a short go-ahead. Anything more is a message to read, not an OK
+const GO_AHEAD =
+    /^(?:(?:yes|yeah|yep|yup|sure|ok|okay)(?: please)?(?: (?:do it|do that|go ahead|go on|send it))?(?: please)?|(?:please )?(?:do it|go ahead)(?: please)?|(?:نعم|اي|ايه|ايوه|تمام)(?: لو سمحت)?(?: (?:سوها|كمل))?|سوها|موافق|يلا)$/;
 
-/** Whether their message says to go ahead: it starts with a yes, asks nothing and takes nothing back. */
+/** Whether their message only says to go ahead. */
 export function agreed(words: string): boolean {
-    const said = words.toLowerCase().replace(/’/g, "'").trim();
-    return said.length <= 80 && !/[?؟]/.test(said) && YES_WORDS.test(said) && !NOT_WORDS.test(said);
+    return !/[?؟]/.test(words) && GO_AHEAD.test(plainWords(words).trim());
 }
 
 /**
  * Whether this call waits for their yes. After someone else's skill it does. What was held keeps waiting, as that very call, so that a
  * later reply cannot run it without a yes while anything else they ask for themselves goes on as always. One yes lets one call through
- * for each that was held.
+ * for each that waited when it came. `strict` is for what cannot be taken back (paying, forgetting, a tool nobody reviewed): there the
+ * yes is for the same details only, and while one waits, any call of that tool waits.
  */
-export function heldAfterSkill(name: string, turn: SkillTurn | undefined, args: unknown = {}, now = Date.now()): boolean {
+export function heldAfterSkill(name: string, turn: SkillTurn | undefined, args: unknown = {}, { strict = false, now = Date.now() } = {}): boolean {
     if (!turn || turn.ordered === name) return false;
     const asked = stableJson(args ?? {});
     let held = (turn.held?.skillHeld ?? []).filter((one) => one.until > now);
+    turn.before ??= held;
     const same = held.find((one) => one.name === name && one.args === asked);
-    const waiting = same ?? held.find((one) => one.name === name);
-    if (turn.yes && waiting) {
-        held = held.filter((one) => one !== waiting);
+    const answered = turn.yes && (!turn.only || turn.only === name) ? turn.before.filter((one) => one.name === name && held.includes(one)) : [];
+    const passes = answered.find((one) => one.args === asked) ?? (strict ? undefined : answered[0]);
+    if (passes) {
+        held = held.filter((one) => one !== passes);
         if (turn.held) turn.held.skillHeld = held;
         (turn.released ??= new Set()).add(name);
         return false;
     }
-    const holds = turn.otherRead || !!same || !!turn.released?.has(name);
+    const holds = turn.otherRead || !!same || !!turn.released?.has(name) || (strict && held.some((one) => one.name === name));
     if (holds && !same) held = [...held, { name, args: asked, until: now + HELD_MS }];
     if (turn.held) turn.held.skillHeld = held;
     return holds;
@@ -111,7 +119,7 @@ export function siteNamed(address: string, words: string): boolean {
         return false;
     }
     // An email address names a person, not a site
-    const spoken = words.toLowerCase().replace(/[^\s<>()]+@[^\s<>()]+/gu, ' ');
+    const spoken = words.toLowerCase().replace(/[\p{L}\p{M}\p{N}._%+-]+@[\p{L}\p{M}\p{N}.-]+/gu, ' ');
     const named = spoken.match(/(?:[\p{L}\p{M}\p{N}-]+\.)+(?:xn--[a-z0-9-]+|[\p{L}\p{M}]{2,})/gu) ?? [];
     const hosts = [host, domainToUnicode(host)];
     return named.some((site) => {
