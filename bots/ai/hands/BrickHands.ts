@@ -52,6 +52,8 @@ export interface LoopWords {
     stepLimit: string;
     /** Said after words that had to lose a sentence nothing backs. */
     notMeasured: string;
+    /** The job's record has no room left. */
+    recordFull: string;
 }
 
 const WORDS: LoopWords = {
@@ -59,6 +61,7 @@ const WORDS: LoopWords = {
     modelFailed: 'I could not reach the model, so this is not finished.',
     stepLimit: 'I reached my step limit and saved where I was.',
     notMeasured: '(I left out what I had not measured.)',
+    recordFull: 'This has run very long, so I stopped here. What I made is still on the computer. Say go on and I carry on.',
 };
 
 export interface BrickHandsOptions {
@@ -76,6 +79,8 @@ export interface BrickHandsOptions {
     scripts?: { measureSong: string; openPage: string };
     /** A later session: what was said and which files came or were made is read back from the record. */
     remembers?: boolean;
+    /** The file facts of earlier jobs for this person: what was put or made on the computer, where from, and what was measured. */
+    earlier?: readonly RecordEntry[];
     /** Put before every step id: a server that takes a job up never uses an id an earlier one did. */
     stepPrefix?: string;
     /** The bytes of a file a message came with, from Universe's copy, after a restart. */
@@ -269,6 +274,19 @@ export class BrickHands {
             this.known.push(found);
             this.measured.set(found.sha256, Promise.resolve(found));
         }
+        const files: string[] = [];
+        for (const e of options.earlier ?? []) {
+            if (e.kind === 'file') files.push(`${String(e.path)} (sha256 ${String(e.sha256)}), from ${String(e.from)}, ${e.at}`);
+            if (e.kind !== 'measured' || this.measured.has(String(e.sha256))) continue;
+            const found = e as unknown as Measured;
+            this.known.push(found);
+            this.measured.set(found.sha256, Promise.resolve(found));
+        }
+        if (files.length)
+            this.messages.push({
+                role: 'user',
+                content: `(from the system, not the person) From earlier work for this person, these were put on your computer:\n${files.join('\n')}\nLook before you say they are still there.`,
+            });
         if (options.remembers)
             this.messages.push({
                 role: 'user',
@@ -294,6 +312,16 @@ export class BrickHands {
         this.wake();
         this.start();
         return message.id;
+    }
+
+    /** Nothing more happens here: the job is another server's, it is over, or its record is full. */
+    get over(): boolean {
+        return this.control === 'gone';
+    }
+
+    /** What was said here and never read, for the loop that takes over. */
+    unread(): { text: string; files: Attachment[] }[] {
+        return this.inbox.splice(0).map(({ text, files }) => ({ text, files }));
     }
 
     idle(): Promise<void> {
@@ -1389,6 +1417,13 @@ export class BrickHands {
             // Nothing runs until Hand back. A message is still answered
             while (this.held && this.inbox.length === 0 && !owed) await this.woken();
             if (this.control === 'gone') return;
+            if (record.full) {
+                // This job is over: what comes next is a new job, with a new record
+                await this.tell(words.recordFull, []);
+                this.control = 'gone';
+                for (const job of this.jobs.values()) if (!job.done) void this.end(job.step);
+                return;
+            }
             // Said also when the hand back came before the loop got here
             if (this.interrupted && (this.control as string) === 'go') {
                 const { how, from } = this.interrupted;

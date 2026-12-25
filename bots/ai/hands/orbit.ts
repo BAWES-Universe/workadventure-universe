@@ -18,7 +18,7 @@ export interface OrbitAnswer {
 
 /** What is needed of Orbit. Both calls throw when no whole answer came. */
 export interface HandsOrbit {
-    computerHands(jobId: string, route: 'step' | 'record', send: { body: Record<string, unknown> } | { epoch: number }): Promise<OrbitAnswer>;
+    computerHands(jobId: string, route: 'step' | 'record', send: { body: Record<string, unknown> } | { epoch: number; after: number }): Promise<OrbitAnswer>;
     getComputerJob(botId: string, jobId: string): Promise<OrbitJob | null>;
 }
 
@@ -85,6 +85,9 @@ export class OrbitComputer implements StepComputer {
 /** The most entries one write carries, and the most bytes one entry keeps (Orbit's limits). */
 const BATCH = 100;
 const ENTRY_BYTES = 60_000;
+/** Work is wrapped up here, well before Orbit takes no more entries (5,000), so the end of it is still kept. */
+const NEARLY_FULL = 4_800;
+const SHORTENED = ' [shortened]';
 const WRITE_TRIES = 5;
 
 /** A command, its output and a file's content are never kept in Orbit; nor is an error text, which can quote them. */
@@ -96,18 +99,19 @@ function toKeep(entry: RecordEntry): { n: number; at: number; kind: string; data
     if (Array.isArray(data.problems)) data.problems = data.problems.length;
     const small = (value: unknown): unknown =>
         typeof value === 'string'
-            ? value.slice(0, 10_000)
+            ? value.length > 10_000
+                ? `${value.slice(0, 10_000)}${SHORTENED}`
+                : value
             : Array.isArray(value)
               ? value.slice(0, 100).map(small)
               : value && typeof value === 'object'
                 ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, small(inner)]))
                 : value;
-    return {
-        n,
-        at: Date.parse(at),
-        kind,
-        data: Buffer.byteLength(JSON.stringify(data)) > ENTRY_BYTES ? (small(data) as Record<string, unknown>) : data,
-    };
+    const fits = (value: unknown) => Buffer.byteLength(JSON.stringify(value)) <= ENTRY_BYTES;
+    let kept: Record<string, unknown> = data;
+    if (!fits(kept)) kept = small(kept) as Record<string, unknown>;
+    if (!fits(kept)) kept = { id: data.id, shortened: 'too long to keep' };
+    return { n, at: Date.parse(at), kind, data: kept };
 }
 
 /** The record kept here whole, and written to Orbit in order behind the loop. */
@@ -119,6 +123,8 @@ export class OrbitRecord implements HandsRecord {
     /** Orbit takes no more: the job is another server's, it is over, or its record is full. */
     private closed = false;
     lost = false;
+    /** How many entries Orbit holds or is about to. */
+    private held: number;
 
     constructor(
         private readonly orbit: HandsOrbit,
@@ -127,6 +133,7 @@ export class OrbitRecord implements HandsRecord {
         private readonly retryMs = 1_000,
     ) {
         this.entries = [...restored];
+        this.held = restored.length;
         this.next = restored.reduce((most, entry) => Math.max(most, entry.n), 0) + 1;
     }
 
@@ -136,10 +143,15 @@ export class OrbitRecord implements HandsRecord {
         this.entries.push(entry);
         const wire = toKeep(entry);
         if (wire) {
+            this.held++;
             this.waiting.push(wire);
             void this.flush();
         }
         return n;
+    }
+
+    get full(): boolean {
+        return this.held >= NEARLY_FULL;
     }
 
     /** Resolves when what was added before it is in Orbit, or Orbit cannot be reached for now. */
@@ -174,16 +186,27 @@ export class OrbitRecord implements HandsRecord {
 export interface TakenUp {
     entries: RecordEntry[];
     steps: { stepId: string; kind: string; state: string }[];
+    /** The file facts of the Brick's earlier jobs for this person. */
+    earlier: RecordEntry[];
 }
 
-/** The record and the steps of a job this server took up; null when Orbit will not give it (it is not this server's to have). */
+type Wire = { n: number; at: number; kind: string; data: Record<string, unknown> };
+const entryOf = (e: Wire): RecordEntry => ({ ...e.data, n: e.n, at: new Date(e.at).toISOString(), kind: e.kind });
+
+/** The record of a job this server took up; null when Orbit will not give it (it is not this server's to have). */
 export async function readRecord(orbit: HandsOrbit, job: OrbitJobRef): Promise<TakenUp | null> {
-    const { status, data } = await orbit.computerHands(job.jobId, 'record', { epoch: job.epoch });
-    if (status === 409 || status === 404) return null;
-    if (status !== 200 || data.ok !== true) throw new Error(`Orbit answered ${status} to the record`);
-    const entries = data.entries as { n: number; at: number; kind: string; data: Record<string, unknown> }[];
-    return {
-        entries: entries.map((e) => ({ ...e.data, n: e.n, at: new Date(e.at).toISOString(), kind: e.kind })),
-        steps: data.steps as TakenUp['steps'],
-    };
+    const taken: TakenUp = { entries: [], steps: [], earlier: [] };
+    for (let after: number | null = 0; after !== null;) {
+        const { status, data }: OrbitAnswer = await orbit.computerHands(job.jobId, 'record', { epoch: job.epoch, after });
+        if (status === 409 || status === 404) return null;
+        if (status !== 200 || data.ok !== true) throw new Error(`Orbit answered ${status} to the record`);
+        taken.entries.push(...(data.entries as Wire[]).map(entryOf));
+        if (after === 0) {
+            taken.steps = data.steps as TakenUp['steps'];
+            taken.earlier = (data.earlier as Wire[]).map(entryOf);
+        }
+        // A page that does not move on ends the reading
+        after = typeof data.next === 'number' && data.next > after ? data.next : null;
+    }
+    return taken;
 }

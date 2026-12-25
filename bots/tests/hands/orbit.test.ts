@@ -36,14 +36,21 @@ class FakeOrbit implements HandsOrbit {
 
     constructor(readonly computer: FakeComputer) {}
 
-    async computerHands(_jobId: string, route: 'step' | 'record', send: { body: Record<string, unknown> } | { epoch: number }) {
+    /** How many entries one page of the record carries. */
+    page = 500;
+    earlier: { n: number; at: number; kind: string; data: Record<string, unknown> }[] = [];
+
+    async computerHands(_jobId: string, route: 'step' | 'record', send: { body: Record<string, unknown> } | { epoch: number; after: number }) {
         if (this.down) throw new Error('ECONNREFUSED');
         const no = (reason: string) => ({ status: 409, data: { ok: false, reason } });
         if ('epoch' in send) {
             if (send.epoch !== this.job.ownerEpoch) return no('superseded');
-            const entries = [...this.record.values()].sort((a, b) => a.n - b.n);
-            const steps = this.computer.steps.map((s) => ({ stepId: s.id, kind: s.action.kind, state: s.action.kind === 'run' ? 'running' : 'done' }));
-            return { status: 200, data: { ok: true, entries: JSON.parse(JSON.stringify(entries)) as unknown, steps } };
+            const after = [...this.record.values()].sort((a, b) => a.n - b.n).filter((e) => e.n > send.after);
+            const entries = after.slice(0, this.page);
+            const steps = this.computer.steps.filter((s) => s.action.kind === 'run').map((s) => ({ stepId: s.id, kind: 'run', state: 'running' }));
+            const next = after.length > entries.length ? entries.at(-1)!.n : null;
+            const data = { ok: true, entries, next, steps: send.after ? [] : steps, earlier: send.after ? [] : this.earlier };
+            return { status: 200, data: JSON.parse(JSON.stringify(data)) as Record<string, unknown> };
         }
         const body = send.body as { epoch: number; generation: number; stepId: string; action: StepAction; entries: never[] };
         if (body.epoch !== this.job.ownerEpoch) return no('superseded');
@@ -80,6 +87,7 @@ async function server(orbit: FakeOrbit, extra: { refetch?: (name: string) => Pro
     const sent: { text: string; files: HandsFile[]; id: string }[] = [];
     const brick = new BrickHands({
         model: scripted,
+        earlier: taken?.earlier,
         computer: new OrbitComputer(orbit, job),
         record,
         chat: { say: (text, files, id) => void sent.push({ text, files, id }) },
@@ -204,6 +212,36 @@ describe('the loop on Orbit', () => {
         s.brick.say('go');
         await s.brick.idle();
         expect(existsSync(o.computer.path('second'))).toBe(true);
+    }, 20_000);
+
+    it('reads a long record page by page, and knows the files of earlier jobs', async () => {
+        const o = orbit();
+        o.page = 2;
+        const at = Date.now();
+        for (let n = 1; n <= 5; n++) o.record.set(n, { n, at, kind: 'message', data: { id: `m${n}`, text: `message ${n}`, files: [] } });
+        o.earlier = [{ n: 9, at, kind: 'file', data: { path: 'inbox/m0/old.mp3', sha256: 'f'.repeat(64), from: 'message m0' } }];
+        const s = await server(o);
+        await s.brick.takeUp(s.steps);
+        s.brick.say('what is on your computer?');
+        await s.brick.idle();
+        const read = JSON.stringify(s.model.seen[0]);
+        expect(read).toMatch(/message 1.*message 5/);
+        expect(read).toMatch(/inbox\/m0\/old\.mp3.*from message m0/);
+    }, 20_000);
+
+    it('wraps up before the record is full, and says so', async () => {
+        const o = orbit();
+        const at = Date.now();
+        for (let n = 1; n <= 4798; n++) o.record.set(n, { n, at, kind: 'step', data: {} });
+        const s = await server(o);
+        s.brick.say('go on');
+        await s.brick.idle();
+        await sleep(50);
+        expect(s.sent.map((x) => x.text)).toEqual([expect.stringMatching(/run very long/)]);
+        expect(s.model.seen.length).toBe(0);
+        // The message is not lost: the next job gets it
+        expect(s.brick.over).toBe(true);
+        expect(s.brick.unread()).toEqual([{ text: 'go on', files: [] }]);
     }, 20_000);
 
     it('asks again when Orbit does not answer, and writes the record when it is back', async () => {

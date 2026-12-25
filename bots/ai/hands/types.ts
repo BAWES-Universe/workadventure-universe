@@ -105,6 +105,8 @@ export interface HandsRecord {
     flush?(): Promise<void>;
     /** Another server has the job: what this one still had to say is that server's now. */
     readonly lost?: boolean;
+    /** Nearly no room is left: the work is wrapped up while its end can still be kept. */
+    readonly full?: boolean;
 }
 
 export class MemoryRecord implements HandsRecord {
