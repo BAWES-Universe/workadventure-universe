@@ -334,6 +334,41 @@ describe("SocketManager guide trips", () => {
             expect(sent(brick, "guideAnswerMessage")).toHaveLength(2);
         });
 
+        const askNamed = (room: GameRoom, guide: User, ...people: User[]) =>
+            socketManager.handleFollowRequestMessage(room, guide, {
+                leader: guide.id,
+                forceFollow: true,
+                people: people.map((person) => person.id),
+            });
+
+        it("asks the person who invited it by name from afar, and nobody else outside its bubble", async () => {
+            const { room, brick, visitor, first } = await createInvite();
+            socketManager.handleGuideAnswerMessage(room, visitor, come(brick));
+
+            ask(room, brick);
+            expect(sent(visitor, "followRequestMessage")).toHaveLength(0);
+
+            askNamed(room, brick, visitor, first);
+            expect(sent(visitor, "followRequestMessage")).toHaveLength(1);
+            expect(sent(first, "followRequestMessage")).toHaveLength(0);
+
+            answerYes(room, visitor, brick);
+            expect(visitor.following).toBe(brick);
+        });
+
+        it("leaves the followers of the bubble they are leaving alone", async () => {
+            const { room, brick, leader, first, second } = await createInvite();
+            ask(room, leader);
+            answerYes(room, second, leader);
+            socketManager.handleGuideAnswerMessage(room, first, come(brick));
+            askNamed(room, brick, first);
+
+            answerYes(room, first, brick);
+
+            expect(first.following).toBe(brick);
+            expect(second.following).toBe(leader);
+        });
+
         it("cannot invite a person, only a Brick", async () => {
             const { room, leader, visitor } = await createInvite();
 

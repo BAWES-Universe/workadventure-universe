@@ -29,17 +29,19 @@ vi.mock("../../../src/front/Components/Guide/BrickFace.svelte", async () => ({
     default: (await import("../Chat/stubs/Empty.svelte")).default,
 }));
 vi.mock("../../../src/front/Stores/CameraTilesClearStore", () => ({
-    cameraTilesClearStore: { subscribe: (run: (value: number) => void) => (run(0), () => undefined) },
+    cameraTilesClearStore: { subscribe: (run: (value: number) => void) => (run(200), () => undefined) },
 }));
+/** Whether the phone's chat sheet is up. */
+const sheet = vi.hoisted(() => ({ up: false }));
 vi.mock("../../../src/front/Stores/ChatStore", () => ({
-    chatVisibilityStore: { subscribe: (run: (value: boolean) => void) => (run(false), () => undefined) },
+    chatVisibilityStore: { subscribe: (run: (value: boolean) => void) => (run(sheet.up), () => undefined) },
 }));
 vi.mock("../../../src/front/Chat/ChatSidebarWidthStore", () => ({
     chatFloatInsetStore: { subscribe: (run: (value: number) => void) => (run(0), () => undefined) },
     chatSidebarWidthStore: { subscribe: (run: (value: number) => void) => (run(0), () => undefined) },
 }));
 vi.mock("../../../src/front/Chat/ChatSheetStore", () => ({
-    chatSheetLayoutStore: { subscribe: (run: (value: boolean) => void) => (run(false), () => undefined) },
+    chatSheetLayoutStore: { subscribe: (run: (value: boolean) => void) => (run(sheet.up), () => undefined) },
 }));
 
 import GuideCard from "../../../src/front/Components/Guide/GuideCard.svelte";
@@ -106,6 +108,21 @@ describe("the guide's card", () => {
             expect(get(guideTripStore)).toBeUndefined();
         }
     );
+
+    it.each([
+        ["under the row of camera tiles", false, "200px"],
+        ["over the camera tiles with the phone's chat sheet up", true, "0px"],
+    ])("goes %s", async (_, up, clear) => {
+        component.$destroy();
+        sheet.up = up;
+        component = new GuideCard({ target });
+        sheet.up = false;
+        await show(GuideTripState.GUIDE_GOING);
+
+        const holder = target.querySelector<HTMLElement>(".guide-holder");
+        expect(holder?.style.getPropertyValue("--tiles-clear")).toBe(clear);
+        expect(holder?.classList.contains("over-tiles")).toBe(up);
+    });
 
     it("says Stop in words, not an X, while it is still coming", async () => {
         await show(GuideTripState.GUIDE_COMING);

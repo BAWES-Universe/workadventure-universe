@@ -9,6 +9,7 @@ import {
     followRoleStore,
     followStateStore,
     followUsersStore,
+    guideTripStore,
     receiveGuideTrip,
 } from "../../Stores/FollowStore";
 import { iframeListener } from "../../Api/IframeListener";
@@ -20,7 +21,11 @@ export class FollowManager {
     constructor(private connection: RoomConnection, private remotePlayersRepository: RemotePlayersRepository) {
         this.subscriptions.push(
             this.connection.followRequestMessageStream.subscribe((followRequestMessage) => {
-                if (localUserStore.getIgnoreFollowRequests()) {
+                // The guide of the trip on screen is let through: that walk was asked for.
+                const trip = get(guideTripStore);
+                const guiding =
+                    trip?.guide === followRequestMessage.leader && trip.state !== "arrived" && trip.state !== "left";
+                if (localUserStore.getIgnoreFollowRequests() && !guiding) {
                     return;
                 }
                 // Already leading or following: the request is left unanswered. A new question replaces an old one.

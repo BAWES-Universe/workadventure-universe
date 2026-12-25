@@ -27,6 +27,9 @@
             ? $chatSidebarWidthStore + $chatFloatInsetStore
             : 0;
 
+    // With the chat sheet up on a phone, the camera tiles stand in the space above it: the card goes over them.
+    $: overTiles = $chatVisibilityStore && $chatSheetLayoutStore;
+
     // Warnings go first and a person card keeps its place: this card moves out of their way.
     onMount(() => {
         const look = () => {
@@ -96,7 +99,10 @@
     bind:this={holder}
     class="guide-holder"
     class:by-chat={chatEdge > 0}
-    style="--tiles-clear: {$cameraTilesClearStore}px; --chat-edge: {chatEdge}px; --below: {below}px; --beside: {beside}px"
+    class:over-tiles={overTiles}
+    style="--tiles-clear: {overTiles
+        ? 0
+        : $cameraTilesClearStore}px; --chat-edge: {chatEdge}px; --below: {below}px; --beside: {beside}px"
 >
     {#if trip && words}
         <div
@@ -150,6 +156,10 @@
         display: flex;
         justify-content: center;
         pointer-events: none;
+    }
+    /* The tiles are drawn at z-index 20. The person card takes the same layer and comes later, so it stays over. */
+    .guide-holder.over-tiles {
+        z-index: 21;
     }
     /* A person card at the right, on a computer. */
     .guide-holder {

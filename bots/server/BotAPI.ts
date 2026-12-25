@@ -1324,7 +1324,7 @@ export class BotAPI {
                     since === undefined
                         ? await this.botManager.syncVisitingBrick(roomId, person, ending ? undefined : position, !ending)
                         : await this.botManager.syncVisitingBrick(roomId, person, position, true, since);
-                res.json({ present: answer.botId !== null, ...(answer.reason ? { reason: 'reason' in answer ? answer.reason : undefined } : {}) });
+                res.json({ present: answer.botId !== null, ...(answer.reason ? { reason: answer.reason } : {}) });
             } catch (error) {
                 console.error('[BotAPI] Error syncing a visiting Brick:', error instanceof Error ? error.message : error);
                 res.status(500).json({ error: 'Could not put the Brick on the map' });

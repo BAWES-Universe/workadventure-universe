@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
+import { Subject } from "rxjs";
 import { FOLLOW_REQUEST_TIMEOUT_MS } from "@workadventure/shared-utils";
 import { GuideTripReason, GuideTripState } from "@workadventure/messages";
 // vi.mock() calls are hoisted above these imports: the store loads without the game and the popups.
@@ -17,6 +18,7 @@ import {
     followStateStore,
     followUsersStore,
 } from "../../../src/front/Stores/FollowStore";
+import { FollowManager } from "../../../src/front/Phaser/Game/FollowManager";
 
 const connection = vi.hoisted(() => ({ emitGuideStop: vi.fn(), emitFollowAbort: vi.fn() }));
 vi.mock("../../../src/front/Phaser/Game/GameManager", () => ({
@@ -25,6 +27,13 @@ vi.mock("../../../src/front/Phaser/Game/GameManager", () => ({
 vi.mock("../../../src/front/Components/PopUp/PopUpFollow.svelte", () => ({ default: {} }));
 vi.mock("../../../src/front/Stores/PopupStore", () => ({
     popupStore: { addPopup: vi.fn(), removePopup: vi.fn() },
+}));
+
+vi.mock("../../../src/front/Connection/LocalUserStore", () => ({
+    localUserStore: { getIgnoreFollowRequests: () => true },
+}));
+vi.mock("../../../src/front/Api/IframeListener", () => ({
+    iframeListener: { registerAnswerer: vi.fn(), unregisterAnswerer: vi.fn() },
 }));
 
 const bossman = { userId: 2, name: "Bossman Tester" };
@@ -279,5 +288,54 @@ describe("a guided trip", () => {
         followUsersStore.endFromLeader(7, 1);
 
         expect(get(followNoteStore)).toMatchObject({ kind: "stoppedLeading" });
+    });
+});
+
+describe("with follow requests ignored", () => {
+    beforeEach(() => {
+        followUsersStore.stopFollowing();
+        clearGuide();
+    });
+
+    function manager() {
+        const followRequestMessageStream = new Subject<{ leader: number; forceFollow: boolean }>();
+        const quiet = new Subject();
+        const streams = {
+            followRequestMessageStream,
+            followConfirmationMessageStream: quiet,
+            followAbortMessageStream: quiet,
+            guideTripMessageStream: quiet,
+            emitFollowConfirmation: vi.fn(),
+            emitFollowAbort: vi.fn(),
+        };
+        new FollowManager(
+            streams as unknown as ConstructorParameters<typeof FollowManager>[0],
+            { getPlayers: () => new Map() } as unknown as ConstructorParameters<typeof FollowManager>[1]
+        );
+        return { ask: (leader: number) => followRequestMessageStream.next({ leader, forceFollow: true }), streams };
+    }
+
+    it("still takes the request of the guide whose trip is on screen, and nobody else's", () => {
+        const { ask, streams } = manager();
+        ask(7);
+        receiveGuideTrip(
+            {
+                guide: 7,
+                person: 1,
+                tripId: "trip",
+                state: GuideTripState.GUIDE_GOING,
+                reason: GuideTripReason.GUIDE_NO_REASON,
+                place: "Stage",
+                x: 0,
+                y: 0,
+            },
+            "Nora"
+        );
+        ask(8);
+        expect(streams.emitFollowConfirmation).not.toHaveBeenCalled();
+
+        ask(7);
+        expect(streams.emitFollowConfirmation).toHaveBeenCalledWith(7);
+        expect(get(followStateStore)).toBe("active");
     });
 });

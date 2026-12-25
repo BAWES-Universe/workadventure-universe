@@ -1262,10 +1262,17 @@ export class SocketManager {
     }
 
     handleFollowRequestMessage(room: GameRoom, user: User, message: FollowRequestMessage) {
-        // Everyone else in the bubble is asked at once, or only the people named. Remember who, so that cancelling
-        // (or the time running out) reaches the same people and a late answer is ignored.
+        // Everyone else in the bubble is asked at once, or only the people named. A guide can also name someone who
+        // invited it, wherever they are. Remember who, so that cancelling (or the time running out) reaches the same
+        // people and a late answer is ignored.
         const others = user.group?.getUsers().filter((currentUser) => currentUser !== user) ?? [];
-        const named = message.people?.length ? others.filter((other) => message.people.includes(other.id)) : undefined;
+        let named: User[] | undefined;
+        if (message.people?.length) {
+            const invited = [...user.guideInvitedBy]
+                .map((id) => room.getUserById(id))
+                .filter((person): person is User => person !== undefined && !others.includes(person));
+            named = [...others, ...invited].filter((other) => message.people.includes(other.id));
+        }
         user.startFollowRequest(named ?? others);
         const request: ServerToClientMessage = {
             message: {
@@ -1360,7 +1367,9 @@ export class SocketManager {
 
         // By security, we look at the group leader. If the group leader is NOT the leader in the message,
         // everybody should stop following the group leader (to avoid having 2 group leaders)
-        if (user?.group?.leader && user?.group?.leader !== leader) {
+        // Someone who leaves their bubble to go with a guide they invited leaves its leader's followers alone.
+        const leavingForGuide = leader.guideInvitedBy.has(user.id) && leader.group !== user.group;
+        if (!leavingForGuide && user?.group?.leader && user?.group?.leader !== leader) {
             user?.group?.leader?.stopLeading();
         }
 

@@ -249,6 +249,35 @@ describe('a Brick guiding someone', () => {
         ]);
     });
 
+    it('asks only the one who accepted its offer to follow, by name', async () => {
+        const world = await room('homed');
+        await world.lead(STAGE, { tripId: 'offer-1' });
+
+        expect(world.requests()).toEqual([expect.objectContaining({ people: [1] })]);
+    });
+
+    it('asks them again once they are close, although they stay in another bubble', async () => {
+        const world = await room('homed');
+        world.noBubble = true;
+        await world.lead(STAGE, { tripId: 'offer-1' });
+        await world.run(2);
+        await world.letGo();
+        const stoppedAt = { ...world.at() };
+
+        // Closer than before, but still too far to be pulled along
+        world.asker.position = { x: stoppedAt.x - 300, y: stoppedAt.y };
+        await world.run(2);
+        world.asker.position = { x: stoppedAt.x - 250, y: stoppedAt.y };
+        await world.run(2);
+        expect(world.requests()).toHaveLength(1);
+
+        world.asker.position = { x: stoppedAt.x - 30, y: stoppedAt.y };
+        await world.run(12);
+
+        expect(world.requests()[1]).toEqual(expect.objectContaining({ people: [1] }));
+        expect(world.states().at(-1)).toBe(GuideTripState.GUIDE_ARRIVED);
+    });
+
     it('never walks on alone, and goes back after waiting as long as the limit says', async () => {
         const world = await room('homed');
         await world.lead(STAGE);

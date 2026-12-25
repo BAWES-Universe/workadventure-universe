@@ -1034,7 +1034,6 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
     assignment?: number;
 };
 
-
 export type BrickLeaveAnswer =
     | {
           left: true;
@@ -1048,6 +1047,7 @@ export type BrickLeaveAnswer =
           told?: boolean;
       }
     | { left: false; reason: 'not_visiting' | 'not_allowed' };
+
 export class AdminApiService {
     private adminApiUrl: string;
     // Cache for room metadata (room URL -> metadata, cached for 5 minutes)

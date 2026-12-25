@@ -300,7 +300,8 @@ export class GuideTrip {
             if (gap > GUIDE_WAIT_DISTANCE) this.askedAgainAt = null;
             else if (now - this.askedAgainAt >= GUIDE_FOLLOW_ANSWER_MS) this.goOn();
         } else if (
-            inBubble &&
+            // One who accepted its offer may stay in another bubble, and is asked from there once close again
+            (inBubble || (this.asker.tripId !== undefined && gap <= GUIDE_WAIT_DISTANCE)) &&
             (gap <= this.widestGap - CLOSER_STEP || gap <= BESIDE_DISTANCE) &&
             now - this.stillSince >= GUIDE_STILL_MS &&
             now - this.waitingSince >= GUIDE_STILL_MS
@@ -577,9 +578,12 @@ export class GuideTrip {
         if (this.phase !== 'over') console.log(`[Guide] Trip ended: ${reason}`);
     }
 
-    /** Who is asked to follow: everyone in the bubble (an empty list), but for a visiting Brick only its owner. */
+    /**
+     * Who is asked to follow: everyone in the bubble (an empty list), but only the asker for a visiting Brick or an
+     * accepted offer.
+     */
     private followers(): number[] {
-        return this.host.owner()?.visiting ? [this.asker.userId] : [];
+        return this.asker.tripId || this.host.owner()?.visiting ? [this.asker.userId] : [];
     }
 
     private askToFollow(people: number[]): void {
