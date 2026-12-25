@@ -13,10 +13,11 @@ export interface ClaudeMessage {
 const DATA_URL = /^data:([^;,]+);base64,(.*)$/s;
 
 function contentBlocks(content: unknown): Block[] {
-    if (typeof content === 'string') return content ? [{ type: 'text', text: content }] : [];
+    // Claude refuses a text block of white space only
+    if (typeof content === 'string') return content.trim() ? [{ type: 'text', text: content }] : [];
     if (!Array.isArray(content)) return [];
     return content.flatMap((part: any): Block[] => {
-        if (part?.type === 'text') return part.text ? [{ type: 'text', text: part.text }] : [];
+        if (part?.type === 'text') return part.text?.trim() ? [{ type: 'text', text: part.text }] : [];
         const url: string | undefined = part?.type === 'image_url' ? part.image_url?.url : undefined;
         if (!url) return [];
         const data = DATA_URL.exec(url);

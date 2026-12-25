@@ -138,6 +138,7 @@ import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClie
 import { priceCall } from './pricing/costing';
 import type { HandsExtras } from './hands/types';
 import { HandsUse, type HandsAsk } from './hands/use';
+import { ModelResting } from './hands/types';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
@@ -1163,9 +1164,7 @@ export class AIService {
         if (resolved.resting) {
             // Its key is down and its owner chose Stop replying: the one fixed line, as a reply says it, and no call
             this.restingLines.add(resolved.line.trim());
-            yield { content: resolved.line, done: false };
-            yield { content: '', done: true };
-            return;
+            throw new ModelResting(resolved.line);
         }
         const live = resolved as Extract<ResolvedProvider, { resting: false }>;
         const config = live.config;
@@ -1249,7 +1248,10 @@ export class AIService {
         };
     }
 
-    /** One reply's row for all the calls of one answer, and how the person's own key did. Nothing when no call ran. */
+    /**
+     * One reply's row for all the calls of one answer, and how the person's own key did. Nothing when no call ran. This is today's
+     * charging unchanged, not the agreed way of counting computer work: each call's tokens are also kept in the job's record.
+     */
     async recordHandsAnswer(ask: HandsAsk, use: HandsUse, runId?: string): Promise<void> {
         if (!use.route) return;
         const { config, ownKey, forOthers } = use.route;

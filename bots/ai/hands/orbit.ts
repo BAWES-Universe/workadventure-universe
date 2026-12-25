@@ -166,6 +166,22 @@ export class OrbitRecord implements HandsRecord {
         return this.held >= NEARLY_FULL;
     }
 
+    /**
+     * What was written before this job existed and is still open: kept under its own numbers, so what names an entry by its number
+     * (the last rest, a message) still does. `used`: the highest number already given.
+     */
+    carry(entries: readonly RecordEntry[], used: number): void {
+        for (const entry of entries) {
+            this.entries.push(entry);
+            const wire = toKeep(entry);
+            if (!wire) continue;
+            this.held++;
+            this.waiting.push(wire);
+        }
+        this.next = Math.max(this.next, used + 1);
+        void this.flush();
+    }
+
     /** Resolves when what was added before it is in Orbit, or Orbit cannot be reached for now. */
     flush(): Promise<void> {
         this.writing = this.writing.then(() => this.write());

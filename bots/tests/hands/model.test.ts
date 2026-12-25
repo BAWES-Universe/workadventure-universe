@@ -45,6 +45,17 @@ describe('a kept conversation', () => {
         expect(claudeMessages([{ role: 'assistant', content: 'Hello.' }], (n) => n).map((m) => m.role)).toEqual(['user', 'assistant']);
     });
 
+    it('leaves out a turn of line breaks only beside a call, which Claude would refuse', () => {
+        const [, reply] = claudeMessages(
+            [
+                { role: 'user', content: 'go' },
+                { role: 'assistant', content: '\n\n', tool_calls: [{ id: 'a', type: 'function', function: { name: 'run', arguments: '{}' } }] },
+            ],
+            (n) => n,
+        );
+        expect(reply.content.map((block: any) => block.type)).toEqual(['tool_use']);
+    });
+
     it('takes the place of the message and the steps, with the reasoning only where it is wanted', () => {
         const steps = { steps: [], conversation };
         expect(messagesAfterSystem('ignored', steps, { reasoning: true })).toBe(conversation);

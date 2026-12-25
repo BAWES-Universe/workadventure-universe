@@ -68,8 +68,8 @@ describe('the host of the Brick’s own work', () => {
         expect(jobs()).toBe(1);
         expect(existsSync(o.computer.path('built'))).toBe(true);
         await sleep(50);
-        // What was said before the job existed is in its record
-        expect([...o.record.values()].filter((e) => e.kind === 'message').map((e) => e.data.text)).toEqual(['hi', 'build it']);
+        // What started the job is in its record; talk that was already answered is the chat's history, not this job's
+        expect([...o.record.values()].filter((e) => e.kind === 'message').map((e) => e.data.text)).toEqual(['build it']);
         await h.host.tick();
         expect(actions).toContain('finish');
         expect(h.host.holds('b', '!dm:x')).toBe(false);

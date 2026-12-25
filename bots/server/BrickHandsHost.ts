@@ -153,9 +153,9 @@ const NO_JOB: Record<string, string> = {
 
 /** A job waiting its turn, by why. */
 const WAITING: Record<string, string> = {
-    turn: 'your computer is finishing other work first; this is next in line',
-    busy: 'every computer is busy just now; this is in line',
-    pool: 'every computer is busy just now; this is in line',
+    turn: 'your computer is finishing other work first, so this has not started and will not start by itself: tell them to ask again a little later',
+    busy: 'every computer is busy just now, so this has not started and will not start by itself: tell them to ask again a little later',
+    pool: 'every computer is busy just now, so this has not started and will not start by itself: tell them to ask again a little later',
 };
 
 const ended = (status: string): boolean => status === 'done' || status === 'failed' || status === 'stopped';
@@ -167,33 +167,41 @@ function causeOf(job: OrbitJob): Cause {
     return job.status === 'done' ? 'closed' : 'person';
 }
 
-/** The record before there is a job, and Orbit's once there is one: the loop writes to it either way. */
+/**
+ * The record before there is a job, and Orbit's once there is one: the loop writes to it either way, and reads everything it wrote.
+ * A new job gets only what is still open (since the last rest), so one job's record never carries a whole day.
+ */
 class LaterRecord implements HandsRecord {
-    private inner: MemoryRecord | OrbitRecord = new MemoryRecord();
+    private inner: MemoryRecord | OrbitRecord;
+    readonly entries: RecordEntry[];
 
     constructor(restored?: OrbitRecord) {
-        if (restored) this.inner = restored;
-    }
-
-    get entries(): readonly RecordEntry[] {
-        return this.inner.entries;
+        this.inner = restored ?? new MemoryRecord();
+        this.entries = [...this.inner.entries];
     }
 
     add(kind: string, data: Record<string, unknown>): number {
-        return this.inner.add(kind, data);
+        const n = this.inner.add(kind, data);
+        this.entries.push(this.inner.entries.at(-1)!);
+        return n;
     }
 
-    /** The job is over or given back: what was written stays here, for the loop and for the job that comes next. */
+    private get used(): number {
+        return this.entries.at(-1)?.n ?? 0;
+    }
+
+    /** The job is over or given back: what comes next is written here, for the loop and for the job that comes next. */
     detach(): void {
-        if (!(this.inner instanceof OrbitRecord)) return;
-        const memory = new MemoryRecord();
-        memory.entries.push(...this.inner.entries);
-        this.inner = memory;
+        if (this.inner instanceof OrbitRecord) this.inner = new MemoryRecord(this.used);
     }
 
-    /** What was written before the job existed goes to it, under the same numbers. */
+    /** What is still open goes to the new job, under the same numbers. */
     adopt(record: OrbitRecord): void {
-        for (const { n: _n, at: _at, kind, ...data } of this.inner.entries) record.add(kind, data);
+        const rested = this.entries.map((entry) => entry.kind).lastIndexOf('rest');
+        const read = Number(this.entries[rested]?.upTo ?? 0);
+        // And a message that was waiting when the work came to rest, which nobody has read
+        const open = this.entries.filter((entry, at) => at > rested || (entry.kind === 'message' && entry.n > read));
+        record.carry(open, this.used);
         this.inner = record;
     }
 
@@ -222,7 +230,7 @@ interface Session {
     computer?: OrbitComputer;
     claiming?: Promise<OrbitComputer>;
     /** The job is being closed: a step waits for that, and then makes a new one. */
-    closing?: Promise<void>;
+    closing?: Promise<unknown>;
     /** What the job in Orbit was last seen as, so a press is passed on once. */
     pressed: 'go' | 'paused' | 'taken over';
     beat: number;
@@ -238,6 +246,8 @@ export class BrickHandsHost {
     /** Jobs being taken up now, and jobs whose Brick cannot be served here, since when. */
     private readonly taking = new Set<string>();
     private readonly unserved = new Map<string, number>();
+    /** Job endings Orbit has not taken yet: sent again until it does, and such a job is not taken up. */
+    private readonly owed = new Map<string, () => Promise<unknown>>();
     private timer: ReturnType<typeof setInterval> | undefined;
 
     constructor(private readonly deps: HostDeps) {}
@@ -258,20 +268,50 @@ export class BrickHandsHost {
     /** A message in a chat. Messages of one chat are taken in the order they came. */
     say(where: HandsWhere, text: string, files: Attachment[] = []): Promise<boolean> {
         return this.inOrder(`${where.botId}:${where.room}`, async (key) => {
-            let session = this.sessions.get(key);
-            if (!session || session.brick.over) {
-                const brick = await this.deps.brick(where);
-                if (!brick) return false;
-                // Taken only now that there is somewhere for them to go
-                const unread = session?.brick.unread() ?? [];
-                session = this.open(key, where, brick);
-                for (const one of unread) session.brick.say(one.text, one.files);
-            }
+            const session = await this.live(key, where);
+            if (!session) return false;
             session.title = text.trim().slice(0, TITLE_MOST) || session.title;
             session.idleSince = Date.now();
             session.brick.say(text, files);
             return true;
         });
+    }
+
+    /** The chat's loop, or a new one for one that is over. Null when this Brick cannot be served here. */
+    private async live(key: string, where: HandsWhere): Promise<Session | null> {
+        const old = this.sessions.get(key);
+        if (old && !old.brick.over) return old;
+        const brick = await this.deps.brick(where);
+        if (!brick) return null;
+        // Taken only now that there is somewhere for them to go
+        const unread = !old ? [] : old.brick.filled ? await this.retire(old) : old.brick.unread();
+        const session = this.open(key, where, brick);
+        for (const one of unread) session.brick.say(one.text, one.files);
+        return session;
+    }
+
+    /** A record with no room left ends its job. What waits to be read is returned, for a loop with a new job. */
+    private async retire(session: Session): Promise<{ text: string; files: Attachment[] }[]> {
+        const job = session.job;
+        if (job) {
+            await session.record.flush().catch(() => undefined);
+            await this.settle(job.jobId, () =>
+                this.deps.orbit.computerJobAction(job.botId, job.jobId, { action: 'finish', epoch: job.epoch, outcome: 'done' }),
+            );
+        }
+        const unread = session.brick.unread();
+        this.drop(session);
+        return unread;
+    }
+
+    private async settle(jobId: string, send: () => Promise<unknown>): Promise<void> {
+        this.owed.set(jobId, send);
+        try {
+            await send();
+            this.owed.delete(jobId);
+        } catch (error) {
+            this.warn('Orbit did not take the end of a job yet', error);
+        }
     }
 
     /** Whether this chat's messages are this host's: a loop is going, or has a computer job. */
@@ -313,7 +353,8 @@ export class BrickHandsHost {
                 session.looking = false;
             }
         });
-        await Promise.all([...looks, this.takeUpLeft().catch((error: unknown) => this.warn('Could not look for jobs left behind', error))]);
+        const again = [...this.owed].map(([jobId, send]) => this.settle(jobId, send));
+        await Promise.all([...looks, ...again, this.takeUpLeft().catch((error: unknown) => this.warn('Could not look for jobs left behind', error))]);
     }
 
     private inOrder<T>(key: string, work: (key: string) => Promise<T>): Promise<T> {
@@ -449,13 +490,16 @@ export class BrickHandsHost {
     }
 
     /** The computer is given back. The job stays held if Orbit will not take that, and it is tried again. */
-    private close(session: Session, job: OrbitJobRef, body: Record<string, unknown>): Promise<void> {
-        session.closing = (async () => {
+    private close(session: Session, job: OrbitJobRef, body: Record<string, unknown>): Promise<boolean> {
+        const closing = (async () => {
             await session.record.flush().catch(() => undefined);
             const answer = await this.act(job, { action: 'finish', epoch: job.epoch, ...body });
-            if (answer && answer.ok !== false && session.job === job) this.detach(session);
+            if (!answer || answer.ok === false) return false;
+            if (session.job === job) this.detach(session);
+            return true;
         })().finally(() => (session.closing = undefined));
-        return session.closing;
+        session.closing = closing;
+        return closing;
     }
 
     private async watch(session: Session): Promise<void> {
@@ -463,6 +507,13 @@ export class BrickHandsHost {
         const now = Date.now();
         const { restMs, idleMs, beatMs } = this.timing;
         if (brick.working) session.idleSince = now;
+        if (brick.over && brick.filled)
+            return this.inOrder(session.key, async (key) => {
+                if (this.sessions.get(key) !== session) return;
+                const unread = await this.retire(session);
+                const next = unread.length > 0 ? await this.live(key, session.where) : null;
+                for (const one of unread) next?.brick.say(one.text, one.files);
+            });
         if (!job) {
             if (brick.over) return this.drop(session);
             if (brick.working || session.claiming) return;
@@ -470,7 +521,7 @@ export class BrickHandsHost {
             if (session.jobId && (brick.resting || brick.stalled) && now - session.idleSince >= restMs) {
                 const jobId = session.jobId;
                 session.jobId = undefined;
-                await this.deps.orbit.cancelHandsJob(session.where, jobId);
+                await this.settle(jobId, () => this.deps.orbit.cancelHandsJob(session.where, jobId));
             } else if (!session.jobId && brick.resting && now - session.idleSince >= idleMs) this.drop(session);
             return;
         }
@@ -499,16 +550,20 @@ export class BrickHandsHost {
         }
         if (pressed !== 'go' || brick.working) return;
         // Finished work ends its job, so the computer is backed up and can rest
-        if (brick.resting && now - session.idleSince >= restMs) return this.close(session, job, { outcome: 'done' });
+        if (brick.resting && now - session.idleSince >= restMs) return void (await this.close(session, job, { outcome: 'done' }));
         // Work that nothing is doing keeps no computer: after as long as a job nobody answers, it is given back, and the loop remembers what is left
-        if (brick.stalled && now - session.idleSince >= (session.answerMs ?? idleMs))
-            return this.close(session, job, { outcome: 'failed', why: 'The Brick could not go on with it.' });
+        if (brick.stalled && now - session.idleSince >= (session.answerMs ?? idleMs)) {
+            // The loop has said what is wrong, unless the chat would not take it: then Universe's own word about the job is wanted
+            const heard = !brick.unheard;
+            if ((await this.close(session, job, { outcome: 'failed', why: 'The Brick could not go on with it.' })) && heard)
+                await this.settle(job.jobId, () => this.deps.orbit.handsEndingTold(job.jobId, 'failed'));
+        }
     }
 
     private async takeUpLeft(): Promise<void> {
         const held = new Set([...this.sessions.values()].map((session) => session.jobId));
         for (const row of await this.deps.orbit.handsRunningJobs()) {
-            if (held.has(row.jobId) || this.taking.has(row.jobId)) continue;
+            if (held.has(row.jobId) || this.taking.has(row.jobId) || this.owed.has(row.jobId)) continue;
             // On its own: a computer that is slow to wake holds up nobody else
             this.taking.add(row.jobId);
             void this.takeUp(row)

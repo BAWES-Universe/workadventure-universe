@@ -17,6 +17,7 @@ import { backedOnly, describe, givenBy, type Backing, type Measured, unsupported
 import { HANDS_RULES, HANDS_TOOLS } from './tools';
 import {
     StepRefused,
+    ModelResting,
     type ComputerStep,
     type EndedWhy,
     type HandsChat,
@@ -125,6 +126,8 @@ interface Answer {
     error?: string;
     /** `refused`: the same request would be turned down again. `down`: worth asking again. */
     failed?: 'refused' | 'down' | 'no';
+    /** The Brick stopped replying: the line it says instead. */
+    resting?: string;
 }
 
 /** A command left running in the background. */
@@ -317,6 +320,7 @@ export class BrickHands {
     private holds = 0;
     /** The last message the loop has read, by its entry in the record: what `rest` covers. */
     private readUpTo = 0;
+    private ranOut = false;
     /** Clicks whose page changed after a yes, by what was named. A message starts the count again. */
     private readonly changed = new Map<string, number>();
     /** Why the model was last called: each step it leads to is counted under it. */
@@ -395,6 +399,16 @@ export class BrickHands {
     /** Nothing more happens here: the job is another server's, it is over, or its record is full. */
     get over(): boolean {
         return this.control === 'gone';
+    }
+
+    /** It ended because its record has no room left. */
+    get filled(): boolean {
+        return this.control === 'gone' && this.ranOut;
+    }
+
+    /** Words the chat has not taken yet. */
+    get unheard(): boolean {
+        return this.unsent.length > 0;
     }
 
     /** What was said here and never read, for the loop that takes over. */
@@ -1096,6 +1110,7 @@ export class BrickHands {
         let reasoning = '';
         let meta: AIStreamChunk['metadata'];
         let failed: string | undefined;
+        let resting: string | undefined;
         const calls = new Map<string, { id: string; name: string; arguments: string }>();
         try {
             for await (const chunk of this.options.model.stream(system, turns, offered, this.call.signal, purpose)) {
@@ -1120,7 +1135,8 @@ export class BrickHands {
                 }
             }
         } catch (error) {
-            if (!this.call.signal.aborted) failed = error instanceof Error ? error.message : String(error);
+            if (error instanceof ModelResting) resting = error.line;
+            else if (!this.call.signal.aborted) failed = error instanceof Error ? error.message : String(error);
         }
         const cut = this.call.signal.aborted;
         if (!cut && meta?.error) failed = meta.errorText ?? 'the model did not answer';
@@ -1147,6 +1163,7 @@ export class BrickHands {
             cut,
             truncated: meta?.truncated === true,
             ...(failed ? { error: failed, failed: kind } : {}),
+            ...(resting ? { resting } : {}),
         };
     }
 
@@ -1689,6 +1706,7 @@ export class BrickHands {
             if (record.full) {
                 // This job is over: what comes next is a new job, with a new record
                 await this.tell(words.recordFull, []);
+                this.ranOut = true;
                 this.control = 'gone';
                 for (const job of this.jobs.values()) if (!job.done) void this.end(job.step);
                 return;
@@ -1765,6 +1783,11 @@ export class BrickHands {
             this.doing = purpose.replace(/ /g, '_');
             const answer = await this.ask(purpose);
             if (answer.cut) continue;
+            if (answer.resting) {
+                await this.tell(answer.resting, []);
+                this.unfinished = true;
+                return;
+            }
             if (answer.error) {
                 record.add('failed', { error: answer.error });
                 if (answer.failed === 'refused' && refusals < 2 && this.takeOutRefused(answer.error)) {

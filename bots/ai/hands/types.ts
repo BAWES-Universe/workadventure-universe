@@ -84,6 +84,13 @@ export type StepRefusal =
     | 'not_found'
     | 'failed';
 
+/** The Brick stopped replying (its key is down, as its owner chose): the fixed line is said, and what was asked is not finished. */
+export class ModelResting extends Error {
+    constructor(readonly line: string) {
+        super('the model is resting');
+    }
+}
+
 export class StepRefused extends Error {
     constructor(
         readonly reason: StepRefusal,
@@ -155,8 +162,11 @@ export interface HandsRecord {
 export class MemoryRecord implements HandsRecord {
     readonly entries: RecordEntry[] = [];
 
+    /** `after`: the last number already used elsewhere, so that no number is given twice. */
+    constructor(private readonly after = 0) {}
+
     add(kind: string, data: Record<string, unknown>): number {
-        const n = (this.entries.at(-1)?.n ?? 0) + 1;
+        const n = (this.entries.at(-1)?.n ?? this.after) + 1;
         this.entries.push({ ...data, n, at: new Date().toISOString(), kind });
         return n;
     }

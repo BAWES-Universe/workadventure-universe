@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BrickHands, type BrickHandsOptions } from '../../ai/hands/BrickHands';
 import { unsupported } from '../../ai/hands/facts';
-import { StepRefused, MemoryRecord, type HandsModel, type HandsFile, type StepComputer, type Turn } from '../../ai/hands/types';
+import { ModelResting, StepRefused, MemoryRecord, type HandsModel, type HandsFile, type StepComputer, type Turn } from '../../ai/hands/types';
 import { FakeComputer } from './FakeComputer';
 
 type Reply = { content?: string; calls?: [string, Record<string, unknown>][]; delayMs?: number; tooLong?: boolean };
@@ -36,6 +36,10 @@ class ScriptedModel implements HandsModel {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const until = async (check: () => boolean) => {
+    for (let i = 0; i < 300 && !check(); i++) await sleep(20);
+    expect(check()).toBe(true);
+};
 const results = (turns: any[]) => turns.filter((t) => t.role === 'tool').map((t) => t.content as string);
 
 /** The start of a picture: as much as is read of one before it goes to a model. */
@@ -381,6 +385,20 @@ describe('the Brick with its computer: the loop', () => {
             ['a minor fix in the code', true],
         ];
         for (const [text, fine] of cases) expect(unsupported(text, song).length === 0, text).toBe(fine);
+    });
+
+    it('a key that rests mid-work: the fixed line is said, and the work is not counted as finished', async () => {
+        const { brick, model, sent } = make();
+        model.script.push(
+            () => ({ calls: [['run', { command: 'true' }]] }),
+            () => {
+                throw new ModelResting('I cannot answer just now.');
+            },
+        );
+        brick.say('build it');
+        await until(() => sent.length > 0 && !brick.working);
+        expect(sent.map((m) => m.text)).toEqual(['I cannot answer just now.']);
+        expect(brick.stalled).toBe(true);
     });
 
     it('stops working when Orbit says another server has the job', async () => {
