@@ -3,6 +3,7 @@
  */
 
 import { BotClient } from '../client/BotClient';
+import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 import type { SpaceUser } from '@workadventure/messages';
 import { PositionMessage_Direction } from '@workadventure/messages';
@@ -219,6 +220,12 @@ export abstract class BaseBehavior {
         const identifier = this.userIdToUuid.get(userId) ?? null;
         return { signedIn: !!identifier && this.userIdToIsLogged.get(userId) === true, identifier };
     }
+
+    /** The languages a person in this bubble writes to the bot in: what their voice notes are expected in. */
+    typedLanguagesOf(playerId: number): string[] {
+        return typedLanguages(this.conversationMemory?.getMemory?.(this.config.botId, playerId)?.conversationHistory ?? []);
+    }
+
     /**
      * Who a player is, as Orbit counts people against the Universe AI allowance (#1669): their id as the game gave it and whether
      * they are a guest. Null while the id isn't known (there is nobody to count).

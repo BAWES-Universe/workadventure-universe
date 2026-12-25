@@ -1841,9 +1841,10 @@
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
                             {/if}
-                            {#if entry.message.brickReports?.length}
+                            {#if entry.message.brickReports?.length || entry.message.brickReportUnconfirmed}
                                 <BrickReportLine
                                     reports={entry.message.brickReports}
+                                    unconfirmed={entry.message.brickReportUnconfirmed}
                                     messageAt={entry.message.date?.getTime() ?? null}
                                 />
                             {/if}

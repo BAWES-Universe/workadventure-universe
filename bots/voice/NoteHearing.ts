@@ -9,8 +9,11 @@
 import type { RecognitionConfig } from './protocol';
 import type { ProviderPart } from './protocol';
 
-/** Why a note was not heard. `unsupported`: the bot's hearing provider has no file call yet. `none`: the bot has no hearing to use. */
-export type NoteFailure = 'none' | 'unsupported' | 'too-long' | 'too-big' | 'allowance' | 'rejected' | 'busy' | 'failed';
+/**
+ * Why a note was not heard. `unsupported`: the bot's hearing provider has no file call yet. `none`: the bot has no hearing to use.
+ * `unclear`: it was heard, but the provider was too unsure of the words to act on them (NoteWords.ts).
+ */
+export type NoteFailure = 'none' | 'unsupported' | 'too-long' | 'too-big' | 'allowance' | 'rejected' | 'busy' | 'failed' | 'unclear';
 
 /** Where the time of one hearing went, in milliseconds. No words, no audio: safe to log and to count. */
 export interface NoteTimings {
@@ -22,7 +25,8 @@ export interface NoteTimings {
 
 export type HeardNote =
     | { ok: true; text: string; provider: string; clipSeconds?: number; timings: NoteTimings }
-    | { ok: false; reason: NoteFailure; status?: number };
+    /** `language`: for an unclear note, the language most of it was taken for. */
+    | { ok: false; reason: NoteFailure; status?: number; language?: string };
 
 /** What a hearing tells its caller along the way. */
 export interface HearHooks {
@@ -35,16 +39,23 @@ export interface HearHooks {
     cleanup?: (refs: { file?: string; transcription?: string }) => Promise<{ file?: string; transcription?: string }>;
 }
 
+/** What a provider read in a clip. `confidence` (0 to 1), `tokens` and `language` when it says how sure it was and what it took the words for. */
+export interface HeardByProvider {
+    text: string;
+    seconds?: number;
+    uploadMs: number;
+    waitMs: number;
+    confidence?: number;
+    tokens?: number;
+    language?: string;
+}
+
 /** What a hearing provider does with a clip. One per adapter that can read a file. */
 export interface ClipHearer {
     /** Reads the clip; throws a `HearingError` when the provider says no. The clip's seconds come back when the provider knows them. */
-    hear(
-        settings: RecognitionConfig,
-        clip: { bytes: Uint8Array; filename: string },
-        hooks?: HearHooks
-    ): Promise<{ text: string; seconds?: number; uploadMs: number; waitMs: number }>;
+    hear(settings: RecognitionConfig, clip: { bytes: Uint8Array; filename: string; expect?: string[] }, hooks?: HearHooks): Promise<HeardByProvider>;
     /** The words of a hearing that was started and lost, looked up by the provider's ids; never sends the note again. */
-    reconcile?(settings: RecognitionConfig, refs: Record<string, unknown>, hooks?: HearHooks): Promise<{ text: string; seconds?: number; uploadMs: number; waitMs: number }>;
+    reconcile?(settings: RecognitionConfig, refs: Record<string, unknown>, hooks?: HearHooks): Promise<HeardByProvider>;
     /** Deletes one object the provider still holds; the status it answered. */
     remove?(settings: { key: string; endpoint?: string }, kind: 'file' | 'transcription', id: string): Promise<number>;
 }
@@ -89,6 +100,8 @@ export interface NoteHearingOptions {
     allowance?: NoteAllowance;
     /** The longest clip heard, in seconds, and the most bytes read for it. Settings, not decisions of this file. */
     limits: { maxSeconds: number; maxBytes: number };
+    /** The median confidence under which words are not acted on (NoteWords.ts); none when left out. */
+    unclearBelow?: number;
     /** How many notes are being heard at once; one more waits no longer than it takes to say it is busy. */
     maxConcurrent?: number;
     log?: (message: string) => void;
@@ -106,6 +119,8 @@ export interface Clip {
     bytes?: Uint8Array;
     filename: string;
     seconds?: number;
+    /** The languages the person writes to this bot in, for the hearing to lean to. */
+    expect?: string[];
 }
 
 export class NoteHearing {
@@ -159,12 +174,14 @@ export class NoteHearing {
             }
             const downloadMs = now() - started;
             try {
-                const heard = await hearer.hear(found.recognition, { bytes, filename: clip.filename });
+                const heard = await hearer.hear(found.recognition, { bytes, filename: clip.filename, ...(clip.expect?.length ? { expect: clip.expect } : {}) });
                 // Only a person's own key has a health to report; Universe AI's is not tracked per bot
                 if (found.owner) settings.report(found.providerId, 'recognition', { ok: true }, ...(found.keyVersion ? [found.keyVersion] : []));
                 const seconds = heard.seconds ?? clip.seconds;
                 if (!found.owner && allowance && seconds) allowance.spend(seconds);
                 if (seconds !== undefined && seconds > limits.maxSeconds) return { ok: false, reason: 'too-long' };
+                this.log(hearingScore(heard, this.options.unclearBelow));
+                if (isUnclear(heard, this.options.unclearBelow)) return { ok: false, reason: 'unclear', ...(heard.language ? { language: heard.language } : {}) };
                 const totalMs = now() - started;
                 this.log(`heard a ${seconds !== undefined ? `${seconds.toFixed(1)} s ` : ''}note with ${found.recognition.adapter} in ${totalMs} ms (download ${downloadMs}, upload ${heard.uploadMs}, wait ${heard.waitMs})`);
                 return {
@@ -198,6 +215,17 @@ export class NoteHearing {
     private log(message: string): void {
         this.options.log?.(`voice note: ${message}`);
     }
+}
+
+/** Whether the provider was too unsure of what it heard for it to be acted on. A provider that does not say is taken at its word. */
+export function isUnclear(heard: { confidence?: number }, below: number | undefined): boolean {
+    return below !== undefined && heard.confidence !== undefined && heard.confidence < below;
+}
+
+/** The log line of one hearing, for tuning the cut-off: the outcome, the score and the token count. Never a word of the note. */
+export function hearingScore(heard: { text: string; confidence?: number; tokens?: number }, below: number | undefined): string {
+    const outcome = isUnclear(heard, below) ? 'unclear' : heard.text.trim() ? 'accepted' : 'no words';
+    return `hearing ${outcome}: median confidence ${heard.confidence?.toFixed(3) ?? 'not given'}, ${heard.tokens ?? 0} tokens, cut-off ${below ?? 'none'}`;
 }
 
 /** A line about a failure that cannot carry a key or words: the status or the error's name. */

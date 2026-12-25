@@ -52,6 +52,7 @@ import { OrbitTurnGate, pausedLine } from '../voice/VoiceAllowance';
 import { ListeningBudget } from '../voice/VoiceListening';
 import { sharedNoteHearing } from '../voice/NoteHearingWiring';
 import { tidyTranscript } from '../voice/NoteHearing';
+import { askAgainLine } from '../voice/NoteWords';
 import { pausedAtCapacityEvent } from '../voice/VoiceLoad';
 import { captureServerEvent } from '../ai/PostHogClient';
 import { BotAttention, followUpSeconds } from './BotAttention';
@@ -2927,7 +2928,8 @@ export class BotClient {
         spaceName: string,
         senderUserId: string,
         spaceMessage: { id?: string; url?: string; fileName?: string; voiceDurationMs?: number },
-        sender: { userId?: string; isGuest?: boolean } = {}
+        sender: { userId?: string; isGuest?: boolean } = {},
+        expect: string[] = []
     ): Promise<string> {
         const hearing = sharedNoteHearing(adminApiService);
         const id = spaceMessage.id;
@@ -2942,6 +2944,7 @@ export class BotClient {
                 url: spaceMessage.url,
                 filename: spaceMessage.fileName ?? 'Voice message',
                 ...(spaceMessage.voiceDurationMs ? { seconds: spaceMessage.voiceDurationMs / 1000 } : {}),
+                ...(expect.length ? { expect } : {}),
             },
             sender,
             // "Listening…" once the note is on its way to be heard; never for a note refused before that
@@ -2951,6 +2954,12 @@ export class BotClient {
         // Not the same as reason 'allowance' (the person's listening minutes, or the hearing provider's own limit, were used up): that one means the note could not be heard, so it shows as a failed transcript below, on purpose.
         if ('reason' in heard && heard.reason === 'reply-limit') return '';
         const words = 'text' in heard ? tidyTranscript(heard.text, hearing.limits.maxChars) : '';
+        // Not heard well (or nothing in it): said under the note, and the bot asks for it again rather than act on a guess
+        if (('reason' in heard && heard.reason === 'unclear') || (heard.ok && !words)) {
+            this.sendTranscript(spaceName, note, 'failed', 'unclear');
+            this.sendChatMessage(spaceName, askAgainLine(expect, 'language' in heard ? heard.language : undefined));
+            return 'unheard';
+        }
         if (!words) {
             this.sendTranscript(spaceName, note, 'failed');
             return 'unheard';
@@ -3989,7 +3998,7 @@ export class BotClient {
                         if (noteForBot) {
                             // Counted on the person as Orbit knows them (their uuid), like their replies; unknown yet: not heard
                             const talker = this.behavior?.getTalker(senderId) ?? null;
-                            const heard = await this.hearNearbyNote(spaceName, senderUserId, spaceMessage, talker ?? {});
+                            const heard = await this.hearNearbyNote(spaceName, senderUserId, spaceMessage, talker ?? {}, this.behavior?.typedLanguagesOf?.(senderId));
                             if (heard === 'unheard') break;
                             if (heard) lineText = lineText ? `${lineText}\n${heard}` : heard;
                         }

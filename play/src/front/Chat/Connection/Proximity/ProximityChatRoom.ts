@@ -2068,6 +2068,7 @@ export class ProximityChatRoom implements ChatRoom {
                     this.applyTranscript(heard.for, event.spaceMessageTranscript.senderUserId, {
                         state: heard.state,
                         text: heard.text,
+                        ...(heard.unclear ? { unclear: true } : {}),
                     });
                 }
             });

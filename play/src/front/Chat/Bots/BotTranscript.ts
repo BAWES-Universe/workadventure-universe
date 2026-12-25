@@ -11,6 +11,8 @@ export interface NoteTranscript {
     state: NoteTranscriptState;
     /** The words, once heard. */
     text?: string;
+    /** Failed because it was heard too poorly to act on: the bot asks for it again. */
+    unclear?: boolean;
 }
 
 export interface NoteTranscriptNotice extends NoteTranscript {
@@ -40,5 +42,7 @@ export function parseNoteTranscript(value: unknown): NoteTranscriptNotice | unde
     const text = typeof field.text === "string" ? field.text.trim().slice(0, TEXT_MAX) : "";
     // Words are what "heard" is made of: a heard note with none is a note that could not be listened to
     if (state === "heard" && !text) return { for: field.for, state: "failed" };
-    return { for: field.for, state, ...(state === "heard" ? { text } : {}) };
+    // Said as `why` in a chat; a nearby bot's event has only the words' place to say it in
+    const unclear = state === "failed" && (field.why === "unclear" || text === "unclear");
+    return { for: field.for, state, ...(state === "heard" ? { text } : {}), ...(unclear ? { unclear } : {}) };
 }

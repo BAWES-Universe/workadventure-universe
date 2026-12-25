@@ -13,6 +13,18 @@ const chat: DeepPartial<Translation["chat"]> = {
     noMessage: "لم يتم إرسال أي رسالة حتى الآن!",
     beFirst: "كن الأول وأرسل رسالة",
     enter: "أدخل رسالتك...",
+    answersCard: {
+        title: "الإجابات: {how}",
+        topicTitle: "إجابات {topic}: {how}",
+        detailed: "مفصّلة",
+        short: "قصيرة",
+        match: "على قدّك",
+        rest: "مثل الباقي",
+        undo: "تراجع",
+        undone: "تم التراجع",
+        failed: "ما قدرت أتراجع. جرّب مرة ثانية.",
+        changed: "تغيّرت مرة ثانية بعدها",
+    },
     menu: {
         visitCard: "بطاقة الزيارة",
         addFriend: "إضافة صديق",
@@ -635,7 +647,17 @@ const chat: DeepPartial<Translation["chat"]> = {
         peopleOnline: "{count} شخصًا متصلًا في هذا العالم",
         unreadChats: "رسائل غير مقروءة",
     },
+    voiceNote: {
+        notClear: "ما انسمع زين",
+    },
     brick: {
+        // The line under a Brick's answer that sent a note to the Universe team
+        report: {
+            sent: "وصل لفريق Universe",
+            seeWhat: "شوف شنو انرسل",
+            takenBack: "انسحب",
+            unconfirmed: "ما قدرت أتأكد إن البلاغ وصل",
+        },
         // The card that asks before a paid start (the 17 Dec mock): a job of theirs is on record, so the new one waits for a tap or a typed yes
         newJobCard: {
             ask: "هل أبدأ \u00ab{title}\u00bb كمهمة جديدة؟",

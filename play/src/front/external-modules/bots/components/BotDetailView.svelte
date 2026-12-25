@@ -31,6 +31,7 @@
     import { botPermissionsStore } from "../stores/BotPermissionsStore";
     import { isOpenToEveryone } from "../accessModel";
     import { botTelemetryStore, loadBotTelemetry, setBotTelemetry } from "../stores/BotTelemetryStore";
+    import { brickAnswersChanged } from "../../../Chat/Bots/BotAnswers";
     import { botUsageStore } from "../stores/BotUsageStore";
     import { UNIVERSE_AI_REF } from "../mindModel";
     import type { UsageScreen } from "../usageModel";
@@ -164,6 +165,26 @@
     function toggleGroup(id: string) {
         openGroup = openGroup === id ? undefined : id;
         lastOpenGroup = openGroup;
+        if (openGroup === "say") void readAnswers();
+    }
+
+    /**
+     * How much a Brick says can also be changed in its chat ("Undo" too), so the page reads it again when its group opens and
+     * when a change arrives in a chat. A choice made here that is still on its way is left as it is.
+     */
+    async function readAnswers() {
+        const id = currentBot?.id;
+        if (!brick || !id || !botApiService.isInitialized()) return;
+        try {
+            const fresh = await botApiService.getBot(id);
+            if (!currentBot || currentBot.id !== id || !brickSaved) return;
+            if (currentBot.behaviorConfig?.answerLength !== brickSaved.behavior.answerLength) return;
+            const answerLength = fresh.behaviorConfig?.answerLength;
+            currentBot = { ...currentBot, behaviorConfig: { ...currentBot.behaviorConfig, answerLength } };
+            brickSaved = { ...brickSaved, behavior: { ...brickSaved.behavior, answerLength } };
+        } catch (error) {
+            console.warn("[BotDetailView] Could not read how much the Brick says:", error);
+        }
     }
 
     function handleTextureKeydown(e: KeyboardEvent) {
@@ -716,6 +737,9 @@
         ? companionBrief(currentBot.companionTextureId, $botCompanionCatalogStore, page.companion)
         : "";
 
+    // The count only matters when it moves: each move is one change that arrived in a chat
+    $: if ($brickAnswersChanged > 0) void readAnswers();
+
     onMount(() => {
         void ensureBotWokaCatalog();
         void ensureBotCompanionCatalog();
@@ -1017,7 +1041,7 @@
                     onToggle={toggleGroup}
                     onChange={(next) => apply(next)}
                 />
-                <SayGroup bot={currentBot} open={openGroup === "say"} onToggle={toggleGroup} onChange={apply} />
+                <SayGroup bot={currentBot} open={openGroup === "say"} onToggle={toggleGroup} onChange={apply} brick />
                 <VoiceGroup bot={currentBot} open={openGroup === "voice"} onToggle={toggleGroup} brick />
                 <BehaviorGroup
                     bot={currentBot}

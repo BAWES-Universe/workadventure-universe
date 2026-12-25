@@ -4,6 +4,7 @@
  * said; a recorded note (m4a, webm, ogg) is a file, and Soniox reads those formats itself.
  */
 import { HearingError, type ClipHearer, type HearHooks } from './NoteHearing';
+import { hearingConfidence, mainLanguage } from './NoteWords';
 import type { RecognitionConfig } from './protocol';
 
 export const SONIOX_API = 'https://api.soniox.com/v1';
@@ -56,7 +57,7 @@ interface Transcription {
 export class SonioxNotes implements ClipHearer {
     constructor(private readonly options: SonioxNotesOptions = {}) {}
 
-    async hear(settings: RecognitionConfig, clip: { bytes: Uint8Array; filename: string }, hooks: HearHooks = {}): ReturnType<ClipHearer['hear']> {
+    async hear(settings: RecognitionConfig, clip: { bytes: Uint8Array; filename: string; expect?: string[] }, hooks: HearHooks = {}): ReturnType<ClipHearer['hear']> {
         const call = this.options.fetch ?? fetch;
         const api = restApiFor(settings.endpoint) ?? this.options.api ?? SONIOX_API;
         const now = this.options.now ?? Date.now;
@@ -76,9 +77,12 @@ export class SonioxNotes implements ClipHearer {
             if (!fileId) throw new HearingError('soniox did not name the file');
             const uploadMs = now() - started;
 
-            const body: Record<string, unknown> = { model: asyncModelFor(settings.model), file_id: fileId };
-            // Plain language codes ("ar"), not regional ones ("ar-KW"), as for the live stream
-            if (settings.language) body.language_hints = [settings.language.split(/[-_]/)[0].toLowerCase()];
+            // Each word comes back with the language it was taken for (https://docs.soniox.com/stt/concepts/language-identification)
+            const body: Record<string, unknown> = { model: asyncModelFor(settings.model), file_id: fileId, enable_language_identification: true };
+            // Plain language codes ("ar"), not regional ones ("ar-KW"), as for the live stream. A language fixed for the bot wins;
+            // else those the person writes to it in. Hints lean the model and never limit it (https://docs.soniox.com/stt/concepts/language-hints)
+            const hints = settings.language ? [settings.language.split(/[-_]/)[0].toLowerCase()] : clip.expect;
+            if (hints?.length) body.language_hints = hints;
             // Names to expect, spelled as listed
             if (settings.terms?.length) body.context = { terms: settings.terms };
             const made = (await send(call, `${api}/transcriptions`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })) as Transcription;
@@ -137,7 +141,7 @@ export class SonioxNotes implements ClipHearer {
         first: Transcription,
         started: number,
         timeoutMs: number
-    ): Promise<{ text: string; seconds?: number; waitMs: number }> {
+    ): Promise<{ text: string; seconds?: number; waitMs: number; confidence?: number; tokens?: number; language?: string }> {
         const now = this.options.now ?? Date.now;
         const sleep = this.options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
         const waitStarted = now();
@@ -154,7 +158,15 @@ export class SonioxNotes implements ClipHearer {
         const answer = await send(call, `${api}/transcriptions/${transcriptionId}/transcript`, { headers, signal });
         const text = typeof answer.text === 'string' ? answer.text : '';
         const ms = typeof state.audio_duration_ms === 'number' ? state.audio_duration_ms : undefined;
-        return { text, ...(ms !== undefined ? { seconds: ms / 1000 } : {}), waitMs };
+        const sure = hearingConfidence(answer.tokens);
+        const language = mainLanguage(answer.tokens);
+        return {
+            text,
+            ...(ms !== undefined ? { seconds: ms / 1000 } : {}),
+            waitMs,
+            ...sure,
+            ...(language ? { language } : {}),
+        };
     }
 
     /**

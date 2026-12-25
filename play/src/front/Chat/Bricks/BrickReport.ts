@@ -7,6 +7,8 @@ import { botIdFromChatId } from "../Bots/BotChatStatus";
  * Take it back for 24 hours with the key the message carries. Nothing in here talks to a server, so every rule can be unit tested.
  */
 export const BRICK_REPORTS_KEY = "universe.brick_reports";
+/** On a Brick's answer when it tried to send a note and never heard back: it may or may not have gone. */
+export const BRICK_REPORT_UNCONFIRMED_KEY = "universe.brick_report_unconfirmed";
 
 export const REPORT_KINDS = ["problem", "cant_do", "friction", "idea"] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
@@ -84,4 +86,30 @@ export function readBrickReports(sender: string | null | undefined, content: Rec
 export function canTakeBack(report: BrickReport, messageAt: number | null, now: number): boolean {
     const sentAt = report.sentAt || messageAt || 0;
     return sentAt > 0 && now - sentAt < TAKE_BACK_MS;
+}
+
+/** Whether a Brick's answer says a note it tried to send could not be confirmed; never for anyone else's message. */
+export function readReportUnconfirmed(sender: string | null | undefined, content: Record<string, unknown>): boolean {
+    return (
+        botIdFromChatId(sender) !== undefined &&
+        content.msgtype === "m.text" &&
+        content[BRICK_REPORT_UNCONFIRMED_KEY] === true
+    );
+}
+
+/**
+ * The note's number ("RC-4A19C2E0"), the one on its receipt in Orbit: the first 8 hex digits of the SHA-256 of the note's id.
+ * Worked out here from the id the message carries, so notes sent before it was shown have it too. Undefined where the browser
+ * cannot hash (an insecure page): the line then shows no number.
+ */
+export async function reportNumber(id: string): Promise<string | undefined> {
+    try {
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
+        const hex = Array.from(new Uint8Array(digest).slice(0, 4), (byte) => byte.toString(16).padStart(2, "0")).join(
+            ""
+        );
+        return `RC-${hex.toUpperCase()}`;
+    } catch {
+        return undefined;
+    }
 }

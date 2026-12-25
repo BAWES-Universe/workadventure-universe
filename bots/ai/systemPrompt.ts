@@ -216,6 +216,8 @@ export interface SystemPromptParts {
     recentFiles?: string;
     /** Only a voice bot with other people in the bubble (#1670): how the bot tells that this person is done talking with it. */
     endFollowUp?: boolean;
+    /** How much the Brick says, as words to the model (ai/answerLength.ts). The same for every message of that Brick. */
+    answerRule?: string;
 }
 
 /**
@@ -345,6 +347,7 @@ export function buildSystemPromptWithEnds(parts: SystemPromptParts): BuiltSystem
         systemPrompt += HUMAN_LIKE_RULES;
         systemPrompt += naturalConversationRules(channel, channel === 'dm' && noRoom === true);
     }
+    if (parts.answerRule) systemPrompt += parts.answerRule;
     const cacheEnds = [systemPrompt.length];
 
     if (mapContextInfo) {

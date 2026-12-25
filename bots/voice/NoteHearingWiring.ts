@@ -7,6 +7,7 @@ import type { AdminApiService } from '../server/AdminApiService';
 import { FileParser } from '../services/FileParser';
 import { NoteHearing, type Clip, type HearingSettings, type NoteAllowance } from './NoteHearing';
 import { NoteLength } from './NoteLength';
+import { UNCLEAR_CONFIDENCE } from './NoteWords';
 import { NoteTurns, needsAll, type GuestNotes, type NoteSender, type TurnHeard } from './NoteTurns';
 import { SonioxNotes } from './SonioxNotes';
 import { ListeningBudget } from './VoiceListening';
@@ -21,19 +22,27 @@ export interface NoteLimits {
     maxBytes: number;
     /** The most words kept of one transcript, in characters. */
     maxChars: number;
+    /** The median confidence under which words are not acted on (NoteWords.ts). */
+    unclearBelow: number;
 }
 
-export const DEFAULT_NOTE_LIMITS: NoteLimits = { maxSeconds: 300, maxBytes: 15 * 1024 * 1024, maxChars: 4000 };
+export const DEFAULT_NOTE_LIMITS: NoteLimits = { maxSeconds: 300, maxBytes: 15 * 1024 * 1024, maxChars: 4000, unclearBelow: UNCLEAR_CONFIDENCE };
 
 export function noteLimits(env: NodeJS.ProcessEnv = process.env): NoteLimits {
     const positive = (value: string | undefined, fallback: number): number => {
         const parsed = Number.parseInt(value ?? '', 10);
         return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
     };
+    // A confidence is from 0 to 1; 0 acts on whatever is heard, as before the setting existed
+    const share = (value: string | undefined, fallback: number): number => {
+        const parsed = Number.parseFloat(value ?? '');
+        return parsed >= 0 && parsed <= 1 ? parsed : fallback;
+    };
     return {
         maxSeconds: positive(env.VOICE_NOTE_HEAR_MAX_SECONDS, DEFAULT_NOTE_LIMITS.maxSeconds),
         maxBytes: positive(env.VOICE_NOTE_HEAR_MAX_MB, DEFAULT_NOTE_LIMITS.maxBytes / (1024 * 1024)) * 1024 * 1024,
         maxChars: positive(env.VOICE_NOTE_TRANSCRIPT_MAX_CHARS, DEFAULT_NOTE_LIMITS.maxChars),
+        unclearBelow: share(env.VOICE_NOTE_UNCLEAR_CONFIDENCE, DEFAULT_NOTE_LIMITS.unclearBelow),
     };
 }
 
@@ -101,6 +110,7 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
             settings: hearingSettings,
             allowance,
             limits,
+            unclearBelow: limits.unclearBelow,
             log,
         });
         entry = { hearing, settings };
@@ -142,6 +152,7 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
             return longest.value;
         },
         maxBytes: limits.maxBytes,
+        unclearBelow: limits.unclearBelow,
         report: (botId, providerId, outcome, keyVersion) => forBot(botId).settings.report(providerId, 'recognition', outcome, keyVersion),
         timeoutMs: orbit.timeoutMs,
         log,
