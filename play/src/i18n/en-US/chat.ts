@@ -3082,6 +3082,35 @@ const chat: BaseTranslation = {
         peopleOnline: "{count} people online in this world",
         unreadChats: "Unread messages",
     },
+    emojiPicker: {
+        title: "Emoji picker",
+        search: "Search emojis",
+        results: "Results",
+        noResults: "No emoji found",
+        frequentlyUsed: "Frequently used",
+        skinTone: "Skin tone",
+        loading: "Loading…",
+        loadError: "Could not load emoji",
+        retry: "Try again",
+        skinTones: {
+            default: "Default",
+            light: "Light",
+            mediumLight: "Medium-light",
+            medium: "Medium",
+            mediumDark: "Medium-dark",
+            dark: "Dark",
+        },
+        groups: {
+            smileysPeople: "Smileys & people",
+            animalsNature: "Animals & nature",
+            foodDrink: "Food & drink",
+            travelPlaces: "Travel & places",
+            activities: "Activities",
+            objects: "Objects",
+            symbols: "Symbols",
+            flags: "Flags",
+        },
+    },
 };
 
 export default chat;
