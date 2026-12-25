@@ -415,12 +415,14 @@ export class IdleBehavior extends BaseBehavior {
         const isLogged = this.userIdToIsLogged.get(senderId) ?? false;
         
         // Start conversation in memory if needed
-        if (this.conversationMemory) {
-            this.conversationMemory.startConversation(botId, senderId);
-            if (arrived) this.conversationMemory.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
-            else this.conversationMemory.addMessage(botId, senderId, historyMessage, 'person', spaceName);
+        // The memory this line's turn began with: a file of theirs may have been read past the connection's end
+        const memory = ConversationMemory.ofTurn(botId, senderId) ?? this.conversationMemory;
+        if (memory) {
+            memory.startConversation(botId, senderId);
+            if (arrived) memory.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
+            else memory.addMessage(botId, senderId, historyMessage, 'person', spaceName);
             keepFiles();
-            this.conversationMemory.extractPersonalInfo(botId, senderId, originalUserMessage, arrived ? arrived.heard : spaceName);
+            memory.extractPersonalInfo(botId, senderId, originalUserMessage, arrived ? arrived.heard : spaceName);
         }
         
         // Start conversation in storage (if available and UUID is known)

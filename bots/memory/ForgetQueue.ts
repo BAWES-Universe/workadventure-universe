@@ -1,3 +1,5 @@
+import { playerIdOf } from '../utils/playerId';
+
 /**
  * Forgets a person asked for that Orbit has not taken yet (#2031), and a record of every thing that was forgotten (the
  * ledger), kept in the bot servers' shared store (Redis) so neither a restart nor a redeploy loses them, and every bot
@@ -91,23 +93,78 @@ export interface ForgetQueueRedis {
 }
 
 /**
- * Puts an entry unless the one stored is a later ask (0, "whenever it was said", is later than any time). Run in Redis, so two bot servers cannot cross.
+ * The Lua both scripts below share: two entries of one thing made one. The later ask stands (0, "whenever it was said", is later than any
+ * time), with the kind either of them knows and the earlier time it first failed. Answers the entry, whether it is the stored one, and
+ * whether it gained something from the other.
+ */
+const ONE_OF = `
+local function rank(since) if since == 0 then return math.huge end return since end
+local function entryIn(field)
+  local raw = redis.call('HGET', KEYS[1], field)
+  if not raw then return nil, false end
+  local ok, entry = pcall(cjson.decode, raw)
+  if ok and type(entry) == 'table' and type(entry.since) == 'number' then return entry, true end
+  return nil, true
+end
+local function oneOf(mine, stored)
+  local later, other, kept = mine, stored, rank(stored.since) > rank(mine.since)
+  if kept then later, other = stored, mine end
+  local patched = false
+  if not later.kind and other.kind then later.kind, patched = other.kind, true end
+  if type(later.first) == 'number' and type(other.first) == 'number' and other.first < later.first then later.first, patched = other.first, true end
+  return later, kept, patched
+end
+`;
+
+/**
+ * Puts an entry, made one with what is stored under its name (ONE_OF). Run in Redis, so two bot servers cannot cross.
  * With a fourth argument of "existing" it only updates: an entry that is gone (another server saw Orbit take it) is not created again.
  */
-export const PUT_SCRIPT = `
-local cur = redis.call('HGET', KEYS[1], ARGV[1])
-if not cur and ARGV[4] == 'existing' then return 0 end
-if cur then
-  local ok, entry = pcall(cjson.decode, cur)
-  if ok and type(entry) == 'table' and type(entry.since) == 'number' then
-    local stored = entry.since
-    local mine = tonumber(ARGV[3])
-    if stored == 0 then stored = math.huge end
-    if mine == 0 then mine = math.huge end
-    if stored > mine then return 0 end
-  end
+export const PUT_SCRIPT = `${ONE_OF}
+local entry, there = entryIn(ARGV[1])
+if not there and ARGV[4] == 'existing' then return 0 end
+local value = ARGV[2]
+if entry then
+  local later, kept, patched = oneOf(cjson.decode(ARGV[2]), entry)
+  if patched then value = cjson.encode(later) elseif kept then return 0 end
 end
-redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+redis.call('HSET', KEYS[1], ARGV[1], value)
+return 1
+`;
+
+/**
+ * Moves an entry an earlier release kept under an email (field ARGV[1]) to its saved id (field ARGV[2], person ARGV[3]), made one with what
+ * is there (#505). One step in Redis, from what is stored now and not from what was read: an entry that is gone (another server moved it, and
+ * Orbit may since have taken it) is not written again, and nothing stored meanwhile is lost.
+ */
+export const MOVE_SCRIPT = `${ONE_OF}
+local moved = entryIn(ARGV[1])
+if not moved then return 0 end
+moved.userUuid = ARGV[3]
+local there = entryIn(ARGV[2])
+if there then
+  local same, first, second = rank(moved.since) == rank(there.since), moved.refusedSince, there.refusedSince
+  moved = oneOf(moved, there)
+  -- Two copies of one ask: it has been refused since the earlier of the two. A newer ask starts that time afresh
+  if same and type(second) == 'number' and (type(first) ~= 'number' or second < first) then first = second end
+  if same then moved.refusedSince = first end
+end
+redis.call('HSET', KEYS[1], ARGV[2], cjson.encode(moved))
+redis.call('HDEL', KEYS[1], ARGV[1])
+return 1
+`;
+
+/**
+ * Sets (ARGV[3]) or clears ('') since when Orbit has refused the ask of time ARGV[2], in the entry kept under ARGV[1], leaving the rest of it
+ * as it is. For a copy still under an email, which a put does not reach. Another ask, or an entry that is gone, is left alone.
+ */
+export const REFUSE_SCRIPT = `
+local cur = redis.call('HGET', KEYS[1], ARGV[1])
+if not cur then return 0 end
+local ok, entry = pcall(cjson.decode, cur)
+if not ok or type(entry) ~= 'table' or entry.since ~= tonumber(ARGV[2]) then return 0 end
+if ARGV[3] == '' then entry.refusedSince = nil else entry.refusedSince = tonumber(ARGV[3]) end
+redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(entry))
 return 1
 `;
 
@@ -129,6 +186,21 @@ return redis.call('HDEL', KEYS[1], ARGV[1])
 const PENDING_KEY = 'bots:forgets:pending';
 const LEDGER_KEY = 'bots:forgets:ledger';
 
+/** 0 is "whenever it was said", the latest of all (as in the scripts). */
+const rank = (since: number) => (since === 0 ? Infinity : since);
+const oldestFirst = (a: { since: number }, b: { since: number }) => (rank(a.since) === rank(b.since) ? 0 : rank(a.since) < rank(b.since) ? -1 : 1);
+
+/** Two copies of one thing made one, by the same rule as MOVE_SCRIPT, so what is answered is the same whether the move was made or not. */
+function oneCopy<T extends { since: number; kind?: string; first?: number; refusedSince?: number }>(a: T, b: T): T {
+    const [later, other] = rank(b.since) > rank(a.since) ? [b, a] : [a, b];
+    const one = { ...later };
+    if (!one.kind && other.kind) one.kind = other.kind;
+    if (one.first !== undefined && other.first !== undefined) one.first = Math.min(one.first, other.first);
+    // Two copies of one ask: it has been refused since the earlier of the two. A newer ask starts that time afresh
+    if (rank(one.since) === rank(other.since) && other.refusedSince !== undefined) one.refusedSince = Math.min(other.refusedSince, one.refusedSince ?? Infinity);
+    return one;
+}
+
 /** Reads the entries of a hash that are well formed, oldest first (an entry with no time, 0, is the newest), with the name each is kept under; anything else in it is ignored (a damaged entry must never stop the bot starting). */
 function readEntries<T extends { since: number }>(raw: Record<string, string>, valid: (entry: Partial<T> | null) => entry is T): Array<{ field: string; entry: T }> {
     const entries: Array<{ field: string; entry: T }> = [];
@@ -140,9 +212,8 @@ function readEntries<T extends { since: number }>(raw: Record<string, string>, v
             // not an entry
         }
     }
-    // 0 is "whenever it was said", the latest of all (as in the scripts): it sorts last, so it is the last to be let go
-    const rank = (since: number) => (since === 0 ? Infinity : since);
-    return entries.sort((a, b) => (rank(a.entry.since) === rank(b.entry.since) ? 0 : rank(a.entry.since) < rank(b.entry.since) ? -1 : 1));
+    // One with no time sorts last, so it is the last to be let go
+    return entries.sort((a, b) => oldestFirst(a.entry, b.entry));
 }
 
 const validPending = (entry: Partial<PendingItemForget> | null): entry is PendingItemForget =>
@@ -152,6 +223,9 @@ const validForgotten = (entry: Partial<ForgottenItem> | null): entry is Forgotte
 
 /** The queue in Redis: one hash for the waiting list and one for the ledger, an entry per field. Fails (throws) while Redis cannot be reached. */
 export class RedisForgetQueue implements ForgetQueueStore {
+    /** The email names the last read found a thing under, by hash and saved name, so that what is written about it reaches those too. */
+    private readonly underEmail = new Map<string, Set<string>>();
+
     /**
      * `redis` answers the client while it is connected and null while it is not. `seen` says whether Redis has ever been reached.
      * A call that is not answered within `deadlineMs` fails, so a connection that has gone silent never holds a memory load or save.
@@ -185,35 +259,106 @@ export class RedisForgetQueue implements ForgetQueueStore {
         return client;
     }
 
+    /**
+     * Both hashes as stored, with what an earlier release kept under an email moved in Redis to the saved id first (#505). The move is
+     * never needed for a Forget to be applied: if it, or the read after it, fails, what was read is answered and a later read moves.
+     * Nor is it needed for one to be let go: what is still under an email is removed under both names (load remembers them).
+     */
+    private async read(client: ForgetQueueRedis): Promise<[Record<string, string>, Record<string, string>]> {
+        const both = () => this.within(Promise.all([client.hGetAll(PENDING_KEY), client.hGetAll(LEDGER_KEY)]));
+        const stored = await both();
+        try {
+            if (await this.moveFromEmails(client, stored)) return await both();
+        } catch (error) {
+            console.warn(`[ForgetQueue] Could not move the forgets kept under an email yet: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        return stored;
+    }
+
+    /** Moves every entry of these that is kept under an email; false when there is none. */
+    private async moveFromEmails(client: ForgetQueueRedis, [pending, ledger]: [Record<string, string>, Record<string, string>]): Promise<boolean> {
+        const moves = client.multi();
+        let moving = 0;
+        const move = (hash: string, entries: Array<{ field: string; entry: PendingItemForget | ForgottenItem }>) => {
+            for (const { field, entry } of entries) {
+                const userUuid = playerIdOf(entry.userUuid);
+                if (userUuid === entry.userUuid) continue;
+                moves.eval(MOVE_SCRIPT, { keys: [hash], arguments: [field, forgetKeyOf({ ...entry, userUuid }), userUuid] });
+                moving++;
+            }
+        };
+        move(PENDING_KEY, readEntries(pending, validPending));
+        move(LEDGER_KEY, readEntries(ledger, validForgotten));
+        if (moving > 0) await this.within(moves.exec());
+        return moving > 0;
+    }
+
     async load(): Promise<ForgetFileContents> {
         const client = this.client();
-        const [pending, ledger] = await this.within(Promise.all([client.hGetAll(PENDING_KEY), client.hGetAll(LEDGER_KEY)]));
+        const [pending, ledger] = await this.read(client);
         const waiting = readEntries(pending, validPending);
         const forgotten = readEntries(ledger, validForgotten);
         // What Orbit has not taken yet is never let go for size: it is the promise that a forgotten thing stays forgotten, and it can only grow
         // as far as what people actually had remembered. The ledger is a second protection (Orbit keeps the forget too), so its oldest
         // beyond a safety limit are let go, and only if still the ask that was read: an entry another server replaced meanwhile is left.
-        const extra = forgotten.slice(0, Math.max(0, forgotten.length - MAX_FORGOTTEN_ITEMS));
+        // Counted by thing, not by field: one not moved yet, and so kept twice, takes one place
+        const thing = (entry: ForgottenItem) => forgetKeyOf({ ...entry, userUuid: playerIdOf(entry.userUuid) });
+        const newest = new Set<string>();
+        for (let i = forgotten.length - 1; i >= 0 && newest.size < MAX_FORGOTTEN_ITEMS; i--) newest.add(thing(forgotten[i].entry));
+        const extra = forgotten.filter(({ entry }) => !newest.has(thing(entry)));
         if (extra.length > 0) {
             const cut = client.multi();
             for (const { field, entry } of extra) cut.eval(REMOVE_SCRIPT, { keys: [LEDGER_KEY], arguments: [field, String(entry.since)] });
             await this.within(cut.exec()).catch(() => undefined);
         }
-        return { pending: waiting.map((one) => one.entry), ledger: forgotten.slice(-MAX_FORGOTTEN_ITEMS).map((one) => one.entry) };
+        // One not moved yet (the move failed, or an earlier release wrote it just now) is answered under the saved id too, made one
+        // with any other copy of the same thing. The names noted are those of this read, so none that has since gone stays noted
+        this.underEmail.clear();
+        const answered = <T extends { botId: string; userUuid: string; itemKey: string; since: number }>(hash: string, read: Array<{ field: string; entry: T }>): T[] => {
+            const things = new Map<string, T>();
+            for (const { field, entry } of read) {
+                const userUuid = playerIdOf(entry.userUuid);
+                const saved = userUuid === entry.userUuid ? entry : { ...entry, userUuid };
+                const key = forgetKeyOf(saved);
+                if (saved !== entry) {
+                    const name = `${hash}|${key}`;
+                    this.underEmail.set(name, (this.underEmail.get(name) ?? new Set()).add(field));
+                }
+                const there = things.get(key);
+                things.set(key, there ? oneCopy(there, saved) : saved);
+            }
+            return [...things.values()].sort(oldestFirst);
+        };
+        return {
+            pending: answered(PENDING_KEY, waiting),
+            ledger: answered(LEDGER_KEY, forgotten.filter(({ entry }) => newest.has(thing(entry)))),
+        };
     }
 
     async write(changes: ForgetQueueChanges): Promise<void> {
         const client = this.client();
+        // Letting go takes what is kept under an email with it, also when this server has not read the store yet (#505): read
+        // first, so an older copy is moved, or its name noted, and cannot come back to be sent after the thing is done with.
+        // The removal does not wait for that read to work: what is known is let go now, and the failure has it tried again
+        let unread: { error: unknown } | undefined;
+        if (changes.pending.del.length > 0 || changes.ledger.del.length > 0) await this.load().catch((error: unknown) => (unread = { error }));
         const batch = client.multi();
         const put = (hash: string, entry: PendingItemForget | ForgottenItem, existing = false) =>
             batch.eval(PUT_SCRIPT, { keys: [hash], arguments: [forgetKeyOf(entry), JSON.stringify(entry), String(entry.since), ...(existing ? ['existing'] : [])] });
-        const remove = (hash: string, one: ForgetQueueRemoval) => batch.eval(REMOVE_SCRIPT, { keys: [hash], arguments: [one.key, String(one.since)] });
+        const remove = (hash: string, one: ForgetQueueRemoval) => {
+            for (const field of [one.key, ...(this.underEmail.get(`${hash}|${one.key}`) ?? [])]) batch.eval(REMOVE_SCRIPT, { keys: [hash], arguments: [field, String(one.since)] });
+        };
         for (const entry of changes.pending.put) put(PENDING_KEY, entry);
-        for (const entry of changes.pending.refuse ?? []) put(PENDING_KEY, entry, true);
+        for (const entry of changes.pending.refuse ?? []) {
+            put(PENDING_KEY, entry, true);
+            for (const field of this.underEmail.get(`${PENDING_KEY}|${forgetKeyOf(entry)}`) ?? [])
+                batch.eval(REFUSE_SCRIPT, { keys: [PENDING_KEY], arguments: [field, String(entry.since), String(entry.refusedSince ?? '')] });
+        }
         for (const one of changes.pending.del) remove(PENDING_KEY, one);
         for (const entry of changes.ledger.put) put(LEDGER_KEY, entry);
         for (const one of changes.ledger.del) remove(LEDGER_KEY, one);
         // One transaction: a forget is never in the ledger without its waiting entry, or the other way round
         await this.within(batch.exec());
+        if (unread) throw unread.error;
     }
 }

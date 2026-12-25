@@ -1,5 +1,6 @@
 // lib/server.ts
 import * as Sentry from "@sentry/node";
+import { withoutCredentials } from "@workadventure/shared-utils/src/Sentry/withoutCredentials";
 import App from "./App";
 import {
     ENABLE_TELEMETRY,
@@ -23,6 +24,8 @@ if (SENTRY_DSN != undefined) {
             environment: SENTRY_ENVIRONMENT,
             tracesSampleRate: SENTRY_TRACES_SAMPLE_RATE,
             attachStacktrace: true,
+            beforeSend: withoutCredentials,
+            beforeSendTransaction: withoutCredentials,
         };
 
         Sentry.init(sentryOptions);

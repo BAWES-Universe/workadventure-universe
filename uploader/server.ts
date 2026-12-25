@@ -6,6 +6,7 @@ import {
     SENTRY_ENVIRONMENT,
     SENTRY_TRACES_SAMPLE_RATE,
 } from "./src/Enum/EnvironmentVariable";
+import { withoutCredentials } from "./src/Service/withoutCredentials";
 
 // Sentry integration
 if (SENTRY_DSN) {
@@ -16,6 +17,8 @@ if (SENTRY_DSN) {
             environment: SENTRY_ENVIRONMENT,
             tracesSampleRate: SENTRY_TRACES_SAMPLE_RATE,
             attachStacktrace: true,
+            beforeSend: withoutCredentials,
+            beforeSendTransaction: withoutCredentials,
         };
 
         Sentry.init(sentryOptions);
