@@ -32,7 +32,6 @@
     import { warningMessageStore } from "../Stores/ErrorStore";
     import { highlightedEmbedScreen } from "../Stores/HighlightedEmbedScreenStore";
     import { highlightFullScreen } from "../Stores/ActionsCamStore";
-    import { chatVisibilityStore } from "../Stores/ChatStore";
     import { openHereSheetUpStore } from "../Stores/OpenHereSheetStore";
     import { windowInFrontStore } from "../Stores/WindowInFrontStore";
     import {
@@ -50,6 +49,9 @@
     import CallWalkUpHost from "../Chat/Bricks/Call/CallWalkUpHost.svelte";
     import { botCallStore } from "../Chat/Bricks/Call/CallStore";
     import { expressTrayStore } from "../Stores/ExpressStore";
+    import { homeRailWidthStore } from "../Home/HomeNavSize";
+    import { chatOrPanelOpenStore, homeNavShownStore } from "../Home/HomePanelStore";
+    import { lookingInStore } from "../Home/LookIn";
     import ActionBar from "./ActionBar/ActionBar.svelte";
     import EditMode from "./MapEditor/EditMode/EditMode.svelte";
     import HelpWebRtcSettingsPopup from "./HelpSettings/HelpWebRtcSettingsPopup.svelte";
@@ -151,18 +153,29 @@
     // list ends it, as "Back to me" does. (Opening Look around while the list is open closes the list, in ExplorerTool.)
     $: if ($roomListVisibilityStore && isExploringTheRoom()) leaveExploreTheRoom();
     // On a phone held upright the chat is a sheet over the bottom of the screen: it takes no width either.
+    // A maximised window takes the whole screen, the rail of tabs too.
     $: marginLeft =
-        $chatVisibilityStore && !desktop && !$chatSheetLayoutStore ? $chatSidebarWidthStore + $chatFloatInsetStore : 0;
+        $chatOrPanelOpenStore && !desktop && !$chatSheetLayoutStore
+            ? $chatSidebarWidthStore + $chatFloatInsetStore
+            : windowMaximised
+            ? 0
+            : $homeRailWidthStore;
+    // On a desktop the chat floats over the map and nothing moves for it. With the tabs it is open most of the time, so the
+    // videos sit beside it, not under it.
+    $: panelOverMap =
+        desktop && $homeNavShownStore && $chatOrPanelOpenStore && !windowMaximised
+            ? $chatSidebarWidthStore + $chatFloatInsetStore - $homeRailWidthStore
+            : 0;
     // The room editor floats over the map on the right, like a window: nothing moves for it.
     const marginRight = 0;
     // A maximised window takes the whole screen, over the chat too: the last thing you asked to see.
     $: windowMaximised = $modalVisibilityStore && $modalFullScreenStore;
     // Otherwise the chat and the window take turns where they overlap: the one opened or clicked last is in front.
-    $: windowOverChat = $modalVisibilityStore && $chatVisibilityStore && $windowInFrontStore === "window";
+    $: windowOverChat = $modalVisibilityStore && $chatOrPanelOpenStore && $windowInFrontStore === "window";
     // On a phone the chat is a sheet over the game: a card that asks something of you (a person's card, Block or
     // report, a follow request, a new device, a ring) comes in front of it, as it showed beside the chat before the sheet.
     $: cardOverChatSheet =
-        $chatVisibilityStore &&
+        $chatOrPanelOpenStore &&
         $chatSheetLayoutStore &&
         ($requestVisitCardsStore !== null ||
             $wokaMenuStore !== undefined ||
@@ -177,7 +190,7 @@
 <!-- Components ordered by z-index -->
 <div
     id="main-layout"
-    class="@container/main-layout absolute h-full w-full pointer-events-none {inFrontOfChat ? 'z-[2001]' : 'z-10'} {[
+    class="@container/main-layout absolute w-full pointer-events-none {inFrontOfChat ? 'z-[2001]' : 'z-10'} {[
         ...$coWebsites.values(),
     ].length === 0
         ? 'not-cowebsite'
@@ -221,7 +234,7 @@
                 <Modal />
             {/if}
 
-            {#if $menuVisiblilityStore}
+            {#if $menuVisiblilityStore && !$homeNavShownStore}
                 <Menu />
             {/if}
 
@@ -231,7 +244,10 @@
             <BroadcastLivePill />
             <BroadcastInbox />
             {#if $notificationPlayingStore}
-                <div class="flex flex-col absolute w-auto end-0 mobile:portrait:top-[env(safe-area-inset-top)]">
+                <div
+                    class="flex flex-col absolute w-auto end-0 mobile:portrait:top-[env(safe-area-inset-top)]"
+                    class:uh-notes={$homeNavShownStore && !desktop}
+                >
                     {#each [...$notificationPlayingStore.values()] as notification, index (`${index}-${notification.id}`)}
                         <Notification {notification} />
                     {/each}
@@ -268,7 +284,7 @@
 
             {#if !$highlightFullScreen}
                 <PictureInPicture let:inPictureInPicture>
-                    <PresentationLayout {inPictureInPicture} />
+                    <PresentationLayout {inPictureInPicture} panelWidth={panelOverMap} />
                 </PictureInPicture>
             {/if}
 
@@ -295,7 +311,7 @@
             {/if}
 
             <!-- The window's sheet on a phone covers the bottom of the screen, where the column is: it goes with the bar. -->
-            {#if !($chatVisibilityStore && $hideActionBarStoreBecauseOfChatBar) && !$openHereSheetUpStore && !($mapEditorToolbarInUseStore && !desktop)}
+            {#if !($chatOrPanelOpenStore && $hideActionBarStoreBecauseOfChatBar) && !$openHereSheetUpStore && !($mapEditorToolbarInUseStore && !desktop)}
                 <!-- Held inside the game's area: a room website opened beside or above the game covers the column as
                      it grows, instead of the column floating over the website. Above "Look around the map", so its
                      Places panel never covers the column. While Express is open it comes above the bar's layer
@@ -305,12 +321,16 @@
                 >
                     <div
                         class="absolute bottom-2 right-1 md:right-2 xl:right-4 flex flex-col items-end gap-2 pointer-events-none"
+                        class:home-column={$homeNavShownStore}
                     >
                         <ExplorerMenu />
-                        <!-- Only while a bot with voice on is in the bubble or meeting (#1666) -->
-                        <VoiceButton />
-                        <RaiseHandButton />
-                        <ExpressButton />
+                        <!-- Someone who only looks in has nobody to show these to. -->
+                        {#if !$lookingInStore}
+                            <!-- Only while a bot with voice on is in the bubble or meeting (#1666) -->
+                            <VoiceButton />
+                            <RaiseHandButton />
+                            <ExpressButton />
+                        {/if}
                     </div>
                 </div>
             {/if}
@@ -397,7 +417,9 @@
         }
     }
 
+    /* On an upright phone everything around the map ends above the floating bar of tabs (HomeNav.svelte). */
     #main-layout {
+        height: calc(100% - var(--u-home-bar-space, 0px));
         container-type: size;
     }
 

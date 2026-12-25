@@ -15,6 +15,11 @@ vi.mock("../../../../../WebRtc/BlackListManager", () => ({ blackListManager: bla
 vi.mock("../../../../../Stores/ShowReportScreenStore", () => ({ showReportScreenStore: {} }));
 const ring = vi.hoisted(() => ({ ring: vi.fn(() => Promise.resolve(true)) }));
 vi.mock("../../../../Stores/RingStore", () => ({ ringStore: ring }));
+vi.mock("../../../../../Connection/LocalUserStore", () => ({ localUserStore: { isLogged: () => true } }));
+vi.mock("../../../../Stores/FriendsStore", async () => {
+    const { readable } = await import("svelte/store");
+    return { relationshipsStore: readable(new Map([["uuid-friend", "friends"]])) };
+});
 const friendMenu = vi.hoisted(() => ({ friendMenuAction: vi.fn(() => ({ label: "Add friend" })) }));
 vi.mock("../../../UserList/FriendMenuAction", () => friendMenu);
 vi.mock("../../../UserList/PersonNavigation", () => ({
@@ -98,6 +103,14 @@ describe("a direct chat's Invite, Add friend and Report", () => {
         expect(canInvitePartner(away, true)).toBe(true);
         expect(canInvitePartner(partner({ uuid: "uuid-ada", place: { kind: "chatOnly" } }), true)).toBe(true);
         expect(canInvitePartner(partner({ uuid: "uuid-ada", place: { kind: "offline" } }), true)).toBe(false);
+    });
+
+    it("invites friends and people of a universe you share in this world, and no stranger there", () => {
+        const here = (uuid: string, sharesUniverse: boolean) =>
+            partner({ uuid, place: { kind: "elsewhere" }, user: { uuid, sharesUniverse } as DirectPartner["user"] });
+        expect(canInvitePartner(here("uuid-friend", false), true)).toBe(true);
+        expect(canInvitePartner(here("uuid-ada", true), true)).toBe(true);
+        expect(canInvitePartner(here("uuid-ada", false), true)).toBe(false);
     });
 
     it("needs their account id, invites turned on, and no bot or blocked person", () => {

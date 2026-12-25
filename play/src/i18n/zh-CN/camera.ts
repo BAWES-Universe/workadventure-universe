@@ -5,6 +5,17 @@ const camera: DeepPartial<Translation["camera"]> = {
     enable: {
         title: "开启你的摄像头和麦克风",
         start: "出发!",
+        camera: "摄像头",
+        microphone: "麦克风",
+        speaker: "扬声器",
+        noDevice: "未找到设备",
+        cameraBlocked: "浏览器阻止了摄像头",
+        microphoneBlocked: "浏览器阻止了麦克风。",
+        blockedHint: "请在地址栏中允许，然后重试。",
+        blockedHintIosApp: "在应用切换器中关闭 Universe，重新打开，然后点按“重试”。",
+        blockedHintIosBrowser: "点按地址栏中的 aA ›“网站设置”，允许摄像头和麦克风，然后点按“重试”。",
+        howToAllow: "如何允许",
+        tryAgain: "重试",
     },
     help: {
         title: "需要摄像头/麦克风权限",

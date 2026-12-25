@@ -23,8 +23,17 @@ import area from "./area";
 import externalModule from "./externalModule";
 import form from "./form";
 import locate from "./locate";
+import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
+import savedGallery from "./savedGallery";
+import home from "./home";
 
 const ja_JP = merge(en_US, {
+    savedGallery,
+    discoverShare,
+    discover,
+    dailyPublishing,
     area,
     audio,
     camera,
@@ -48,6 +57,7 @@ const ja_JP = merge(en_US, {
     externalModule,
     form,
     locate,
+    home,
 });
 
 export default ja_JP;

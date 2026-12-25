@@ -9,13 +9,16 @@
     import SettingChoice from "./SettingChoice.svelte";
 
     /**
-     * Friends, in the general settings of a signed-in player: who can invite you, who can send friend requests, being
-     * found by name, and whether friends see where you are. Saved in Orbit, so they follow you to every world and device.
+     * Friends, in the general settings of a signed-in player: who can invite you, who can send friend requests, who sees
+     * which room you are in, and being found by name. Saved in Orbit, so they follow you to every world and device, and
+     * its Sharing page shows the same choices.
      * People you blocked are listed underneath, each with Unblock.
      */
     export let open = false;
     export let onToggle: () => void;
     export let onClose: () => void;
+    /** As the Privacy page of the new home, which lists the people you blocked in a sheet of its own. */
+    export let home = false;
 
     let settings: FriendSettings | undefined;
     let failed = false;
@@ -77,9 +80,10 @@
         settings = value;
     }
 
-    // The page opens one choice at a time and knows this section as one: which of its two choices is open is ours.
-    let which: "ring" | "requests" = "requests";
-    function toggle(choice: "ring" | "requests") {
+    // The page opens one choice at a time and knows this section as one: which of its choices is open is ours.
+    type Choice = "ring" | "requests" | "room";
+    let which: Choice = "requests";
+    function toggle(choice: Choice) {
         if (open && which !== choice) {
             which = choice;
             return;
@@ -91,8 +95,7 @@
     $: ringOptions = [
         {
             value: "friends_and_members",
-            label: $LL.chat.friends.settings.ringFromEveryone(),
-            hint: $LL.chat.friends.settings.ringFromEveryoneHint(),
+            label: $LL.home.settings.friendsAndUniverses(),
         },
         {
             value: "friends",
@@ -106,6 +109,29 @@
         },
     ];
 
+    $: roomOptions = [
+        {
+            value: "everyone",
+            label: $LL.chat.friends.settings.requestsFromAnyone(),
+            hint: $LL.chat.friends.settings.shareRoomEveryoneHint(),
+        },
+        {
+            value: "members",
+            label: $LL.home.settings.friendsAndUniverses(),
+            hint: $LL.chat.friends.settings.shareRoomMembersHint(),
+        },
+        {
+            value: "friends",
+            label: $LL.chat.friends.settings.ringFromFriends(),
+            hint: $LL.chat.friends.settings.shareRoomFriendsHint(),
+        },
+        {
+            value: "nobody",
+            label: $LL.chat.friends.settings.ringFromNobody(),
+            hint: $LL.chat.friends.settings.shareRoomNobodyHint(),
+        },
+    ];
+
     function selectRingFrom(value: string) {
         onClose();
         save({ ringFrom: value }).catch((e) => console.error(e));
@@ -115,13 +141,19 @@
         onClose();
         save({ friendRequestsFrom: value }).catch((e) => console.error(e));
     }
+
+    function selectShareRoom(value: string) {
+        onClose();
+        save({ shareRoom: value }).catch((e) => console.error(e));
+    }
 </script>
 
-<SettingSection title={$LL.chat.friends.settings.title()}>
+<SettingSection title={home ? $LL.home.settings.whoCan() : $LL.chat.friends.settings.title()}>
     {#if settings}
         <SettingChoice
             id="friend-ring-from"
-            label={$LL.chat.friends.settings.ringFrom()}
+            label={home ? $LL.home.settings.inviteOver() : $LL.chat.friends.settings.ringFrom()}
+            below
             value={settings.ringFrom === "nobody" || settings.ringFrom === "friends"
                 ? settings.ringFrom
                 : "friends_and_members"}
@@ -132,26 +164,33 @@
         />
         <SettingChoice
             id="friend-requests-from"
-            label={$LL.chat.friends.settings.requestsFrom()}
+            label={home ? $LL.home.settings.askFriends() : $LL.chat.friends.settings.requestsFrom()}
+            below
             value={settings.friendRequestsFrom}
             options={requestOptions}
             open={open && which === "requests"}
             onToggle={() => toggle("requests")}
             onSelect={selectRequestsFrom}
         />
+        {#if settings.shareRoom}
+            <SettingChoice
+                id="share-room"
+                label={home ? $LL.home.settings.seeWhere() : $LL.chat.friends.settings.shareRoom()}
+                below
+                value={settings.shareRoom}
+                options={roomOptions}
+                open={open && which === "room"}
+                onToggle={() => toggle("room")}
+                onSelect={selectShareRoom}
+            />
+            <p class="u-set-hint m-0 px-4 pb-2">{$LL.chat.friends.settings.shareRoomAlways()}</p>
+        {/if}
         <SettingSwitch
             id="findable-by-name-toggle"
-            label={$LL.chat.friends.settings.findable()}
-            hint={$LL.chat.friends.settings.findableHint()}
+            label={home ? $LL.home.settings.findMe() : $LL.chat.friends.settings.findable()}
+            hint={home ? undefined : $LL.chat.friends.settings.findableHint()}
             checked={settings.findableByName}
             onChange={() => settings && save({ findableByName: !settings.findableByName })}
-        />
-        <SettingSwitch
-            id="friends-see-location-toggle"
-            label={$LL.chat.friends.settings.seeLocation()}
-            hint={$LL.chat.friends.settings.seeLocationHint()}
-            checked={settings.friendsSeeLocation}
-            onChange={() => settings && save({ friendsSeeLocation: !settings.friendsSeeLocation })}
         />
         {#if saveFailed}
             <p class="u-set-hint m-0 px-4 pb-2" role="status">{$LL.chat.friends.settings.saveFailed()}</p>
@@ -159,7 +198,7 @@
     {:else if failed}
         <p class="u-set-hint m-0 px-4 py-2">{$LL.chat.friends.settings.loadFailed()}</p>
     {/if}
-    {#if blocked.length > 0}
+    {#if blocked.length > 0 && !home}
         <div class="flex flex-col px-4 pt-2 pb-1" data-testid="blockedPeople">
             <span class="u-set-label pb-1">{$LL.chat.friends.blockedPeople()}</span>
             {#each blocked as person (person.uuid)}

@@ -115,6 +115,8 @@ message SetPlayerDetailsMessage {
   SayMessage sayMessage = 9;
   repeated CharacterTextureMessage characterTextures = 10;
   CompanionTextureMessage companionTexture = 11;
+  // Set by the pusher alone, when the player changed who may be told where they are. It is taken out of what a player sends.
+  optional RoomSharing sharing = 12;
 }
 
 message SayMessage {
@@ -434,7 +436,21 @@ message ClientToServerMessage {
     LeaveChatRoomAreaMessage leaveChatRoomAreaMessage = 45;
     SetAreaPropertyVariableMessage setAreaPropertyVariableMessage = 46;
     ClickObjectSoundMessage clickObjectSoundMessage = 47;
+    WalkInMessage walkInMessage = 48;
+    WatchRoomMessage watchRoomMessage = 49;
   }
+}
+
+// A player who was only looking in (see JoinRoomMessage.lookingIn) walks in: from now on they stand in the room, at this
+// position, like anyone who joined it the usual way.
+message WalkInMessage {
+  PositionMessage position = 1;
+}
+
+// A player who only looks in has the room on their screen, or no longer has (a phone shows another tab, the page is in the
+// background). Only the ones who have it count as looking in (see LookersMessage).
+message WatchRoomMessage {
+  bool watching = 1;
 }
 
 // A player asks to change the live state of an area setting: for now, to lock or unlock a lockable room (key "lock").
@@ -651,6 +667,7 @@ message FriendSettings {
   string friendRequestsFrom = 2; // anyone | shared_world | nobody
   bool findableByName = 3;
   bool friendsSeeLocation = 4;
+  optional string shareRoom = 5; // everyone | members | friends | nobody; unset from an Orbit that does not say yet
 }
 
 message FriendSettingsUpdate {
@@ -658,6 +675,7 @@ message FriendSettingsUpdate {
   optional string friendRequestsFrom = 2;
   optional bool findableByName = 3;
   optional bool friendsSeeLocation = 4;
+  optional string shareRoom = 5;
 }
 
 // One open tab or device of a friend.
@@ -1125,6 +1143,7 @@ message SubMessage {
     InitSpaceUsersMessage initSpaceUsersMessage = 25;
     AreaPropertyVariableMessage areaPropertyVariableMessage = 31;
     ObjectSoundMessage objectSoundMessage = 32;
+    LookersMessage lookersMessage = 33;
   }
 }
 
@@ -1224,6 +1243,14 @@ message RoomJoinedMessage {
   repeated AreaPropertyVariableMessage areaPropertyVariable = 21;
   // The objects' clicked sounds still playing when the player arrives (see ObjectSoundMessage)
   repeated ObjectSoundMessage objectSounds = 22;
+  // How many people only look in when the player arrives (see LookersMessage)
+  uint32 lookers = 23;
+}
+
+// How many people only look into the room right now (see JoinRoomMessage.lookingIn). Everyone in the room gets the
+// number, never who they are.
+message LookersMessage {
+  uint32 count = 1;
 }
 
 // The roles Orbit named to this player, highest first.
@@ -1260,6 +1287,9 @@ message MegaphoneSettings{
   // The stages whose speakers see the audience's cameras (#1623), by the names the front joins them with. Only there
   // may a player in the Audience show their camera to the speakers.
   repeated string attendeeCameraAreaSpaces = 7;
+  // The stages with an audience this user may be in, by the names the front joins them with. Someone who only looks
+  // into the room listens to these, and joins no other area.
+  repeated string stageAreaSpaces = 8;
 }
 
 message MegaphoneChannel {
@@ -1742,6 +1772,23 @@ message JoinRoomMessage {
   google.protobuf.StringValue chatID = 18;
   // What this player may do in the world, as a decimal number (see permissionsFrom); empty when Orbit sent none.
   string permissions = 19;
+  // The player only looks in: they see the room, the people in it who share it with them and what is said on its stages,
+  // but they are not in it. The others get how many look in, never who. They start no bubble, read and hear nothing else
+  // that is said there, and do not count as someone in the room, until they send a WalkInMessage.
+  bool lookingIn = 20;
+  // Who may be told from outside which room this player is in. Unset when Orbit sent none: then it is everyone.
+  optional RoomSharing sharing = 21;
+}
+
+// Who may be told from outside a room that someone is in it (see SeenFromOutside.ts in the pusher). It goes between the
+// servers only: no player is ever sent it.
+message RoomSharing {
+  // Their own choice: "everyone", "members" (friends and people in a universe with them), "friends" or "nobody".
+  string shareRoom = 1;
+  // The universes they belong to. Two people who share one know each other.
+  repeated string universes = 2;
+  // Account uuids of the people they blocked.
+  repeated string hiddenFrom = 3;
 }
 
 message UserJoinedZoneMessage {
@@ -1759,6 +1806,8 @@ message UserJoinedZoneMessage {
   map<string, string> variables = 13;
   optional string chatID = 14;
   SayMessage sayMessage = 15;
+  // The pusher keeps it to itself: it leaves them out for someone who only looks in and may not be told.
+  optional RoomSharing sharing = 16;
 }
 
 message UserLeftZoneMessage {
@@ -1839,6 +1888,8 @@ message PusherToBackMessage {
     PrivateEvent privateEvent = 31;
     SetAreaPropertyVariableMessage setAreaPropertyVariableMessage = 32;
     ClickObjectSoundMessage clickObjectSoundMessage = 33;
+    WalkInMessage walkInMessage = 34;
+    WatchRoomMessage watchRoomMessage = 35;
   }
 }
 
@@ -1858,6 +1909,7 @@ message SubToPusherRoomMessage {
     ZoneMessage zoneMessage = 7;
     AreaPropertyVariableMessage areaPropertyVariableMessage = 8;
     ObjectSoundMessage objectSoundMessage = 9;
+    LookersMessage lookersMessage = 10;
   }
 }
 
@@ -2057,6 +2109,10 @@ message SpaceUser{
   // This person is on a call with a Brick (game #2004): a passing label other people see next to their status. It is
   // never a status: Busy and Do not disturb are not changed by it.
   optional bool onACall = 22;
+  // The pushers keep it to themselves: it decides who is told which room they are in.
+  optional RoomSharing sharing = 23;
+  // Said to each reader by their own pusher: this person is in a universe with them. Friends are in the friends list.
+  optional bool sharesUniverse = 24;
 }
 
 /*message PartialSpaceUser{

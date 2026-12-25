@@ -26,8 +26,12 @@ export const CHAT_SHEET_SIZES: SheetSizes = {
 export type ChatSheetRest = SheetSnap | number;
 
 /** The sheet's height for where it rests, kept between its lowest height and "full". */
-export function chatSheetRestingHeight(rest: ChatSheetRest, viewportHeight: number): number {
-    const heights = getSnapHeights(viewportHeight, CHAT_SHEET_SIZES);
+export function chatSheetRestingHeight(
+    rest: ChatSheetRest,
+    viewportHeight: number,
+    sizes: SheetSizes = CHAT_SHEET_SIZES
+): number {
+    const heights = getSnapHeights(viewportHeight, sizes);
     if (typeof rest !== "number") return heights[rest];
     return Math.min(Math.max(Math.round(rest * viewportHeight), heights.peek), heights.full);
 }
@@ -43,10 +47,11 @@ export function chatSheetFitHeight(
     current: number,
     listHeight: number,
     lastMessageHeight: number,
-    viewportHeight: number
+    viewportHeight: number,
+    sizes: SheetSizes = CHAT_SHEET_SIZES
 ): number {
     const missing = lastMessageHeight + CHAT_SHEET_FIT_MARGIN - listHeight;
-    const { full } = getSnapHeights(viewportHeight, CHAT_SHEET_SIZES);
+    const { full } = getSnapHeights(viewportHeight, sizes);
     return Math.min(Math.max(current, current + missing), Math.max(current, full));
 }
 
@@ -59,9 +64,14 @@ export const CHAT_SHEET_INVITE_PEEK = 56;
  * `neededHeight` is the whole sheet's height that shows the panel (the panel plus everything else in the sheet, as
  * measured by the footer), 0 while the panel is closed, so the sheet is back where it was.
  */
-export function chatSheetInviteHeight(current: number, neededHeight: number, viewportHeight: number): number {
+export function chatSheetInviteHeight(
+    current: number,
+    neededHeight: number,
+    viewportHeight: number,
+    sizes: SheetSizes = CHAT_SHEET_SIZES
+): number {
     if (neededHeight <= 0) return current;
-    const { full } = getSnapHeights(viewportHeight, CHAT_SHEET_SIZES);
+    const { full } = getSnapHeights(viewportHeight, sizes);
     return Math.min(Math.max(current, neededHeight), Math.max(current, full));
 }
 

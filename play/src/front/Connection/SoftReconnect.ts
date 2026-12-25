@@ -50,7 +50,9 @@ export function stillCopy(element: HTMLElement): HTMLElement {
     return copy;
 }
 
-export type ReconnectPill = "reconnecting" | "offline" | "back";
+/** What the person did themselves that joins the room again: they pressed Leave, or changed how they look. */
+export type OwnRejoin = "leaving" | "changing";
+export type ReconnectPill = "reconnecting" | "offline" | "back" | OwnRejoin;
 
 export interface SoftReconnectState {
     /** Shown while the game gets back in; gone once it is. */
@@ -76,8 +78,10 @@ export interface SoftReconnect extends Readable<SoftReconnectState | undefined> 
      * The connection dropped: keep the room on screen with this picture. Calls showFullScreen if getting back in
      * lasts longer than FULL_SCREEN_AFTER_MS. The waits only start once the page is on screen: a drop seen in the
      * background (or as the app comes back) gets the same pill and the same 10 seconds once the person looks.
+     * Without it the room and its pill stay for as long as it takes: everything around them works meanwhile.
+     * `own`: nothing dropped, the person did this (GameScene.joinAgain), so the pill says that and never "Back in".
      */
-    start(picture: RoomPicture, showFullScreen: () => void): void;
+    start(picture: RoomPicture, showFullScreen: (() => void) | undefined, own?: OwnRejoin): void;
     /** The room is still being rebuilt behind the picture. */
     isWaiting(): boolean;
     /**
@@ -101,6 +105,7 @@ export function createSoftReconnect(env: SoftReconnectEnv): SoftReconnect {
     let stopListening: (() => void)[] = [];
     let pillShown = false;
     let dropped: number | undefined;
+    let ownRejoin: OwnRejoin | undefined;
 
     const update = (next: SoftReconnectState | undefined) => {
         state = next;
@@ -112,12 +117,13 @@ export function createSoftReconnect(env: SoftReconnectEnv): SoftReconnect {
         for (const stop of stopListening) stop();
         stopListening = [];
     };
-    const networkPill = (): ReconnectPill => (env.isOnline() ? "reconnecting" : "offline");
+    const networkPill = (): ReconnectPill => (!env.isOnline() ? "offline" : ownRejoin ?? "reconnecting");
 
     return {
         subscribe,
-        start(picture, showFullScreen) {
+        start(picture, showFullScreen, own) {
             stopWaiting();
+            ownRejoin = own;
             pillShown = false;
             dropped = undefined;
             update({ picture });
@@ -128,7 +134,10 @@ export function createSoftReconnect(env: SoftReconnectEnv): SoftReconnect {
                     env.setTimeout(() => {
                         pillShown = true;
                         if (state?.picture) update({ ...state, pill: networkPill() });
-                    }, PILL_AFTER_MS),
+                    }, PILL_AFTER_MS)
+                );
+                if (!showFullScreen) return;
+                timers.push(
                     env.setTimeout(() => {
                         stopWaiting();
                         update(undefined);
@@ -154,7 +163,7 @@ export function createSoftReconnect(env: SoftReconnectEnv): SoftReconnect {
             dropped = undefined;
             if (!state?.picture) return false;
             stopWaiting();
-            if (!pillShown) {
+            if (!pillShown || ownRejoin) {
                 update(undefined);
                 return true;
             }

@@ -17,6 +17,7 @@ import OrbitMenuItem from "../Components/ActionBar/MenuIcons/OrbitMenuItem.svelt
 import ExploreMenuItem from "../Components/ActionBar/MenuIcons/ExploreMenuItem.svelte";
 import CustomActionBarButton from "../Components/ActionBar/MenuIcons/CustomActionBarButton.svelte";
 import { analyticsClient } from "../Administration/AnalyticsClient";
+import { homeNavShownStore, homePanelStore } from "../Home/HomePanelStore";
 import { userCanSendMessagesStore } from "./GameStore";
 import { megaphoneCanBeUsedStore } from "./MegaphoneStore";
 import { chatVisibilityStore, isMatrixChatEnabledStore } from "./ChatStore";
@@ -425,6 +426,18 @@ export const rightActionBarMenuItems: Readable<RightMenuItem<SvelteComponentType
     }
 );
 
+/** The bar's buttons that do not fit in it: the menu shows them instead. */
+export const barItemsInMenuStore: Readable<RightMenuItem<SvelteComponentTyped>[]> = derived(
+    rightActionBarMenuItems,
+    ($rightActionBarMenuItems, set) =>
+        // Followed even while no button is in the menu: the list changes when a button moves.
+        derived(
+            $rightActionBarMenuItems.map((item) => item.fallsInBurgerMenuStore),
+            ($inMenu) => $rightActionBarMenuItems.filter((_, index) => $inMenu[index])
+        ).subscribe(set),
+    [] as RightMenuItem<SvelteComponentTyped>[]
+);
+
 // It is ok to not unsubscribe to this store because it is a singleton.
 
 /*additionalButtonsMenu.subscribe((map) => {
@@ -524,17 +537,24 @@ export function showMenuItem(key: MenuKeys | string) {
     activeSubMenuStore.activateByMenuItem(menuItem);
     menuVisiblilityStore.set(true);
 
-    chatVisibilityStore.set(false);
+    // With the tabs, the settings open over whatever is on screen, and closing them comes back to it.
+    if (!get(homeNavShownStore)) {
+        chatVisibilityStore.set(false);
+        homePanelStore.set(undefined);
+    }
     modalVisibilityStore.set(false);
     modalIframeStore.set(null);
     broadcastPanelOpenStore.set(false);
 }
 
+/** The pages of the settings. Privacy is one of its own in the new home, and in General without it. */
+export type SettingsSection = "general" | "sound" | "notifications" | "privacy";
+
 /** The settings page the next opening of Settings shows, set by a row that opens one (Notifications in the menu). */
-export const requestedSettingsPageStore = writable<"general" | "sound" | "notifications" | undefined>(undefined);
+export const requestedSettingsPageStore = writable<SettingsSection | undefined>(undefined);
 
 /** Opens the settings window on one of its pages. */
-export function showSettingsPage(page: "general" | "sound" | "notifications") {
+export function showSettingsPage(page: SettingsSection) {
     requestedSettingsPageStore.set(page);
     if (get(menuVisiblilityStore)) menuVisiblilityStore.set(false);
     showMenuItem(SubMenusInterface.settings);

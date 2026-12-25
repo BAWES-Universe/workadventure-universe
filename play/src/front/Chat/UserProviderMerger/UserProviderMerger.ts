@@ -142,9 +142,12 @@ function mergeEntries(chatUserList: PartialAnyKindOfUser[]): AnyKindOfUser {
             onACall: user.onACall || acc.onACall,
             pictureStore: user.pictureStore || acc.pictureStore,
             roomName: user.roomName || acc.roomName,
-            playUri: user.playUri || acc.playUri,
+            // Empty is online without being in a room (Home/LookIn.ts), unlike no address at all, which is offline.
+            playUri: user.playUri || acc.playUri || (user.playUri ?? acc.playUri),
             isAdmin: user.isAdmin || acc.isAdmin,
             isMember: user.isMember || acc.isMember,
+            sharesUniverse: user.sharesUniverse || acc.sharesUniverse,
+            isGuest: user.isGuest ?? acc.isGuest,
             roles: user.roles?.length ? user.roles : acc.roles,
             isBot: user.isBot || acc.isBot,
             visitCardUrl: user.visitCardUrl || acc.visitCardUrl,

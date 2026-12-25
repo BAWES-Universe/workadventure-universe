@@ -2,6 +2,7 @@
     import { onDestroy, onMount } from "svelte";
     import { fly } from "svelte/transition";
     import LL from "../../../i18n/i18n-svelte";
+    import { lookersStore } from "../../Home/LookIn";
     import { liveBarInLayoutStore, liveBroadcastStore, megaphoneSpacesStore } from "../../Stores/MegaphoneStore";
     import { requestedCameraState, requestedMicrophoneState } from "../../Stores/MediaStore";
     import { requestedScreenSharingState } from "../../Stores/ScreenSharingStore";
@@ -75,6 +76,11 @@
                 </div>
                 {#if reachLine}
                     <div class="text-xs text-white/60 truncate">{reachLine}</div>
+                {/if}
+                {#if $lookersStore > 0}
+                    <div class="text-xs text-white/60" data-testid="broadcast-live-lookers">
+                        {$LL.broadcast.live.lookersNow($lookersStore)}
+                    </div>
                 {/if}
             </div>
             <button

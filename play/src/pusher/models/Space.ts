@@ -6,11 +6,11 @@ import { merge } from "lodash";
 import { applyFieldMask } from "protobuf-fieldmask";
 import type { Socket } from "../services/SocketManager";
 import { isMatrixAreaSpaceName } from "../services/MatrixAreaMembership";
-import { WORLD_SPACE_NAME } from "../services/SpaceJoinPolicy";
+import { onlyListensIn, WORLD_SPACE_NAME } from "../services/SpaceJoinPolicy";
 import type { BackSpaceConnection } from "./Websocket/SocketData";
 import type { EventProcessor } from "./EventProcessor";
 import type { SpaceToBackForwarderInterface } from "./SpaceToBackForwarder";
-import { SpaceToBackForwarder } from "./SpaceToBackForwarder";
+import { placeOf, SpaceToBackForwarder } from "./SpaceToBackForwarder";
 import type { SpaceToFrontDispatcherInterface } from "./SpaceToFrontDispatcher";
 import { SpaceToFrontDispatcher } from "./SpaceToFrontDispatcher";
 import { Query } from "./SpaceQuery";
@@ -81,6 +81,10 @@ export interface SpaceInterface {
         client: Socket,
         updateSpaceUserMessage: UpdateSpaceUserMessage
     ): {
+        changedFields: string[];
+        partialSpaceUser: PartialSpaceUser;
+    } | null;
+    applyAndGetUpdatedPlace(client: Socket): {
         changedFields: string[];
         partialSpaceUser: PartialSpaceUser;
     } | null;
@@ -295,6 +299,25 @@ export class Space implements SpaceForSpaceConnectionInterface {
         return this._filterType;
     }
 
+    /** A player walked in to the room they were looking in: from now on this space says where they are. */
+    public applyAndGetUpdatedPlace(client: Socket): {
+        changedFields: string[];
+        partialSpaceUser: PartialSpaceUser;
+    } | null {
+        const spaceUser = this._localConnectedUserWithSpaceUser.get(client);
+        if (!spaceUser) {
+            // Still joining: it joins with the place it has now
+            return null;
+        }
+        const place = placeOf(client.getUserData());
+        spaceUser.playUri = place.playUri;
+        spaceUser.roomName = place.roomName;
+        return {
+            changedFields: ["playUri", "roomName"],
+            partialSpaceUser: SpaceUser.fromPartial({ spaceUserId: spaceUser.spaceUserId, ...place }),
+        };
+    }
+
     public applyAndGetUpdatedFieldsForUserFromSetPlayerDetails(
         client: Socket,
         playerDetails: SetPlayerDetailsMessage
@@ -333,12 +356,17 @@ export class Space implements SpaceForSpaceConnectionInterface {
             fieldMask.push("showVoiceIndicator");
             spaceUser.showVoiceIndicator = playerDetails.showVoiceIndicator;
         }
+        if (playerDetails.sharing) {
+            fieldMask.push("sharing");
+            spaceUser.sharing = playerDetails.sharing;
+        }
         if (fieldMask.length > 0) {
             const partialSpaceUser: SpaceUser = SpaceUser.fromPartial({
                 availabilityStatus: playerDetails.availabilityStatus,
                 spaceUserId: spaceUser.spaceUserId,
                 chatID: playerDetails.chatID,
                 showVoiceIndicator: playerDetails.showVoiceIndicator,
+                sharing: playerDetails.sharing,
             });
 
             return {
@@ -367,6 +395,8 @@ export class Space implements SpaceForSpaceConnectionInterface {
         if (!spaceUser) {
             throw new Error(`spaceUser not found for socket ${client.getUserData().spaceUserId} in space ${this.name}`);
         }
+        // Their camera, microphone and raised hand are nobody's business here
+        if (onlyListensIn(this.localName, client.getUserData())) return null;
 
         const messageSpaceUserId = updateSpaceUserMessage.user.spaceUserId;
         if (messageSpaceUserId !== spaceUser.spaceUserId) {

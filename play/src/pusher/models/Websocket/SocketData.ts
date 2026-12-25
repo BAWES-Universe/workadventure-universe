@@ -10,9 +10,12 @@ import type {
     CompanionTextureMessage,
     RoleLabel,
     BatchMessage,
+    RoomSharing,
+    SayMessage,
     SubMessage,
 } from "@workadventure/messages";
 import type { PusherRoom } from "../PusherRoom";
+import type { UserDescriptor } from "../Zone";
 import type { PointInterface } from "./PointInterface";
 import type { ViewportInterface } from "./ViewportMessage";
 
@@ -61,6 +64,18 @@ export type SocketData = {
     backConnection?: BackConnection;
     /** A bot's call-only connection (game #2004): it never joins the room, only the space of its call. */
     callOnly?: boolean;
+    /** The player only looks in: connected to the room, but not in it until they walk in (see handleWalkIn) */
+    lookingIn?: boolean;
+    /** Tells Orbit about the visit of a player who only looked in so far, once they walk in */
+    recordVisit?: () => Promise<unknown>;
+    /** Who may be told from outside which room they are in, and whom they know. Undefined without Orbit: everyone */
+    sharing?: RoomSharing;
+    /** This player's friends, once their list is loaded (see FriendsPresence.watch) */
+    friendUuids?: ReadonlySet<string>;
+    /** While they look in: the people in view who chose not to be seen from outside. They appear when this player walks in. */
+    hiddenPeople?: Map<number, UserDescriptor>;
+    /** While they look in: the words above people's heads right now. They read them once they walk in. */
+    unheardWords?: Map<number, SayMessage>;
     listenedZones: Set<string>;
     pusherRoom: PusherRoom | undefined;
     spaces: Set<SpaceName>;
@@ -94,6 +109,8 @@ export type SocketData = {
     // The stages whose speakers see the audience's cameras (#1623): the only spaces where this player may show their
     // camera to the speakers. Names as the front joins them, sent by the back with the broadcast settings.
     attendeeCameraAreaSpaces?: ReadonlySet<string>;
+    /** The stages this player may listen to while they only look into the room (see SpaceJoinPolicy). */
+    stageAreaSpaces?: ReadonlySet<string>;
     invitedToSpeak?: Set<string>;
     // The abort controllers for each queries received
     queryAbortControllers: Map<number, AbortController>;

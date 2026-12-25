@@ -8,9 +8,10 @@
     import { roomListVisibilityStore } from "../../Stores/ModalStore";
     import { universeNameStore } from "../../Stores/ExploreStore";
     import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
+    import { homeNavShownStore } from "../../Home/HomePanelStore";
     import { displayName } from "../Exploration/exploreText";
     import { toggleExploreList } from "../Exploration/toggleExploreList";
-    import { IconMinus, IconPlanet, IconPlus, IconZoomOutArea } from "@wa-icons";
+    import { IconMinus, IconPlanet, IconPlus, IconWorldSearch, IconZoomOutArea } from "@wa-icons";
 
     function zoomIn() {
         analyticsClient.clickToZoomIn();
@@ -64,9 +65,9 @@
 
 <!-- The zoom column, in the bar's ink: + and − (desktops and tablets; phones pinch), then the map overview. It is always
      smaller than Express below it, so Express stays the main button. On a phone it holds "Explore {Universe}" on top,
-     which has no room in the phone's bar. Tooltips show on hover and keyboard focus, to the left. -->
+     which has no room in the phone's bar (with the tabs, it is the Space tab). Tooltips show on hover and keyboard focus, to the left. -->
 <div class="explorer-pill pointer-events-auto" data-testid="actions-explorer">
-    {#if $mobileLayoutStore && $roomListActivated}
+    {#if $mobileLayoutStore && $roomListActivated && !$homeNavShownStore}
         <button
             type="button"
             class="explorer-btn group"
@@ -115,7 +116,7 @@
             on:touchcancel={holdEnd}
             on:contextmenu|preventDefault
         >
-            <IconZoomOutArea font-size="20" />
+            <svelte:component this={$homeNavShownStore ? IconWorldSearch : IconZoomOutArea} font-size="20" />
             <span class="explorer-tip" class:shown={tipShown} aria-hidden="true"
                 >{$mapExplorationModeStore
                     ? $LL.mapEditor.explorer.showMyLocation()

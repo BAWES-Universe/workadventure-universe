@@ -268,6 +268,11 @@ export class IoSocketController {
                                 .string()
                                 .optional()
                                 .transform((val) => val === "true"),
+                            // The player only looks in: they get the room but are not in it until they walk in
+                            lookingIn: z
+                                .string()
+                                .optional()
+                                .transform((val) => val === "true"),
                         })
                     );
 
@@ -389,22 +394,27 @@ export class IoSocketController {
                         let characterTextures: WokaDetail[];
                         let companionTexture: CompanionDetail | undefined;
 
+                        const askOrbit = (recordVisit: boolean): Promise<FetchMemberDataByUuidResponse> =>
+                            adminService.fetchMemberDataByUuid(
+                                userIdentifier,
+                                tokenData?.accessToken,
+                                roomId,
+                                ipAddress,
+                                characterTextureIds,
+                                companionTextureId,
+                                locale,
+                                tokenData?.tags ?? [],
+                                botChatID,
+                                // Only a guest's typed name goes to Orbit. A member's name comes from their
+                                // account, and a bot has its own.
+                                isLogged || botChatID ? undefined : name.trim().slice(0, 100) || undefined,
+                                undefined,
+                                recordVisit
+                            );
+
                         try {
                             try {
-                                userData = await adminService.fetchMemberDataByUuid(
-                                    userIdentifier,
-                                    tokenData?.accessToken,
-                                    roomId,
-                                    ipAddress,
-                                    characterTextureIds,
-                                    companionTextureId,
-                                    locale,
-                                    userData.tags,
-                                    botChatID,
-                                    // Only a guest's typed name goes to Orbit. A member's name comes from their
-                                    // account, and a bot has its own.
-                                    isLogged || botChatID ? undefined : name.trim().slice(0, 100) || undefined
-                                );
+                                userData = await askOrbit(!query.lookingIn);
 
                                 if (userData.status === "ok" && !userData.isCharacterTexturesValid) {
                                     return res.upgrade(
@@ -524,6 +534,10 @@ export class IoSocketController {
                             batchTimeout: null,
                             backConnection: undefined,
                             callOnly: query.callOnly || undefined,
+                            lookingIn: query.lookingIn || undefined,
+                            sharing: userData.status === "ok" ? userData.sharing : undefined,
+                            // Looking in is no visit: Orbit hears of it when they walk in
+                            recordVisit: query.lookingIn ? () => askOrbit(true) : undefined,
                             listenedZones: new Set<string>(),
                             pusherRoom: undefined,
                             spaces: new Set<SpaceName>(),
@@ -766,6 +780,18 @@ export class IoSocketController {
                         switch (message.message.$case) {
                             case "viewportMessage": {
                                 socketManager.handleViewport(socket, message.message.viewportMessage);
+                                break;
+                            }
+                            case "walkInMessage": {
+                                socketManager.handleWalkIn(socket, message.message.walkInMessage);
+                                break;
+                            }
+                            case "watchRoomMessage": {
+                                const { watchRoomMessage } = message.message;
+                                socketManager.forwardMessageToBack(socket, {
+                                    $case: "watchRoomMessage",
+                                    watchRoomMessage,
+                                });
                                 break;
                             }
                             case "userMovesMessage": {

@@ -504,3 +504,78 @@ describe("FriendsPresence.snapshot", () => {
         expect(liveStatus(AvailabilityStatus.BACK_IN_A_MOMENT)).toBe("away");
     });
 });
+
+describe("someone who only looks in", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("is online to their friends, but in no room, until they walk in", async () => {
+        const { presence, sent, lookupPlaces } = setup();
+        const watcher = new FakeSocket("alice", ROOM_B);
+        presence.watch(watcher, [{ uuid: "bob", shareLocation: true }]);
+        const bob = new FakeSocket("bob", ROOM_A, { lookingIn: true });
+
+        presence.track(bob);
+        await vi.runAllTimersAsync();
+
+        expect(presencesSentTo(sent, watcher).at(-1)?.presence).toMatchObject({
+            online: true,
+            locationHidden: false,
+            sessions: [],
+        });
+        expect(lookupPlaces).not.toHaveBeenCalled();
+
+        bob.data.lookingIn = undefined;
+        presence.walkedIn(bob);
+        await vi.runAllTimersAsync();
+
+        expect(presencesSentTo(sent, watcher).at(-1)?.presence?.sessions).toMatchObject([
+            { playUri: ROOM_A, roomName: "Lobby" },
+        ]);
+    });
+
+    it("is in no room for Orbit either, signed in or not", () => {
+        const { presence } = setup();
+        const bob = new FakeSocket("bob", ROOM_A, { lookingIn: true });
+        const guest = new FakeSocket("guest", ROOM_A, { lookingIn: true, isLogged: false });
+        presence.track(bob);
+        presence.track(guest);
+
+        expect(presence.snapshot().users).toMatchObject([{ uuid: "bob", sessions: [] }]);
+        expect(presence.snapshot().rooms).toEqual({});
+
+        for (const socket of [bob, guest]) {
+            socket.data.lookingIn = undefined;
+            presence.walkedIn(socket);
+        }
+
+        expect(presence.snapshot().users[0].sessions).toMatchObject([{ playUri: ROOM_A }]);
+        expect(presence.snapshot().rooms).toEqual({ [ROOM_A]: { guests: 1, bots: 0 } });
+    });
+
+    it("keeps the friends they may be shown up to date", () => {
+        const { presence } = setup();
+        const alice = new FakeSocket("alice", ROOM_A, { lookingIn: true });
+        presence.track(alice);
+        presence.watch(alice, [
+            { uuid: "bob", shareLocation: true },
+            { uuid: "carol", shareLocation: false },
+        ]);
+        expect([...(alice.data.friendUuids ?? [])]).toEqual(["bob", "carol"]);
+
+        presence.unlink("alice", "bob");
+        expect([...(alice.data.friendUuids ?? [])]).toEqual(["carol"]);
+    });
+
+    it("can still be reached by an invite", () => {
+        const { presence } = setup();
+        const bob = new FakeSocket("bob", ROOM_A, { lookingIn: true });
+        presence.track(bob);
+        expect(presence.reachableSocketsOf("bob")).toEqual([bob]);
+        expect(presence.statusOf("bob")).toBe(AvailabilityStatus.ONLINE);
+    });
+});

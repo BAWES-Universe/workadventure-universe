@@ -11,6 +11,9 @@ export const axiosToPusher = axios.create({
     baseURL: ABSOLUTE_PUSHER_URL,
 });
 
+/** The id of the message that a request found no connection, in errorStore. */
+export const CONNECTION_ISSUE = "axios_retry";
+
 /**
  * This instance of Axios will retry in case of an issue and display an error message as a HTML overlay.
  */
@@ -62,10 +65,10 @@ axiosWithRetry.interceptors.response.use(
 export function showConnectionIssueMessage() {
     errorStore.addErrorMessage(get(LL).error.connectionRetry.unableConnect(), {
         closable: false,
-        id: "axios_retry",
+        id: CONNECTION_ISSUE,
     });
 }
 
 export function hideConnectionIssueMessage() {
-    errorStore.clearMessageById("axios_retry");
+    errorStore.clearMessageById(CONNECTION_ISSUE);
 }

@@ -5,6 +5,18 @@ const camera: DeepPartial<Translation["camera"]> = {
     enable: {
         title: "Accendi la tua fotocamera e il microfono",
         start: "Andiamo!",
+        camera: "Fotocamera",
+        microphone: "Microfono",
+        speaker: "Altoparlante",
+        noDevice: "Nessun dispositivo trovato",
+        cameraBlocked: "Il browser ha bloccato la fotocamera",
+        microphoneBlocked: "Il browser ha bloccato il microfono.",
+        blockedHint: "Consenti l'accesso nella barra degli indirizzi, poi riprova.",
+        blockedHintIosApp: "Chiudi Universe dal selettore app, riaprilo, poi tocca Riprova.",
+        blockedHintIosBrowser:
+            "Tocca aA nella barra degli indirizzi › Impostazioni sito web, consenti fotocamera e microfono, poi tocca Riprova.",
+        howToAllow: "Come consentirlo",
+        tryAgain: "Riprova",
     },
     help: {
         title: "Accesso a fotocamera / microfono necessario",

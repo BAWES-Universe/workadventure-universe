@@ -3,6 +3,7 @@
     import { fade, scale } from "svelte/transition";
     import type { ChatMessage } from "../../../Connection/ChatConnection";
     import LL from "../../../../../i18n/i18n-svelte";
+    import { pageHeight } from "../../../../Home/HomeNavSize";
     import { runPinAction } from "../Details/Pins";
     import { QUICK_REACTIONS, areAllPhotos } from "./messageActions";
     import {
@@ -93,9 +94,7 @@
         const reactionsSpace = $actions.react ? REACTION_BAR_HEIGHT + GAP : 0;
         const menuSpace = menuHeight > 0 ? menuHeight + GAP : 0;
         const visible = () =>
-            container
-                ? container.getBoundingClientRect()
-                : { top: 0, bottom: window.innerHeight, height: window.innerHeight };
+            container ? container.getBoundingClientRect() : { top: 0, bottom: pageHeight(), height: pageHeight() };
 
         // Bring the whole menu into view first, as far as the timeline can scroll.
         if (container) {

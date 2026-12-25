@@ -25,8 +25,9 @@ test("CH-001 Desktop chat button opens a floating panel on Chats, the bar's X cl
     await expect(chat(player)).toBeVisible();
     await expect(player.getByTestId("chatTabChats")).toHaveAttribute("aria-selected", "true");
     await expect(player.getByTestId("chat-btn")).toBeHidden();
+    // It slides in from the side.
+    await expect.poll(async () => (await chat(player).boundingBox())?.x).toBe(16);
     const box = await chat(player).boundingBox();
-    expect(box?.x).toBe(16);
     const vh = player.viewportSize()!.height;
     expect(Math.round(box!.y + box!.height)).toBe(vh - 16);
     const barX = player.locator("[data-testid=chat-action] [data-testid=closeChatButton]");

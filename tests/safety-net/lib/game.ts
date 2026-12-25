@@ -33,20 +33,19 @@ export function isPhone(testInfo: TestInfo): boolean {
     return testInfo.project.name === "phone";
 }
 
-/** Goes through the real join flow: name, WOKA, camera and microphone, room. */
+/** Goes through the real first visit: name and avatar on one page, camera and microphone, room. */
 export async function join(page: Page, url: string, name: string): Promise<void> {
     await page.goto(url);
     await page.getByTestId("loginSceneNameInput").fill(name);
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Pick your WOKA" }).first()).toBeVisible();
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Turn on your camera and microphone" })).toBeVisible();
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByTestId("firstNext").click();
+    await page.getByTestId("walkInReady").click();
     await inRoom(page);
 }
 
 export async function inRoom(page: Page): Promise<void> {
     await expect(page.getByTestId("microphone-button")).toBeVisible({ timeout: 60_000 });
+    // The loading picture lies over the buttons until it has faded: a finger put down before that lands on it.
+    await expect(page.locator("#boot-splash")).toBeHidden();
 }
 
 /** A second player in its own browser context, with the same device settings as the test's project. */

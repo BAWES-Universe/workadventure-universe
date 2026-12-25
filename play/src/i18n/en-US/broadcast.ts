@@ -80,6 +80,9 @@ const broadcast: BaseTranslation = {
         sharing: "Sharing",
         notice: "Everyone in {name:string} sees and hears you until you press End.",
         noticeNoName: "Everyone sees and hears you until you press End.",
+        /** People can look into a room without walking in, and get its broadcasts. */
+        lookersToo: "People looking into the room can see and hear it too.",
+        lookersNow: "{0:number} looking in can see and hear you",
         needs: "Turn on your mic, camera or screen to go live.",
         notReady: "Not connected to this reach yet. Try again in a moment.",
         go: "Go live",

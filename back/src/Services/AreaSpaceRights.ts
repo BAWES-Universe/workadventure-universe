@@ -108,6 +108,40 @@ export function attendeeCameraAreaSpaces(wam: WamLike | undefined, roomUrl: stri
     return [...names];
 }
 
+/**
+ * The stages someone who only looks into the room may listen to, by the names the front joins them with: those with an
+ * audience this user may walk into. Looking in must never reach further than walking in does, so a stage nobody listens
+ * to is not one of them, and neither is a name that a meeting room of the map carries too.
+ */
+export function stageAreaSpaces(
+    wam: WamLike | undefined,
+    roomUrl: string,
+    user: { tags: string[]; uuid: string; canEdit: boolean }
+): string[] {
+    if (wam === undefined) {
+        return [];
+    }
+    const areas = Array.isArray(wam.areas) ? wam.areas : Object.values(wam.areas);
+    const byId = new Map(areas.map((area) => [area.id, area]));
+    const stages = new Set<string>();
+    const meetings = new Set<string>();
+    for (const area of areas) {
+        for (const property of area.properties) {
+            const [name] = spaceNamesOf({ ...area, properties: [property] }, byId, roomUrl);
+            if (name === undefined) continue;
+            if (property.type === "livekitRoomProperty") {
+                meetings.add(name);
+            } else if (
+                property.type === "listenerMegaphone" &&
+                (bypassesAreaSpaceRights(user) || canEnter(area, user.tags))
+            ) {
+                stages.add(name);
+            }
+        }
+    }
+    return [...stages].filter((name) => !meetings.has(name));
+}
+
 function canEditMaps(user: { tags: string[]; permissions?: number }): boolean {
     return hasPermission(user.permissions ?? permissionsFrom(undefined, user.tags), Permission.EDIT_MAPS);
 }

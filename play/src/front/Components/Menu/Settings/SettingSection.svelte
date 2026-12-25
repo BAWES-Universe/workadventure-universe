@@ -7,5 +7,5 @@
     {#if title}
         <h3 class="u-set-eyebrow">{title}</h3>
     {/if}
-    <slot />
+    <div class="u-set-rows"><slot /></div>
 </section>

@@ -111,8 +111,13 @@ test("AV-014 Phone device tab always shows above the bar and opens the list upwa
     expect(tab.y + tab.height).toBeLessThanOrEqual(mic.y + 2);
     await arrow.tap();
     await expect(arrow).toHaveAttribute("aria-expanded", "true");
-    const list = await boxOf(player.locator(".device-list"));
-    expect(list.y + list.height).toBeLessThanOrEqual(mic.y);
+    // It slides up as it opens: what counts is where it comes to stand.
+    await expect
+        .poll(async () => {
+            const list = await boxOf(player.locator(".device-list"));
+            return list.y + list.height;
+        })
+        .toBeLessThanOrEqual(mic.y);
 });
 
 test("AV-016 Device list shows its tabs, sections and footer", async ({ player }, testInfo) => {

@@ -58,6 +58,10 @@
         type BotAskTap,
     } from "../../Bots/BotAsk";
     import { chatSheetLayoutStore, chatSheetSnapStore } from "../../ChatSheetStore";
+    import { homeNavShownStore } from "../../../Home/HomePanelStore";
+    import { onlineByChatIdStore } from "../../../Home/People";
+    import { inviteOver } from "../../../Home/PersonActions";
+    import ConversationPlace from "../../../Components/Home/ConversationPlace.svelte";
     import { cardToShow } from "../../Bots/BotVoiceDraft";
     import {
         PERSON_COLOUR_CONTEXT,
@@ -69,10 +73,11 @@
         personColour,
     } from "../../Stores/ChatUserWokaStore";
     import type { PersonColourOf } from "../../Stores/ChatUserWokaStore";
-    import { currentChatPeople } from "../../Stores/ChatPeopleLookup";
+    import { currentChatPeopleStore } from "../../Stores/ChatPeopleLookup";
     import Avatar from "../Avatar.svelte";
     import { MatrixChatRoom } from "../../Connection/Matrix/MatrixChatRoom";
     import { openProfileRoomIdStore } from "../../Stores/PartnerProfileStore";
+    import { invitesEnabledStore } from "../../Stores/RingStore";
     import {
         openArtifactsListStore,
         openRoomDetailsIdStore,
@@ -153,6 +158,8 @@
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
+    import { CONVERSATION_LOOK_CONTEXT } from "./ConversationLook";
+    import type { ConversationLook, ConversationLookStore } from "./ConversationLook";
     import Message from "./Message.svelte";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
     import KeptQuietNote from "./KeptQuietNote.svelte";
@@ -183,7 +190,16 @@
     import { DIRECT_PARTNER_CONTEXT, directPartnerStore, type DirectPartner } from "./DirectChat/DirectPartnerStore";
     import { dayLabel, messageRuns, runSenderKey } from "./MessageRuns";
     import { drawnFrom, drawnStart, screenfulCount, onDrawEveryMessage } from "./DrawnMessages";
-    import { IconChevronLeft, IconChevronRight, IconLoader, IconLock, IconMailBox } from "@wa-icons";
+    import {
+        IconArrowLeft,
+        IconBellRinging,
+        IconChevronLeft,
+        IconChevronRight,
+        IconLoader,
+        IconLock,
+        IconMailBox,
+        IconX,
+    } from "@wa-icons";
 
     export let room: ChatRoom;
 
@@ -193,7 +209,7 @@
             WOKA_BY_CHAT_ID_CONTEXT,
             createWokaByChatIdStore(
                 gameManager.getCurrentGameScene().userProviderMerger,
-                withMyBricks(currentChatPeople()?.store)
+                withMyBricks(currentChatPeopleStore())
             )
         );
     }
@@ -203,7 +219,7 @@
             NAME_BY_CHAT_ID_CONTEXT,
             createNameByChatIdStore(
                 gameManager.getCurrentGameScene().userProviderMerger,
-                withMyBricks(currentChatPeople()?.store)
+                withMyBricks(currentChatPeopleStore())
             )
         );
     }
@@ -249,6 +265,14 @@
                 : () => undefined
         )
     );
+
+    // In the home's tabs a conversation looks like the rest of the home (home.scss).
+    const lookStore = writable<ConversationLook>(undefined);
+    setContext<ConversationLookStore>(CONVERSATION_LOOK_CONTEXT, lookStore);
+    $: inHome = $homeNavShownStore;
+    $: lookStore.set(!inHome ? undefined : room.type === "direct" ? "direct" : "group");
+    /** Beside its list it is a card of its own, which closes; anywhere else one goes back to the list. */
+    export let besideList = false;
 
     const chatConnection = gameManager.chatConnection;
     const shouldRetrySendingEvents = chatConnection.shouldRetrySendingEvents;
@@ -537,6 +561,10 @@
     $: members = "members" in room ? (room as ChatRoom & ChatRoomMembershipManagement).members : readable([]);
     $: partner = room.type === "direct" ? $members.find((member) => member.id !== myChatID) : undefined;
     $: partnerBotId = botIdFromChatId(partner?.id);
+    $: onlinePartner =
+        inHome && room.type === "direct" && partnerBotId === undefined && partner
+            ? $onlineByChatIdStore.get(partner.id)
+            : undefined;
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
     $: botAvailability = partnerBotId ? botStatusCache.store(partnerBotId) : readable(undefined);
@@ -1471,6 +1499,7 @@
 <div
     bind:this={timelineRef}
     class="relative isolate flex flex-col flex-auto h-full w-full max-w-full"
+    class:uh-conv={inHome}
     class:profile-open={(profileOpen && matrixRoom && $directPartner) ||
         roomDetailsOpen ||
         nearbyDetailsOpen ||
@@ -1518,15 +1547,20 @@
     {#if room !== undefined}
         <div class="flex flex-col gap-2">
             <div
-                class="relative p-2 flex items-center gap-1 border border-solid border-x-0 border-b border-t-0 border-white/10"
+                class="conv-head relative p-2 flex items-center gap-1 border border-solid border-x-0 border-b border-t-0 border-white/10"
             >
                 {#if chatRoomsEnableInAdmin}
                     <button
                         class="back-roomlist p-3 text-white hover:bg-white/10 rounded-2xl aspect-square w-12 shrink-0"
                         data-testid="chatBackward"
+                        aria-label={!inHome ? undefined : besideList ? $LL.home.close() : $LL.home.back()}
                         on:click={goBackAndClearSelectedChatMessage}
                     >
-                        {#if direction === "rtl"}
+                        {#if inHome && besideList}
+                            <IconX font-size="20" />
+                        {:else if inHome}
+                            <IconArrowLeft font-size="20" class="rtl:-scale-x-100" />
+                        {:else if direction === "rtl"}
                             <IconChevronRight font-size="20" />
                         {:else}
                             <IconChevronLeft font-size="20" />
@@ -1565,6 +1599,7 @@
                             bot={partnerBotId !== undefined}
                             botState={shownBotState}
                             botDotState={botState}
+                            known={onlinePartner}
                             on:openProfile={() => openProfileRoomIdStore.set(room.id)}
                         />
                     {:else}
@@ -1579,7 +1614,12 @@
                                 if (matrixRoom) openRoomDetailsIdStore.set(room.id);
                             }}
                         >
-                            <Avatar pictureStore={room.pictureStore} fallbackName={$roomName} size="sm" />
+                            <Avatar
+                                pictureStore={room.pictureStore}
+                                fallbackName={$roomName}
+                                size="sm"
+                                letters={inHome ? 2 : 1}
+                            />
                             <div class="flex min-w-0 flex-col">
                                 <div class="flex min-w-0 items-center gap-1.5">
                                     <div class="truncate text-md font-bold leading-5" data-testid="roomName">
@@ -1605,6 +1645,18 @@
                         </svelte:element>
                     {/if}
                 </div>
+                {#if onlinePartner?.invitable && $invitesEnabledStore}
+                    <button
+                        type="button"
+                        class="uh-ib"
+                        aria-label={$LL.home.people.inviteOverTo({ name: onlinePartner.name })}
+                        title={$LL.home.people.inviteOver()}
+                        data-testid="conversationInvite"
+                        on:click={() => onlinePartner && inviteOver(onlinePartner)}
+                    >
+                        <IconBellRinging font-size="20" />
+                    </button>
+                {/if}
                 {#if partnerBotId !== undefined && $canCall && !$botCallStore}
                     <div class="flex h-12 w-12 shrink-0 items-center justify-center">
                         <CallButton onCall={() => void startCallWith(partnerBotId, $roomName)} />
@@ -1617,7 +1669,7 @@
                 {/if}
                 <!-- When the chat carries its own close, it sits at this end of the header: keep its place free so
                      it never covers the menu or the name. -->
-                {#if $chatCarriesItsCloseStore}
+                {#if $chatCarriesItsCloseStore && !inHome}
                     <div class="h-12 w-12 shrink-0" aria-hidden="true" />
                 {/if}
                 {#if shouldDisplayLoader}
@@ -1629,6 +1681,9 @@
                     </div>
                 {/if}
             </div>
+            {#if onlinePartner}
+                <ConversationPlace person={onlinePartner} />
+            {/if}
             {#if matrixRoom}
                 <!-- Made again when the chat is, so it never shows the old one's pins. -->
                 {#key roomInstance}
@@ -1996,7 +2051,7 @@
                         disabled={$shouldRetrySendingEvents}
                         {room}
                         partner={$directPartner}
-                        inputHint={botPlaceholder}
+                        inputHint={botPlaceholder ?? (inHome ? $LL.home.conversation.write() : undefined)}
                         allowVoiceNotes={pendingRoom
                             ? false
                             : guestRoom

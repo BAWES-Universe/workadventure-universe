@@ -9,7 +9,9 @@
     import { botStatusColour } from "../Bots/BotChatStatus";
     import { botStatusCache } from "../Bots/BotStatusStore";
     import { minuteClock } from "../Components/OneList/MinuteClock";
+    import { homeNavShownStore } from "../../Home/HomePanelStore";
     import { formatRowTime, formatUnreadCount } from "../Components/OneList/OneListOrder";
+    import PreviewWords from "../Components/PreviewWords.svelte";
     import StatusDot from "../Components/Status/StatusDot.svelte";
     import TopRowAvatar from "../Components/TopRow/TopRowAvatar.svelte";
     import { chatSearchBarValue } from "../Stores/ChatStore";
@@ -53,6 +55,7 @@
         justNow: $LL.chat.oneList.justNow(),
         minutes: (count) => $LL.chat.oneList.minutesShort({ count }),
         yesterday: $LL.chat.oneList.yesterday(),
+        clock: $homeNavShownStore,
     });
 
     function open() {
@@ -67,15 +70,16 @@
 </script>
 
 <div
-    class="group/chatItem relative text-md m-0 flex gap-3 flex-row items-center min-h-14 ps-2 pe-2 py-2 rounded-xl hover:bg-white/10 transition-colors hover:!cursor-pointer cursor-pointer w-full"
+    class="chat-row group/chatItem relative text-md m-0 flex gap-3 flex-row items-center min-h-14 ps-2 pe-2 py-2 rounded-xl hover:bg-white/10 transition-colors hover:!cursor-pointer cursor-pointer w-full"
     role="button"
     tabindex="0"
     aria-busy={opening}
+    class:chat-unread={isNew}
     data-testid="brickRow"
     on:click={open}
     on:keydown={onKey}
 >
-    <div class="relative shrink-0">
+    <div class="chat-pic relative shrink-0">
         <TopRowAvatar
             pictureStore={brickPicture(brick.characterTextureId)}
             name={brick.name}
@@ -89,7 +93,7 @@
     </div>
     <div class="m-0 flex min-w-0 flex-1 flex-col text-start">
         <div class="flex min-w-0 items-baseline gap-2">
-            <div class="min-w-0 grow truncate">
+            <div class="chat-name min-w-0 grow truncate">
                 {#each chunks as chunk (chunk.key)}
                     <span
                         class="{chunk.match ? 'text-light-blue' : ''} {isNew
@@ -100,16 +104,18 @@
             </div>
             {#if timeLabel}
                 <span
-                    class="shrink-0 text-[11px] {isNew ? 'text-secondary-400 font-semibold' : 'text-white/50'}"
+                    class="chat-time shrink-0 text-[11px] {isNew
+                        ? 'text-secondary-400 font-semibold'
+                        : 'text-white/50'}"
                     data-testid="roomRowTime">{timeLabel}</span
                 >
             {/if}
         </div>
-        <div class="flex min-w-0 items-center gap-2 text-xs text-white/60">
-            <span class="min-w-0 grow truncate" data-testid="roomRowPreview">{preview}</span>
+        <div class="chat-line flex min-w-0 items-center gap-2 text-xs text-white/60">
+            <PreviewWords words={preview} testId="roomRowPreview" />
             {#if isNew}
                 <span
-                    class="shrink-0 min-w-5 h-5 px-1.5 rounded-full u-badge text-white text-[11px] font-bold flex items-center justify-center"
+                    class="chat-count shrink-0 min-w-5 h-5 px-1.5 rounded-full u-badge text-white text-[11px] font-bold flex items-center justify-center"
                     data-testid="roomRowUnread"
                     aria-label={$LL.chat.areaRow.unread({ count: 1 })}>{formatUnreadCount(1)}</span
                 >

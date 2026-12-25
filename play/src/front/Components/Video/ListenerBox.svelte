@@ -3,6 +3,7 @@
     import { listenerWaitingMediaStore } from "../../Stores/MediaStore";
     import Loader from "../../Chat/Components/Loader.svelte";
     import { LL } from "../../../i18n/i18n-svelte";
+    import { pageHeight } from "../../Home/HomeNavSize";
 
     // Minimums and maximums for safety
     export let minHeight = 160; // px
@@ -24,7 +25,7 @@
     const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
     function recomputeFromHeight(h: number) {
-        const vh = window.innerHeight;
+        const vh = pageHeight();
         const vw = window.innerWidth;
 
         const hMax = maxHeight ?? Math.round(vh * 0.9);

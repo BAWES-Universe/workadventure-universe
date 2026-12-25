@@ -253,10 +253,12 @@ export async function makeMyBrick(
  */
 export async function makeMyBrickFromTemplate(
     templateId: string,
-    name?: string
+    name?: string,
+    fromDiscover = false,
+    version?: number
 ): Promise<{ brick: BrickCard; used: UsedTemplate } | undefined> {
     const asked = generation;
-    const used = parseUsedTemplate(await botApiService.useTemplate(templateId, name));
+    const used = parseUsedTemplate(await botApiService.useTemplate(templateId, name, fromDiscover, version));
     const made = parseBrickCard(used?.brick);
     if (!used || !made || asked !== generation) return undefined;
     changed();

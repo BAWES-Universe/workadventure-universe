@@ -24,6 +24,7 @@ import type {
     FriendsUpdateMessage,
     RingQuery,
     RingReplyQuery,
+    RoomSharing,
     GetMemberAnswer,
     GetMemberQuery,
     JoinRoomMessage,
@@ -44,11 +45,13 @@ import type {
     SearchTagsAnswer,
     SearchTagsQuery,
     ServerToAdminClientMessage,
+    SayMessage,
     SetPlayerDetailsMessage,
     IceServersAnswer,
     UpdateSpaceUserMessage,
     UserMovesMessage,
     ViewportMessage,
+    WalkInMessage,
 } from "@workadventure/messages";
 import {
     FilterType as FilterTypeValue,
@@ -56,6 +59,7 @@ import {
     ServerToClientMessage,
     SetPlayerDetailsMessage as SetPlayerDetailsMessageTsProto,
 } from "@workadventure/messages";
+import { isEqual } from "lodash";
 import * as Sentry from "@sentry/node";
 import type { WebSocket } from "uWebSockets.js";
 import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
@@ -92,7 +96,13 @@ import { chatIdVerifier, verifyChatId, withoutChatIdUpdate, withoutUncheckedChat
 import type { ShortMapDescription } from "./ShortMapDescription";
 import { matrixProvider } from "./MatrixProvider";
 import { MatrixAreaMembership } from "./MatrixAreaMembership";
-import { checkCallSpaceRoom, checkSpaceJoin, otherCallAccounts } from "./SpaceJoinPolicy";
+import {
+    checkCallSpaceRoom,
+    checkSpaceJoin,
+    onlyListensIn,
+    otherCallAccounts,
+    takenFromListener,
+} from "./SpaceJoinPolicy";
 import { toGlobalSpaceName } from "./SpaceNames";
 import { SocketsByIdentifier } from "./SocketsByIdentifier";
 import { BubbleSpaceGrants } from "./BubbleSpaceGrants";
@@ -144,7 +154,6 @@ export class SocketManager implements ZoneEventListener {
         socketsOf: (userUuid) => this.friendsPresence.reachableSocketsOf(userUuid),
         statusOf: (userUuid) => this.friendsPresence.reachableStatusOf(userUuid),
         getRelationship: (userUuid, targetUuid) => friendsService.getRelationship(userUuid, targetUuid),
-        getSettings: (userUuid) => friendsService.getSettings(userUuid),
         lookupPlace: (playUri) => this.friendsPresence.placeOf(playUri),
     });
     private readonly friendActionLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
@@ -315,6 +324,8 @@ export class SocketManager implements ZoneEventListener {
                 userRoomToken: socketData.userRoomToken ?? "", // TODO: turn this into an optional field
                 lastCommandId: socketData.lastCommandId ?? "", // TODO: turn this into an optional field
                 chatID: socketData.chatID,
+                lookingIn: socketData.lookingIn === true,
+                sharing: socketData.sharing,
             };
 
             debug("Calling joinRoom '" + socketData.roomId + "'");
@@ -463,6 +474,7 @@ export class SocketManager implements ZoneEventListener {
             if (!space) {
                 throw new Error("Space not found");
             }
+            if (onlyListensIn(space.localName, client.getUserData())) return;
 
             space.forwarder.updateMetadata(metadata);
         } catch (error) {
@@ -726,6 +738,34 @@ export class SocketManager implements ZoneEventListener {
         this.handleViewport(client, viewport);
     }
 
+    /**
+     * A player who was only looking in walks in: the back puts them in the room, and the people lists learn where they
+     * are.
+     */
+    handleWalkIn(client: Socket, walkInMessage: WalkInMessage): void {
+        const socketData = client.getUserData();
+        if (!socketData.lookingIn) {
+            return;
+        }
+        socketData.lookingIn = undefined;
+        // People in the room see each other, whatever they share with those outside it
+        this.showWords(client);
+        this.showWhoMayBeSeen(client);
+        this.forwardMessageToBack(client, { $case: "walkInMessage", walkInMessage });
+        this.friendsPresence.walkedIn(client);
+        socketData.recordVisit?.().catch((e) => {
+            console.error("Could not record the visit of a player who walked in", e);
+            Sentry.captureException(e);
+        });
+
+        for (const spaceName of socketData.spaces) {
+            const changed = this.spaces.get(spaceName)?.applyAndGetUpdatedPlace(client);
+            if (changed) {
+                this.spaces.get(spaceName)?.forwarder.updateUser(changed.partialSpaceUser, changed.changedFields);
+            }
+        }
+    }
+
     onGroupUsersUpdated(group: GroupDescriptor, listener: Socket): void {
         emitInBatch(listener, {
             message: {
@@ -739,6 +779,9 @@ export class SocketManager implements ZoneEventListener {
     }
 
     onEmote(emoteMessage: EmoteEventMessage, listener: Socket): void {
+        if (listener.getUserData().hiddenPeople?.has(emoteMessage.actorUserId)) {
+            return;
+        }
         emitInBatch(listener, {
             message: {
                 $case: "emoteEventMessage",
@@ -748,10 +791,17 @@ export class SocketManager implements ZoneEventListener {
     }
 
     onPlayerDetailsUpdated(playerDetailsUpdatedMessage: PlayerDetailsUpdatedMessage, listener: Socket): void {
+        if (listener.getUserData().hiddenPeople?.has(playerDetailsUpdatedMessage.userId)) {
+            return;
+        }
+        const { userId, details } = playerDetailsUpdatedMessage;
+        const kept = details?.sayMessage && this.keptUnheard(userId, details.sayMessage, listener);
         emitInBatch(listener, {
             message: {
                 $case: "playerDetailsUpdatedMessage",
-                playerDetailsUpdatedMessage,
+                playerDetailsUpdatedMessage: kept
+                    ? { userId, details: { ...details, sayMessage: undefined } }
+                    : playerDetailsUpdatedMessage,
             },
         });
     }
@@ -991,16 +1041,111 @@ export class SocketManager implements ZoneEventListener {
         });
     }
 
+    /**
+     * Someone who only looks in is not told about the people who chose not to be seen from outside. They are kept aside,
+     * as they are now, for when this player walks in.
+     */
+    private keptHidden(user: UserDescriptor, listener: Socket): boolean {
+        const socketData = listener.getUserData();
+        if (user.mayBeSeenBy(socketData)) {
+            return false;
+        }
+        socketData.hiddenPeople ??= new Map();
+        socketData.hiddenPeople.set(user.userId, user);
+        return true;
+    }
+
+    onSharingChanged(user: UserDescriptor, listener: Socket): void {
+        const { hiddenPeople } = listener.getUserData();
+        if (hiddenPeople?.has(user.userId)) {
+            if (user.mayBeSeenBy(listener.getUserData())) {
+                hiddenPeople.delete(user.userId);
+                this.onUserEnters(user, listener);
+            }
+        } else if (!user.mayBeSeenBy(listener.getUserData())) {
+            this.onUserLeaves(user.userId, listener);
+            this.keptHidden(user, listener);
+        }
+    }
+
+    /** They changed who may be told where they are, or blocked someone: every room and list they are in goes by it at once. */
+    private changeSharing(userUuid: string, change: (sharing: RoomSharing) => RoomSharing): void {
+        for (const socket of this.friendsPresence.socketsOf(userUuid)) {
+            const socketData = socket.getUserData();
+            if (!socketData.sharing) continue;
+            const sharing = change(socketData.sharing);
+            if (isEqual(sharing, socketData.sharing)) continue;
+            socketData.sharing = sharing;
+            this.handleSetPlayerDetails(socket, SetPlayerDetailsMessageTsProto.fromPartial({ sharing })).catch((e) => {
+                console.error("Could not tell the rooms who may see this player", e);
+                Sentry.captureException(e);
+            });
+        }
+    }
+
+    /** What people say above their heads is said to the room: someone who only looks in reads it once they walk in. */
+    private keptUnheard(userId: number, words: SayMessage, listener: Socket): boolean {
+        const socketData = listener.getUserData();
+        if (!socketData.lookingIn) {
+            return false;
+        }
+        socketData.unheardWords ??= new Map();
+        if (words.message) {
+            socketData.unheardWords.set(userId, words);
+        } else {
+            socketData.unheardWords.delete(userId);
+        }
+        return true;
+    }
+
+    /** Someone walked in: the words that are above heads at this moment. */
+    private showWords(client: Socket): void {
+        const socketData = client.getUserData();
+        const words = socketData.unheardWords;
+        socketData.unheardWords = undefined;
+        for (const [userId, sayMessage] of words ?? []) {
+            this.onPlayerDetailsUpdated(
+                { userId, details: SetPlayerDetailsMessageTsProto.fromPartial({ sayMessage }) },
+                client
+            );
+        }
+    }
+
+    /** Whoever this player was not shown so far, and may see now, appears: on the map, and with their room in the lists. */
+    private showWhoMayBeSeen(client: Socket): void {
+        const socketData = client.getUserData();
+        for (const person of [...(socketData.hiddenPeople?.values() ?? [])]) {
+            if (person.mayBeSeenBy(socketData)) {
+                socketData.hiddenPeople?.delete(person.userId);
+                this.onUserEnters(person, client);
+            }
+        }
+        for (const spaceName of socketData.spaces) {
+            this.spaces.get(spaceName)?.dispatcher.showPlacesNowSeen(client);
+        }
+    }
+
     public onUserEnters(user: UserDescriptor, listener: Socket): void {
+        if (this.keptHidden(user, listener)) {
+            return;
+        }
+        const userJoinedMessage = user.toUserJoinedMessage();
+        if (userJoinedMessage.sayMessage && this.keptUnheard(user.userId, userJoinedMessage.sayMessage, listener)) {
+            userJoinedMessage.sayMessage = undefined;
+        }
         emitInBatch(listener, {
             message: {
                 $case: "userJoinedMessage",
-                userJoinedMessage: user.toUserJoinedMessage(),
+                userJoinedMessage,
             },
         });
     }
 
     public onUserMoves(user: UserDescriptor, listener: Socket): void {
+        if (listener.getUserData().hiddenPeople?.has(user.userId)) {
+            listener.getUserData().hiddenPeople?.set(user.userId, user);
+            return;
+        }
         emitInBatch(listener, {
             message: {
                 $case: "userMovedMessage",
@@ -1010,6 +1155,10 @@ export class SocketManager implements ZoneEventListener {
     }
 
     public onUserLeaves(userId: number, listener: Socket): void {
+        listener.getUserData().unheardWords?.delete(userId);
+        if (listener.getUserData().hiddenPeople?.delete(userId)) {
+            return;
+        }
         emitInBatch(listener, {
             message: {
                 $case: "userLeftMessage",
@@ -1529,6 +1678,8 @@ export class SocketManager implements ZoneEventListener {
                 .withoutUnlinked(load, userUuid, list.friends)
                 .map((friend) => ({ uuid: friend.uuid, shareLocation: friend.shareLocation }));
             this.friendsPresence.watch(client, watches);
+            // Friends may see more than anyone else who looks in
+            this.showWhoMayBeSeen(client);
             const presences = await this.friendsPresence.presencesOf(watches);
             // Looking up room names takes a moment: someone may have been blocked or removed meanwhile.
             const friends = this.friendsPresence.withoutUnlinked(load, userUuid, list.friends);
@@ -1586,6 +1737,12 @@ export class SocketManager implements ZoneEventListener {
             const relationship = await friendsService.act(userUuid, targetUuid, action);
             if (action === "remove" || action === "block") {
                 this.friendsPresence.unlink(userUuid, targetUuid);
+            }
+            if (action === "block" || action === "unblock") {
+                this.changeSharing(userUuid, (sharing) => {
+                    const others = sharing.hiddenFrom.filter((uuid) => uuid !== targetUuid);
+                    return { ...sharing, hiddenFrom: action === "block" ? [...others, targetUuid] : others };
+                });
             }
             if (targetUuid !== userUuid) {
                 const toTell = [
@@ -1646,19 +1803,25 @@ export class SocketManager implements ZoneEventListener {
         try {
             let settings: OrbitFriendSettings;
             if (query.update) {
-                const { ringFrom, friendRequestsFrom, findableByName, friendsSeeLocation } = query.update;
+                const { ringFrom, friendRequestsFrom, findableByName, friendsSeeLocation, shareRoom } = query.update;
                 // Fields left undefined are not in the JSON body, so Orbit keeps them as they are.
                 settings = await friendsService.updateSettings(userUuid, {
                     ringFrom,
                     friendRequestsFrom,
                     findableByName,
                     friendsSeeLocation,
+                    shareRoom,
                 });
-                if (friendsSeeLocation !== undefined) {
+                if (friendsSeeLocation !== undefined || shareRoom !== undefined) {
                     this.friendsPresence.setShareLocation(userUuid, settings.friendsSeeLocation);
                 }
             } else {
                 settings = await friendsService.getSettings(userUuid);
+            }
+            // Read as well as saved: it may have been changed in Orbit since they walked in.
+            const { shareRoom } = settings;
+            if (shareRoom !== undefined) {
+                this.changeSharing(userUuid, (sharing) => ({ ...sharing, shareRoom }));
             }
             return { $case: "friendSettingsAnswer", friendSettingsAnswer: { settings } };
         } catch (e) {
@@ -1977,7 +2140,7 @@ export class SocketManager implements ZoneEventListener {
         client: Socket,
         playerDetailsMessage: SetPlayerDetailsMessage
     ): SetPlayerDetailsMessage {
-        return withoutUncheckedChatId(playerDetailsMessage, client.getUserData().chatID);
+        return withoutUncheckedChatId({ ...playerDetailsMessage, sharing: undefined }, client.getUserData().chatID);
     }
 
     async handleOauthRefreshTokenQuery(
@@ -2006,6 +2169,8 @@ export class SocketManager implements ZoneEventListener {
         if (!socketData.userId && !socketData.callOnly) {
             throw new Error("User id not found");
         }
+
+        if (onlyListensIn(space.localName, socketData)) return;
 
         // Only a bot may say that an event is for one person alone (#1993): the sending socket's own tags and uuid are the identity the pusher
         // trusts, so from anyone else that field is cleared before the event goes on
@@ -2043,6 +2208,8 @@ export class SocketManager implements ZoneEventListener {
         if (!socketData.userId && !socketData.callOnly) {
             throw new Error("User id not found");
         }
+
+        if (onlyListensIn(space.localName, socketData) && !takenFromListener(privateEvent.spaceEvent?.event)) return;
 
         // Turning down an invitation to speak ends it
         if (privateEvent.spaceEvent?.event?.$case === "declineToSpeak") {

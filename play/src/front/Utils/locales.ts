@@ -95,3 +95,14 @@ export const displayableLocales: { id: Locales; language: string | undefined; re
             region: new Intl.DisplayNames(locale, { type: "region" }).of(region),
         };
     });
+
+/** The two Sorbian languages, which browsers have no name for. */
+const NAMES: Partial<Record<Locales, string>> = { "dsb-DE": "Dolnoserbšćina", "hsb-DE": "Hornjoserbšćina" };
+
+/** A language in its own words, as its speakers look for it in a list. */
+export function languageName(id: Locales): string {
+    const known = NAMES[id];
+    if (known) return known;
+    const language = displayableLocales.find((displayable) => displayable.id === id)?.language ?? id;
+    return language.charAt(0).toUpperCase() + language.slice(1);
+}

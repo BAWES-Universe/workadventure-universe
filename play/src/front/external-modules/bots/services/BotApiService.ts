@@ -152,6 +152,9 @@ export interface MembershipButton {
     label: string;
 }
 
+/** Accept, ignore and block are the receiver's; take back, deliver and release the sender's (Home/Requests.ts). */
+export type ChatRequestAnswer = "accept" | "ignore" | "takeBack" | "deliver" | "delivered" | "release";
+
 /** A random name for this page load: letters, digits and dashes, long enough never to meet another. */
 function randomPageLoadId(): string {
     if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -1397,6 +1400,139 @@ export class BotApiService {
     }
 
     /**
+     * Your universes, starred rooms and recent rooms, for the Space tab; one universe's rooms by world with
+     * `universe`; whatever has a word in its name with `search`; one room with `room`, the path of its address. Throws
+     * when Orbit can't say (offline, an older Orbit).
+     */
+    async getMyPlaces(
+        ask: {
+            universe?: string;
+            search?: string;
+            room?: string;
+            /** The places open to everyone, a page at a time. */
+            open?: { kind: string; sort: string; page: number };
+        } = {}
+    ): Promise<unknown> {
+        const query = ask.universe
+            ? `?universe=${encodeURIComponent(ask.universe)}`
+            : ask.search
+            ? `?q=${encodeURIComponent(ask.search)}`
+            : ask.room
+            ? `?room=${encodeURIComponent(ask.room)}`
+            : ask.open
+            ? `?open=${ask.open.kind}&sort=${ask.open.sort}&page=${ask.open.page}`
+            : "";
+        return (await (await this.fetch(`/api/me/places${query}`)).json()) as unknown;
+    }
+
+    /**
+     * Messages from people you don't know who ask to chat, the ones you asked and that wait for an answer, and the ones
+     * just accepted. Throws when Orbit can't say (offline, an older Orbit).
+     */
+    async getChatRequests(): Promise<unknown> {
+        return (await (await this.fetch("/api/me/requests")).json()) as unknown;
+    }
+
+    /** One message to someone you don't know. Throws with Orbit's reason when it may not be sent. */
+    async askToChat(uuid: string, text: string): Promise<void> {
+        await this.fetch("/api/me/requests", { method: "POST", body: JSON.stringify({ to: uuid, text }) });
+    }
+
+    /** What is done about a message that asks to chat: by who got it, or by who sent it. */
+    async answerChatRequest(id: string, answer: ChatRequestAnswer): Promise<unknown> {
+        const response = await this.fetch(`/api/me/requests/${encodeURIComponent(id)}`, {
+            method: "POST",
+            body: JSON.stringify({ answer }),
+        });
+        return (await response.json()) as unknown;
+    }
+
+    /** Who of these chat addresses may write to you without asking, and who is blocked. Throws when Orbit can't say. */
+    async whoMayWrite(chatIds: string[]): Promise<unknown> {
+        const response = await this.fetch("/api/me/contact", { method: "POST", body: JSON.stringify({ chatIds }) });
+        return (await response.json()) as unknown;
+    }
+
+    /** The universes and worlds you are invited to, waiting for your answer. Throws when Orbit can't say. */
+    async getMyInvitations(): Promise<unknown> {
+        return (await (await this.fetch("/api/me/invitations")).json()) as unknown;
+    }
+
+    /** What Orbit has told this person that they have not put away: a key that stopped, an App that is signed out. */
+    async getMyNotices(): Promise<unknown> {
+        return (await (await this.fetch("/api/me/notices")).json()) as unknown;
+    }
+
+    async dismissMyNotice(id: string): Promise<void> {
+        await this.fetch(`/api/me/notices/${encodeURIComponent(id)}`, { method: "DELETE" });
+    }
+
+    /** Asks the provider of this person's own AI key whether it answers now. "busy" changes nothing. */
+    async checkMyAiKey(id: string): Promise<unknown> {
+        const response = await this.fetch(`/api/me/ai-keys/${encodeURIComponent(id)}/check`, { method: "POST" });
+        return (await response.json()) as unknown;
+    }
+
+    /** While that key is down, what runs on it answers with Universe AI. */
+    async useUniverseAiWhileDown(id: string): Promise<void> {
+        await this.fetch(`/api/me/ai-keys/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ ifDown: "universe-ai" }),
+        });
+    }
+
+    /** Puts a piece of guidance away for this account, on every device. */
+    async hideGuidance(id: string): Promise<void> {
+        await this.fetch("/api/me/preferences", {
+            method: "PUT",
+            body: JSON.stringify({ key: `guidance.dismissed.${id}`, value: { hidden: true } }),
+        });
+    }
+
+    /** How this person's own things stand: worlds visited, Apps, AI keys, who sees where they are. */
+    async getMyGlance(): Promise<unknown> {
+        return (await (await this.fetch("/api/me/glance")).json()) as unknown;
+    }
+
+    async answerInvitation(id: string, accept: boolean): Promise<void> {
+        await this.fetch(`/api/me/invitations/${encodeURIComponent(id)}`, {
+            method: "POST",
+            body: JSON.stringify({ accept }),
+        });
+    }
+
+    /** Who may be asked to join a universe (by name, or who comes to mind), and the roles you may give them. */
+    async whoToInvite(universeId: string, name: string): Promise<unknown> {
+        const query = name === "" ? "" : `?q=${encodeURIComponent(name)}`;
+        const answer = await this.fetch(`/api/me/universes/${encodeURIComponent(universeId)}/invite${query}`);
+        return (await answer.json()) as unknown;
+    }
+
+    async inviteToUniverse(universeId: string, userId: string, roleId: string | undefined): Promise<void> {
+        await this.fetch(`/api/me/universes/${encodeURIComponent(universeId)}/invite`, {
+            method: "POST",
+            body: JSON.stringify({ userId, roleId }),
+        });
+    }
+
+    /** Star a room, or take the star back. Throws when it could not be saved. */
+    async starRoom(roomId: string, starred: boolean): Promise<void> {
+        await this.fetch(`/api/me/places/stars/${encodeURIComponent(roomId)}`, {
+            method: starred ? "PUT" : "DELETE",
+        });
+    }
+
+    async starWorld(worldId: string, starred: boolean): Promise<void> {
+        await this.fetch(`/api/me/worlds/${encodeURIComponent(worldId)}/star`, { method: starred ? "PUT" : "DELETE" });
+    }
+
+    async starUniverse(universeId: string, starred: boolean): Promise<void> {
+        await this.fetch(`/api/me/universes/${encodeURIComponent(universeId)}/star`, {
+            method: starred ? "PUT" : "DELETE",
+        });
+    }
+
+    /**
      * Someone's profile card as data (bio, links, passport stamps), asked of Orbit with your sign-in so a friends-only
      * passport shows to their friends (#1585). Null when they have no profile; undefined when signed out, on no answer
      * in time, or on any error, so a copy already shown stays as it is.
@@ -2239,13 +2375,20 @@ export class BotApiService {
     }
 
     /** The look before creating a Brick from a template (`{ template }`). Rejects with status 404 when it is not there. */
-    async getTemplatePreview(templateId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}`, {});
+    async getTemplatePreview(templateId: string, fromDiscover = false): Promise<unknown> {
+        // From Discover, Orbit credits the maker by their public name only
+        const from = fromDiscover ? "?from=discover" : "";
+        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}${from}`, {});
     }
 
     /** "Create Brick": the person's own new Brick from a template. Answers with its card and where it came from. */
-    async useTemplate(templateId: string, name?: string): Promise<unknown> {
-        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}/use`, {
+    async useTemplate(templateId: string, name?: string, fromDiscover = false, version?: number): Promise<unknown> {
+        const query = new URLSearchParams();
+        if (fromDiscover) query.set("from", "discover");
+        // The version they read: Orbit refuses ("changed") when the maker has shared a newer one since
+        if (version !== undefined) query.set("version", String(version));
+        const asked = query.toString() ? `?${query.toString()}` : "";
+        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}/use${asked}`, {
             method: "POST",
             body: JSON.stringify(name ? { name } : {}),
         });

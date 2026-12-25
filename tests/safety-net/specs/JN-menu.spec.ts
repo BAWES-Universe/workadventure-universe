@@ -23,6 +23,12 @@ async function playerNames(page: import("@playwright/test").Page): Promise<strin
     });
 }
 
+/** The id of who comes along with this player, as the game keeps it. */
+async function companionInRoom(page: import("@playwright/test").Page): Promise<string> {
+    const kept = await page.evaluate(() => localStorage.getItem("companion"));
+    return JSON.parse(kept ?? "null") ?? "none";
+}
+
 declare const WA: {
     players: { configureTracking(o: object): Promise<void>; list(): Iterable<{ name: string }> };
     player: { teleport(x: number, y: number): Promise<void> };
@@ -297,6 +303,10 @@ test.describe("Profile menu: edit name, WOKA, companion, devices", () => {
         await expect(scene.getByRole("heading", { name: "Who comes along?" }).last()).toBeVisible();
         await expect(scene.getByText("Add companion", { exact: true }).last()).toBeVisible();
         await expect(scene.locator(".u-join-room")).toBeVisible();
+        // The first page gave one to come along: the screen opens on it.
+        const companion = await companionInRoom(player);
+        await expect(player.locator(`#companion-${companion}`)).toHaveAttribute("aria-checked", "true");
+        await player.locator("#companion-none").click();
         await expect(player.locator("#companion-none")).toHaveAttribute("aria-checked", "true");
         await expect(scene.locator("b.truncate")).toHaveText("None");
         await expect(scene.getByText("Just you, no companion")).toBeVisible();
@@ -340,6 +350,7 @@ test.describe("Profile menu: edit name, WOKA, companion, devices", () => {
         expect(columns).toBe(3);
         await expect(scene.getByText("Just you, no companion")).toBeHidden();
         const submit = player.locator("button.selectCompanionSceneFormSubmit");
+        await player.locator("#companion-none").tap();
         await expect(submit.locator("span:visible")).toHaveText("Continue");
         const box = await submit.boundingBox();
         expect(box).not.toBeNull();
@@ -362,6 +373,7 @@ test.describe("Profile menu: edit name, WOKA, companion, devices", () => {
             await tiles.nth(2).tap();
             await player.locator("button.selectCompanionSceneFormSubmit").tap();
         } else {
+            await player.locator("#companion-none").click();
             await player.keyboard.press("ArrowRight");
             await player.keyboard.press("ArrowRight");
             await expect(tiles.nth(2)).toHaveAttribute("aria-checked", "true");
@@ -393,8 +405,11 @@ test.describe("Profile menu: edit name, WOKA, companion, devices", () => {
         expect(await player.evaluate(() => localStorage.getItem("companion"))).toBe(before);
         await openMenu(player);
         await profileMenu(player).getByRole("button", { name: "Add companion" }).click();
-        await expect(player.locator("#companion-none")).toHaveAttribute("aria-checked", "true");
-        await tiles.nth(1).click();
+        await expect(player.locator(`#companion-${await companionInRoom(player)}`)).toHaveAttribute(
+            "aria-checked",
+            "true"
+        );
+        await player.locator("#companion-none").click();
         await player.keyboard.press("Escape");
         await inRoom(player);
         await expect(player.locator(".selectCompanionScene")).toBeHidden();

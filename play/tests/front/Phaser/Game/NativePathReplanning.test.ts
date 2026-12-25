@@ -72,7 +72,7 @@ const Player = nativeClass<NativePlayer>(
         PositionMessage_Direction: { DOWN: 0, LEFT: 1, RIGHT: 2, UP: 3 },
     }
 );
-const Scene = nativeClass<NativeScene>("Phaser/Game/GameScene.ts", ["moveTo", "subscribeToGameMapChanged"]);
+const Scene = nativeClass<NativeScene>("Phaser/Game/GameScene.ts", ["moveTo", "walkIn", "subscribeToGameMapChanged"]);
 const Wrapper = nativeClass<NativeWrapper>(
     "Phaser/Game/GameMap/GameMapFrontWrapper.ts",
     ["setLayerVisibility", "findPhaserLayer", "findPhaserLayers", "getLayerCollisionGrid", "updateCollisionGrid"],

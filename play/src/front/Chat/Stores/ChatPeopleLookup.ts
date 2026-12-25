@@ -1,4 +1,4 @@
-import { get } from "svelte/store";
+import { get, readable } from "svelte/store";
 import { gameManager } from "../../Phaser/Game/GameManager";
 import type { UserProviderMerger } from "../UserProviderMerger/UserProviderMerger";
 import type { ChatPeople } from "./ChatPeopleStore";
@@ -19,6 +19,26 @@ export function currentChatPeople(): ChatPeople | undefined {
     return chatPeopleOf(currentScene()?.connection);
 }
 
+/** What Orbit said about them so far, for a chat that can be up before the room's connection is. */
+export function currentChatPeopleStore(): ChatPeople["store"] {
+    const people = currentChatPeople();
+    if (people) return people.store;
+    return readable(new Map(), (set) => {
+        let stop: (() => void) | undefined;
+        let over = false;
+        // The user lists come with the connection.
+        currentScene()
+            ?.userProviderMerger.then(() => {
+                if (!over) stop = currentChatPeople()?.store.subscribe(set);
+            })
+            .catch((error: unknown) => console.warn("Could not follow the chat's people", error));
+        return () => {
+            over = true;
+            stop?.();
+        };
+    });
+}
+
 /**
  * A direct chat with someone the world does not cover (not in it now, and no saved Woka in its member list): asks
  * Orbit, once, what they look like and are called. Their picture and name then reach the header, the chat list and the
@@ -28,10 +48,11 @@ export function currentChatPeople(): ChatPeople | undefined {
 export function requestChatPerson(chatId: string | undefined): void {
     if (!chatId) return;
     const scene = currentScene();
-    const people = chatPeopleOf(scene?.connection);
-    if (!scene || !people) return;
+    if (!scene) return;
     scene.userProviderMerger
         .then((merger: UserProviderMerger) => {
+            const people = chatPeopleOf(scene.connection);
+            if (!people) return;
             const usersByRoom = get(merger.usersByRoomStore);
             if (!worldKnowsWoka(usersByRoom, chatId)) people.request(chatId);
             else if (isAwayMember(usersByRoom, chatId)) {

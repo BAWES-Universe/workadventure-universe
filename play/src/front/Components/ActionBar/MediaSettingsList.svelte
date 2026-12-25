@@ -2,10 +2,8 @@
     import { fly } from "svelte/transition";
     import { clickOutside } from "svelte-outside";
     import { createEventDispatcher, onDestroy, onMount, tick } from "svelte";
-    import { EnableCameraScene, EnableCameraSceneName } from "../../Phaser/Login/EnableCameraScene";
     import {
         cameraListStore,
-        enableCameraSceneVisibilityStore,
         localStreamStore,
         microphoneListStore,
         requestedCameraDeviceIdStore,
@@ -22,10 +20,10 @@
     import { analyticsClient } from "../../Administration/AnalyticsClient";
     import { StringUtils } from "../../Utils/StringUtils";
     import { localUserStore } from "../../Connection/LocalUserStore";
-    import { gameManager } from "../../Phaser/Game/GameManager";
     import { LL } from "../../../i18n/i18n-svelte";
     import { backgroundProcessingEnabledStore } from "../../Stores/BackgroundTransformStore";
     import { newDeviceTagsStore } from "../../Stores/NewDeviceStore";
+    import { editCameraAndMicrophone } from "./MenuIcons/ProfileActions";
     import BackgroundPanel from "./BackgroundPanel.svelte";
     import NoiseFilterChoice from "./NoiseFilterChoice.svelte";
     import { IconCamera, IconMicrophoneOn, IconHeadphones, IconCheck } from "@wa-icons";
@@ -69,6 +67,10 @@
 
     $: streamFailed = $localStreamStore.type === "error";
 
+    // Both stay closed while nobody is near. Until one is opened, the list marks the one that will be.
+    $: cameraInUse = $usedCameraDeviceIdStore ?? $requestedCameraDeviceIdStore;
+    $: microphoneInUse = $usedMicrophoneDeviceIdStore ?? $requestedMicrophoneDeviceIdStore;
+
     function isInUse(
         device: MediaDeviceInfo,
         usedDeviceId: string | undefined,
@@ -109,8 +111,8 @@
     }
 
     function openEnableCameraScene() {
-        enableCameraSceneVisibilityStore.showEnableCameraScene();
-        gameManager.leaveGame(EnableCameraSceneName, new EnableCameraScene());
+        mediaSettingsDisplayed = false;
+        editCameraAndMicrophone();
     }
 
     function microphoneClick(): void {
@@ -129,7 +131,6 @@
      purple for the device in use, and gradient buttons to turn the camera or microphone back on. -->
 <div
     class="device-list absolute top-20 bottom-auto mobile:top-auto mobile:bottom-20 start-1/2 transform -translate-x-1/2 text-white rounded-2xl w-64 overflow-hidden flex flex-col after:content-[''] after:absolute after:z-0 after:w-full after:bg-transparent after:h-full after:-top-4 after:-start-0 transition-all"
-    style="max-height: calc(100vh - 160px);"
     in:fly={{ y: 40, duration: 150 }}
     use:clickOutside={() => dispatch("close")}
     bind:this={deviceList}
@@ -173,8 +174,8 @@
                     <button
                         type="button"
                         class="device-row group min-h-10 mobile:min-h-12"
-                        class:selected={isInUse(camera, $usedCameraDeviceIdStore, $cameraListStore, streamFailed)}
-                        aria-pressed={isInUse(camera, $usedCameraDeviceIdStore, $cameraListStore, streamFailed)}
+                        class:selected={isInUse(camera, cameraInUse, $cameraListStore, streamFailed)}
+                        aria-pressed={isInUse(camera, cameraInUse, $cameraListStore, streamFailed)}
                         title={deviceName(camera, $LL.actionbar.camera.defaultDevice())}
                         on:click|stopPropagation|preventDefault={() => {
                             analyticsClient.selectCamera();
@@ -188,7 +189,7 @@
                         {#if $newDeviceTagsStore.has(camera.deviceId)}
                             <span class="new-tag u-count u-badge" data-new-device>{$LL.camera.newDevice.newTag()}</span>
                         {/if}
-                        {#if isInUse(camera, $usedCameraDeviceIdStore, $cameraListStore, streamFailed)}
+                        {#if isInUse(camera, cameraInUse, $cameraListStore, streamFailed)}
                             <IconCheck font-size="16" class="shrink-0 text-[#c4b5fd]" />
                         {/if}
                     </button>
@@ -220,18 +221,8 @@
                     <button
                         type="button"
                         class="device-row group min-h-10 mobile:min-h-12"
-                        class:selected={isInUse(
-                            microphone,
-                            $usedMicrophoneDeviceIdStore,
-                            $microphoneListStore,
-                            streamFailed
-                        )}
-                        aria-pressed={isInUse(
-                            microphone,
-                            $usedMicrophoneDeviceIdStore,
-                            $microphoneListStore,
-                            streamFailed
-                        )}
+                        class:selected={isInUse(microphone, microphoneInUse, $microphoneListStore, streamFailed)}
+                        aria-pressed={isInUse(microphone, microphoneInUse, $microphoneListStore, streamFailed)}
                         title={deviceName(microphone, $LL.actionbar.microphone.defaultDevice())}
                         on:click={() => {
                             analyticsClient.selectMicrophone();
@@ -245,7 +236,7 @@
                         {#if $newDeviceTagsStore.has(microphone.deviceId)}
                             <span class="new-tag u-count u-badge" data-new-device>{$LL.camera.newDevice.newTag()}</span>
                         {/if}
-                        {#if isInUse(microphone, $usedMicrophoneDeviceIdStore, $microphoneListStore, streamFailed)}
+                        {#if isInUse(microphone, microphoneInUse, $microphoneListStore, streamFailed)}
                             <IconCheck font-size="16" class="shrink-0 text-[#c4b5fd]" />
                         {/if}
                     </button>
@@ -329,6 +320,7 @@
 
 <style>
     .device-list {
+        max-height: calc(100vh - 160px);
         background: var(--u-surface-bg);
         box-shadow: var(--u-surface-shadow);
         backdrop-filter: blur(18px) saturate(140%);
@@ -336,6 +328,18 @@
     }
     .device-list button {
         font-family: inherit;
+    }
+    /* Over the pill of the home on a phone, which stands higher than the bar did: its tabs stay on the screen. */
+    @media (max-height: 960px) and (max-width: 480px) and (pointer: coarse) {
+        :global(.uh-hw) .device-list {
+            max-height: calc(100dvh - 190px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+        }
+    }
+    /* On a phone held sideways it may use the height there is. */
+    @media (max-height: 480px) and (max-width: 960px) and (pointer: coarse) {
+        :global(.uh-hw) .device-list {
+            max-height: calc(100dvh - 104px - env(safe-area-inset-bottom, 0px));
+        }
     }
     .tabs {
         display: grid;

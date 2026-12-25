@@ -275,6 +275,8 @@ test("CH-026 Go to <room> from an ended chat, with Bob on another map, moves Ali
         other
     );
     await expect.poll(() => player.url(), { timeout: 30_000 }).toContain("/_/sn2-");
+    // The chat was open: it is back as soon as the next room is there.
+    await expect(player.getByTestId("chat")).toBeVisible({ timeout: 30_000 });
     await openEndedRow(player, "Bob");
     const way = player.getByTestId("proximityWayBack");
     await expect(way).toHaveAttribute("data-kind", "go", { timeout: 30_000 });

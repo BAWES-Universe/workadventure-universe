@@ -50,7 +50,7 @@ function makeGame(camera = makeCamera()) {
     camera.scene = scene as unknown as Phaser.Scene;
     const game = {
         scale,
-        domContainer: { style: { transform: "" } },
+        domContainer: { style: { transform: "", left: "" } },
         scene: { getScenes: vi.fn(() => [scene]) },
         events: { emit: vi.fn() },
         markDirty: vi.fn(),
@@ -116,6 +116,14 @@ describe("WaScaleManager camera continuity during resize", () => {
             height: `${Math.ceil(1440 / dpr)}px`,
         });
         expect(manager.zoomModifier).toBe(0.4);
+    });
+
+    it("keeps the layer of names at the left edge, where it is scaled from, whichever way the page is read", () => {
+        const { manager, camera, game } = makeManager();
+        manager.setZoomModifier(1, asCamera(camera));
+        expect(game.domContainer.style.left).toBe("0");
+        manager.setZoomModifier(0.4, asCamera(camera));
+        expect(game.domContainer.style.left).toBe("0");
     });
 
     it("applies camera zoom when resizing out of canvas scaling", () => {

@@ -41,6 +41,8 @@
     import { flashMessage } from "./Details/Pins";
     import { drawEveryHeldMessage } from "./DrawnMessages";
     import { chatTime } from "./MessageTime";
+    import type { ConversationLookStore } from "./ConversationLook";
+    import { CONVERSATION_LOOK_CONTEXT } from "./ConversationLook";
     import {
         IconAlertTriangle,
         IconArrowBackUp,
@@ -102,6 +104,11 @@
         ? getContext(PERSON_COLOUR_CONTEXT)
         : readable(() => undefined);
 
+    // In the home's tabs a message says its time, and in a group its writer, inside its own bubble.
+    const look: ConversationLookStore = hasContext(CONVERSATION_LOOK_CONTEXT)
+        ? getContext(CONVERSATION_LOOK_CONTEXT)
+        : readable(undefined);
+
     const dispatch = createEventDispatcher<{
         updateMessageBody: { id: string };
     }>();
@@ -132,7 +139,11 @@
     $: senderPicture = personPicture($wokaByChatId, sender?.chatId, sender?.pictureStore) ?? readable(undefined);
     $: senderColour = $colourOf(sender?.chatId, sender?.username);
     // The label over a run: the name for others, the time for everyone. The full date shows on hover.
-    $: showLabel = runStart && replyDepth === 0 && !isQuotedMessage && !messageFromSystem;
+    $: inHome = $look !== undefined;
+    $: ownBubble = replyDepth === 0 && !isQuotedMessage && !messageFromSystem;
+    $: showLabel = runStart && ownBubble && !inHome;
+    $: nameInBubble = $look === "group" && runStart && ownBubble && !isMyMessage && !isSteps;
+    $: timeInBubble = inHome && ownBubble && !isSteps && shownTime !== "";
     $: shownTime = date ? chatTime(date, $locale) : "";
     $: fullDate =
         date?.toLocaleString($locale, {
@@ -306,7 +317,7 @@
             </div>
         {/if}
 
-        {#if (!isMyMessage || isQuotedMessage) && sender !== undefined && replyDepth === 0}
+        {#if (!isMyMessage || isQuotedMessage) && sender !== undefined && replyDepth === 0 && !inHome}
             <!-- Not "avatar": that design-system class paints a grey 40px square behind the round woka. -->
             <!-- Once per run: later messages keep its width so they line up. -->
             <div class="sender-avatar" class:run-continued={!runStart}>
@@ -350,6 +361,9 @@
                     {$reactionsWithUsers.length > 0 && !$isDeleted && replyDepth === 0 ? 'mb-4 p-0.5' : ''}
                     {!isQuotedMessage ? 'my' : ''}"
         >
+            {#if nameInBubble}
+                <b class="bubble-name" data-testid="messageSender">{sender?.username ?? ""}</b>
+            {/if}
             {#if deleting}
                 <p
                     class="py-2 px-2 m-0 text-xs flex items-center italic gap-2 opacity-70"
@@ -487,13 +501,26 @@
                         >
                     </p>
                 {/if}
-                {#if $reactionsWithUsers.length > 0}
-                    <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
-                {/if}
-                {#if $isModified && !isSteps}
+                {#if $isModified && !isSteps && !timeInBubble}
                     <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">
                         ({$LL.chat.messageEdited()})
                     </div>
+                {/if}
+            {/if}
+            {#if timeInBubble}
+                <div class="bubble-time" data-testid="messageLabel">
+                    {#if $isModified}<span>{$LL.chat.messageEdited()}</span>{/if}
+                    {#if message.spoken}
+                        <span role="img" aria-label={$LL.chat.voiceDraft.said()} data-testid="spokenMark">
+                            <IconMicrophoneOn font-size="13" />
+                        </span>
+                    {/if}
+                    <time datetime={date?.toISOString()} title={fullDate}>{shownTime}</time>
+                </div>
+            {/if}
+            {#if !deleting && !$isDeleted}
+                {#if $reactionsWithUsers.length > 0}
+                    <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
                 {/if}
             {/if}
         </div>

@@ -6,6 +6,7 @@
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { areaChatRooms, withoutAreaChatRooms } from "../Stores/AreaPresenceStore";
     import { myDeletedBrickChatIds } from "../Bricks/MyBricksStore";
+    import { homeNavShownStore } from "../../Home/HomePanelStore";
     import Room from "./Room/Room.svelte";
     import CreateRoomOrFolderOption from "./Room/CreateRoomOrFolderOption.svelte";
     import ShowMore from "./ShowMore.svelte";
@@ -58,6 +59,7 @@
               justNow: $LL.chat.oneList.justNow(),
               minutes: (count) => $LL.chat.oneList.minutesShort({ count }),
               yesterday: $LL.chat.oneList.yesterday(),
+              clock: $homeNavShownStore,
           })
         : "";
 
@@ -79,7 +81,8 @@
     {#if rootFolder}
         <!-- A folder in the one list: a row like the others, expanding in place. -->
         <div
-            class="group relative flex items-center gap-1 min-h-14 pe-1 rounded-xl hover:bg-white/10 transition-colors"
+            class="chat-row chat-folder group relative flex items-center gap-1 min-h-14 pe-1 rounded-xl hover:bg-white/10 transition-colors"
+            class:chat-unread={summary?.hasUnread}
             class:mb-1={isOpen}
         >
             <button
@@ -88,7 +91,7 @@
                 aria-expanded={isOpen}
             >
                 <div
-                    class="h-10 w-10 shrink-0 rounded-xl p-[2px] bg-gradient-to-br from-primary/70 to-secondary/70"
+                    class="chat-pic h-10 w-10 shrink-0 rounded-xl p-[2px] bg-gradient-to-br from-primary/70 to-secondary/70"
                     aria-hidden="true"
                 >
                     <div class="h-full w-full rounded-[10px] bg-contrast flex items-center justify-center">
@@ -98,26 +101,26 @@
                 <div class="flex min-w-0 grow flex-col">
                     <div class="flex min-w-0 items-baseline gap-2">
                         <span
-                            class="min-w-0 grow truncate text-sm {summary?.hasUnread
+                            class="chat-name min-w-0 grow truncate text-sm {summary?.hasUnread
                                 ? 'text-white font-bold'
                                 : 'text-white/85'}">{$name}</span
                         >
                         {#if timeLabel}
                             <span
-                                class="shrink-0 text-[11px] {summary?.hasUnread
+                                class="chat-time shrink-0 text-[11px] {summary?.hasUnread
                                     ? 'text-secondary-400 font-semibold'
                                     : 'text-white/50'}">{timeLabel}</span
                             >
                         {/if}
                     </div>
-                    <div class="flex min-w-0 items-center gap-2 text-xs text-white/60">
+                    <div class="chat-line flex min-w-0 items-center gap-2 text-xs text-white/60">
                         <span class="min-w-0 grow truncate"
                             >{$LL.chat.oneList.folderRooms({ count: visibleRooms.length })}</span
                         >
                         {#if summary?.hasUnread}
                             {#if summary.unreadCount > 0}
                                 <span
-                                    class="u-badge shrink-0 min-w-5 h-5 px-1.5 rounded-full text-white text-[11px] font-bold flex items-center justify-center"
+                                    class="chat-count u-badge shrink-0 min-w-5 h-5 px-1.5 rounded-full text-white text-[11px] font-bold flex items-center justify-center"
                                     data-testid="folderUnread"
                                     aria-label={$LL.chat.areaRow.unread({ count: summary.unreadCount })}
                                     >{formatUnreadCount(summary.unreadCount)}</span

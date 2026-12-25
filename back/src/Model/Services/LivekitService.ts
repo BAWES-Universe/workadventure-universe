@@ -111,6 +111,9 @@ export class LiveKitService {
             canSubscribe: true,
             roomJoin: true,
             canPublishSources: publishSources(publishRight),
+            // Someone who listens while they only look into the room is in no room (see placeOf in the pusher): the
+            // others are never told who. Being allowed to publish shows them (see setParticipantCanPublish).
+            hidden: user.playUri === "" && publishRight === "nothing",
         });
         return token.toJwt();
     }

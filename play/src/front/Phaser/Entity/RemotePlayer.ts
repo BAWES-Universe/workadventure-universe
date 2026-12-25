@@ -25,6 +25,9 @@ import { botIdFromChatId } from "../../Chat/Bots/BotChatStatus";
 import { visitingCaptionStore } from "../../Chat/Bricks/BrickVisitCaption";
 import { botDmAccessCache } from "../../Chat/Bots/BotStatusStore";
 import { friendMenuAction } from "../../Chat/Components/UserList/FriendMenuAction";
+import { invitationReaches } from "../../Chat/Components/UserList/InvitationReach";
+import { homeNavShownStore } from "../../Home/HomePanelStore";
+import { writeToMet } from "../../Home/WriteToMet";
 import { CardAnswers, CARD_ANSWER_KEPT_MS } from "../../Components/ActionsMenu/cardAnswers";
 import { addMembershipCardButton } from "./MembershipCardButton";
 import { IconClock, IconMessage, IconPlanet, IconUserCircle, IconUserCog, IconUsersPlus, IconWalk } from "@wa-icons";
@@ -285,9 +288,22 @@ export class RemotePlayer extends Character implements ActivatableInterface {
         const chatID = this.getChatID();
         const isMyOtherSession =
             chatID === localUserStore.getChatId() || this.userUuid === localUserStore.getLocalUser()?.uuid;
-        // Invite: anyone on the map you haven't blocked, guests too, between Walk to and Add friend. The server says
-        // where it reaches; "can't invite from here" shows if it doesn't.
-        if (get(invitesEnabledStore) && !isMyOtherSession && !isBot && !blackListManager.isBlackListed(this.userUuid)) {
+        // Invite: whoever on the map an invitation reaches and you haven't blocked, guests too, between Walk to and Add
+        // friend.
+        if (
+            get(invitesEnabledStore) &&
+            !isMyOtherSession &&
+            !isBot &&
+            !blackListManager.isBlackListed(this.userUuid) &&
+            invitationReaches(
+                {
+                    uuid: this.userUuid,
+                    isGuest: worldUser?.isLogged === false,
+                    sharesUniverse: worldUser?.sharesUniverse,
+                },
+                get(relationshipsStore)
+            )
+        ) {
             actions.push({
                 actionName: get(LL).chat.friends.ring.ring(),
                 protected: false,
@@ -358,6 +374,10 @@ export class RemotePlayer extends Character implements ActivatableInterface {
                 // Track the opened chat action
                 analyticsClient.openedChat();
 
+                if (get(homeNavShownStore)) {
+                    writeToMet(chatID);
+                    return;
+                }
                 openDirectChatRoom(chatID).catch((error) => {
                     console.error("Error opening direct chat room:", error);
                     Sentry.captureException(error, {

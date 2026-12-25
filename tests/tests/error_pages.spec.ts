@@ -22,7 +22,7 @@ test.describe('Error pages @nowebkit', () => {
 
     await page.getByTestId('loginSceneNameInput').fill('Alice');
     await page.click('button.loginSceneFormSubmit');
-    await page.click('button.selectCharacterSceneFormSubmit');
+    await expect(page.getByTestId('walkInReady')).toBeVisible();
     await page.click("text=Save");
 
     await expect(page.getByText('An error occurred')).toBeVisible();
@@ -35,7 +35,7 @@ test.describe('Error pages @nowebkit', () => {
 
     await page.getByTestId('loginSceneNameInput').fill('Alice');
     await page.click('button.loginSceneFormSubmit');
-    await page.click('button.selectCharacterSceneFormSubmit');
+    await expect(page.getByTestId('walkInReady')).toBeVisible();
     await page.click("text=Save");
 
     await expect(page.getByText('An error occurred')).toBeVisible();
@@ -49,7 +49,7 @@ test.describe('Error pages @nowebkit', () => {
 
     await page.getByTestId('loginSceneNameInput').fill('Alice');
     await page.click('button.loginSceneFormSubmit');
-    await page.click('button.selectCharacterSceneFormSubmit');
+    await expect(page.getByTestId('walkInReady')).toBeVisible();
     await page.click("text=Save");
 
     await expect(page.getByText('An error occurred')).toBeVisible();

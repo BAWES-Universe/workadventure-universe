@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AreaData } from "@workadventure/map-editor";
 import { areaSpaceName } from "@workadventure/shared-utils/src/Space/areaSpaceName";
-import { attendeeCameraAreaSpaces, listenOnlyAreaSpaces, refusedAreaSpaces } from "../src/Services/AreaSpaceRights";
+import {
+    attendeeCameraAreaSpaces,
+    listenOnlyAreaSpaces,
+    refusedAreaSpaces,
+    stageAreaSpaces,
+} from "../src/Services/AreaSpaceRights";
 
 const ROOM = "http://play.example.com/@/acme/office/lobby";
 
@@ -235,5 +240,49 @@ describe("attendeeCameraAreaSpaces (#1623)", () => {
 
     it("lists nothing when the map is not known", () => {
         expect(attendeeCameraAreaSpaces(undefined, ROOM)).toEqual([]);
+    });
+});
+
+describe("stageAreaSpaces", () => {
+    it("lists the stages whose audience this user may walk into", () => {
+        const map = wam(
+            area("keynote", [stage("Keynote")]),
+            area("seats", [audienceOf("keynote")]),
+            area("board", [stage("Board")]),
+            area("boardSeats", [audienceOf("board"), onlyStaff])
+        );
+        expect(stageAreaSpaces(map, ROOM, player)).toEqual([room("Keynote")]);
+        expect(stageAreaSpaces(map, ROOM, { ...player, tags: ["staff"] })).toEqual([room("Keynote"), room("Board")]);
+        expect(stageAreaSpaces(map, ROOM, { ...player, canEdit: true })).toEqual([room("Keynote"), room("Board")]);
+    });
+
+    it("counts on the audience, not on who may speak", () => {
+        const map = wam(area("keynote", [stage("Keynote"), onlyStaff]), area("seats", [audienceOf("keynote")]));
+        expect(stageAreaSpaces(map, ROOM, player)).toEqual([room("Keynote")]);
+    });
+
+    it("leaves out a stage nobody listens to, and an audience or a stage that is switched off", () => {
+        const off = (property: Property): Property => ({ ...property, disabled: true } as Property);
+        const map = wam(
+            area("alone", [stage("Alone")]),
+            area("keynote", [stage("Keynote")]),
+            area("seats", [off(audienceOf("keynote"))]),
+            area("panel", [off(stage("Panel"))]),
+            area("panelSeats", [audienceOf("panel")])
+        );
+        expect(stageAreaSpaces(map, ROOM, player)).toEqual([]);
+    });
+
+    it("never lists a name that a meeting room of the map carries too", () => {
+        const map = wam(
+            area("keynote", [stage("Board")]),
+            area("seats", [audienceOf("keynote")]),
+            area("meeting", [meeting("Board")])
+        );
+        expect(stageAreaSpaces(map, ROOM, player)).toEqual([]);
+    });
+
+    it("lists nothing when the map is not known", () => {
+        expect(stageAreaSpaces(undefined, ROOM, player)).toEqual([]);
     });
 });

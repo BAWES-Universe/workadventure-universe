@@ -17,7 +17,7 @@ declare let window: any;
 export type ExpressionSource = "keyboard" | "emoji_menu" | "express_tray";
 
 /** What caused the chat panel to open. Anything that sets the visibility store directly is "unknown". */
-export type ChatOpenSource = "button" | "bubble" | "area" | "notification" | "script" | "person" | "unknown";
+export type ChatOpenSource = "button" | "home" | "bubble" | "area" | "notification" | "script" | "person" | "unknown";
 
 class AnalyticsClient {
     private posthogPromise: Promise<PostHog> | undefined;

@@ -1,9 +1,10 @@
-import type { Unsubscriber } from "svelte/store";
-import { get } from "svelte/store";
+import type { Readable, Unsubscriber } from "svelte/store";
+import { get, writable } from "svelte/store";
 import * as Sentry from "@sentry/svelte";
 import { connectionManager } from "../../Connection/ConnectionManager";
 import { localUserStore } from "../../Connection/LocalUserStore";
-import type { Room } from "../../Connection/Room";
+import { Room } from "../../Connection/Room";
+import { MEMBERS_ONLY_CODE, forgetDeniedRoom, membersOnlyExit } from "../../Connection/MembersOnlyExit";
 import { showHelpCameraSettings } from "../../Stores/HelpSettingsStore";
 import {
     availabilityStatusStore,
@@ -21,11 +22,12 @@ import { gameSceneIsLoadedStore, waitForGameSceneStore } from "../../Stores/Game
 import { myCameraStore } from "../../Stores/MyMediaStore";
 import { SelectCompanionSceneName } from "../Login/SelectCompanionScene";
 import { errorScreenStore } from "../../Stores/ErrorScreenStore";
+import { ApiError } from "../../Stores/Errors/ApiError";
 import { hasCapability } from "../../Connection/Capabilities";
 import type { StepAfterName } from "../../Connection/LocalUserUtils";
 import { stepAfterName } from "../../Connection/LocalUserUtils";
 import type { ChatConnectionInterface } from "../../Chat/Connection/ChatConnection";
-import { MATRIX_PUBLIC_URI } from "../../Enum/EnvironmentVariable";
+import { ADMIN_URL, MATRIX_PUBLIC_URI } from "../../Enum/EnvironmentVariable";
 import { InvalidLoginTokenError, MatrixClientWrapper } from "../../Chat/Connection/Matrix/MatrixClientWrapper";
 import { MatrixChatConnection } from "../../Chat/Connection/Matrix/MatrixChatConnection";
 import { VoidChatConnection } from "../../Chat/Connection/VoidChatConnection";
@@ -33,12 +35,22 @@ import { loginTokenErrorStore, isMatrixChatEnabledStore } from "../../Stores/Cha
 import { initializeChatVisibilitySubscription } from "../../Chat/Stores/ChatStore";
 import { keepOnlyProximityHistory } from "../../Chat/Stores/ProximitySessionStore";
 import { softReconnect } from "../../Connection/SoftReconnect";
+import { openChat } from "../../Chat/openChat";
+import { chatBeforeRoomStore, comingRoomStore, roomFailureOf } from "../../Home/ChatBeforeRoom";
+import { homeSheetStore } from "../../Home/HomeSheets";
+import { botApiService } from "../../external-modules/bots/services/BotApiService";
+import { getBotServerUrl } from "../../external-modules/bots/services/BotServerUrl";
+import { roomHasChatStore } from "../../Home/HomePanelStore";
+import { opensOnHome } from "../../Home/HomeStart";
+import { lookingInStore, startLookingIn, walkedIntoRoom } from "../../Home/LookIn";
+import { forgetRoomPictures, roomIsClosed } from "../../Home/Pictures/RoomPictures";
 import { GameScene } from "./GameScene";
 /**
  * This class should be responsible for any scene starting/stopping
  */
 export class GameManager {
-    private playerName: string | null;
+    private playerName: string | null = null;
+    private readonly _playerNameStore = writable("");
     private characterTextureIds: string[] | null;
     private companionTextureId: string | null;
     private startRoom!: Room;
@@ -58,10 +70,13 @@ export class GameManager {
     private chatConnectionPromise: Promise<ChatConnectionInterface> | undefined;
     private matrixClientWrapper: MatrixClientWrapper | undefined;
     private _chatConnection: ChatConnectionInterface | undefined;
+    /** The scene of the room that is on its way while the chats are up (comingRoomStore). */
+    private comingSceneKey: string | undefined;
+    private roomTries = 0;
     private chatVisibilitySubscription: Unsubscriber | undefined;
 
     constructor() {
-        this.playerName = localUserStore.getName();
+        this.setPlayerName(localUserStore.getName());
         this.characterTextureIds = localUserStore.getCharacterTextures();
         this.companionTextureId = localUserStore.getCompanionTextureId();
         this.chatVisibilitySubscription = initializeChatVisibilitySubscription();
@@ -95,6 +110,7 @@ export class GameManager {
         this.startRoom = result.room;
         this.loadNextScene = result.nextScene;
         this.loadMap(this.startRoom);
+        roomHasChatStore.set(this.startRoom.isChatEnabled);
 
         const preferredAudioInputDeviceId = localUserStore.getPreferredAudioInputDevice();
         const preferredVideoInputDeviceId = localUserStore.getPreferredVideoInputDevice();
@@ -102,33 +118,149 @@ export class GameManager {
         console.info("Preferred audio input device: " + preferredAudioInputDeviceId);
         console.info("Preferred video input device: " + preferredVideoInputDeviceId);
 
+        if (preferredVideoInputDeviceId) requestedCameraDeviceIdStore.set(preferredVideoInputDeviceId);
+        if (preferredAudioInputDeviceId) requestedMicrophoneDeviceIdStore.set(preferredAudioInputDeviceId);
+
         //If player name was not set show login scene with player name
         //If Room si not public and Auth was not set, show login scene to authenticate user (OpenID - SSO - Anonymous)
-        if (!this.playerName || (this.startRoom.authenticationMandatory && !localUserStore.getAuthToken())) {
+        if (
+            !this.playerName ||
+            (this.startRoom.authenticationMandatory && !localUserStore.getAuthToken()) ||
+            // Without an avatar yet: the first page has the name filled in, and the avatars.
+            result.nextScene === "selectCharacterScene"
+        ) {
             return LoginSceneName;
-        } else if (result.nextScene === "selectCharacterScene") {
-            return SelectCharacterSceneName;
         } else if (result.nextScene === "selectCompanionScene") {
             return SelectCompanionSceneName;
+        }
+        if (result.refused) {
+            // No room is shown: the one they asked for is closed to them, and they did not ask for the start room.
+            startLookingIn();
+            if (this.roomDidNotOpen(result.refused.room, result.refused.code)) return EmptySceneName;
+        }
+        if (this.opensOnChats) {
+            // Which camera and microphone is asked when they first walk in (HomeRooms.ts).
+            this.showChatsBeforeRoom(true);
         } else if (preferredVideoInputDeviceId === undefined || preferredAudioInputDeviceId === undefined) {
             return EnableCameraSceneName;
-        } else {
-            if (preferredVideoInputDeviceId !== "") {
-                requestedCameraDeviceIdStore.set(preferredVideoInputDeviceId);
-            }
-
-            if (preferredAudioInputDeviceId !== "") {
-                requestedMicrophoneDeviceIdStore.set(preferredAudioInputDeviceId);
-            }
-
-            this.activeMenuSceneAndHelpCameraSettings();
-            //TODO fix to return href with # saved in localstorage
-            return this.startRoom.key;
         }
+        this.activeMenuSceneAndHelpCameraSettings();
+        //TODO fix to return href with # saved in localstorage
+        return this.startRoom.key;
+    }
+
+    /** Whether this visit starts on the chats, looking in the room, and not in the room itself (see HomeStart.ts). */
+    public get opensOnChats(): boolean {
+        return opensOnHome({
+            signedIn: localUserStore.isLogged(),
+            chatEnabled: this.startRoom.isChatEnabled,
+            embedded: window.self !== window.top,
+            returning: connectionManager.returningToRoom,
+            hash: window.location.hash,
+            roomId: this.startRoom.id,
+            openedNow: connectionManager.openedUniverseNow,
+            walkedInto: walkedIntoRoom(),
+        });
+    }
+
+    /** The chats come first, with the room beside them, or above them on a phone: neither waits for the other. */
+    private showChatsBeforeRoom(beenThere: boolean): void {
+        startLookingIn();
+        this.bringUpChats(this.startRoom);
+        this.roomIsComing(this.startRoom, undefined, beenThere);
+        openChat("home");
+    }
+
+    private bringUpChats(room: Room): void {
+        // Who is where, your places and the requests come from Orbit, and don't wait for the room either.
+        botApiService.initialize(localUserStore.getAuthToken(), ADMIN_URL, room.key, getBotServerUrl());
+        chatBeforeRoomStore.set(true);
+        // Has the connection made at once (chatConnection), which the chat's components read as they come up.
+        this.getChatConnection().catch((error: unknown) => {
+            console.error("Could not connect the chats", error);
+            Sentry.captureException(error);
+        });
+    }
+
+    /** The home (the tabs and the chats) is there for this person here, so it can stay up whatever the room does. */
+    public get homeStaysUp(): boolean {
+        return get(userIsConnected) && get(roomHasChatStore) && window.self === window.top;
+    }
+
+    /** Another room loads in the place of the one on screen: the chats, the tabs and what they opened stay up. */
+    public roomIsComing(room: Room, sceneKey = room.key, lastPlace = false): void {
+        this.comingSceneKey = sceneKey;
+        comingRoomStore.set({ room, lastPlace });
+        if (this.homeStaysUp) chatBeforeRoomStore.set(true);
+    }
+
+    /**
+     * A room did not open, or closed on this person. With the home up it says so in the room's place, and everything else
+     * goes on. Returns false where there is no home, or when the error is not about the room: its own screen then shows.
+     * The scene is the caller's to close (GameScene.closeUnopened).
+     */
+    public roomDidNotOpen(room: Room, code: string | undefined): boolean {
+        const failure = roomFailureOf(code);
+        if (!failure || !this.homeStaysUp) return false;
+        softReconnect.cancel();
+        errorScreenStore.delete();
+        if (code === MEMBERS_ONLY_CODE) {
+            roomIsClosed(room.href);
+            // It is not their last room: opening Universe again goes to the one they came from, or to the start room.
+            forgetDeniedRoom(membersOnlyExit(room.key, window.location.href)).catch((error: unknown) =>
+                console.error(error)
+            );
+        }
+        this.setUpRoom(room);
+        comingRoomStore.set({ room, failure });
+        this.bringUpChats(room);
+        if (failure === "old") homeSheetStore.set({ kind: "newVersion", wasInRoom: !get(lookingInStore) });
+        return true;
+    }
+
+    /** Opens a room while there is none on screen: the last one did not open. That one again too, as it may have changed. */
+    public async openRoomInstead(url: string, name?: string): Promise<void> {
+        const room = { href: url, key: url, roomName: name };
+        comingRoomStore.set({ room });
+        try {
+            const found = await Room.createRoom(new URL(url));
+            this.scenePlugin.run(this.setUpRoom(found));
+            comingRoomStore.set({ room: found });
+        } catch (error) {
+            console.warn("The room did not open", error);
+            const code =
+                error instanceof ApiError && "code" in error.errorApiData ? error.errorApiData.code : undefined;
+            comingRoomStore.set({ room, failure: roomFailureOf(code) ?? "failed" });
+        }
+    }
+
+    /** A scene for the room, not started: what the chats read until it is. Returns its key. */
+    private setUpRoom(room: Room): string {
+        const last = this.comingSceneKey;
+        this.roomTries++;
+        const sceneKey = `${room.key}#${this.roomTries}`;
+        this.scenePlugin.add(sceneKey, new GameScene(room, sceneKey), false);
+        this.comingSceneKey = sceneKey;
+        // The one before it was only there for the chats, and never started.
+        if (last?.includes("#")) this.scenePlugin.remove(last);
+        return sceneKey;
+    }
+
+    /** The room's scene while the chats are up before it (see chatBeforeRoomStore): it exists, but nothing in it does yet. */
+    private sceneBeingLoaded(): GameScene | undefined {
+        if (!get(chatBeforeRoomStore)) return undefined;
+        const scene = this.scenePlugin.get(this.comingSceneKey ?? this.startRoom.key);
+        return scene instanceof GameScene ? scene : undefined;
     }
 
     public setPlayerName(name: string | null): void {
         this.playerName = name;
+        this._playerNameStore.set(name ?? "");
+    }
+
+    /** Your name, for what shows it while it can change. */
+    public get playerNameStore(): Readable<string> {
+        return this._playerNameStore;
     }
 
     public setVisitCardUrl(visitCardUrl: string): void {
@@ -261,22 +393,35 @@ export class GameManager {
             this.tryResumingGame(SelectCharacterSceneName);
             return;
         }
+        const step = stepAfterName({
+            // The device's Woka too: a guest back from a login got theirs restored there after this was read.
+            characterTextureIds: this.characterTextureIds?.length
+                ? this.characterTextureIds
+                : localUserStore.getCharacterTextures(),
+            loadNextScene: this.loadNextScene,
+        });
+        if (step === "camera" && this.opensOnChats) {
+            this.showChatsBeforeRoom(false);
+            this.goToStartingMap();
+            return;
+        }
         const scenes: Record<StepAfterName, string> = {
             wokaPicker: SelectCharacterSceneName,
             companionPicker: SelectCompanionSceneName,
             camera: EnableCameraSceneName,
         };
-        this.scenePlugin.run(
-            scenes[
-                stepAfterName({
-                    // The device's Woka too: a guest back from a login got theirs restored there after this was read.
-                    characterTextureIds: this.characterTextureIds?.length
-                        ? this.characterTextureIds
-                        : localUserStore.getCharacterTextures(),
-                    loadNextScene: this.loadNextScene,
-                })
-            ]
-        );
+        this.scenePlugin.run(scenes[step]);
+    }
+
+    /** Back from the camera page to the name and the avatar, before the first room. */
+    public goToFirstPage(sceneName: string, scene: Phaser.Scene): void {
+        if (!this.scenePlugin.get(sceneName)) this.scenePlugin.add(sceneName, scene, false);
+        this.scenePlugin.run(sceneName);
+    }
+
+    /** The avatar and who comes along were picked on the first page: no picker comes after it. */
+    public looksArePicked(): void {
+        this.loadNextScene = "gameScene";
     }
 
     /**
@@ -284,8 +429,29 @@ export class GameManager {
      */
     public rejoinCurrentRoom(): void {
         if (!this.currentGameSceneName) return;
+        if (this.homeStaysUp) {
+            this.joinAgainOnceIn(this.tryGetCurrentGameScene());
+            return;
+        }
         this.closeGameScene();
         this.tryResumingGame(SelectCharacterSceneName);
+    }
+
+    /** With the home up nothing goes away. A room that still loads joins with what was true when it began: it goes first. */
+    private joinAgainOnceIn(scene: GameScene | undefined): void {
+        if (!scene) return;
+        const again = () => scene.joinAgain("changing").catch((e: unknown) => console.error("Could not join again", e));
+        if (get(gameSceneIsLoadedStore)) {
+            void again();
+            return;
+        }
+        // Ends with the first room that is in, this one or another that took its place.
+        let stop: (() => void) | undefined = undefined;
+        stop = gameSceneIsLoadedStore.subscribe((loaded) => {
+            if (!loaded) return;
+            stop?.();
+            if (this.tryGetCurrentGameScene() === scene) void again();
+        });
     }
 
     /**
@@ -297,9 +463,8 @@ export class GameManager {
     }
 
     public getCurrentGameScene(): GameScene {
-        const gameScene = this.tryGetCurrentGameScene();
+        const gameScene = this.tryGetCurrentGameScene() ?? this.replacedGameScene ?? this.sceneBeingLoaded();
         if (gameScene) return gameScene;
-        if (this.replacedGameScene) return this.replacedGameScene;
         throw new GameSceneNotFoundError("Not the Game Scene");
     }
 
@@ -311,7 +476,8 @@ export class GameManager {
     public getChatGameScene(): GameScene {
         const gameScene = this.tryGetCurrentGameScene();
         if (gameScene && (gameScene.hasProximityChatRoom || !this.replacedGameScene)) return gameScene;
-        if (this.replacedGameScene) return this.replacedGameScene;
+        const otherScene = this.replacedGameScene ?? this.sceneBeingLoaded();
+        if (otherScene) return otherScene;
         throw new GameSceneNotFoundError("Not the Game Scene");
     }
 
@@ -376,9 +542,10 @@ export class GameManager {
             isMatrixChatEnabledStore.set(true);
 
             try {
-                const gameScene = await waitForGameSceneStore();
+                // Up before the room, the chats are there only because the room has them (opensOnHome).
+                const room = get(chatBeforeRoomStore) ? this.startRoom : (await waitForGameSceneStore()).room;
 
-                if (gameScene.room.isChatEnabled) {
+                if (room.isChatEnabled) {
                     return this.chatConnectionPromise;
                 }
             } catch (e) {
@@ -410,6 +577,7 @@ export class GameManager {
      * Currently, this logs out from the Matrix client.
      */
     public async logout(): Promise<void> {
+        await forgetRoomPictures();
         if (this._chatConnection) {
             try {
                 this._chatConnection.clearListener();

@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import type { PrivateSpaceEvent } from "@workadventure/messages";
 import { FilterType } from "@workadventure/messages";
 import { AREA_SPACE_PREFIX, isAreaSpaceName } from "@workadventure/shared-utils/src/Space/areaSpaceName";
 import {
@@ -24,6 +25,8 @@ import { toGlobalSpaceName } from "./SpaceNames";
  * - meeting rooms and speaker zones of an area limited to roles ("Who can enter"): only the players with one of those
  *   roles, as the back works out for each player (refusedAreaSpaces). ENFORCE_AREA_SPACE_RIGHTS=false turns this off
  *   (the pusher then keeps the list empty, see SocketManager).
+ * - whoever only looks into the room joins none of those, except to listen to a stage whose audience they could walk into
+ *   (stageAreaSpaces, from the back too). They get no chat there and can say, change or send nothing (see onlyListensIn).
  * - call spaces (names starting with CALL_SPACE_PREFIX, game #2004): only the person who called and the bot they called,
  *   as the name says, and never a third (see checkCallSpaceJoin).
  * Map script spaces are unchanged.
@@ -59,6 +62,11 @@ export function toServerSpaceName(socketData: Pick<SocketData, "world" | "roomId
         return toWorldSpaceName(socketData.world, `${AREA_SPACE_PREFIX}${roomKey}.${localSpaceName}`);
     }
     return toGlobalSpaceName(socketData, localSpaceName);
+}
+
+/** Whether a server name (see toServerSpaceName) is that of a meeting room or speaker zone. */
+export function isServerAreaSpaceName(world: string, serverSpaceName: string): boolean {
+    return serverSpaceName.startsWith(toWorldSpaceName(world, AREA_SPACE_PREFIX));
 }
 
 /** Bubble spaces are named `${roomId}#${groupId}#${time}` by the back. No other space the front makes has a "#". */
@@ -118,6 +126,26 @@ export function otherCallAccounts(inCall: Iterable<string | undefined>, joining:
     return others.size;
 }
 
+/**
+ * Whether this player only listens in this space: a stage of a room they look into. They see and hear who speaks there
+ * and nothing else: its chat stays with the people who walked in, and nothing they send reaches anyone.
+ */
+export function onlyListensIn(localSpaceName: string, socketData: Pick<SocketData, "lookingIn">): boolean {
+    return socketData.lookingIn === true && isAreaSpaceName(localSpaceName);
+}
+
+/** What the browser of someone who only listens may still send: what receiving takes, and who they blocked. */
+const LISTENING_EVENTS: ReadonlySet<string> = new Set<NonNullable<PrivateSpaceEvent["event"]>["$case"]>([
+    "webRtcSignal",
+    "webRtcScreenSharingSignal",
+    "blockUserMessage",
+    "unblockUserMessage",
+]);
+
+export function takenFromListener(event: PrivateSpaceEvent["event"]): boolean {
+    return event !== undefined && LISTENING_EVENTS.has(event.$case);
+}
+
 export interface SpaceJoinRequest {
     localSpaceName: string;
     filterType: FilterType;
@@ -133,7 +161,7 @@ export function checkSpaceJoin(
         SocketData,
         "grantedBubbleSpaces" | "megaphoneChannels" | "refusedAreaSpaces" | "areaSpacePolicyUnknown"
     > &
-        Partial<Pick<SocketData, "userUuid" | "userIdentifier" | "tags" | "callOnly">>
+        Partial<Pick<SocketData, "userUuid" | "userIdentifier" | "tags" | "callOnly" | "lookingIn" | "stageAreaSpaces">>
 ): void {
     const { localSpaceName, filterType, propertiesToSync } = request;
 
@@ -141,6 +169,16 @@ export function checkSpaceJoin(
     // world's space or a bubble would list it among the room's people, which is exactly what it must never be.
     if (socketData.callOnly && !isCallSpaceName(localSpaceName)) {
         throw new SpaceJoinRefusedError(localSpaceName, "a call-only connection can only join a call");
+    }
+
+    // Someone who only looks in stands nowhere, so in no area either: its call is for who walked in. A talk on a stage
+    // is what they may listen to (see onlyListensIn for all they don't get there).
+    if (
+        socketData.lookingIn &&
+        isAreaSpaceName(localSpaceName) &&
+        (filterType !== FilterType.LIVE_STREAMING_USERS || !socketData.stageAreaSpaces?.has(localSpaceName))
+    ) {
+        throw new SpaceJoinRefusedError(localSpaceName, "you only look into this room");
     }
 
     // The back has never been able to read the room's areas, so nothing says who may join this one yet

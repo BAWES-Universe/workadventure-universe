@@ -53,11 +53,13 @@
     let ctx: CanvasRenderingContext2D | undefined;
     let images: Record<string, HTMLImageElement> = {};
     let loadedUrlsKey: string | undefined;
-    // The game's walk cycle is columns 0, 1, 2, 1 at 10 frames a second (Animation.ts)
+    // The game's walk cycle is columns 0, 1, 2, 1 at 10 frames a second (Animation.ts); it starts, and rests, standing
     const walkCycle = [0, 1, 2, 1];
-    let walkStep = 0;
+    let walkStep = 1;
     let walkTimer: ReturnType<typeof setInterval> | undefined;
-    $: frame = walking ? walkCycle[walkStep] : 0;
+    // Standing still is the middle one: in the others a foot is in the air.
+    const standing = 1;
+    $: frame = walking ? walkCycle[walkStep] : standing;
 
     function findTextureUrl(
         bodyPart: string,
@@ -133,7 +135,7 @@
     function updateWalkTimer(walk: boolean) {
         if (walkTimer) clearInterval(walkTimer);
         walkTimer = undefined;
-        walkStep = 0;
+        walkStep = 1;
         if (!walk || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
         walkTimer = setInterval(() => {
             walkStep = (walkStep + 1) % walkCycle.length;

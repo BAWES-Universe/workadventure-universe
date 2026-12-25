@@ -18,7 +18,8 @@ export class EnableCameraScene extends ResizableScene {
         // Event listeners are valid for the lifetime of the Phaser scene and will be garbage collected when the object is destroyed
         /* eslint-disable listeners/no-missing-remove-event-listener, listeners/no-inline-function-event-listener */
         this.input.keyboard?.on("keyup-ENTER", () => {
-            this.login();
+            // Before the first room the page has keys of its own (ReadyPage.svelte).
+            if (gameManager.canResumeGame) this.login();
         });
 
         enableCameraSceneVisibilityStore.showEnableCameraScene();
@@ -35,17 +36,19 @@ export class EnableCameraScene extends ResizableScene {
     public login(): void {
         analyticsClient.validationVideo();
 
-        enableCameraSceneVisibilityStore.hideEnableCameraScene();
-
-        this.scene.sleep(EnableCameraSceneName);
+        this.leave();
         gameManager.goToStartingMap();
     }
 
     /** Back into the room with the devices as they are now: for this screen opened from the game. */
     public back(): void {
-        enableCameraSceneVisibilityStore.hideEnableCameraScene();
-
-        this.scene.sleep(EnableCameraSceneName);
+        this.leave();
         gameManager.goToStartingMap();
+    }
+
+    /** Closes this screen, for whatever comes in its place. */
+    public leave(): void {
+        enableCameraSceneVisibilityStore.hideEnableCameraScene();
+        this.scene.sleep(EnableCameraSceneName);
     }
 }

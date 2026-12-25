@@ -10,6 +10,18 @@ const camera: BaseTranslation = {
     enable: {
         title: "Ligue sua câmera e microfone",
         start: "Bem-vindo à nossa página de configuração de dispositivos de áudio e vídeo! Encontre aqui as ferramentas para melhorar sua experiência online. Ajuste as configurações às suas preferências para resolver possíveis problemas. Certifique-se de que seu hardware esteja conectado corretamente e atualizado. Explore e teste diferentes configurações para encontrar o que funciona melhor para você.",
+        camera: "Câmera",
+        microphone: "Microfone",
+        speaker: "Alto-falante",
+        noDevice: "Nenhum dispositivo encontrado",
+        cameraBlocked: "Seu navegador bloqueou a câmera",
+        microphoneBlocked: "Seu navegador bloqueou o microfone.",
+        blockedHint: "Permita na barra de endereço e tente de novo.",
+        blockedHintIosApp: "Feche o Universe no seletor de apps, abra de novo e toque em Tentar de novo.",
+        blockedHintIosBrowser:
+            "Toque em aA na barra de endereço › Ajustes do Site, permita a câmera e o microfone e toque em Tentar de novo.",
+        howToAllow: "Como permitir",
+        tryAgain: "Tentar de novo",
     },
     help: {
         title: "Necessário acesso à câmera/microfone",

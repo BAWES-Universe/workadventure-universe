@@ -15,8 +15,13 @@
     import { activePictureInPictureStore } from "../../../Stores/PeerStore";
     import { isListenerStore } from "../../../Stores/MediaStore";
     import { chatSheetHeightStore, chatSheetLayoutStore } from "../../../Chat/ChatSheetStore";
+    import { homeNavPlaceStore } from "../../../Home/HomeNavPlace";
+    import { homeNavShownStore } from "../../../Home/HomePanelStore";
+    import { phoneTabsStore } from "../../../Home/HomePhone";
 
     export let inPictureInPicture: boolean;
+    /** How much of the start side a panel beside the tabs covers, in px: the videos stay clear of it. */
+    export let panelWidth = 0;
 
     let camContainer: HTMLDivElement;
     let highlightScreen: HTMLDivElement;
@@ -78,6 +83,12 @@
 
     $: oneLineMaxHeight = containerHeight * 0.2;
 
+    // On an upright phone with the tabs, the place and Leave are at the top of the map: the videos start under them.
+    const UNDER_PLACE_PX = 56;
+    // On its side they are at the end of the top: the videos stay before them.
+    const BESIDE_PLACE_PX = 4;
+    const PLACE_AND_LEAVE_PX = 330;
+
     // On a phone with the chat sheet open, the videos (and whoever is shown big) live in the space above the sheet,
     // laid out in rows whether the player walks or not: the sheet's handle sizes them.
     $: sheetOpen = !inPictureInPicture && $chatSheetLayoutStore && $chatSheetHeightStore > 0;
@@ -86,7 +97,13 @@
         inPictureInPicture && $highlightedEmbedScreen != undefined
             ? "height: calc(100vh - 80px);"
             : sheetOpen
-            ? `height: calc(100% - ${$chatSheetHeightStore}px - 12px - env(safe-area-inset-top, 0px));`
+            ? `height: calc(100% + var(--u-home-bar-space, 0px) - ${$chatSheetHeightStore}px - 12px - env(safe-area-inset-top, 0px));`
+            : $phoneTabsStore && !inPictureInPicture
+            ? `padding-top: ${UNDER_PLACE_PX}px;`
+            : $homeNavShownStore && $homeNavPlaceStore === "compact" && !inPictureInPicture
+            ? `padding-top: ${BESIDE_PLACE_PX}px; padding-inline-end: ${PLACE_AND_LEAVE_PX}px;`
+            : panelWidth > 0 && !inPictureInPicture
+            ? `padding-inline-start: ${panelWidth}px;`
             : "";
 </script>
 

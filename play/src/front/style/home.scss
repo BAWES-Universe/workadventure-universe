@@ -1,0 +1,1735 @@
+/* ─── The home: Chats, Space, Map, Discover and You ───
+   One look for the five tabs and everything they open, on phones and computers: rounded floating pieces of the same ink,
+   a violet edge, the brand's gradient on what is on or next, and pictures of the places themselves. */
+:root {
+    --uh-surf: linear-gradient(160deg, rgb(31 28 47 / 0.97), rgb(20 18 30 / 0.98));
+    --uh-edge: rgba(167, 139, 250, 0.18);
+    --uh-grad: linear-gradient(90deg, #8629fc, #4156f6);
+    --uh-mut: rgba(255, 255, 255, 0.64);
+    --uh-line: rgba(255, 255, 255, 0.08);
+    --uh-ink: #14121e;
+    /* The bar of tabs on an upright phone floats over the page (HomeNav.svelte): how much of the bottom it takes, its
+       gap included. 0 everywhere else. What must stay clear of it ends above this; what scrolls runs under it. */
+    --u-home-bar-space: 0px;
+}
+.uh {
+    color: #fff;
+    font: 400 15px/1.35 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+.uh *,
+.uh {
+    box-sizing: border-box;
+}
+.uh h2,
+.uh h3,
+.uh p {
+    margin: 0;
+    font-family: inherit;
+    text-transform: none;
+    letter-spacing: normal;
+    color: inherit;
+}
+.uh p.uh-t2,
+.uh p.uh-hint,
+.uh p.uh-mut {
+    color: var(--uh-mut);
+}
+/* An icon is as large as it says: the set draws them a fifth larger, for a line of text. */
+.uh svg[font-size] {
+    width: 1em;
+    height: 1em;
+}
+.uh button {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.uh button:hover {
+    filter: none;
+}
+.uh button:focus-visible,
+.uh a:focus-visible {
+    outline: 2px solid #c4b5fd;
+    outline-offset: 2px;
+}
+.uh-surf,
+.uh .uh-surf {
+    background: var(--uh-surf);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 0 0 1px var(--uh-edge);
+}
+.uh-grow {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.uh-mut {
+    color: var(--uh-mut);
+}
+.uh-t1,
+.uh-t2 {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* Words as someone else wrote them, in their own direction, still on the page's side. */
+[dir="rtl"] .uh-own {
+    text-align: right;
+}
+.uh-t1 {
+    font-size: 15.5px;
+    font-weight: 600;
+}
+.uh-t2 {
+    font-size: 13.5px;
+    color: var(--uh-mut);
+}
+
+/* Buttons: one bright next step, plain second ones, and round ones for a single icon. */
+.uh .uh-cta,
+.uh .uh-sec {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 44px;
+    border-radius: 22px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.uh .uh-cta {
+    padding: 0 18px;
+    background: var(--uh-grad);
+    box-shadow: 0 8px 24px -10px rgba(134, 41, 252, 0.8);
+}
+.uh .uh-sec {
+    padding: 0 16px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+}
+.uh .uh-cta.s,
+.uh .uh-sec.s {
+    min-height: 36px;
+    padding: 0 14px;
+    border-radius: 18px;
+    font-size: 14px;
+}
+/* A finger gets 44px even where the button looks smaller. */
+.uh .uh-cta.s::before,
+.uh .uh-sec.s::before,
+.uh .uh-chip::before {
+    content: "";
+    position: absolute;
+    inset: -4px -2px;
+}
+.uh .uh-over-map {
+    background: rgba(20, 18, 30, 0.75);
+}
+.uh .uh-ib {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+}
+.uh .uh-ib.g {
+    background: rgba(255, 255, 255, 0.08);
+}
+.uh .uh-ib.off {
+    background: #e96d51;
+}
+.uh .uh-ib.live {
+    box-shadow: inset 0 0 0 2px #a78bfa, inset 0 0 12px -2px rgba(134, 41, 252, 0.75);
+}
+.uh .uh-red {
+    color: #f08a70;
+}
+@media (hover: hover) {
+    .uh .uh-cta:hover {
+        filter: brightness(1.12);
+    }
+    .uh .uh-sec:hover,
+    .uh .uh-ib.g:hover {
+        background-color: rgba(255, 255, 255, 0.14);
+    }
+    .uh .uh-ib:not(.g):not(.off):hover {
+        background: rgba(255, 255, 255, 0.08);
+    }
+    .uh .uh-over-map:hover {
+        background: rgba(48, 44, 70, 0.9);
+    }
+}
+.uh .uh-cta:active,
+.uh .uh-sec:active {
+    transform: scale(0.98);
+}
+.uh button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+/* Nothing to send yet, unlike one that is at work. */
+.uh .uh-cta:disabled:not([aria-busy="true"]) {
+    background: rgba(255, 255, 255, 0.16);
+    box-shadow: none;
+}
+
+/* Who is online, and counts. */
+.uh-dot {
+    display: inline-block;
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 9px;
+    background: #34d399;
+    box-shadow: 0 0 6px rgba(52, 211, 153, 0.6);
+}
+.uh-dot.quiet {
+    background: rgba(255, 255, 255, 0.35);
+    box-shadow: none;
+}
+.uh-dot.away {
+    background: #e9c74c;
+    box-shadow: none;
+}
+.uh-dot.back {
+    background: #7c9cf5;
+    box-shadow: none;
+}
+.uh-dot.busy {
+    background: #e96d51;
+    box-shadow: none;
+}
+.uh-dot.on-air {
+    background: #f0694f;
+    box-shadow: 0 0 8px rgba(240, 105, 79, 0.8);
+}
+.uh-count {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 10px;
+    background: #6d28d9;
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 700;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+}
+/* A plain number, which waits for nobody. */
+.uh-count.q {
+    background: #3b3752;
+}
+.uh [aria-pressed="true"] > .uh-count,
+.uh [aria-selected="true"] > .uh-count {
+    background: rgba(12, 8, 28, 0.5);
+}
+
+/* A person, a Brick, a group or a room, small. */
+.uh-pic {
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 24px;
+    background: #2c2844;
+    font-weight: 700;
+}
+.uh-pic.m {
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+}
+.uh-pic.sm {
+    width: 28px;
+    height: 28px;
+    border-radius: 14px;
+}
+.uh-pic.xl {
+    width: 84px;
+    height: 84px;
+    border-radius: 26px;
+}
+.uh-pic.sq {
+    overflow: hidden;
+    border-radius: 14px;
+}
+.uh-pic img {
+    image-rendering: pixelated;
+}
+.uh-pic > .uh-dot {
+    position: absolute;
+    inset-inline-end: 0;
+    bottom: 1px;
+    width: 13px;
+    height: 13px;
+    border: 2.5px solid #1a1727;
+    box-shadow: none;
+}
+
+/* A line of a list, and lists held in one rounded box. */
+.uh .uh-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 68px;
+    padding: 9px 16px;
+}
+.uh .uh-row.k {
+    min-height: 58px;
+    padding: 5px 16px;
+}
+/* Who a row is about: their picture and name, as one thing to press (PersonRow.svelte, MeRow.svelte). */
+.uh .uh-who {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    min-height: 44px;
+    padding-inline-end: 4px;
+    border-radius: 12px;
+}
+.uh .uh-row > svg {
+    flex: none;
+    color: rgba(255, 255, 255, 0.75);
+}
+.uh .uh-row.uh-red > svg {
+    color: inherit;
+}
+@media (hover: hover) {
+    .uh button.uh-row:hover,
+    .uh .uh-row.tap:hover {
+        background: rgba(255, 255, 255, 0.05);
+    }
+}
+.uh button.uh-row:active {
+    background: rgba(255, 255, 255, 0.08);
+}
+.uh .uh-row:focus-visible {
+    outline-offset: -2px;
+}
+.uh-box {
+    margin: 0 16px;
+    overflow: hidden;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.04);
+    box-shadow: 0 0 0 1px var(--uh-line) inset;
+}
+.uh .uh-box .uh-row {
+    padding-inline: 14px;
+}
+.uh .uh-box .uh-row + .uh-row,
+.uh .uh-box .u-set-row + .uh-row {
+    border-top: 1px solid var(--uh-line);
+}
+.uh-note {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 10px 16px;
+    padding: 11px 14px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.05);
+    font-size: 13.5px;
+    color: rgba(255, 255, 255, 0.85);
+}
+
+/* The name of a group of things, with what it can do at its end. */
+.uh-sh {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 20px 16px 8px;
+}
+.uh .uh-sh h3 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.2;
+}
+.uh .uh-sh button {
+    position: relative;
+    margin-inline-start: auto;
+    min-height: 32px;
+    color: #c4b5fd;
+    font-size: 13.5px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.uh .uh-sh button::before {
+    content: "";
+    position: absolute;
+    inset: -6px;
+}
+.uh .uh-h {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: "Space Grotesk", "Inter", sans-serif;
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+}
+.uh-hd {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    min-height: 60px;
+    padding: 8px 12px 6px 16px;
+}
+[dir="rtl"] .uh-hd {
+    padding: 8px 16px 6px 12px;
+}
+
+/* Search, the chips that narrow a list, and the few pages of one tab. */
+.uh-find {
+    display: flex;
+    flex: none;
+    gap: 8px;
+    padding: 10px 16px 8px;
+}
+/* On an upright phone: close under the live places, and lower on a page of its own, clear of the phone's own bar. */
+.uh-find.up {
+    padding-top: 6px;
+}
+.home-panel.page .uh-find.up {
+    padding-top: 20px;
+}
+.uh .uh-sb {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    height: 44px;
+    padding: 0 14px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 22px;
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--uh-mut);
+    white-space: nowrap;
+}
+.uh .uh-sb svg {
+    flex: none;
+}
+.uh .uh-sb input {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+    height: 42px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: #fff;
+    /* 16px: an iPhone zooms the page in on a smaller field. */
+    font: inherit;
+    font-size: 16px;
+    outline: none;
+}
+.uh .uh-sb input::placeholder {
+    color: var(--uh-mut);
+}
+.uh .uh-sb input::-webkit-search-cancel-button,
+.uh .uh-sb input::-webkit-search-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+}
+.uh .uh-sb:focus-within {
+    border-color: rgba(167, 139, 250, 0.6);
+    box-shadow: 0 0 0 3px rgba(134, 41, 252, 0.18);
+}
+.uh-chips {
+    display: flex;
+    flex: none;
+    gap: 5px;
+    margin-top: -4px;
+    padding: 4px 16px 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.uh-chips::-webkit-scrollbar,
+.uh-scroll::-webkit-scrollbar,
+.uh-shelf::-webkit-scrollbar {
+    display: none;
+}
+.uh .uh-chip {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 11px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.05);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.uh .uh-chip[aria-pressed="true"],
+.uh .uh-chip[aria-selected="true"] {
+    border-color: transparent;
+    background: var(--uh-grad);
+}
+.uh-seg {
+    display: flex;
+    flex: none;
+    gap: 2px;
+    margin: 2px 16px 10px;
+    padding: 4px;
+    border-radius: 24px;
+    background: rgba(0, 0, 0, 0.28);
+    box-shadow: 0 0 0 1px var(--uh-line) inset;
+}
+.uh .uh-seg button {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 44px;
+    overflow: hidden;
+    border-radius: 20px;
+    color: var(--uh-mut);
+    font-size: 14px;
+    font-weight: 600;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.uh .uh-seg button[aria-selected="true"] {
+    background: var(--uh-grad);
+    color: #fff;
+}
+
+/* Tiles: a few big things to press, side by side. */
+.uh-two {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    padding: 0 16px;
+}
+.uh-stat {
+    display: grid;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
+    gap: 8px;
+    padding: 0 16px;
+}
+.uh .uh-tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    min-height: 84px;
+    padding: 13px 14px;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.05);
+    box-shadow: 0 0 0 1px var(--uh-line) inset;
+}
+.uh .uh-tile > span {
+    max-width: 100%;
+}
+.uh .uh-stat .uh-tile {
+    align-items: center;
+    justify-content: center;
+    min-height: 70px;
+    padding: 10px 4px;
+    font-size: 12.5px;
+    line-height: 1.2;
+    text-align: center;
+}
+@media (hover: hover) {
+    .uh button.uh-tile:hover {
+        background: rgba(255, 255, 255, 0.1);
+    }
+}
+
+/* What scrolls inside a tab. On an upright phone the last rows run under the floating bar of tabs, and stop above it. */
+.uh-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: calc(20px + var(--u-home-bar-space, 0px));
+}
+.uh-shelf {
+    display: flex;
+    gap: 12px;
+    padding: 0 16px 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+/* A place, live: its own map with who is there. */
+.uh-win {
+    position: relative;
+    flex: none;
+    width: 292px;
+    height: 138px;
+    overflow: hidden;
+    border-radius: 20px;
+    background: #2a3550;
+    cursor: pointer;
+    scroll-snap-align: start;
+}
+.uh-win::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12) inset;
+    pointer-events: none;
+}
+.uh-win-shade {
+    position: absolute;
+    inset: auto 0 0 0;
+    height: 88px;
+    background: linear-gradient(transparent, rgba(20, 18, 30, 0.9) 62%);
+    pointer-events: none;
+}
+.uh-win-foot {
+    position: absolute;
+    inset-inline: 12px 10px;
+    bottom: 10px;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+}
+.uh-win-tag {
+    position: absolute;
+    top: 10px;
+    inset-inline-start: 10px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 11px;
+    background: rgba(20, 18, 30, 0.82);
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 22px;
+}
+/* How many are in it, where no name covers it. */
+.uh-win-tag.count,
+.uh-win-tag.aft {
+    z-index: 2;
+    height: 26px;
+    border-radius: 13px;
+    line-height: 26px;
+}
+.uh-win-tag.count {
+    padding: 0 11px;
+    font-size: 13px;
+    font-weight: 700;
+}
+.uh-win-tag.aft {
+    inset-inline: auto 10px;
+}
+/* Every live place, on its own page. */
+.uh-lvg {
+    display: grid;
+    gap: 12px;
+    padding: 4px 16px 6px;
+}
+.uh-lvg .uh-win {
+    width: auto;
+    height: 150px;
+}
+.uh-sheet.mid .uh-lvg {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 4px 24px 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+    .uh * {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
+/* The microphone, the camera and what goes with them, in one round pill: the bar's own buttons without their segments. */
+.uh-hw {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+.uh-hw .u-surface-flat.u-segment {
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    backdrop-filter: none;
+}
+.uh-hw .hardware {
+    gap: 2px;
+}
+/* The round buttons beside the map: all as far from its edge as the bar above and the tabs below. */
+.home-column {
+    right: 10px;
+}
+.home-column .explorer-pill {
+    --explorer-btn: 44px;
+    margin-bottom: 0;
+    background: var(--uh-surf);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 0 0 1px var(--uh-edge);
+}
+.home-column .explorer-btn svg {
+    width: 20px;
+    height: 20px;
+}
+@media (min-width: 1024px) {
+    .home-column {
+        right: 16px;
+    }
+}
+
+/* What is being changed waits for the server: the button says so itself. */
+.uh .uh-spin {
+    display: inline-block;
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border: 2px solid rgba(255, 255, 255, 0.3);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: uh-spin 0.8s linear infinite;
+}
+@keyframes uh-spin {
+    to {
+        transform: rotate(1turn);
+    }
+}
+/* The shape of what is on its way, the first time only: after that the last one known shows at once. */
+.uh-sk {
+    border-radius: 14px;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05));
+    background-size: 300% 100%;
+    animation: uh-sk 1.4s infinite linear;
+}
+@keyframes uh-sk {
+    from {
+        background-position: 150% 0;
+    }
+    to {
+        background-position: -150% 0;
+    }
+}
+/* Nothing here yet, or it did not work: what it is, and the one thing to do about it. */
+.uh-none {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    padding: 26px 28px;
+    text-align: center;
+}
+.uh-none p {
+    max-width: 290px;
+    font-size: 13.5px;
+    line-height: 1.45;
+    color: var(--uh-mut);
+}
+.uh .uh-none .uh-cta,
+.uh .uh-none .uh-sec {
+    margin-top: 8px;
+}
+.uh-hint {
+    margin: 8px 0 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--uh-mut);
+}
+
+/* A room, as a picture with its name: in a row, or two side by side. */
+.uh-rc {
+    position: relative;
+    flex: none;
+    width: 168px;
+}
+.uh .uh-rc > button:first-child {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    border-radius: 20px;
+    background: rgba(20, 18, 30, 0.5);
+    box-shadow: 0 0 0 1px var(--uh-edge);
+}
+.uh .uh-rc > button:first-child:focus-visible {
+    outline-offset: 2px;
+}
+.uh-rc-picture {
+    position: relative;
+    display: block;
+    height: 104px;
+    overflow: hidden;
+}
+.uh-rc-text {
+    display: block;
+    padding: 9px 12px 11px;
+}
+.uh-rc .uh-t1 {
+    font-size: 14.5px;
+}
+.uh-rc .uh-t2 {
+    font-size: 12.5px;
+}
+.uh-rc-live {
+    position: absolute;
+    top: 8px;
+    inset-inline-start: 8px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 11px;
+    background: rgba(20, 18, 30, 0.82);
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 22px;
+    pointer-events: none;
+}
+.uh .uh-star {
+    position: absolute;
+    top: 6px;
+    inset-inline-end: 6px;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+    background: rgba(20, 18, 30, 0.78);
+}
+.uh .uh-star::before {
+    content: "";
+    position: absolute;
+    inset: -5px;
+}
+.uh .uh-star[aria-pressed="true"],
+.uh .uh-star-big[aria-pressed="true"] {
+    color: #e9c74c;
+}
+.uh .uh-star.counted {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: auto;
+    padding: 0 10px;
+}
+.uh-star b,
+.uh-star-big b {
+    color: #fff;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+}
+.uh .uh-star-big.counted {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    padding: 0 13px;
+    border-radius: 22px;
+}
+.uh-star-big b {
+    font-size: 13px;
+}
+/* How busy a place is. */
+.uh-mx {
+    display: grid;
+    grid-template-columns: 1fr 1.25fr;
+    gap: 8px;
+    margin-top: 9px;
+    padding-top: 8px;
+    border-top: 1px solid var(--uh-line);
+}
+.uh-mx > span {
+    min-width: 0;
+}
+.uh-mx small,
+.uh-mx4 small {
+    display: block;
+    color: var(--uh-mut);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.3;
+}
+.uh-mx small {
+    white-space: nowrap;
+}
+.uh-mx b {
+    display: block;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+}
+.uh-lst {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 6px;
+    margin-top: 7px;
+}
+.uh-lst small {
+    color: var(--uh-mut);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.4;
+}
+.uh-lst b {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+.uh-mx4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin: 4px 16px 12px;
+    padding: 11px 0;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.045);
+    box-shadow: 0 0 0 1px var(--uh-line) inset;
+}
+.uh-mx4.wide {
+    grid-template-columns: 1fr 1.45fr 1fr 1fr;
+}
+.uh .uh-mx4 > * {
+    display: block;
+    min-width: 0;
+    padding: 0 4px;
+    text-align: center;
+}
+.uh .uh-mx4 > * + * {
+    border-inline-start: 1px solid var(--uh-line);
+}
+.uh-mx4 b {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+}
+.uh-mx4 small {
+    margin-top: 3px;
+}
+.uh-mx4.wide small {
+    white-space: nowrap;
+}
+.uh-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 4px 16px 6px;
+}
+.uh-grid .uh-rc {
+    width: auto;
+}
+.uh .uh-new {
+    display: grid;
+    flex: none;
+    place-content: center;
+    justify-items: center;
+    gap: 8px;
+    width: 168px;
+    min-height: 160px;
+    border: 1.5px dashed rgba(167, 139, 250, 0.4);
+    border-radius: 20px;
+    color: #c4b5fd;
+    font-size: 14px;
+    font-weight: 600;
+}
+.uh .uh-grid .uh-new {
+    width: auto;
+}
+.uh-lock {
+    display: inline-block;
+    margin-inline-start: 5px;
+    vertical-align: -2px;
+    color: var(--uh-mut);
+}
+/* What someone is in a universe, in its own colour. */
+.uh-role {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--uh-role, #a78bfa);
+}
+.uh-role::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 4px;
+    background: currentColor;
+}
+
+/* A field in a sheet. */
+.uh .uh-fld {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 52px;
+    padding: 0 18px;
+    border-radius: 26px;
+    background: rgba(255, 255, 255, 0.07);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14) inset;
+}
+.uh .uh-fld:focus-within {
+    box-shadow: 0 0 0 2px #a78bfa inset;
+}
+.uh .uh-fld input {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: #fff;
+    /* 16px: an iPhone zooms the page in on a smaller field. */
+    font: inherit;
+    font-size: 16px;
+    outline: none;
+}
+.uh .uh-fld input::placeholder {
+    color: var(--uh-mut);
+}
+
+/* A sheet from the bottom on an upright phone, a dialog in the middle anywhere else (HomeSheet.svelte). */
+.uh-scrim {
+    position: absolute;
+    inset: 0;
+    background: rgba(10, 8, 18, 0.55);
+}
+.uh-sheet {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: linear-gradient(160deg, #1f1c2f, #14121e);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 0 0 1px var(--uh-edge), 0 40px 100px rgba(0, 0, 0, 0.6);
+}
+.uh-sheet.up {
+    inset: auto 0 0 0;
+    max-height: 86%;
+    padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    border-radius: 26px 26px 0 0;
+}
+.uh-sheet.up.page {
+    top: 0;
+    max-height: none;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: 0;
+    border-radius: 0;
+    background: var(--uh-ink);
+}
+/* What scrolls on a page goes on to its very edge, and stops above it. */
+.uh-sheet.page .uh-scroll:last-child {
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.uh-sheet.page .uh-foot {
+    padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+}
+.uh-vio {
+    color: #c4b5fd;
+}
+.uh-rank {
+    color: #e9c74c;
+}
+.uh-sheet.mid {
+    top: 50%;
+    left: 50%;
+    width: 440px;
+    max-width: calc(100% - 24px);
+    max-height: min(780px, calc(100% - 24px));
+    padding-bottom: 12px;
+    border-radius: 28px;
+    transform: translate(-50%, -50%);
+}
+.uh-sheet.mid.page {
+    width: 480px;
+    height: 760px;
+    padding-bottom: 0;
+}
+.uh-sheet.mid.page.lg {
+    width: 920px;
+    height: 640px;
+}
+.uh-sheet.mid.page.fit {
+    width: 920px;
+    height: auto;
+}
+/* A phone on its side: every page is as wide as the screen lets it, and nearly as high. */
+@media (max-height: 500px) {
+    .uh-sheet.mid.page,
+    .uh-sheet.mid.page.fit,
+    .uh-sheet.mid.page.lg {
+        width: 860px;
+        max-width: calc(100% - 16px);
+        max-height: calc(100% - 16px);
+    }
+}
+.uh-grab {
+    flex: none;
+    width: 40px;
+    height: 4px;
+    margin: 8px auto 2px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.28);
+}
+.uh-sheet .uh-scroll {
+    padding-bottom: 12px;
+}
+.uh-foot {
+    display: grid;
+    flex: none;
+    gap: 10px;
+    padding: 12px 16px 4px;
+}
+.uh .uh-foot .uh-cta,
+.uh .uh-foot .uh-sec {
+    width: 100%;
+    min-height: 52px;
+    border-radius: 26px;
+}
+.uh .uh-cta.danger {
+    background: #c2412d;
+    box-shadow: none;
+}
+.uh .uh-area {
+    display: block;
+    width: 100%;
+    min-height: 96px;
+    margin: 0;
+    padding: 14px 16px;
+    border: 0;
+    border-radius: 20px;
+    background: rgba(255, 255, 255, 0.07);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14) inset;
+    color: #fff;
+    font: inherit;
+    font-size: 16px;
+    line-height: 1.4;
+    resize: none;
+}
+.uh .uh-area::placeholder {
+    color: rgba(255, 255, 255, 0.55);
+}
+.uh .uh-area:focus {
+    outline: none;
+    box-shadow: 0 0 0 2px #a78bfa inset;
+}
+
+/* The name of a world on its universe's page, with what can be added to it. */
+.uh-wh {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 18px 16px 8px;
+}
+.uh .uh-wh h3 {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.2;
+}
+.uh-wh .uh-t2 {
+    font-size: 12.5px;
+}
+
+/* A conversation: its head, the messages as bubbles with their time in them, and the field to write in. The markup is the
+   chat's own (RoomTimeline.svelte, Message.svelte, MessageInputBar.svelte), which looks as ever where there are no tabs. */
+.uh-conv {
+    font: 400 15px/1.4 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+/* A page of its own on a phone: plain ink, with nothing of the map behind it. */
+.chat-sheet .uh-conv {
+    background: var(--uh-ink);
+}
+.uh-conv .conv-head {
+    min-height: 60px;
+    padding: 6px 10px 6px 12px;
+    border-color: var(--uh-line);
+    background: var(--uh-surf);
+}
+.uh-conv .conv-head > .back-roomlist {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    padding: 0;
+    border-radius: 22px;
+}
+.uh-conv .conv-head > div {
+    width: auto;
+    height: auto;
+}
+.uh-conv .conv-head > div:not(.grow) {
+    min-width: 44px;
+    min-height: 44px;
+}
+.uh-conv .conv-head > .uh-ib {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 22px;
+    background: none;
+    color: #fff;
+}
+.uh-conv .conv-head > .uh-ib:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+.uh-conv .conv-head svg[font-size] {
+    width: 1em;
+    height: 1em;
+}
+.uh-conv .conv-head .top-row-avatar,
+.uh-conv .conv-head .room-title > :first-child:not(.flex-col) {
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+}
+.uh-conv .conv-head .top-row-avatar:has(> img) {
+    background-color: #2c2844 !important;
+}
+.uh-conv .conv-head [data-testid="roomName"] {
+    font-size: 15.5px;
+    font-weight: 600;
+    line-height: 1.35;
+}
+.uh-conv .conv-head [data-testid="partnerStatus"],
+.uh-conv .conv-head [data-testid="roomMemberCount"] {
+    color: var(--uh-mut);
+    font-size: 13px;
+    line-height: 1.35;
+}
+.uh-conv ul > li.run-start,
+.uh-conv ul > li.run-continued {
+    padding-top: 6px;
+}
+.uh-conv [data-testid="chatDayLabel"] {
+    margin: 4px 0 6px;
+}
+.uh-conv [data-testid="chatDayLabel"] > span {
+    padding: 4px 12px;
+    border: 0;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--uh-mut);
+    font-size: 12px;
+}
+.uh-conv .message-grid {
+    max-width: 82% !important;
+    padding-inline: 14px;
+}
+#chat .uh-conv .message-grid .message {
+    min-width: 0;
+    border-radius: 18px;
+}
+.uh-conv .message-grid .message.bg-contrast {
+    background: rgba(255, 255, 255, 0.08);
+}
+.uh-conv .message-grid .message.u-bubble-mine {
+    background: #1f4a78;
+}
+.uh-conv .bubble-name {
+    display: block;
+    padding: 8px 13px 0;
+    overflow: hidden;
+    color: #c4b5fd;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.35;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.uh-conv .message-bubble {
+    padding: 9px 13px 0 !important;
+    font-size: 15px;
+    line-height: 1.4;
+}
+.uh-conv .bubble-name + .message-bubble {
+    padding-top: 1px !important;
+}
+.uh-conv .bubble-time {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 5px;
+    padding: 2px 13px 8px;
+    color: rgba(255, 255, 255, 0.62);
+    font-size: 11px;
+    line-height: 1.4;
+}
+.uh-conv .u-bubble-mine .bubble-time {
+    color: rgba(255, 255, 255, 0.86);
+}
+#chat .uh-conv .message-bar.flex-none:not(:has(> .voice-hidden)) {
+    min-height: 48px;
+    gap: 6px;
+    margin: 8px 10px 14px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+}
+#chat .uh-conv .message-bar.flex-none > .contents:not(.voice-hidden) {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    min-width: 0;
+    min-height: 48px;
+    padding-inline-end: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 24px;
+    background: rgba(255, 255, 255, 0.07);
+}
+#chat .uh-conv .message-bar.flex-none > .contents:not(.voice-hidden):focus-within {
+    border-color: rgba(167, 139, 250, 0.55);
+}
+#chat .uh-conv .message-bar.flex-none .message-input {
+    padding: 12px 4px 12px 16px !important;
+    font-size: 15px;
+}
+#chat .uh-conv .message-bar.flex-none > button {
+    width: 48px;
+    height: 48px;
+    background-color: rgba(255, 255, 255, 0.07);
+}
+#chat .uh-conv .message-bar.flex-none > button svg {
+    width: 20px;
+    height: 20px;
+}
+#chat .uh-conv .message-bar.flex-none .message-input:empty::before {
+    color: var(--uh-mut);
+    font-size: 15px;
+}
+
+/* The list and the conversation beside it on a computer: two cards with the map between them. */
+.chatWindow.two-cards.u-surface-flat {
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    pointer-events: none;
+}
+.chatWindow.two-cards .chat-columns {
+    column-gap: 12px;
+    overflow: visible;
+}
+.chatWindow.two-cards .chat-columns > [data-chat-layer] {
+    overflow: hidden;
+    border: 0;
+    border-radius: 26px;
+    background: var(--uh-surf);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 0 0 1px var(--uh-edge);
+    pointer-events: auto;
+}
+.chatWindow.two-cards > #resize-bar {
+    pointer-events: auto;
+}
+
+/* The conversations, in the look of every other list of the home. Their rows are the chat's own (Room.svelte and the
+   rows beside it), which look as ever where there are no tabs. */
+.uh-chats {
+    font: 400 15px/1.35 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: #fff;
+}
+.uh-chats .one-list-item::before {
+    display: none;
+}
+.uh-chats .chat-row {
+    gap: 12px;
+    min-height: 68px;
+    padding: 9px 16px;
+    border-radius: 0;
+    background: none;
+}
+.uh-chats .chat-row.chat-open {
+    background: rgba(255, 255, 255, 0.08);
+}
+@media (hover: hover) {
+    .uh-chats .chat-row:hover {
+        background: rgba(255, 255, 255, 0.05);
+    }
+}
+.uh-chats .chat-pic,
+.uh-chats .chat-pic > .top-row-avatar:only-of-type,
+.uh-chats .chat-pic > :first-child:not(.absolute) {
+    width: 48px;
+    height: 48px;
+}
+.uh-chats .chat-pic > :first-child:not(.absolute) {
+    border-radius: 24px;
+}
+.uh-chats .chat-name,
+.uh-chats .chat-name > span:not(.chat-place) {
+    color: #fff;
+    font-size: 15.5px;
+    font-weight: 600;
+    line-height: 1.35;
+}
+.uh-chats .chat-place {
+    display: inline;
+    /* From right to left too, where they are comes after the name. */
+    unicode-bidi: isolate;
+    margin-inline-start: 6px;
+    color: #6ee7b7;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+.uh-chats .chat-place svg {
+    display: inline;
+    margin-inline-end: 3px;
+    vertical-align: -2px;
+    color: rgba(255, 255, 255, 0.6);
+}
+.uh-chats .chat-time {
+    color: var(--uh-mut);
+    font-size: 12px;
+    font-weight: 400;
+}
+.uh-chats .chat-line {
+    gap: 14px;
+    min-height: 20px;
+    color: var(--uh-mut);
+    font-size: 13.5px;
+    line-height: 1.35;
+}
+.uh-chats .chat-line > span {
+    color: inherit;
+    font-size: inherit;
+}
+.uh-chats .chat-unread .chat-line {
+    color: #fff;
+}
+.uh-chats .chat-line > .chat-count {
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    background: #6d28d9;
+    box-shadow: none;
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 700;
+}
+/* A person's circle is the same dark one everywhere; a letter keeps the colour of the name. */
+.uh-chats .chat-pic > .top-row-avatar:has(> img) {
+    background-color: #2c2844 !important;
+}
+.uh-chats .chat-pic > .top-row-avatar > img {
+    padding: 5px;
+}
+.uh-chats .chat-pic > :first-child:not(.absolute) {
+    font-size: 16px;
+    letter-spacing: 0.01em;
+}
+/* The name of an area one walks into, for a few seconds: under the room's name and Leave, never over them. */
+.uh-notes.absolute {
+    inset-inline-end: 10px;
+    top: calc(72px + env(safe-area-inset-top, 0px));
+    align-items: flex-end;
+    gap: 6px;
+    pointer-events: none;
+}
+.uh-notes .notification-playing {
+    margin: 0;
+    padding: 4px;
+    border-radius: 16px;
+}
+/* What else one can do with a chat: over the row with a mouse, and in the chat itself on a phone. */
+.uh-chats .chat-menu {
+    display: block;
+    position: absolute;
+    inset-inline-end: 12px;
+    top: 6px;
+    opacity: 0;
+}
+.uh-chats .chat-menu > button {
+    border-radius: 14px;
+    background: #2c2844;
+}
+.uh-chats .chat-row:hover .chat-menu,
+.uh-chats .chat-menu:focus-within {
+    opacity: 1;
+}
+@media (hover: none) {
+    .uh-chats .chat-menu {
+        display: none;
+    }
+}
+.uh-chats .chat-mail {
+    display: none;
+}
+/* The chat of the area one stands in: a row like the others, with a pin for its picture. */
+.uh-chats .area-row {
+    border-radius: 0;
+}
+.uh-chats .area-row.chat-open {
+    background: rgba(255, 255, 255, 0.08);
+}
+@media (hover: hover) {
+    .uh-chats .area-row:hover {
+        background: rgba(255, 255, 255, 0.05);
+    }
+}
+.uh-chats .area-row > div {
+    padding: 0;
+}
+.uh-chats .area-row .area-open {
+    min-height: 68px;
+    padding: 9px 16px;
+    border-radius: 0;
+    background: none;
+    font: inherit;
+}
+.uh-chats .area-row .area-pic {
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border-radius: 14px;
+    background: rgba(110, 231, 183, 0.14);
+}
+.uh-chats .area-row .area-pic > div {
+    background: none;
+}
+.uh-chats .area-row .area-pic svg {
+    width: 22px;
+    height: 22px;
+    color: #6ee7b7;
+}
+.uh-chats .area-row .area-name {
+    color: #fff;
+    font-size: 15.5px;
+    font-weight: 600;
+    line-height: 1.35;
+}
+.uh-chats .area-row .area-line {
+    gap: 5px;
+    min-height: 20px;
+    color: var(--uh-mut);
+    font-size: 13.5px;
+    line-height: 1.35;
+}
+.uh-chats .area-row.chat-unread .area-line {
+    color: #fff;
+}
+.uh-chats .area-row .area-here {
+    color: #6ee7b7;
+    font-weight: 500;
+}
+.uh-chats .area-row .area-count {
+    background: #6d28d9;
+    box-shadow: none;
+    font-size: 11.5px;
+}
+.uh-chats .area-row .area-menu {
+    position: absolute;
+    inset-inline-end: 12px;
+    top: 6px;
+    opacity: 0;
+}
+.uh-chats .area-row .area-menu > button {
+    border-radius: 14px;
+    background: #2c2844;
+}
+.uh-chats .area-row:hover .area-menu,
+.uh-chats .area-row .area-menu:focus-within {
+    opacity: 1;
+}
+@media (hover: none) {
+    .uh-chats .area-row .area-menu {
+        display: none;
+    }
+}
+.uh-chats .chat-invitation button {
+    height: 38px;
+    padding: 0 16px;
+    border-radius: 19px;
+    font: 600 13.5px/1.35 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+.uh-chats .chat-invitation .chat-decline {
+    border-color: rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.07);
+    color: #fff;
+}
+.uh-chats .chat-invitation .chat-accept {
+    border-color: transparent;
+    background: linear-gradient(135deg, #8629fc, #4156f6);
+    color: #fff;
+}
+.uh-chats .chat-folder > button:first-child {
+    gap: 12px;
+    padding: 0;
+}
+
+/* The settings in the new home: today's rows, held in boxes under plain titles (Menu.svelte). */
+.uh .u-set-home {
+    padding-bottom: 24px;
+}
+.uh .u-set-page {
+    display: block;
+}
+.uh .u-set-section {
+    margin-top: 14px;
+    padding: 0;
+}
+.uh .u-set-eyebrow {
+    margin: 20px 16px 8px;
+    color: inherit;
+    font-size: 16px;
+    letter-spacing: 0;
+    text-transform: none;
+}
+.uh .u-set-eyebrow::before {
+    display: none;
+}
+.uh .u-set-section:first-child > .u-set-eyebrow {
+    margin-top: 4px;
+}
+.uh .u-set-rows {
+    margin: 0 16px;
+    overflow: hidden;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.04);
+    box-shadow: 0 0 0 1px var(--uh-line) inset;
+}
+.uh .u-set-rows:empty {
+    display: none;
+}
+.uh .u-set-rows > * + * {
+    border-top: 1px solid var(--uh-line);
+}
+.uh .u-set-row {
+    width: 100%;
+    min-height: 58px;
+    margin: 0;
+    padding: 8px 14px;
+    border-radius: 0;
+    font-size: 15px;
+}
+.uh .u-set-row + .u-set-row {
+    border-top: 1px solid var(--uh-line);
+}
+.uh .u-set-label {
+    color: inherit;
+    font-weight: 500;
+}
+.uh .u-set-hint,
+.uh .u-set-value {
+    color: var(--uh-mut);
+}
+.uh .u-set-chevron {
+    color: rgba(255, 255, 255, 0.75);
+}
+.uh .u-set-credit,
+.uh .u-set-steps {
+    padding: 4px 14px 10px;
+}
+.uh .u-set-steps {
+    padding-inline-start: 32px;
+}
+.uh .u-set-label-phone {
+    display: inline;
+}
+.uh .u-set-label-wide {
+    display: none;
+}
+.uh .uh-chips.wrap {
+    margin-top: 0;
+    padding-bottom: 4px;
+}
+.uh .uh-chips.wrap .uh-chip {
+    padding-inline: 10px;
+}
+.uh-sheet.mid .uh-chips.wrap {
+    flex-wrap: wrap;
+}
+
+/* A heading that only comes with something under it, for what a room's own scripts may add. */
+.uh-if-any:not(:has(.uh-any > :not(:empty))) {
+    display: none;
+}
+
+/* Avatars and companions to pick from (LooksPage.svelte). */
+.uh-tiles {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    padding: 4px 16px 12px;
+}
+.uh-sheet.mid .uh-tiles {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.uh-sheet .uh-tiles.three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.uh .uh-tilebox {
+    display: grid;
+    place-items: center;
+    height: 80px;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.05);
+    box-shadow: 0 0 0 1px var(--uh-line) inset;
+}
+.uh .uh-tilebox.named {
+    align-content: center;
+    gap: 4px;
+    height: 112px;
+    padding: 8px 4px 10px;
+    font-size: 13px;
+    font-weight: 600;
+}
+.uh .uh-tilebox[aria-checked="true"] {
+    background: rgba(134, 41, 252, 0.28);
+    box-shadow: 0 0 0 2px #a78bfa inset;
+}
+
+/* The pages and the chat are the same ink from edge to edge: no map shines through, and nothing has to be blurred. */
+.chatWindow.uh.home-panel,
+.chatWindow.uh-page:not(.two-cards) {
+    background: linear-gradient(160deg, #1f1c2f, #14121e);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}

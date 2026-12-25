@@ -3,6 +3,7 @@ import en_US from "../en-US";
 import audio from "./audio";
 import camera from "./camera";
 import chat from "./chat";
+import home from "./home";
 import companion from "./companion";
 import woka from "./woka";
 import error from "./error";
@@ -26,12 +27,21 @@ import form from "./form";
 import messageScreen from "./messageScreen";
 import say from "./say";
 import locate from "./locate";
+import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
+import savedGallery from "./savedGallery";
 
 const ar_SA = merge(en_US, {
+    savedGallery,
+    discoverShare,
+    discover,
+    dailyPublishing,
     area,
     audio,
     camera,
     chat,
+    home,
     companion,
     woka,
     error,

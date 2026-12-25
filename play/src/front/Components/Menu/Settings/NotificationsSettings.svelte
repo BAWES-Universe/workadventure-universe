@@ -40,6 +40,8 @@
      */
     export let openChoice: string | undefined;
     export let onToggleChoice: (id: string) => void;
+    /** "Follow me" requests are on the Privacy page in the new home. */
+    export let home = false;
 
     const signedIn = localUserStore.isLogged();
     const availability = pushAvailability();
@@ -371,12 +373,14 @@
                 onSelect={selectQuietHours}
             />
         {/if}
-        <SettingSwitch
-            id="ignoreFollowRequests-toggle"
-            label={$LL.menu.settings.ignoreFollowRequests()}
-            bind:checked={ignoreFollowRequests}
-            onChange={changeIgnoreFollowRequests}
-        />
+        {#if !home}
+            <SettingSwitch
+                id="ignoreFollowRequests-toggle"
+                label={$LL.menu.settings.ignoreFollowRequests()}
+                bind:checked={ignoreFollowRequests}
+                onChange={changeIgnoreFollowRequests}
+            />
+        {/if}
         {#if saveFailed}
             <p class="u-set-hint m-0 px-4 pb-2" role="status">{words.saveFailed()}</p>
         {/if}

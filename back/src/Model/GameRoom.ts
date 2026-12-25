@@ -62,6 +62,7 @@ import {
     bypassesAreaSpaceRights,
     listenOnlyAreaSpaces,
     refusedAreaSpaces,
+    stageAreaSpaces,
 } from "../Services/AreaSpaceRights";
 import { ModeratorTagFinder } from "../Services/ModeratorTagFinder";
 import { VariableError } from "../Services/VariableError";
@@ -284,7 +285,9 @@ export class GameRoom implements BrothersFinder {
             joinRoomMessage.applications,
             joinRoomMessage.chatID,
             undefined,
-            joinRoomMessage.permissions
+            joinRoomMessage.permissions,
+            joinRoomMessage.lookingIn,
+            joinRoomMessage.sharing
         );
 
         this.users.set(user.id, user);
@@ -294,6 +297,52 @@ export class GameRoom implements BrothersFinder {
             this.usersByUuid.set(user.uuid, set);
         }
         set.add(user);
+        if (!user.lookingIn) {
+            this.arrived(user);
+        }
+
+        return user;
+    }
+
+    /** A player who only looked in walks in, and is in the room from now on like anyone who joined it. */
+    public walkIn(user: User, position: PointInterface): void {
+        if (user.disconnected || !user.lookingIn) {
+            return;
+        }
+        user.walkIn(position);
+        this.lookersChanged();
+        this.arrived(user);
+    }
+
+    /** Someone who only looks in has the room on their screen, or no longer has. */
+    public watch(user: User, watching: boolean): void {
+        if (user.disconnected || !user.lookingIn || user.watching === watching) {
+            return;
+        }
+        user.watching = watching;
+        this.lookersChanged();
+    }
+
+    /** How many people only look into the room, with it on their screen. One person with two tabs counts once. */
+    public get lookers(): number {
+        const lookers = new Set<string>();
+        for (const user of this.users.values()) {
+            if (user.lookingIn && user.watching) {
+                lookers.add(user.uuid);
+            }
+        }
+        return lookers.size;
+    }
+
+    /** Someone started or stopped looking in: the people in the room are told how many look in, never who. */
+    private lookersChanged(): void {
+        this.dispatchRoomMessage({
+            message: { $case: "lookersMessage", lookersMessage: { count: this.lookers } },
+        });
+    }
+
+    /** Someone now stands in the room: its areas count them, they may meet people, and the admins hear about it. */
+    private arrived(user: User): void {
         this.areaOccupancy.userMoved(user);
         this.updateUserGroup(user);
 
@@ -301,8 +350,15 @@ export class GameRoom implements BrothersFinder {
         for (const admin of this.admins) {
             admin.sendUserJoin(user.uuid, user.name, user.IPAddress);
         }
+    }
 
-        return user;
+    /** The players who stand in the room: everyone connected to it, without those who only look in. */
+    public *getUsersInside(): Generator<User> {
+        for (const user of this.users.values()) {
+            if (!user.lookingIn) {
+                yield user;
+            }
+        }
     }
 
     public leave(user: User) {
@@ -340,9 +396,13 @@ export class GameRoom implements BrothersFinder {
             }
         }
 
-        if (user !== undefined) {
-            this.positionNotifier.leave(user);
+        // Nobody ever saw a player who only looked in
+        if (user.lookingIn) {
+            this.lookersChanged();
+            return;
         }
+
+        this.positionNotifier.leave(user);
 
         // Notify admins
         for (const admin of this.admins) {
@@ -362,6 +422,9 @@ export class GameRoom implements BrothersFinder {
 
     public updatePosition(user: User, userPosition: PointInterface): void {
         user.setPosition(userPosition);
+        if (user.lookingIn) {
+            return;
+        }
         this.areaOccupancy.userMoved(user);
         this.updateUserGroup(user);
     }
@@ -748,7 +811,7 @@ export class GameRoom implements BrothersFinder {
         this.admins.add(admin);
 
         // Let's send all connected users
-        for (const user of this.users.values()) {
+        for (const user of this.getUsersInside()) {
             admin.sendUserJoin(user.uuid, user.name, user.IPAddress);
         }
     }
@@ -778,6 +841,9 @@ export class GameRoom implements BrothersFinder {
     }
 
     public emitEmoteEvent(user: User, emoteEventMessage: EmoteEventMessage) {
+        if (user.lookingIn) {
+            return;
+        }
         this.positionNotifier.emitEmoteEvent(user, emoteEventMessage);
     }
 
@@ -1443,14 +1509,16 @@ export class GameRoom implements BrothersFinder {
             refusedAreaSpaces: [],
             listenOnlyAreaSpaces: [],
             attendeeCameraAreaSpaces: [],
+            stageAreaSpaces: [],
             areaSpacesUnknown: false,
         };
     }
 
     /**
      * Who may join which meeting room and speak on which stage, for this user (see refusedAreaSpaces and
-     * listenOnlyAreaSpaces), and on which stages the audience may show their camera to the speakers
-     * (attendeeCameraAreaSpaces). Asked from the room's saved map, which is read again after every area change.
+     * listenOnlyAreaSpaces), on which stages the audience may show their camera to the speakers
+     * (attendeeCameraAreaSpaces), and which stages they may listen to while they only look in (stageAreaSpaces).
+     * Asked from the room's saved map, which is read again after every area change.
      *
      * When the map cannot be read, the rules from the last time it could be read keep applying, so a hiccup never
      * turns a closed area into an open one. When it has never been read, nothing is known and the answer says so:
@@ -1462,12 +1530,14 @@ export class GameRoom implements BrothersFinder {
         refusedAreaSpaces: string[];
         listenOnlyAreaSpaces: string[];
         attendeeCameraAreaSpaces: string[];
+        stageAreaSpaces: string[];
         areaSpacesUnknown: boolean;
     }> {
         const compute = (wam: WAMFileFormat | undefined) => ({
             refusedAreaSpaces: refusedAreaSpaces(wam, this._roomUrl, user),
             listenOnlyAreaSpaces: listenOnlyAreaSpaces(wam, this._roomUrl, user),
             attendeeCameraAreaSpaces: attendeeCameraAreaSpaces(wam, this._roomUrl),
+            stageAreaSpaces: stageAreaSpaces(wam, this._roomUrl, user),
             areaSpacesUnknown: false,
         });
         try {
@@ -1494,6 +1564,7 @@ export class GameRoom implements BrothersFinder {
             refusedAreaSpaces: [],
             listenOnlyAreaSpaces: [],
             attendeeCameraAreaSpaces: [],
+            stageAreaSpaces: [],
             areaSpacesUnknown: true,
         };
     }
@@ -1527,7 +1598,7 @@ export class GameRoom implements BrothersFinder {
             if (version !== this.areaOccupancyVersion) {
                 return;
             }
-            this.areaOccupancy.setAreas(areasOf(wam), this.users.values());
+            this.areaOccupancy.setAreas(areasOf(wam), this.getUsersInside());
         } catch (e) {
             console.error("Could not read the areas to count who is inside the full-room areas", e);
         }

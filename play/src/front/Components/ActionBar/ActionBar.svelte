@@ -1,31 +1,25 @@
 <script lang="ts">
-    import { get } from "svelte/store";
     import { onDestroy } from "svelte";
+    import { get } from "svelte/store";
     import type { SvelteComponentTyped } from "svelte";
     import { silentStore } from "../../Stores/MediaStore";
 
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { chatVisibilityStore } from "../../Stores/ChatStore";
-    import {
-        inExternalServiceStore,
-        myCameraStore,
-        myMicrophoneStore,
-        proximityMeetingStore,
-    } from "../../Stores/MyMediaStore";
     import type { RightMenuItem } from "../../Stores/MenuStore";
     import { closeMenuOfHiddenBarItem, exploreShortLabelStore, rightActionBarMenuItems } from "../../Stores/MenuStore";
-    import { IconChevronUp } from "../Icons";
-    import { LL } from "../../../i18n/i18n-svelte";
     import { hideActionBarStoreBecauseOfChatBar } from "../../Chat/ChatSidebarWidthStore";
-    import { screenSharingAvailableStore } from "../../Stores/ScreenSharingStore";
-    import { isInRemoteConversation } from "../../Stores/StreamableCollectionStore";
     import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
     import { chatSheetLayoutStore } from "../../Chat/ChatSheetStore";
-    import { deviceListOpenRequestStore } from "../../Stores/NewDeviceStore";
-    import MediaSettingsList from "./MediaSettingsList.svelte";
-    import CameraMenuItem from "./MenuIcons/CameraMenuItem.svelte";
-    import MicrophoneMenuItem from "./MenuIcons/MicrophoneMenuItem.svelte";
-    import ScreenSharingMenuItem from "./MenuIcons/ScreenSharingMenuItem.svelte";
+    import { homeNavShownStore } from "../../Home/HomePanelStore";
+    import { phoneTabsStore } from "../../Home/HomePhone";
+    import { lookingInStore } from "../../Home/LookIn";
+    import RoomPill from "../Home/RoomPill.svelte";
+    import RoomDoor from "../Home/RoomDoor.svelte";
+    import { homeNavPlaceStore } from "../../Home/HomeNavPlace";
+    import CompactHud from "../Home/CompactHud.svelte";
+    import PhoneHud from "../Home/PhoneHud.svelte";
+    import MicAndCamera from "./MicAndCamera.svelte";
     import ChatMenuItem from "./MenuIcons/ChatMenuItem.svelte";
     import UserListMenuItem from "./MenuIcons/UserListMenuItem.svelte";
     import ResponsiveActionBar from "./ResponsiveActionBar.svelte";
@@ -34,11 +28,8 @@
     import ContextualMenuItems from "./MenuIcons/ContextualMenuItems.svelte";
     import CloseChatMenuItem from "./MenuIcons/CloseChatMenuItem.svelte";
     import SilentBlock from "./SilentBlock.svelte";
-    import PictureInPictureMenuItem from "./MenuIcons/PictureInPictureMenuItem.svelte";
 
     let rightDiv: HTMLDivElement;
-    let mediaSettingsDisplayed = false;
-    let smallArrowVisible = true;
     let actionBarWidth: number;
 
     const gameScene = gameManager.getCurrentGameScene();
@@ -50,11 +41,19 @@
     // Express; the menu takes the bottom left corner. (While the chat is open the bar is hidden.)
     $: swapped = $chatSheetLayoutStore;
 
-    // "Choose device" on the new device card opens the list.
-    $: if ($deviceListOpenRequestStore) {
-        mediaSettingsDisplayed = true;
-        deviceListOpenRequestStore.set(false);
-    }
+    // With the tabs (HomeNav.svelte), chats, Explore, Orbit and the menu are in the tabs: the bar holds the room (its name,
+    // who is here, Walk in or Leave) and the microphone and camera. An upright phone has them around the map instead.
+    $: tabs = $homeNavShownStore;
+    // Beside a panel on a small window, the bar keeps what no tab has: Leave loses its word first, then the room's pill
+    // goes (its list of people is in Chats).
+    const ROOM_FOR_LEAVE_WORD = 580;
+    const ROOM_FOR_PILL = 480;
+    const IN_THE_TABS = new Set(["explore", "orbit"]);
+    $: shortDoor = actionBarWidth > 0 && actionBarWidth < ROOM_FOR_LEAVE_WORD;
+    $: pillFits = !(actionBarWidth > 0 && actionBarWidth < ROOM_FOR_PILL);
+    $: rightItems = tabs
+        ? $rightActionBarMenuItems.filter((item) => !IN_THE_TABS.has(item.id))
+        : $rightActionBarMenuItems;
 
     let firstVisibleItemIndex = 0;
 
@@ -79,7 +78,7 @@
         else exploreWidths.long = width;
     }
 
-    $: fitBar(freeWidth, foldedIds, $rightActionBarMenuItems, desktopBar);
+    $: fitBar(freeWidth, foldedIds, rightItems, desktopBar);
     // Shortening happens at once; giving room back waits until the bar has settled for GROW_DELAY ms, so the widths
     // read while buttons are still appearing (entering a meeting room) don't flip Explore's name back and forth.
     const GROW_DELAY = 150;
@@ -109,7 +108,7 @@
         } else if (growTimer === undefined) {
             growTimer = setTimeout(() => {
                 growTimer = undefined;
-                fitBar(freeWidth, foldedIds, get(rightActionBarMenuItems), desktopBar, true);
+                fitBar(freeWidth, foldedIds, rightItems, desktopBar, true);
             }, GROW_DELAY);
         }
     }
@@ -160,8 +159,8 @@
         if (isVisible && comingBack === button.id) comingBack = undefined;
 
         // Let's recompute the first visible item index
-        for (let i = 0; i < $rightActionBarMenuItems.length; i++) {
-            if (!get($rightActionBarMenuItems[i].fallsInBurgerMenuStore)) {
+        for (let i = 0; i < rightItems.length; i++) {
+            if (!get(rightItems[i].fallsInBurgerMenuStore)) {
                 firstVisibleItemIndex = i;
                 break;
             }
@@ -169,10 +168,16 @@
     }
 </script>
 
-{#if !$hideActionBarStoreBecauseOfChatBar}
-    <ResponsiveActionBar bind:rightDiv bind:actionBarWidth bind:freeWidth>
+{#if $phoneTabsStore}
+    <PhoneHud />
+{:else if tabs && $homeNavPlaceStore === "compact"}
+    <CompactHud />
+{:else if !$hideActionBarStoreBecauseOfChatBar}
+    <ResponsiveActionBar bind:rightDiv bind:actionBarWidth bind:freeWidth centred={!tabs}>
         <div slot="left" class="justify-start flex-none">
-            {#if swapped}
+            {#if tabs}
+                <!-- The panels start here. -->
+            {:else if swapped}
                 <ProfileMenu />
             {:else}
                 <div class="flex relative transition-all duration-150 z-[2]" data-testid="chat-action">
@@ -190,65 +195,22 @@
 
         <div
             slot="center"
-            class="@xxs/actions:justify-center justify-end main-action pointer-events-auto min-w-32 @sm/actions:min-w-[192px]"
+            class="@xxs/actions:justify-center justify-end main-action pointer-events-auto {tabs
+                ? ''
+                : 'min-w-32 @sm/actions:min-w-[192px]'}"
+            class:hidden={tabs && $lookingInStore}
         >
             <div
-                class="flex justify-center relative gap-1 @md/actions:gap-2 @xl/actions:gap-4 z-[1] mx-1 @md/actions:mx-2 @xl/actions:mx-4"
+                class="relative z-[1] {tabs
+                    ? 'uh-hw uh-surf tabs-hardware'
+                    : 'flex justify-center gap-1 @md/actions:gap-2 @xl/actions:gap-4 mx-1 @md/actions:mx-2 @xl/actions:mx-4'}"
             >
                 <div class="hidden @sm/actions:flex items-center">
                     <ContextualMenuItems />
                 </div>
 
                 <div>
-                    <!-- ACTION WRAPPER : CAM & MIC -->
-                    <div class="hardware group/hardware flex items-center relative">
-                        {#if !$inExternalServiceStore && $proximityMeetingStore && $myMicrophoneStore}
-                            <MicrophoneMenuItem />
-                        {/if}
-
-                        {#if smallArrowVisible}
-                            <!-- The device arrow sits on the seam between the microphone and the camera: this anchor
-                                 takes no width, so the tab is centred on the seam at every bar size. A span, not a
-                                 div, so the segments' first/last-of-type rounding ignores it. -->
-                            <span class="device-arrow-anchor relative self-stretch w-0 z-10">
-                                <button
-                                    type="button"
-                                    class="device-arrow"
-                                    class:open={mediaSettingsDisplayed}
-                                    aria-label={$LL.actionbar.editCamMic()}
-                                    aria-expanded={mediaSettingsDisplayed}
-                                    on:click|stopPropagation|preventDefault={() =>
-                                        (mediaSettingsDisplayed = !mediaSettingsDisplayed)}
-                                >
-                                    <span class="device-arrow-tab u-surface-flat">
-                                        <IconChevronUp
-                                            stroke={2}
-                                            class="device-arrow-chevron aspect-square transition-transform {mediaSettingsDisplayed
-                                                ? ''
-                                                : 'rotate-180'}"
-                                        />
-                                    </span>
-                                </button>
-                            </span>
-                        {/if}
-                        {#if mediaSettingsDisplayed}
-                            <MediaSettingsList on:close={() => (mediaSettingsDisplayed = false)} />
-                        {/if}
-                        <!-- NAV : CAMERA START -->
-                        {#if !$inExternalServiceStore && $myCameraStore}
-                            <CameraMenuItem />
-                        {/if}
-                        <!-- NAV : CAMERA END -->
-
-                        <!-- NAV : SCREENSHARING START (phones have it in the menu, beside Follow and Lock) -->
-                        {#if $screenSharingAvailableStore && !$mobileLayoutStore}
-                            <ScreenSharingMenuItem />
-                            {#if $isInRemoteConversation}
-                                <PictureInPictureMenuItem />
-                            {/if}
-                        {/if}
-                        <!-- NAV : SCREENSHARING END -->
-                    </div>
+                    <MicAndCamera />
                 </div>
             </div>
             <!-- NAV : SILENT BLOCK (bar at the top: under the microphone and camera, as before) -->
@@ -264,10 +226,14 @@
             {/if}
         </svelte:fragment>
 
-        <div slot="right" id="action-wrapper" class="flex flex-1 justify-end gap-1 @md/actions:gap-2 @xl/actions:gap-4">
+        <div
+            slot="right"
+            id="action-wrapper"
+            class="flex flex-1 justify-end {tabs ? 'gap-3' : 'gap-1 @md/actions:gap-2 @xl/actions:gap-4'}"
+        >
             <div class="flex flex-row flex-0 gap-0">
                 {#if rightDiv}
-                    {#each $rightActionBarMenuItems as button, index (button.id)}
+                    {#each rightItems as button, index (button.id)}
                         <VisibilityChecker
                             parent={rightDiv}
                             onVisibilityChange={(visibility) => onMenuItemVisibilityChange(visibility, button)}
@@ -278,7 +244,7 @@
                                 this={button.component}
                                 {...button.props}
                                 first={firstVisibleItemIndex === index}
-                                classList={button.props.last && index !== $rightActionBarMenuItems.length - 1
+                                classList={button.props.last && index !== rightItems.length - 1
                                     ? "me-1 @md/actions:me-2 @xl/actions:me-4"
                                     : ""}
                             />
@@ -287,8 +253,11 @@
                 {/if}
             </div>
 
-            <div class="flex justify-end gap-1 md:gap-2 xl:gap-4">
-                {#if swapped}
+            <div class="flex justify-end {tabs ? 'items-center gap-3' : 'gap-1 md:gap-2 xl:gap-4'}">
+                {#if tabs}
+                    {#if pillFits}<RoomPill />{/if}
+                    <RoomDoor iconOnly={shortDoor} />
+                {:else if swapped}
                     <div class="flex relative transition-all duration-150 z-[2]" data-testid="chat-action">
                         <ChatMenuItem chatEnabledInAdmin={showChatButton} last={true} />
                     </div>
@@ -300,97 +269,11 @@
     </ResponsiveActionBar>
 {/if}
 
-<style lang="scss">
-    /* The device arrow: a small ink pill like the bar's own, centred on the microphone | camera seam. It hangs below
-       the bar on desktop (shown on hover, focus, or while the list is open) and sits above it on phones (always
-       shown). The brand gradient means "open", as it means "on" everywhere else in the bar. */
-    .device-arrow {
-        position: absolute;
-        left: 0;
-        top: calc(100% + 2px);
-        transform: translateX(-50%);
-        display: flex;
-        align-items: flex-start;
-        justify-content: center;
-        /* The whole box takes the tap: 40x22 around a 32x18 tab. */
-        width: 40px;
-        height: 22px;
-        padding-top: 2px;
-        background: transparent;
-        border: 0;
-        cursor: pointer;
-        opacity: 0;
-        transition: opacity 150ms ease;
-        -webkit-tap-highlight-color: transparent;
-    }
-    /* Shown while the pointer is over the microphone or camera, while either has the keyboard focus, and while the
-       list is open. Written here, not as Tailwind group-hover classes: this component's own opacity: 0 outranks
-       those, which left the arrow invisible until clicked. */
-    .hardware:hover .device-arrow,
-    .hardware:focus-within .device-arrow,
-    .device-arrow.open,
-    .device-arrow:focus-visible {
-        opacity: 1;
-    }
-    @media (hover: none) {
-        .device-arrow {
-            opacity: 1;
-        }
-    }
-    .device-arrow:focus-visible {
-        outline: none;
-    }
-    .device-arrow-tab {
-        display: grid;
-        place-items: center;
-        width: 32px;
-        height: 18px;
-        border-radius: 9999px;
-        color: #fff;
-        transition: background 150ms ease;
-    }
-    .device-arrow:focus-visible .device-arrow-tab {
-        box-shadow: 0 0 0 2px #fff;
-    }
-    @media (hover: hover) {
-        .device-arrow:hover .device-arrow-tab {
-            background: linear-gradient(180deg, rgb(48 44 70 / 0.95), rgb(var(--u-ink) / 0.95));
-        }
-    }
-    .device-arrow.open .device-arrow-tab {
-        background: linear-gradient(135deg, #8629fc, #4156f6);
-        box-shadow: 0 6px 18px -6px rgba(134, 41, 252, 0.9);
-    }
-    .device-arrow :global(.device-arrow-chevron) {
-        width: 14px;
-        height: 14px;
-    }
-    /* Touch screens with the bar at the top (tablets): the tab looks the same, but a finger gets a 44x44 tap zone. */
-    @media (pointer: coarse) {
-        .device-arrow {
-            width: 44px;
-            height: 44px;
-        }
-    }
-    /* Phones (Tailwind's mobile: variant, written as a list the compiler can read): the bar is at the bottom, so the
-       tab sits above it, a little bigger, with a 44px tall tap zone. The chevron flips: closed points up (the list
-       opens upwards), open points down. */
-    @media (max-height: 960px) and (max-width: 480px) and (pointer: coarse),
-        (max-height: 480px) and (max-width: 960px) and (pointer: coarse) {
-        .device-arrow {
-            top: auto;
-            bottom: 100%;
-            align-items: flex-end;
-            width: 44px;
-            height: 44px;
-            padding-top: 0;
-            padding-bottom: 6px;
-            opacity: 1;
-        }
-        .device-arrow-tab {
-            width: 36px;
-            height: 22px;
-            transform: rotate(180deg);
-        }
+<style>
+    /* With the tabs: one pill, as round as the ones beside it. */
+    .tabs-hardware {
+        height: 52px;
+        padding: 0 4px;
+        border-radius: 26px;
     }
 </style>

@@ -44,6 +44,10 @@ export type ChatUser = {
     playUri: string | undefined;
     isAdmin?: boolean;
     isMember?: boolean;
+    /** Of a universe this player belongs to as well. Said by the server, of people who are online. */
+    sharesUniverse?: boolean;
+    /** Online without an account. */
+    isGuest?: boolean;
     /** The roles they hold that Orbit named, highest first (show them with rolesToShow). Member is automatic and not listed. */
     roles?: HeldRole[];
     /** A bot (AI character) rather than a person. */
@@ -69,6 +73,10 @@ export type AdminUser = {
     playUri: string | undefined;
     isAdmin?: boolean;
     isMember?: boolean;
+    /** Of a universe this player belongs to as well. Said by the server, of people who are online. */
+    sharesUniverse?: boolean;
+    /** Online without an account. */
+    isGuest?: boolean;
     /** The roles they hold that Orbit named, highest first (show them with rolesToShow). Member is automatic and not listed. */
     roles?: HeldRole[];
     /** A bot (AI character) rather than a person. */
@@ -141,6 +149,8 @@ export interface ChatRoom {
     readonly inviteTimestamp?: number;
     /** For a pending invitation: the display name of whoever sent it, if known. */
     readonly inviterName?: string;
+    /** For a pending invitation to a chat between two: the chat address of the other one. */
+    readonly directInviter?: string;
 }
 
 /** Accepting an invitation failed because it no longer exists (the room was left or the invite withdrawn). */

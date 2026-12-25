@@ -150,7 +150,7 @@
         data-state={state.kind}
     >
         <button
-            class="group relative flex items-center gap-3 w-full min-h-[3.25rem] m-0 px-3 py-2 rounded-xl text-start hover:bg-contrast-200/10 focus:outline-none focus-visible:bg-contrast-200/10"
+            class="chat-row group relative flex items-center gap-3 w-full min-h-[3.25rem] m-0 px-3 py-2 rounded-xl text-start hover:bg-contrast-200/10 focus:outline-none focus-visible:bg-contrast-200/10"
             on:click={onOpen}
             data-testid="toggleDisplayProximityChat"
         >

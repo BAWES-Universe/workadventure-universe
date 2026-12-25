@@ -130,6 +130,16 @@ describe("LiveKitService", () => {
             expect(claims.video?.room).toBe(LONG_ROOM_HASH);
         });
 
+        it("hides who listens while only looking into the room, until they may publish", async () => {
+            const hidden = async (playUri: string, right: PublishRight) =>
+                (await decode(await makeService().generateToken(SHORT_ROOM, { ...user, playUri }, right))).video
+                    ?.hidden;
+
+            expect(await hidden("", "nothing")).toBe(true);
+            expect(await hidden("http://play.example.com/@/acme/office/lobby", "nothing")).toBe(false);
+            expect(await hidden("", "everything")).toBe(false);
+        });
+
         const cases: [PublishRight, boolean, TrackSource[]][] = [
             [
                 "everything",

@@ -51,7 +51,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await expect(page.locator('#cameras-container').getByText("Admin2")).toBeVisible({timeout: 30_000});
 
         //Test chat messages
-        await page.getByTestId('chat-btn').click();
+        await Menu.chatButton(page).click();
         await page.getByTestId('messageInput').fill('Hello from Admin1');
         await page.getByTestId('sendMessageButton').click();
 

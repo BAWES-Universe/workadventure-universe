@@ -5,6 +5,7 @@ import type {
     CharacterTextureMessage,
     CompanionTextureMessage,
     PusherToBackMessage,
+    RoomSharing,
     SayMessage,
     ServerToClientMessage,
     SetPlayerDetailsMessage,
@@ -45,6 +46,8 @@ export class User implements Movable, CustomJsonReplacerInterface {
     /** What this player may do in the world: Orbit's number, or what their tags stand for when it sent none. */
     public readonly permissions: number;
     public disconnected = false;
+    /** While they only look in: the room is on their screen (see GameRoom.watch). */
+    public watching = false;
     private isRoomJoinedMessage = false;
     private pendingMessages: NonNullable<ServerToClientMessage["message"]>[] = [];
     /**
@@ -75,12 +78,17 @@ export class User implements Movable, CustomJsonReplacerInterface {
         public readonly applications?: ApplicationMessage[],
         public readonly chatID?: string,
         private sayMessage?: SayMessage,
-        permissions?: string
+        permissions?: string,
+        private _lookingIn = false,
+        /** Who may be told from outside which room they are in: the pusher that tells them decides by it. */
+        public sharing?: RoomSharing
     ) {
         this.permissions = permissionsFrom(permissions, tags);
         this.listenedZones = new Set<Zone>();
 
-        this.positionNotifier.enter(this);
+        if (!this._lookingIn) {
+            this.positionNotifier.enter(this);
+        }
     }
 
     public static async create(
@@ -107,7 +115,9 @@ export class User implements Movable, CustomJsonReplacerInterface {
         applications?: ApplicationMessage[],
         chatID?: string,
         sayMessage?: SayMessage,
-        permissions?: string
+        permissions?: string,
+        lookingIn?: boolean,
+        sharing?: RoomSharing
     ): Promise<User> {
         const playersVariablesRepository = await getPlayersVariablesRepository();
         const variables = new PlayerVariables(uuid, roomUrl, roomGroup, playersVariablesRepository, isLogged);
@@ -136,8 +146,25 @@ export class User implements Movable, CustomJsonReplacerInterface {
             applications,
             chatID,
             sayMessage,
-            permissions
+            permissions,
+            lookingIn,
+            sharing
         );
+    }
+
+    /**
+     * Whether this player only looks in: connected to the room, but not standing in it. Nobody is told about them, they
+     * meet nobody and they do not count as someone in the room.
+     */
+    public get lookingIn(): boolean {
+        return this._lookingIn;
+    }
+
+    /** The player who was looking in walks in: from now on they stand at this position and everyone near sees them. */
+    public walkIn(position: PointInterface): void {
+        this._lookingIn = false;
+        this.position = position;
+        this.positionNotifier.enter(this);
     }
 
     public getPosition(): PointInterface {
@@ -147,6 +174,9 @@ export class User implements Movable, CustomJsonReplacerInterface {
     public setPosition(position: PointInterface): void {
         const oldPosition = this.position;
         this.position = position;
+        if (this._lookingIn) {
+            return;
+        }
         this.positionNotifier.updatePosition(this, position, oldPosition);
     }
 
@@ -203,6 +233,7 @@ export class User implements Movable, CustomJsonReplacerInterface {
 
     public get silent(): boolean {
         return (
+            this._lookingIn ||
             this.availabilityStatus === AvailabilityStatus.DENY_PROXIMITY_MEETING ||
             this.availabilityStatus === AvailabilityStatus.SILENT ||
             this.availabilityStatus === AvailabilityStatus.JITSI ||
@@ -314,6 +345,7 @@ export class User implements Movable, CustomJsonReplacerInterface {
             this.outlineColor = details.outlineColor;
         }
         this.voiceIndicatorShown = details.showVoiceIndicator;
+        this.sharing = details.sharing ?? this.sharing;
 
         const availabilityStatus = details.availabilityStatus;
         if (availabilityStatus && availabilityStatus !== this.availabilityStatus) {
@@ -369,7 +401,9 @@ export class User implements Movable, CustomJsonReplacerInterface {
             }
         }
 
-        this.positionNotifier.updatePlayerDetails(this, details);
+        if (!this._lookingIn) {
+            this.positionNotifier.updatePlayerDetails(this, details);
+        }
     }
 
     public getVariables(): PlayerVariables {

@@ -11,6 +11,18 @@ const camera: DeepPartial<Translation["camera"]> = {
     enable: {
         title: "Allumez votre caméra et votre microphone",
         start: "Bienvenue sur notre page de configuration des périphériques audio et vidéo ! Trouvez ici les outils pour optimiser votre expérience en ligne. Ajustez les paramètres selon vos préférences pour résoudre les problèmes éventuels. Assurez-vous que votre matériel est bien connecté et à jour. Explorez et testez différentes configurations pour trouver celle qui convient le mieux.",
+        camera: "Caméra",
+        microphone: "Micro",
+        speaker: "Haut-parleur",
+        noDevice: "Aucun appareil trouvé",
+        cameraBlocked: "Votre navigateur a bloqué la caméra",
+        microphoneBlocked: "Votre navigateur a bloqué le micro.",
+        blockedHint: "Autorisez l'accès dans la barre d'adresse, puis réessayez.",
+        blockedHintIosApp: "Fermez Universe depuis le sélecteur d'apps, rouvrez-le, puis touchez Réessayer.",
+        blockedHintIosBrowser:
+            "Touchez aA dans la barre d'adresse › Réglages du site web, autorisez la caméra et le micro, puis touchez Réessayer.",
+        howToAllow: "Comment autoriser",
+        tryAgain: "Réessayer",
     },
     help: {
         title: "Accès à la caméra / au microphone nécessaire",

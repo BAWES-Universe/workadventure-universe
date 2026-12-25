@@ -17,6 +17,7 @@
     import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
     import { isBotUser } from "../../Chat/UserProvider/ChatUserMapper";
     import { LL } from "../../../i18n/i18n-svelte";
+    import { pageHeight } from "../../Home/HomeNavSize";
     import type { ExplorerTool } from "../../Phaser/Game/MapEditor/Tools/ExplorerTool";
     import { labelLayerLift, youTabPlacement, type YouTabPlacement } from "./labelLayer";
     import { getPlaceMainProperty, getPlaceName, getPlaceRect, type Place } from "./placeInfo";
@@ -100,8 +101,7 @@
         // On a phone the sheet covers the bottom of the map: "off-screen" is measured above it.
         const cover = $lookAroundBottomCoverStore;
         const belowBar = bounds.height - lift;
-        const visibleHeight =
-            cover > 0 ? Math.min(belowBar, window.innerHeight - cover - (bounds.top + lift)) : belowBar;
+        const visibleHeight = cover > 0 ? Math.min(belowBar, pageHeight() - cover - (bounds.top + lift)) : belowBar;
         coveredBottom = belowBar - visibleHeight;
 
         // The "You" tab: on the edge nearest to you, once you are off-screen.

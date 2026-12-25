@@ -16,7 +16,9 @@
     import { DESKTOP_LAYOUT_MIN_WIDTH } from "../../Stores/BarInViewStore";
     import { windowInFrontStore } from "../../Stores/WindowInFrontStore";
     import { sideWindowInFrontStore } from "../../Stores/SideWindowInFrontStore";
-    import { IconX, IconArrowsMaximize, IconArrowsMinimize } from "@wa-icons";
+    import { phoneTabsStore } from "../../Home/HomePhone";
+    import LL from "../../../i18n/i18n-svelte";
+    import { IconArrowLeft, IconX, IconArrowsMaximize, IconArrowsMinimize } from "@wa-icons";
 
     /** The device asks for less motion: the panel appears and goes at once, without the blur. */
     function prefersReducedMotion(): boolean {
@@ -50,7 +52,10 @@
     // A side panel takes its side of the screen the way the chat does: the camera keeps the player centred in what is
     // left of the map (on phones too). A full-screen or centred panel covers the map, so it does not count.
     $: takesSide =
-        !isFullScreened && !shouldForceMobileFullScreen && (shown?.position === "right" || shown?.position === "left");
+        !isFullScreened &&
+        !shouldForceMobileFullScreen &&
+        !isPage &&
+        (shown?.position === "right" || shown?.position === "left");
 
     // A click on the page inside the window never reaches the game, but the game loses the focus to it: the window then
     // comes in front of the chat, as a click on its tools does. Switching to another app also blurs the game, with the
@@ -123,6 +128,9 @@
 
     // On mobile, only force fullscreen for center position, respect right/left positions
     $: shouldForceMobileFullScreen = isMobile && shown?.position === "center";
+
+    // With the tabs of an upright phone a side panel is a page as theirs are: the whole width, above them, with a way back.
+    $: isPage = $phoneTabsStore && !shouldForceMobileFullScreen && !isFullScreened;
 </script>
 
 <svelte:window on:keydown={onKeyDown} on:blur={onWindowBlur} />
@@ -132,6 +140,7 @@
     class="menu-container fixed h-dvh w-dvw z-[2000] pointer-events-auto top-0 transition-all motion-reduce:transition-none {shouldForceMobileFullScreen
         ? 'mobile'
         : shown?.position} {isFullScreened ? 'fullscreened' : ''} {takesSide ? 'screen-blocker' : ''}"
+    class:page={isPage}
     bind:this={mainModal}
     on:transitionend|self={reposition}
     on:pointerdown|capture={() => {
@@ -143,7 +152,22 @@
         class="modal-panel w-full h-full bg-contrast/80 backdrop-blur rounded"
         transition:blur={{ amount: 10, duration: prefersReducedMotion() ? 0 : 250 }}
     >
+        {#if isPage}
+            <div class="modal-page-top uh">
+                <button
+                    type="button"
+                    class="uh-ib g"
+                    aria-label={$LL.home.back()}
+                    data-testid="close-modal-button"
+                    on:click={close}
+                >
+                    <IconArrowLeft font-size="20" class="rtl:-scale-x-100" />
+                </button>
+                <h2 class="uh-h uh-grow">{shown?.title ?? ""}</h2>
+            </div>
+        {/if}
         <div
+            class:hidden={isPage}
             class={`modal-tools flex justify-center items-center content-center u-surface p-2 gap-2 rounded-full absolute z-50
                 ${
                     isFullScreened || shouldForceMobileFullScreen
@@ -181,7 +205,7 @@
             <button
                 on:click|preventDefault|stopPropagation={close}
                 class="u-ab-btn u-ab-icon h-12 w-12 p-0 m-0 rounded-none flex items-center justify-center"
-                data-testid="close-modal-button"
+                data-testid={isPage ? undefined : "close-modal-button"}
                 aria-label={`Close ${shown?.title || "window"}`}
                 title={`Close ${shown?.title || "window"}`}
             >
@@ -228,6 +252,10 @@
             right: 0;
         }
         &.left {
+            // Beside the rail of tabs, when there is one (HomeNav.svelte).
+            left: var(--u-home-rail-w, 0px);
+        }
+        &.fullscreened {
             left: 0;
         }
         // Where the panel meets the top of the screen (below the floating layout, and full screen), the installed app's
@@ -291,8 +319,32 @@
                 height: calc(100dvh - 112px - env(safe-area-inset-top, 0px));
             }
             &.left:not(.fullscreened) {
-                left: 16px;
+                left: calc(16px + var(--u-home-rail-w, 0px));
             }
+        }
+        &.page:not(.fullscreened) {
+            inset: 0;
+            width: 100%;
+            max-width: none;
+            height: calc(100dvh - var(--u-home-bar-space, 0px));
+
+            .modal-panel {
+                display: flex;
+                flex-direction: column;
+                border-radius: 0;
+                background: #14121e;
+            }
+            #modalIframe {
+                flex: 1 1 auto;
+                min-height: 0;
+            }
+        }
+        .modal-page-top {
+            display: flex;
+            flex: none;
+            align-items: center;
+            gap: 12px;
+            padding: 8px 16px;
         }
         &.center:not(.fullscreened) {
             width: 75%;

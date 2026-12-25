@@ -29,6 +29,8 @@ const menu: DeepPartial<Translation["menu"]> = {
         tabs: {
             general: "عام",
             soundAndVideo: "الصوت والفيديو",
+            soundAndVideoShort: "الصوت والفيديو",
+            notifications: "الإشعارات",
             keyboard: "لوحة المفاتيح",
         },
         sections: {

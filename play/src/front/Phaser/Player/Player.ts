@@ -385,6 +385,7 @@ export class Player extends Character {
         this.x = x;
         this.y = y;
         this.setDepth(this.y + 16);
+        this.companion?.setTarget(this.x, this.y, this._lastDirection);
         this.finishFollowingPath(true);
         this.emit(hasMovedEventName, { moving: false, direction: this._lastDirection, x: this.x, y: this.y });
         this.scene.markDirty();

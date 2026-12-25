@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { AvailabilityStatus } from "@workadventure/messages";
     import { getContext, hasContext } from "svelte";
     import { readable } from "svelte/store";
     import type { Readable } from "svelte/store";
@@ -25,20 +26,24 @@
     } from "../../Stores/ChatUserWokaStore";
     import { requestChatPerson } from "../../Stores/ChatPeopleLookup";
     import type { PersonColourOf } from "../../Stores/ChatUserWokaStore";
+    import PreviewWords from "../PreviewWords.svelte";
     import EncryptionBadge from "../EncryptionBadge.svelte";
     import { formatTypingLine } from "../TopRow/TopRowSummary";
     import { formatRowTime, formatUnreadCount, normalizeTimestamp, toPlainText } from "../OneList/OneListOrder";
     import { minuteClock } from "../OneList/MinuteClock";
     import StatusDot from "../Status/StatusDot.svelte";
     import { chatStatusStore } from "../Status/ChatStatusStore";
-    import { statusDotColour } from "../Status/ChatStatus";
+    import { OFFLINE_GREY, statusDotColour } from "../Status/ChatStatus";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { brickPicture, myBricksByChatId } from "../../Bricks/MyBricksStore";
     import { ownBrickInChat } from "../../Bricks/Brick";
     import { brickHello } from "../../Bricks/BrickHello";
+    import { homeNavShownStore } from "../../../Home/HomePanelStore";
+    import { moodOf } from "../../../Home/Mood";
+    import { onlineByChatIdStore } from "../../../Home/People";
     import { previewLine } from "./MessageActions/messageActions";
     import RoomMenu from "./RoomMenu/RoomMenu.svelte";
-    import { IconBellOff } from "@wa-icons";
+    import { IconBellOff, IconMapPin } from "@wa-icons";
 
     export let room: ChatRoom & ChatRoomMembershipManagement & ChatRoomModeration & ChatRoomNotificationControl;
 
@@ -97,6 +102,17 @@
         query: $chatSearchBarValue,
     });
 
+    // With the home's tabs a chat says where the other one is, when they are in a room one may know of, and how they are.
+    $: online = $homeNavShownStore && room.type === "direct" ? $onlineByChatIdStore.get(partnerId ?? "") : undefined;
+    $: place = online?.place?.name;
+    $: availability = online?.availability ?? readable(undefined);
+    $: quietDot = $homeNavShownStore && statusDot === OFFLINE_GREY ? undefined : statusDot;
+    $: dot = online
+        ? moodOf($availability, $LL).color
+        : $homeNavShownStore && ownBrickChat?.enabled
+        ? moodOf(AvailabilityStatus.ONLINE, $LL).color
+        : quietDot;
+
     $: isSelected = $selectedRoomStore?.id === room.id;
 
     $: typingLine = formatTypingLine(
@@ -135,9 +151,7 @@
     // Your own Brick's chat with nothing written yet keeps its hello under its name, as before the chat existed (#1995)
     $: ownBrick = partnerId ? $myBricksByChatId.get(partnerId) : undefined;
     $: preview = latestMessageText
-        ? latestMessageSender
-            ? `${latestMessageSender}: ${latestMessageText}`
-            : latestMessageText
+        ? latestMessageText
         : ownBrick && $messages.length === 0
         ? brickHello(ownBrick.name, $LL, gameManager.getPlayerName(), ownBrick.hello)
         : "";
@@ -151,13 +165,16 @@
         justNow: $LL.chat.oneList.justNow(),
         minutes: (count) => $LL.chat.oneList.minutesShort({ count }),
         yesterday: $LL.chat.oneList.yesterday(),
+        clock: $homeNavShownStore,
     });
 </script>
 
 <div
-    class="group/chatItem relative text-md m-0 flex gap-3 flex-row items-center min-h-14 ps-2 pe-2 py-2 rounded-xl hover:bg-white/10 transition-colors hover:!cursor-pointer cursor-pointer w-full"
+    class="chat-row group/chatItem relative text-md m-0 flex gap-3 flex-row items-center min-h-14 ps-2 pe-2 py-2 rounded-xl hover:bg-white/10 transition-colors hover:!cursor-pointer cursor-pointer w-full"
     class:bg-white={isSelected}
     class:bg-opacity-10={isSelected}
+    class:chat-open={isSelected}
+    class:chat-unread={$hasUnreadMessage}
     on:click={() => selectedRoomStore.set(room)}
     on:keyup={() => selectedRoomStore.set(room)}
     role="button"
@@ -165,7 +182,7 @@
     aria-current={isSelected ? "true" : undefined}
     data-testid={$roomName}
 >
-    <div class="relative shrink-0">
+    <div class="chat-pic relative shrink-0">
         {#if room.type === "direct" || ownBrickChat}
             <!-- Their woka: live while they're in Universe, else the one saved as their chat picture. -->
             <TopRowAvatar
@@ -175,11 +192,16 @@
                 size="lg"
                 ring={false}
             />
-            {#if statusDot}
-                <StatusDot color={statusDot} />
+            {#if dot}
+                <StatusDot color={dot} />
             {/if}
         {:else}
-            <Avatar pictureStore={room.pictureStore} fallbackName={$roomName} size="lg" />
+            <Avatar
+                pictureStore={room.pictureStore}
+                fallbackName={$roomName}
+                size="lg"
+                letters={$homeNavShownStore ? 2 : 1}
+            />
         {/if}
 
         {#if $isEncrypted}
@@ -188,7 +210,7 @@
     </div>
     <div class="m-0 flex min-w-0 flex-1 flex-col text-start">
         <div class="flex min-w-0 items-baseline gap-2">
-            <div class="min-w-0 grow truncate">
+            <div class="chat-name min-w-0 grow truncate">
                 {#each chunks as chunk (chunk.key)}
                     <span
                         class="{chunk.match ? 'text-light-blue' : ''} {$hasUnreadMessage
@@ -196,31 +218,40 @@
                             : 'text-white/85'} cursor-default text-sm">{chunk.text}</span
                     >
                 {/each}
+                {#if place}
+                    <span class="chat-place" title={$LL.home.people.in({ room: place })}
+                        ><IconMapPin font-size="13" aria-hidden="true" />{place}</span
+                    >
+                {/if}
             </div>
             {#if timeLabel}
                 <span
-                    class="shrink-0 text-[11px] {$hasUnreadMessage
+                    class="chat-time shrink-0 text-[11px] {$hasUnreadMessage
                         ? 'text-secondary-400 font-semibold'
                         : 'text-white/50'}"
                     data-testid="roomRowTime">{timeLabel}</span
                 >
             {/if}
         </div>
-        <div class="flex min-w-0 items-center gap-2 text-xs text-white/60">
-            <span class="min-w-0 grow truncate" data-testid="roomRowPreview">
-                {#if typingLine}
-                    <span class="text-secondary-400">{typingLine}…</span>
-                {:else}
-                    {preview}
-                {/if}
-            </span>
+        <div class="chat-line flex min-w-0 items-center gap-2 text-xs text-white/60">
+            {#if typingLine}
+                <span class="min-w-0 grow truncate" data-testid="roomRowPreview"
+                    ><span class="text-secondary-400">{typingLine}…</span></span
+                >
+            {:else}
+                <PreviewWords
+                    who={latestMessageText ? latestMessageSender : undefined}
+                    words={preview}
+                    testId="roomRowPreview"
+                />
+            {/if}
             {#if $areNotificationsMuted}
                 <IconBellOff font-size="12" class="shrink-0 opacity-50" aria-label={$LL.chat.oneList.muted()} />
             {/if}
             {#if $hasUnreadMessage}
                 {#if $unreadCount > 0}
                     <span
-                        class="shrink-0 min-w-5 h-5 px-1.5 rounded-full {$areNotificationsMuted
+                        class="chat-count shrink-0 min-w-5 h-5 px-1.5 rounded-full {$areNotificationsMuted
                             ? 'bg-white/30'
                             : 'u-badge'} text-white text-[11px] font-bold flex items-center justify-center"
                         data-testid="roomRowUnread"
@@ -236,5 +267,5 @@
             {/if}
         </div>
     </div>
-    <RoomMenu {room} />
+    <span class="chat-menu contents"><RoomMenu {room} /></span>
 </div>

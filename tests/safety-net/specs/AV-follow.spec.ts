@@ -34,7 +34,7 @@ test("AV-085 AV-086 Ask to follow shows the leader's card and the question to th
 
     const question = bob.getByTestId("follow-card");
     await expect(question).toContainText("Alice wants you to follow");
-    await expect(question).toContainText("Your Woka walks behind Alice until you stop");
+    await expect(question).toContainText("Your avatar walks behind Alice until you stop");
     await expect(bob.getByTestId("follow-decline")).toHaveText("Not now");
     await expect(bob.getByTestId("follow-accept")).toHaveText("Follow");
     await expect(question.locator("i[style*='--follow-ms']")).toBeAttached();

@@ -54,7 +54,8 @@
     $: friend = entry.friend;
     $: online = isOnline(entry.status);
     $: session = entry.session;
-    $: canReach = online && !!session && !entry.locationUnknown;
+    // Online without being in a room, there is nowhere to go to them.
+    $: canReach = online && !!session?.playUri && !entry.locationUnknown;
     $: canWalk = canReach && entry.group === "here";
     $: canGo = canReach && entry.group !== "here";
     $: canMessage = isMatrixChatEnabled && !!friend.chatId;

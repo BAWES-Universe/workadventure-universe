@@ -2,12 +2,10 @@
     import { onDestroy } from "svelte";
     import type { BotToolSignIn, ToolSignInLost } from "../../Bots/BotToolSignIn";
     import { stillLost, toolSignInSince } from "../../Bots/BotToolSignIn";
-    import LL, { locale } from "../../../../i18n/i18n-svelte";
+    import { signInAgain } from "../../Bots/signInAgain";
+    import LL from "../../../../i18n/i18n-svelte";
+    import { countLocaleStore } from "../../../Home/Digits";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
-    import { reconnectBotServer } from "../../../external-modules/bots/services/reconnectServer";
-    import { reconnectApp } from "../../Bricks/Apps/Reconnect";
-    import { replaceKey } from "../../Bricks/Apps/KeyForm";
-    import { openBotPage } from "../../../external-modules/bots/index";
     import { IconCheck, IconEye, IconLogin, IconX } from "@wa-icons";
 
     /**
@@ -98,22 +96,10 @@
         if (checking || stateOf(states, row) === "waiting") return;
         blocked = false;
         keyFormFailed = false;
-        // An App's pasted key is replaced where the Apps page replaces it, never through a sign-in window
-        if (row.kind !== "oauth" && row.connectionId) {
-            keyFormFailed = !(await replaceKey(row.connectionId));
-            return;
-        }
-        // A pasted key or token of the bot's own server is typed on the server's own page
-        if (row.kind !== "oauth") {
-            openBotPage(signIn.botId);
-            return;
-        }
-        setState(row, "waiting");
-        // An App's own sign-in, the one the Apps page has (it also knows GitHub and the ready-made Apps); otherwise the bot's server
-        const result = row.connectionId
-            ? await reconnectApp(row.connectionId).then((one) => (one === "stopped" ? "cancelled" : one))
-            : await reconnectBotServer(signIn.botId, row.serverId);
-        if (result === "blocked") blocked = true;
+        if (row.kind === "oauth") setState(row, "waiting");
+        const result = await signInAgain(signIn.botId, row);
+        blocked = result === "blocked";
+        keyFormFailed = result === "noForm";
         if (result !== "done") {
             setState(row, "lost");
             return;
@@ -145,7 +131,7 @@
                     {$LL.chat.toolSignIn.lineBack({ bot: signIn.botName })}
                 {:else if one}
                     {$LL.chat.toolSignIn.lineOne({
-                        time: toolSignInSince(one.since, $locale),
+                        time: toolSignInSince(one.since, $countLocaleStore),
                         bot: signIn.botName,
                         name: one.name,
                     })}
@@ -208,7 +194,7 @@
                     <span>
                         {stateOf(states, row) === "back"
                             ? $LL.chat.toolSignIn.rowBackLine()
-                            : $LL.chat.toolSignIn.rowSince({ time: toolSignInSince(row.since, $locale) })}
+                            : $LL.chat.toolSignIn.rowSince({ time: toolSignInSince(row.since, $countLocaleStore) })}
                     </span>
                 </span>
                 {#if stateOf(states, row) === "back"}<IconCheck />{:else}<IconLogin />{/if}

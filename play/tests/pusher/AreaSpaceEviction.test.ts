@@ -49,4 +49,14 @@ describe("areaSpacesToLeave", () => {
         const invited = player([STAGE], { listenOnly: [STAGE], invited: [STAGE] });
         expect(areaSpacesToLeave(invited, () => true)).toEqual([]);
     });
+
+    it("ends listening from outside once the stage is not open to them any more, and leaves other spaces alone", () => {
+        const looker = { ...player([STAGE]), lookingIn: true, stageAreaSpaces: new Set([STAGE]) };
+        looker.spaces.add("world.allWorldUser");
+        expect(areaSpacesToLeave(looker, () => false)).toEqual([]);
+        looker.stageAreaSpaces = new Set();
+        expect(areaSpacesToLeave(looker, () => false)).toEqual([server(STAGE)]);
+        // Whoever walked in stands in the audience, whatever people looking in may hear
+        expect(areaSpacesToLeave({ ...looker, lookingIn: undefined }, () => false)).toEqual([]);
+    });
 });

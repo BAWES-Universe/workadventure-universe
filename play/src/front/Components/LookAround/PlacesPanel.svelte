@@ -17,6 +17,7 @@
     import { mapEditorMenuVisibleStore } from "../../Stores/MenuStore";
     import { mapExplorerSearchinputFocusStore } from "../../Stores/UserInputStore";
     import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
+    import { homeBarSpaceStore } from "../../Home/HomeNavSize";
     import { isBroadcastingMediaStore } from "../../Stores/StreamableCollectionStore";
     import { analyticsClient } from "../../Administration/AnalyticsClient";
     import { connectionManager } from "../../Connection/ConnectionManager";
@@ -69,10 +70,11 @@
     const SNAPS: Snap[] = ["low", "half", "full"];
     const DRAG_PX = 30;
     let innerHeight = window.innerHeight;
+    $: height = innerHeight - $homeBarSpaceStore;
     $: heights = {
-        low: Math.min(Math.round(innerHeight / 2), Math.max(240, Math.round(innerHeight * 0.34))),
-        half: Math.round(innerHeight / 2),
-        full: innerHeight - 104,
+        low: Math.min(Math.round(height / 2), Math.max(240, Math.round(height * 0.34))),
+        half: Math.round(height / 2),
+        full: height - 104,
     } as Record<Snap, number>;
     let snap: Snap = "half";
     let dragStartY: number | undefined;

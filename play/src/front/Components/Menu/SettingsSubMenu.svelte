@@ -7,9 +7,14 @@
     } from "../../Stores/AudioManagerStore";
     import { LL, locale } from "../../../i18n/i18n-svelte";
     import type { Locales } from "../../../i18n/i18n-types";
-    import { displayableLocales, setCurrentLocale } from "../../Utils/locales";
+    import { displayableLocales, languageName, setCurrentLocale } from "../../Utils/locales";
     import { gameManager } from "../../Phaser/Game/GameManager";
 
+    import type { SettingsSection } from "../../Stores/MenuStore";
+    import { SubMenusInterface } from "../../Stores/MenuStore";
+    import { homeSheetStore } from "../../Home/HomeSheets";
+    import { pickLanguage } from "../../Home/Language";
+    import { editCameraAndMicrophone } from "../ActionBar/MenuIcons/ProfileActions";
     import { analyticsClient } from "../../Administration/AnalyticsClient";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import {
@@ -21,21 +26,23 @@
     import { videoBandwidthStore } from "../../Stores/MediaStore";
     import { screenShareBandwidthStore } from "../../Stores/ScreenSharingStore";
     import { volumeProximityDiscussionStore } from "../../Stores/PeerStore";
-    import { friendsEnabledStore } from "../../Chat/Stores/FriendsStore";
+    import { friendsEnabledStore, friendsStore } from "../../Chat/Stores/FriendsStore";
     import SettingSection from "./Settings/SettingSection.svelte";
     import SettingSwitch from "./Settings/SettingSwitch.svelte";
     import SettingChoice from "./Settings/SettingChoice.svelte";
     import SettingLink from "./Settings/SettingLink.svelte";
     import FriendsSettings from "./Settings/FriendsSettings.svelte";
     import NotificationsSettings from "./Settings/NotificationsSettings.svelte";
-    import { IconMute, IconPlayFilled, IconUnMute } from "@wa-icons";
+    import { IconBug, IconLanguage, IconMapSearch, IconMute, IconPlayFilled, IconUnMute, IconVideo } from "@wa-icons";
 
     /**
      * The settings, as pages of plain rows under violet labels, like the profile menu: "general", "sound" (Sound and
      * video) and "notifications". Choices show their value and open underneath; switches are the brand gradient when
-     * on. On a computer each page is two columns.
+     * on. On a computer each page is two columns. The new home keeps every one of them, in boxes, with "privacy" as a
+     * page of its own.
      */
-    export let section: "general" | "sound" | "notifications" = "general";
+    export let section: SettingsSection = "general";
+    export let home = false;
     /** The pages a row here opens inside the settings window (Map credits, and Report when the room has it). */
     export let pages: { key: string; label: string }[] = [];
     export let onOpenPage: (key: string) => void = () => {};
@@ -46,6 +53,7 @@
     let forceCowebsiteTrigger: boolean = localUserStore.getForceCowebsiteTrigger();
     let decreaseAudioPlayerVolumeWhileTalking: boolean = localUserStore.getDecreaseAudioPlayerVolumeWhileTalking();
     let disableAnimations: boolean = localUserStore.getDisableAnimations();
+    let ignoreFollowRequests: boolean = localUserStore.getIgnoreFollowRequests();
     let valueCameraPrivacySettings = localUserStore.getCameraPrivacySettings();
     let valueMicrophonePrivacySettings = localUserStore.getMicrophonePrivacySettings();
 
@@ -89,6 +97,8 @@
                 : displayable.id
         } (${displayable.region})`,
     }));
+
+    $: blockedCount = $friendsStore.status === "signedOut" ? 0 : $friendsStore.list?.blocked.length ?? 0;
 
     $: bubbleSoundOptions = [
         { value: "ding", label: $LL.menu.settings.bubbleSoundOptions.ding() },
@@ -170,11 +180,15 @@
 
     function changeDisableAnimations() {
         localUserStore.setDisableAnimations(disableAnimations);
-        if (disableAnimations) {
-            gameManager.getCurrentGameScene().animatedTiles.pause();
-        } else {
-            gameManager.getCurrentGameScene().animatedTiles.resume();
-        }
+        // No room on screen yet: the next one reads it when it starts.
+        const tiles = gameManager.tryGetCurrentGameScene()?.animatedTiles;
+        if (disableAnimations) tiles?.pause();
+        else tiles?.resume();
+    }
+
+    function changeIgnoreFollowRequests() {
+        analyticsClient.settingRequestFollow(ignoreFollowRequests ? "true" : "false");
+        localUserStore.setIgnoreFollowRequests(ignoreFollowRequests);
     }
 
     function changeCameraPrivacySettings() {
@@ -212,8 +226,178 @@
 </script>
 
 <div class="u-set-page" data-testid="settings-{section}">
-    {#if section === "notifications"}
-        <NotificationsSettings {openChoice} onToggleChoice={toggleChoice} />
+    {#if home && section === "privacy"}
+        {#if $friendsEnabledStore}
+            <FriendsSettings {home} onToggle={() => {}} onClose={() => {}} />
+        {/if}
+        <SettingSection title={$LL.home.settings.inRoom()}>
+            <SettingSwitch
+                id="ignoreFollowRequests-toggle"
+                label={$LL.home.settings.followMe()}
+                bind:checked={ignoreFollowRequests}
+                onChange={changeIgnoreFollowRequests}
+            />
+            {#if $friendsEnabledStore}
+                <SettingLink
+                    label={$LL.home.settings.blockedPeople()}
+                    value={blockedCount > 0 ? String(blockedCount) : $LL.home.settings.nobodyBlocked()}
+                    testId="settings-blocked"
+                    onClick={() => homeSheetStore.open({ kind: "blocked" })}
+                />
+            {/if}
+        </SettingSection>
+    {:else if home && section === "sound"}
+        <SettingSection title={$LL.home.settings.voices()}>
+            <div class="u-set-row u-set-slider-row">
+                <label class="u-set-label" for="voices-nearby">{$LL.menu.settings.voicesNearby()}</label>
+                <div class="u-set-slider">
+                    <IconMute font-size="18" aria-hidden="true" />
+                    <input
+                        id="voices-nearby"
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.1"
+                        style="--u-fill: {volumePercent}%"
+                        aria-valuetext="{volumePercent}%"
+                        bind:value={volumeProximityDiscussion}
+                        on:change={updateVolumeProximityDiscussion}
+                    />
+                    <IconUnMute font-size="18" aria-hidden="true" />
+                </div>
+            </div>
+            <SettingSwitch
+                id="decreaseAudioPlayerVolumeWhileTalking-toggle"
+                label={$LL.menu.settings.lowerMusicWhileTalking()}
+                bind:checked={decreaseAudioPlayerVolumeWhileTalking}
+                onChange={changeDecreaseAudioPlayerVolumeWhileTalking}
+            />
+            <SettingChoice
+                id="bubble-sound"
+                label={$LL.menu.settings.joinSound()}
+                value={valueBubbleSound}
+                options={bubbleSoundOptions}
+                open={openChoice === "bubble-sound"}
+                onToggle={() => toggleChoice("bubble-sound")}
+                onSelect={selectBubbleSound}
+            >
+                <button
+                    slot="extra"
+                    type="button"
+                    class="u-set-play"
+                    aria-label={$LL.menu.settings.playJoinSound()}
+                    title={$LL.menu.settings.playJoinSound()}
+                    on:click={playBubbleSound}
+                >
+                    <IconPlayFilled font-size="14" />
+                </button>
+            </SettingChoice>
+            <SettingSwitch
+                id="changeBlockAudio"
+                label={$LL.menu.settings.muteMapSounds()}
+                bind:checked={blockAudio}
+                onChange={changeBlockAudio}
+            />
+        </SettingSection>
+        <SettingSection title={$LL.home.settings.quality()}>
+            <SettingChoice
+                id="video-quality"
+                label={$LL.home.settings.camera()}
+                value={videoQuality}
+                options={qualityOptions}
+                open={openChoice === "video-quality"}
+                onToggle={() => toggleChoice("video-quality")}
+                onSelect={selectVideoQuality}
+            />
+            <SettingChoice
+                id="screen-share-quality"
+                label={$LL.home.settings.sharedScreen()}
+                value={screenShareQuality}
+                options={qualityOptions}
+                open={openChoice === "screen-share-quality"}
+                onToggle={() => toggleChoice("screen-share-quality")}
+                onSelect={selectScreenShareQuality}
+            />
+        </SettingSection>
+        <SettingSection title={$LL.home.settings.away()}>
+            <SettingSwitch
+                id="cam-toggle"
+                label={$LL.menu.settings.keepCameraOn()}
+                hint={valueCameraPrivacySettings
+                    ? $LL.menu.settings.keptOnWhenAway()
+                    : $LL.menu.settings.turnedOffWhenAway()}
+                bind:checked={valueCameraPrivacySettings}
+                onChange={changeCameraPrivacySettings}
+            />
+            <SettingSwitch
+                id="mic-toggle"
+                label={$LL.menu.settings.keepMicOn()}
+                hint={valueMicrophonePrivacySettings
+                    ? $LL.menu.settings.keptOnWhenAway()
+                    : $LL.menu.settings.turnedOffWhenAway()}
+                bind:checked={valueMicrophonePrivacySettings}
+                onChange={changeMicrophonePrivacySettings}
+            />
+        </SettingSection>
+        <SettingSection>
+            <SettingLink
+                label={$LL.home.settings.devices()}
+                icon={IconVideo}
+                testId="settings-devices"
+                onClick={editCameraAndMicrophone}
+            />
+        </SettingSection>
+    {:else if home && section === "general"}
+        <SettingSection title={$LL.home.settings.lookAndMap()}>
+            <SettingSwitch
+                id="changeDisableAnimations"
+                label={$LL.home.settings.calmMap()}
+                hint={$LL.home.settings.calmMapHint()}
+                bind:checked={disableAnimations}
+                onChange={changeDisableAnimations}
+            />
+            <SettingSwitch
+                id="picture-in-picture-toggle"
+                label={$LL.home.settings.smallPicture()}
+                hint={$LL.home.settings.smallPictureHint()}
+                bind:checked={allowPictureInPicture}
+                onChange={changePictureInPicture}
+            />
+            <SettingSwitch
+                id="cowebsiteTrigger-toggle"
+                label={$LL.home.settings.askWebsites()}
+                hint={$LL.home.settings.askWebsitesHint()}
+                bind:checked={forceCowebsiteTrigger}
+                onChange={changeForceCowebsiteTrigger}
+            />
+            {#if canFullscreen}
+                <SettingSwitch
+                    id="fullscreen-toggle"
+                    label={$LL.menu.settings.fullscreen()}
+                    bind:checked={fullscreen}
+                    onChange={changeFullscreen}
+                />
+            {/if}
+        </SettingSection>
+        <SettingSection>
+            <SettingLink
+                label={$LL.home.you.language()}
+                value={languageName($locale)}
+                icon={IconLanguage}
+                testId="language"
+                onClick={pickLanguage}
+            />
+            {#each pages as page (page.key)}
+                <SettingLink
+                    label={page.label}
+                    icon={page.key === SubMenusInterface.report ? IconBug : IconMapSearch}
+                    testId="settings-page-{page.key}"
+                    onClick={() => onOpenPage(page.key)}
+                />
+            {/each}
+        </SettingSection>
+    {:else if section === "notifications"}
+        <NotificationsSettings {home} {openChoice} onToggleChoice={toggleChoice} />
     {:else if section === "sound"}
         <div class="u-set-col">
             <SettingSection title={$LL.menu.settings.sections.video()}>

@@ -127,6 +127,7 @@ import {
 import { requestedScreenSharingState } from "../Stores/ScreenSharingStore";
 import { showWokaRefused } from "../Stores/WokaRefusedStore";
 import type { RefusedKind } from "../Stores/WokaRefusedStore";
+import { lookersStore, lookingInStore } from "../Home/LookIn";
 import { adminMessagesService } from "./AdminMessagesService";
 import { connectionManager } from "./ConnectionManager";
 import type {
@@ -138,6 +139,7 @@ import type {
     RoomJoinedMessageInterface,
     ViewportInterface,
 } from "./ConnexionModels";
+import { NEW_VERSION_CODE } from "./NewVersionReload";
 import { localUserStore } from "./LocalUserStore";
 import { ConnectionClosedError } from "./ConnectionClosedError";
 import { PingWatchdog } from "./PingWatchdog";
@@ -277,6 +279,9 @@ export class RoomConnection implements RoomConnection {
     private readonly _spaceDestroyedMessage = new Subject<SpaceDestroyedMessage>();
     public readonly spaceDestroyedMessage = this._spaceDestroyedMessage.asObservable();
 
+    /** Whether the server was told, when this connection was made, that the player only looks in. */
+    public readonly lookingIn: boolean;
+
     private queries = new Map<
         number,
         {
@@ -335,6 +340,11 @@ export class RoomConnection implements RoomConnection {
         params.set("version", apiVersionHash);
         params.set("chatID", localUserStore.getChatId() ?? "");
         params.set("roomName", gameManager.currentStartedRoom.roomName ?? "");
+        // Read here, on each attempt: a player who walks in while the connection is still being made joins in the room.
+        this.lookingIn = get(lookingInStore);
+        if (this.lookingIn) {
+            params.set("lookingIn", "true");
+        }
         params.set("cameraState", get(requestedCameraState) ? "true" : "false");
         params.set("microphoneState", get(requestedMicrophoneState) ? "true" : "false");
         // TODO: check if the screenSharingState variable is used
@@ -460,6 +470,10 @@ export class RoomConnection implements RoomConnection {
                                         );
                                         break;
                                     }
+                                    case "lookersMessage": {
+                                        lookersStore.set(subMessage.lookersMessage.count);
+                                        break;
+                                    }
                                     case "objectSoundMessage": {
                                         this._objectSoundMessageStream.next(subMessage.objectSoundMessage);
                                         break;
@@ -547,6 +561,8 @@ export class RoomConnection implements RoomConnection {
                             });
                             RoomConnection.connectionLostAt = undefined;
                         }
+
+                        lookersStore.set(roomJoinedMessage.lookers);
 
                         const items: { [itemId: number]: unknown } = {};
                         for (const item of roomJoinedMessage.item) {
@@ -704,7 +720,11 @@ export class RoomConnection implements RoomConnection {
                             message.errorScreenMessage.urlToRedirect
                         ) {
                             window.location.assign(message.errorScreenMessage.urlToRedirect);
-                        } else {
+                        } else if (
+                            (message.errorScreenMessage.type !== "error" &&
+                                message.errorScreenMessage.code !== NEW_VERSION_CODE) ||
+                            !gameManager.tryGetCurrentGameScene()?.closeUnopened(message.errorScreenMessage.code)
+                        ) {
                             errorScreenStore.setError(message.errorScreenMessage);
                         }
                         break;
@@ -982,6 +1002,21 @@ export class RoomConnection implements RoomConnection {
                 },
             },
         });
+    }
+
+    /** The player was only looking in: from now on they are in the room, standing here. */
+    public emitWalkIn(position: PositionInterface, direction: PositionMessage_Direction): void {
+        this.send({
+            message: {
+                $case: "walkInMessage",
+                walkInMessage: { position: this.toPositionMessage(position.x, position.y, direction, false) },
+            },
+        });
+    }
+
+    /** The player only looks in: whether the room is on their screen, for the number that people in it see. */
+    public emitWatchRoom(watching: boolean): void {
+        this.send({ message: { $case: "watchRoomMessage", watchRoomMessage: { watching } } });
     }
 
     public setViewport(viewport: ViewportInterface): void {

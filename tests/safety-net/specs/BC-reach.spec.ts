@@ -143,13 +143,16 @@ test("BC-031 The Go live notice names the room; local World has no name", async 
     await turnOnBroadcast(page, { far: "WORLD" });
     await openGoLive(page, "ROOM");
     const notice = panel(page).locator("p.text-center");
+    const lookers = "People looking into the room can see and hear it too.";
     await expect(notice).toHaveText(
-        new RegExp(`^Everyone in .*${escape(roomNameOf(url))} sees and hears you until you press End\\.$`)
+        new RegExp(
+            `^Everyone in .*${escape(roomNameOf(url))} sees and hears you until you press End\\.\\s+${escape(lookers)}$`
+        )
     );
     await page.getByRole("button", { name: "Back" }).click();
     await page.getByTestId("broadcast-reach-WORLD").click();
     await page.getByTestId("broadcast-next").click();
-    await expect(notice).toHaveText("Everyone sees and hears you until you press End.");
+    await expect(notice).toHaveText(`Everyone sees and hears you until you press End. ${lookers}`);
 });
 
 test("BC-032 The Live pill's second line is This room · <room name>", async ({ page }, testInfo) => {

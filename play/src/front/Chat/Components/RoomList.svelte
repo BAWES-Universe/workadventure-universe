@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import { derived } from "svelte/store";
+    import { derived, writable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import LL from "../../../i18n/i18n-svelte";
@@ -22,6 +22,9 @@
     import { loadMyBricks, myBricksByChatId, myBricksSettled, refreshMyChatId } from "../Bricks/MyBricksStore";
     import { guestBrickEntries } from "../Bricks/GuestBrickStore";
     import BricksPage from "../Bricks/BricksPage.svelte";
+    import ChatsList from "../../Components/Home/ChatsList.svelte";
+    import { homeCardsStore, LIST_CARD_PX } from "../../Home/HomeCards";
+    import { homeNavShownStore } from "../../Home/HomePanelStore";
     import RoomTimeline from "./Room/RoomTimeline.svelte";
     import ChatLoader from "./ChatLoader.svelte";
     import ChatError from "./ChatError.svelte";
@@ -49,9 +52,28 @@
     export let listTopInset = 0;
 
     const gameScene = gameManager.getChatGameScene();
-    const proximityChatRoom = gameScene.proximityChatRoom;
-    const proximitySessions = proximityChatRoom.sessions;
-    const proximityUnread = proximityChatRoom.unreadBySession;
+    // The nearby chat comes with the room's connection: the saved conversations do not wait for it.
+    let proximityChatRoom = gameScene.hasProximityChatRoom ? gameScene.proximityChatRoom : undefined;
+    const proximityRoomStore = writable(proximityChatRoom);
+    if (!proximityChatRoom) {
+        gameScene
+            .proximityChatRoomPromise()
+            .then((room) => {
+                proximityChatRoom = room;
+                proximityRoomStore.set(room);
+            })
+            .catch((error: unknown) => console.error("Could not get the nearby chat", error));
+    }
+    const proximitySessions = derived<typeof proximityRoomStore, ProximitySession<ChatMessage>[]>(
+        proximityRoomStore,
+        (room, set) => room?.sessions.subscribe(set),
+        []
+    );
+    const proximityUnread = derived<typeof proximityRoomStore, ReadonlyMap<string, number>>(
+        proximityRoomStore,
+        (room, set) => room?.unreadBySession.subscribe(set),
+        new Map()
+    );
     const chat = gameManager.chatConnection;
     const shouldRetrySendingEvents = chat.shouldRetrySendingEvents;
     const hasPeopleTab = gameScene.room.isChatOnlineListEnabled || gameScene.room.isChatDisconnectedListEnabled;
@@ -71,11 +93,11 @@
     const isGuest = chat.isGuest;
 
     function openLiveProximityChat() {
-        proximityChatRoom.open();
+        proximityChatRoom?.open();
     }
 
     function openSession(session: ProximitySession<ChatMessage>) {
-        proximityChatRoom.open(session.id);
+        proximityChatRoom?.open(session.id);
     }
 
     // The proximity chats you had, one row each, sorted in with the saved conversations by their last message.
@@ -167,16 +189,17 @@
 </script>
 
 <div
-    class="overflow-y-auto overflow-x-hidden h-full grid grid-rows-[1fr_auto] {displayTwoColumnLayout &&
+    class="chat-columns overflow-y-auto overflow-x-hidden h-full grid grid-rows-[1fr_auto] {displayTwoColumnLayout &&
     $navChat.key === 'chat'
         ? 'grid-cols-[auto_1fr]'
         : 'grid-cols-[1fr]'}"
 >
     {#if layout.showList}
         <div
+            data-chat-layer="list"
             class="w-full flex flex-col border border-solid border-y-0 border-l-0 border-white/10 relative overflow-y-auto overflow-x-none"
             style={displayTwoColumnLayout
-                ? `width:335px ;flex : 0 0 auto; margin-top: ${listTopInset}px`
+                ? `width:${$homeCardsStore ? LIST_CARD_PX : 335}px ;flex : 0 0 auto; margin-top: ${listTopInset}px`
                 : peekList
                 ? `grid-area: 1 / 1; margin-top: ${listTopInset}px`
                 : ``}
@@ -185,6 +208,13 @@
                 <FindGroup />
             {:else if $bricksPageOpenStore && $userIsConnected}
                 <BricksPage />
+            {:else if $homeNavShownStore}
+                <ChatsList
+                    {proximityChatRoom}
+                    {extraEntries}
+                    onOpenLive={openLiveProximityChat}
+                    onOpenSession={openSession}
+                />
             {:else}
                 {#if $shouldRetrySendingEvents}
                     <RefreshChat />
@@ -215,11 +245,13 @@
 
                     <!-- What you're in the middle of: the live proximity chat, then the area chats you stand in. -->
                     <div class="flex flex-col px-2 pb-1 empty:hidden">
-                        <ProximityTopRow
-                            {proximityChatRoom}
-                            onOpen={openLiveProximityChat}
-                            bind:visible={liveCardVisible}
-                        />
+                        {#if proximityChatRoom}
+                            <ProximityTopRow
+                                {proximityChatRoom}
+                                onOpen={openLiveProximityChat}
+                                bind:visible={liveCardVisible}
+                            />
+                        {/if}
                         <AreaChatRows />
                     </div>
                     {#if showSayHiCard}
@@ -317,7 +349,7 @@
             style={peekList ? "grid-area: 1 / 1; position: relative; z-index: 41;" : undefined}
         >
             {#key $selectedRoomStore.id}
-                <RoomTimeline room={$selectedRoomStore} />
+                <RoomTimeline room={$selectedRoomStore} besideList={displayTwoColumnLayout} />
             {/key}
         </div>
     {:else if $selectedRoomStore === undefined && sideBarWidth >= CHAT_LAYOUT_LIMIT}

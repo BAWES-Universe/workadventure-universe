@@ -1,6 +1,9 @@
+import { get } from "svelte/store";
 import { mapEditorModeStore } from "../../Stores/MapEditorStore";
 import { Easing } from "../../types";
 import { HtmlUtils } from "../../WebRtc/HtmlUtils";
+import { mapCoveredBelowStore } from "../../Home/HomeNavSize";
+import { roomBelowMap } from "../../Home/MapUnderControls";
 import { measureBiggestAvailableArea } from "../../Stores/BiggestAvailableAreaStore";
 import type { Box } from "../../WebRtc/LayoutManager";
 import type { Player } from "../Player/Player";
@@ -11,6 +14,7 @@ import type { ActiveEventList } from "../UserInput/UserInputManager";
 import { UserInputEvent } from "../UserInput/UserInputManager";
 import { debugZoom } from "../../Utils/Debuggers";
 import type { RemotePlayer } from "../Entity/RemotePlayer";
+import { MapEdgeFade } from "./MapEdgeFade";
 import type { GameScene } from "./GameScene";
 import Clamp = Phaser.Math.Clamp;
 
@@ -73,6 +77,7 @@ export class CameraManager extends Phaser.Events.EventEmitter {
     private readonly EDITOR_MODE_SCROLL_SPEED: number = 5;
 
     private unsubscribeMapEditorModeStore: () => void;
+    private unsubscribeMapCoveredBelowStore: () => void;
 
     // Whether a pan or tween effect is in progress
     private animationInProgress = false;
@@ -104,7 +109,9 @@ export class CameraManager extends Phaser.Events.EventEmitter {
     private explorerFocusOn: { x: number; y: number } = { x: 0, y: 0 };
     // If set, the camera will move toward this target.
     // With inFreeSpace, the target lands in the space the panels and cards leave free instead of the screen's middle.
-    private explorerFocusOnTarget: { x: number; y: number; zoom: number; inFreeSpace?: boolean } | undefined;
+    private explorerFocusOnTarget:
+        | { x: number; y: number; zoom: number; inFreeSpace?: boolean; onMap?: boolean }
+        | undefined;
     // True while a drag on the map, while editing, holds the camera off the player.
     private freedByDrag = false;
     // The player-moved listener that drag set, so that following resumes once and the listener can be dropped.
@@ -130,6 +137,7 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         this.animateCallback = this.animate.bind(this);
 
         this.camera = scene.cameras.main;
+        this.edgeFade = new MapEdgeFade(scene);
         this.cameraLocked = false;
         this.zoomLocked = false;
 
@@ -154,6 +162,11 @@ export class CameraManager extends Phaser.Events.EventEmitter {
                 //this.camera.setBounds(0, 0, this.mapSize.width, this.mapSize.height);
             }
         });
+
+        this.coveredBelow = get(mapCoveredBelowStore);
+        this.unsubscribeMapCoveredBelowStore = mapCoveredBelowStore.subscribe((covered) =>
+            this.setCoveredBelow(covered)
+        );
 
         this.scene.cameras.main.on(Phaser.Cameras.Scene2D.Events.PAN_START, () => {
             this.animationInProgress = true;
@@ -182,6 +195,7 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         this.camera.off("followupdate", this.onFollowUpdate);
         this.scene.events.off(Phaser.Scenes.Events.POST_UPDATE, this.applyMapBounds);
         this.unsubscribeMapEditorModeStore();
+        this.unsubscribeMapCoveredBelowStore();
         super.destroy();
     }
 
@@ -624,23 +638,61 @@ export class CameraManager extends Phaser.Events.EventEmitter {
     private mapBoundsActive = false;
     // In the editor the camera may also scroll a map's width past the map's right edge, as it always could.
     private editorBounds = false;
+    /** How much of the canvas's lower part a sheet covers, in CSS pixels. */
+    private coveredBelow = 0;
+    private readonly edgeFade: MapEdgeFade;
+    private coveredBelowTween: Phaser.Tweens.Tween | undefined;
+    private setCoveredBelow(covered: number): void {
+        this.coveredBelowTween?.stop();
+        this.coveredBelowTween = undefined;
+        const from = this.coveredBelow;
+        if (covered === from) return;
+        // As long as the camera takes to make room for the sheet (updateCameraOffset).
+        this.coveredBelowTween = this.scene.tweens.addCounter({
+            from: 0,
+            to: 1,
+            duration: 500,
+            ease: Easing.QuadEaseOut,
+            onUpdate: (tween) => {
+                // The bounds follow on the scene's next update (applyMapBounds).
+                this.coveredBelow = from + (covered - from) * (tween.getValue() ?? 1);
+            },
+        });
+    }
     private mapBounds: { x: number; y: number; width: number; height: number } | undefined;
     private setMapBounds(): void {
         this.mapBoundsActive = true;
         this.mapBounds = undefined;
         this.applyMapBounds();
     }
-    private readonly applyMapBounds = (): void => {
-        if (!this.mapBoundsActive || !this.camera) return;
+    /** Where the view may go without leaving the map, at the zoom it has now. */
+    private viewOnMap() {
         const zoom = this.camera.zoom || 1;
         const viewWidth = Number.isFinite(this.camera.width / zoom) ? this.camera.width / zoom : 0;
         const viewHeight = Number.isFinite(this.camera.height / zoom) ? this.camera.height / zoom : 0;
         const fitsWidth = viewWidth >= this.mapSize.width;
         const width =
             fitsWidth || !this.editorBounds ? Math.max(this.mapSize.width, viewWidth) : this.mapSize.width * 2;
-        const height = Math.max(this.mapSize.height, viewHeight);
+        // What a sheet or the phone's buttons cover is not part of the view: the avatar stays above it on the map's last
+        // rows, and a map smaller than what is left sits in the middle of that.
+        const covered = Math.min(this.coveredBelow / (this.scene.scale.zoom * zoom), viewHeight) || 0;
+        const freeHeight = viewHeight - covered;
+        const height =
+            Math.max(this.mapSize.height, freeHeight) +
+            roomBelowMap({
+                mapHeight: this.mapSize.height,
+                viewHeight,
+                covered,
+                avatarY: this.scene.CurrentPlayer?.y,
+            });
         const x = fitsWidth ? (this.mapSize.width - width) / 2 : 0;
-        const y = (this.mapSize.height - height) / 2;
+        const y = Math.min((this.mapSize.height - freeHeight) / 2, 0);
+        return { x, y, width, height, viewWidth, viewHeight };
+    }
+
+    private readonly applyMapBounds = (): void => {
+        if (!this.mapBoundsActive || !this.camera) return;
+        const { x, y, width, height } = this.viewOnMap();
         const last = this.mapBounds;
         if (
             last &&
@@ -653,6 +705,11 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         }
         this.mapBounds = { x, y, width, height };
         this.camera.setBounds(x, y, width, height);
+        if (this.coveredBelow > 0 && !this.editorBounds && y + height > this.mapSize.height + 1) {
+            this.edgeFade.show(this.mapSize);
+        } else {
+            this.edgeFade.hide();
+        }
         this.scene.markDirty?.();
     };
 
@@ -703,6 +760,7 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         this.camera.setFollowOffset(0, 0);
 
         this.mapBoundsActive = false;
+        this.edgeFade.hide();
         this.camera.setBounds(
             -this.mapSize.width,
             -this.mapSize.height,
@@ -753,6 +811,13 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         }
 
         this.startAnimation();
+    }
+
+    /** Moves the view to a spot, no further than the map goes, and leaves it there: the player can move it on. */
+    public showSpot(position: { x: number; y: number }): void {
+        this.setExplorationMode();
+        this.centerCameraOn(position, undefined, true);
+        if (this.explorerFocusOnTarget) this.explorerFocusOnTarget.onMap = true;
     }
 
     /**
@@ -920,8 +985,13 @@ export class CameraManager extends Phaser.Events.EventEmitter {
 
             // Measured each frame: a card opening meanwhile is taken into account as it slides in.
             const offset = this.explorerFocusOnTarget.inFreeSpace ? this.freeSpaceOffset() : { x: 0, y: 0 };
-            const targetX = this.explorerFocusOnTarget.x - offset.x;
-            const targetY = this.explorerFocusOnTarget.y - offset.y;
+            let targetX = this.explorerFocusOnTarget.x - offset.x;
+            let targetY = this.explorerFocusOnTarget.y - offset.y;
+            if (this.explorerFocusOnTarget.onMap) {
+                const { x, y, width, height, viewWidth, viewHeight } = this.viewOnMap();
+                targetX = Phaser.Math.Clamp(targetX, x + viewWidth / 2, x + width - viewWidth / 2);
+                targetY = Phaser.Math.Clamp(targetY, y + viewHeight / 2, y + height - viewHeight / 2);
+            }
 
             let x =
                 this.explorerFocusOn.x + (((targetX - this.explorerFocusOn.x) * delta) / 100) * this.focusTargetSpeed;

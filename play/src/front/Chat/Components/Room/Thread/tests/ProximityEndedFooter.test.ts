@@ -23,7 +23,20 @@ vi.mock("../../../../../Administration/AnalyticsClient", () => ({
     analyticsClient: new Proxy({}, { get: () => () => {} }),
 }));
 vi.mock("../../../../../Connection/LocalUserStore", () => ({
-    localUserStore: { getLocalUser: () => ({ uuid: "uuid-me" }) },
+    localUserStore: { getLocalUser: () => ({ uuid: "uuid-me" }), isLogged: () => true },
+}));
+// Today's bar, or the tabs of the new home, and who you have a chat with already.
+const homeHolder = vi.hoisted(() => ({ tabs: false, chatsWith: new Set<string>() }));
+vi.mock("../../../../../Home/HomePanelStore", async () => {
+    const { readable: store } = await import("svelte/store");
+    return {
+        get homeNavShownStore() {
+            return store(homeHolder.tabs);
+        },
+    };
+});
+vi.mock("../../../../../Home/Contact", () => ({
+    haveChatWith: (_: unknown, chatId: string) => homeHolder.chatsWith.has(chatId),
 }));
 const friendsHolder = vi.hoisted(() => ({ runFriendAction: vi.fn(() => Promise.resolve(true)) }));
 vi.mock("../../../../Stores/FriendsStore", async () => {
@@ -108,6 +121,8 @@ describe("ProximityEndedFooter", () => {
         botsHolder.allowed.clear();
         botsHolder.asked = 0;
         botsHolder.openDirectChatRoom.mockClear();
+        homeHolder.tabs = false;
+        homeHolder.chatsWith.clear();
         directHolder.sendToDirectChat.mockClear();
     });
 
@@ -379,6 +394,22 @@ describe("ProximityEndedFooter", () => {
             expect(target.querySelector('[data-testid="proximityUnsentVoiceNote"]')).not.toBeNull();
             expect(target.querySelector('[data-testid="proximityUnsentVoicePlay"]')).not.toBeNull();
             expect(target.querySelector('[data-testid="proximityVoiceToDirect"]')).toBeNull();
+        });
+
+        it("offers no direct message to a stranger with the tabs, until there is a chat with them", async () => {
+            homeHolder.tabs = true;
+            const direct = '[data-testid="proximityVoiceToDirect"]';
+            const stranger = await show(withNoura, proximityRoom(), signedIn);
+            expect(stranger.querySelector(direct)).toBeNull();
+            component?.$destroy();
+
+            const known = await show(withNoura, proximityRoom(), { ...signedIn, sharesUniverse: true });
+            expect(known.querySelector(direct)).not.toBeNull();
+            component?.$destroy();
+
+            homeHolder.chatsWith.add("@noura:chat");
+            const before = await show(withNoura, proximityRoom(), signedIn);
+            expect(before.querySelector(direct)).not.toBeNull();
         });
 
         it("has no direct message for a group", async () => {

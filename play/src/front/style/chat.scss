@@ -1,30 +1,30 @@
 @use "../style/breakpoints.scss" as bpchat;
 
-#chat-aside{
-  left: 0;
-  top: 0;
-  width: 28vw;
-  height: 100vh;
-  display: flex;
-  transform: translateX(-100%);
-  position: fixed;
-  z-index: 820;
-  transition: transform 0.5s;
-  background-color: rgba(10, 9, 9, 0.8);
+#chat-aside {
+    left: 0;
+    top: 0;
+    width: 28vw;
+    height: 100vh;
+    display: flex;
+    transform: translateX(-100%);
+    position: fixed;
+    z-index: 820;
+    transition: transform 0.5s;
+    background-color: rgba(10, 9, 9, 0.8);
 }
 
-#chat-aside.opened{
-  visibility: visible;
-  transform: translateX(0);
+#chat-aside.opened {
+    visibility: visible;
+    transform: translateX(0);
 }
 
 //@import "fonts";
 //@import "tailwind";
-@import '@workadventure/tailwind/style/index.scss';
+@import "@workadventure/tailwind/style/index.scss";
 
 @include bpchat.media-breakpoint-up(sm) {
     .chatWindow {
-        width: 100% !important;
+        width: calc(100% - var(--u-home-rail-w, 0px)) !important;
     }
 }
 
@@ -42,37 +42,37 @@
     @apply bg-light-blue;
 }
 
-.emoji-picker__overlay{
-    background: none!important;
+.emoji-picker__overlay {
+    background: none !important;
 }
-.emoji-picker__wrapper{
-    bottom: 50px!important;
-    top: auto!important;
-    .emoji-picker{
-        border: none!important;
+.emoji-picker__wrapper {
+    bottom: 50px !important;
+    top: auto !important;
+    .emoji-picker {
+        border: none !important;
     }
 }
 
-.wa-message{
-    .actions{
+.wa-message {
+    .actions {
         visibility: hidden;
         justify-content: space-between;
-        .action{
+        .action {
             cursor: pointer;
             opacity: 0.8;
             position: relative;
-            .caption{
+            .caption {
                 @apply absolute bg-dark-blue px-2 py-1 rounded-xl border-lighter-purple border border-solid;
                 display: none;
                 top: -32px;
                 left: 50%;
                 transform: translateX(-50%);
                 z-index: 10;
-                &::before{
+                &::before {
                     @apply absolute border-t-lighter-purple;
-                    left: calc( 50% - 10px );
+                    left: calc(50% - 10px);
                     top: 100.5%;
-                    content: '';
+                    content: "";
                     width: 0;
                     height: 0;
                     border-left: 9px solid transparent;
@@ -80,11 +80,11 @@
                     border-top-width: 6px;
                     border-top-style: solid;
                 }
-                &::after{
+                &::after {
                     @apply absolute border-t-dark-blue;
                     margin-left: -50%;
                     top: 100%;
-                    content: '';
+                    content: "";
                     width: 0;
                     height: 0;
                     border-left: 7px solid transparent;
@@ -93,26 +93,26 @@
                     border-top-style: solid;
                 }
             }
-            &:hover{
+            &:hover {
                 opacity: 1;
-                .caption{
+                .caption {
                     display: block;
                 }
             }
         }
     }
-    &:hover{
-        .actions{
+    &:hover {
+        .actions {
             visibility: visible;
         }
     }
 }
-.wa-message-body{
+.wa-message-body {
     @apply rounded-lg bg-dark text-xs px-3 py-2 text-left;
-    p{
+    p {
         @apply whitespace-pre-line;
         margin: 0;
-        .mention{
+        .mention {
             margin: 0 2px;
             padding: 0px 4px;
             background-color: black;
@@ -187,7 +187,7 @@
             &:hover {
                 background-color: rgb(77 75 103 / var(--bg-opacity));
             }
-            .icon{
+            .icon {
             }
         }
 
@@ -198,42 +198,42 @@
 }
 
 .selected {
-    .wa-message{
-        &::after{
+    .wa-message {
+        &::after {
             @apply animate-ping;
         }
     }
 }
 
-.chatWindow nav{
+.chatWindow nav {
     @apply bg-dark-purple p-1 mx-3 mb-1 rounded-2xl border-solid border border-light-purple relative;
-    width: calc( 100% - 65px );
+    width: calc(100% - 65px);
 }
-.chatWindow nav .background{
+.chatWindow nav .background {
     @apply rounded-xl transition-transform transform bg-light-blue absolute;
     height: 26px;
     width: 48.5%;
 }
-.chatWindow nav .background.chat{
+.chatWindow nav .background.chat {
     @apply translate-x-full;
 }
-.chatWindow nav .background.hidden{
+.chatWindow nav .background.hidden {
     //@apply hidden;
     display: none;
 }
-.chatWindow nav ul{
+.chatWindow nav ul {
     @apply flex list-none justify-between w-full p-0 m-0;
 }
-.chatWindow nav ul li{
+.chatWindow nav ul li {
     @apply text-center rounded font-bold transition-transform transform cursor-pointer rounded-2xl;
     padding: 1px 0;
     width: 48.5%;
 }
-.chatWindow nav ul li:not(.active):hover{
-    background-color: rgba(146, 142, 187, .3);
+.chatWindow nav ul li:not(.active):hover {
+    background-color: rgba(146, 142, 187, 0.3);
 }
 
-.chatWindow nav ul li.active{
+.chatWindow nav ul li.active {
     @apply text-black cursor-default;
 }
 
@@ -246,6 +246,10 @@
     pointer-events: auto;
     height: 100dvh;
     z-index: 2000;
+    // Beside the rail of tabs, when there is one (HomeNav.svelte). The phone's sheet has the bar of tabs below it instead.
+    &:not(.chat-sheet) {
+        inset-inline-start: var(--u-home-rail-w, 0px);
+    }
     .close-window {
         cursor: pointer;
     }
@@ -255,16 +259,26 @@
     @media (min-width: 1024px) {
         // The installed app on an iPad runs under its see-through status bar (#969); env() is 0 elsewhere.
         top: calc(16px + env(safe-area-inset-top, 0px));
-        inset-inline-start: 16px;
+        &:not(.chat-sheet) {
+            inset-inline-start: calc(16px + var(--u-home-rail-w, 0px));
+        }
         height: calc(100dvh - 32px - env(safe-area-inset-top, 0px));
-        max-width: calc(100vw - 32px) !important;
+        max-width: calc(100vw - 32px - var(--u-home-rail-w, 0px)) !important;
         border-radius: 24px;
     }
 }
+// Beside the compact rail of a phone on its side, or of a small window, it is the same card with less around it.
+.u-home-compact .chatWindow:not(.chat-sheet) {
+    top: calc(8px + env(safe-area-inset-top, 0px));
+    inset-inline-start: calc(8px + var(--u-home-rail-w, 0px));
+    height: calc(100dvh - 16px - env(safe-area-inset-top, 0px));
+    border-radius: 22px;
+}
 // On desktops (BarInViewStore.ts) the chat opens under the bar: 96px is the bar at its desktop
 // size (16px padding around a 64px pill). The 16px gap at the bottom stays.
+// With the tabs the bar has nothing on this side (HomeNav.svelte): a panel that ends before its buttons has the whole height.
 @media (min-width: 1024px) {
-    .u-bar-in-view .chatWindow {
+    .u-bar-in-view:not(.u-panel-beside-bar) .chatWindow {
         top: calc(96px + env(safe-area-inset-top, 0px));
         height: calc(100dvh - 112px - env(safe-area-inset-top, 0px));
     }
@@ -272,7 +286,7 @@
 // Below the floating layout the side chat (not the phone's sheet) meets the top of the screen: under the installed
 // app's see-through status bar on an iPad (#969) its colour runs to the edge and its content starts below the inset.
 @media (max-width: 1023.98px) {
-    #chat.chatWindow:not(.chat-sheet) {
+    :root:not(.u-home-compact) #chat.chatWindow:not(.chat-sheet) {
         box-sizing: border-box;
         padding-top: env(safe-area-inset-top, 0px);
     }
@@ -287,5 +301,5 @@
 // over them instead of stopping at their edge. Important: the game's own rule (#game iframe, style.scss) lets them
 // take the mouse otherwise.
 body.chat-resizing iframe {
-  pointer-events: none !important;
+    pointer-events: none !important;
 }

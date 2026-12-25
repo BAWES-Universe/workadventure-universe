@@ -121,6 +121,11 @@ export class UsernameDisplay implements UsernameDomLayerClient {
         this.element.style.opacity = faded ? "0.45" : "";
     }
 
+    /** Hidden along with the player (see Character.setShown). */
+    public setShown(shown: boolean): void {
+        this.element.style.visibility = shown ? "" : "hidden";
+    }
+
     /**
      * The lighter pill, in front of the other names, with the full name.
      */

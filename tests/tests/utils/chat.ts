@@ -1,5 +1,6 @@
 import type { Page} from "@playwright/test";
 import {expect} from "@playwright/test";
+import Menu from "./menu";
 
 class Chat {
     async slideToChat(page: Page){
@@ -22,7 +23,7 @@ class Chat {
                 await page.click('button#burgerIcon');
             }
         }
-        await page.getByTestId('chat-btn').click();
+        await Menu.chatButton(page).click();
         await expect(page.getByTestId('chat')).toBeVisible();
     }
 

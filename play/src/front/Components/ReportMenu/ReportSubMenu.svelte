@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { get } from "svelte/store";
     import { showReportScreenStore, userReportEmpty, reportSentToastStore } from "../../Stores/ShowReportScreenStore";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { LL } from "../../../i18n/i18n-svelte";
@@ -8,7 +9,8 @@
     export let userName: string | undefined;
     export let worldName: string;
 
-    let reportMessage = "";
+    const said = get(showReportScreenStore).said;
+    let reportMessage = said ? `“${said}”\n` : "";
     let hiddenUuidError = true;
 
     function submitReport() {

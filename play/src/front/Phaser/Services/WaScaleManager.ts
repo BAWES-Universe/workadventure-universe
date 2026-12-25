@@ -143,7 +143,13 @@ export class WaScaleManager {
      */
     private applyDomContainerScale(): void {
         const domContainer = this.game?.domContainer;
-        if (!domContainer || !this.domContainerScale) {
+        if (!domContainer) {
+            return;
+        }
+        // It is scaled from its left edge, and in Arabic it would start at the right one: names beside their avatars,
+        // and a page wider than the screen.
+        domContainer.style.left = "0";
+        if (!this.domContainerScale) {
             return;
         }
         domContainer.style.transform = `scale(${this.domContainerScale.x}, ${this.domContainerScale.y})`;

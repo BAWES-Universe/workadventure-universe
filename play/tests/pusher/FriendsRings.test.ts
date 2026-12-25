@@ -48,7 +48,6 @@ function setup() {
     const sockets = new Map<string, FakeSocket[]>();
     const statuses = new Map<string, AvailabilityStatus>();
     const getRelationship = vi.fn((_userUuid: string, _targetUuid: string) => Promise.resolve(friends()));
-    const getSettings = vi.fn((_userUuid: string) => Promise.resolve({ ringFrom: "friends_and_members" }));
     const lookupPlace = vi.fn((playUri: string) => Promise.resolve<FriendPlace | null>(PLACES[playUri] ?? null));
     let nextId = 0;
     const rings = new FriendsRings<FakeSocket>({
@@ -56,7 +55,6 @@ function setup() {
         socketsOf: (userUuid) => sockets.get(userUuid) ?? [],
         statusOf: (userUuid) => statuses.get(userUuid) ?? AvailabilityStatus.ONLINE,
         getRelationship,
-        getSettings,
         lookupPlace,
         newId: () => `ring-${++nextId}`,
     });
@@ -81,7 +79,7 @@ function setup() {
     };
     const updatesTo = (socket: FakeSocket) =>
         sent.filter((entry) => entry.socket === socket).map((entry) => entry.message.update);
-    return { rings, sent, sockets, statuses, getRelationship, getSettings, lookupPlace, connect, close, updatesTo };
+    return { rings, sent, sockets, statuses, getRelationship, lookupPlace, connect, close, updatesTo };
 }
 
 describe("FriendsRings", () => {
@@ -166,12 +164,11 @@ describe("FriendsRings", () => {
         });
 
         it("lets a guest invite a guest in the same world, with no call to Orbit", async () => {
-            const { rings, connect, getRelationship, getSettings } = setup();
+            const { rings, connect, getRelationship } = setup();
             const alice = connect("alice", ROOM_A, { isLogged: false, world: "acme/office" });
             connect("bob", ROOM_B, { isLogged: false, world: "acme/office" });
             expect((await rings.ring(alice, "bob")).outcome).toBe("ringing");
             expect(getRelationship).not.toHaveBeenCalled();
-            expect(getSettings).not.toHaveBeenCalled();
         });
 
         it("refuses a guest, or a guest's target, in another world", async () => {
@@ -185,42 +182,40 @@ describe("FriendsRings", () => {
             expect((await rings.ring(bobCaller, "alice")).outcome).toBe("not_friends");
         });
 
-        it("lets a guest invite a signed-in player in the same world, as the player allows", async () => {
-            const { rings, connect, getSettings } = setup();
+        it("refuses a guest who invites someone with an account, in the same world too", async () => {
+            const { rings, connect, getRelationship } = setup();
             const alice = connect("alice", ROOM_A, { isLogged: false, world: "acme/office" });
             connect("bob", ROOM_B, { world: "acme/office" });
-            expect((await rings.ring(alice, "bob")).outcome).toBe("ringing");
-            expect(getSettings).toHaveBeenCalledWith("bob");
-
-            const { rings: strict, connect: connectStrict, getSettings: strictSettings } = setup();
-            const guest = connectStrict("alice", ROOM_A, { isLogged: false, world: "acme/office" });
-            connectStrict("bob", ROOM_B, { world: "acme/office" });
-            strictSettings.mockResolvedValueOnce({ ringFrom: "friends" });
-            expect((await strict.ring(guest, "bob")).outcome).toBe("not_friends");
-            strictSettings.mockResolvedValueOnce({ ringFrom: "nobody" });
-            expect((await strict.ring(guest, "bob")).outcome).toBe("not_allowed");
+            expect((await rings.ring(alice, "bob")).outcome).toBe("not_friends");
+            expect(getRelationship).not.toHaveBeenCalled();
         });
 
-        it("lets signed-in players in the same world invite each other without being friends", async () => {
-            const { rings, connect, getRelationship } = setup();
-            const alice = connect("alice", ROOM_A, { world: "acme/office" });
-            connect("bob", ROOM_B, { world: "acme/office" });
-            getRelationship.mockResolvedValueOnce(none());
-            expect((await rings.ring(alice, "bob")).outcome).toBe("ringing");
-        });
-
-        it("lets members of a world they both belong to invite across worlds, and refuses strangers", async () => {
+        it("lets members of one universe invite each other across worlds, and refuses strangers in the same one", async () => {
             const { rings, connect, getRelationship } = setup();
             const alice = connect("alice", ROOM_A, { world: "acme/office" });
             connect("bob", ROOM_B, { world: "other/world" });
+            connect("carol", ROOM_B, { world: "acme/office" });
+            // Both visit this world, or are members of one too big to call each other in
+            getRelationship.mockResolvedValueOnce(none({ mayInvite: false, sharedWorld: true }));
+            expect((await rings.ring(alice, "carol")).outcome).toBe("not_friends");
+            getRelationship.mockResolvedValueOnce(none({ mayInvite: true }));
+            expect((await rings.ring(alice, "bob")).outcome).toBe("ringing");
+        });
+
+        it("goes by the world for an Orbit that does not say who may invite whom", async () => {
+            const { rings, connect, getRelationship } = setup();
+            const alice = connect("alice", ROOM_A, { world: "acme/office" });
+            connect("bob", ROOM_B, { world: "other/world" });
+            getRelationship.mockResolvedValueOnce(none({ sharedWorld: false }));
+            expect((await rings.ring(alice, "bob")).outcome).toBe("not_friends");
             getRelationship.mockResolvedValueOnce(none({ sharedWorld: true }));
             expect((await rings.ring(alice, "bob")).outcome).toBe("ringing");
 
             const second = setup();
             const caller = second.connect("alice", ROOM_A, { world: "acme/office" });
-            second.connect("bob", ROOM_B, { world: "other/world" });
-            second.getRelationship.mockResolvedValueOnce(none({ sharedWorld: false }));
-            expect((await second.rings.ring(caller, "bob")).outcome).toBe("not_friends");
+            second.connect("bob", ROOM_B, { world: "acme/office" });
+            second.getRelationship.mockResolvedValueOnce(none());
+            expect((await second.rings.ring(caller, "bob")).outcome).toBe("ringing");
         });
 
         it("keeps Friends only strict, even in the same world", async () => {
@@ -254,33 +249,26 @@ describe("FriendsRings", () => {
         });
 
         it("declines an invite to a signed-in player when Orbit cannot say what they allow, same world or not", async () => {
-            const { rings, connect, getRelationship, getSettings } = setup();
+            const { rings, connect, getRelationship } = setup();
             const alice = connect("alice", ROOM_A, { world: "acme/office" });
             connect("bob", ROOM_B, { world: "acme/office" });
             connect("carol", ROOM_B, { world: "other/world" });
             getRelationship.mockRejectedValue(new FriendsError("friends_error", 502));
             await expect(rings.ring(alice, "bob")).rejects.toMatchObject({ code: "friends_error" });
             await expect(rings.ring(alice, "carol")).rejects.toMatchObject({ code: "friends_error" });
-
-            // A guest asking for a signed-in player's setting is declined the same way.
-            const guest = connect("gus", ROOM_A, { isLogged: false, world: "acme/office" });
-            getSettings.mockRejectedValue(new FriendsError("friends_error", 502));
-            await expect(rings.ring(guest, "bob")).rejects.toMatchObject({ code: "friends_error" });
         });
 
-        it("keeps guest invites working without Orbit: nobody has an account or a stored setting to check", async () => {
-            const { rings, connect, getRelationship, getSettings } = setup();
+        it("keeps guest invites working without Orbit: a guest has no account and no stored setting to check", async () => {
+            const { rings, connect, getRelationship } = setup();
             const alice = connect("alice", ROOM_A, { world: "acme/office" });
             const guest = connect("gus", ROOM_A, { isLogged: false, world: "acme/office" });
             connect("hana", ROOM_B, { isLogged: false, world: "acme/office" });
             connect("ivan", ROOM_B, { isLogged: false, world: "acme/office" });
             getRelationship.mockRejectedValue(new FriendsError("friends_error", 502));
-            getSettings.mockRejectedValue(new FriendsError("friends_error", 502));
             // Guest to guest, and signed in to guest.
             expect((await rings.ring(guest, "hana")).outcome).toBe("ringing");
             expect((await rings.ring(alice, "ivan")).outcome).toBe("ringing");
             expect(getRelationship).not.toHaveBeenCalled();
-            expect(getSettings).not.toHaveBeenCalled();
         });
 
         it("says offline to a guest who invites someone who just left", async () => {

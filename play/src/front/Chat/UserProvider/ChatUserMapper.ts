@@ -16,6 +16,8 @@ export function mapExtendedSpaceUserToChatUser(user: SpaceUserExtended): AdminUs
         gameName: user.name || undefined,
         isAdmin: user.tags.includes("admin"),
         isMember: user.tags.includes("member"),
+        sharesUniverse: user.sharesUniverse,
+        isGuest: !user.isLogged,
         roles: resolveRoles(user.tags, get(worldRolesStore)),
         isBot: isBotUser(user),
         visitCardUrl: user.visitCardUrl,

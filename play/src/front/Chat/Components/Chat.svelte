@@ -1,13 +1,19 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { bricksPageOpenStore, findGroupOpenStore, navChat } from "../Stores/ChatStore";
     import { INITIAL_SIDEBAR_WIDTH } from "../../Stores/ChatStore";
     import { selectedRoomStore } from "../Stores/SelectRoomStore";
-    import { chatBackPeekStore, chatDepthStore, closeChatLevel } from "../ChatBack";
+    import { chatBackPeekStore } from "../ChatBack";
     import { installChatHistory } from "../ChatHistory";
     import { isIOS } from "../../WebRtc/DeviceUtils";
     import { orbitHoldsHistoryStore } from "../../Stores/OrbitHistoryStore";
     import { userIsConnected } from "../../Stores/MenuStore";
+    import { chatBeforeRoomStore } from "../../Home/ChatBeforeRoom";
+    import { followChatRequests } from "../../Home/ChatsInHome";
+    import { backDepthStore, goBackOne } from "../../Home/HomeBack";
+    import { homeNavShownStore } from "../../Home/HomePanelStore";
+    import LoadingSmall from "../images/loading-small.svelte";
     import BrickScreenHost from "../Bricks/Computer/BrickScreenHost.svelte";
     import RoomUserList from "./UserList/RoomUserList.svelte";
     import RoomList from "./RoomList.svelte";
@@ -16,7 +22,8 @@
     import { chatBackSwipe } from "./chatBackSwipe";
     export let sideBarWidth: number = INITIAL_SIDEBAR_WIDTH;
 
-    installChatHistory(isIOS(), chatDepthStore, closeChatLevel, orbitHoldsHistoryStore);
+    installChatHistory(isIOS(), backDepthStore, goBackOne, orbitHoldsHistoryStore);
+    onDestroy(followChatRequests());
 
     const gameScene = gameManager.getCurrentGameScene();
     const userProviderMergerPromise = gameScene.userProviderMerger;
@@ -29,7 +36,10 @@
     $: layout = resolveChatLayout(sideBarWidth, CHAT_LAYOUT_LIMIT, $selectedRoomStore !== undefined && !peekList);
     $: pageOverList =
         ($findGroupOpenStore && $chatConnectionStatus === "ONLINE") || ($bricksPageOpenStore && $userIsConnected);
-    $: showTabs = $navChat.key === "users" || ($navChat.key === "chat" && layout.showList && !pageOverList);
+    // With the home's tabs, the list has its own chips instead (ChatsList.svelte).
+    $: showTabs =
+        !$homeNavShownStore &&
+        ($navChat.key === "users" || ($navChat.key === "chat" && layout.showList && !pageOverList));
     // Side by side with a thread, the list is a 335px column and the tabs stay over that column only: the thread
     // beside them starts at the top of the panel, as it did when the tabs were part of the list.
     $: tabsBesideThread = showTabs && $navChat.key === "chat" && layout.twoColumns;
@@ -55,9 +65,12 @@
             </div>
         {/if}
         <div class="flex flex-col !flex-1 min-h-0">
-            {#if $navChat.key === "users"}
+            {#if $navChat.key === "users" && !$homeNavShownStore}
                 {#await userProviderMergerPromise}
-                    <div />
+                    <!-- With the room's connection: a moment, or as long as the room takes when the chats are up first. -->
+                    <div class="flex justify-center p-8">
+                        {#if $chatBeforeRoomStore}<LoadingSmall />{/if}
+                    </div>
                 {:then userProviderMerger}
                     <RoomUserList {userProviderMerger} />
                 {/await}

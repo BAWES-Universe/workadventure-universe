@@ -18,6 +18,7 @@ import type { ModalEvent } from "../../Api/Events/ModalEvent";
 import { analyticsClient } from "../../Administration/AnalyticsClient";
 import { blackListManager } from "../../WebRtc/BlackListManager";
 import { ringStore } from "../../Chat/Stores/RingStore";
+import { homeNavShownStore } from "../../Home/HomePanelStore";
 import { openDirectChatRoom } from "../../Chat/Utils";
 import { openProfileLinkHere, profileLinksOpeningHere } from "../../Chat/LinkPreview/ProfileLinks";
 import { openArtifactFromCard } from "../../Artifacts/openArtifact";
@@ -101,9 +102,13 @@ function holdOrbitButton() {
     orbitButtonWait = setTimeout(releaseOrbitButton, ORBIT_BUTTON_WAIT_MS);
 }
 
+/** The page someone asked for while Orbit was on its way back. */
+let pageAsked: string | null = null;
+
 function releaseOrbitButton() {
     if (orbitButtonWait !== null) clearTimeout(orbitButtonWait);
     orbitButtonWait = null;
+    pageAsked = null;
     adminDashboardPendingStore.set(false);
 }
 
@@ -501,9 +506,15 @@ export function canOpenOrbit(): boolean {
     );
 }
 
-/** Opens Orbit on one of its pages (an /admin path), switching to it if Orbit is already open. */
+/**
+ * Opens Orbit on one of its pages (an /admin path), switching to it if Orbit is already open. While Orbit is on its way
+ * back with the room, it opens there once it is.
+ */
 export function openOrbitPage(path: string) {
-    if (!extensionOptions) return;
+    if (!extensionOptions) {
+        if (get(adminDashboardPendingStore)) pageAsked = path;
+        return;
+    }
     openAdminModal(extensionOptions, "link", path);
 }
 
@@ -726,6 +737,7 @@ function initializeAdminIntegration(options: ExtensionModuleOptions) {
             },
             setTimeout: (callback, ms) => setTimeout(callback, ms),
             clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+            hasTabs: () => get(homeNavShownStore),
         },
         newRoomRevision(),
         maxUserNameLength
@@ -743,8 +755,12 @@ function initializeAdminIntegration(options: ExtensionModuleOptions) {
     // Activate the Orbit button in the action bar (highest priority). Orbit opens only when asked: this runs on every
     // room join and reconnect, so opening here would bring Orbit back each time.
     adminDashboardActivatedStore.set(true);
+    const asked = pageAsked;
     releaseOrbitButton();
-    if (options.reconnecting) {
+    if (asked !== null) {
+        forgetResume();
+        openOrbitPage(asked);
+    } else if (options.reconnecting) {
         resumeOrbit(options).catch((error) => console.error("Could not reopen Orbit after the reconnect", error));
     }
 }

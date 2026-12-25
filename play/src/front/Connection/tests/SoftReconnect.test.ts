@@ -197,6 +197,29 @@ describe("SoftReconnect (#958)", () => {
         expect(get(t.soft)).toEqual({ picture, pill: "reconnecting" });
     });
 
+    it("says what the person did themselves, and never Back in", () => {
+        const t = setup();
+        t.soft.start(picture, undefined, "changing");
+        t.wait(PILL_AFTER_MS);
+        expect(get(t.soft)).toEqual({ picture, pill: "changing" });
+
+        t.setOnline(false);
+        expect(get(t.soft)?.pill).toBe("offline");
+        t.setOnline(true);
+        expect(get(t.soft)?.pill).toBe("changing");
+
+        expect(t.soft.finish()).toBe(true);
+        expect(get(t.soft)).toBeUndefined();
+    });
+
+    it("keeps the room for as long as it takes where everything around it works meanwhile", () => {
+        const t = setup();
+        t.soft.start(picture, undefined);
+        t.wait(20 * FULL_SCREEN_AFTER_MS);
+        expect(t.soft.isWaiting()).toBe(true);
+        expect(get(t.soft)?.pill).toBe("reconnecting");
+    });
+
     it("the game's own one gives way to any screen", () => {
         softReconnect.start(picture, () => undefined);
         expect(softReconnect.isWaiting()).toBe(true);

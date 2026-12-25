@@ -2,6 +2,7 @@
     import { onDestroy, onMount, tick } from "svelte";
     import { fly } from "svelte/transition";
     import { chatVisibilityStore, INITIAL_SIDEBAR_WIDTH, INITIAL_SIDEBAR_WIDTH_MOBILE } from "../Stores/ChatStore";
+    import { localUserStore } from "../Connection/LocalUserStore";
     import { gameManager } from "../Phaser/Game/GameManager";
     import { isMediaBreakpointUp } from "../Utils/BreakpointsUtils";
     import { LL } from "../../i18n/i18n-svelte";
@@ -16,8 +17,13 @@
         sheetFrameStyle,
     } from "../Components/Sheet/BottomSheet";
     import { openHereSheetUpStore } from "../Stores/OpenHereSheetStore";
+    import { homeRailWidthStore } from "../Home/HomeNavSize";
+    import { homeSheetSizesStore, phonePageStore } from "../Home/HomePhone";
+    import { homeCardsStore, homeCardsWidthStore, resizeConversation, toggleWideConversation } from "../Home/HomeCards";
+    import { homeNavShownStore, pageSlideMs } from "../Home/HomePanelStore";
     import { chatFloatInsetStore, chatSidebarWidthStore, chatCarriesItsCloseStore } from "./ChatSidebarWidthStore";
     import Chat from "./Components/Chat.svelte";
+    import { CHAT_LAYOUT_LIMIT } from "./Components/ChatLayout";
     import { selectedRoomStore } from "./Stores/SelectRoomStore";
     import { chatInviteSheetHeightStore, chatSearchOpenStore } from "./Stores/ChatStore";
     import {
@@ -25,10 +31,10 @@
         chatSheetLayoutStore,
         chatSheetSnapStore,
         keepChatSheetRest,
+        raiseLoweredSheet,
     } from "./ChatSheetStore";
     import {
         CHAT_SHEET_CLOSE_DISTANCE,
-        CHAT_SHEET_SIZES,
         chatSheetFitHeight,
         chatSheetInviteHeight,
         chatSheetRestingHeight,
@@ -55,8 +61,28 @@
     }
 
     $: isInSpecificDiscussion = $selectedRoomStore !== undefined;
+    // With the tabs, a conversation has its own way out in its head, and Chats closes the chat.
+    $: ownClose = $chatCarriesItsCloseStore && isInSpecificDiscussion && !$homeNavShownStore;
+    // The list and the conversation side by side, each a card of its own (chat.scss).
+    $: twoCards = $homeCardsStore && isInSpecificDiscussion && sideBarWidth >= CHAT_LAYOUT_LIMIT;
+    // The list alone keeps its width.
+    $: resizable = !$homeCardsStore || isInSpecificDiscussion;
 
     let sideBarWidth: number = $chatSidebarWidthStore;
+    // With the floating rail of tabs the chat is one or two cards (HomeCards.ts); their width comes from there.
+    let inCards = false;
+    $: if ($homeCardsStore) {
+        sideBarWidth = $homeCardsWidthStore;
+        inCards = true;
+    } else if (inCards) {
+        sideBarWidth = localUserStore.getChatSideBarWidth();
+        inCards = false;
+    }
+
+    function resizeTo(width: number) {
+        if ($homeCardsStore) resizeConversation(width, $windowSize.width);
+        else sideBarWidth = width;
+    }
 
     const isRTL: boolean = document.documentElement.dir === "rtl";
 
@@ -72,7 +98,7 @@
         const initialWidth = sideBarWidth;
 
         document.onmousemove = (e) => {
-            const vw = Math.max(document.documentElement.clientWidth, window.innerWidth || 0);
+            const vw = Math.max(document.documentElement.clientWidth, window.innerWidth || 0) - $homeRailWidthStore;
             const diff = e.clientX - dragX;
 
             const newWidth = isRTL ? initialWidth - diff : initialWidth + diff;
@@ -80,7 +106,7 @@
             const maxWidth = vw - 50;
             const clampedWidth = Math.max(minWidth, Math.min(newWidth, maxWidth));
 
-            sideBarWidth = clampedWidth;
+            resizeTo(clampedWidth);
         };
         document.onmouseup = () => {
             resizing = false;
@@ -104,14 +130,14 @@
         let moved = false;
 
         function onTouchMove(e: TouchEvent) {
-            const vw = Math.max(document.documentElement.clientWidth, window.innerWidth || 0);
+            const vw = Math.max(document.documentElement.clientWidth, window.innerWidth || 0) - $homeRailWidthStore;
             const diff = e.targetTouches[0].pageX - dragX;
             const newWidth = Math.min(isRTL ? sideBarWidth - diff : sideBarWidth + diff, vw);
             const minWidth = 200;
             const maxWidth = vw - 50;
             const clampedWidth = Math.max(minWidth, Math.min(newWidth, maxWidth));
 
-            sideBarWidth = clampedWidth;
+            resizeTo(clampedWidth);
 
             dragX = e.targetTouches[0].pageX;
             if (Math.abs(dragX - startX) > TAP_SLOP_PX) moved = true;
@@ -147,32 +173,42 @@
     };
 
     const toggleFullWidth = () => {
+        if ($homeCardsStore) {
+            toggleWideConversation(sideBarWidth, $windowSize.width);
+            reposition();
+            return;
+        }
         if (isChatBarInFullScreen()) {
             const initialWidth = isMediaBreakpointUp("md") ? INITIAL_SIDEBAR_WIDTH_MOBILE : INITIAL_SIDEBAR_WIDTH;
             sideBarWidth = initialWidth;
         } else {
-            const fullWidth = document.documentElement.clientWidth;
-            sideBarWidth = fullWidth;
+            sideBarWidth = fullWidth();
         }
         chatSidebarWidthStore.set(sideBarWidth);
         reposition();
     };
 
     $: chatSidebarWidthStore.set(sideBarWidth);
+    $: slideFrom = (sideBarWidth + $chatFloatInsetStore) * (isRTL ? 1 : -1);
+
+    // As wide as the chat gets: all of the screen beside the rail of tabs.
+    function fullWidth() {
+        return document.documentElement.clientWidth - $homeRailWidthStore;
+    }
 
     const onresize = () => {
-        if (isChatSidebarLargerThanWindow() && container) {
-            sideBarWidth = document.documentElement.clientWidth;
+        if (!$homeCardsStore && isChatSidebarLargerThanWindow() && container) {
+            sideBarWidth = fullWidth();
             chatSidebarWidthStore.set(sideBarWidth);
         }
     };
 
     const isChatSidebarLargerThanWindow = () => {
-        return sideBarWidth >= document.documentElement.clientWidth;
+        return sideBarWidth >= fullWidth();
     };
 
     const isChatBarInFullScreen = () => {
-        return sideBarWidth === document.documentElement.clientWidth;
+        return sideBarWidth === fullWidth();
     };
 
     // ---- Phones held upright: the chat is a sheet from the bottom (ChatSheetStore.ts) ----
@@ -207,15 +243,15 @@
             // Reset on opening, not on closing: the sheet slides away at the height it was let go at.
             sheetDragHeight = undefined;
             if (getLastChatOpenSource() === "bubble") {
-                bubbleHeight = getSnapHeights($windowSize.height, CHAT_SHEET_SIZES).peek;
+                bubbleHeight = getSnapHeights($windowSize.height, $homeSheetSizesStore).peek;
                 watchLatestMessage();
             } else if ($openHereSheetUpStore) {
-                bubbleHeight = getSnapHeights($windowSize.height, CHAT_SHEET_SIZES).peek;
+                bubbleHeight = getSnapHeights($windowSize.height, $homeSheetSizesStore).peek;
                 lowForSheet = true;
             } else {
                 bubbleHeight = undefined;
                 // "Show everyone" lowers it to make room for the videos; opened again on purpose, it is readable.
-                if ($chatSheetSnapStore === "peek") chatSheetSnapStore.set("half");
+                raiseLoweredSheet();
             }
         }
         if (!visible) {
@@ -225,7 +261,7 @@
         wasVisible = visible;
     }
 
-    $: sheetSnapHeights = getSnapHeights($windowSize.height, CHAT_SHEET_SIZES);
+    $: sheetSnapHeights = getSnapHeights($windowSize.height, $homeSheetSizesStore);
     // Searching: the list's footer holds the search field above the keyboard, so the sheet goes to full height for the
     // results. It is only borrowed: the snap, the bubble's height and the kept rest are untouched, so closing the search
     // puts the sheet back where it was. A drag still wins. A chat open in the panel has no list, so no search to give room.
@@ -233,14 +269,17 @@
     // The Invite panel replaces the list's footer, over the dimmed list: the sheet is only as tall as it needs to show
     // the whole panel, borrowed the same way (it never lowers the sheet, and closing gives the height back).
     $: inviteSheetHeight = $selectedRoomStore === undefined ? $chatInviteSheetHeightStore : 0;
+    // With the tabs, and no room of your own above it to go back to, the page stays where it is (HomePhone.ts).
+    $: sheetHeld = $phonePageStore.fixed;
     $: sheetHeight =
         sheetDragHeight ??
-        (searchTakesRoom
+        (searchTakesRoom || sheetHeld
             ? sheetSnapHeights.full
             : chatSheetInviteHeight(
-                  bubbleHeight ?? chatSheetRestingHeight($chatSheetSnapStore, $windowSize.height),
+                  bubbleHeight ?? chatSheetRestingHeight($chatSheetSnapStore, $windowSize.height, $homeSheetSizesStore),
                   inviteSheetHeight,
-                  $windowSize.height
+                  $windowSize.height,
+                  $homeSheetSizesStore
               ));
     // The videos above the sheet follow its height, drag included.
     $: chatOwnSheetHeightStore.set(sheet && $chatVisibilityStore ? sheetHeight : 0);
@@ -294,13 +333,14 @@
             bubbleHeight,
             list.clientHeight,
             latest.getBoundingClientRect().height,
-            $windowSize.height
+            $windowSize.height,
+            $homeSheetSizesStore
         );
     }
 
     function onSheetDrag(height: number) {
         // It follows the finger below its lowest height too, so letting go there closes it.
-        sheetDragHeight = clampHeight(height, $windowSize.height, CHAT_SHEET_SIZES, 0);
+        sheetDragHeight = clampHeight(height, $windowSize.height, $homeSheetSizesStore, 0);
     }
 
     function onSheetRelease(height: number) {
@@ -315,7 +355,7 @@
             return;
         }
         // It stays where it is let go (between its lowest height and "full"), and opens there next time.
-        const kept = clampHeight(height, $windowSize.height, CHAT_SHEET_SIZES);
+        const kept = clampHeight(height, $windowSize.height, $homeSheetSizesStore);
         sheetDragHeight = undefined;
         leaveBubbleHeight();
         keepChatSheetRest(kept / $windowSize.height);
@@ -325,7 +365,7 @@
         // Searching and the Invite panel borrow the sheet's height: the snap must not be worked out from it and kept.
         if (searchTakesRoom || inviteSheetHeight > 0) return;
         leaveBubbleHeight();
-        keepChatSheetRest(nextSnap(nearestSnap(sheetHeight, $windowSize.height, CHAT_SHEET_SIZES)));
+        keepChatSheetRest(nextSnap(nearestSnap(sheetHeight, $windowSize.height, $homeSheetSizesStore)));
     }
 </script>
 
@@ -340,23 +380,28 @@
         on:pointerdown|capture={() => windowInFrontStore.set("chat")}
         id="chat"
         data-testid="chat"
-        transition:fly={{ duration: 200, y: sheetHeight }}
+        in:fly={{ duration: pageSlideMs(), y: sheetHeight }}
+        out:fly={{ duration: pageSlideMs(), y: sheetHeight }}
         on:introend={() => reposition()}
         on:outroend={() => reposition()}
         style={sheetFrameStyle(sheetHeight, $windowSize.height)}
         class="chatWindow chat-sheet u-surface-flat p-0 screen-blocker ph-mask ph-sensitive"
         class:dragging={sheetDragHeight !== undefined}
+        class:page={sheetHeld && sheetHeight >= $windowSize.height}
+        class:uh-page={$homeNavShownStore}
     >
-        <SheetHandle
-            {sheetHeight}
-            onDrag={onSheetDrag}
-            onRelease={onSheetRelease}
-            onTap={onSheetTap}
-            label={$LL.chat.sheetHandle()}
-            testId="chatSheetHandle"
-        />
+        {#if !sheetHeld}
+            <SheetHandle
+                {sheetHeight}
+                onDrag={onSheetDrag}
+                onRelease={onSheetRelease}
+                onTap={onSheetTap}
+                label={$LL.chat.sheetHandle()}
+                testId="chatSheetHandle"
+            />
+        {/if}
         <div class="relative flex-1 min-h-0">
-            {#if $chatCarriesItsCloseStore && isInSpecificDiscussion}
+            {#if ownClose}
                 <!-- Level with the close beside the Chats and People tabs (their row's top padding and the track's), so
                      it stays put going from the tabs into a chat and its profile. -->
                 <div class="close-window absolute end-2 top-[13px] z-50">
@@ -382,16 +427,17 @@
         on:pointerdown|capture={() => windowInFrontStore.set("chat")}
         id="chat"
         data-testid="chat"
-        transition:fly={{
-            duration: 200,
-            x: isRTL ? sideBarWidth + $chatFloatInsetStore : -(sideBarWidth + $chatFloatInsetStore),
-        }}
+        in:fly={{ duration: pageSlideMs(), x: slideFrom }}
+        out:fly={{ duration: pageSlideMs(), x: slideFrom }}
         on:introend={() => reposition()}
         on:outroend={() => reposition()}
         style="width: {sideBarWidth}px; max-width: {sideBarWidth}px;"
         class=" chatWindow !min-w-[150px] max-sm:!min-w-[150px] u-surface-flat p-0 screen-blocker ph-mask ph-sensitive"
+        class:cards={$homeCardsStore}
+        class:two-cards={twoCards}
+        class:uh-page={$homeNavShownStore}
     >
-        {#if $chatCarriesItsCloseStore && isInSpecificDiscussion}
+        {#if ownClose}
             <!-- The same plain close as the one beside the Chats and People tabs, in the same place. -->
             <!-- Below 1024px the side chat starts its content under the installed app's see-through status bar (chat.scss,
                  #969), so this close does too; the floating chat from 1024px is already held off the top. -->
@@ -409,15 +455,17 @@
         {/if}
 
         <Chat {sideBarWidth} />
-        <!-- svelte-ignore a11y-no-static-element-interactions -->
-        <div
-            class="!absolute !end-1 !top-0 !bottom-0 !m-auto !w-1 !h-32 !bg-white !rounded !cursor-col-resize user-select-none"
-            id="resize-bar"
-            class:resizing
-            on:mousedown={handleMousedown}
-            on:dblclick={handleDbClick}
-            on:touchstart={handleTouchStart}
-        />
+        {#if resizable}
+            <!-- svelte-ignore a11y-no-static-element-interactions -->
+            <div
+                class="!absolute !end-1 !top-0 !bottom-0 !m-auto !w-1 !h-32 !bg-white !rounded !cursor-col-resize user-select-none"
+                id="resize-bar"
+                class:resizing
+                on:mousedown={handleMousedown}
+                on:dblclick={handleDbClick}
+                on:touchstart={handleTouchStart}
+            />
+        {/if}
     </section>
 {/if}
 
@@ -427,7 +475,7 @@
 
     @include media-breakpoint-up(sm) {
         .chatWindow {
-            width: 100% !important;
+            width: calc(100% - var(--u-home-rail-w, 0px)) !important;
         }
     }
 
@@ -450,6 +498,9 @@
     /* The sheet: edge to edge at the bottom of the screen, rounded at the top, resized from its handle. */
     .chat-sheet {
         @include bottom-sheet;
+    }
+    .chat-sheet.page {
+        border-radius: 0;
     }
     #resize-bar.resizing {
         width: 6px !important;

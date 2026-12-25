@@ -203,6 +203,18 @@ export class PusherRoom {
                             }
                             break;
                         }
+                        case "lookersMessage": {
+                            // Someone started or stopped looking in: everyone in the room gets the number
+                            for (const listener of this.listeners) {
+                                listener.getUserData().emitInBatch({
+                                    message: {
+                                        $case: "lookersMessage",
+                                        lookersMessage: message.message.lookersMessage,
+                                    },
+                                });
+                            }
+                            break;
+                        }
                         // Zone-specific messages - forward to PositionDispatcher
                         case "zoneMessage": {
                             this.positionNotifier.handleZoneMessage(message.message.zoneMessage);

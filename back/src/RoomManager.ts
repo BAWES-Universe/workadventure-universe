@@ -98,6 +98,14 @@ const roomManager = {
                                 socketManager.handleUserMovesMessage(room, user, message.message.userMovesMessage);
                                 break;
                             }
+                            case "walkInMessage": {
+                                socketManager.handleWalkInMessage(room, user, message.message.walkInMessage);
+                                break;
+                            }
+                            case "watchRoomMessage": {
+                                room.watch(user, message.message.watchRoomMessage.watching);
+                                break;
+                            }
                             case "itemEventMessage": {
                                 socketManager.handleItemEvent(room, user, message.message.itemEventMessage);
                                 break;

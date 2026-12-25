@@ -29,6 +29,7 @@
     } from "../Stores/CoWebsiteStore";
     import { gameSceneIsLoadedStore } from "../Stores/GameSceneStore";
     import { softReconnect } from "../Connection/SoftReconnect";
+    import { chatBeforeRoomStore } from "../Home/ChatBeforeRoom";
     import { urlManager } from "../Url/UrlManager";
     import { FileListener } from "../Phaser/FileUpload/FileListener";
     import { isStructuredCloneSupported } from "../Utils/BrowserCompatibility";
@@ -84,9 +85,10 @@
             refresh !== undefined
     );
     // The room kept on screen while the game gets back in (#958) counts as up: its pill says what is going on.
+    // So do the chats that are up before the room, with a picture of it (RoomOnItsWay.svelte).
     const gameShownStore = derived(
-        [gameSceneIsLoadedStore, softReconnect],
-        ([loaded, reconnect]) => loaded || reconnect?.picture !== undefined
+        [gameSceneIsLoadedStore, softReconnect, chatBeforeRoomStore],
+        ([loaded, reconnect, chatFirst]) => loaded || reconnect?.picture !== undefined || chatFirst
     );
     const loadingScreen = bootSplashView();
     const stopWatchingLoadingScreen = watchLoadingScreen(

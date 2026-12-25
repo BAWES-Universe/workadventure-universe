@@ -14,6 +14,8 @@ type FriendsSocketData = Pick<
     | "disconnecting"
     | "tags"
     | "characterTextures"
+    | "lookingIn"
+    | "friendUuids"
 >;
 
 export interface FriendsSocket {
@@ -41,6 +43,7 @@ export interface FriendWatch {
 
 /** One open tab of a signed-in user. */
 export interface PresenceSession {
+    /** The room they are in; empty while they only look in: online, but in no room. */
     playUri: string;
     roomName: string;
     availabilityStatus: AvailabilityStatus;
@@ -150,7 +153,8 @@ export function computePresence(
         online,
         locationHidden: false,
         availabilityStatus,
-        sessions: [...sessions]
+        sessions: sessions
+            .filter((session) => session.playUri !== "")
             .sort((a, b) => b.joinedAt - a.joinedAt)
             .map((session): FriendSession => {
                 const place = places.get(session.playUri);
@@ -215,7 +219,8 @@ export class FriendsPresence<S extends FriendsSocket> {
             return;
         }
         if (!data.isLogged || !data.userUuid) {
-            if (data.roomId) this.visitors.set(socket, { playUri: data.roomId, bot: isBotSocket(data) });
+            if (data.roomId)
+                this.visitors.set(socket, { playUri: data.lookingIn ? "" : data.roomId, bot: isBotSocket(data) });
             if (data.roomId && data.userUuid && !isBotSocket(data)) {
                 let guestSessions = this.guests.get(data.userUuid);
                 if (!guestSessions) {
@@ -232,12 +237,29 @@ export class FriendsPresence<S extends FriendsSocket> {
             this.sessions.set(data.userUuid, userSessions);
         }
         userSessions.set(socket, {
-            playUri: data.roomId,
-            roomName: cleanRoomName(data.roomName),
+            playUri: data.lookingIn ? "" : data.roomId,
+            roomName: data.lookingIn ? "" : cleanRoomName(data.roomName),
             availabilityStatus: data.availabilityStatus,
             joinedAt: this.now(),
             woka: data.characterTextures.map((texture) => texture.url).filter(Boolean),
         });
+        this.schedulePush(data.userUuid);
+    }
+
+    /** A player who only looked in is in the room now. */
+    walkedIn(socket: S): void {
+        const data = socket.getUserData();
+        const visitor = this.visitors.get(socket);
+        if (visitor) {
+            visitor.playUri = data.roomId;
+        }
+        const session = this.sessions.get(data.userUuid)?.get(socket);
+        if (!session) {
+            return;
+        }
+        session.playUri = data.roomId;
+        session.roomName = cleanRoomName(data.roomName);
+        session.joinedAt = this.now();
         this.schedulePush(data.userUuid);
     }
 
@@ -294,6 +316,8 @@ export class FriendsPresence<S extends FriendsSocket> {
             watched.add(friend.uuid);
         }
         this.watching.set(socket, watched);
+        // The same set, so whoever is blocked or removed later leaves both
+        socket.getUserData().friendUuids = watched;
     }
 
     /** A friends list is about to be loaded. Pass the number to withoutUnlinked, then to finishListLoad. */
@@ -366,11 +390,14 @@ export class FriendsPresence<S extends FriendsSocket> {
                 uuid,
                 status: liveStatus(mostAvailableStatus(sessions.map((session) => session.availabilityStatus))),
                 woka: sessions[0].woka,
-                sessions: sessions.map((session) => ({ playUri: session.playUri, since: session.joinedAt })),
+                sessions: sessions
+                    .filter((session) => session.playUri !== "")
+                    .map((session) => ({ playUri: session.playUri, since: session.joinedAt })),
             });
         }
         const rooms: PresenceSnapshot["rooms"] = {};
         for (const visitor of this.visitors.values()) {
+            if (visitor.playUri === "") continue;
             const room = (rooms[visitor.playUri] ??= { guests: 0, bots: 0 });
             if (visitor.bot) room.bots++;
             else room.guests++;
@@ -413,7 +440,8 @@ export class FriendsPresence<S extends FriendsSocket> {
     async presencesOf(friends: FriendWatch[]): Promise<Map<string, FriendPresence>> {
         const playUris = friends
             .filter((friend) => friend.shareLocation)
-            .flatMap((friend) => this.sessionsOf(friend.uuid).map((session) => session.playUri));
+            .flatMap((friend) => this.sessionsOf(friend.uuid).map((session) => session.playUri))
+            .filter((uri) => uri !== "");
         const places = await this.resolvePlaces(playUris);
         return new Map(
             friends.map((friend) => [
@@ -445,6 +473,7 @@ export class FriendsPresence<S extends FriendsSocket> {
             }
         }
         this.watching.delete(socket);
+        socket.getUserData().friendUuids = undefined;
     }
 
     // A room change is a leave then a join: gathering changes for a moment sends watchers one update.
@@ -508,7 +537,7 @@ export class FriendsPresence<S extends FriendsSocket> {
         }
         const missing = this.sessionsOf(userUuid)
             .map((session) => session.playUri)
-            .filter((uri) => !known.has(uri));
+            .filter((uri) => uri !== "" && !known.has(uri));
         if (missing.length === 0) {
             return known;
         }

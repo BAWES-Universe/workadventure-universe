@@ -118,6 +118,10 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
                     if (object instanceof RemotePlayer && get(botEditorToolActiveStore)) {
                         return;
                     }
+                    // Only looking in: people's cards open, the room's objects wait until the player is in it.
+                    if (this.gameScene.isLookingIn && !(object instanceof RemotePlayer)) {
+                        return;
+                    }
                     this.gameScene.getActivatablesManager().handlePointerDownEvent(object);
                     return;
                 }

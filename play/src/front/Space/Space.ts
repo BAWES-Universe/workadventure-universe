@@ -752,9 +752,9 @@ export class Space implements SpaceInterface {
                 this.allScreenShareStreamStore.delete(userToUpdate.spaceUserId);
             }
         }
-        // The list is told only about tags: they are read from the list (a Brick says who it is visiting from them), and a change
+        // The list is told only about tags and the room: they are read from the list (a Brick says who it is visiting from them), and a change
         // in place is not an add or a remove. Other changes have their own stores, so every update does not wake every reader.
-        if (updateMask.includes("tags") && this._setUsers) {
+        if ((updateMask.includes("tags") || updateMask.includes("playUri")) && this._setUsers) {
             this._setUsers(this._users);
         }
     }

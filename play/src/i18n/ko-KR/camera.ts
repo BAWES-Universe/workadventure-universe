@@ -11,6 +11,17 @@ const camera: DeepPartial<Translation["camera"]> = {
     enable: {
         title: "카메라와 마이크를 켜세요",
         start: "오디오 및 비디오 장치 설정 페이지에 오신 것을 환영합니다! 여기에서 온라인 경험을 향상시킬 수 있는 도구를 찾을 수 있습니다. 선호에 맞게 설정을 조정해 잠재적인 문제를 해결하세요. 하드웨어가 올바르게 연결되어 있고 최신 상태인지 확인한 뒤, 나에게 가장 잘 맞는 구성을 찾을 때까지 여러 설정을 탐색하고 테스트해 보세요.",
+        camera: "카메라",
+        microphone: "마이크",
+        speaker: "스피커",
+        noDevice: "장치를 찾을 수 없습니다",
+        cameraBlocked: "브라우저가 카메라를 차단했습니다",
+        microphoneBlocked: "브라우저가 마이크를 차단했습니다.",
+        blockedHint: "주소창에서 허용한 다음 다시 시도하세요.",
+        blockedHintIosApp: "앱 전환 화면에서 Universe를 닫고 다시 연 다음 다시 시도를 탭하세요.",
+        blockedHintIosBrowser: "주소창의 aA › 웹 사이트 설정에서 카메라와 마이크를 허용한 다음 다시 시도를 탭하세요.",
+        howToAllow: "허용하는 방법",
+        tryAgain: "다시 시도",
     },
     help: {
         title: "카메라 / 마이크 접근 권한이 필요합니다",

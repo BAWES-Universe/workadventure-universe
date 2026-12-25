@@ -25,8 +25,17 @@ import externalModule from "./externalModule";
 import form from "./form";
 import refreshPrompt from "./refreshPrompt";
 import locate from "./locate";
+import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
+import savedGallery from "./savedGallery";
+import home from "./home";
 
 const fr_FR = merge(en_US, {
+    savedGallery,
+    discoverShare,
+    discover,
+    dailyPublishing,
     area,
     audio,
     camera,
@@ -52,6 +61,7 @@ const fr_FR = merge(en_US, {
     form,
     refreshPrompt,
     locate,
+    home,
 });
 
 export default fr_FR;

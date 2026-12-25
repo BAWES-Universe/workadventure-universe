@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AxiosResponse, InternalAxiosRequestConfig } from "axios";
 import { AxiosError, AxiosHeaders } from "axios";
+import { z } from "zod";
 import { ArtifactsError, ArtifactsService } from "../../src/pusher/services/ArtifactsService";
 
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => ({ ADMIN_API_URL: undefined, ADMIN_API_TOKEN: undefined }));
@@ -261,6 +262,16 @@ describe("ArtifactsService", () => {
         expect(answer.version).not.toHaveProperty("urlHasMedia");
     });
 
+    it("passes on that Orbit sent the public credit in place of an account name", async () => {
+        const data = {
+            ...opened,
+            artifact: { ...opened.artifact, owner: { name: "A Universe member" }, anonymousMaker: true },
+        };
+        const http = { put: vi.fn(), post: vi.fn(() => Promise.resolve({ data })) };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        expect((await service.open(ID, viewer)).artifact.anonymousMaker).toBe(true);
+    });
+
     describe('a "Just you" artifact (game #1994)', () => {
         const NOW = Date.parse("2026-11-11T09:00:00.000Z");
         const privateUrl = "https://orbit.test/af/PASS/2/index.html";
@@ -437,12 +448,39 @@ describe("ArtifactsService", () => {
             { headers: { Authorization: "secret" } }
         );
         expect(answer.artifact.published).toEqual(published);
+        // The owner's time zone goes with it, so the publishing day is their own
+        await service.publish(ID, 2, viewer, "Asia/Kuwait");
+        expect(http.post).toHaveBeenLastCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/publish`,
+            { viewer, version: 2, timeZone: "Asia/Kuwait" },
+            { headers: { Authorization: "secret" } }
+        );
         // An Orbit that does not say it yet is read as nothing published
         const old = new ArtifactsService("https://orbit.test", "secret", {
             put: vi.fn(),
             post: vi.fn(() => Promise.resolve({ data: { artifact: opened.artifact } })),
         });
         expect((await old.publish(ID, undefined, viewer)).artifact.published).toBeUndefined();
+    });
+
+    it("still publishes on an Orbit that does not take a time zone yet, and passes every other refusal on", async () => {
+        const refusal = (status: number) =>
+            Object.assign(new Error("refused"), { isAxiosError: true, response: { status, data: {} } });
+        const post = vi
+            .fn()
+            .mockRejectedValueOnce(refusal(400))
+            .mockResolvedValueOnce({ data: { artifact: opened.artifact } })
+            .mockRejectedValueOnce(refusal(403));
+        const service = new ArtifactsService("https://orbit.test", "secret", { put: vi.fn(), post });
+        await service.publish(ID, 2, viewer, "Asia/Kuwait");
+        expect(post).toHaveBeenNthCalledWith(
+            2,
+            `https://orbit.test/api/artifacts/${ID}/publish`,
+            { viewer, version: 2 },
+            { headers: { Authorization: "secret" } }
+        );
+        await expect(service.publish(ID, 2, viewer, "Asia/Kuwait")).rejects.toMatchObject({ status: 403 });
+        expect(post).toHaveBeenCalledTimes(3);
     });
 
     it("unpublishes as the viewer with a POST, and passes on the new fields of an Orbit that says them (Publish round 2)", async () => {
@@ -607,5 +645,30 @@ describe("ArtifactsService", () => {
         expect(answer).toMatchObject({ total: 51, next: 50 });
         expect(answer.artifacts[0]).toMatchObject({ id: ID, makerName: "Scout", updatedAt: row.updatedAt });
         expect(answer.artifacts[0]).not.toHaveProperty("makerBotId");
+    });
+
+    it("asks the team Library as the person, and keeps only Orbit's own word for a refusal", async () => {
+        const http = { put: vi.fn(), post: vi.fn(() => Promise.resolve({ data: { ok: true, secret: "no" } })) };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        const answer = z.object({ ok: z.boolean() });
+        const person = { signedIn: true as const, identifier: "uuid-alice" };
+        // A person in the body is replaced by the one the pusher knows
+        expect(await service.libraryRequest("items/i1/open", { person: "uuid-bob" }, person, answer)).toEqual({
+            ok: true,
+        });
+        expect(http.post).toHaveBeenCalledWith(
+            "https://orbit.test/api/library/items/i1/open",
+            { person },
+            { headers: { Authorization: "secret" }, maxRedirects: 0, timeout: 30_000 }
+        );
+        const ask = () => service.libraryRequest("items", {}, person, answer);
+        http.post.mockRejectedValueOnce(orbitError(409, { error: "shelf_full", message: "That shelf is full." }));
+        await expect(ask()).rejects.toEqual(new ArtifactsError("shelf_full", 409));
+        http.post.mockRejectedValueOnce(orbitError(503, { error: "busy" }));
+        await expect(ask()).rejects.toEqual(new ArtifactsError("busy", 503));
+        http.post.mockRejectedValueOnce(orbitError(400, { error: "Something long with names in it" }));
+        await expect(ask()).rejects.toEqual(new ArtifactsError("refused", 400));
+        http.post.mockRejectedValueOnce(orbitError(500, { error: "boom" }));
+        await expect(ask()).rejects.toEqual(new ArtifactsError("unavailable", 502));
     });
 });

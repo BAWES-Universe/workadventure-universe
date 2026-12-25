@@ -2,69 +2,36 @@
     import { getContext } from "svelte";
     import { globalMessageVisibleStore, mapEditorMenuVisibleStore, openedMenuStore } from "../../../Stores/MenuStore";
     import { LL } from "../../../../i18n/i18n-svelte";
-    import { analyticsClient } from "../../../Administration/AnalyticsClient";
-    import { modalIframeStore, modalVisibilityStore } from "../../../Stores/ModalStore";
-    import { broadcastPanelOpenStore, toggleBroadcastPanel } from "../../../Stores/BroadcastStore";
-    import { mapEditorModeStore, mapEditorToolbarInUseStore } from "../../../Stores/MapEditorStore";
-    import { gameManager } from "../../../Phaser/Game/GameManager";
-    import { isTodoListVisibleStore } from "../../../Stores/TodoListStore";
-    import { isCalendarVisibleStore } from "../../../Stores/CalendarStore";
-    import { chatVisibilityStore } from "../../../Stores/ChatStore";
+    import { broadcastPanelOpenStore } from "../../../Stores/BroadcastStore";
+    import { mapEditorToolbarInUseStore } from "../../../Stores/MapEditorStore";
     import ActionBarButton from "../ActionBarButton.svelte";
-    import { botEditorAvailableStore, openBotEditorFromMenu } from "../../../external-modules/bots/index";
+    import { botEditorAvailableStore } from "../../../external-modules/bots/index";
     import AdditionalMenuItems from "./AdditionalMenuItems.svelte";
+    import { openBrickEditor, toggleBroadcast, toggleMapEditor } from "./MapTools";
     import { IconMapEditor, IconRobot, IconSpeakerPhone } from "@wa-icons";
 
     // On a phone these tools sit inside the profile menu rather than in their own Tools menu.
     const inProfileMenu = getContext("profileMenu");
 
-    function openBotEditorMenu() {
-        closeMapMenu();
-        // Activate the map editor mode first (same as the Map editor button) —
-        // the bot editor is a tool inside that mode's sidebar. The module then
-        // waits for the sidebar to mount and opens the bot editor.
-        if (!$mapEditorModeStore) {
-            toggleMapEditorMode();
-        }
-        openBotEditorFromMenu();
-    }
-
-    function resetChatVisibility() {
-        chatVisibilityStore.set(false);
-    }
-
-    function resetModalVisibility() {
-        modalVisibilityStore.set(false);
-        modalIframeStore.set(null);
-    }
-
-    // Broadcast: reach everyone at once (a message, a voice note, going live). The card opens over the map; the
-    // game and the bar stay usable, so only the menu and the windows it would hide under close.
-    function toggleBroadcast() {
-        if ($broadcastPanelOpenStore) {
-            broadcastPanelOpenStore.set(false);
-            return;
-        }
-        closeMapMenu();
-        resetChatVisibility();
-        resetModalVisibility();
-        mapEditorModeStore.switchMode(false);
-        toggleBroadcastPanel();
-    }
-
-    function toggleMapEditorMode() {
-        //if (isMobile) return;
-        if ($mapEditorModeStore) gameManager.getCurrentGameScene().getMapEditorModeManager().equipTool(undefined);
-        analyticsClient.toggleMapEditor(!$mapEditorModeStore);
-        mapEditorModeStore.switchMode(!$mapEditorModeStore);
-        isTodoListVisibleStore.set(false);
-        isCalendarVisibleStore.set(false);
-        closeMapMenu();
-    }
-
     /** Closes the menu these tools are listed in, whichever one hosts them, so it never stays open behind the tool. */
     function closeMapMenu() {
         openedMenuStore.close(inProfileMenu ? "profileMenu" : "mapMenu");
+    }
+
+    function editMap() {
+        toggleMapEditor();
+        closeMapMenu();
+    }
+
+    function editBricks() {
+        closeMapMenu();
+        openBrickEditor();
+    }
+
+    function broadcast() {
+        // The card that is open closes, and the menu stays.
+        if (!$broadcastPanelOpenStore) closeMapMenu();
+        toggleBroadcast();
     }
 </script>
 
@@ -72,7 +39,7 @@
      while its own tools are in use, not while looking around (which runs on the editor engine underneath). -->
 {#if $mapEditorMenuVisibleStore}
     <ActionBarButton
-        on:click={toggleMapEditorMode}
+        on:click={editMap}
         label={$LL.actionbar.mapEditor()}
         state={$mapEditorToolbarInUseStore ? "active" : "normal"}
     >
@@ -80,13 +47,13 @@
     </ActionBarButton>
 {/if}
 {#if $botEditorAvailableStore && $mapEditorMenuVisibleStore}
-    <ActionBarButton on:click={openBotEditorMenu} label={$LL.actionbar.botEditor()}>
+    <ActionBarButton on:click={editBricks} label={$LL.actionbar.botEditor()}>
         <IconRobot font-size="20" />
     </ActionBarButton>
 {/if}
 {#if $globalMessageVisibleStore}
     <ActionBarButton
-        on:click={toggleBroadcast}
+        on:click={broadcast}
         label={$LL.broadcast.menu()}
         state={$broadcastPanelOpenStore ? "open" : "normal"}
         dataTestId="broadcast-menu"
