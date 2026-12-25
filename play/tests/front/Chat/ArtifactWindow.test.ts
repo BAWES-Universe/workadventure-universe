@@ -19,6 +19,7 @@ const api = vi.hoisted(() => {
     return {
         ArtifactRequestError,
         fetchArtifact: vi.fn(),
+        reportArtifactRender: vi.fn(),
         fetchArtifactVersions: vi.fn(),
         fetchArtifactCode: vi.fn(),
         restoreArtifactVersion: vi.fn(),
@@ -41,6 +42,7 @@ vi.mock("../../../src/i18n/i18n-svelte", () => {
     return { default: readable(deep()), locale: readable("en") };
 });
 
+import * as renderObserver from "../../../src/front/Artifacts/artifactRender";
 import ArtifactCowebsiteComponent from "../../../src/front/Components/Cowebsites/ArtifactCowebsiteComponent.svelte";
 import { ArtifactCoWebsite } from "../../../src/front/WebRtc/CoWebsite/ArtifactCoWebsite";
 import { chatOwnSheetHeightStore } from "../../../src/front/Chat/ChatSheetStore";
@@ -102,14 +104,14 @@ describe("the artifact window", () => {
         target.remove();
     });
 
-    function mountWindow(version?: number, kind: "app" | "markdown" = "app") {
+    function mountWindow(version?: number, kind: "app" | "markdown" = "app", visible = true) {
         const website = new ArtifactCoWebsite(
             ID,
             { kind: "nearby", ref: "bubble" },
             { title: "Quests board", kind, makerName: "Scout" },
             version
         );
-        component = new ArtifactCowebsiteComponent({ target, props: { actualCowebsite: website, visible: true } });
+        component = new ArtifactCowebsiteComponent({ target, props: { actualCowebsite: website, visible } });
         return website;
     }
 
@@ -126,7 +128,7 @@ describe("the artifact window", () => {
         expect(frame.getAttribute("src")).toBe("https://artifacts.test/v3.html");
         expect(byTestId("artifactOldNote")).toBeNull();
         expect(api.fetchArtifact).toHaveBeenCalledTimes(1);
-        expect(api.fetchArtifact).toHaveBeenCalledWith(ID, { kind: "nearby", ref: "bubble" }, 3);
+        expect(api.fetchArtifact).toHaveBeenCalledWith(ID, { kind: "nearby", ref: "bubble" }, 3, "window");
         let shown: number | undefined;
         website.version.subscribe((value) => (shown = value))();
         expect(shown).toBe(3);
@@ -207,6 +209,107 @@ describe("the artifact window", () => {
         expect(shown).toBe(3);
         expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html");
         expect(byTestId("artifactVersions")).not.toBeNull();
+    });
+
+    it.each(["app", "svg"])("reporting a render for %s listens only to its host element", async (kind) => {
+        const loaded = vi.fn();
+        const said = vi.fn();
+        const observe = vi
+            .spyOn(renderObserver, "observeArtifactRender")
+            .mockReturnValue({ loaded, said, document: vi.fn() });
+        try {
+            const renderToken = "test_receipt.signature";
+            api.fetchArtifact.mockResolvedValue({ ...opened(1, 1, kind, false), renderToken });
+            mountWindow(1);
+            const node = await vi.waitFor(() => {
+                const found = target.querySelector(
+                    kind === "app" ? 'iframe[data-testid="artifactFrame"]' : "img.drawing"
+                );
+                if (!found) throw new Error("waiting for the App");
+                return found;
+            });
+            expect(observe).toHaveBeenCalledOnce();
+            expect(target.innerHTML).not.toContain(renderToken);
+            const message = new MessageEvent("message", { data: { type: "render", renderToken } });
+            window.dispatchEvent(message);
+            expect(loaded).not.toHaveBeenCalled();
+            node.dispatchEvent(new Event("load"));
+            // A picture's load is its drawing. A page says so itself, and the window hands on what it hears
+            expect(loaded).toHaveBeenCalledTimes(kind === "svg" ? 1 : 0);
+            expect(said).toHaveBeenCalledWith(message, kind === "app" ? node : undefined);
+        } finally {
+            observe.mockRestore();
+        }
+    });
+
+    describe("reporting a document render", () => {
+        const renderToken = "test_receipt.signature";
+        const answer = { ...opened(1, 1, "markdown", false), renderToken };
+        beforeEach(() => {
+            vi.useFakeTimers();
+            vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+                width: 200,
+                height: 100,
+                top: 0,
+                left: 0,
+                right: 200,
+                bottom: 100,
+            } as DOMRect);
+            api.fetchArtifact.mockResolvedValue(answer);
+            api.fetchArtifactCode.mockResolvedValue({ version: answer.version, content: "# Example" });
+        });
+        afterEach(() => {
+            vi.useRealTimers();
+            vi.restoreAllMocks();
+        });
+
+        it("waits for text to reach the window without sending the receipt to the document", async () => {
+            let finish!: (value: unknown) => void;
+            api.fetchArtifactCode.mockReturnValueOnce(
+                new Promise((resolve) => {
+                    finish = resolve;
+                })
+            );
+            mountWindow(1, "markdown");
+            await vi.advanceTimersByTimeAsync(100);
+            expect(api.reportArtifactRender).not.toHaveBeenCalled();
+            finish({ version: answer.version, content: "# Example" });
+            await vi.advanceTimersByTimeAsync(100);
+            expect(byTestId("artifactDocument")?.textContent).toContain("Example");
+            expect(target.innerHTML).not.toContain(renderToken);
+            expect(api.reportArtifactRender).toHaveBeenCalledTimes(1);
+            expect(api.reportArtifactRender).toHaveBeenCalledWith(ID, renderToken);
+        });
+
+        it("ignores a preload even if the answer mistakenly carries a receipt", async () => {
+            mountWindow(1, "markdown", false);
+            await vi.advanceTimersByTimeAsync(100);
+            expect(api.fetchArtifact.mock.calls[0][3]).toBe("lookup");
+            expect(api.reportArtifactRender).not.toHaveBeenCalled();
+        });
+
+        it("ignores a retry even when it succeeds", async () => {
+            api.fetchArtifact.mockRejectedValueOnce(new api.ArtifactRequestError(0, "offline"));
+            mountWindow(1, "markdown");
+            await vi.advanceTimersByTimeAsync(100);
+            target.querySelector<HTMLButtonElement>('[role="alert"] button')?.click();
+            await vi.advanceTimersByTimeAsync(100);
+            expect(api.fetchArtifact.mock.calls[1][3]).toBe("lookup");
+            expect(byTestId("artifactDocument")?.textContent).toContain("Example");
+            expect(api.reportArtifactRender).not.toHaveBeenCalled();
+        });
+
+        it("ignores a failed document and a second attempt to fetch its text", async () => {
+            vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            api.fetchArtifactCode.mockRejectedValueOnce(new Error("offline"));
+            mountWindow(1, "markdown");
+            await vi.advanceTimersByTimeAsync(100);
+            expect(api.reportArtifactRender).not.toHaveBeenCalled();
+            byTestId("artifactDocument")?.querySelector<HTMLButtonElement>("button")?.click();
+            await vi.advanceTimersByTimeAsync(100);
+            expect(byTestId("artifactDocument")?.textContent).toContain("Example");
+            expect(api.reportArtifactRender).not.toHaveBeenCalled();
+        });
     });
 
     it("reads a document again when its text could not be read and Try again is tapped", async () => {
@@ -671,7 +774,7 @@ describe("the artifact window", () => {
             byTestId("artifactShare")?.click();
             await tick();
             byTestId("artifactOldNote")?.querySelector<HTMLButtonElement>("button")?.click();
-            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 4));
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 4, "window"));
             await openSheet();
             byTestId("artifactPublishChanges")?.click();
             await tick();
@@ -822,13 +925,13 @@ describe("the artifact window", () => {
             byTestId("artifactPreview")?.click();
             await vi.waitFor(() => expect(byTestId("artifactPreviewBar")).not.toBeNull());
             // The published version is what shows first, and the window's own buttons are put away
-            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3));
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3, "lookup"));
             expect(byTestId("artifactShare")).toBeNull();
             expect(byTestId("artifactPreviewFooter")).not.toBeNull();
             expect(byTestId("artifactOldNote")).toBeNull();
 
             byTestId("artifactPreviewChanges")?.click();
-            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 4));
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 4, "lookup"));
 
             // Back returns to the sheet on the latest
             byTestId("artifactPreviewBack")?.click();
@@ -837,7 +940,7 @@ describe("the artifact window", () => {
 
             // And Publish changes from the preview sends the latest, whichever side was showing
             byTestId("artifactPreview")?.click();
-            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3));
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3, "lookup"));
             await vi.waitFor(() => expect(byTestId("artifactPreviewFooter")).not.toBeNull());
             // From now on the server says what it published, as it does
             const afterPublish = sharedAs("link", 4, { version: 4 });
@@ -877,7 +980,7 @@ describe("the artifact window", () => {
                 })
             );
             byTestId("artifactPreview")?.click();
-            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3));
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3, "lookup"));
             await vi.waitFor(() => expect(byTestId("artifactPreviewFooter")).not.toBeNull());
             const afterPublish = sharedAs("link", 5, { version: 4 });
             api.fetchArtifact.mockImplementation((_id: string, _chat: unknown, wanted?: number) =>
@@ -1011,7 +1114,7 @@ describe("the artifact window", () => {
             expect(byTestId("artifactPublishChanges")).toBeNull();
             expect(api.publishArtifact).not.toHaveBeenCalled();
             byTestId("artifactPublishOpenLatestSheet")?.click();
-            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 5));
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 5, "window"));
         });
 
         it("does not send a newer version from the preview until it has been opened there", async () => {
@@ -1020,7 +1123,7 @@ describe("the artifact window", () => {
             await openSheet();
             // Version 5 was listed after the sheet opened: Preview is still offered, and opens the published page first
             byTestId("artifactPreview")?.click();
-            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3));
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3, "lookup"));
             await vi.waitFor(() => expect(byTestId("artifactPreviewFooter")).not.toBeNull());
             const publishButton = byTestId("artifactPreviewPublish") as HTMLButtonElement;
             expect(publishButton.disabled).toBe(true);
@@ -1034,13 +1137,13 @@ describe("the artifact window", () => {
                 published: { version: 5, at: AT },
             });
             byTestId("artifactPreviewChanges")?.click();
-            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 5));
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 5, "lookup"));
             await vi.waitFor(() =>
                 expect((byTestId("artifactPreviewPublish") as HTMLButtonElement).disabled).toBe(false)
             );
             // Back on the published side, the one that was opened can still go out
             byTestId("artifactPreviewPublished")?.click();
-            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3));
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3, "lookup"));
             expect((byTestId("artifactPreviewPublish") as HTMLButtonElement).disabled).toBe(false);
             byTestId("artifactPreviewPublish")?.click();
             await tick();
@@ -1053,7 +1156,7 @@ describe("the artifact window", () => {
             await mountAs(sharedAs("link", 4, { version: 3 }));
             await openSheet();
             byTestId("artifactPreview")?.click();
-            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3));
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3, "lookup"));
             // The bar is drawn again each time a page opens: the sides are looked for again every time
             const published = () => byTestId("artifactPreviewPublished") as HTMLButtonElement;
             const changes = () => byTestId("artifactPreviewChanges") as HTMLButtonElement;
@@ -1068,7 +1171,7 @@ describe("the artifact window", () => {
                 );
             };
             press("ArrowRight");
-            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 4));
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 4, "lookup"));
             await vi.waitFor(() => expect(changes()?.getAttribute("aria-checked")).toBe("true"));
             expect(changes().tabIndex).toBe(0);
             expect(published().tabIndex).toBe(-1);
@@ -1103,7 +1206,7 @@ describe("the artifact window", () => {
             await mountAs(sharedAs("link", 4, { version: 3 }));
             await openSheet();
             byTestId("artifactPreview")?.click();
-            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3));
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3, "lookup"));
             await vi.waitFor(() => expect(byTestId("artifactPreviewPublished")).not.toBeNull());
             (byTestId("artifactPreviewPublished") as HTMLElement).focus();
             // Version 4 cannot be opened now
@@ -1128,7 +1231,7 @@ describe("the artifact window", () => {
             expect(byTestId("artifactDraftLine")).not.toBeNull();
             expect(byTestId("artifactDraftPublish")).toBeNull();
             byTestId("artifactDraftBackToLatest")?.click();
-            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 5));
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 5, "window"));
             // On the latest it is Publish changes again
             await vi.waitFor(() => expect(byTestId("artifactDraftPublish")).not.toBeNull());
             expect(byTestId("artifactDraftBackToLatest")).toBeNull();
