@@ -7,6 +7,7 @@ import { tick } from "svelte";
 import { readable, writable } from "svelte/store";
 import { buildReplyBlocks, parseReplyBlocks, type ShortlistCard } from "@workadventure/shared-utils/src/ReplyCards";
 import { lampShortlist } from "@workadventure/shared-utils/src/ReplyCards/fixtures";
+import { previewedLinkOf } from "../../../LinkPreview/ChatLinkKind";
 
 // The game reads its page configuration when its modules load
 vi.hoisted(() => {
@@ -148,11 +149,9 @@ describe("a Brick's reply with cards, in a message", () => {
         expect(toggle()?.textContent?.trim()).toBe("Show as text");
     });
 
-    it("hides the link preview when the first link is a card's own", async () => {
-        setEnv();
-        draw(messageWith().message);
-        await tick();
-        expect(target.querySelector('[data-testid="linkPreviewProbe"]')).toBeNull();
+    it("gives the preview nothing to draw from a card's own links, which are sent without one", () => {
+        expect(reply.body).toContain("<https://lumo-store.example/fold>");
+        expect(previewedLinkOf(reply.body)).toBeUndefined();
     });
 
     it("keeps the link preview when the first link is in the words", async () => {
