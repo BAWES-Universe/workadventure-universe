@@ -66,7 +66,7 @@ const items = [{ name: 'a.pdf', state: 'reviewed' as const, reason: null, note: 
 afterEach(() => clearReviewStops(BOT, person.uuid));
 
 describe('the review cards of a direct-message reply', () => {
-    it('shows what was found under the first words, then the progress, and keeps the finished card and notes for after the words', async () => {
+    it('shows how far it is at once, and keeps the finished card and notes for after the words', async () => {
         const { out, shown } = await reply(async function* () {
             yield news({ kind: 'start', review: view({ reviewed: 0 }) });
             yield { content: 'I found 2 files.', done: false };
@@ -75,7 +75,7 @@ describe('the review cards of a direct-message reply', () => {
             yield news({ kind: 'end', review: finished });
             yield { content: 'Done.', done: true };
         });
-        expect(shown).toEqual(['words', 'found:running', 'progress:running', 'found:finished', 'progress:finished']);
+        expect(shown).toEqual(['progress:running', 'words', 'progress:running', 'progress:finished']);
         expect(out.reviewDone.cards.map((update: ReviewCardUpdate) => update.card.card)).toEqual(['finished']);
         expect(out.reviewDone.notes).toEqual([expect.stringContaining('# pack.zip')]);
     });

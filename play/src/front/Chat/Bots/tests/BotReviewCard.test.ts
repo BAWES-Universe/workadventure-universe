@@ -1,10 +1,10 @@
 /**
- * The cards of a long file review (mock "File handoff", pictures 1, 3, 4 and 6): what was found, how far it is with Stop, the finished
- * review with each problem linked to its place, and not finished. English and Arabic come from the real strings.
+ * The cards of a long file review (mock "File handoff", redrawn 25 Dec): how far it is with Stop, the finished review with how many files
+ * are fine, need a look or were not read and each problem linked to its place, and not finished. English and Arabic come from the real strings.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
-import { writable } from "svelte/store";
+import { get, writable } from "svelte/store";
 import JSZip from "jszip";
 import type { ReviewCard } from "@workadventure/shared-utils/src/ReviewCard";
 
@@ -26,13 +26,13 @@ vi.mock("../../../FileViewer/openFileViewer", () => viewer);
 
 import { zipNameText } from "@workadventure/shared-utils/src/ZipNames";
 import BotReviewCard from "../BotReviewCard.svelte";
-import { readBotReview } from "../BotReview";
+import { readBotReview, retiredReviews } from "../BotReview";
 import { memberNamed, openReviewPlace } from "../openReviewPlace";
 import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "../ReplyCards/replyCardsContext";
 
 const base: ReviewCard = {
     v: 1,
-    card: "found",
+    card: "progress",
     review: "rev-1",
     file: { name: "review-pack.zip", bytes: 2_400_000, archive: true },
     state: "running",
@@ -44,6 +44,8 @@ const base: ReviewCard = {
         { name: "Budget 2019.doc", reason: "old_format" },
     ],
     cantReadMore: 0,
+    flagged: 0,
+    toLook: 0,
     notYet: [],
     notYetMore: 0,
     problems: [],
@@ -98,41 +100,61 @@ function words(): string {
     for (let node = walker.nextNode(); node; node = walker.nextNode()) pieces.push(node.textContent ?? "");
     return pieces.join(" ").replace(/\s+/g, " ").trim();
 }
+/** The row of the finished card that opens a problem's place. */
+const row = (problem: string) =>
+    Array.from(target.querySelectorAll<HTMLElement>("[data-testid=botReviewProblem] button")).find(
+        (one) => one.querySelector(".t")?.textContent?.trim() === problem
+    );
 const button = (label: string) =>
     Array.from(target.querySelectorAll("button")).find((one) => one.textContent?.trim() === label);
 
 describe("the review cards", () => {
-    it("tells found, read here and reviewed apart, and says why each unread file cannot be read", () => {
-        draw(base);
-        expect(words()).toContain("review-pack.zip");
-        expect(words()).toContain("Found 12 files");
-        expect(words()).toContain("Read here 10 files");
-        expect(words()).toContain("Reviewed 0 of 10 · starting now");
-        expect(words()).toContain("Salaries.xlsx · locked. Send an unlocked copy. Never type a password here.");
-        expect(words()).toContain(
-            "Budget 2019.doc · old Word file. Send it as .docx or PDF, or I can try my computer."
-        );
-        expect(target.querySelector("button")).toBeNull();
-    });
+    const done: ReviewCard = {
+        ...base,
+        card: "finished",
+        state: "finished",
+        found: 10,
+        readHere: 9,
+        reviewed: 9,
+        flagged: 2,
+        toLook: 2,
+        cantRead: [{ name: "Scans.7z", reason: "other" }],
+        problems: [
+            { file: "Supplier-A.pdf", path: "contracts/Supplier-A.pdf", text: "Total doesn't add up", page: 3 },
+            { file: "Prices.xlsx", path: "Prices.xlsx", text: "Same item, two prices", tab: 2 },
+        ],
+    };
 
-    it("shows how far the review is, updates in place, and Stop sends the review and the card only", async () => {
+    it("works as one card: a ring with how far it is, the file it is on, one quiet line and Stop", async () => {
         const { actions, stopReview, send } = actionsWith();
-        const review = draw(
-            { ...base, card: "progress", reviewed: 6, cantRead: [], now: "Supplier-G contract.docx" },
-            actions
-        );
-        expect(words()).toContain("Reviewing review-pack.zip");
-        expect(words()).toContain("6 of 10 reviewed · notes kept as I go");
-        expect(words()).toContain("Next: Supplier-G contract.docx");
-        expect(target.querySelector("[role=progressbar]")?.getAttribute("aria-valuenow")).toBe("6");
-        review.set({ ...base, card: "progress", reviewed: 7, cantRead: [] });
+        const review = draw({ ...base, readHere: 10, reviewed: 4, toLook: 1, now: "Supplier-E.pdf" }, actions);
+        expect(words()).toContain("4/10");
+        expect(words()).toContain("Checking your files");
+        expect(words()).toContain("Reading Supplier-E.pdf");
+        expect(words()).toContain("1 thing to look at so far");
+        // What could not be read waits for the finished card
+        expect(words()).not.toContain("Salaries.xlsx");
+        expect(target.querySelector("[role=progressbar]")?.getAttribute("aria-valuenow")).toBe("4");
+        expect(target.querySelectorAll("button")).toHaveLength(1);
+        review.set({ ...base, reviewed: 5, toLook: 0 });
         await tick();
-        expect(words()).toContain("7 of 10 reviewed");
+        expect(words()).toContain("5/10");
+        expect(words()).toContain("Nothing to look at so far");
         button("Stop")?.click();
         await tick();
         expect(stopReview).toHaveBeenCalledWith("rev-1", "$card");
         expect(send).not.toHaveBeenCalled();
         expect(button("Stopping…")?.disabled).toBe(true);
+    });
+
+    it("says it is finished, with nothing to stop, until the finished card takes its place", async () => {
+        const review = draw({ ...base, reviewed: 9, readHere: 10 });
+        review.set({ ...base, reviewed: 10, readHere: 10, state: "finished" });
+        await tick();
+        expect(words()).toContain("10/10");
+        expect(words()).toContain("Review finished");
+        expect(words()).not.toContain("so far");
+        expect(target.querySelector("button")).toBeNull();
     });
 
     it("offers Stop again when nothing changed for ten seconds", async () => {
@@ -161,7 +183,7 @@ describe("the review cards", () => {
         };
         draw(stopped);
         expect(words()).toContain("Review not finished");
-        expect(words()).toContain("Reviewed 6 of 10");
+        expect(words()).toContain("6/10");
         expect(words()).toContain("Not yet G.docx, H.docx and 2 more");
         expect(words()).toContain("Can't read here 2 files (locked, old Word)");
         expect(target.querySelector("button")).toBeNull();
@@ -177,32 +199,16 @@ describe("the review cards", () => {
         expect(button("Report so far")?.disabled).toBe(true);
     });
 
-    it("finished: names what was not checked and links each problem to its page or tab", async () => {
-        draw({
-            ...base,
-            card: "finished",
-            state: "finished",
-            reviewed: 11,
-            cantRead: [{ name: "Salaries.xlsx", reason: "locked" }],
-            problems: [
-                { file: "Supplier-B.pdf", path: "contracts/Supplier-B.pdf", text: "no sign-off date", page: 4 },
-                { file: "Prices 2026.xlsx", path: "Prices 2026.xlsx", text: "tab Q3 is empty", tab: 3 },
-                { file: "Budget.docx", path: "Budget.docx", text: "two totals differ", onComputer: true },
-            ],
-            problemsMore: 4,
-        });
-        expect(words()).toContain("Review finished");
-        expect(words()).toContain("Reviewed 11 of 12");
-        expect(words()).toContain("Not checked Salaries.xlsx · locked");
-        expect(words()).toContain("Supplier-B.pdf · no sign-off date · page 4");
-        expect(words()).toContain("read on my computer");
-        expect(words()).toContain("and 4 more in review-notes.md");
-        expect(button("page 4")?.getAttribute("aria-label")).toBe("Open Supplier-B.pdf, page 4");
-        expect(button("tab 3")).toBeDefined();
-        expect(button("open file")).toBeDefined();
+    it("finished: how many are fine, need a look and were not read, then each problem with its place", async () => {
+        draw(done);
+        expect(words()).toContain("7 fine 2 to fix 1 not read");
+        expect(words()).toContain("Total doesn't add up Supplier-A.pdf, page 3");
+        expect(words()).toContain("Same item, two prices Prices.xlsx, tab 2");
+        expect(words()).toContain("Couldn't open Scans.7z Send it as a ZIP and I'll read it");
+        expect(target.querySelectorAll("button[type=button]")).toHaveLength(2);
 
         const zip = new JSZip();
-        zip.file("contracts/Supplier-B.pdf", "pdf bytes");
+        zip.file("contracts/Supplier-A.pdf", "pdf bytes");
         const bytes = await zip.generateAsync({ type: "arraybuffer" });
         vi.stubGlobal(
             "fetch",
@@ -210,11 +216,67 @@ describe("the review cards", () => {
         );
         // jsdom has no blob: addresses
         URL.createObjectURL = vi.fn(() => "blob:member");
-        button("page 4")?.click();
+        row("Total doesn't add up")?.click();
         await vi.waitFor(() => expect(viewer.openChatFileInViewer).toHaveBeenCalledTimes(1));
         expect(viewer.openChatFileInViewer).toHaveBeenCalledWith(
-            expect.objectContaining({ url: "blob:member", name: "Supplier-B.pdf", start: { page: 4 } })
+            expect.objectContaining({ url: "blob:member", name: "Supplier-A.pdf", start: { page: 3 } })
         );
+    });
+
+    it("finished: a file with no page or tab is named alone, and the counts of what is not listed are kept", () => {
+        draw({
+            ...done,
+            cantRead: [],
+            problems: [{ file: "Budget.docx", path: "Budget.docx", text: "two totals differ", onComputer: true }],
+            problemsMore: 4,
+        });
+        expect(words()).toContain("two totals differ Budget.docx · read on my computer");
+        expect(words()).toContain("and 4 more in review-notes.md");
+        expect(words()).toContain("0 not read");
+    });
+
+    it("offers Send beside a file another copy would fix, and it opens the message box's picker", async () => {
+        const pickFiles = vi.fn();
+        const { actions, send } = actionsWith({ pickFiles });
+        draw(
+            {
+                ...done,
+                problems: [],
+                cantRead: [
+                    { name: "Salaries.xlsx", reason: "locked" },
+                    { name: "clip.bin", reason: "other" },
+                ],
+            },
+            actions
+        );
+        expect(words()).toContain("Send an unlocked copy. Never type a password here.");
+        expect(words()).toContain("Couldn't open clip.bin I can't read it here");
+        expect(target.querySelectorAll("button")).toHaveLength(1);
+        button("Send")?.click();
+        await tick();
+        expect(pickFiles).toHaveBeenCalledTimes(1);
+        expect(send).not.toHaveBeenCalled();
+        expect(words()).not.toContain("You can't send files");
+        pickFiles.mockReturnValue(false);
+        button("Send")?.click();
+        await tick();
+        expect(words()).toContain("You can't send files in this chat.");
+    });
+
+    it("when nothing in the file can be read, says what to send instead", () => {
+        draw({
+            ...base,
+            state: "stopped",
+            found: 2,
+            readHere: 0,
+            ask: true,
+        });
+        expect(words()).toContain("Couldn't open Salaries.xlsx");
+        expect(words()).toContain("Send it as .docx or PDF, or I can try my computer");
+        expect(button("Continue review")).toBeUndefined();
+        // No count of zero above them, and no tiles of nothing
+        expect(target.querySelector("[role=progressbar]")).toBeNull();
+        expect(words()).not.toContain("fine");
     });
 
     it("says so when the file is not in this chat's loaded messages", async () => {
@@ -228,7 +290,7 @@ describe("the review cards", () => {
             },
             actions
         );
-        button("page 1")?.click();
+        row("x")?.click();
         await vi.waitFor(() => expect(words()).toContain("I can't open that file from here."));
         expect(viewer.openChatFileInViewer).not.toHaveBeenCalled();
     });
@@ -254,7 +316,7 @@ describe("the review cards", () => {
             },
             actions
         );
-        button("page 1")?.click();
+        row("x")?.click();
         await vi.waitFor(() => expect(words()).toContain("I can't open that part of the file here."));
     });
 
@@ -267,7 +329,7 @@ describe("the review cards", () => {
     it("is drawn in Arabic from the Arabic strings", () => {
         strings = "ar-SA";
         draw({ ...base, card: "progress", reviewed: 6, cantRead: [] });
-        expect(words()).toContain("تمت مراجعة 6 من 10");
+        expect(words()).toContain("جارٍ فحص ملفاتك");
         expect(button("إيقاف")).toBeDefined();
     });
 });
@@ -381,5 +443,28 @@ describe("a review card in a message", () => {
         expect(readBotReview(bot, { ...content, msgtype: "m.text" })).toBeUndefined();
         expect(readBotReview(bot, content)?.alone).toBeUndefined();
         expect(readBotReview(bot, { ...content, "universe.review": { ...base, alone: true } })?.alone).toBe(true);
+    });
+});
+
+describe("the chat's lines", () => {
+    it("leaves out the counting message once that review's finished card is in the chat, and not before", () => {
+        const counting = writable<ReviewCard | undefined>(base);
+        const other = writable<ReviewCard | undefined>({ ...base, review: "rev-2", state: "finished" });
+        const done = writable<ReviewCard | undefined>(undefined);
+        const seen: string[][] = [];
+        const stop = retiredReviews([
+            { id: "$words" },
+            { id: "$counting", review: counting },
+            { id: "$other", review: other },
+            { id: "$done", review: done },
+        ]).subscribe((ids) => seen.push([...ids]));
+        counting.set({ ...base, reviewed: 3 });
+        counting.set({ ...base, state: "finished" });
+        expect(seen).toEqual([[]]);
+        done.set({ ...base, card: "finished", state: "finished" });
+        counting.set({ ...base, state: "finished" });
+        stop();
+        expect(seen).toEqual([[], ["$counting"]]);
+        expect(get(retiredReviews([{ id: "$words" }])).size).toBe(0);
     });
 });

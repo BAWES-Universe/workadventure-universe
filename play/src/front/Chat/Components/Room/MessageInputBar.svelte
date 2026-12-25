@@ -862,6 +862,13 @@
         focusMessageInputAtEnd();
     }
 
+    /** The paperclip, opened from elsewhere in the chat. Call it from the person's own tap: browsers open a picker for nothing else. */
+    export function openFilePicker(): boolean {
+        if (textOnly || !fileAttachementEnabled || !fileInputElement) return false;
+        fileInputElement.click();
+        return true;
+    }
+
     export function handleFiles(event: CustomEvent<FileList>) {
         if (textOnly) return;
         const incoming = [...event.detail];

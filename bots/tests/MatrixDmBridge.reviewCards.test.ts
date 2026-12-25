@@ -102,6 +102,17 @@ describe('the review cards in a direct chat', () => {
         expect(client.sendText.mock.invocationCallOrder[0]).toBeLessThan(client.sendMessage.mock.invocationCallOrder[2]);
     });
 
+    it('still sends the finished card and the notes when the words cannot be sent', async () => {
+        const client = makeClient();
+        client.sendText.mockRejectedValueOnce(new Error('refused'));
+        const deps = makeDeps();
+        deps.reply = vi.fn(reviewing(true));
+        await new MatrixDmBridge(config, client, deps).onEvent(message('check all of these'));
+        const sent = contents(client);
+        expect(sent.filter((content) => content['universe.review']?.card === 'finished')).toHaveLength(1);
+        expect(sent.filter((content) => content['universe.review.notes'])).toHaveLength(1);
+    });
+
     it('marks the finished card to be told about when the Brick said no words with it, and not otherwise', async () => {
         for (const words of ['', 'Done reviewing.']) {
             const client = makeClient();
@@ -113,10 +124,10 @@ describe('the review cards in a direct chat', () => {
         }
     });
 
-    it('with no words and only what was found, tells the person once, and a reply of only cards is proved answered', async () => {
-        const found = (await (async () => {
+    it('with no words and only one card, tells the person once, and a reply of only cards is proved answered', async () => {
+        const finishedOnly = (await (async () => {
             const reviews = new ReplyReviews();
-            reviews.heard({ kind: 'start', review: view({ reviewed: 0 }) });
+            reviews.heard({ kind: 'end', review: view({ status: 'finished', reviewed: 2, notYet: [] }) });
             return reviews.end().done;
         })())!;
         const whole = (await (async () => {
@@ -125,7 +136,7 @@ describe('the review cards in a direct chat', () => {
             reviews.heard({ kind: 'end', review: view({ status: 'finished', reviewed: 2, notYet: [] }) });
             return reviews.end().done;
         })())!;
-        for (const reviewDone of [found, whole]) {
+        for (const reviewDone of [finishedOnly, whole]) {
             const client = makeClient();
             const deps = makeDeps();
             deps.reply = vi.fn(async () => ({ text: '', media: [], reviewDone }));

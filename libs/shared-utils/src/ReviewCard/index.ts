@@ -1,6 +1,6 @@
 /**
- * The cards of a long review of one chat file (file reading, step 8; mock "File handoff", pictures 1, 3, 4 and 6, approved 6 Dec 2026):
- * what was found, how far it got (with Stop), and the finished review with each problem and where it is.
+ * The cards of a long review of one chat file (file reading, step 8; mock "File handoff", approved 6 Dec 2026, and its redraw approved
+ * 25 Dec 2026): how far it got (with Stop), and the finished review with how many files are fine, how many need a look and each one's place.
  *
  * They sit beside the reply cards (`ReplyCards`) and follow the same rules: written by the bot server only, one version, read strictly, every
  * field one line of plain text, anything odd shows as the message's plain words instead. Unlike a reply card, which is fixed when sent, a review
@@ -16,8 +16,8 @@ export const REVIEW_STOP_EVENT = "universe.review.stop";
 export const REVIEW_NOTES_FIELD = "universe.review.notes";
 export const REVIEW_CARD_VERSION = 1;
 
-/** `found`: what is in the file. `progress`: how far the review is. `finished`: what it found. */
-export type ReviewCardKind = "found" | "progress" | "finished";
+/** `progress`: how far the review is (gone from view once it is finished). `finished`: what it found. */
+export type ReviewCardKind = "progress" | "finished";
 export type ReviewCardState = "running" | "finished" | "stopped";
 export type ReviewCantReadReason = "locked" | "old_format" | "too_big" | "damaged" | "other";
 export type ReviewStopReason =
@@ -70,6 +70,10 @@ export interface ReviewCard {
     now?: string;
     cantRead: { name: string; reason: ReviewCantReadReason }[];
     cantReadMore: number;
+    /** Files gone through that have at least one problem: the others gone through are fine. */
+    flagged: number;
+    /** Problems found so far. */
+    toLook: number;
     notYet: string[];
     notYetMore: number;
     problems: ReviewProblemLine[];
@@ -87,7 +91,7 @@ export interface ReviewCard {
     at?: number;
 }
 
-const KINDS: readonly string[] = ["found", "progress", "finished"];
+const KINDS: readonly string[] = ["progress", "finished"];
 const STATES: readonly string[] = ["running", "finished", "stopped"];
 const REASONS: readonly string[] = ["locked", "old_format", "too_big", "damaged", "other"];
 const STOPS: readonly string[] = [
@@ -150,6 +154,8 @@ export function parseReviewCard(value: unknown): ReviewCard | undefined {
     const found = count(field.found);
     const readHere = count(field.readHere);
     const reviewed = count(field.reviewed);
+    const flagged = count(field.flagged);
+    const toLook = count(field.toLook);
     const cantReadMore = count(field.cantReadMore);
     const notYetMore = count(field.notYetMore);
     const problemsMore = count(field.problemsMore);
@@ -188,6 +194,8 @@ export function parseReviewCard(value: unknown): ReviewCard | undefined {
         found === undefined ||
         readHere === undefined ||
         reviewed === undefined ||
+        flagged === undefined ||
+        toLook === undefined ||
         cantReadMore === undefined ||
         notYetMore === undefined ||
         problemsMore === undefined ||
@@ -210,6 +218,8 @@ export function parseReviewCard(value: unknown): ReviewCard | undefined {
         ...(now ? { now } : {}),
         cantRead,
         cantReadMore,
+        flagged,
+        toLook,
         notYet,
         notYetMore,
         problems,

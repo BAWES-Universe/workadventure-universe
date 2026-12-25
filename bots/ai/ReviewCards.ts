@@ -1,9 +1,9 @@
 /**
- * The cards of a long review (file reading, step 8; mock "File handoff", pictures 1, 3, 4 and 6, approved 6 Dec 2026), made from Orbit's record of
- * the review and from nothing else. `libs/shared-utils/src/ReviewCard` is the shape both the bot server and the game read.
+ * The cards of a long review (file reading, step 8; mock "File handoff", approved 6 Dec 2026, and its redraw approved 25 Dec 2026), made from
+ * Orbit's record of the review and from nothing else. `libs/shared-utils/src/ReviewCard` is the shape both the bot server and the game read.
  *
- * In one reply the person gets: what was found (when a review begins), how far it is (from the first file reviewed, or at once when it carries on;
- * updated in place, with Stop), and, after the Brick's words, the finished card with the notes file. A review that did not finish keeps the
+ * In one reply the person gets: how far it is (at once when a review begins or carries on; updated in place, with Stop), and, after the Brick's
+ * words, the finished card with the notes file, which takes that card's place. A review that did not finish keeps the
  * question card it already had ("Continue review" / "Report so far"); when a reply ends with no such card, the progress card offers the two itself.
  *
  * A tap on "Stop" ends the review in Orbit at once (`server/index.ts`) and is marked here, so the reply that is still running does not go on with it.
@@ -73,9 +73,14 @@ export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { 
     const problems: ReviewProblemLine[] = [];
     let listed = 0;
     let counted = 0;
+    let flagged = 0;
+    let toLook = 0;
     for (const item of review.items) {
         if (item.state !== 'reviewed') continue;
         counted += unlisted(item);
+        const found = Math.max(item.findings, item.problems.length);
+        toLook += found;
+        if (found > 0) flagged += 1;
         for (const problem of item.problems) {
             const text = safe(problem.text);
             if (!text) continue;
@@ -106,6 +111,8 @@ export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { 
         at: Date.now(),
         cantRead: cantRead.slice(0, REVIEW_CANT_READ_MAX),
         cantReadMore: Math.max(0, cantRead.length - REVIEW_CANT_READ_MAX),
+        flagged,
+        toLook,
         notYet: notYet.slice(0, REVIEW_NOT_YET_MAX),
         notYetMore: Math.max(0, notYet.length - REVIEW_NOT_YET_MAX),
         // Only the finished card lists them: a card updated after every file stays small
@@ -120,7 +127,6 @@ export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { 
 
 /** The message's plain words, for an app that does not draw the card: names, numbers and marks only, so they read the same in every language. */
 export function reviewCardBody(card: ReviewCard): string {
-    if (card.card === 'found') return `📦 ${card.file.name} · ${card.found} / ${card.readHere} / ${card.reviewed}`;
     const mark = card.state === 'finished' ? '✓ ' : card.state === 'stopped' ? '⏸ ' : '';
     const of = card.card === 'finished' ? card.found : card.readHere;
     const head = `${mark}${card.file.name} · ${card.reviewed} / ${of}`;
@@ -164,9 +170,6 @@ export interface ReviewDone {
 interface Tracked {
     review: ReviewView;
     computer: boolean;
-    /** The "found" card waits for the Brick's first words, so it comes under them. */
-    foundWaits: boolean;
-    found: boolean;
     progress: boolean;
     asked: boolean;
 }
@@ -183,7 +186,7 @@ export class ReplyReviews {
         const { review } = news;
         let tracked = this.reviews.get(review.id);
         if (!tracked) {
-            tracked = { review, computer: false, foundWaits: false, found: false, progress: false, asked: false };
+            tracked = { review, computer: false, progress: false, asked: false };
             this.reviews.set(review.id, tracked);
         }
         // Two notes kept side by side can answer out of order: the one that has seen fewer files is the older one
@@ -193,26 +196,13 @@ export class ReplyReviews {
         tracked.asked = tracked.asked || news.asked === true;
         // Tapped "Stop": the card already says so, and a note still on its way must not set it running again
         if (review.status === 'running' && this.tappedStop(review)) return [];
-        if (news.kind === 'start') {
-            // Carrying on shows how far it already is (picture 6); a new review shows what was found (picture 1), under the words that say it
-            if (news.resumed && review.reviewed > 0) {
-                tracked.progress = true;
-                return [this.update(review, 'progress')];
-            }
-            tracked.foundWaits = true;
-            return [];
-        }
-        if (news.kind === 'note') {
-            const found = this.release(tracked);
+        // One card while it works, from the start: how far it is, with Stop
+        if (news.kind === 'start' || news.kind === 'note') {
+            if (tracked.review.status !== 'running') return [];
             tracked.progress = true;
-            return [...found, this.update(tracked.review, 'progress')];
+            return [this.update(tracked.review, 'progress', tracked.computer)];
         }
         return [];
-    }
-
-    /** The Brick said something: a card that waited for its words goes under them now. */
-    spoke(): ReviewCardUpdate[] {
-        return [...this.reviews.values()].flatMap((tracked) => this.release(tracked));
     }
 
     /**
@@ -228,7 +218,7 @@ export class ReplyReviews {
 
     /**
      * The reply is over (or failed): `updates` leaves no card saying it is still working; `done` is what comes after the Brick's words, the card of a
-     * finished review with its notes, and a card that still waited for words.
+     * finished review with its notes.
      */
     end(failed = false): { updates: ReviewCardUpdate[]; done?: ReviewDone } {
         const updates: ReviewCardUpdate[] = [];
@@ -237,27 +227,18 @@ export class ReplyReviews {
         for (const tracked of this.reviews.values()) {
             const why = this.tappedStop(tracked.review) ? 'you_stopped' : failed ? 'connection' : 'unfinished';
             const review: ReviewView = tracked.review.status === 'running' ? { ...tracked.review, status: 'stopped', stopReason: why } : tracked.review;
-            if (tracked.foundWaits && !failed) cards.push(this.update(review, 'found', tracked.computer));
-            if (tracked.found) updates.push(this.update(review, 'found', tracked.computer));
             // With no question card, a review that did not finish offers "Continue review" and "Report so far" itself
             // Nothing to continue or report when no file was read and none is left (every one of them can't be read)
             const more = review.notYet.length > 0 || review.reviewed > 0;
-            if (tracked.progress) updates.push(this.update(review, 'progress', false, review.status === 'stopped' && !tracked.asked && more));
+            if (tracked.progress) updates.push(this.update(review, 'progress', tracked.computer, review.status === 'stopped' && !tracked.asked && more));
             // A review Orbit holds as finished is shown as such even when the Brick's last words failed: the findings are not lost with them
             if (review.status === 'finished') {
-                cards.push(this.update(review, 'finished'));
+                cards.push(this.update(review, 'finished', tracked.computer));
                 notes.push(reviewNotesFile(review));
             }
         }
         this.reviews.clear();
         return { updates, ...(cards.length ? { done: { cards, ...(notes.length ? { notes } : {}) } } : {}) };
-    }
-
-    private release(tracked: Tracked): ReviewCardUpdate[] {
-        if (!tracked.foundWaits) return [];
-        tracked.foundWaits = false;
-        tracked.found = true;
-        return [this.update(tracked.review, 'found', tracked.computer)];
     }
 
     private update(review: ReviewView, kind: ReviewCardKind, computer = false, ask = false): ReviewCardUpdate {

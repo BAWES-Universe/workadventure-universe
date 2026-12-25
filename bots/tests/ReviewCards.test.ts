@@ -71,26 +71,18 @@ describe('a card made from the record', () => {
 describe('the cards of one reply', () => {
     const kinds = (updates: Array<{ card: { card: string; state: string; ask?: true; stopReason?: string } }>) => updates.map((u) => `${u.card.card}:${u.card.state}${u.card.ask ? ':ask' : ''}${u.card.stopReason ? `:${u.card.stopReason}` : ''}`);
 
-    it('shows what was found under the first words, then how far it is, then the finished card with the notes', () => {
+    it('shows how far it is at once, then the finished card with the notes, which takes its place', () => {
         const reviews = new ReplyReviews();
-        expect(reviews.heard({ kind: 'start', review: view() })).toEqual([]);
-        expect(kinds(reviews.spoke())).toEqual(['found:running']);
-        expect(reviews.spoke()).toEqual([]);
+        expect(kinds(reviews.heard({ kind: 'start', review: view() }))).toEqual(['progress:running']);
         expect(kinds(reviews.heard({ kind: 'note', review: view({ reviewed: 1 }) }))).toEqual(['progress:running']);
         reviews.heard({ kind: 'end', review: finished });
         const ended = reviews.end();
-        expect(kinds(ended.updates)).toEqual(['found:finished', 'progress:finished']);
+        expect(kinds(ended.updates)).toEqual(['progress:finished']);
         expect(kinds(ended.done?.cards ?? [])).toEqual(['finished:finished']);
         expect(ended.done?.notes).toEqual([expect.stringContaining('# review-pack.zip')]);
     });
 
-    it('with no words before the first note, the found card still comes first', () => {
-        const reviews = new ReplyReviews();
-        reviews.heard({ kind: 'start', review: view() });
-        expect(kinds(reviews.heard({ kind: 'note', review: view({ reviewed: 1 }) }))).toEqual(['found:running', 'progress:running']);
-    });
-
-    it('carrying on shows how far it already is, not what was found again', () => {
+    it('carrying on shows how far it already is', () => {
         const reviews = new ReplyReviews();
         expect(kinds(reviews.heard({ kind: 'start', resumed: true, review: view({ reviewed: 6 }) }))).toEqual(['progress:running']);
     });

@@ -2966,6 +2966,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         };
         let typingTimer: NodeJS.Timeout | undefined = setTimeout(startTyping, TYPING_DELAY_MS);
         let answered = false;
+        // A finished review's cards and notes that have not been sent yet: they still go when the words before them fail
+        let reviewUnsent: (() => Promise<void>) | undefined;
         let stepsSent: Promise<void> = Promise.resolve();
         let stepsEventId: string | undefined;
         // The cards of a long review: sent once each, then updated in place, in order
@@ -3192,6 +3194,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Checked right before the words go: a third person who joined while the reply was made must never get a note's take-back key or the
             // person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them. The pictures event that follows
             // carries only picture references, never a word or a note field
+            // Set before the words go: should they fail, what a finished review found still goes (each send checks the room is still theirs)
+            reviewUnsent = async () => {
+                for (const update of reply.reviewDone?.cards ?? []) await sendReviewCard(update);
+                for (const notes of reply.reviewDone?.notes ?? []) await this.sendReviewNotes(botId, botUserId, event.room_id, person.matrixUserId, notes, out);
+            };
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
             if (reply.roomLink && reply.text) {
@@ -3324,6 +3331,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             };
             // A review's cards come after the Brick's words: the finished review and its notes file (and "what was found", when no words came before)
             // With no words from the Brick, the last of these cards (the finished one, or "what was found") is what tells the person, once
+            reviewUnsent = undefined;
             for (const [index, update] of reviewCards.entries()) {
                 const tells = !reply.text && index === reviewCards.length - 1;
                 await landed(await sendReviewCard(tells ? { ...update, card: { ...update.card, alone: true } } : update));
@@ -3418,6 +3426,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (error instanceof PaidFenceError) throw error;
             console.error(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}:`, error?.message ?? error);
             await couldNotAnswer(config);
+            await reviewUnsent?.().catch((failed: any) => console.warn(`[MatrixDmBridge] Could not send a finished review from bot ${botId}:`, failed?.message ?? failed));
         } finally {
             clearTimeout(typingTimer);
             clearInterval(typingRefresh);

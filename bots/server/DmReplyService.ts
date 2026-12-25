@@ -776,7 +776,6 @@ export class DmReplyService extends BaseBehavior {
                     const interim = withoutRoomCardMark(parseEmotionsFromResponse(fullMessage).cleanedResponse);
                     if (interim) {
                         await hooks.onInterimMessage?.(interim, usedReviewNotes);
-                        await showReviews(reviews.spoke());
                     }
                     if (chunk.toolSteps?.length) {
                         showSteps ??= await this.shouldShowToolCalls(botId);

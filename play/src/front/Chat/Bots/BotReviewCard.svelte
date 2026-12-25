@@ -11,11 +11,12 @@
     import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "./ReplyCards/replyCardsContext";
     import { openReviewPlace } from "./openReviewPlace";
     import { STEPS_STALE_AFTER_MS } from "./BotSteps";
+    import { IconChevronRight, IconFile, IconFileTypeDoc, IconFileTypePdf, IconFileTypeXls, IconLock } from "@wa-icons";
 
     /**
-     * A long file review's card (mock "File handoff", pictures 1, 3, 4 and 6): what was found, how far the review is (with
-     * Stop), or what it found, each problem linked to its place. Every number and name is from the card, which the bot
-     * server writes from the review's record and updates in place.
+     * A long file review's card (mock "File handoff", redrawn 25 Dec): while it works, a ring with how far it is, one quiet
+     * line and Stop; when it is done, how many files are fine, need a look or were not read, each problem linked to its
+     * place. Every number and name is from the card, which the bot server writes from the review's record and updates in place.
      */
     export let review: Readable<ReviewCard | undefined>;
     /** The message the card is in: a tap on Stop says which card it was. */
@@ -126,23 +127,49 @@
         }
     }
 
-    function placeOf(texts: TranslationFunctions, problem: ReviewProblemLine): string {
+    /** Where a problem is, as words, or nothing when only the file is known. */
+    function placeOf(texts: TranslationFunctions, problem: ReviewProblemLine): string | undefined {
         if (problem.page) return texts.chat.reviewCard.page({ page: problem.page });
         if (problem.tab) return texts.chat.reviewCard.tab({ tab: problem.tab });
-        return texts.chat.reviewCard.openFile();
+        return undefined;
     }
 
-    /** The line under a file that cannot be read: why, and what to do. */
-    function whyLong(texts: TranslationFunctions, reason: ReviewCantReadReason, name: string, computer: boolean) {
-        const words = texts.chat.reviewCard.why;
+    function whereOf(texts: TranslationFunctions, problem: ReviewProblemLine): string {
+        const place = placeOf(texts, problem);
+        return place ? texts.chat.reviewCard.fileAt({ file: problem.file, place }) : problem.file;
+    }
+
+    const iconOf = (name: string) => {
+        if (/\.pdf$/i.test(name)) return { icon: IconFileTypePdf, kind: "pdf" };
+        if (/\.(xlsx?|xlsm|csv|tsv|ods)$/i.test(name)) return { icon: IconFileTypeXls, kind: "sheet" };
+        if (/\.(docx?|odt|rtf)$/i.test(name)) return { icon: IconFileTypeDoc, kind: "doc" };
+        return { icon: IconFile, kind: "other" };
+    };
+
+    const ARCHIVE_INSIDE = /\.(7z|rar|tar|tgz|gz|bz2|xz)$/i;
+
+    /** The line under a file that was not read: what to send so that it can be. */
+    function fixOf(texts: TranslationFunctions, reason: ReviewCantReadReason, name: string, computer: boolean) {
+        const words = texts.chat.reviewCard.fix;
         if (reason === "locked") return words.locked();
+        if (reason === "too_big") return words.tooBig();
+        if (ARCHIVE_INSIDE.test(name)) return words.zip();
+        if (reason === "damaged") return words.damaged();
         if (reason === "old_format") {
             if (/\.doc$/i.test(name)) return computer ? words.oldWordComputer() : words.oldWord();
             return computer ? words.oldFormatComputer() : words.oldFormat();
         }
-        if (reason === "too_big") return words.tooBig();
-        if (reason === "damaged") return words.damaged();
         return words.other();
+    }
+
+    /** Whether another copy of a file could be read: then the row offers to send one. */
+    const canSendAgain = (reason: ReviewCantReadReason, name: string): boolean =>
+        reason !== "other" || ARCHIVE_INSIDE.test(name);
+
+    // "Send" did nothing: files can't go in this chat now, and the card says so
+    let cantSend = false;
+    function pickFiles() {
+        if (mayAct()) cantSend = actions?.pickFiles?.() === false;
     }
 
     function whyShort(texts: TranslationFunctions, reason: ReviewCantReadReason, name: string): string {
@@ -161,149 +188,93 @@
         });
     }
 
-    const meterOf = (shown: ReviewCard): number =>
-        shown.readHere > 0 ? Math.min(100, Math.round((shown.reviewed / shown.readHere) * 100)) : 0;
+    /** How far round the ring is, in degrees. */
+    const turnOf = (shown: ReviewCard): number =>
+        shown.readHere > 0 ? Math.min(360, Math.round((shown.reviewed / shown.readHere) * 360)) : 0;
+
+    // Nothing in the file could be read: the card that counted has no more to do than say what to send instead
+    $: nothingReadable = card?.card === "progress" && card.state === "stopped" && card.readHere === 0;
 </script>
 
 {#if card}
-    <section class="card" data-testid="botReviewCard" data-kind={card.card} data-state={card.state}>
-        {#if card.card === "found"}
-            <h4><span aria-hidden="true">{card.file.archive ? "📦" : "📄"}</span><bdi>{card.file.name}</bdi></h4>
-            <dl>
-                <dt>{$LL.chat.reviewCard.found()}</dt>
-                <dd>{$LL.chat.reviewCard.files({ count: card.found })}</dd>
-                <dt>{$LL.chat.reviewCard.readHere()}</dt>
-                <dd>{$LL.chat.reviewCard.files({ count: card.readHere })}</dd>
-                <dt>{$LL.chat.reviewCard.reviewed()}</dt>
-                <dd>
-                    {running && card.reviewed === 0
-                        ? $LL.chat.reviewCard.startingNow({ done: card.reviewed, total: card.readHere })
-                        : $LL.chat.reviewCard.of({ done: card.reviewed, total: card.readHere })}
-                </dd>
-            </dl>
-            {#if card.cantRead.length > 0}
-                <ul class="miss">
-                    {#each card.cantRead as entry, index (index)}
-                        <li>
-                            <span class="dot" aria-hidden="true" /><b><bdi>{entry.name}</bdi></b> ·
-                            {whyLong($LL, entry.reason, entry.name, card.computer === true)}
-                        </li>
-                    {/each}
-                    {#if card.cantReadMore > 0}<li>{$LL.chat.reviewCard.andMore({ count: card.cantReadMore })}</li>{/if}
-                </ul>
-            {/if}
-        {:else if card.card === "finished"}
-            <h4><span aria-hidden="true">✓</span>{$LL.chat.reviewCard.finished()}</h4>
-            <dl>
-                <dt>{$LL.chat.reviewCard.reviewed()}</dt>
-                <dd>{$LL.chat.reviewCard.of({ done: card.reviewed, total: card.found })}</dd>
-                {#if card.cantRead.length > 0}
-                    <dt>{$LL.chat.reviewCard.notChecked()}</dt>
-                    <dd class="plain">
-                        {#each card.cantRead as entry, index (index)}
-                            <span class="line"><bdi>{entry.name}</bdi> · {whyShort($LL, entry.reason, entry.name)}</span
-                            >
-                        {/each}
-                        {#if card.cantReadMore > 0}
-                            <span class="line">{$LL.chat.reviewCard.andMore({ count: card.cantReadMore })}</span>
-                        {/if}
-                    </dd>
-                {/if}
-            </dl>
-            {#if card.problems.length > 0 || card.problemsMore > 0 || card.problemsCounted}
-                <ul class="miss">
-                    {#each card.problems as problem, index (index)}
-                        <li data-testid="botReviewProblem">
-                            • <bdi>{problem.file}</bdi> · <bdi>{problem.text}</bdi> ·
-                            {#if canAct}
-                                <button
-                                    type="button"
-                                    class="lnk"
-                                    aria-label={$LL.chat.reviewCard.openLabel({
-                                        file: problem.file,
-                                        place: placeOf($LL, problem),
-                                    })}
-                                    on:click={() => open(problem)}>{placeOf($LL, problem)}</button
-                                >
-                            {:else}
-                                <span>{placeOf($LL, problem)}</span>
-                            {/if}
-                            {#if problem.onComputer}· {$LL.chat.reviewCard.onComputer()}{/if}
-                        </li>
-                    {/each}
-                    {#if card.problemsMore > 0}
-                        <li>{$LL.chat.reviewCard.moreInNotes({ count: card.problemsMore })}</li>
-                    {/if}
-                    {#if card.problemsCounted}
-                        <li>{$LL.chat.reviewCard.notListed({ count: card.problemsCounted })}</li>
-                    {/if}
-                </ul>
-            {/if}
-            {#if $notHere}
-                <p class="note" role="status">
-                    {$notHere === "file" ? $LL.chat.reviewCard.notHere() : $LL.chat.reviewCard.notInFile()}
-                </p>
-            {/if}
-        {:else}
-            <h4>
-                {#if card.state === "stopped"}
-                    <span aria-hidden="true">⏸</span>{$LL.chat.reviewCard.notFinished()}
-                {:else if card.state === "finished"}
-                    <span aria-hidden="true">✓</span><span
-                        >{$LL.chat.reviewCard.reviewedName({ name: card.file.name })}</span
-                    >
-                {:else}
-                    <span>{$LL.chat.reviewCard.reviewing({ name: card.file.name })}</span>
-                {/if}
-            </h4>
-            {#if card.state === "stopped"}
-                <dl>
-                    <dt>{$LL.chat.reviewCard.reviewed()}</dt>
-                    <dd>{$LL.chat.reviewCard.of({ done: card.reviewed, total: card.readHere })}</dd>
-                    {#if card.notYet.length > 0}
-                        <dt>{$LL.chat.reviewCard.notYet()}</dt>
-                        <dd class="plain">
-                            <bdi>{card.notYet.join(", ")}</bdi>
-                            {#if card.notYetMore > 0}{$LL.chat.reviewCard.andMore({ count: card.notYetMore })}{/if}
-                        </dd>
-                    {/if}
-                    {#if card.cantRead.length > 0}
-                        <dt>{$LL.chat.reviewCard.cantReadHere()}</dt>
-                        <dd class="plain">{cantReadSummary($LL, card)}</dd>
-                    {/if}
-                </dl>
-            {:else}
+    <section
+        class="card"
+        data-testid="botReviewCard"
+        data-kind={card.card}
+        data-state={card.state}
+        aria-label={card.card === "finished" ? $LL.chat.reviewCard.finished() : undefined}
+    >
+        {#if card.card === "progress" && !nothingReadable}
+            <div class="top">
                 <div
-                    class="meter"
+                    class="dial"
                     role="progressbar"
                     aria-valuemin="0"
                     aria-valuemax={card.readHere}
                     aria-valuenow={card.reviewed}
                     aria-label={$LL.chat.reviewCard.progress({ done: card.reviewed, total: card.readHere })}
+                    style="--turn: {turnOf(card)}deg"
                 >
-                    <i style="width: {meterOf(card)}%" />
+                    <span aria-hidden="true" dir="ltr">{`${card.reviewed}/${card.readHere}`}</span>
                 </div>
-                <p class="ln">
-                    {running
-                        ? $LL.chat.reviewCard.progress({ done: card.reviewed, total: card.readHere })
-                        : $LL.chat.reviewCard.progressDone({ done: card.reviewed, total: card.readHere })}
-                </p>
-                {#if running && card.now}
-                    <p class="ln quiet">{$LL.chat.reviewCard.now({ name: card.now })}</p>
+                <div class="g">
+                    <h4>
+                        {#if card.state === "stopped"}
+                            {$LL.chat.reviewCard.notFinished()}
+                        {:else if card.state === "finished"}
+                            <!-- Seen until the finished card is in the chat, which takes this one's place -->
+                            {$LL.chat.reviewCard.finished()}
+                        {:else if card.file.archive}
+                            {$LL.chat.reviewCard.checking()}
+                        {:else}
+                            {$LL.chat.reviewCard.checkingOne()}
+                        {/if}
+                    </h4>
+                    <p class="sub">
+                        {#if running && card.now}
+                            {$LL.chat.reviewCard.reading({ name: card.now })}
+                        {:else}
+                            <bdi>{card.file.name}</bdi>
+                        {/if}
+                    </p>
+                </div>
+            </div>
+            {#if card.state === "stopped"}
+                {#if card.notYet.length > 0 || card.cantRead.length > 0}
+                    <dl class="part">
+                        {#if card.notYet.length > 0}
+                            <dt>{$LL.chat.reviewCard.notYet()}</dt>
+                            <dd>
+                                <bdi>{card.notYet.join(", ")}</bdi>
+                                {#if card.notYetMore > 0}{$LL.chat.reviewCard.andMore({ count: card.notYetMore })}{/if}
+                            </dd>
+                        {/if}
+                        {#if card.cantRead.length > 0}
+                            <dt>{$LL.chat.reviewCard.cantReadHere()}</dt>
+                            <dd>{cantReadSummary($LL, card)}</dd>
+                        {/if}
+                    </dl>
                 {/if}
-            {/if}
-            {#if running && canAct && messageId}
-                <div class="btns">
-                    <button type="button" class="pill q" disabled={$stopping} on:click={stop}>
-                        {$stopping ? $LL.chat.reviewCard.stopping() : $LL.chat.reviewCard.stop()}
-                    </button>
+            {:else if card.state === "running"}
+                <div class="part foot">
+                    <span class="sub g" data-testid="botReviewToLook">
+                        {card.toLook > 0
+                            ? $LL.chat.reviewCard.toLook({ count: card.toLook })
+                            : $LL.chat.reviewCard.nothingYet()}
+                    </span>
+                    {#if canAct && messageId}
+                        <button type="button" class="pill q" disabled={$stopping} on:click={stop}>
+                            {$stopping ? $LL.chat.reviewCard.stopping() : $LL.chat.reviewCard.stop()}
+                        </button>
+                    {/if}
                 </div>
                 {#if $stopFailed}<p class="note" role="status">{$LL.chat.reviewCard.stopFailed()}</p>{/if}
-            {:else if card.state === "stopped" && card.ask && canAct}
+            {/if}
+            {#if card.state === "stopped" && card.ask && canAct}
                 <div class="btns">
                     <button
                         type="button"
-                        class="pill g"
+                        class="pill g1"
                         disabled={$sending || $sent}
                         on:click={() => say($LL.chat.reviewCard.continueReview())}
                     >
@@ -320,31 +291,153 @@
                 </div>
                 {#if $sendFailed}<p class="note" role="status">{$LL.chat.replyCards.failed()}</p>{/if}
             {/if}
+        {:else if card.card === "finished"}
+            <div class="tiles">
+                <div class="tile fine">
+                    <b>{Math.max(0, card.reviewed - card.flagged)}</b><span>{$LL.chat.reviewCard.tileFine()}</span>
+                </div>
+                <div class="tile fix"><b>{card.flagged}</b><span>{$LL.chat.reviewCard.tileFix()}</span></div>
+                <div class="tile unread">
+                    <b>{card.cantRead.length + card.cantReadMore}</b><span>{$LL.chat.reviewCard.tileNotRead()}</span>
+                </div>
+            </div>
+        {/if}
+        {#if card.card === "finished" || nothingReadable}
+            {#if card.problems.length > 0 || card.cantRead.length > 0}
+                <ul class="rows">
+                    {#each card.problems as problem, index (index)}
+                        {@const file = iconOf(problem.file)}
+                        <li data-testid="botReviewProblem">
+                            <svelte:element
+                                this={canAct ? "button" : "div"}
+                                type={canAct ? "button" : undefined}
+                                class="row"
+                                class:tap={canAct}
+                                on:click={() => canAct && open(problem)}
+                            >
+                                <span class="disc {file.kind}" aria-hidden="true">
+                                    <svelte:component this={file.icon} font-size="20" />
+                                </span>
+                                <span class="g">
+                                    <span class="t"><bdi>{problem.text}</bdi></span>
+                                    <span class="sub">
+                                        <bdi>{whereOf($LL, problem)}</bdi>
+                                        {#if problem.onComputer}· {$LL.chat.reviewCard.onComputer()}{/if}
+                                    </span>
+                                </span>
+                                {#if canAct}
+                                    <span class="chevron" aria-hidden="true"><IconChevronRight font-size="18" /></span>
+                                {/if}
+                            </svelte:element>
+                        </li>
+                    {/each}
+                    {#each card.cantRead as entry, index (index)}
+                        <li class="row" data-testid="botReviewUnread">
+                            <span class="disc other" aria-hidden="true"><IconLock font-size="20" /></span>
+                            <span class="g">
+                                <span class="t">{$LL.chat.reviewCard.couldNotOpen({ name: entry.name })}</span>
+                                <span class="sub">{fixOf($LL, entry.reason, entry.name, card.computer === true)}</span>
+                            </span>
+                            {#if canAct && actions?.pickFiles && canSendAgain(entry.reason, entry.name)}
+                                <button type="button" class="pill q" on:click={pickFiles}>
+                                    {$LL.chat.reviewCard.send()}
+                                </button>
+                            {/if}
+                        </li>
+                    {/each}
+                </ul>
+            {/if}
+            {#if cantSend}<p class="note" role="status">{$LL.chat.reviewCard.cantSend()}</p>{/if}
+            {#if card.cantReadMore > 0}
+                <p class="note">{$LL.chat.reviewCard.andMore({ count: card.cantReadMore })}</p>
+            {/if}
+            {#if card.problemsMore > 0}
+                <p class="note">{$LL.chat.reviewCard.moreInNotes({ count: card.problemsMore })}</p>
+            {/if}
+            {#if card.problemsCounted}
+                <p class="note">{$LL.chat.reviewCard.notListed({ count: card.problemsCounted })}</p>
+            {/if}
+            {#if $notHere}
+                <p class="note" role="status">
+                    {$notHere === "file" ? $LL.chat.reviewCard.notHere() : $LL.chat.reviewCard.notInFile()}
+                </p>
+            {/if}
         {/if}
     </section>
 {/if}
 
 <style>
     .card {
-        width: 300px;
+        width: 340px;
         max-width: calc(100% - 16px);
         margin: 4px 8px 8px;
-        padding: 11px 12px;
-        border-radius: 16px;
-        background: rgba(10, 9, 24, 0.72);
-        box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.3);
+        padding: 16px;
+        border-radius: 20px;
+        background: #211d30;
+        border: 1px solid rgba(167, 139, 250, 0.26);
+        box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.7);
         display: flex;
         flex-direction: column;
-        gap: 7px;
+        gap: 12px;
         color: #eceaf4;
+        overflow-wrap: anywhere;
+    }
+    .g {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+    }
+    h4,
+    .sub,
+    .note {
+        margin: 0;
     }
     h4 {
-        margin: 0;
-        font-size: 14px;
+        font-family: inherit;
+        font-size: 17px;
+        font-weight: 700;
+        line-height: 1.25;
+        letter-spacing: normal;
+        text-transform: none;
+    }
+    .sub {
+        font-size: 13.5px;
+        line-height: 1.38;
+        color: #a9a7bb;
+    }
+    .top {
         display: flex;
-        gap: 8px;
         align-items: center;
-        overflow-wrap: anywhere;
+        gap: 12px;
+    }
+    .dial {
+        flex: none;
+        width: 58px;
+        height: 58px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: conic-gradient(#8f5bff var(--turn), rgba(255, 255, 255, 0.1) 0);
+    }
+    .dial span {
+        width: 46px;
+        height: 46px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: #211d30;
+        font-weight: 700;
+        font-size: 14px;
+    }
+    .part {
+        padding-top: 10px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .foot {
+        display: flex;
+        align-items: center;
+        gap: 10px;
     }
     dl {
         display: grid;
@@ -358,67 +451,99 @@
     }
     dd {
         margin: 0;
-        font-weight: 700;
         min-width: 0;
-        overflow-wrap: anywhere;
     }
-    dd.plain {
-        font-weight: 400;
+    .tiles {
+        display: flex;
+        gap: 8px;
     }
-    .line {
-        display: block;
+    .tile {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 10px 12px;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.05);
     }
-    .miss {
+    .tile b {
+        font-family: "Space Grotesk", sans-serif;
+        font-size: 26px;
+        line-height: 1;
+    }
+    .tile span {
+        font-size: 13.5px;
+        color: #a9a7bb;
+    }
+    .fine b {
+        color: #86efac;
+    }
+    .fix b {
+        color: #ffb27a;
+    }
+    .unread b {
+        color: #c9c4d8;
+    }
+    .rows {
         list-style: none;
         margin: 0;
-        padding: 7px 0 0;
-        border-top: 1px solid #2d2b40;
-        font-size: 12.5px;
-        color: #cfcde0;
-        overflow-wrap: anywhere;
-    }
-    .miss li {
-        margin: 3px 0;
-    }
-    .dot {
-        display: inline-block;
-        width: 8px;
-        height: 8px;
-        margin-inline-end: 4px;
-        border-radius: 50%;
-        background: #f5c26b;
-    }
-    .lnk {
-        /* A tap area of at least 24 x 24 CSS px (WCAG 2.2, 2.5.8) */
-        min-height: 24px;
-        min-width: 24px;
         padding: 0;
+    }
+    .rows > li + li {
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .row {
+        display: flex;
+        align-items: center;
+        gap: 13px;
+        width: 100%;
+        min-height: 62px;
+        padding: 9px 0;
         border: 0;
         background: transparent;
-        color: #c7b3ff;
-        text-decoration: underline;
+        color: inherit;
         font: inherit;
+        text-align: start;
+    }
+    .row.tap {
         cursor: pointer;
     }
-    .meter {
-        height: 6px;
-        border-radius: 9px;
-        background: #2d2b40;
-        overflow: hidden;
+    .t {
+        font-size: 15.5px;
+        line-height: 1.25;
+        font-weight: 700;
     }
-    .meter i {
-        display: block;
-        height: 100%;
-        background: linear-gradient(90deg, #8629fc, #4156f6);
+    .disc {
+        flex: none;
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        display: grid;
+        place-items: center;
     }
-    .ln {
-        margin: 0;
-        font-size: 13px;
-        color: #d4d2e2;
-        overflow-wrap: anywhere;
+    .disc.pdf {
+        color: #ff8a75;
+        background: rgba(255, 138, 117, 0.13);
     }
-    .ln.quiet {
-        color: #a9a7bb;
+    .disc.sheet {
+        color: #4ade80;
+        background: rgba(74, 222, 128, 0.13);
+    }
+    .disc.doc {
+        color: #7dabff;
+        background: rgba(125, 171, 255, 0.13);
+    }
+    .disc.other {
+        color: #c9c4d8;
+        background: rgba(201, 196, 216, 0.13);
+    }
+    .chevron {
+        flex: none;
+        color: rgba(255, 255, 255, 0.5);
+    }
+    :global([dir="rtl"]) .chevron {
+        transform: scaleX(-1);
     }
     .btns {
         display: flex;
@@ -426,19 +551,21 @@
         gap: 8px;
     }
     .pill {
-        min-height: 38px;
-        padding: 0 13px;
+        flex: none;
+        min-height: 36px;
+        padding: 0 16px;
         border: 0;
         border-radius: 999px;
-        font-size: 13px;
+        font-size: 13.5px;
         font-weight: 700;
         color: #fff;
         cursor: pointer;
     }
     .pill.q {
         background: rgba(255, 255, 255, 0.1);
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
     }
-    .pill.g {
+    .pill.g1 {
         background: linear-gradient(135deg, #8629fc, #4156f6);
     }
     .pill:disabled {
@@ -446,12 +573,11 @@
         cursor: default;
     }
     .pill:focus-visible,
-    .lnk:focus-visible {
+    .row.tap:focus-visible {
         outline: 2px solid white;
         outline-offset: 2px;
     }
     .note {
-        margin: 0;
         font-size: 11.5px;
         color: rgba(255, 255, 255, 0.75);
     }

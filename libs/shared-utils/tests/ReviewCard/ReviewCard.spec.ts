@@ -20,6 +20,8 @@ const card: ReviewCard = {
     reviewed: 11,
     cantRead: [{ name: "Salaries.xlsx", reason: "locked" }],
     cantReadMore: 0,
+    flagged: 2,
+    toLook: 2,
     notYet: [],
     notYetMore: 0,
     problems: [
@@ -43,6 +45,8 @@ describe("a review card", () => {
             { ...card, state: "done" },
             { ...card, review: "a b" },
             { ...card, found: -1 },
+            { ...card, flagged: undefined },
+            { ...card, toLook: -1 },
             { ...card, reviewed: 1.5 },
             { ...card, file: { name: "", bytes: 1, archive: false } },
             { ...card, cantRead: [{ name: "x", reason: "because" }] },
