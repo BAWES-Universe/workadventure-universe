@@ -45,6 +45,8 @@ export type PayProblem =
 export interface PayLine {
     /** A payment was started (or is being found again) and has not ended */
     checking: boolean;
+    /** This is a payment started here, whose buyer the seller sees by name */
+    named?: boolean;
     /** The start of the checkout is taking longer than usual: the page has been told nothing yet (it hears "started" or a failure, once) */
     slow: boolean;
     /** Why it did not go through, if it did not */
@@ -573,12 +575,23 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
     };
 
     /** A checkout is on its way: the line says so, and its order is asked about until it ends. */
-    const adopt = (orderId: string, checkout: Checkout | null, request: string, from: number, asker?: string) => {
+    const adopt = (
+        orderId: string,
+        checkout: Checkout | null,
+        request: string,
+        from: number,
+        asker?: string,
+        named?: boolean
+    ) => {
         busy = true;
         activeRequest = request;
         activeFrom = from;
         activeSession = asker ?? sessions.get(request);
-        show({ checking: true, resume: checkout && !checkout.popup ? { url: checkout.url, app: checkout.app } : null });
+        show({
+            checking: true,
+            resume: checkout && !checkout.popup ? { url: checkout.url, app: checkout.app } : null,
+            ...(named ? { named } : {}),
+        });
         watch(orderId, checkout, request, from, asker);
     };
 
@@ -605,7 +618,14 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
         try {
             // The answer of a start that was dropped says nothing about who the buyer is
             return await ask(
-                { start: true, intentId, ...(shownVersion ? { shownVersion } : {}), ...(basket ? { basket } : {}) },
+                // The line under the page says the seller sees the buyer's name, from the moment the start is sent
+                {
+                    start: true,
+                    named: true,
+                    intentId,
+                    ...(shownVersion ? { shownVersion } : {}),
+                    ...(basket ? { basket } : {}),
+                },
                 signal,
                 () => !signal.aborted
             );
@@ -691,7 +711,7 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
         // earlier order was given stays in the form, where it can be emptied
         Object.assign(given, { contact: contact.trim() || given.contact, note: note.trim() || given.note });
         sessions.set(open.request, open.session);
-        show({ checking: true });
+        show({ checking: true, named: true });
         begin(open.request, open.from, { line: basket, note, contact });
     };
 
@@ -756,7 +776,7 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
                 if (first === "slow") {
                     popup?.close();
                     popup = null;
-                    if (!destroyed) show({ checking: true, slow: true });
+                    if (!destroyed) show({ checking: true, slow: true, named: true });
                     const gaveUp = new Promise<"gave_up">((resolve) => {
                         giveUpTimer = setTimeout(() => resolve("gave_up"), STALLED_START_FOR_MS - START_FOR_MS);
                     });
@@ -794,7 +814,7 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
                 }
                 written = { note: "", contact: "" };
                 if (popup) popup.location.href = url;
-                adopt(answer.orderId, { url, app: answer.app ?? "", popup }, request, from, asker);
+                adopt(answer.orderId, { url, app: answer.app ?? "", popup }, request, from, asker, true);
                 if (opening() === from && stillSpeaking(request)) tellRequest("started", request);
             } catch (error) {
                 popup?.close();

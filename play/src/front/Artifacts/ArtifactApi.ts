@@ -286,6 +286,8 @@ export interface ArtifactPayRequest {
     restore?: boolean;
     /** With a start: the version on screen, so terms set on a newer version are never charged on it */
     shownVersion?: number;
+    /** With a start: the window told the buyer that the seller sees their name */
+    named?: boolean;
     /** What a guest's window keeps for them (Orbit stores only its hash), and the code of a receipt link they opened */
     recoveryCode?: string;
     receiptCode?: string;

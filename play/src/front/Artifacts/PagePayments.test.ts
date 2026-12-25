@@ -127,7 +127,12 @@ describe("a page that takes payments, in the game's window", () => {
             1,
             "a1",
             undefined,
-            { start: true, intentId: expect.stringMatching(/^0+1$/), recoveryCode: expect.stringMatching(/^0+\d$/) },
+            {
+                start: true,
+                named: true,
+                intentId: expect.stringMatching(/^0+1$/),
+                recoveryCode: expect.stringMatching(/^0+\d$/),
+            },
             expect.any(AbortSignal)
         );
         expect(popup.location.href).toBe("https://checkout.examplepay.com/c1");
@@ -1055,7 +1060,7 @@ describe("buying, checking and getting a purchase back, in the game's window (th
         await flush();
         const sent = pay.mock.calls[0][2] as { start: boolean; intentId: string; recoveryCode: string };
         // The wish and the code are the window's: whatever the page put in its message is not used
-        expect(sent).toEqual({ start: true, intentId: WISH_1, recoveryCode: CODE(2) });
+        expect(sent).toEqual({ start: true, named: true, intentId: WISH_1, recoveryCode: CODE(2) });
         expect(storage.kept.get("universe-pay-recovery:a1")).toBe(CODE(2));
         first.destroy();
         // The same browser, the same page, the next time: the same code, a new wish

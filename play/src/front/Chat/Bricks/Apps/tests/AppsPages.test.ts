@@ -47,7 +47,7 @@ const game = vi.hoisted(() => ({
     stopAppShare: vi.fn<(id: string, botId: string) => Promise<unknown>>(),
     getAppPages: vi.fn<(id: string, since: string) => Promise<unknown>>(),
     stopAppPage: vi.fn<(jobId: string) => Promise<unknown>>(),
-    getPageSales: vi.fn<(jobId: string, before?: unknown) => Promise<unknown>>(),
+    getPageSales: vi.fn<(jobId: string, ask?: unknown) => Promise<unknown>>(),
     checkPageRefunds: vi.fn<(jobId: string) => Promise<unknown>>(),
     markSale: vi.fn<(orderId: string, sent: boolean) => Promise<unknown>>(),
     markItemSoldOut: vi.fn<(jobId: string, itemId: string, soldOut: boolean) => Promise<unknown>>(),
@@ -1113,36 +1113,93 @@ describe("the Apps pages (#2001)", () => {
             at: new Date().toISOString(),
             note: "Please leave it at reception",
             contact: "dana@example.com",
+            number: 1002,
+            ref: "chg_1002",
+            buyer: { name: "Dana", chatId: null, woka: [] },
             ...over,
         });
+        const stats = {
+            today: { count: 2, totals: [{ currency: "KWD", amount: "9.000" }] },
+            week: { count: 5, totals: [{ currency: "KWD", amount: "22.500" }] },
+            toSend: { count: 1, oldest: new Date().toISOString() },
+        };
         const salesView = (over: Record<string, unknown> = {}) => ({
-            page: { title: "Cookie box", status: "active", takesPayments: true },
-            live: { orders: [sale(), sale({ id: "o2", state: "checking", note: null, contact: null })], next: null },
-            test: { orders: [sale({ id: "t1", note: null, contact: null })], next: null },
+            page: { title: "Cookie box", status: "active", takesPayments: true, app: "Tap", currency: "KWD" },
+            live: {
+                orders: [sale(), sale({ id: "o2", number: 1003, state: "checking", note: null, contact: null })],
+                next: null,
+            },
+            test: { orders: [sale({ id: "t1", number: 1001, note: null, contact: null, buyer: null })], next: null },
             refundsReported: true,
+            stats,
             ...over,
         });
-
-        it("opens Your sales from a page's row: orders with what the buyer said, test payments apart", async () => {
-            game.getPageSales.mockResolvedValue(salesView());
-            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+        const openSales = async () => {
             await open();
             await click("appRowGo", 0);
             await settle();
-            expect(game.getPageSales).toHaveBeenCalledWith("job-cookie");
+        };
+        /** The names are wrapped in direction marks, which nobody sees */
+        const read = (id: string) => words(byId(id)).replace(/[\u2068\u2069]/g, "");
+        const typeSearch = async (value: string) => {
+            const input = byId("salesSearch") as HTMLInputElement;
+            input.value = value;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            await new Promise<void>((resolve) => {
+                setTimeout(resolve, 350);
+            });
+            await settle();
+        };
+        const lastAsked = () => game.getPageSales.mock.calls[game.getPageSales.mock.calls.length - 1];
+
+        it("opens Sales from a page's row: the totals, each order, and the first one open beside them", async () => {
+            game.getPageSales.mockResolvedValue(salesView());
+            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+            await openSales();
+            const [jobId, asked] = lastAsked() as [string, { today: string; week: string }];
+            expect(jobId).toBe("job-cookie");
+            expect(new Date(asked.today).getHours()).toBe(0);
+            expect(new Date(asked.week).getTime()).toBeLessThanOrEqual(new Date(asked.today).getTime());
             expect(game.checkPageRefunds).toHaveBeenCalledWith("job-cookie");
+            expect(words(byId("salesStats-today"))).toBe("Today 9.000 KWD 2 orders");
+            expect(words(byId("salesStats-week"))).toBe("This week 22.500 KWD 5 orders");
+            expect(read("salesStats-tosend")).toContain("To send 1 oldest from today");
+            expect(words(byId("salesFilter-tosend"))).toBe("To send 1");
             expect(words(byId("salesPage"))).toBe("Cookie box Taking payments Stop");
             const [live, checking, test] = allById("sale");
-            expect(words(live)).toContain('"Please leave it at reception"');
-            expect(words(live)).toContain("dana@example.com");
-            expect(words(live)).toContain("Mark as sent");
+            expect(words(live)).toContain("Dana Cookie box 4.500 KWD To send");
             expect(words(checking)).toContain("Being checked");
-            expect(words(checking)).not.toContain("Mark as sent");
+            expect(words(test)).toContain("Buyer");
             expect([live, checking, test].map((one) => one.dataset.kind)).toEqual(["live", "live", "test"]);
-            expect(words(byId("salesGroup-test"))).toBe("Test payments");
+            expect(words(byId("salesGroup-test"))).toBe("Test payments No money moved.");
+            expect(read("saleDetail")).toContain("Order 1002, today");
+            expect(words(byId("saleNote"))).toContain("Please leave it at reception");
+            expect(words(byId("saleContact"))).toContain("dana@example.com");
+            expect(byId("saleMarkSent")).not.toBeNull();
             expect(words(byId("salesFoot"))).toBe(
                 "Refunds are made in your payment service. Paid means the service itself confirmed it."
             );
+
+            // An order being checked has no next step yet
+            checking.click();
+            await settle();
+            expect(byId("saleMarkSent")).toBeNull();
+            expect(byId("saleRefund")).toBeNull();
+        });
+
+        it("narrows the list by a filter and by what is typed", async () => {
+            game.getPageSales.mockResolvedValue(salesView());
+            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+            await openSales();
+            await click("salesFilter-sent");
+            await settle();
+            expect(lastAsked()?.[1]).toMatchObject({ filter: "sent" });
+            game.getPageSales.mockResolvedValue(
+                salesView({ live: { orders: [], next: null }, test: { orders: [], next: null } })
+            );
+            await typeSearch("zzz");
+            expect(lastAsked()?.[1]).toMatchObject({ filter: "sent", q: "zzz" });
+            expect(words(byId("salesNone"))).toBe("Nothing matches.");
         });
 
         it("marks a sale as sent with an Undo, and reads again when a refund is found", async () => {
@@ -1151,9 +1208,7 @@ describe("the Apps pages (#2001)", () => {
                 .mockResolvedValue(salesView({ live: { orders: [sale({ state: "sent" })], next: null } }));
             game.checkPageRefunds.mockResolvedValue({ refunded: [] });
             game.markSale.mockResolvedValue({});
-            await open();
-            await click("appRowGo", 0);
-            await settle();
+            await openSales();
             await click("saleMarkSent", 0);
             await settle();
             expect(game.markSale).toHaveBeenCalledWith("o1", true);
@@ -1162,7 +1217,36 @@ describe("the Apps pages (#2001)", () => {
             expect(game.markSale).toHaveBeenLastCalledWith("o1", false);
         });
 
-        it("heads a shop's orders with what was bought, and marks an item sold out", async () => {
+        it("says where to refund and which payment it is, and moves no money itself", async () => {
+            game.getPageSales.mockResolvedValue(salesView());
+            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+            await openSales();
+            await click("saleRefund");
+            await settle();
+            expect(read("refundSheet")).toContain("The money went through Tap, so you refund it there.");
+            expect(words(byId("refundRef"))).toBe("chg_1002");
+            expect(game.markSale).not.toHaveBeenCalled();
+        });
+
+        it("shows the way to reach a buyer who has no chat here, and offers no message when there is none", async () => {
+            game.getPageSales.mockResolvedValue(
+                salesView({
+                    live: { orders: [sale(), sale({ id: "o2", note: null, contact: null })], next: null },
+                })
+            );
+            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+            await openSales();
+            await click("saleMessage");
+            await settle();
+            expect(words(byId("contactSheet"))).toContain("dana@example.com");
+            await click("contactClose");
+            allById("sale")[1].click();
+            await settle();
+            expect((byId("saleMessage") as HTMLButtonElement).disabled).toBe(true);
+            expect(words(byId("saleNoWay"))).toBe("They didn’t leave a way to reach them.");
+        });
+
+        it("lists what was bought, and marks an item sold out", async () => {
             game.getPageSales.mockResolvedValue(
                 salesView({
                     page: {
@@ -1176,8 +1260,8 @@ describe("the Apps pages (#2001)", () => {
                         orders: [
                             sale({
                                 lines: [
-                                    { name: "Cedar", qty: 1 },
-                                    { name: "Sea salt", qty: 2 },
+                                    { name: "Cedar", qty: 1, amount: "3.000" },
+                                    { name: "Sea salt", qty: 2, amount: "1.500" },
                                 ],
                             }),
                         ],
@@ -1187,10 +1271,9 @@ describe("the Apps pages (#2001)", () => {
                 })
             );
             game.markItemSoldOut.mockResolvedValue({});
-            await open();
-            await click("appRowGo", 0);
-            await settle();
-            expect(words(byId("saleLines")).replace(/[\u2068\u2069]/g, "")).toBe("1 Cedar, 2 Sea salt");
+            await openSales();
+            expect(read("saleLines")).toBe("Cedar, 2 Sea salt");
+            expect(read("saleDetail")).toContain("2 Sea salt 1.500 KWD");
             expect(words(byId("salesItem"))).toBe("Cedar 3.000 KWD Mark sold out");
             await click("salesItemSoldOut", 0);
             expect(game.markItemSoldOut).toHaveBeenCalledWith("job-cookie", "i1", true);
@@ -1212,34 +1295,34 @@ describe("the Apps pages (#2001)", () => {
             );
             game.checkPageRefunds.mockResolvedValue({ refunded: [] });
             game.markSale.mockResolvedValue({});
-            await open();
-            await click("appRowGo", 0);
-            await settle();
+            await openSales();
             const [unsent, sent, whole] = allById("sale");
             expect(words(unsent)).toContain("Partly refunded");
-            expect(words(unsent)).toContain("Mark as sent");
-            expect(words(sent)).not.toContain("Mark as sent");
-            expect(words(whole)).not.toContain("Mark as sent");
+            for (const one of [sent, whole]) {
+                one.click();
+                // eslint-disable-next-line no-await-in-loop
+                await settle();
+                expect(byId("saleMarkSent")).toBeNull();
+            }
+            unsent.click();
+            await settle();
             await click("saleMarkSent", 0);
             expect(game.markSale).toHaveBeenCalledWith("o1", true);
         });
 
         it("says when the payment service tells nothing about refunds, and asks it nothing", async () => {
             game.getPageSales.mockResolvedValue(salesView({ refundsReported: false }));
-            await open();
-            await click("appRowGo", 0);
-            await settle();
+            await openSales();
             expect(game.checkPageRefunds).not.toHaveBeenCalled();
             expect(byId("salesNoRefunds")).not.toBeNull();
         });
 
         it("says the sales could not be read, never that there are none", async () => {
             game.getPageSales.mockRejectedValue(new Error("no"));
-            await open();
-            await click("appRowGo", 0);
-            await settle();
+            await openSales();
             expect(byId("salesFailed")).not.toBeNull();
             expect(byId("salesPage")).toBeNull();
+            expect(byId("salesNone")).toBeNull();
         });
 
         it("stops one page and leaves the other taking payments", async () => {

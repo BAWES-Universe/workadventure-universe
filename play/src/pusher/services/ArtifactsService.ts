@@ -178,6 +178,8 @@ export interface ArtifactPayRequest {
     receiptCode?: string;
     /** With a start: the version the window has open (Orbit never charges terms set on a newer one on it) */
     shownVersion?: number;
+    /** With a start: the buyer was told that the seller sees their name, so it is kept for the seller */
+    named?: boolean;
     /** With a start, on a page with items: what was picked and the total the buyer was shown */
     basket?: { items: { id: string; qty: number }[]; total: number; currency: string; note?: string; contact?: string };
     /** After paying: how the seller can reach the buyer, and a note with the order */

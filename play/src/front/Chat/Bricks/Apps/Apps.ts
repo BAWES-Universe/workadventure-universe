@@ -271,8 +271,33 @@ export interface Sale {
     /** What the buyer chose to tell the seller */
     note: string | null;
     contact: string | null;
-    /** What was bought, from a page with items */
-    lines?: { name: string; qty: number }[];
+    /** What was bought, from a page with items; `amount` is the line's total */
+    lines?: { name: string; qty: number; amount: string }[];
+    /** The sale's number for this seller */
+    number: number | null;
+    /** The payment service's id of the payment, to find it there */
+    ref: string | null;
+    /** Only a buyer who was told that the seller sees their name */
+    buyer: SaleBuyer | null;
+}
+
+export interface SaleBuyer {
+    name: string;
+    /** To message them; null for a guest */
+    chatId: string | null;
+    /** Their avatar's pictures, bottom to top */
+    woka: string[];
+}
+
+export interface SaleTotals {
+    count: number;
+    totals: { currency: string; amount: string }[];
+}
+
+export interface SalesStats {
+    today: SaleTotals;
+    week: SaleTotals;
+    toSend: { count: number; oldest: string | null };
 }
 
 export interface SaleItem {
@@ -297,6 +322,9 @@ export interface PageSales {
     test: SalesList;
     refundsReported: boolean;
     currency: string;
+    /** The app the page pays through, by name */
+    app: string;
+    stats: SalesStats | null;
     /** What the page sells, when it sells items */
     items: SaleItem[];
 }
@@ -315,8 +343,11 @@ function parseSalesList(value: unknown): SalesList | undefined {
             if (!isRaw(line)) return undefined;
             const name = text(line.name);
             const qty = count(line.qty);
-            return name && qty ? { name, qty } : undefined;
+            const total = text(line.amount);
+            return name && qty && total ? { name, qty, amount: total } : undefined;
         });
+        const buyer = isRaw(item.buyer) ? item.buyer : undefined;
+        const buyerName = text(buyer?.name);
         return {
             id,
             state: state as SaleState,
@@ -327,9 +358,40 @@ function parseSalesList(value: unknown): SalesList | undefined {
             note: text(item.note) ?? null,
             contact: text(item.contact) ?? null,
             ...(lines ? { lines } : {}),
+            number: count(item.number) ?? null,
+            ref: text(item.ref) ?? null,
+            buyer: buyerName
+                ? {
+                      name: buyerName,
+                      chatId: text(buyer?.chatId) ?? null,
+                      woka: list(buyer?.woka, (url) => text(url)) ?? [],
+                  }
+                : null,
         };
     });
     return orders ? { orders, next: text(value.next) ?? null } : undefined;
+}
+
+function parseTotals(value: unknown): SaleTotals | undefined {
+    if (!isRaw(value)) return undefined;
+    const sales = count(value.count);
+    const totals = list(value.totals, (item) => {
+        if (!isRaw(item)) return undefined;
+        const currency = text(item.currency);
+        const amount = text(item.amount);
+        return currency && amount ? { currency, amount } : undefined;
+    });
+    return sales !== undefined && totals ? { count: sales, totals } : undefined;
+}
+
+function parseSalesStats(value: unknown): SalesStats | null {
+    if (!isRaw(value) || !isRaw(value.toSend)) return null;
+    const today = parseTotals(value.today);
+    const week = parseTotals(value.week);
+    const waiting = count(value.toSend.count);
+    return today && week && waiting !== undefined
+        ? { today, week, toSend: { count: waiting, oldest: when(value.toSend.oldest) } }
+        : null;
 }
 
 /** `/api/me/apps/pages/:id/sales`. Undefined when it is not that. */
@@ -346,6 +408,8 @@ export function parsePageSales(value: unknown): PageSales | undefined {
         test,
         refundsReported: value.refundsReported === true,
         currency: text(value.page.currency) ?? "",
+        app: text(value.page.app) ?? "",
+        stats: parseSalesStats(value.stats),
         items:
             list(value.page.items, (item): SaleItem | undefined => {
                 if (!isRaw(item)) return undefined;

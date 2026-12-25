@@ -84,6 +84,7 @@
         {/if}
         <div class="oc-foot">
             {#if seller}<p class="oc-dim oc-by">{words.orderSoldBy({ seller })}</p>{/if}
+            <p class="oc-dim oc-by" data-testid="orderNameSeen">{words.payNameSeen()}</p>
             <button
                 type="button"
                 class="oc-pay"

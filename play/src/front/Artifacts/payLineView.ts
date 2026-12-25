@@ -161,9 +161,16 @@ export function describePayLine(
         };
     }
     if (line.checking) {
+        // Said before the buyer pays: they are still on their way to the payment service's page
+        const seen = line.named ? ` ${LL.payNameSeen()}` : "";
         return line.slow
-            ? { title: LL.payTakingLonger(), sub: LL.payTakingLongerSub(), actions: resume, closable: false }
-            : { title: LL.payChecking(), sub: LL.payCheckingSub(), actions: resume, closable: false };
+            ? {
+                  title: LL.payTakingLonger(),
+                  sub: `${LL.payTakingLongerSub()}${seen}`,
+                  actions: resume,
+                  closable: false,
+              }
+            : { title: LL.payChecking(), sub: `${LL.payCheckingSub()}${seen}`, actions: resume, closable: false };
     }
     if (line.offerRestore) {
         return {

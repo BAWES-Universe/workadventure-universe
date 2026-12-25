@@ -538,16 +538,7 @@
     onDestroy(() => (left = true));
 </script>
 
-{#if salesFor}
-    <PageSalesScreen
-        jobId={salesFor}
-        onBack={() => {
-            salesFor = undefined;
-            // A page stopped there, or paid since: the lines here are read again
-            load().catch((error) => console.error(error));
-        }}
-    />
-{:else if brickScreen && app}
+{#if brickScreen && app}
     <AppBrickScreen
         botId={brickScreen.botId}
         botName={brickScreen.botName}
@@ -906,6 +897,18 @@
             </div>
         {/if}
     </AppsShell>
+{/if}
+
+<!-- Over everything, not instead of this page: the panel on a computer, a sheet on a phone -->
+{#if salesFor}
+    <PageSalesScreen
+        jobId={salesFor}
+        onBack={() => {
+            salesFor = undefined;
+            // A page stopped there, or paid since: the lines here are read again
+            load().catch((error) => console.error(error));
+        }}
+    />
 {/if}
 
 {#if app && sheet?.kind === "lend"}
