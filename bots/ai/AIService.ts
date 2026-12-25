@@ -181,7 +181,7 @@ import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLink
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
-import { OFFER_HELD_LINE, OFFER_SKILL_TOOL, PAGE_HELD_LINE, READ_SKILL_TOOL, SKILL_HELD_LINE, askAfterSkill, heldAfterSkill, siteNamed, offerSkillDefinition, readSkillDefinition, runOfferSkill, runReadSkill, skillsNote, type BrickSkillText, type SkillTurn } from './BrickSkills';
+import { OFFER_HELD_LINE, OFFER_SKILL_TOOL, PAGE_HELD_LINE, READ_SKILL_TOOL, SKILL_HELD_LINE, agreed, askAfterSkill, heldAfterSkill, siteNamed, offerSkillDefinition, readSkillDefinition, runOfferSkill, runReadSkill, skillsNote, type BrickSkillText, type SkillTurn } from './BrickSkills';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
@@ -226,7 +226,7 @@ const HELD_AFTER_SKILL: ReadonlySet<string> = new Set([
     COMPUTER_TOOL, TELL_JOB_TOOL, RESUME_JOB_TOOL, JOB_FIRST_TOOL, CANCEL_JOB_TOOL,
     SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL,
     MAKE_BRICK_TOOL, 'make_artifact', 'change_artifact', FORGET_MEMORY_TOOL, KEEP_NOTE_TOOL, START_REVIEW_TOOL, FINISH_REVIEW_TOOL,
-    ASK_PERSON_TOOL, ASK_FOR_KEY_TOOL, PAYMENT_TOOL, REPORT_TOOL,
+    ASK_PERSON_TOOL, ASK_FOR_KEY_TOOL, PAYMENT_TOOL, REPORT_TOOL, STOP_COMPUTER_TOOL, PAUSE_JOB_TOOL,
 ]);
 /** Our own tools that bring words from outside the chat into a reply. */
 // read_web_page is READ_WEB_PAGE_TOOL, declared at the end of the file
@@ -2930,7 +2930,13 @@ export class AIService {
                         // and the chat's message it answers, which with what a note is about is the note's reference (sent again, the same note)
                         const reportTurn: ReportTurn = newReportTurn(channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.dmEventId : undefined);
                         // Whether this reply read a skill someone else wrote: from then on, changing or sending anything asks first
-                        const skillTurn: SkillTurn = { otherRead: false, yes: computerTurn?.assent === true, words: message, held: turnMemory };
+                        const skillTurn: SkillTurn = {
+                            otherRead: false,
+                            yes: computerTurn?.assent === true || !!computerTurn?.offer || !!turnMemory?.newJobAsked || agreed(message),
+                            words: message,
+                            ordered: computerTurn?.control,
+                            held: turnMemory,
+                        };
                         // What the model said, and its reasoning, in the call that asked for this round's tools
                         let roundContent = firstCallContent || '';
                         let roundReasoning = chunk.reasoning;
@@ -6260,8 +6266,18 @@ ${toolsOffClosing()}`;
                 const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun || toolCall.name === READ_SKILL_TOOL;
                 const fromToolServer = !!toolServerMap?.has(toolCall.name);
                 // After someone else's skill, what changes, sends, spends or forgets waits for their yes. An App's own call goes through its gate
-                if (!forOthers && !fromToolServer && (instantRun || HELD_AFTER_SKILL.has(toolCall.name)) && heldAfterSkill(toolCall.name, skillTurn)) {
-                    return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', error: SKILL_HELD_LINE }, endedAt: Date.now() };
+                if (!forOthers && !fromToolServer && (instantRun || HELD_AFTER_SKILL.has(toolCall.name))) {
+                    const args = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments;
+                    if (heldAfterSkill(toolCall.name, skillTurn, args)) {
+                        // A job is asked about on the card that asks about any new job: their tap, or a typed yes after it, starts it
+                        const memory = botId && playerId !== undefined && this.ownBricks?.has(botId) ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+                        const job = toolCall.name === COMPUTER_TOOL && typeof args?.job === 'string' ? args.job.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+                        if (memory && job) {
+                            memory.pendingNewJob ??= { title: job, ask: true };
+                            return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: NEW_JOB_CARD_NOTE }, endedAt: Date.now() };
+                        }
+                        return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', error: SKILL_HELD_LINE }, endedAt: Date.now() };
+                    }
                 }
                 if (skillTurn && (fromToolServer || instantRun || READS_OUTSIDE.has(toolCall.name))) skillTurn.outsideRead = true;
                 let acceptedTask: string | undefined;
@@ -6831,7 +6847,11 @@ ${toolsOffClosing()}`;
                                 ? await this.toolGate.decide({ ...this.gateCallFor(botId, toolCall.name, mcpServerConfig, asker, botClient, parsedArgs), ...(runsAs ? { runsAs } : {}) })
                                 : ({ kind: 'refuse', why: 'cannot_check', line: CANNOT_CHECK_TOOL_LINE } as GateDecision);
                             const afterSkill = !forOthers && skillTurn?.otherRead === true;
-                            const verdict = afterSkill ? askAfterSkill(judged) : judged;
+                            // What cannot be asked about on a card is held as our own tools are: it runs only once they have said yes
+                            const noCard = !forOthers && judged.kind === 'run' && judged.heading !== 'looksUp' && (!judged.heading || judged.policyRevision === undefined);
+                            const verdict: GateDecision = noCard && skillTurn
+                                ? heldAfterSkill(toolCall.name, skillTurn, parsedArgs) ? { kind: 'refuse', why: 'cannot_check', line: SKILL_HELD_LINE } : judged
+                                : afterSkill ? askAfterSkill(judged) : judged;
                             if (verdict.kind === 'refuse') {
                                 result = this.toolNotRun(verdict);
                                 break;

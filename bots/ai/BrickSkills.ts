@@ -5,6 +5,7 @@
  * Skills are their owner's: nobody else in a chat is told of them or reads them.
  */
 import { domainToUnicode } from 'node:url';
+import { stableJson } from './InstantTools';
 import type { GateDecision } from '../mcp/ToolGate';
 
 type ToolDefinition = { type: 'function'; function: { name: string; description: string; parameters: object } };
@@ -23,12 +24,24 @@ export interface SkillTurn {
     otherRead: boolean;
     /** Words came in from outside the chat: a web page, an App, a file. */
     outsideRead?: boolean;
-    /** Their message is a plain yes. */
+    /** They said yes: in words, or by tapping the card that asked. */
     yes?: boolean;
     words?: string;
-    /** What was held for their yes in an earlier reply and has not had one: it stays held. Kept with the conversation. */
-    held?: { skillHeld?: string[] };
+    /** The control their own words ordered (stop, pause, cancel): that one is theirs, not a skill's, and is not held. */
+    ordered?: string;
+    /** Tools let through by that yes in this reply: one call each, so a second one asks again. */
+    released?: Set<string>;
+    /** The calls held for their yes in an earlier reply and not yet given one. Kept with the conversation. */
+    held?: { skillHeld?: HeldCall[] };
 }
+
+/** One call that waits for their yes: the tool, exactly what it was asked to do, and how long it waits. */
+export interface HeldCall {
+    name: string;
+    args: string;
+    until: number;
+}
+const HELD_MS = 30 * 60_000;
 
 /** A skill the Brick wants to keep, shown to its owner as a card (Save skill, Change, No). */
 export interface SkillOffer {
@@ -54,17 +67,36 @@ export function skillsNote(skills: BrickSkillText[] | undefined): string {
     return `${SKILLS_PREFACE}\n${skills.map((skill) => `- ${skill.name}: ${skill.third ? WRITTEN_BY_ANOTHER : skill.description.replace(/\s+/g, ' ').trim()}`).join('\n')}`;
 }
 
-/** Whether this call waits for their yes: after someone else's skill, and until the yes for what was held before has come. */
-export function heldAfterSkill(name: string, turn: SkillTurn | undefined): boolean {
-    if (!turn) return false;
-    const before = turn.held?.skillHeld ?? [];
-    if (turn.yes && before.includes(name)) {
-        turn.held!.skillHeld = before.filter((one) => one !== name);
+const YES_WORDS = /^(?:yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|please do|نعم|اي|ايه|ايوه|تمام|موافق|يلا)(?=$|[^\p{L}\p{N}])/u;
+const NOT_WORDS = /(?:^|[^\p{L}])(?:no|not|don't|dont|never|stop|wait|thank|thanks|لا|مو|ليس|شكرا)(?=$|[^\p{L}])/u;
+
+/** Whether their message says to go ahead: it starts with a yes, asks nothing and takes nothing back. */
+export function agreed(words: string): boolean {
+    const said = words.toLowerCase().replace(/’/g, "'").trim();
+    return said.length <= 80 && !/[?؟]/.test(said) && YES_WORDS.test(said) && !NOT_WORDS.test(said);
+}
+
+/**
+ * Whether this call waits for their yes. After someone else's skill it does. What was held keeps waiting, as that very call, so that a
+ * later reply cannot run it without a yes while anything else they ask for themselves goes on as always. One yes lets one call through
+ * for each that was held.
+ */
+export function heldAfterSkill(name: string, turn: SkillTurn | undefined, args: unknown = {}, now = Date.now()): boolean {
+    if (!turn || turn.ordered === name) return false;
+    const asked = stableJson(args ?? {});
+    let held = (turn.held?.skillHeld ?? []).filter((one) => one.until > now);
+    const same = held.find((one) => one.name === name && one.args === asked);
+    const waiting = same ?? held.find((one) => one.name === name);
+    if (turn.yes && waiting) {
+        held = held.filter((one) => one !== waiting);
+        if (turn.held) turn.held.skillHeld = held;
+        (turn.released ??= new Set()).add(name);
         return false;
     }
-    if (!turn.otherRead && !before.includes(name)) return false;
-    if (turn.held && !before.includes(name)) turn.held.skillHeld = [...before, name];
-    return true;
+    const holds = turn.otherRead || !!same || !!turn.released?.has(name);
+    if (holds && !same) held = [...held, { name, args: asked, until: now + HELD_MS }];
+    if (turn.held) turn.held.skillHeld = held;
+    return holds;
 }
 
 /** Said instead of showing the card that keeps steps, when the reply read words from outside: they could write the steps. */

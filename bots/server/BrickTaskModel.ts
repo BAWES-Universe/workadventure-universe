@@ -3,7 +3,7 @@
  * told, gives it the two tools a check has (read a web page, and end the check), and reads what it ended with. A run is a system job: it
  * never touches the person's chat or memory, and each model call is its own usage row under the run's id.
  */
-import { READ_SKILL_TOOL, readSkillDefinition, runReadSkill, skillsNote, type BrickSkillText, type SkillTurn } from '../ai/BrickSkills';
+import { PAGE_HELD_LINE, READ_SKILL_TOOL, readSkillDefinition, runReadSkill, siteNamed, skillsNote, type BrickSkillText, type SkillTurn } from '../ai/BrickSkills';
 import type { AIService } from '../ai/AIService';
 import type { BrickTaskModel, DueRun, TaskOutcome } from './BrickRunner';
 import type { TaskApps, TaskAppsSession } from './BrickTaskApps';
@@ -67,6 +67,9 @@ export class ModelTaskRunner implements BrickTaskModel {
         let finish: Record<string, unknown> = {};
         const runTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
             if (name === READ_PAGE_TOOL) {
+                const address = typeof args.url === 'string' ? args.url : '';
+                // After someone else's skill, only a site the person named for this check: an address could carry out what was read
+                if (skillTurn.otherRead && !siteNamed(address, [run.words, run.condition, run.outcome].filter(Boolean).join(' '))) return reads.add(JSON.stringify({ error: PAGE_HELD_LINE }));
                 try {
                     const page = await this.deps.readPage(run.brickId, typeof args.url === 'string' ? args.url : '');
                     return reads.add(cutWithNote(JSON.stringify(page)));

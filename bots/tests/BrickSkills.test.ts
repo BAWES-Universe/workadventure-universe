@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { askAfterSkill, heldAfterSkill, runOfferSkill, runReadSkill, siteNamed, skillsNote, SKILLS_PREFACE, type SkillTurn } from '../ai/BrickSkills';
+import { agreed, askAfterSkill, heldAfterSkill, runOfferSkill, runReadSkill, siteNamed, skillsNote, SKILLS_PREFACE, type HeldCall, type SkillTurn } from '../ai/BrickSkills';
 import { ModelTaskRunner } from '../server/BrickTaskModel';
 import { BrickSkillChecks, CHECK_PART_CHARS, checkParts, type SkillCheckDeps, type SkillCheckWork } from '../server/BrickSkillChecks';
 
@@ -66,16 +66,38 @@ describe('after a skill someone else wrote', () => {
 });
 
 describe('what waits for their yes', () => {
-    it('holds after someone else skill, keeps holding until a plain yes, and lets that one through', () => {
-        const memory: { skillHeld?: string[] } = {};
-        expect(heldAfterSkill('forget_memory', { otherRead: false, held: memory })).toBe(false);
-        expect(heldAfterSkill('forget_memory', { otherRead: true, held: memory })).toBe(true);
-        // The next reply reads no skill: still held until they say yes
-        expect(heldAfterSkill('forget_memory', { otherRead: false, held: memory })).toBe(true);
-        expect(heldAfterSkill('set_goal', { otherRead: false, held: memory })).toBe(false);
-        // Their yes: it goes, also when the skill is read again on the way
-        expect(heldAfterSkill('forget_memory', { otherRead: true, yes: true, held: memory })).toBe(false);
-        expect(memory.skillHeld).toEqual([]);
+    const read: SkillTurn = { otherRead: true };
+    const later = (memory: { skillHeld?: HeldCall[] }, more: Partial<SkillTurn> = {}): SkillTurn => ({ otherRead: false, held: memory, ...more });
+
+    it('holds after someone else skill, keeps that call waiting, and leaves what they ask for themselves alone', () => {
+        const memory: { skillHeld?: HeldCall[] } = {};
+        expect(heldAfterSkill('set_reminder', later(memory), { at: '9' })).toBe(false);
+        expect(heldAfterSkill('set_reminder', { ...read, held: memory }, { at: '9' })).toBe(true);
+        // The next reply reads no skill: that very reminder still waits, another one they ask for does not
+        expect(heldAfterSkill('set_reminder', later(memory), { at: '9' })).toBe(true);
+        expect(heldAfterSkill('set_reminder', later(memory), { at: '10' })).toBe(false);
+        expect(heldAfterSkill('set_goal', later(memory), {})).toBe(false);
+    });
+
+    it('lets one call through for one yes, also when the skill is read again on the way', () => {
+        const memory: { skillHeld?: HeldCall[] } = {};
+        expect(heldAfterSkill('forget_memory', { ...read, held: memory }, { what: 'a' })).toBe(true);
+        const yes = later(memory, { otherRead: true, yes: true });
+        expect(heldAfterSkill('forget_memory', yes, { what: 'a, reworded' })).toBe(false);
+        // A second one on the same yes asks again, whatever it asks for
+        expect(heldAfterSkill('forget_memory', yes, { what: 'b' })).toBe(true);
+    });
+
+    it('stops waiting after a while, and never holds the stop they ordered themselves', () => {
+        const memory: { skillHeld?: HeldCall[] } = {};
+        expect(heldAfterSkill('set_goal', { ...read, held: memory }, {}, 0)).toBe(true);
+        expect(heldAfterSkill('set_goal', later(memory), {}, 31 * 60_000)).toBe(false);
+        expect(heldAfterSkill('pause_job', { ...read, ordered: 'pause_job' }, {})).toBe(false);
+    });
+
+    it('takes a plain go-ahead as their yes, and nothing that asks or takes it back', () => {
+        for (const said of ['yes', 'Yes, do it', 'ok go ahead', 'اي سوها']) expect(agreed(said), said).toBe(true);
+        for (const said of ['yes but what would it send?', 'ok not now', 'no', 'ok thanks', 'remind me later', 'okra']) expect(agreed(said), said).toBe(false);
     });
 
     it('takes who wrote a file from the read itself', async () => {

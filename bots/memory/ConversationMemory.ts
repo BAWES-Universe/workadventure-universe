@@ -11,6 +11,7 @@
 import { HIDDEN, hideSecrets, withoutKeySplitters } from '../server/hideSecretsInChat';
 import { STAND_CLOSE, STAND_OPEN, hiddenBetweenDifferences, hiddenWhere, maybeHidden, readEitherWithoutStandIns, withoutToolMarkers } from '../server/hiddenReadings';
 import { withoutFileNotes } from '../services/ChatFiles';
+import type { HeldCall } from '../ai/BrickSkills';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
 /** How many things they do not like are kept. */
@@ -172,7 +173,7 @@ export interface BotPlayerMemory {
     /** A skill this turn's reply offers to keep: a card with Save skill goes out with it. Runtime only. */
     pendingSkillOffer?: import('../ai/BrickSkills').SkillOffer;
     /** Tools held for their yes after a skill someone else wrote (BrickSkills.ts). */
-    skillHeld?: string[];
+    skillHeld?: HeldCall[];
     /**
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.
