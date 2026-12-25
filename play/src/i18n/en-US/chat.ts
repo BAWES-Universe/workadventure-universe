@@ -185,6 +185,7 @@ const chat: BaseTranslation = {
     sendBack: "Send back",
     delete: "Delete",
     messageDeleted: "Message deleted",
+    fromDevice: "From your device",
     deleting: "Deleting…",
     deletingFiles: "Deleting… {done:number} of {total:number}",
     deleteFailed: "Couldn't delete. It's still in the chat.",

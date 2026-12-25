@@ -90,6 +90,8 @@ export const BRICK_OFFER_KEY = 'universe.brick_offer';
 export const GUEST_CHAT_KEY = 'universe.guest_chat';
 /** On a message that holds one part of a chat carried in parts (plan v3 section 7): `{ v: 1, from, to, last }`. */
 export const GUEST_CHAT_PART_KEY = 'universe.guest_chat_part';
+/** On the notice that holds what the owner said to a linked device (the game reads the same key: play/src/front/Chat/Bots/FromDevice.ts). */
+export const FROM_DEVICE_KEY = 'universe.from_device';
 /** One part of a chat carried in parts: its lines' place in the chat, and whether it is the last. */
 export interface CarriedPart {
     from: number;
@@ -1451,8 +1453,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /**
      * Puts the answer to a turn spoken on a linked device into the owner's own chat with the Brick, in a room `roomToSpeakIn`
-     * gave: the words, or the reply limit card. A device turn is talk only, so there is nothing else to send, and the person's
-     * spoken words are not written there. Nothing goes once a purge has begun, or once `stillOn` says the turn is over.
+     * gave: the words, or the reply limit card. A device turn is talk only, so there is nothing else to send. Nothing goes once a
+     * purge has begun, or once `stillOn` says the turn is over.
      */
     async deliverSpokenReply(
         botId: string,
@@ -1469,6 +1471,19 @@ export class MatrixDmBridge implements MatrixEventHandler {
             return;
         }
         if (reply.text) await this.say(botId, () => this.client.sendText(botUserId, roomId, reply.text));
+    }
+
+    /**
+     * Writes what the owner said to a linked device into their own chat with the Brick, in a room `roomToSpeakIn` gave, so the chat
+     * shows both sides of what was said. The Brick's account sends it, marked so that the game draws it as the person's own words,
+     * "From your device", and lets them delete it. A notice, so it counts nothing unread. Nothing reads it back: it is not part of
+     * the conversation the Brick is given. One per turn, however often it is sent. Nothing goes once a purge has begun, or once
+     * `stillOn` says the turn is over.
+     */
+    async deliverSpokenWords(botId: string, roomId: string, turnId: string, words: string, stillOn?: () => Promise<boolean>): Promise<void> {
+        if (stillOn && !(await stillOn())) return;
+        const content = { msgtype: 'm.notice', body: words.trim(), [FROM_DEVICE_KEY]: true };
+        await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content, `words-${turnId}`));
     }
 
     /**

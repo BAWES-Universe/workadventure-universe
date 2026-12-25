@@ -442,7 +442,14 @@
             return {
                 id: message.id,
                 date: message.date,
-                senderKey: isNotice ? undefined : message.isMyMessage ? "me" : runSenderKey(message.sender),
+                // Said on their device: a run of its own, so "From your device" heads nothing they typed
+                senderKey: isNotice
+                    ? undefined
+                    : message.fromDevice
+                    ? "device"
+                    : message.isMyMessage
+                    ? "me"
+                    : runSenderKey(message.sender),
                 isReply: message.quotedMessage !== undefined,
                 spoken: message.spoken === true,
             };
@@ -557,7 +564,9 @@
     $: roomPicture = room.pictureStore;
     $: botState = partnerBotId ? $botAvailability : undefined;
     $: botClosed = botChatClosed(botState);
-    $: lastBotMessage = partnerBotId ? [...$messages].reverse().find((message) => !message.isMyMessage) : undefined;
+    $: lastBotMessage = partnerBotId
+        ? [...$messages].reverse().find((message) => !message.isMyMessage && !message.fromDevice)
+        : undefined;
     $: lastBotNote = lastBotMessage?.botStatus;
     // One reply limit card per bot (#1159): the newest, and only until its time is up. The clock moves on when the next
     // card runs out, so it goes away then even when nothing new is said.

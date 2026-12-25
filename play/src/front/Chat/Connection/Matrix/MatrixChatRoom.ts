@@ -45,6 +45,7 @@ import { ChatPermissionLevel, InvitationNoLongerAvailableError } from "../ChatCo
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
 import { readBotSteps } from "../../Bots/BotSteps";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
+import { readFromDevice } from "../../Bots/FromDevice";
 import { BOT_ASK_ANSWER_EVENT, botAskAnswerContent, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
 import {
     APP_CONNECTED_EVENT,
@@ -762,7 +763,13 @@ export class MatrixChatRoom
             // A bot's steps line ("Using Generate music…") is not a message to be told about, nor one to open the chat
             // on: its answer follows (#1646). (Only a notice can be one: a gallery of files never is.)
             const content = event?.getContent();
-            if (!content || (!readBotSteps(senderID, content) && !readNoteTranscript(senderID, content))) {
+            // What the person said on their own device is not told back to them either
+            if (
+                !content ||
+                (!readBotSteps(senderID, content) &&
+                    !readNoteTranscript(senderID, content) &&
+                    !readFromDevice(senderID, content))
+            ) {
                 this.notifyNewMessage(message);
                 message.notified = true;
                 if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
