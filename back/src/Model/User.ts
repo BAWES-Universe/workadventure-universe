@@ -231,14 +231,11 @@ export class User implements Movable, CustomJsonReplacerInterface {
     }
 
     /**
-     * This user asked the others in their bubble to follow them. Their answers count until the time is up. Those of a
-     * request still open who have not answered stay asked: a guide asks one person, then the others.
+     * This user asked the others in their bubble to follow them. Their answers count until the time is up.
      */
     public startFollowRequest(asked: User[]): void {
-        const open = this.followRequest;
-        const waiting = open && Date.now() <= open.deadline ? open.asked : [];
         this.followRequest = {
-            asked: new Set([...waiting, ...asked]),
+            asked: new Set(asked),
             deadline: Date.now() + FOLLOW_REQUEST_TIMEOUT_MS + FOLLOW_REQUEST_GRACE_MS,
         };
     }

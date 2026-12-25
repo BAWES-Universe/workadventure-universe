@@ -42,8 +42,6 @@ export interface GuideHost {
     waitMs(): number;
     /** Whether this person is in a bubble with the Brick. */
     inBubble(userId: number): boolean;
-    /** The people, no bots, in a bubble with the Brick besides this one. */
-    othersInBubble(userId: number): number[];
     /** Whether someone other than this person is talking with the Brick. */
     talkingWithOthers(userId: number): boolean;
     face(position: PositionInterface): void;
@@ -194,8 +192,7 @@ export class GuideTrip {
         this.tries = 0;
         if (near) return true;
         this.send(GuideTripState.GUIDE_GOING);
-        this.askToFollow([this.asker.userId]);
-        this.askTheOthers();
+        this.askToFollow(this.followers());
         return true;
     }
 
@@ -594,17 +591,13 @@ export class GuideTrip {
     }
 
     /**
-     * The rest of the bubble is asked whether they come too, the ordinary question, once. Not by a visiting Brick or for
-     * an accepted offer: those take the asker alone. The trip itself only ever watches the asker.
+     * Who is asked to follow: everyone in the bubble (an empty list), but only the asker for a visiting Brick or an
+     * accepted offer.
      */
-    private askTheOthers(): void {
-        if (this.asker.tripId || this.host.owner()?.visiting) return;
-        const others = this.host.othersInBubble(this.asker.userId);
-        // An empty list would ask everyone
-        if (others.length) this.host.bot.sendFollowRequest(false, others);
+    private followers(): number[] {
+        return this.asker.tripId || this.host.owner()?.visiting ? [this.asker.userId] : [];
     }
 
-    /** The asker's Woka is walked along without a question: they asked. */
     private askToFollow(people: number[]): void {
         this.host.bot.sendFollowRequest(true, people);
     }

@@ -1235,15 +1235,13 @@ export abstract class BaseBehavior {
     }
 
     private guideHost(bot: BotClient): GuideHost {
-        const others = (userId: number) =>
-            [...this.engagedWithUsers.keys()].filter((other) => other !== userId && !bot.isOtherBot(other));
         return {
             bot,
             owner: () => this.guideOwner(),
             waitMs: () => (this.aiService?.botLimitsFor?.(bot.getBotId()) ?? BOT_LIMIT_DEFAULTS).guideWaitSeconds * 1000,
             inBubble: (userId) => this.engagedWithUsers.has(userId),
-            othersInBubble: others,
-            talkingWithOthers: (userId) => others(userId).length > 0,
+            talkingWithOthers: (userId) =>
+                [...this.engagedWithUsers.keys()].some((other) => other !== userId && !bot.isOtherBot(other)),
             face: (position) => this.facePosition(position),
             isSendingArrival: () => this.isSendingArrival,
             sendArrival: (target, askerId) => {
