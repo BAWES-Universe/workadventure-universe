@@ -575,7 +575,7 @@ export class BrickRunner {
             const kept = this.unreported.get(run.runId);
             const saved = run.deliveredReport;
             // Only a goal's owner closes it: a found outcome saved with the delivery is asked about now, under its own message
-            if (!kept && saved?.reached) {
+            if (!kept && saved?.reached && saved.result) {
                 await this.askPerson(run, { kind: 'ask', ask: 'unsure', askAgain: true, message: saved.result, progress: saved.progress ?? {} });
                 return;
             }
