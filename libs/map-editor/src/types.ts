@@ -459,6 +459,12 @@ export const MapsCacheFileFormat = z.object({
     maps: z
         .record(z.string(), MapsCacheSingleMapFormat)
         .describe("The format of the output of the /maps API call on the map-storage container."),
+    unrepaired: z
+        .array(z.string())
+        .optional()
+        .describe(
+            "Maps whose entry may be out of date, left by a map-storage that stopped before it could repair them."
+        ),
 });
 
 export type EntityRawPrefab = z.infer<typeof EntityRawPrefab>;

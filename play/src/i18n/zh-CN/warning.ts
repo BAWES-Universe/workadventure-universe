@@ -33,6 +33,7 @@ const warning: DeepPartial<Translation["warning"]> = {
         updateBrowser: "更新浏览器",
         leave: "离开",
     },
+    reload: "重新加载",
 };
 
 export default warning;

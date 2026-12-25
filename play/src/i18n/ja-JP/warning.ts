@@ -38,6 +38,7 @@ const warning: DeepPartial<Translation["warning"]> = {
         updateBrowser: "ブラウザを更新",
         leave: "終了",
     },
+    reload: "更新",
 };
 
 export default warning;
