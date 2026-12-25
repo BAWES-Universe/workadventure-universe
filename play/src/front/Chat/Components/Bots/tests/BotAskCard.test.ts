@@ -55,6 +55,19 @@ const ask = (over: Partial<BotAsk> = {}): BotAsk => ({
     ...over,
 });
 
+/** Draws the card. A pinned one is drawn as if a moment ago, so it takes taps: `justNow` draws it this instant. */
+function drawCard(
+    target: HTMLElement,
+    props: { ask: BotAsk; botName: string } & Record<string, unknown>,
+    justNow = false
+) {
+    const drawnAt = Date.now() - (justNow ? 0 : 1_000);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(drawnAt);
+    const card = new BotAskCard({ target, props });
+    clock.mockRestore();
+    return card;
+}
+
 describe("the card a bot shows before it changes something", () => {
     let target: HTMLElement;
     let shown: { $destroy: () => void; $set: (props: Record<string, unknown>) => void } | undefined;
@@ -73,10 +86,11 @@ describe("the card a bot shows before it changes something", () => {
         target.remove();
     });
 
-    async function show(value: BotAsk, props: Record<string, unknown> = {}) {
-        shown = new BotAskCard({ target, props: { ask: value, botName: "Linear SH", now: NOW, onTap, ...props } });
+    async function show(value: BotAsk, props: Record<string, unknown> = {}, justNow = false) {
+        shown = drawCard(target, { ask: value, botName: "Linear SH", now: NOW, onTap, ...props }, justNow);
         await tick();
     }
+    const later = () => vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1_000);
     const text = () => target.textContent?.replace(/\s+/g, " ") ?? "";
     const byId = (id: string) => target.querySelector<HTMLElement>(`[data-testid="${id}"]`);
     const click = async (element: HTMLElement | null) => {
@@ -128,6 +142,96 @@ describe("the card a bot shows before it changes something", () => {
     });
 
     it.each([
+        ["on a phone", { compact: true }],
+        ["on a computer", { compact: false }],
+    ])("takes no tap for a moment when the pinned card has only just appeared, %s", async (_where, props) => {
+        vi.useFakeTimers();
+        try {
+            await show(ask(), { docked: true, ...props }, true);
+            const approve = () => click(target.querySelector('[data-option="approve"]'));
+            await approve();
+            await vi.advanceTimersByTimeAsync(400);
+            await approve();
+            await click(byId("botAskClose"));
+            expect(onTap).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(200);
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    const choices = {
+        lines: [],
+        options: [],
+        question: {
+            choices: [
+                { id: "c1", label: "Sunday" },
+                { id: "c2", label: "Monday" },
+            ],
+            multiple: false,
+        },
+    };
+
+    describe.each([
+        ["on a phone", true],
+        ["on a computer", false],
+    ])("a warning row on a question card, %s", (_where, compact) => {
+        const rows: Array<[string, Partial<BotAsk>, Record<string, unknown>, string]> = [
+            ["closes soon", {}, { now: NOW + 570_000 }, "botAskMoreTime"],
+            ["another card closes soon", {}, { queuedClosingSoon: { at: 2, total: 2 } }, "botAskShowQueued"],
+            ["nobody reviewed it", { notReviewed: true }, {}, "botAskNotReviewed"],
+        ];
+
+        it.each(rows)("sits above the choices: %s", async (_row, over, props, id) => {
+            await show(ask({ ...choices, ...over }), { docked: true, compact, ...props });
+            const choice = byId("botAskChoice")!;
+            expect(byId(id)!.compareDocumentPosition(choice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        });
+
+        it("sits above the choices: could not send", async () => {
+            onTap.mockResolvedValue(false);
+            await show(ask(choices), { docked: true, compact });
+            await click(byId("botAskChoice"));
+            await tick();
+            const failed = byId("botAskSendFailed")!;
+            expect(
+                failed.compareDocumentPosition(byId("botAskChoice")!) & Node.DOCUMENT_POSITION_FOLLOWING
+            ).toBeTruthy();
+            // It has just appeared: the tap under it waits a moment
+            await click(byId("botAskChoice"));
+            expect(onTap).toHaveBeenCalledTimes(1);
+            const clock = later();
+            await click(byId("botAskChoice"));
+            clock.mockRestore();
+            expect(onTap).toHaveBeenCalledTimes(2);
+        });
+    });
+
+    it.each([
+        ["it closes soon", { now: NOW + 570_000 }],
+        ["another card closes soon", { queuedClosingSoon: { at: 2, total: 2 } }],
+    ] as const)("takes no tap for a moment when a warning appears: %s", async (_why, props) => {
+        vi.useFakeTimers();
+        try {
+            await show(ask(), { docked: true });
+            const approve = () => click(target.querySelector('[data-option="approve"]'));
+            shown?.$set(props);
+            await tick();
+            await approve();
+            await vi.advanceTimersByTimeAsync(400);
+            await approve();
+            expect(onTap).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(200);
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it.each([
         ["gains", {}, { sayYes: true }],
         ["loses", { sayYes: true }, {}],
     ] as const)('takes no tap for a moment when the pinned card %s "say yes"', async (_how, before, after) => {
@@ -170,7 +274,9 @@ describe("the card a bot shows before it changes something", () => {
         await tick();
         await tick();
         expect(byId("botAskSendFailed")).not.toBeNull();
+        const clock = later();
         await click(target.querySelector('[data-option="decline"]'));
+        clock.mockRestore();
         expect(onTap).toHaveBeenCalledTimes(2);
     });
 
@@ -427,6 +533,37 @@ describe("the card a bot shows before it changes something", () => {
             expect(onOpen).toHaveBeenCalledTimes(1);
             expect(byId("botAskBar")).not.toBeNull();
             await click(byId("botAskOpen"));
+            expect(onOpen).toHaveBeenCalledTimes(2);
+        });
+
+        it("raises the sheet once for a card, however often the bot server changes it without new facts", async () => {
+            const onOpen = vi.fn();
+            const to = [{ label: "To", text: "Noor Flowers" }];
+            await show(payment({ lines: to }), { docked: true, compact: true, onOpen });
+            await settle();
+            expect(onOpen).toHaveBeenCalledTimes(1);
+            // A new revision, then "say yes" and its who and how much go, and come back: the same facts
+            const again = async (over: Partial<BotAsk>) => {
+                shown?.$set({ ask: payment({ lines: to, revision: 4, ...over }) });
+                await settle();
+                resized.forEach((callback) => callback());
+                await settle();
+            };
+            await again({});
+            await again({ sayYes: undefined, pay: undefined });
+            await again({ revision: 5 });
+            expect(onOpen).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([
+            ["who or how much", { pay: { who: "Noor Flowers", amount: "90 KWD" } }],
+            ["its lines", { lines: [{ label: "To", text: "Someone else" }] }],
+        ])("raises the sheet again when %s changed", async (_what, over) => {
+            const onOpen = vi.fn();
+            await show(payment(), { docked: true, compact: true, onOpen });
+            await settle();
+            shown?.$set({ ask: payment({ revision: 4, ...over }) });
+            await settle();
             expect(onOpen).toHaveBeenCalledTimes(2);
         });
 
@@ -699,7 +836,7 @@ describe("the card a bot shows before it changes something", () => {
         });
 
         async function show(value: BotAsk, props: Record<string, unknown> = {}) {
-            shown = new BotAskCard({ target, props: { ask: value, botName: "Melody", now: NOW, onTap, ...props } });
+            shown = drawCard(target, { ask: value, botName: "Melody", now: NOW, onTap, ...props });
             await tick();
         }
         const text = () => target.textContent?.replace(/\s+/g, " ") ?? "";
@@ -851,18 +988,15 @@ describe("the card a bot shows before it changes something", () => {
         });
 
         async function show(value: BotAsk, props: Record<string, unknown> = {}) {
-            shown = new BotAskCard({
-                target,
-                props: {
-                    ask: value,
-                    botName: "Brick",
-                    headLine: LL.chat.brick.suggests({ name: "Brick" }),
-                    docked: true,
-                    // A day later: the game's own card never runs out
-                    now: Date.now() + 24 * 3600 * 1000,
-                    onTap,
-                    ...props,
-                },
+            shown = drawCard(target, {
+                ask: value,
+                botName: "Brick",
+                headLine: LL.chat.brick.suggests({ name: "Brick" }),
+                docked: true,
+                // A day later: the game's own card never runs out
+                now: Date.now() + 24 * 3600 * 1000,
+                onTap,
+                ...props,
             });
             await tick();
         }

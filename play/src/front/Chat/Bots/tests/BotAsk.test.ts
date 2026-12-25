@@ -290,6 +290,27 @@ describe("what a phone's small card shows of a card", () => {
         );
     });
 
+    it.each(["45 KWD", "45"])("keeps another line that only reads like the amount (Amount %s)", (amount) => {
+        const pay = { who: "Noor Flowers", amount: "45 KWD" };
+        const said = [
+            { label: "To", text: "Noor Flowers" },
+            { label: "Amount", text: amount },
+            { label: "Currency", text: "KWD" },
+        ];
+        expect(askGlance(card({ sayYes: true, pay, lines: said })).more).toBe(false);
+        for (const other of [
+            { label: "Fee", text: "45 KWD" },
+            { label: "Tip", text: "45" },
+            { label: "Cc", text: "Noor Flowers" },
+            { label: "Amount", text: "5 KWD" },
+        ]) {
+            expect(askGlance(card({ sayYes: true, pay, lines: [...said, other] })).more).toBe(true);
+            // With no payee on the pay line, it shows on the small card itself
+            const glance = askGlance(card({ sayYes: true, pay: { amount: "45 KWD" }, lines: [...said, other] }));
+            expect(glance.lines.map((line) => line.label)).toContain(other.label);
+        }
+    });
+
     it("shows the amount and who is named in the lines where the pay line has no payee", () => {
         const glance = askGlance(
             card({

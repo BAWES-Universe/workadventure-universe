@@ -71,14 +71,14 @@
     // A sent tap waits for the bot server's edit of the card. If none comes (the bot is resting, the tap was refused),
     // the card lets the person try again rather than staying shut.
     const EDIT_WAIT_MS = 10_000;
-    // A pinned card that changes to another one, or whose buttons move as "say yes" comes or goes, takes no tap for a
-    // moment: the tap was meant for what was there before
+    // A pinned card that has just appeared or changed to another one, whose buttons move as "say yes" comes or goes, or
+    // that gets a warning row, takes no tap for a moment: the tap was meant for what was there before
     const CHANGED_WAIT_MS = 500;
     let deafUntil = 0;
     let editTimer: ReturnType<typeof setTimeout> | undefined;
     onDestroy(() => clearTimeout(editTimer));
     $: if (ask !== seen) {
-        if (docked && seen && (seen.id !== ask.id || !seen.sayYes !== !ask.sayYes))
+        if (docked && (!seen || seen.id !== ask.id || !seen.sayYes !== !ask.sayYes))
             deafUntil = Date.now() + CHANGED_WAIT_MS;
         seen = ask;
         clearTimeout(editTimer);
@@ -98,10 +98,26 @@
     // What the card has to fit in: the message list's height and its own, the same whichever way it is drawn
     let room = "";
     let openedAll: string | undefined;
-    // The cards already looked at, small or full. A card that says who or how much opens by itself when it can't show
-    // whole at its first look, or when its words grow there; not when the person lowers the sheet, or the room shrinks.
-    const seenCards = new Set<string>();
+    // A card that says who or how much opens by itself when it can't show whole at its first look, when what it says has
+    // changed since the last one, or when its words grow there before the full card was ever on show. Not when the person
+    // lowers the sheet or the room shrinks, and its revision alone changes nothing.
+    const lookedAt = new Map<string, string>();
+    const shownFull = new Set<string>();
+    const lastPay = new Map<string, BotAsk["pay"]>();
     let turn = 0;
+
+    /** What a card says. Its who and how much line going away, as "say yes" does, is nothing new; a different one is. */
+    function factsOf(card: BotAsk, pay: BotAsk["pay"]): string {
+        const kept = pay ?? lastPay.get(card.id);
+        lastPay.set(card.id, kept);
+        return JSON.stringify([card.id, card.title, card.actsAs, card.lines, kept]);
+    }
+
+    function sawFull(card: BotAsk, pay: BotAsk["pay"]) {
+        const facts = factsOf(card, pay);
+        lookedAt.set(card.id, facts);
+        shownFull.add(facts);
+    }
 
     const roomFor = (node: HTMLElement) =>
         `${node.offsetWidth} ${
@@ -123,10 +139,13 @@
         if (mine !== turn || !box) return;
         room = roomFor(box);
         tight = box.scrollHeight > box.clientHeight + 1;
-        const card = `${ask.id} ${ask.revision}`;
-        const first = !seenCards.has(card);
-        seenCards.add(card);
-        if (tight && (first || grew) && glance.essential) openFull();
+        const facts = factsOf(ask, glance.pay);
+        const news = lookedAt.get(ask.id) !== facts;
+        lookedAt.set(ask.id, facts);
+        if (tight && (news || (grew && !shownFull.has(facts))) && glance.essential) {
+            shownFull.add(facts);
+            openFull();
+        }
     }
 
     /** Measures again when the room for the card changes: the sheet moved, the keyboard opened, the message box grew. */
@@ -162,7 +181,7 @@
 
     // The buttons move as the small card, the slim bar and the full card take each other's place: no tap for a moment
     $: drawn = !docked || !open ? "" : !compact ? "full" : tight ? "bar" : "small";
-    $: if (drawn === "full") seenCards.add(`${ask.id} ${ask.revision}`);
+    $: if (drawn === "full") sawFull(ask, glance.pay);
     let wasDrawn = "";
     $: if (drawn !== wasDrawn) {
         if (wasDrawn && drawn) deafUntil = Date.now() + CHANGED_WAIT_MS;
@@ -192,6 +211,14 @@
             ? question.choices.filter((choice) => answer?.picked?.includes(choice.id)).map((choice) => choice.label)
             : [];
     $: pickedText = listOf(pickedNames, $locale);
+
+    // The warning rows of a pinned card: when one appears it shifts what is under the finger, so no tap for a moment
+    $: warnings = docked && open ? [!!queuedClosingSoon, soon, failed, !!shown.notReviewed] : [];
+    let warned: boolean[] = [];
+    $: {
+        if (warnings.some((on, i) => on && !warned[i])) deafUntil = Date.now() + CHANGED_WAIT_MS;
+        warned = warnings;
+    }
 
     // Anything that changes what the small card holds: it is measured again once drawn
     $: holds = small
@@ -363,6 +390,45 @@
             </div>
         {/if}
 
+        <!-- These sit above the choices and buttons, which so never move when one of them appears -->
+        {#if shown.notReviewed}
+            <span class="ask-who" data-testid="botAskNotReviewed"
+                ><IconAlertTriangle /><BotAskWords
+                    text={$LL.chat.botAsk.notReviewed({ name: isolate(botName) })}
+                /></span
+            >
+        {/if}
+        {#if queuedClosingSoon}
+            <div class="ask-row">
+                <span class="ask-who"
+                    ><IconClock />{$LL.chat.botAsk.queuedClosesSoon({
+                        at: queuedClosingSoon.at,
+                        total: queuedClosingSoon.total,
+                    })}</span
+                >
+                <button type="button" class="ask-small" data-testid="botAskShowQueued" on:click={onShowQueued}>
+                    {$LL.chat.botAsk.showIt()}
+                </button>
+            </div>
+        {/if}
+        {#if soon}
+            <div class="ask-row">
+                <span class="ask-who"><IconClock />{$LL.chat.botAsk.closesSoon()}</span>
+                <button
+                    type="button"
+                    class="ask-small"
+                    disabled={sending}
+                    data-testid="botAskMoreTime"
+                    on:click={() => tap({ action: "moreTime" })}>{$LL.chat.botAsk.moreTime()}</button
+                >
+            </div>
+        {/if}
+        {#if failed}
+            <span class="ask-warn" role="status" data-testid="botAskSendFailed"
+                ><IconAlertTriangle />{$LL.chat.botAsk.sendFailed()}</span
+            >
+        {/if}
+
         {#if question}
             {#if shown.sayYes}
                 <span class="ask-say" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
@@ -404,45 +470,6 @@
                     </button>
                 {/if}
             </div>
-        {/if}
-
-        <!-- These sit above the buttons, so the buttons never move when one of them appears -->
-        {#if shown.notReviewed}
-            <span class="ask-who" data-testid="botAskNotReviewed"
-                ><IconAlertTriangle /><BotAskWords
-                    text={$LL.chat.botAsk.notReviewed({ name: isolate(botName) })}
-                /></span
-            >
-        {/if}
-        {#if queuedClosingSoon}
-            <div class="ask-row">
-                <span class="ask-who"
-                    ><IconClock />{$LL.chat.botAsk.queuedClosesSoon({
-                        at: queuedClosingSoon.at,
-                        total: queuedClosingSoon.total,
-                    })}</span
-                >
-                <button type="button" class="ask-small" data-testid="botAskShowQueued" on:click={onShowQueued}>
-                    {$LL.chat.botAsk.showIt()}
-                </button>
-            </div>
-        {/if}
-        {#if soon}
-            <div class="ask-row">
-                <span class="ask-who"><IconClock />{$LL.chat.botAsk.closesSoon()}</span>
-                <button
-                    type="button"
-                    class="ask-small"
-                    disabled={sending}
-                    data-testid="botAskMoreTime"
-                    on:click={() => tap({ action: "moreTime" })}>{$LL.chat.botAsk.moreTime()}</button
-                >
-            </div>
-        {/if}
-        {#if failed}
-            <span class="ask-warn" role="status" data-testid="botAskSendFailed"
-                ><IconAlertTriangle />{$LL.chat.botAsk.sendFailed()}</span
-            >
         {/if}
 
         {#if !question}
@@ -581,48 +608,7 @@
         {/if}
 
         {#if open}
-            {#if question}
-                {#if shown.sayYes}
-                    <span class="ask-say" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
-                {/if}
-                <div class="ask-options" role="group" aria-label={shown.title}>
-                    {#each question.choices as choice (choice.id)}
-                        {@const isTicked = ticked.includes(choice.id)}
-                        <button
-                            type="button"
-                            class="ask-choice"
-                            class:ticked={isTicked}
-                            disabled={sending}
-                            role={question.multiple ? "checkbox" : undefined}
-                            aria-checked={question.multiple ? isTicked : undefined}
-                            data-testid="botAskChoice"
-                            data-choice={choice.id}
-                            on:click={() => choose(choice.id)}
-                        >
-                            {#if question.multiple}
-                                <span class="ask-tick" aria-hidden="true"
-                                    >{#if isTicked}<IconCheck />{/if}</span
-                                >
-                            {/if}
-                            <span class="ask-choice-text">
-                                <b class="ask-choice-name"><bdi>{choice.label}</bdi></b>
-                                {#if choice.line}<span class="ask-choice-line"><bdi>{choice.line}</bdi></span>{/if}
-                            </span>
-                        </button>
-                    {/each}
-                    {#if question.multiple}
-                        <button
-                            type="button"
-                            class="ask-option main"
-                            disabled={sending || tickedInOrder.length === 0}
-                            data-testid="botAskContinue"
-                            on:click={() => tap({ action: "pick", choices: tickedInOrder })}
-                        >
-                            {$LL.chat.botAsk.continueWith({ count: tickedInOrder.length })}
-                        </button>
-                    {/if}
-                </div>
-            {:else if shown.sayYes && options.length === 2}
+            {#if !question && shown.sayYes && options.length === 2}
                 <!-- Asked out loud too (picture "ask out loud", 24 Dec 2026): the line, then "don't" and the action beside it -->
                 <div class="ask-foot" role="group" aria-label={shown.title}>
                     <span class="ask-say" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
@@ -642,7 +628,7 @@
                         {/each}
                     </div>
                 </div>
-            {:else}
+            {:else if !question}
                 {#if shown.sayYes}
                     <span class="ask-say" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
                 {/if}
@@ -767,7 +753,7 @@
             </div>
         {/if}
         <!-- In nearby chat only the person who asked has this card, and the line says so while it waits (#1658) -->
-        {#if shown.private && open}
+        {#if shown.private && open && !question}
             <span class="ask-private" data-testid="botAskPrivate"><IconLock />{$LL.chat.botAsk.onlyYouSeeCard()}</span>
         {/if}
         <!-- A tap on an ended card (Review again, Ask me again) can fail too, so this shows in every state -->
@@ -782,6 +768,54 @@
                     text={$LL.chat.botAsk.notReviewed({ name: isolate(botName) })}
                 /></span
             >
+        {/if}
+        {#if question && open}
+            <!-- Under every warning row, so a choice never moves when one of them appears -->
+            {#if shown.sayYes}
+                <span class="ask-say" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
+            {/if}
+            <div class="ask-options" role="group" aria-label={shown.title}>
+                {#each question.choices as choice (choice.id)}
+                    {@const isTicked = ticked.includes(choice.id)}
+                    <button
+                        type="button"
+                        class="ask-choice"
+                        class:ticked={isTicked}
+                        disabled={sending}
+                        role={question.multiple ? "checkbox" : undefined}
+                        aria-checked={question.multiple ? isTicked : undefined}
+                        data-testid="botAskChoice"
+                        data-choice={choice.id}
+                        on:click={() => choose(choice.id)}
+                    >
+                        {#if question.multiple}
+                            <span class="ask-tick" aria-hidden="true"
+                                >{#if isTicked}<IconCheck />{/if}</span
+                            >
+                        {/if}
+                        <span class="ask-choice-text">
+                            <b class="ask-choice-name"><bdi>{choice.label}</bdi></b>
+                            {#if choice.line}<span class="ask-choice-line"><bdi>{choice.line}</bdi></span>{/if}
+                        </span>
+                    </button>
+                {/each}
+                {#if question.multiple}
+                    <button
+                        type="button"
+                        class="ask-option main"
+                        disabled={sending || tickedInOrder.length === 0}
+                        data-testid="botAskContinue"
+                        on:click={() => tap({ action: "pick", choices: tickedInOrder })}
+                    >
+                        {$LL.chat.botAsk.continueWith({ count: tickedInOrder.length })}
+                    </button>
+                {/if}
+            </div>
+            {#if shown.private}
+                <span class="ask-private" data-testid="botAskPrivate"
+                    ><IconLock />{$LL.chat.botAsk.onlyYouSeeCard()}</span
+                >
+            {/if}
         {/if}
     </div>
 {/if}

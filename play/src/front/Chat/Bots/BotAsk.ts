@@ -416,6 +416,13 @@ export function askBarFits(sheetLayout: boolean, rest: "peek" | "half" | "full" 
 const WHO_OR_HOW_MUCH =
     /(^|[^a-z])(to|cc|bcc|recipients?|receivers?|payee|payer|beneficiary|vendor|merchant|seller|supplier|biller|creditor|store|shop|customers?|amount|price|total|currency|cost|fee|sum|quantity|destination|account|iban|phone|e-?mails?|attendees|invitees|channel)($|[^a-z])/i;
 
+/** A label, letters only, of a line that the pay line can say: how much, its currency, who is paid or asked. */
+const AMOUNT_LINE =
+    /^(total|totalamount|totalprice|totalcost|grandtotal|amounttotal|amount|price|cost|priceamount|unitprice|unitamount)$/;
+const CURRENCY_LINE = /^currency(code|iso)?$/;
+const PAYEE_LINE =
+    /^(to(name|email|phone)?|(recipient|payee|beneficiary|receiver|merchant|vendor|seller|store|shop|customer|requestee|debtor)(name|email|phone)?|request(ed)?from)$/;
+
 /** What a phone's small card shows of a card's facts. */
 export interface BotAskGlance {
     pay?: BotAsk["pay"];
@@ -437,9 +444,20 @@ export function askGlance(ask: BotAsk): BotAskGlance {
             .replace(/\s+/g, " ")
             .trim()
             .replace(/[.!؟?]+$/, "");
-    // The pay line already says the amount, and the payee where it has one
-    const said = (line: BotAskLine) =>
-        !!pay && [pay.amount, pay.who].some((part) => part !== undefined && plain(part) === plain(line.text));
+    // The pay line already says the amount, its currency and the payee where it has one. Any other line stays, also one
+    // that only reads the same ("Fee 45 KWD")
+    const said = (line: BotAskLine) => {
+        if (!pay) return false;
+        const label = (line.label ?? "").toLowerCase().replace(/[^a-z]/g, "");
+        const text = plain(line.text);
+        const [number, currency] = pay.amount.split(" ");
+        if (CURRENCY_LINE.test(label)) return text.toUpperCase() === currency;
+        if (AMOUNT_LINE.test(label)) {
+            const bare = currency ? text.replace(currency, "") : text;
+            return text === pay.amount || Number(bare.replace(/,/g, "")) === Number(number.replace(/,/g, ""));
+        }
+        return PAYEE_LINE.test(label) && pay.who !== undefined && text === plain(pay.who);
+    };
     const rest = ask.lines.filter((line) => !said(line));
     // With who and how much both said, the other lines wait behind "See all"
     if (pay?.who) return { pay, lines: [], more: rest.length > 0, essential: true };
