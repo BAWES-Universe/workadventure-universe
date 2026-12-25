@@ -81,7 +81,7 @@ const count = (value: unknown): number | undefined =>
 const CONNECTS: readonly string[] = ["none", "signIn", "key", "setup"];
 
 /** An address on Orbit's logo route and nothing else: any other value is "no logo" (a letter is drawn). */
-const logoPath = (value: unknown): string | null =>
+export const logoPath = (value: unknown): string | null =>
     typeof value === "string" && /^\/api\/me\/apps\/logo\/[^\s?#]+$/.test(value) ? value : null;
 
 export function parseDirectoryApp(value: unknown): DirectoryApp | undefined {

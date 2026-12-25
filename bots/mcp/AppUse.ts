@@ -253,7 +253,7 @@ export function appNotUsedLine(reason: AppUseRefusal, context: AppUseContext = {
         case 'not_owner':
             return `That App is only for its owner, so it cannot be used for this request.${tail}`;
         case 'off':
-            return `That App is switched off for this bot.${tail}`;
+            return `That App is switched off for this Brick.${tail}`;
         case 'paused':
             // The team paused Apps for a while: nothing is lost, and it is back by itself when they resume it
             return `Apps are paused for a while.${tail}`;

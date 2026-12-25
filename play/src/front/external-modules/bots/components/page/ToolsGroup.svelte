@@ -125,7 +125,7 @@
         />
     {/key}
     {#key bot.id}
-        <MoreApps botId={bot.id} botName={bot.name || "Bot"} onLet={() => (appsLet += 1)} />
+        <MoreApps botId={bot.id} botName={bot.name || "Brick"} onLet={() => (appsLet += 1)} />
     {/key}
     <button
         type="button"

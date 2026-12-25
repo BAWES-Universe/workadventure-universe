@@ -632,7 +632,7 @@ export class BotApiService {
             if (refusal.isSessionExpired || response.status === 401) {
                 const authError = new Error(
                     sessionToken
-                        ? "Your session has expired. Please re-authenticate to continue managing bots."
+                        ? "Your session has expired. Please re-authenticate to continue managing Bricks."
                         : "Authentication failed. Please ensure you are logged in."
                 ) as AuthError;
                 authError.isAuthError = true;
@@ -663,6 +663,59 @@ export class BotApiService {
         this.timeZoneKept = false;
         this.timeZoneTries = 0;
         this.timeZoneSending = false;
+        // The language is kept for the same Orbit and account as the time zone, and is sent again to the next one
+        this.languageKept = null;
+        this.languageTries = 0;
+        this.languageSending = false;
+        this.languageSendFailed = false;
+    }
+
+    /** The language Orbit is known to hold, the one the game is in now and how often it has been sent. */
+    private languageKept: string | null = null;
+    private languageWanted: string | null = null;
+    private languageTries = 0;
+    private languageSending = false;
+    /** A send failed: it may still reach Orbit after a later one, so the next one Orbit takes is sent once more. */
+    private languageSendFailed = false;
+
+    /**
+     * Tells Orbit the language this player's game is in (preference `language`), so what Orbit writes for them where the
+     * game cannot (the Home page on a Brick's computer, SB-145) is in it. Sent once for a language and again when the
+     * player changes it, three tries at most for each change, and never loudly: without it that page stays in English.
+     */
+    async keepLanguage(language: string | undefined): Promise<void> {
+        if (!language || !this.adminUrl || !this.accessToken) return;
+        // A change the player makes starts the three tries again; being asked for the same language does not
+        if (language !== this.languageWanted) {
+            this.languageWanted = language;
+            this.languageTries = 0;
+        }
+        // One send at a time: a change made meanwhile goes out when this one has answered
+        if (this.languageSending || language === this.languageKept || this.languageTries >= 3) return;
+        // A reply can be lost after Orbit stored the language, so what it holds is not known until it says it took one
+        this.languageKept = null;
+        const generation = this.timeZoneGeneration;
+        this.languageSending = true;
+        this.languageTries++;
+        try {
+            await this.withDeadline("Orbit did not answer in time", BRICK_WRITE_TIMEOUT_MS, (signal) =>
+                this.fetch("/api/me/preferences", {
+                    method: "PUT",
+                    body: JSON.stringify({ key: "language", value: language }),
+                    signal,
+                })
+            );
+            if (this.timeZoneGeneration === generation) {
+                if (!this.languageSendFailed) this.languageKept = language;
+                this.languageSendFailed = false;
+            }
+        } catch {
+            // Not kept this time
+            if (this.timeZoneGeneration === generation) this.languageSendFailed = true;
+        }
+        if (this.timeZoneGeneration !== generation) return;
+        this.languageSending = false;
+        if (this.languageWanted !== language) await this.keepLanguage(this.languageWanted ?? undefined);
     }
 
     /**
@@ -2353,7 +2406,7 @@ export class BotApiService {
             // With a deadline over the request and the body, like Orbit's visit calls: the Brick page's buttons wait for this,
             // so a bot server that never answers must not leave them disabled
             const answer = await this.withDeadline<{ present?: unknown; reason?: unknown } | null>(
-                "The bot server did not answer in time",
+                "The Brick server did not answer in time",
                 BRICK_WRITE_TIMEOUT_MS,
                 async (signal) => {
                     const response = await this.fetchBotServer("/api/bricks/visit/sync", {
@@ -2743,7 +2796,7 @@ export class BotApiService {
             if (isSessionExpired || response.status === 401) {
                 const authError = new Error(
                     sessionToken
-                        ? "Your session has expired. Please re-authenticate to continue managing bots."
+                        ? "Your session has expired. Please re-authenticate to continue managing Bricks."
                         : "Authentication failed. Please ensure you are logged in."
                 ) as AuthError;
                 authError.isAuthError = true;

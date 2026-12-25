@@ -6,6 +6,12 @@ on:
       - master
       - develop
   pull_request:
+    # The app is built from desktop/ alone (its own yarn.lock files, nothing imported from outside it).
+    # VERSION changes in every release pull request, so those still build all three systems.
+    paths:
+      - "desktop/**"
+      - ".github/workflows/build-and-release-desktop.yml"
+      - "VERSION"
   release:
     types: [created]
 
