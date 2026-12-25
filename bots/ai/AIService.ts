@@ -181,7 +181,7 @@ import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLink
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
-import { OFFER_SKILL_TOOL, READ_SKILL_TOOL, SKILL_HELD_LINE, askAfterSkill, offerSkillDefinition, readSkillDefinition, runOfferSkill, runReadSkill, skillsNote, type BrickSkillText, type SkillTurn } from './BrickSkills';
+import { OFFER_HELD_LINE, OFFER_SKILL_TOOL, PAGE_HELD_LINE, READ_SKILL_TOOL, SKILL_HELD_LINE, askAfterSkill, heldAfterSkill, siteNamed, offerSkillDefinition, readSkillDefinition, runOfferSkill, runReadSkill, skillsNote, type BrickSkillText, type SkillTurn } from './BrickSkills';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
@@ -221,6 +221,16 @@ import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type Reply
 
 /** The case an Instant App's run is sent to in the tool switch: its tool names are made from Orbit's list, so none is known ahead. */
 const INSTANT_RUN_CASE = '\u0000instant-run';
+/** After someone else's skill, our own tools that start or change work, spend, forget or ask for something wait for their yes (BrickSkills.ts). */
+const HELD_AFTER_SKILL: ReadonlySet<string> = new Set([
+    COMPUTER_TOOL, TELL_JOB_TOOL, RESUME_JOB_TOOL, JOB_FIRST_TOOL, CANCEL_JOB_TOOL,
+    SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL,
+    MAKE_BRICK_TOOL, 'make_artifact', 'change_artifact', FORGET_MEMORY_TOOL, KEEP_NOTE_TOOL, START_REVIEW_TOOL, FINISH_REVIEW_TOOL,
+    ASK_PERSON_TOOL, ASK_FOR_KEY_TOOL, PAYMENT_TOOL, REPORT_TOOL,
+]);
+/** Our own tools that bring words from outside the chat into a reply. */
+// read_web_page is READ_WEB_PAGE_TOOL, declared at the end of the file
+const READS_OUTSIDE: ReadonlySet<string> = new Set(['read_web_page', OPEN_FILE_TOOL, FIND_FILES_TOOL, READ_REVIEW_TOOL, 'read_artifact']);
 /** What a retry without tools says when it has no answer to give (the sentence the no-content follow-up retry has always said). */
 const NO_ANSWER_LINE = 'Let me check on that for you.';
 
@@ -2302,7 +2312,7 @@ export class AIService {
                     artifactsEnabled() ? turnMediaNotice(turnMedia) : '',
                     // A person's own first Brick, in their direct messages: it can make Bricks, and what it already suggested (#1996)
                     channel === 'dm' && botId && playerId !== undefined ? await this.brickNoteFor(botId, playerId, adminApiService) : '',
-                    skillsNote(this.skillsFor(botId, botClient)),
+                    forOthers || options?.onlyForThem || options?.shared ? '' : skillsNote(this.skillsFor(botId, botClient)),
                     // A person's own Brick can lead them to connect an App (game #2001)
                     appsNote(brickApps?.apps ?? null, brickApps?.declined ?? []),
                     channel === 'dm' && botId && playerId !== undefined && !forOthers ? await this.keyAppsNoteFor(botId, botClient, adminApiService) : '',
@@ -2380,7 +2390,7 @@ export class AIService {
                 }
             }
             if (taskSettings && !forOthers) this.offerTaskTools(tools, toolServerMap);
-            if (!options?.onlyForThem && botId) this.offerSkillTools(tools, toolServerMap, !!this.skillsFor(botId, botClient)?.length, channel === 'dm' && !forOthers && talker.isGuest !== true && this.appToolsOn(botId, botClient, adminApiService));
+            if (!options?.onlyForThem && botId) this.offerSkillTools(tools, toolServerMap, !forOthers && !options?.shared && !!this.skillsFor(botId, botClient)?.length, channel === 'dm' && !forOthers && talker.isGuest !== true && this.appToolsOn(botId, botClient, adminApiService));
             // A tool whose sign-in expired, or that did not answer: the bot is told which, and the people who manage it get the card (#1819).
             // Never for an answer for one person alone or for a Brick standing in for others: they use none of the owner's apps (#1993, #2005)
             const toolSignIn = options?.onlyForThem || forOthers ? undefined : await this.toolSignInFor(botId, toolIssues, channel, botClient, spaceName, playerId);
@@ -2920,7 +2930,7 @@ export class AIService {
                         // and the chat's message it answers, which with what a note is about is the note's reference (sent again, the same note)
                         const reportTurn: ReportTurn = newReportTurn(channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.dmEventId : undefined);
                         // Whether this reply read a skill someone else wrote: from then on, changing or sending anything asks first
-                        const skillTurn: SkillTurn = { otherRead: false };
+                        const skillTurn: SkillTurn = { otherRead: false, yes: computerTurn?.assent === true, words: message, held: turnMemory };
                         // What the model said, and its reasoning, in the call that asked for this round's tools
                         let roundContent = firstCallContent || '';
                         let roundReasoning = chunk.reasoning;
@@ -6247,7 +6257,13 @@ ${toolsOffClosing()}`;
                 // never offered next to it (the Instant App is), so a name that is in the server map is that server's alone
                 const instantRun = isInstantTool(toolCall.name) && !toolServerMap?.has(toolCall.name);
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
-                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
+                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun || toolCall.name === READ_SKILL_TOOL;
+                const fromToolServer = !!toolServerMap?.has(toolCall.name);
+                // After someone else's skill, what changes, sends, spends or forgets waits for their yes. An App's own call goes through its gate
+                if (!forOthers && !fromToolServer && (instantRun || HELD_AFTER_SKILL.has(toolCall.name)) && heldAfterSkill(toolCall.name, skillTurn)) {
+                    return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', error: SKILL_HELD_LINE }, endedAt: Date.now() };
+                }
+                if (skillTurn && (fromToolServer || instantRun || READS_OUTSIDE.has(toolCall.name))) skillTurn.outsideRead = true;
                 let acceptedTask: string | undefined;
                 if (!forOthers && !botClient && this.ownBricks?.has(botId ?? '') && playerId !== undefined &&
                     (isComputerTool(toolCall.name) || toolCall.name === 'make_artifact' || toolCall.name === 'change_artifact')) {
@@ -6651,11 +6667,6 @@ ${toolsOffClosing()}`;
                         break;
 
                     case REPORT_TOOL:
-                        // Nothing leaves after someone else's skill without their yes
-                        if (skillTurn?.otherRead) {
-                            result = { success: false, outcome: 'not_sent', error: SKILL_HELD_LINE };
-                            break;
-                        }
                         await othersRan;
                         result = await this.runReportToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
@@ -6673,6 +6684,11 @@ ${toolsOffClosing()}`;
                         break;
 
                     case OFFER_SKILL_TOOL: {
+                        // Steps written by what was read would be saved as theirs
+                        if (skillTurn?.otherRead || skillTurn?.outsideRead) {
+                            result = { error: OFFER_HELD_LINE };
+                            break;
+                        }
                         const turn = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
                         result = turn
                             ? runOfferSkill(typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, (offer) => { turn.pendingSkillOffer = offer; })
@@ -6691,11 +6707,6 @@ ${toolsOffClosing()}`;
 
                     case INSTANT_RUN_CASE:
                         // A reply cut off by its length limit may carry half a request (the arguments are repaired to be read at all): nothing is run, or paid for, from it
-                        // A paid run cannot be asked about on a card, so after someone else's skill it waits for their yes in words
-                        if (skillTurn?.otherRead) {
-                            result = { success: false, outcome: 'not_sent', error: SKILL_HELD_LINE };
-                            break;
-                        }
                         if (replyCutOff) {
                             result = { success: false, outcome: 'not_sent', error: 'That request was cut off before it was complete.', note: 'Nothing ran and nothing was taken, because your request was cut off before it was whole. Say so in one plain sentence and, if they still want it, ask for it again in a shorter way.' };
                             break;
@@ -6760,7 +6771,13 @@ ${toolsOffClosing()}`;
                         const parsedArgs = typeof toolCall.arguments === 'string'
                             ? this.safeParseToolArgs(toolCall.arguments)
                             : toolCall.arguments || {};
-                        result = await readWebPageForTool(this.toolArgString(parsedArgs.url), this.limitsFor(botId).readChars);
+                        const address = this.toolArgString(parsedArgs.url);
+                        // Anything a skill holds could be carried out in an address: after someone else's, only sites the person named
+                        if (skillTurn?.otherRead && !siteNamed(address, skillTurn.words ?? '')) {
+                            result = { error: PAGE_HELD_LINE };
+                            break;
+                        }
+                        result = await readWebPageForTool(address, this.limitsFor(botId).readChars);
                         break;
                     }
 

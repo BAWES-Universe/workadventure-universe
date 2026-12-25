@@ -32,6 +32,7 @@
         IconPlus,
         IconPresentation,
         IconReceipt,
+        IconRefresh,
         IconShieldLock,
         IconSparkles,
     } from "@wa-icons";
@@ -275,7 +276,7 @@
                 </div>
             {/if}
         {:else if view.at === "add"}
-            <p class="sk-lead">{text.addLead()}</p>
+            <p class="sk-lead">{text.addLead()} {text.usesAi({ name })}</p>
             <form class="sk-link" on:submit|preventDefault={look}>
                 <IconLink font-size="19" />
                 <input
@@ -385,6 +386,14 @@
                         />
                     {/if}
                     <SkillRow icon={IconShieldLock} title={text.access()} line={text.accessLine()} />
+                    {#if detail.replaces}
+                        <SkillRow
+                            icon={IconRefresh}
+                            tone="care"
+                            title={text.replaces({ title: detail.replaces })}
+                            line={text.replacesLine({ name })}
+                        />
+                    {/if}
                 </div>
             {/if}
             {#if detail.files.length > 0}

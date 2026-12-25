@@ -37,6 +37,8 @@ export interface SkillDetail extends Omit<Skill, "files"> {
     status: SkillStatus;
     reason: string | null;
     waiting?: "ai" | "usage";
+    /** For a draft: the skill of the same name that adding it takes the place of. */
+    replaces?: string;
     files: { path: string; text: string }[];
 }
 
@@ -126,6 +128,7 @@ export function readSkillDetail(value: unknown): SkillDetail | undefined {
         status: one.status as SkillStatus,
         reason: text(one.reason, 300) || null,
         ...(one.waiting === "ai" || one.waiting === "usage" ? { waiting: one.waiting } : {}),
+        ...(text(record(one.replaces)?.title, 80) ? { replaces: text(record(one.replaces)?.title, 80) } : {}),
         files: one.files.flatMap((value) => {
             const file = record(value);
             const path = text(file?.path, 300);

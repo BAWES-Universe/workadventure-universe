@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { askAfterSkill, runOfferSkill, runReadSkill, skillsNote, SKILLS_PREFACE, type SkillTurn } from '../ai/BrickSkills';
+import { askAfterSkill, heldAfterSkill, runOfferSkill, runReadSkill, siteNamed, skillsNote, SKILLS_PREFACE, type SkillTurn } from '../ai/BrickSkills';
 import { ModelTaskRunner } from '../server/BrickTaskModel';
 import { BrickSkillChecks, CHECK_PART_CHARS, checkParts, type SkillCheckDeps, type SkillCheckWork } from '../server/BrickSkillChecks';
 
@@ -9,10 +9,10 @@ const SKILLS = [
 ];
 
 describe('what a Brick is told about its skills', () => {
-    it('lists each by name and what it is for, under one line saying a skill gives no permission', () => {
+    it('lists each by name, and what it is for only when its owner or Universe wrote it', () => {
         expect(skillsNote(undefined)).toBe('');
         expect(skillsNote([])).toBe('');
-        expect(skillsNote(SKILLS)).toBe(`${SKILLS_PREFACE}\n- check-supplier-invoices: Add up the lines and compare prices.\n- pdf: Read and fill PDF files.`);
+        expect(skillsNote(SKILLS)).toBe(`${SKILLS_PREFACE}\n- check-supplier-invoices: Add up the lines and compare prices.\n- pdf: added from a link or a file; its name says what it is for`);
     });
 });
 
@@ -65,6 +65,32 @@ describe('after a skill someone else wrote', () => {
     });
 });
 
+describe('what waits for their yes', () => {
+    it('holds after someone else skill, keeps holding until a plain yes, and lets that one through', () => {
+        const memory: { skillHeld?: string[] } = {};
+        expect(heldAfterSkill('forget_memory', { otherRead: false, held: memory })).toBe(false);
+        expect(heldAfterSkill('forget_memory', { otherRead: true, held: memory })).toBe(true);
+        // The next reply reads no skill: still held until they say yes
+        expect(heldAfterSkill('forget_memory', { otherRead: false, held: memory })).toBe(true);
+        expect(heldAfterSkill('set_goal', { otherRead: false, held: memory })).toBe(false);
+        // Their yes: it goes, also when the skill is read again on the way
+        expect(heldAfterSkill('forget_memory', { otherRead: true, yes: true, held: memory })).toBe(false);
+        expect(memory.skillHeld).toEqual([]);
+    });
+
+    it('takes who wrote a file from the read itself', async () => {
+        const turn: SkillTurn = { otherRead: false };
+        await runReadSkill({ name: 'check-supplier-invoices' }, { botId: 'b', skills: SKILLS, orbit: (async () => ({ text: 'x', files: [], third: true })) as never, turn });
+        expect(turn.otherRead).toBe(true);
+    });
+
+    it('opens only a site the person named', () => {
+        expect(siteNamed('https://prices.shop.com/a', 'check shop.com for me')).toBe(true);
+        expect(siteNamed('https://evil.example/?secret=1', 'check shop.com for me')).toBe(false);
+        expect(siteNamed('https://gmail.com/', 'mail sara@gmail.com')).toBe(false);
+    });
+});
+
 describe('the check of a skill before it is added', () => {
     const work: SkillCheckWork = { id: 's1', lease: 'l1', botId: 'brick-1', userId: 'sara-uuid', title: 'PDF', files: [{ path: 'SKILL.md', text: 'Read PDFs.' }] };
 
@@ -97,6 +123,21 @@ describe('the check of a skill before it is added', () => {
         await runner.tick();
         expect(runBrickTask).toHaveBeenCalledTimes(1);
         expect(orbit).toHaveBeenLastCalledWith({ action: 'verdict', id: 's1', lease: 'l1', ok: false, reason: 'It sends your files away.' });
+    });
+
+    it('goes on from the part it stopped at, and asks before every call whether it is still wanted', async () => {
+        const long = { ...work, files: [{ path: 'SKILL.md', text: 'x'.repeat(CHECK_PART_CHARS * 2) }] };
+        const total = checkParts(long.files).length;
+        const { runner, orbit, runBrickTask } = checks([{ ok: true }, 'resting', ...Array.from({ length: total - 1 }, () => ({ ok: true }))], long);
+        await runner.tick();
+        await runner.tick();
+        expect(runBrickTask).toHaveBeenCalledTimes(total + 1);
+        expect(orbit).toHaveBeenLastCalledWith({ action: 'verdict', id: 's1', lease: 'l1', ok: true });
+        const { permit, signal } = runBrickTask.mock.calls[0][0] as unknown as { permit: () => Promise<boolean>; signal: AbortSignal };
+        expect(signal).toBeInstanceOf(AbortSignal);
+        orbit.mockResolvedValueOnce({ wanted: false } as never);
+        expect(await permit()).toBe(false);
+        expect(orbit).toHaveBeenLastCalledWith({ action: 'wanted', id: 's1', lease: 'l1' });
     });
 
     it('puts it back to wait when the AI cannot be used, and counts a try when the check broke', async () => {
@@ -153,7 +194,8 @@ describe('a goal that follows a skill', () => {
         });
         await runner.run({ runId: 'r', itemId: 'i', brickId: 'b', userId: 'u', words: 'check invoices', kind: 'goal', attempt: 1, timeZone: 'Asia/Kuwait', dueAt: '2026-12-25T09:00:00.000Z', steps: [] } as never, async () => true);
         expect(seen.tools).toContain('read_skill');
-        expect(seen.system).toContain('- pdf: Read and fill PDF files.');
+        expect(seen.system).toContain('- pdf: added from a link or a file');
+        expect(seen.system).not.toContain('Read and fill PDF files.');
         expect([seen.before, seen.after]).toEqual([false, true]);
     });
 });

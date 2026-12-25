@@ -11,6 +11,10 @@ export const SKILL_CHECKS_EVERY_MS = 30_000;
 /** How much of a skill one model call reads. A larger skill is read in parts, and every part must pass. */
 export const CHECK_PART_CHARS = 60_000;
 const VERDICT_TOOL = 'verdict';
+/** How long one part may take: a slow AI never holds up everyone else's check. */
+export const CHECK_PART_MS = 120_000;
+/** The most checks whose passed parts are kept while they wait. */
+const WAITING_MAX = 200;
 
 export interface SkillCheckWork {
     id: string;
@@ -80,6 +84,9 @@ export class BrickSkillChecks {
     private again = false;
     private timer: ReturnType<typeof setInterval> | undefined;
 
+    /** Parts that already passed, by skill: one that had to wait goes on from there instead of paying for them again. */
+    private readonly passed = new Map<string, Set<number>>();
+
     constructor(private readonly deps: SkillCheckDeps) {}
 
     start(everyMs: number = SKILL_CHECKS_EVERY_MS): void {
@@ -118,7 +125,11 @@ export class BrickSkillChecks {
         if (!brick || brick.deleted || !brick.providerId) return void (await putBack(false));
         const parts = checkParts(work.files);
         const runId = randomUUID();
+        const passed = this.passed.get(work.id) ?? new Set<number>();
+        this.passed.set(work.id, passed);
+        if (this.passed.size > WAITING_MAX) this.passed.delete(this.passed.keys().next().value!);
         for (const [at, part] of parts.entries()) {
+            if (passed.has(at)) continue;
             let verdict: { ok: boolean; reason: string } | undefined;
             const ended = await this.deps.ai
                 .runBrickTask({
@@ -130,7 +141,13 @@ export class BrickSkillChecks {
                     user: `The skill "${work.title}", part ${at + 1} of ${parts.length}.\n\n${part}`,
                     tools: [VERDICT],
                     maxSteps: 2,
-                    permit: async () => true,
+                    // Before every call: not one more for a check that was cancelled, or past what the owner has left
+                    permit: () =>
+                        this.deps.orbit<{ wanted?: boolean }>({ action: 'wanted', ...held }).then(
+                            (answer) => answer.wanted !== false,
+                            () => false
+                        ),
+                    signal: AbortSignal.timeout(CHECK_PART_MS),
                     runTool: async (name, args) => {
                         if (name !== VERDICT_TOOL || typeof args.ok !== 'boolean') return JSON.stringify({ error: 'Call verdict with ok true or false.' });
                         verdict = { ok: args.ok, reason: typeof args.reason === 'string' ? args.reason.trim().slice(0, 300) : '' };
@@ -145,8 +162,13 @@ export class BrickSkillChecks {
                 });
             if (ended.ended === 'resting' || ended.ended === 'not_permitted') return void (await putBack(false));
             if (ended.ended !== 'final' || !verdict) return void (await putBack(true));
-            if (!verdict.ok) return void (await this.deps.orbit({ action: 'verdict', ...held, ok: false, reason: verdict.reason }));
+            if (!verdict.ok) {
+                this.passed.delete(work.id);
+                return void (await this.deps.orbit({ action: 'verdict', ...held, ok: false, reason: verdict.reason }));
+            }
+            passed.add(at);
         }
         await this.deps.orbit({ action: 'verdict', ...held, ok: true });
+        this.passed.delete(work.id);
     }
 }

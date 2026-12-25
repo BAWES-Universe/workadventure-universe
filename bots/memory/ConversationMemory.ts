@@ -171,6 +171,8 @@ export interface BotPlayerMemory {
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
     /** A skill this turn's reply offers to keep: a card with Save skill goes out with it. Runtime only. */
     pendingSkillOffer?: import('../ai/BrickSkills').SkillOffer;
+    /** Tools held for their yes after a skill someone else wrote (BrickSkills.ts). */
+    skillHeld?: string[];
     /**
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.
