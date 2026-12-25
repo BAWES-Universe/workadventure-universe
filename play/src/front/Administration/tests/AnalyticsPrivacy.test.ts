@@ -4,6 +4,7 @@ import {
     isSafeAnalyticsId,
     keepPrivate,
     maskedNetworkRequest,
+    maskedReplayAddress,
     withoutQueryOrHash,
 } from "../AnalyticsPrivacy";
 
@@ -319,6 +320,95 @@ describe("keepPrivate", () => {
 
     it("lets a missing event through", () => {
         expect(keepPrivate(null)).toBeNull();
+    });
+});
+
+describe("App measurement", () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    it.each([
+        `https://pusher.test/artifacts/${id}/render`,
+        `/artifacts/${id}/open`,
+        `artifacts/${id}/versions/2`,
+        `https://files.test/artifacts/${id}/v2-random/index.html`,
+        `https://orbit.test/a/${id}`,
+        `/a/${id}`,
+        `/af/${id}/1/index.html`,
+        `https://play.test/path/%2Fa%2F${id}`,
+    ])("omits the App address from requests, events and replays (%s)", (path) => {
+        const address = `${path}?q=example#example`;
+        expect(maskedNetworkRequest({ name: address }).name).toBe("[app]");
+        expect(maskedReplayAddress({ url: address }).url).toBe("[app]");
+        const event = keepPrivate({
+            properties: {
+                source: address,
+                path: [address],
+                $snapshot_data: [{ data: { src: address, name: address, style: `background: url('${address}')` } }],
+            },
+        });
+        expect(event?.properties?.source).toBe("[app]");
+        expect(JSON.stringify(event)).not.toContain(id);
+    });
+
+    it.each([
+        `@/example/a/${id}`,
+        `/@/example/af/${id}`,
+        `@/artifacts/${id}/room`,
+        `_/global/maps.test/a/${id}.tmj`,
+        `~/a/${id}.wam`,
+    ])("keeps a room whose names read like an App address (%s)", (room) => {
+        const path = `/${room.replace(/^\//, "")}`;
+        const address = `https://play.test${path}`;
+        const event = keepPrivate({
+            properties: { roomId: room, $pathname: path, $current_url: `${address}?secret`, seen: [address] },
+        });
+        expect(event?.properties).toEqual({ roomId: room, $pathname: path, $current_url: address, seen: [address] });
+        expect(maskedReplayAddress({ url: `${address}#secret` }).url).toBe(address);
+        expect(maskedNetworkRequest({ name: address }).name).toBe(address);
+    });
+
+    it.each([
+        `/@/w/m%3Fopen=https%3A%2F%2Forbit.test%2Fa%2F${id}`,
+        `/@/w/m,https://orbit.test/a/${id}`,
+        `/@/w/m;/a/${id}`,
+        `/@/w/m/extra/a/${id}`,
+        `/_/global/orbit.test/a/${id}`,
+        `/_/global/orbit.test/af/${id}/1/index.html`,
+        `/_/global/orbit.test/af/${id}/1/data.json`,
+        `/@/af/${"p".repeat(43)}/1`,
+        `/@/w/af/${"p".repeat(43)}`,
+    ])("omits an App address that only sits where a room's path would (%s)", (path) => {
+        const address = `https://play.test${path}`;
+        expect(maskedReplayAddress({ url: address }).url).toBe("[app]");
+        expect(maskedNetworkRequest({ name: address }).name).toBe("[app]");
+        const sent = JSON.stringify(keepPrivate({ properties: { roomId: path.slice(1), source: address } }));
+        expect(sent).not.toContain(id);
+        expect(sent).not.toContain("p".repeat(43));
+    });
+
+    it("still omits an App address carried after a room's path", () => {
+        const carried = `https://play.test/@/example/map?open=https://orbit.test/a/${id}`;
+        expect(maskedReplayAddress({ url: carried }).url).toBe("[app]");
+        expect(JSON.stringify(keepPrivate({ properties: { source: carried } }))).not.toContain(id);
+    });
+
+    it("drops App keys and panel ids while keeping ordinary room details", () => {
+        const label = `artifact-open-scope-${id}`;
+        const event = keepPrivate({
+            properties: {
+                roomId: "/@/example/map",
+                artifactId: id,
+                render_token: "receipt",
+                $elements_chain: `div:attr__id="${label}"`,
+                $elements: [{ "attr__data-artifact-id": id }, label],
+                $snapshot_data: [{ data: { id: label, "aria-labelledby": label, "data-artifact-id": id } }],
+            },
+        });
+        expect(event?.properties?.roomId).toBe("/@/example/map");
+        expect(maskedReplayAddress({ url: "https://play.test/@/example/a/room?secret" }).url).toBe(
+            "https://play.test/@/example/a/room"
+        );
+        expect(JSON.stringify(event)).not.toContain(id);
+        expect(JSON.stringify(event)).not.toContain("receipt");
     });
 });
 

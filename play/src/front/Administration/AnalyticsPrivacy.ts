@@ -15,6 +15,24 @@ const ADDRESS_PROPERTIES = [
 ];
 /** A value that is a web address by itself (not a sentence that holds one). */
 const WEB_ADDRESS = /^https?:\/\/\S+$/i;
+/** Drop the whole App address, including file paths and private passes. A replay can also contain the panel's DOM ids. */
+const APP_ADDRESS = /(?:^|[\\/('"\s]|%(?:25)*2f)(?:artifacts|a|af)(?:[\\/]|%(?:25)*2f)[a-z0-9%_-]{36}/i;
+/**
+ * A room's own path: up to three names after @, or a map file after _ or ~. People choose those names, so a world can be
+ * called "a" beside a long room name. Only plain names count, up to the query or hash: anything else is read whole.
+ */
+const ROOM_PATH =
+    /^(?:https?:\/\/[a-z0-9.:[\]-]+)?\/?(?:@(?:\/[a-z0-9_.-]+){1,3}|(?:_\/[a-z0-9_-]+|~)(?:\/[a-z0-9_.-]+)+\.(?:tmj|json|wam))\/?(?=[?#]|$)/i;
+/** A private pass (/af/<pass>, 43 characters) or a file served on one (/af/<id>/<version>/...): never part of a room's name. */
+const PASS_ADDRESS = /\/af\/(?:[a-z0-9_-]{43}|[a-z0-9_-]{36,}\/\d+\/)/i;
+const APP_ELEMENT = /artifact-(?:open-scope|confirm-title|preview-hint)-[0-9a-f-]{36}/i;
+const APP_KEY = /^(?:attr__)?(?:data[-_])?(?:artifact[-_]?id|render[-_]?token)$/i;
+
+/** Whether a value holds an App address. A room's own path is not one; what follows it (query, hash) is still read. */
+function holdsAppAddress(value: string): boolean {
+    return APP_ADDRESS.test(PASS_ADDRESS.test(value) ? value : value.replace(ROOM_PATH, ""));
+}
+
 /** Attributes of a clicked element that hold an address; autocapture sends them in the element list and chain. */
 const ELEMENT_ADDRESS_ATTRIBUTES = ["attr__href", "href", "attr__src", "src", "attr__action", "action"];
 /** How deep a property may nest before the rest is dropped (a safeguard, no event is this deep). */
@@ -43,6 +61,7 @@ const FORBIDDEN_PROPERTIES = ["email", "$email", "uuid"];
  * returned as it was.
  */
 export function withoutQueryOrHash(address: string): string {
+    if (holdsAppAddress(address)) return "[app]";
     try {
         const url = new URL(address);
         // An email in the path (/invite/sara@example.com, or /invite/sara%40example.com) is blanked too: the path stays, the email does not
@@ -102,8 +121,15 @@ function redact(properties: Record<string, unknown> | undefined, depth = 0): voi
             continue;
         }
         if (IDENTITY_PROPERTIES.includes(key)) continue;
+        if (APP_KEY.test(key) || (typeof value === "string" && APP_ELEMENT.test(value))) {
+            delete properties[key];
+            continue;
+        }
         // Any property that holds an address, not only the ones listed: PostHog adds more ($session_entry_url, ...)
-        if (typeof value === "string" && (ADDRESS_PROPERTIES.includes(key) || WEB_ADDRESS.test(value))) {
+        if (
+            typeof value === "string" &&
+            (ADDRESS_PROPERTIES.includes(key) || WEB_ADDRESS.test(value) || holdsAppAddress(value))
+        ) {
             properties[key] = withoutQueryOrHash(value);
         } else if (typeof value === "string" && key === "$elements_chain") {
             properties[key] = chainWithoutAddresses(value).replace(EMAIL, "[email]");
@@ -178,6 +204,7 @@ function cleanSrcset(value: string): string {
 
 /** A value of a replay recording, cleaned: an address without its query and hash, no email, no secret-named attribute's value. */
 function cleanReplayValue(key: string, value: string): string {
+    if (APP_KEY.test(key) || APP_ELEMENT.test(value) || holdsAppAddress(value)) return "[app]";
     if (REPLAY_SECRET_KEYS.test(key) && !/^\*+$/.test(value)) return "[removed]";
     let cleaned = value;
     if (WEB_ADDRESS.test(cleaned)) cleaned = withoutQueryOrHash(cleaned);
@@ -232,7 +259,8 @@ function cleanReplay(recording: unknown): boolean {
 function redactList(list: unknown[], depth: number): void {
     list.forEach((item, index) => {
         if (typeof item === "string") {
-            if (WEB_ADDRESS.test(item)) list[index] = withoutQueryOrHash(item);
+            if (APP_ELEMENT.test(item)) list[index] = "[app]";
+            else if (WEB_ADDRESS.test(item) || holdsAppAddress(item)) list[index] = withoutQueryOrHash(item);
             else if (item.includes("@")) list[index] = item.replace(EMAIL, "[email]");
         } else if (Array.isArray(item)) {
             redactList(item, depth + 1);
