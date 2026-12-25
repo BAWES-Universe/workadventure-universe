@@ -675,11 +675,36 @@ describe("The Drive (approved items 28 and 36)", () => {
             byId("driveClear")?.click();
             await settle();
             expect(game.clearDrive).not.toHaveBeenCalled();
-            expect(byId("driveClear")?.textContent).toContain("Tap again to clear for good");
+            expect(byId("driveClear")?.textContent).toContain("Tap again to clear 1.5 GB for good");
+            // The second half of a double tap is not the second tap
             byId("driveClear")?.click();
+            await settle();
+            expect(game.clearDrive).not.toHaveBeenCalled();
+            const later = Date.now() + 600;
+            const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+            byId("driveClear")?.click();
+            clock.mockRestore();
             await settle();
             expect(game.clearDrive).toHaveBeenCalledWith({ trash: true, leftovers: true, copies: false });
             expect(byId("driveWaiting")?.textContent).toContain("Scout");
+        });
+
+        it("never says copies alone free space: they move to Deleted files", async () => {
+            game.getDriveClearable.mockResolvedValue(found);
+            game.clearDrive.mockResolvedValue({ cleared: true, waiting: [] });
+            part = new DriveFree({ target, props: {} });
+            await settle();
+            byId("driveFreeRow-trash")?.querySelector("input")?.click();
+            await tick();
+            // With deleted files kept, the copies add nothing to what is freed
+            expect(byId("driveClear")?.textContent).toContain("Clear 620 MB");
+            byId("driveFreeRow-leftovers")?.querySelector("input")?.click();
+            await tick();
+            expect(byId("driveClear")?.textContent).toContain("Move copies to Deleted files");
+            byId("driveClear")?.click();
+            await settle();
+            expect(game.clearDrive).toHaveBeenCalledWith({ trash: false, leftovers: false, copies: true });
+            expect(byId("driveCleared")?.textContent).toContain("Moved to Deleted files.");
         });
 
         it("says when there is nothing to clear", async () => {

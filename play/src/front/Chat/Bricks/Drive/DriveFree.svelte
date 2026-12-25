@@ -14,8 +14,12 @@
     let ticked = { trash: true, leftovers: true, copies: true };
     let clearing = false;
     let done = false;
-    // Clearing the deleted files cannot be undone: that takes a second tap
+    // Clearing the deleted files cannot be undone: that takes a second tap, not the second half of a double tap
+    const SECOND_TAP_AFTER_MS = 500;
     let sure = false;
+    let sureAt = 0;
+    // What the last tap only moved to Deleted files, where it still takes space
+    let movedOnly = false;
     let waiting: string[] = [];
     let again: ReturnType<typeof setTimeout> | undefined;
     let alive = true;
@@ -77,15 +81,21 @@
           ].filter((row) => row.count > 0)
         : [];
     $: chosen = rows.filter((row) => ticked[row.id]);
-    $: total = chosen.reduce((sum, row) => sum + row.bytes, 0);
+    // Extra copies move to Deleted files: they free space only when that is cleared in the same tap
+    $: emptying = chosen.some((row) => row.id === "trash");
+    $: total = chosen.reduce((sum, row) => sum + (row.id === "copies" && !emptying ? 0 : row.bytes), 0);
+    $: onlyMoves = chosen.length === 1 && chosen[0].id === "copies";
 
     function clear() {
         if (clearing || chosen.length === 0) return;
         if (!sure && chosen.some((row) => row.id === "trash")) {
             sure = true;
+            sureAt = Date.now();
             return;
         }
+        if (sure && Date.now() - sureAt < SECOND_TAP_AFTER_MS) return;
         sure = false;
+        const moving = onlyMoves;
         clearing = true;
         const has = (id: "trash" | "leftovers" | "copies") => chosen.some((row) => row.id === id);
         botApiService
@@ -94,6 +104,7 @@
                 const names = (answer as { waiting?: unknown } | null)?.waiting;
                 waiting = Array.isArray(names) ? names.filter((one): one is string => typeof one === "string") : [];
                 done = true;
+                movedOnly = moving;
                 load();
             })
             .catch((error) => {
@@ -112,7 +123,9 @@
         <button type="button" class="drv-btn" on:click={() => load()}>{$LL.chat.brick.memory.retry()}</button>
     {:else if found}
         {#if done}
-            <p class="drv-note" data-testid="driveCleared">{$LL.chat.drive.cleared()}</p>
+            <p class="drv-note" data-testid="driveCleared">
+                {movedOnly ? $LL.chat.drive.moved() : $LL.chat.drive.cleared()}
+            </p>
         {/if}
         {#if waiting.length > 0}
             <p class="drv-note" data-testid="driveWaiting">{$LL.chat.drive.waiting({ names: waiting.join(", ") })}</p>
@@ -162,7 +175,11 @@
                 disabled={clearing || chosen.length === 0}
                 data-testid="driveClear"
                 on:click={clear}
-                >{sure ? $LL.chat.drive.clearSure() : $LL.chat.drive.clear({ size: fileSize(total, $locale) })}</button
+                >{sure
+                    ? $LL.chat.drive.clearSure({ size: fileSize(total, $locale) })
+                    : onlyMoves
+                    ? $LL.chat.drive.moveCopies()
+                    : $LL.chat.drive.clear({ size: fileSize(total, $locale) })}</button
             >
         {/if}
     {:else}
