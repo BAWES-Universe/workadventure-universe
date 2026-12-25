@@ -1,11 +1,11 @@
 import { writable, type Readable } from "svelte/store";
 
 /**
- * What the person came to the Brick's page to do from a "your key's model refused" card (key-refused message): pick another model, or put the
- * Brick on Universe AI. The page only OPENS to it: its Mind part opens, and for Universe AI asks first; nothing is saved until the person presses
- * there, so the card's button is never the change itself. Kept apart from OpenBrick so the Mind part reads it without the chat's stores.
+ * What the person came to the Brick's page to do from a card: from a "your key's model refused" card (key-refused message), pick another model or put
+ * the Brick on Universe AI; from a reply-limit card, use their own AI key ("use-my-key"; the card used to open the room's Bot editor, the 28 Nov mobile bug). The page only OPENS to it: its Mind part opens (its "Runs on" cards and its AI keys button are where a key is picked or added),
+ * and for Universe AI asks first; nothing is saved until the person presses there, so the card's button is never the change itself. Kept apart from OpenBrick so the Mind part reads it without the chat's stores.
  */
-export type BrickMindWish = "pick-model" | "universe-ai";
+export type BrickMindWish = "pick-model" | "universe-ai" | "use-my-key";
 type MindWish = { brickId: string; wish: BrickMindWish; at: number };
 const mindWish = writable<MindWish | undefined>(undefined);
 export const brickMindWish: Readable<MindWish | undefined> = { subscribe: mindWish.subscribe };

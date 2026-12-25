@@ -230,16 +230,17 @@
     // The bot is on another person's key (not the viewer's own key that is no longer lent here)
     $: leavingFrom = options?.currentKey?.mine ? undefined : cards.find((c) => c.kind === "theirs" && c.picked);
 
-    // A key-refused card's button opened this page for the Mind part: open it, and show what was asked. Nothing is saved here: a model
+    // A key-refused card's button, or the reply-limit card's "Use my AI key", opened this page for the Mind part: open it, and show what was asked. Nothing is saved here: a model
     // is saved from its list, and Universe AI only after the person presses its own button below. Written inline (not in a function) so the
     // model list's own values are worked out again after it, in the same pass.
     $: if (!loading && options && $brickMindWish?.brickId === bot.id) {
         const wish = takeBrickMindWish(bot.id);
         if (wish) {
             if (!open) onToggle("mind");
+            // "use-my-key" (the reply-limit card's "Use my AI key") only opens the part: its "Runs on" cards and AI keys button are where a key is picked or added
             if (wish === "pick-model") {
                 if (row?.kind === "choose") choosing = { keyId: ref || options.current || "", pending: false };
-            } else {
+            } else if (wish === "universe-ai") {
                 const universeAiCard = cards.find((c) => c.kind === "universe-ai");
                 askUniverseAi = !!universeAiCard && canPick(options, universeAiCard);
             }
