@@ -245,6 +245,16 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Reminder: Pick up the car', 'net.bawes.universe.alone': true }, 'brick-run:run-1');
     });
 
+    it('says whether an earlier try’s words are what is in the chat, only when a try handed out again asks', async () => {
+        const { bridge, client } = bridgeWith({});
+        const getEvent = vi.fn(async () => ({ content: { body: 'One parcel arrived.' } }));
+        Object.assign(client, { getEvent });
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Two parcels arrived.', 'brick-run:run-1')).toEqual({ ok: true, eventId: '$said' });
+        expect(getEvent).not.toHaveBeenCalled();
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Two parcels arrived.', 'brick-run:run-1', { again: true })).toEqual({ ok: true, eventId: '$said', earlier: true });
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'One parcel arrived.', 'brick-run:run-1', { again: true })).toEqual({ ok: true, eventId: '$said' });
+    });
+
     it('carries which check and items a check’s message tells, and nothing extra on other messages', async () => {
         const { bridge, sendMessage } = bridgeWith({});
         const check = { v: 1 as const, runId: 'run-1', itemId: 'item-1', items: [{ name: 'Postline' }, { name: null }] };

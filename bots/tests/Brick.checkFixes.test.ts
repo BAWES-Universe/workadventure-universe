@@ -362,3 +362,21 @@ describe('a run handed out again after a restart', () => {
     });
 });
 
+
+describe('a run handed out again whose earlier words are what is in the chat', () => {
+    it('says none of its own were told: they are neither kept as told nor as looked at', async () => {
+        const due = dueRunOf({ ...run(), attempt: 2 })!;
+        const report = vi.fn(async () => ({ tellPerson: false }));
+        const keepDelivered = vi.fn(async () => true);
+        const api = { claimDue: async () => ({ runs: [due], held: [], failed: [] }), checkRun: async () => ({ ok: true }), report, keepDelivered } as unknown as BrickRunnerApi;
+        const say = vi.fn(async () => ({ ok: true as const, eventId: '$old', earlier: true as const }));
+        const records = { raised: [thing('inv_00042', 'failed')], held: [], complete: true };
+        const model = { run: vi.fn(async () => ({ kind: 'result' as const, result: { kind: 'tell' as const, message: 'Two payments failed.', progress: {}, records } })) };
+        const runner = new BrickRunner(api, { say } as never, { warn: vi.fn() }, model as never);
+        await runner.tick();
+        await runner.idle();
+        expect(say).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'Two payments failed.', 'brick-run:run-1', expect.objectContaining({ again: true }));
+        expect(keepDelivered).toHaveBeenCalledWith('run-1', '$old', { outcome: 'spoke', result: 'Two payments failed.' });
+        expect(report).toHaveBeenCalledWith('run-1', { attempt: 2, state: 'done', outcome: 'spoke', result: 'Two payments failed.' });
+    });
+});

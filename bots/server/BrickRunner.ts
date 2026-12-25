@@ -157,11 +157,11 @@ export type TaskOutcome = { kind: 'result'; result: TaskResult } | { kind: 'stop
  * What came of saying it. `no_chat` and `not_allowed` are certain answers that will not fix themselves; `unsure` is "could not tell"
  * (a lookup or Orbit's access check failed, the send threw), which a later try may settle, so it is never reported as a failure.
  */
-export type SpokeAnswer = { ok: true; eventId: string } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' };
+export type SpokeAnswer = { ok: true; eventId: string; earlier?: true } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' };
 
 /** Says something in a person's own chat with a Brick. */
 export interface BrickSpeaker {
-    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string } }): Promise<SpokeAnswer>;
+    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string }; again?: boolean }): Promise<SpokeAnswer>;
 }
 
 /** The kinds of run this server can run, asked of Orbit's due list so it never hands out (and burns) what nothing here will try. Without a model, only reminders. */
@@ -281,6 +281,12 @@ function clockTime(iso: string, timeZone: string): string {
 
 /** The Matrix transaction id of a run's message: the same on every try of the run. */
 export const transactionIdOfRun = (runId: string) => `brick-run:${runId}`;
+
+/** A report without what its words would have told: the next run looks from where the last one did and may tell it. */
+function untold<T extends { raised?: unknown; held?: unknown; complete?: boolean }>(report: T): T {
+    const { raised: _raised, held: _held, complete: _complete, ...rest } = report;
+    return rest as T;
+}
 
 const RESULT_MAX = 1000;
 
@@ -461,27 +467,32 @@ export class BrickRunner {
     /**
      * Says it in the owner's own chat under the run's own transaction id and keeps where it went. 'left' when it could not be told whether it
      * could be said (nothing is reported: the lease hands the run out again, and the same transaction id keeps it one message), 'failed' when
-     * it never can be (reported failed), else the event id.
+     * it never can be (reported failed), else the event id. 'earlier' when an earlier try's words are what is in the chat: what these carried
+     * was never told, so neither the delivery nor the report may say it was (see `untold`).
      */
     private async say(run: DueRun, text: string, transactionId: string, keep = true, report?: KeptReport, names?: (string | null)[]): Promise<string> {
         if (!run.matrixUserId) return this.fail(run, 'no_chat').then(() => 'failed');
         const check = checkMessage(run, report?.raised, names);
-        const spoke = check
-            ? await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId, { check })
+        // A try handed out again whose earlier one kept no delivery: it may have sent other words under this transaction id
+        const again = run.attempt > 1 && ((report?.raised?.length ?? 0) > 0 || (report?.held?.length ?? 0) > 0 || report?.complete === true);
+        const extra = { ...(check ? { check } : {}), ...(again ? { again: true } : {}) };
+        const spoke = Object.keys(extra).length > 0
+            ? await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId, extra)
             : await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId);
         if ('eventId' in spoke) {
+            const carried = report && spoke.earlier ? untold(report) : report;
             // Right after the send and before the report; a crash between the two leaves the same transaction id to say it again as one message
-            const tracked = keep && (report?.raised?.length ?? 0) > 0;
-            if (keep && !(await (report ? this.api.keepDelivered(run.runId, spoke.eventId, report) : this.api.keepDelivered(run.runId, spoke.eventId)))) {
+            const tracked = keep && (carried?.raised?.length ?? 0) > 0;
+            if (keep && !(await (carried ? this.api.keepDelivered(run.runId, spoke.eventId, carried) : this.api.keepDelivered(run.runId, spoke.eventId)))) {
                 // Never finish a tracked occurrence without the receipt, and never word it again: the event and what it carried are kept here, and
                 // the next time the run is handed out only they are offered to Orbit again (no model run, no second message)
                 if (tracked) {
-                    this.keepReceipt(run.runId, { eventId: spoke.eventId, kept: report! });
+                    this.keepReceipt(run.runId, { eventId: spoke.eventId, kept: carried! });
                     return 'left';
                 }
                 this.log.warn(`[BrickRunner] Orbit did not keep where run ${run.runId} spoke; it is reported all the same`);
             }
-            return spoke.eventId;
+            return spoke.earlier ? 'earlier' : spoke.eventId;
         }
         if (spoke.reason === 'unsure') {
             this.log.warn(`[BrickRunner] Could not tell whether run ${run.runId} could be said just now; it is tried again when its lease is over`);
@@ -619,8 +630,9 @@ export class BrickRunner {
             return;
         }
         if (said === 'failed') return;
+        const whole = said === 'earlier' ? untold(report) : report;
         // It is already said: when Orbit did not take the report, it is kept to be reported whole when the run is handed out again
-        if ((await this.api.report(run.runId, report)) === null) this.keepUnreported(run.runId, report);
+        if ((await this.api.report(run.runId, whole)) === null) this.keepUnreported(run.runId, whole);
     }
 
     /**
