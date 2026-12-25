@@ -315,6 +315,160 @@ describe("the card a bot shows before it changes something", () => {
         }
     });
 
+    describe("when something moves the pinned card's buttons", () => {
+        // Where the card is on screen, where its buttons are inside it, and how far a tall card is scrolled
+        let at = { card: 500, button: 100, scrolled: 0 };
+        let resized: (() => void)[] = [];
+        let watched: Element[] = [];
+
+        beforeEach(() => {
+            vi.useFakeTimers();
+            at = { card: 500, button: 100, scrolled: 0 };
+            resized = [];
+            watched = [];
+            vi.stubGlobal(
+                "ResizeObserver",
+                class {
+                    constructor(callback: () => void) {
+                        resized.push(callback);
+                    }
+                    observe(element: Element) {
+                        watched.push(element);
+                    }
+                    disconnect() {}
+                }
+            );
+            vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+                const top = this.classList.contains("ask")
+                    ? at.card
+                    : this.closest(".ask")
+                    ? at.card + at.button - at.scrolled
+                    : 0;
+                return { top, left: 0 } as DOMRect;
+            });
+        });
+
+        afterEach(() => {
+            vi.restoreAllMocks();
+            vi.unstubAllGlobals();
+            vi.useRealTimers();
+        });
+
+        const approve = () => click(target.querySelector('[data-option="approve"]'));
+        const wait = async (ms: number) => {
+            await vi.advanceTimersByTimeAsync(ms);
+            await tick();
+        };
+        async function pinnedShown(value = ask()) {
+            await show(value, { docked: true });
+            await wait(1_000);
+        }
+        /** A row or card under the pinned one comes, and pushes it up. */
+        async function rowComes() {
+            at.card -= 56;
+            const row = document.createElement("div");
+            target.appendChild(row);
+            await tick();
+            return row;
+        }
+
+        it("takes no tap for a moment when a row under it comes or goes", async () => {
+            await pinnedShown();
+            const row = await rowComes();
+            await wait(400);
+            await approve();
+            expect(onTap).not.toHaveBeenCalled();
+            expect(watched).toContain(row);
+            await wait(200);
+            at.card += 56;
+            row.remove();
+            await tick();
+            await wait(400);
+            await approve();
+            expect(onTap).not.toHaveBeenCalled();
+            await wait(200);
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+        });
+
+        it("takes the first tap once the move is a moment old, as the move was seen when it happened", async () => {
+            await pinnedShown();
+            await rowComes();
+            await wait(600);
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+        });
+
+        it("takes no tap for a moment when the message box under it grows", async () => {
+            await pinnedShown();
+            at.card -= 20;
+            resized.forEach((again) => again());
+            await wait(400);
+            await approve();
+            expect(onTap).not.toHaveBeenCalled();
+            await wait(200);
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+        });
+
+        it("refuses a tap on buttons that moved unseen, and takes one a moment later", async () => {
+            await pinnedShown();
+            at.card -= 30;
+            await approve();
+            await click(byId("botAskClose"));
+            expect(onTap).not.toHaveBeenCalled();
+            await wait(600);
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+        });
+
+        it("is not left dead by a slide or the keyboard: a moment after it stops, a tap counts", async () => {
+            await pinnedShown();
+            for (let step = 0; step < 5; step++) {
+                at.card -= 60;
+                document.dispatchEvent(new Event("transitionend"));
+                // eslint-disable-next-line no-await-in-loop
+                await wait(100);
+                // eslint-disable-next-line no-await-in-loop
+                await approve();
+            }
+            expect(onTap).not.toHaveBeenCalled();
+            await wait(500);
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+        });
+
+        it("takes a tap at once where something else changed and the buttons stayed", async () => {
+            await pinnedShown();
+            target.appendChild(document.createElement("div"));
+            await tick();
+            resized.forEach((again) => again());
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+        });
+
+        it("takes no tap for a moment when the words of a tall card change and move its buttons inside it", async () => {
+            await pinnedShown(ask({ unfolded: true }));
+            at.button += 36;
+            shown?.$set({ ask: ask({ unfolded: true, revision: 4, lines: [{ text: "Longer words" }] }) });
+            await tick();
+            await wait(400);
+            await approve();
+            expect(onTap).not.toHaveBeenCalled();
+            await wait(200);
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+        });
+
+        it("takes a tap at once after the person scrolls a tall card to its buttons", async () => {
+            await pinnedShown();
+            Object.defineProperty(byId("botAskCard"), "scrollTop", { get: () => at.scrolled });
+            at.scrolled = 120;
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+        });
+    });
+
     it("takes a tap at once on the same card as the bot server changes it", async () => {
         await show(ask(), { docked: true });
         shown?.$set({ ask: ask({ revision: 4 }) });

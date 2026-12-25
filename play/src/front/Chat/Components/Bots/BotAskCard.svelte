@@ -323,6 +323,66 @@
         heldBefore = "";
     }
 
+    // A pinned card's buttons also move for things outside it (a row or card under it comes or goes, the message box
+    // grows, the keyboard opens) and, on a card tall enough to scroll, as its own words change. So where they are is
+    // looked at when something there changes, and again at a tap: if they have moved, no tap for a moment.
+    let pinned: HTMLElement | undefined;
+    let wasAt: number[] | undefined;
+
+    function look() {
+        if (!pinned) return;
+        const card = pinned.getBoundingClientRect();
+        // The card on screen, then each button inside it: the person's own scrolling of a tall card changes neither
+        const at = [
+            card.left - (window.visualViewport?.offsetLeft ?? 0),
+            card.top - (window.visualViewport?.offsetTop ?? 0),
+            pinned.scrollHeight,
+        ];
+        // "See all" lies over the facts and answers nothing; it comes and goes as the small card is measured
+        for (const button of pinned.querySelectorAll("button:not(.ask-cover), a[href]")) {
+            const box = button.getBoundingClientRect();
+            at.push(box.left - card.left, box.top - card.top + (pinned?.scrollTop ?? 0));
+        }
+        // Under a pixel is no move; the old place is kept, so a slow slide still adds up
+        if (wasAt?.length === at.length && at.every((value, i) => Math.abs(value - (wasAt?.[i] ?? 0)) <= 1)) return;
+        if (wasAt) deafUntil = Date.now() + CHANGED_WAIT_MS;
+        wasAt = at;
+    }
+
+    /** Looks at the pinned card's buttons whenever the card, or what shares its column, changes or ends a slide. */
+    function stays(node: HTMLElement) {
+        if (!docked) return {};
+        pinned = node;
+        const column = node.parentElement;
+        const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(look);
+        const watchSizes = () => [column, ...(column?.children ?? [])].forEach((el) => el && sizes?.observe(el));
+        const changes = new MutationObserver(() => {
+            watchSizes();
+            look();
+        });
+        if (column) changes.observe(column, { childList: true });
+        changes.observe(node, { childList: true, subtree: true, characterData: true });
+        watchSizes();
+        // A slide changes no size, so it is looked at as it ends
+        const events: [EventTarget | null | undefined, string][] = [
+            [document, "transitionend"],
+            [document, "animationend"],
+            [window, "resize"],
+            [window.visualViewport, "resize"],
+            [window.visualViewport, "scroll"],
+        ];
+        events.forEach(([from, name]) => from?.addEventListener(name, look, true));
+        look();
+        return {
+            destroy: () => {
+                sizes?.disconnect();
+                changes.disconnect();
+                events.forEach(([from, name]) => from?.removeEventListener(name, look, true));
+                if (pinned === node) pinned = undefined;
+            },
+        };
+    }
+
     function listOf(names: string[], language: string): string {
         if (names.length < 2 || typeof Intl === "undefined" || !Intl.ListFormat) return names.join(", ");
         return new Intl.ListFormat(language, { style: "long", type: "conjunction" }).format(names);
@@ -330,6 +390,7 @@
 
     /** One tap on a choice: a single choice is the answer; with more than one allowed it ticks, and Continue sends them. */
     function choose(id: string) {
+        look();
         if (!question || Date.now() < deafUntil) return;
         if (!question.multiple) return tap({ action: "pick", choices: [id] });
         ticked = ticked.includes(id) ? ticked.filter((other) => other !== id) : [...ticked, id];
@@ -341,6 +402,7 @@
         : [];
 
     function tap(action: BotAskTap) {
+        look();
         if (sending || Date.now() < deafUntil) return;
         sending = true;
         failed = false;
@@ -367,7 +429,7 @@
 </script>
 
 {#if (small && tight) || (compact && docked && open && ask.menu)}
-    <div class="ask ask-bar mx-4 flex items-center" data-testid="botAskBar" use:fits={holds}>
+    <div class="ask ask-bar mx-4 flex items-center" data-testid="botAskBar" use:fits={holds} use:stays>
         <div class="flex min-w-0 flex-1 flex-col">
             <span class="ask-from"
                 ><BotAskWords text={headLine ?? $LL.chat.botAsk.needsAnswer({ name: isolate(botName) })} /></span
@@ -400,7 +462,7 @@
     </div>
 {:else if small}
     <!-- The small card: the card's own head, facts and buttons. Anything else is one "See all" away, in the full card. -->
-    <div class="ask ask-mini docked mx-4 flex flex-col" data-testid="botAskMini" use:fits={holds}>
+    <div class="ask ask-mini docked mx-4 flex flex-col" data-testid="botAskMini" use:fits={holds} use:stays>
         <div class="ask-head">
             <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span class="ask-from"
@@ -608,6 +670,7 @@
         class:answered={!open}
         class:docked
         data-testid="botAskCard"
+        use:stays
     >
         <div class="ask-head">
             <div class="flex min-w-0 flex-1 flex-col gap-0.5">
