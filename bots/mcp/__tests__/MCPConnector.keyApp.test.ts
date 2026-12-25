@@ -173,3 +173,52 @@ describe('a call that works', () => {
         expect(reports.map((report) => report.state)).toEqual(['ok', 'ok', 'expired', 'ok']);
     });
 });
+
+describe('a key replaced while things were on their way', () => {
+    it('ignores what a call made with the old key comes back with', async () => {
+        const { entry } = await callOnce();
+        servers = [{ ...base, authConfig: 'key-2' }];
+        await discover();
+        MCPConnector.noteRefused(entry, orbit, 401);
+        MCPConnector.noteWorked(entry, orbit);
+        await flush();
+        expect(reports).toEqual([]);
+        expect((await discover()).tools).toHaveLength(1);
+    });
+
+    it('tells Orbit the time the call began, not the time it answered', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const { entry } = await callOnce();
+        const began = new Date().toISOString();
+        vi.setSystemTime(Date.now() + 90_000);
+        MCPConnector.noteRefused(entry, orbit, 401, began);
+        await flush();
+        expect(reports).toEqual([expect.objectContaining({ state: 'expired', at: began })]);
+    });
+
+    it('does not hold the new key by the mark Orbit still has for the old one', async () => {
+        callRefused = true;
+        const { entry } = await callOnce();
+        MCPConnector.noteRefused(entry, orbit, 401);
+        await flush();
+        // The new key arrives while Orbit's list still carries the old mark
+        servers = servers.map((server) => ({ ...server, authConfig: 'key-2' }));
+        const markedAt = servers[0].signInLostAt;
+        http.put.mockImplementation(async () => ({ data: { changed: false } }));
+        await discover();
+        expect(servers[0].signInLostAt).toBe(markedAt);
+        expect((await discover()).tools).toHaveLength(1);
+    });
+});
+
+describe('an App you sign in to', () => {
+    it('is tried again by its list after the wait: Orbit renews its token', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        servers = [{ ...base, authType: 'oauth', authConfig: JSON.stringify({ accessToken: 'token-1' }) }];
+        const { toolServerMap } = await discover();
+        MCPConnector.noteRefused(toolServerMap.get('list_projects')!, orbit, 401);
+        await flush();
+        vi.setSystemTime(Date.now() + 31 * 60_000);
+        expect((await discover()).tools).toHaveLength(1);
+    });
+});

@@ -1215,14 +1215,15 @@ export class MCPConnector {
         state: ToolIssueState,
         orbit: { adminApiUrl: string; adminApiToken: string },
         status?: number,
-        fromCall = false
+        fromCall = false,
+        seenAt?: string
     ): void {
         if (!this.health.fail(botId, server, state, fromCall)) return;
         const since = this.health.issuesFor(botId, new Set([server.id])).find((issue) => issue.serverId === server.id)?.since;
         // In the background: the reply does not wait for Orbit. A report that fails is sent again at the next failure.
         // Acknowledged for this observation only: a report that finishes after the state moved on says nothing of the new one
         const observation = this.health.observation(botId, server.id);
-        const sent = reportToolState(orbit, botId, server.id, state, since ?? new Date().toISOString(), status, { onCall: this.health.onCall(botId, server.id) }).then((told) => {
+        const sent = reportToolState(orbit, botId, server.id, state, seenAt ?? since ?? new Date().toISOString(), status, { onCall: this.health.onCall(botId, server.id) }).then((told) => {
             if (told) this.health.reported(botId, server.id, observation);
         });
         this.health.track(botId, server.id, sent);
@@ -1232,17 +1233,22 @@ export class MCPConnector {
     static noteRefused(
         entry: Pick<ToolServerEntry, 'botId' | 'serverId' | 'serverName' | 'authType' | 'authConfig' | 'headers' | 'keyHeader' | 'connectionId' | 'readyMade'>,
         orbit: { adminApiUrl: string; adminApiToken: string },
-        status: number
+        status: number,
+        calledAt = new Date().toISOString()
     ): void {
         if (!entry.botId) return;
         toolListCache.delete(`${entry.botId}:${entry.serverId}`);
+        // A call made with a key or sign-in that has been replaced since says nothing about the new one
+        if (this.health.isStale(entry.botId, entry.serverId, credentialsKey(entry))) return;
         this.markFailed(
             entry.botId,
             { id: entry.serverId, name: entry.serverName ?? 'This tool', authType: entry.authType, authConfig: entry.authConfig, headers: entry.headers, keyHeader: entry.keyHeader, connectionId: entry.connectionId, readyMade: entry.readyMade },
             'expired',
             orbit,
             status,
-            true
+            true,
+            // When the call began: a key replaced while it ran is newer than what it met
+            calledAt
         );
         // The next call that works is news to Orbit, however soon it comes
         for (const key of [...workedToldAt.keys()]) if (key.startsWith(`${entry.botId}:${entry.serverId}:`)) workedToldAt.delete(key);
@@ -1254,18 +1260,21 @@ export class MCPConnector {
      */
     static noteWorked(
         entry: Pick<ToolServerEntry, 'botId' | 'serverId' | 'serverName' | 'serverUrl' | 'authType' | 'authConfig' | 'headers' | 'keyHeader' | 'connectionId' | 'readyMade'>,
-        orbit: { adminApiUrl: string; adminApiToken: string }
+        orbit: { adminApiUrl: string; adminApiToken: string },
+        calledAt = new Date().toISOString()
     ): void {
         const { botId, serverId } = entry;
         // A ready-made App is reached through Orbit, which sees its calls; an app that takes no sign-in has none to prove
         if (!botId || entry.readyMade || (entry.authType === 'none' && !entry.headers)) return;
         const credentials = credentialsKey(entry);
+        // As for a refusal: a call made with a replaced key says nothing about the new one
+        if (this.health.isStale(botId, serverId, credentials)) return;
         const key = `${botId}:${serverId}:${credentials}:${entry.serverUrl}`;
         const marked = this.health.ok(botId, serverId, credentials);
         const now = Date.now();
         if (!marked && now - (workedToldAt.get(key) ?? 0) < WORKED_TOLD_EVERY_MS) return;
         workedToldAt.set(key, now);
-        const sent = reportToolState(orbit, botId, serverId, 'ok', new Date(now).toISOString(), undefined, { used: true }).then((told) => {
+        const sent = reportToolState(orbit, botId, serverId, 'ok', calledAt, undefined, { used: true }).then((told) => {
             if (!told) workedToldAt.delete(key);
         });
         this.health.track(botId, serverId, sent);

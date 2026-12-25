@@ -128,6 +128,11 @@ export class ToolHealth {
      * the server answers, and a read made with older credentials that is still on its way must stay older than that.
      */
     private readonly newest = new Map<string, string>();
+    /**
+     * Orbit's mark as it was when the credentials changed, by bot and server: it is about the old ones. Kept apart from the
+     * marks, as the server may answer (and lose its mark here) while Orbit still has its own.
+     */
+    private readonly replaced = new Map<string, string>();
     private generations = 0;
     /** Reports to Orbit that are still on their way, by bot and server */
     private readonly pending = new Map<string, Promise<unknown>>();
@@ -164,7 +169,7 @@ export class ToolHealth {
                 credentials: credentialsKey(server),
                 reported: true,
                 generation: ++this.generations,
-                ...(!Number.isNaN(lost) && server.signInLostOnCall ? { fromCall: true } : {}),
+                ...(!Number.isNaN(lost) && server.signInLostOnCall && server.signInLostAt !== this.replaced.get(key) ? { fromCall: true } : {}),
             };
             this.entries.set(key, entry);
             return this.heldByCall(botId, server);
@@ -179,6 +184,7 @@ export class ToolHealth {
             entry.reported = false;
             entry.waitMs = undefined;
             entry.fromCall = false;
+            if (server.signInLostAt) this.replaced.set(key, server.signInLostAt);
             entry.generation = ++this.generations;
             return false;
         }
@@ -194,7 +200,7 @@ export class ToolHealth {
             entry.generation = ++this.generations;
             return false;
         }
-        if (entry.state === 'expired' && server.signInLostOnCall) entry.fromCall = true;
+        if (entry.state === 'expired' && server.signInLostOnCall && server.signInLostAt !== this.replaced.get(key)) entry.fromCall = true;
         // Refused on a call, and Orbit knows: nothing this process can read ends it, so there is nothing to try
         if (entry.reported && this.heldByCall(botId, server)) return true;
         const wait = entry.waitMs ?? (entry.state === 'expired' ? this.settings().recheckMs : this.settings().noAnswerRetryMs);
@@ -204,11 +210,12 @@ export class ToolHealth {
     /**
      * Whether a refusal met on a real call still stands for these credentials: a list that opens says nothing about it, as
      * some apps show their list to anyone. It ends with a new key or sign-in, or when Orbit clears its mark (a Test that
-     * got the key accepted, a Reconnect). Ready-made Apps are reached through Orbit, which holds their sign-in.
+     * got the key accepted, a Reconnect). Ready-made Apps are reached through Orbit, which holds their sign-in, and a
+     * signed-in App's token is renewed by Orbit, so both are tried again by their list as before.
      */
     heldByCall(botId: string, server: SeenServer): boolean {
         const entry = this.entries.get(this.key(botId, server.id));
-        if (!entry?.fromCall || entry.state !== 'expired' || server.readyMade === true) return false;
+        if (!entry?.fromCall || entry.state !== 'expired' || server.readyMade === true || server.authType === 'oauth') return false;
         if (entry.credentials !== credentialsKey(server)) return false;
         return !(entry.reported && !server.signInLostAt);
     }
@@ -347,9 +354,11 @@ export class ToolHealth {
     forgetBot(botId?: string): void {
         if (!botId) {
             this.entries.clear();
+            this.replaced.clear();
             return;
         }
         for (const key of [...this.entries.keys()]) if (key.startsWith(`${botId}:`)) this.entries.delete(key);
+        for (const key of [...this.replaced.keys()]) if (key.startsWith(`${botId}:`)) this.replaced.delete(key);
     }
 }
 
