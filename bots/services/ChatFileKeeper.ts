@@ -114,7 +114,7 @@ export class ChatFileKeeper {
         private retryAfterMs = RETRY_AFTER_MS,
         private busyRetryAfterMs: number[] = BUSY_RETRY_AFTER_MS,
         /** The content's fingerprint, which tells the Drive a second copy of a file from another file. */
-        private fingerprint: (url: string, sizeBytes: number | null) => Promise<string | null> = () => Promise.resolve(null)
+        private fingerprint: (url: string, sizeBytes: number | null) => Promise<Fingerprint | null> = () => Promise.resolve(null)
     ) {}
 
     /**
@@ -247,10 +247,11 @@ export class ChatFileKeeper {
     private keepFingerprint(admin: AdminApiService, job: FileJob, ref: string, wanted: () => boolean): void {
         this.prints = this.prints.then(async () => {
             if (!wanted()) return;
-            const sha256 = await this.fingerprint(job.upload.url, job.upload.sizeBytes ?? null);
-            if (!sha256 || !wanted()) return;
+            const found = await this.fingerprint(job.upload.url, job.upload.sizeBytes ?? null);
+            if (!found || !wanted()) return;
             try {
-                await admin.keepBotFileFingerprint(job.call, ref, sha256);
+                // Its size goes too: a file that came with none is then counted in the Drive
+                await admin.keepBotFileFingerprint(job.call, ref, found.sha256, found.sizeBytes);
             } catch {
                 // Only a second copy of it would go unnoticed
             }
@@ -341,11 +342,17 @@ export class ChatFileKeeper {
 /** The largest file fingerprinted: the size the file reader takes too. A bigger one is only never counted as a copy. */
 const FINGERPRINT_MAX_BYTES = 25 * 1024 * 1024;
 
-export async function fingerprintOf(url: string, sizeBytes: number | null): Promise<string | null> {
-    if (sizeBytes === null || sizeBytes <= 0 || sizeBytes > FINGERPRINT_MAX_BYTES) return null;
+export interface Fingerprint {
+    sha256: string;
+    sizeBytes: number;
+}
+
+export async function fingerprintOf(url: string, sizeBytes: number | null): Promise<Fingerprint | null> {
+    if (sizeBytes !== null && sizeBytes > FINGERPRINT_MAX_BYTES) return null;
     try {
         const bytes = await FileParser.fetchBytes(url, FINGERPRINT_MAX_BYTES);
-        return createHash('sha256').update(Buffer.from(bytes)).digest('hex');
+        if (bytes.byteLength === 0) return null;
+        return { sha256: createHash('sha256').update(Buffer.from(bytes)).digest('hex'), sizeBytes: bytes.byteLength };
     } catch {
         return null;
     }

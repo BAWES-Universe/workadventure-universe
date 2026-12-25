@@ -226,6 +226,21 @@ export function fileLink(store: FileStore, uploaderUrl: string | undefined = UPL
     return `${uploaderUrl.replace(/\/+$/, "")}/chat-file/${part(store.bucket)}/${part(store.fileId)}`;
 }
 
+/**
+ * The address a Drive tile may read by itself to draw the file: only what the chat's own file server keeps. A file kept as a
+ * link to another site is opened by a tap, and never fetched on its own.
+ */
+export function previewLink(store: FileStore, uploaderUrl: string | undefined = UPLOADER_URL): string | undefined {
+    const link = fileLink(store, uploaderUrl);
+    if (!link || !uploaderUrl) return undefined;
+    try {
+        const here = window.location.href;
+        return new URL(link, here).origin === new URL(uploaderUrl, here).origin ? link : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 /** The icon family of a file, by its name. */
 export function fileIconKind(file: Pick<BrickFile, "name" | "kind">): "sheet" | "image" | "file" {
     if (/\.(xlsx?|csv|ods|numbers)$/i.test(file.name)) return "sheet";
@@ -385,7 +400,7 @@ export interface BrickFilesList {
      */
     everyFile(): AsyncGenerator<BrickFile[]>;
     /** Deletes a file the person sent. It goes at once and comes back if Orbit refuses. True when it is gone. */
-    deleteSent(fileId: string): Promise<boolean>;
+    deleteSent(fileId: string, onKept?: () => void): Promise<boolean>;
     /** The bytes of a file its computer made, opened with the person's own sign-in. Throws when it cannot be read. */
     openResult(fileId: string): Promise<Blob>;
     /** Downloads a file its computer made. False when it could not be read. */
@@ -655,7 +670,7 @@ export function brickFilesList(brickId: string): BrickFilesList {
                 show();
             }
         },
-        async deleteSent(fileId) {
+        async deleteSent(fileId, onKept) {
             // The file's size, taken before the answer: by then the person may have cleared the search that loaded it
             const size = [...(found?.sent.files ?? []), ...known.sent.files].find(
                 (file) => file.id === fileId
@@ -663,7 +678,9 @@ export function brickFilesList(brickId: string): BrickFilesList {
             pending.add(fileId);
             show();
             try {
-                await botApiService.deleteBrickFile(brickId, fileId);
+                const answer = (await botApiService.deleteBrickFile(brickId, fileId)) as { keptDays?: unknown } | null;
+                // Only an Orbit that says it kept the file gets to promise it can come back
+                if (typeof answer?.keptDays === "number" && answer.keptDays > 0) onKept?.();
                 removed.add(fileId);
                 deletions++;
                 // The search shows only the files it found: the first look still counts the file if the search never loaded it

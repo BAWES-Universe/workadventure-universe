@@ -59,9 +59,9 @@ describe('keeping the files people send (#1508)', () => {
 
     it("sends the content's fingerprint when it has one, and says when the person's Drive is full (the Drive)", async () => {
         const sha = 'a'.repeat(64);
-        keeper = new ChatFileKeeper(parse as never, 1, [], async () => sha);
+        keeper = new ChatFileKeeper(parse as never, 1, [], async () => ({ sha256: sha, sizeBytes: 9 }));
         await keeper.keepAll(admin as never, [job({ text: 'all of it' })]);
-        await vi.waitFor(() => expect(admin.keepBotFileFingerprint).toHaveBeenCalledWith(call, 'f1', sha));
+        await vi.waitFor(() => expect(admin.keepBotFileFingerprint).toHaveBeenCalledWith(call, 'f1', sha, 9));
         const onFull = vi.fn();
         admin.addBotFile.mockReset().mockRejectedValue(new ArtifactCallError('drive_full', 409, 'Your Drive is full.'));
         expect(await keeper.keepAll(admin as never, [job({ onFull })])).toEqual([null]);

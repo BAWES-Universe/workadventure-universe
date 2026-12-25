@@ -66,6 +66,7 @@ vi.mock("../../../Artifacts/openYourArtifacts", () => ({ openYourArtifacts: game
 import { get } from "svelte/store";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
+import { previewLink } from "../BrickFiles";
 import { driveView } from "../Drive/Drive";
 import DriveBrick from "../Drive/DriveBrick.svelte";
 import DriveDeleted from "../Drive/DriveDeleted.svelte";
@@ -221,16 +222,27 @@ describe("The Drive (approved items 28 and 36)", () => {
 
         it("deletes a file the person sent into Deleted files, and offers no delete for what it made", async () => {
             game.getBrickFiles.mockResolvedValue(answer());
-            game.deleteBrickFile.mockResolvedValue({ deleted: true });
+            game.deleteBrickFile.mockResolvedValue({ deleted: true, keptDays: 30 });
             await openGroup();
             await menuOf(all("filesMadeRow")[0]);
             expect(byId("filesDelete")).toBeNull();
             await deleteRow(all("filesSentRow")[0]);
             expect(game.deleteBrickFile).toHaveBeenCalledWith(BOT, "f2");
             expect(all("filesSentRow")).toHaveLength(0);
-            expect(byId("driveDeletedNote")?.textContent).toContain("It stays in Deleted files for 30 days.");
+            expect(byId("driveDeletedNote")?.textContent).toContain(
+                "It stays in Deleted files for 30 days, and its link in chat works until then."
+            );
             byId("driveDeletedNote")?.querySelector("button")?.click();
             expect(get(driveView)).toEqual({ screen: "deleted" });
+        });
+
+        it("promises nothing about Deleted files when Orbit does not say it kept the file", async () => {
+            game.getBrickFiles.mockResolvedValue(answer());
+            game.deleteBrickFile.mockResolvedValue({ deleted: true });
+            await openGroup();
+            await deleteRow(all("filesSentRow")[0]);
+            expect(all("filesSentRow")).toHaveLength(0);
+            expect(byId("driveDeletedNote")).toBeNull();
         });
 
         it("says so, and keeps the file, when Orbit refuses", async () => {
@@ -659,6 +671,11 @@ describe("The Drive (approved items 28 and 36)", () => {
             byId("driveFreeRow-copies")?.querySelector("input")?.click();
             await tick();
             expect(byId("driveClear")?.textContent).toContain("Clear 1.5 GB");
+            // Deleted files cannot come back after this, so the first tap only asks again
+            byId("driveClear")?.click();
+            await settle();
+            expect(game.clearDrive).not.toHaveBeenCalled();
+            expect(byId("driveClear")?.textContent).toContain("Tap again to clear for good");
             byId("driveClear")?.click();
             await settle();
             expect(game.clearDrive).toHaveBeenCalledWith({ trash: true, leftovers: true, copies: false });
@@ -676,6 +693,12 @@ describe("The Drive (approved items 28 and 36)", () => {
             expect(byId("driveNothing")).not.toBeNull();
             expect(byId("driveClear")).toBeNull();
         });
+    });
+
+    it("lets a tile read only what the chat's file server keeps, never an outside link on its own", () => {
+        expect(previewLink({ bucket: "chat", fileId: "a.png" })).toContain("http://uploader.test/chat-file/chat/a.png");
+        expect(previewLink({ url: "http://uploader.test/public/a.png" })).toBe("http://uploader.test/public/a.png");
+        expect(previewLink({ url: "https://elsewhere.example/track.png" })).toBeUndefined();
     });
 
     describe("Deleted files", () => {

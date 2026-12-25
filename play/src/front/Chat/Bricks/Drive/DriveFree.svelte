@@ -14,6 +14,8 @@
     let ticked = { trash: true, leftovers: true, copies: true };
     let clearing = false;
     let done = false;
+    // Clearing the deleted files cannot be undone: that takes a second tap
+    let sure = false;
     let waiting: string[] = [];
     let again: ReturnType<typeof setTimeout> | undefined;
     let alive = true;
@@ -79,6 +81,11 @@
 
     function clear() {
         if (clearing || chosen.length === 0) return;
+        if (!sure && chosen.some((row) => row.id === "trash")) {
+            sure = true;
+            return;
+        }
+        sure = false;
         clearing = true;
         const has = (id: "trash" | "leftovers" | "copies") => chosen.some((row) => row.id === id);
         botApiService
@@ -126,7 +133,12 @@
                             <span class="drv-u">{row.line}</span>
                         </span>
                         <b class="drv-size">{fileSize(row.bytes, $locale)}</b>
-                        <input type="checkbox" class="drv-check" bind:checked={ticked[row.id]} />
+                        <input
+                            type="checkbox"
+                            class="drv-check"
+                            bind:checked={ticked[row.id]}
+                            on:change={() => (sure = false)}
+                        />
                         <span class="drv-box" class:on={ticked[row.id]} aria-hidden="true">
                             {#if ticked[row.id]}<IconCheck font-size="15" />{/if}
                         </span>
@@ -149,7 +161,8 @@
                 class="drv-btn go drv-clear"
                 disabled={clearing || chosen.length === 0}
                 data-testid="driveClear"
-                on:click={clear}>{$LL.chat.drive.clear({ size: fileSize(total, $locale) })}</button
+                on:click={clear}
+                >{sure ? $LL.chat.drive.clearSure() : $LL.chat.drive.clear({ size: fileSize(total, $locale) })}</button
             >
         {/if}
     {:else}

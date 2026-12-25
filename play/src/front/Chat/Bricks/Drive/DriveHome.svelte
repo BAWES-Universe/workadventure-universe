@@ -5,7 +5,7 @@
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
-    import { fileLink } from "../BrickFiles";
+    import { previewLink } from "../BrickFiles";
     import { fileSize } from "../fileSize";
     import { myBricksStore } from "../MyBricksStore";
     import {
@@ -151,7 +151,7 @@
                     <DriveTile
                         name={item.name}
                         type={item.type}
-                        href={item.type === "file" ? fileLink(item.store) : undefined}
+                        href={item.type === "file" ? previewLink(item.store) : undefined}
                         sizeBytes={item.type === "file" ? item.sizeBytes : null}
                         line={lineOf(item, $LL, $locale, names.get(item.botId) ?? "Brick")}
                         testId="driveFound"
@@ -193,7 +193,7 @@
                     <DriveTile
                         name={item.name}
                         type={item.type}
-                        href={item.type === "file" ? fileLink(item.store) : undefined}
+                        href={item.type === "file" ? previewLink(item.store) : undefined}
                         sizeBytes={item.type === "file" ? item.sizeBytes : null}
                         line={lineOf(item, $LL, $locale, names.get(item.botId) ?? "Brick")}
                         testId="driveRecent"

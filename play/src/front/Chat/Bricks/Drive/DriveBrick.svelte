@@ -19,6 +19,7 @@
         downloadEverything,
         downloadFile,
         fileLink,
+        previewLink,
         type BrickFile,
         type BrickResult,
     } from "../BrickFiles";
@@ -163,11 +164,12 @@
     }
 
     function remove(tile: Tile) {
-        const gone = tile.kind === "result" ? list.deleteResult(tile.result.id) : list.deleteSent(tile.file.id);
+        const gone =
+            tile.kind === "result"
+                ? list.deleteResult(tile.result.id)
+                : list.deleteSent(tile.file.id, () => (deleted = true));
         gone.then((done) => {
             if (!done) warningMessageStore.addWarningMessage($LL.chat.brick.files.deleteFailed());
-            // A sent file waits in Deleted files; a result of its computer goes at once, as before
-            else if (tile.kind === "sent") deleted = true;
         }).catch((error) => console.error(error));
     }
 
@@ -360,7 +362,7 @@
                     {#each tiles as tile (tile.id)}
                         <DriveTile
                             name={tile.kind === "result" ? tile.result.name : tile.file.name}
-                            href={tile.kind === "result" ? undefined : fileLink(tile.file.store)}
+                            href={tile.kind === "result" ? undefined : previewLink(tile.file.store)}
                             sizeBytes={tile.kind === "result" ? null : tile.file.sizeBytes}
                             line={lineOf(tile, $LL, $locale, name)}
                             testId={testIdOf[tile.kind]}
