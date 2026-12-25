@@ -99,6 +99,7 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
     },
 }));
 // A Brick wearing a WOKA is drawn by the game's picture loader, which has nothing to do with these pages
+vi.mock("../../BrickChat", () => ({ openBrickChat: () => Promise.resolve(undefined) }));
 vi.mock("../../BrickLookPicture", async () => {
     const store = await import("svelte/store");
     return { brickPicture: () => store.readable(undefined) };
@@ -397,7 +398,7 @@ describe("the Apps home and the page of an App that is not connected", () => {
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();
             const button = byId("appsAddOwnTop");
-            expect(words(button)).toBe("Add a custom App");
+            expect(words(button)).toBe("Add a custom App (MCP) Paste its website or MCP link");
             const follows = (first: HTMLElement | null, second: HTMLElement | null) =>
                 !!first && !!second && !!(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
             expect(follows(byId("appsSearch"), button)).toBe(true);

@@ -4029,7 +4029,7 @@ ${toolsOffClosing()}`;
                 }
 
                 // A reply through a person's own key: tell Orbit how it went (a cancelled one says nothing either way).
-                // 401 and 403 mean the provider rejected the key, which marks it Down at once.
+                // 401 and 403 are sent as `rejected`. Orbit marks the key Down on a 401, and checks it first after a 403.
                 const status = errorStatus ?? followUpErrorStatus;
                 // Turned down for asking too often while the length guard asked again: that was us, not the key
                 const rateLimitedByGuard = askedAgainForLength && status === 429;
