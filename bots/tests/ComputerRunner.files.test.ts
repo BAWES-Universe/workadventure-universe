@@ -326,3 +326,49 @@ describe('the bot server’s call to Orbit for a file', () => {
         expect(await runnerOrbitFor(adminWith(409, { reason: 'taken_over' }) as never).bring!('j')).toEqual({ ok: false, reason: 'taken_over' });
     });
 });
+
+describe('a file the person gave a job that is already running', () => {
+    const NOTED: RunnableJob = { ...FILE_JOB, files: undefined };
+    const withNote = (bringAnswers: Parameters<typeof orbitWith>[0]) =>
+        orbitWith(bringAnswers, { job: async () => ({ status: 'running', control: 'brick', notes: [{ seq: 1, text: 'use this song' }] }) });
+    const ADDED_PENDING: BringAnswer = { ok: true, ready: [], pending: [{ id: 'row2', name: 'song.mp3', bytes: 5, store: { bucket: 'chat', fileId: 'song' }, added: true }] };
+    const ADDED_COPIED: BringAnswer = { ok: true, ready: [{ name: 'song.mp3', path: 'Inputs/job-1/song.mp3' }], pending: [] };
+    const link = async () => 'https://files.example.test/signed';
+
+    it('is on the computer before the agent reads the message, and the agent is told where', async () => {
+        const { orbit, seen } = withNote([ADDED_PENDING, ADDED_COPIED]);
+        await run(orbit, NOTED, link);
+        expect(seen.brings).toEqual([undefined, { row2: 'https://files.example.test/signed' }]);
+        expect(seen.turns[0]).toContain('use this song');
+        expect(seen.turns[0]).toContain('Inputs/job-1/song.mp3');
+        expect(finishes(seen)).toMatchObject([{ outcome: 'done' }]);
+    });
+
+    it('that cannot be copied is left out: the job goes on and the agent is told it does not have it', async () => {
+        const { orbit, seen } = withNote([{ ok: false, reason: 'file_failed', file: 'song.mp3', why: 'gone', added: true }, { ok: true, ready: [], pending: [] }]);
+        await run(orbit, NOTED, link);
+        expect(seen.turns[0]).toContain('could not be put on the computer (song.mp3)');
+        expect(seen.turns[0]).toContain('use this song');
+        expect(finishes(seen)).toMatchObject([{ outcome: 'done' }]);
+    });
+
+    it('with no link for it is left out the same way, never ending the job', async () => {
+        const { orbit, seen } = withNote([ADDED_PENDING]);
+        await run(orbit, NOTED, async () => null);
+        expect(seen.turns[0]).toContain('could not be put on the computer (song.mp3)');
+        expect(finishes(seen)).toMatchObject([{ outcome: 'done' }]);
+    });
+
+    it('when Orbit cannot say what files the job has, the job goes on and the agent is told one may be missing', async () => {
+        const { orbit, seen } = withNote([{ ok: false, reason: 'failed' }]);
+        await run(orbit, NOTED, link);
+        expect(seen.turns[0]).toContain('could not be put on the computer');
+        expect(finishes(seen)).toMatchObject([{ outcome: 'done' }]);
+    });
+
+    it('is copied even for a job that already had a turn (only a lost starting file stops it)', async () => {
+        const { orbit, seen } = withNote([{ ok: true, ready: [], pending: [] }, ADDED_PENDING, ADDED_COPIED]);
+        await run(orbit, { ...NOTED, hasTurn: true, files: ['old.txt'] }, link);
+        expect(seen.turns.join('\n')).toContain('Inputs/job-1/song.mp3');
+    });
+});

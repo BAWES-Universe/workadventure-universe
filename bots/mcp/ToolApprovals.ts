@@ -24,7 +24,6 @@ import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } 
 import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
-import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
@@ -90,8 +89,6 @@ export interface Outcome {
     /** done: it ran and answered. unknown: it may have run. failed: it did not work. */
     state: 'done' | 'unknown' | 'failed';
     result?: string;
-    /** The title names the person's file (a file card): the reply written about it goes only while the chat is still only theirs, checked right before it is sent. */
-    namesFile?: boolean;
 }
 
 export interface ApprovalDeps {
@@ -105,8 +102,6 @@ export interface ApprovalDeps {
     questions?: QuestionCards;
     /** Whether a room is still only the bot's and this person's, asked right before a goal's card goes into it (the card shows what the step would do). */
     roomStillTheirs?: (botId: string, roomId: string, matrixUserId: string) => boolean;
-    /** Whether a direct chat still holds only the Brick and the person it was made for, by what the Brick was last told: for a card whose asker has no chat id (a card the Brick's own tool asked). */
-    roomIsOnlyTheirs?: (botId: string, roomId: string, personUuid: string) => boolean;
     /**
      * Whether this room is the person's own direct message with the bot, where a goal's card went. A tap on a goal's card this process
      * does not hold (it restarted since) is believed only from that room, so a tap from any other room neither runs the saved step nor
@@ -195,9 +190,6 @@ interface Card {
     /** What a bubble's lines call this card when its title holds an amount: the tool's own title. */
     lineTitle?: string;
 }
-
-/** A card of the built-in file actions (a job that uses the person's file, the computer being off for it): its words name the file, the job and the brief. */
-const isFileCard = (card: Card): boolean => card.facts.action.toolFingerprint === COMPUTER_FILE_JOB_FINGERPRINT || card.facts.action.toolFingerprint === COMPUTER_FILE_OFF_FINGERPRINT;
 
 const WAITING_RESULT = {
     status: 'waiting_for_ok',
@@ -889,9 +881,6 @@ export class ToolApprovals {
     private async sendCard(card: Card, ask: AskField, edit: boolean): Promise<string> {
         // A card that names the person's own file, job or brief goes into a direct chat only while it is still only theirs and the Brick's, asked again right
         // before EVERY send of it (the first, a change, how it ended, and the new notice after a failed change): someone who joined meanwhile reads none of it
-        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) {
-            throw new Error('The chat is not only theirs any more: a card that names their file is not sent');
-        }
         if (card.nearby) {
             if (!this.deps.nearby) throw new Error('Nearby cards are not set up');
             await this.deps.nearby.card(card.botId, card.roomId, card.person, ask);
@@ -956,16 +945,8 @@ export class ToolApprovals {
 
     /** After an approved action ran: a direct message's bot says how it ended in its own words; a bubble gets one plain line. */
     /** Whether a file card's chat is still only theirs: by their chat id when the card has one, else by the person the chat was made for. A check that cannot be made is not passed. */
-    private fileRoomIsTheirs(card: Card): boolean {
-        const { botId, roomId, person } = card;
-        if (person.matrixUserId) return this.deps.roomStillTheirs?.(botId, roomId, person.matrixUserId) === true;
-        return this.deps.roomIsOnlyTheirs?.(botId, roomId, person.uuid) === true;
-    }
-
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
-        // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
-        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
-        if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
+        if (!card.nearby) return void (await this.deps.followUp?.(outcome).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
         else if (outcome.state === 'failed') await this.endLine(card, 'notDone');

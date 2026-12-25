@@ -408,3 +408,23 @@ describe('artifact tools in AIService', () => {
         expect(orbit.listArtifactsInChat).not.toHaveBeenCalled();
     });
 });
+
+describe('an earlier chat file going into a page (his “build it”, 23 Dec)', () => {
+    const call = { botId: 'bot1', person: { signedIn: true, identifier: 'uuid-1', name: 'Khalid' }, chat: { kind: 'dm' as const, ref: 'dm-1' } };
+    const asked = (file: Record<string, unknown> | Error) => {
+        const orbit = { getBotFile: vi.fn(async () => (file instanceof Error ? Promise.reject(file) : { file, hidden: false })) };
+        return { orbit, answer: service()['chatFileMedia'](orbit as never, call as never, 'f74', false) };
+    };
+
+    it('asks Orbit for that file for the person and the chat, and gives its address', async () => {
+        const { orbit, answer } = asked({ ref: 'f74', kind: 'audio', store: { url: 'https://chat.example/song.mp3' } });
+        expect(await answer).toEqual({ url: 'https://chat.example/song.mp3' });
+        expect(orbit.getBotFile).toHaveBeenCalledWith(call, 'f74');
+    });
+
+    it('refuses a file that is not a song, image or video, one that is gone, and one Orbit will not give', async () => {
+        expect(await asked({ ref: 'f74', kind: 'document', store: { url: 'https://chat.example/a.pdf' } }).answer).toEqual({ error: 'f74 is not a song, image or video, so it cannot go in a page.' });
+        expect(await asked({ ref: 'f74', kind: 'audio', store: { url: '' } }).answer).toHaveProperty('error');
+        expect(await asked(new Error('nope')).answer).toHaveProperty('error');
+    });
+});

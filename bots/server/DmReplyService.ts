@@ -15,7 +15,8 @@ import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
-import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
+import { rememberComputerOffer } from '../ai/ComputerRequest';
+import { fileIdsInNotes } from '../ai/ComputerFiles';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
@@ -36,6 +37,7 @@ import { reportSentText } from '../ai/ReportTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
+import { typedByThem } from '../ai/ComputerOrderCheck';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
 export const DM_SPACE_NAME = 'matrix-dm';
@@ -148,8 +150,6 @@ export interface DmReplyHooks {
     pointedArtifactIds?: string[];
     /** A line from the system about something the person did (a card they tapped), not words they typed: nothing is learned about them from it. */
     note?: boolean;
-    /** The line is about the person's own file (a file card's result names it): the reply, and the history that keeps it, are held to the same room check as one made from a file review's notes. */
-    namesFile?: boolean;
     /** The App the person just connected from a Brick's card (game #2001): the reply's steps line starts with "Connected {name}". */
     connectedApp?: { app: string; name: string };
     /** The person tapped this starter under a Brick's hello (#1995): the message is the starter's own words. */
@@ -176,8 +176,6 @@ export interface DmReply {
     keyFailure?: KeyFailure;
     /** Remembers the text as said. Call it once the text reached the person, so an answer that never arrived isn't. */
     keep?: (eventId?: string) => void;
-    /** Called once the “Start a new job?” card (`newJob.ask`) reached the chat: only then does a typed yes accept it. */
-    newJobDelivered?: () => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
@@ -204,7 +202,7 @@ export interface DmReply {
      * Orbit refused to carry a job on and a new job is a sensible next step (GPT's sixth answer, finding 6): a card with one "Start a new job" button goes out after the text, for
      * the job of this title. Nothing was started; the tap is an ordinary new start.
      */
-    newJob?: { title: string; running?: string; ask?: boolean };
+    newJob?: { title: string };
     /**
      * For a reply with a suggestion: asks Orbit, right before its card is sent, whether it may be shown now. The topic
      * as Orbit keeps it, or null to leave the card out. Asks once however often it is called.
@@ -246,6 +244,8 @@ const RESTING_PROMPT =
     "Don't answer their question, and don't mention AI, settings or anyone who runs you.";
 
 /** Chats whose last files are remembered for telling a message tried again from a new one. */
+/** How many of their latest messages the order check sees. */
+const SAID_KEPT = 6;
 const MAX_LAST_FILES = 500;
 
 export class DmReplyService extends BaseBehavior {
@@ -364,7 +364,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor is a starter they tapped (#1995): its answer is fixed words, which would leave what they typed unanswered
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
             waiting.texts.push(text);
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
@@ -640,12 +640,13 @@ export class DmReplyService extends BaseBehavior {
             withoutNoteIds(lastSaid.message) === withoutNoteIds(original) &&
             lastSaid.spaceName === DM_SPACE_NAME &&
             sameFiles;
+        let filesKept: Promise<string[]> | undefined;
         if (!alreadyKept) {
             // A forwarded message's words are somebody else's: they stay in the history (the Brick reads them as material) but nothing is learned about the person from them, only from what they wrote themselves
             const own = withoutForwardedMaterial(text);
-            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text, undefined, hooks.namesFile === true);
+            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text);
             if (!hooks.note && own !== '') memory.extractPersonalInfo(botId, playerId, own, DM_SPACE_NAME);
-            noted?.keep();
+            filesKept = noted?.keep();
         }
         // A first message creates the memory after the uuid was set, so it starts as "temp-<id>": name it now, before
         // tools see it.
@@ -669,7 +670,22 @@ export class DmReplyService extends BaseBehavior {
             delete turnMemory.pendingCards;
             // What the web lookups of an earlier turn showed is not this turn's
             delete turnMemory.linksSeen;
-            delete turnMemory.newJobAskedLine;
+            // A line the system wrote (a card they tapped, an App they connected) is no order of theirs: nothing on the computer starts from it
+            turnMemory.dmSystemTurn = !!hooks.note;
+            // Their own typed words, kept apart for the order check: it is given no file, page or forwarded text
+            // A message with nothing typed (a file or a forwarded note alone) is kept as empty: an older order is never taken for this one
+            if (!hooks.note) {
+                const typed = typedByThem(text);
+                if (!alreadyKept || !turnMemory.dmSaid?.length) turnMemory.dmSaid = [...(turnMemory.dmSaid ?? []), typed].slice(-SAID_KEPT);
+            }
+            // A message tried again after a failed answer kept its files the first time: their ids are in its line
+            turnMemory.dmFiles = uploads.length && !hooks.note
+                ? {
+                      count: uploads.length,
+                      ids: filesKept ?? Promise.resolve(fileIdsInNotes(lastSaid?.message ?? '', uploads.length)),
+                      ...(withoutForwardedMaterial(text) === text ? { own: true } : {}),
+                  }
+                : undefined;
             // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in
             // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
             if (hooks.newJobAsked) turnMemory.newJobAsked = { title: hooks.newJobAsked.title };
@@ -687,7 +703,7 @@ export class DmReplyService extends BaseBehavior {
         let providerFailed = false;
         let toolSignIn: ToolSignInCard | undefined;
         // A review's notes may be in the words the history holds (an earlier answer made from them): a reply that reads them back is held to the same check as one that read them from Orbit
-        let usedReviewNotes = hooks.namesFile === true || memory.holdsReviewWords?.(botId, playerId) === true;
+        let usedReviewNotes = memory.holdsReviewWords?.(botId, playerId) === true;
         let toolSignInDelivery: ToolSignInDelivery | undefined;
         let githubAccess: GitHubAccessCard | undefined;
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
@@ -932,11 +948,10 @@ export class DmReplyService extends BaseBehavior {
         if (playerMemory) delete playerMemory.pendingCards;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
-        // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
-        // take it from the one value, so what the person sees, what a yes starts and what a tap starts are the same words (CodeRabbit on c28ac7de)
+        // The card's title comes from the model: a credential in it is hidden HERE, before the card, its body and the tap all take it from the one value, so what the person sees and what a tap
+        // starts are the same words (CodeRabbit on c28ac7de)
         const pendingJob = playerMemory?.pendingNewJob;
-        const newJob = pendingJob ? { ...pendingJob, title: hideSecrets(pendingJob.title), ...(pendingJob.running ? { running: hideSecrets(pendingJob.running) } : {}) } : undefined;
-        let askedLine: ConversationMessage | undefined;
+        const newJob = pendingJob ? { title: hideSecrets(pendingJob.title) } : undefined;
         if (playerMemory) delete playerMemory.pendingNewJob;
         // A Brick it made with no words around it (the model said nothing else): the fixed line, so the person still gets
         // its chat one tap away instead of a "couldn't answer" note
@@ -985,18 +1000,13 @@ export class DmReplyService extends BaseBehavior {
         return {
             text: replyText,
             media,
-            newJobDelivered: () => {
-                if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
-            },
             keep: (...args: Parameters<typeof keep>) => {
                 // Inspect only the words actually kept by the delivery callback, after any edits to the outgoing reply.
                 const wasKept = kept;
                 keep(...args);
                 if (!wasKept && kept && args[0] && !hooks.note && turnMemory?.computerConfirmations === confirmations) {
-                    // A card that asks “Start a new job?” is answered by a typed yes after it as well as by its tap, but only once the CARD is in the chat (`newJobDelivered`, called by the bridge after
-                    // the card was sent): the words alone are no offer
-                    if (newJob?.ask) askedLine = turnMemory?.conversationHistory.at(-1);
-                    else if (!newJob) rememberComputerOffer(turnMemory?.conversationHistory.at(-1), hooks.roomId);
+                    // With a “Start a new job” button under the reply, the words alone are no offer a typed yes can accept
+                    if (!newJob) rememberComputerOffer(turnMemory?.conversationHistory.at(-1), hooks.roomId);
                 }
             },
             keepWarning,
