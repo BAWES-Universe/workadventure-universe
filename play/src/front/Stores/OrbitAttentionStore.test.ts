@@ -2,15 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getAttentionCount = vi.hoisted(() => vi.fn<() => Promise<number | null>>());
 const keepTimeZone = vi.hoisted(() => vi.fn<() => Promise<void>>(() => Promise.resolve()));
+const keepLanguage = vi.hoisted(() => vi.fn<(language?: string) => Promise<void>>(() => Promise.resolve()));
 
 vi.mock("../external-modules/bots/services/BotApiService", () => ({
-    botApiService: { getAttentionCount, keepTimeZone },
+    botApiService: { getAttentionCount, keepTimeZone, keepLanguage },
 }));
+vi.mock("../../i18n/i18n-svelte", async () => {
+    const { writable } = await import("svelte/store");
+    return { locale: writable("en-US") };
+});
 vi.mock("./ModalStore", async () => {
     const { writable } = await import("svelte/store");
     return { modalVisibilityStore: writable(false), modalIframeStore: writable<{ title: string } | null>(null) };
 });
 
+import { locale } from "../../i18n/i18n-svelte";
 import { modalIframeStore, modalVisibilityStore } from "./ModalStore";
 import { orbitAttentionCountStore } from "./OrbitAttentionStore";
 
@@ -91,5 +97,15 @@ describe("orbitAttentionCountStore", () => {
         unsubscribe();
         await vi.advanceTimersByTimeAsync(10 * 60_000);
         expect(getAttentionCount).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells Orbit the game's language when the bar shows, and at once when the player changes it", () => {
+        getAttentionCount.mockResolvedValue(0);
+        keepLanguage.mockClear();
+        unsubscribe = orbitAttentionCountStore.subscribe((value) => seen.push(value));
+        expect(keepLanguage).toHaveBeenLastCalledWith("en-US");
+        (locale as unknown as { set: (value: string) => void }).set("ar-SA");
+        expect(keepLanguage).toHaveBeenLastCalledWith("ar-SA");
+        (locale as unknown as { set: (value: string) => void }).set("en-US");
     });
 });

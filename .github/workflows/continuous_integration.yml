@@ -63,11 +63,15 @@ jobs:
         run: |
           AVAIL=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
           SIZE=$(( AVAIL - 8 )); [ "$SIZE" -gt 32 ] && SIZE=32
-          sudo swapoff -a || true
-          sudo fallocate -l "${SIZE}G" /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          if [ "$SIZE" -ge 8 ]; then
+            sudo swapoff -a || true
+            sudo fallocate -l "${SIZE}G" /swapfile
+            sudo chmod 600 /swapfile
+            sudo mkswap /swapfile
+            sudo swapon /swapfile
+          else
+            echo "Only ${AVAIL} GB free on /: keeping the runner's own swap"
+          fi
           swapon --show
           free -m
 
