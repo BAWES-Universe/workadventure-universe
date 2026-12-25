@@ -6,6 +6,8 @@ import {
     parseJobActivity,
     parseJobAnswer,
     parseBrowserPage,
+    parsePhonePage,
+    type PhonePageArea,
     isOwnBrowser,
     personHasScreen,
     holdsComputer,
@@ -209,7 +211,29 @@ export async function forgetBrickSignIns(brickId: string): Promise<boolean> {
     }
 }
 
-/** The site the owner's open browser is on; undefined when it could not be read, null when there is none to say. */
+/** Shows (or keeps showing) the browser as a phone page; undefined when it could not be. */
+export async function showPhonePage(
+    brickId: string,
+    size: { width: number; height: number }
+): Promise<PhonePageArea | undefined> {
+    try {
+        return parsePhonePage(await botApiService.showBrickPhonePage(brickId, size));
+    } catch (error) {
+        console.warn("Could not show a Brick's browser as a phone page", error);
+        return undefined;
+    }
+}
+
+/** Back to the computer's own layout. A failure is left to the computer, which puts it back by itself. */
+export async function hidePhonePage(brickId: string): Promise<void> {
+    try {
+        await botApiService.hideBrickPhonePage(brickId);
+    } catch (error) {
+        console.warn("Could not put a Brick's browser back to its own layout", error);
+    }
+}
+
+/** The site the browser in the person's hands is on; undefined when it could not be read, null when there is none to say. */
 export async function readBrowserPage(brickId: string): Promise<BrowserPage | null | undefined> {
     try {
         return parseBrowserPage(await botApiService.getBrickBrowserPage(brickId));

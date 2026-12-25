@@ -1524,7 +1524,25 @@ export class BotApiService {
         });
     }
 
-    /** Which site the owner's open browser is on: `{ page: { host, secure } | null }`. Only reads. */
+    /**
+     * The browser the person holds lays its pages out for a phone of this size, for as long as this is asked again:
+     * `{ page: { width, height, top } }`, the part of the screen the page is drawn in. A 409 when it is not in their hands.
+     */
+    async showBrickPhonePage(brickId: string, size: { width: number; height: number }): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/phone`, {
+            method: "POST",
+            body: JSON.stringify(size),
+        });
+    }
+
+    /** "Whole screen": the browser goes back to the computer's own layout. */
+    async hideBrickPhonePage(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/phone`, {
+            method: "DELETE",
+        });
+    }
+
+    /** Which site the browser in the person's hands is on: `{ page: { host, secure } | null }`. Only reads. */
     async getBrickBrowserPage(brickId: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/browser`, {});
     }

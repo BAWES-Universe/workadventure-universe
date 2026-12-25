@@ -252,6 +252,21 @@ export function parseBrowserPage(value: unknown): BrowserPage | null | undefined
     return host ? { host, secure: row.secure === true } : null;
 }
 
+/** The part of the computer's screen a phone page is drawn in: from the left edge, `top` pixels down (items 26 and 27). */
+export interface PhonePageArea {
+    width: number;
+    height: number;
+    top: number;
+}
+
+export function parsePhonePage(value: unknown): PhonePageArea | undefined {
+    const row = (value as { page?: unknown } | null)?.page as Record<string, unknown> | null | undefined;
+    if (!row || typeof row !== "object") return undefined;
+    const { width, height, top } = row;
+    if (typeof width !== "number" || typeof height !== "number" || typeof top !== "number") return undefined;
+    return width > 0 && height > 0 && top >= 0 ? { width, height, top } : undefined;
+}
+
 export type MonthWord = "plenty" | "half" | "little" | "none" | "unlimited";
 
 /** The words under the bar: a share is never shown as a number. */

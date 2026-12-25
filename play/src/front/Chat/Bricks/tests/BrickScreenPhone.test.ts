@@ -12,6 +12,9 @@ const game = vi.hoisted(() => ({
     brickComputerAction: vi.fn<(brickId: string, action: string) => Promise<unknown>>(),
     screenTicketForBrick: vi.fn<(brickId: string, mode: string) => Promise<unknown>>(),
     screenSocketUrl: vi.fn<(ticket: string) => string | null>(),
+    showBrickPhonePage: vi.fn<(brickId: string, size: { width: number; height: number }) => Promise<unknown>>(),
+    hideBrickPhonePage: vi.fn<(brickId: string) => Promise<unknown>>(),
+    getBrickBrowserPage: vi.fn<(brickId: string) => Promise<unknown>>(),
 }));
 const viewer = vi.hoisted(() => ({
     mouse: vi.fn<(x: number, y: number, buttons: number) => void>(),
@@ -52,6 +55,9 @@ import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import LL, { setLocale } from "../../../../i18n/i18n-svelte";
 import BrickScreen from "../Computer/BrickScreen.svelte";
 import BrickScreenView from "../Computer/BrickScreenView.svelte";
+import BrickComputerBar from "../Computer/BrickComputerBar.svelte";
+import { brickScreenStore } from "../Computer/BrickScreenStore";
+import { warningMessageStore } from "../../../Stores/ErrorStore";
 import { loadBrickComputer } from "../Computer/BrickComputerStore";
 import { KEY_ESCAPE } from "../Computer/screenKeys";
 import { HOLD_MS } from "../Computer/screenTouch";
@@ -267,5 +273,104 @@ describe("the screen's page on a phone", () => {
         expect(keys?.[0].textContent).toContain(get(LL).chat.brick.screenTouch.hide());
         find("brickScreenHandBack")?.click();
         expect(game.brickComputerAction).toHaveBeenCalledWith(BRICK, "hand-back");
+    });
+});
+
+/** A phone held upright, or sideways: only the finger and the orientation queries are answered. */
+function phone(sideways = false) {
+    vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) => ({
+            matches: query === "(pointer: coarse)" || (sideways && query.includes("landscape")),
+            addEventListener: () => {},
+            removeEventListener: () => {},
+        }))
+    );
+}
+
+/** The room the picture has: jsdom lays nothing out, so every element says it is this big. */
+function room(width: number, height: number) {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(width);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(height);
+}
+
+async function openOnPhone(job: Record<string, unknown>, sideways = false) {
+    phone(sideways);
+    game.getBrickComputer.mockReset().mockResolvedValue(computer(job));
+    await loadBrickComputer(BRICK);
+    piece = new BrickScreen({ target, props: { brick: { id: BRICK, name: "Milo" }, onClose: vi.fn() } });
+    await settle();
+}
+
+const MINE = { status: "waiting", control: "person", waitingFor: "control" };
+
+describe("a website as a phone page (items 26 and 27)", () => {
+    beforeEach(() => {
+        game.showBrickPhonePage.mockReset().mockResolvedValue({ page: { width: 390, height: 660, top: 0 } });
+        game.hideBrickPhonePage.mockReset().mockResolvedValue({ off: true });
+        game.getBrickBrowserPage.mockReset().mockResolvedValue({ page: { host: "nodejs.org", secure: true } });
+        room(390, 660);
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("in control: asks for the page at the size of the room, and Back to the whole screen turns it off", async () => {
+        await openOnPhone(MINE);
+        expect(game.showBrickPhonePage).toHaveBeenCalledTimes(1);
+        expect(game.showBrickPhonePage).toHaveBeenCalledWith(BRICK, { width: 390, height: 660 });
+        // Nothing to choose while it is shown: the screen is the website, with the address above it
+        expect(find("brickScreenViewChoice")).toBeNull();
+        expect((find("brickScreenBrowserAddress") as HTMLInputElement).value).toBe("nodejs.org");
+        find("brickScreenMore")?.click();
+        await settle();
+        find("brickScreenWholeScreen")?.click();
+        await settle();
+        expect(game.hideBrickPhonePage).toHaveBeenCalledWith(BRICK);
+        expect(find("brickScreenWhole")?.getAttribute("aria-pressed")).toBe("true");
+        find("brickScreenPhonePage")?.click();
+        await settle();
+        expect(game.showBrickPhonePage).toHaveBeenCalledTimes(2);
+    });
+
+    it("watching: never asks for it, and Phone page waits for Take over", async () => {
+        await openOnPhone({});
+        expect(game.showBrickPhonePage).not.toHaveBeenCalled();
+        expect((find("brickScreenPhonePage") as HTMLButtonElement).disabled).toBe(true);
+        expect(find("brickScreenViewChoice")).not.toBeNull();
+    });
+
+    it("says so and keeps the whole screen when the page cannot be shown", async () => {
+        const warn = vi.spyOn(warningMessageStore, "addWarningMessage");
+        game.showBrickPhonePage.mockRejectedValue(new Error("no"));
+        await openOnPhone(MINE);
+        expect(warn).toHaveBeenCalledWith(get(LL).chat.brick.screenTouch.phonePageFailed());
+        expect(find("brickScreenWhole")?.getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("sideways: the screen with a row of buttons beside it, and no phone page", async () => {
+        await openOnPhone(MINE, true);
+        expect(find("brickScreenRail")).not.toBeNull();
+        expect(find("brickScreenZoom")).not.toBeNull();
+        expect(find("brickScreenKeyboard")).not.toBeNull();
+        expect(find("brickScreenHandBack")).not.toBeNull();
+        expect(game.showBrickPhonePage).not.toHaveBeenCalled();
+    });
+
+    it("the chat card: what waits and Open browser, which takes over as it opens", async () => {
+        phone();
+        game.getBrickComputer
+            .mockReset()
+            .mockResolvedValue(computer({ status: "waiting", control: "brick", waitingFor: "control" }));
+        game.brickComputerAction.mockReset().mockResolvedValue({});
+        await loadBrickComputer(BRICK);
+        piece = new BrickComputerBar({ target, props: { brick: { id: BRICK, name: "Milo" } } });
+        await settle();
+        expect(find("brickComputerCard")?.textContent).toContain(get(LL).chat.brick.computer.waitingForYou());
+        find("brickComputerBarWatch")?.click();
+        expect(get(brickScreenStore)).toMatchObject({ id: BRICK, takeOver: true });
+        const opened = get(brickScreenStore);
+        piece.$destroy();
+        piece = new BrickScreen({ target, props: { brick: opened as { id: string; name: string }, onClose: vi.fn() } });
+        await settle();
+        expect(game.brickComputerAction).toHaveBeenCalledWith(BRICK, "take-over");
     });
 });

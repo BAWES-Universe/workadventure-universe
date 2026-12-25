@@ -705,6 +705,15 @@ const chat: DeepPartial<Translation["chat"]> = {
             hintKeyboard: "اضغط «لوحة المفاتيح» للكتابة. أعد التحكم عند الانتهاء.",
             rightClick: "نقر بالزر الأيمن",
             typingBox: "ما تكتبه على حاسوب {name}",
+            phonePage: "صفحة الهاتف",
+            wholeScreen: "الشاشة كاملة",
+            turnSideways: "أدِر هاتفك جانبيًا لملء الشاشة. قرّب إصبعين أو باعدهما للتكبير.",
+            phoneAfterTakeOver: "تولَّ التحكم لتحصل على صفحة الهاتف.",
+            phonePageFailed: "تعذّر عرض صفحة الهاتف.",
+            needsYouTitle: "{name} يحتاجك",
+            worksTitle: "{name} يعمل",
+            more: "المزيد",
+            zoom: "تكبير",
         },
         apps: {
             github: {
