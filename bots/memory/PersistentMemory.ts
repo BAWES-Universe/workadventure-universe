@@ -561,7 +561,8 @@ export class PersistentMemory extends ConversationMemory {
         const held = turn.held;
         if (!held) return undefined;
         const botId = turn.key.slice(0, turn.key.lastIndexOf('_'));
-        const since = this.heldUpTo.get(held) ?? turn.forgets;
+        // It was current when the turn began, whatever an earlier turn last noted of it
+        const since = Math.max(this.heldUpTo.get(held) ?? 0, turn.forgets);
         const forgotten = [held.userUuid, turn.holder.owner].some((who) => !!who && this.forgottenSince(botId, who, since));
         return forgotten ? this.beginHeld(turn) : held;
     }

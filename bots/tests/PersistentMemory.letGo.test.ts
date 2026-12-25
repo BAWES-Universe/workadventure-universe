@@ -289,6 +289,16 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(annasTurn(lines)).toEqual(['are you there?']);
     });
 
+    it('keeps the copy of a turn that began after a Forget and never read it while the number was theirs', () => {
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.turnOf(BOT, NUMBER)(() => memory.addMessage(BOT, NUMBER, 'hello', 'person', 'bubble'));
+        memory.forgetItems(BOT, [{ id: 'f1', userUuid: 'anna', itemKey: memoryItemKey('fact', 'allergy', 'nuts'), at: 0 }] as never);
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+
+        expect(annasTurn(lines)).toEqual(['hello']);
+    });
+
     it('saves a late line when its person is back under another number', async () => {
         annaSpeaks();
         const annasTurn = memory.turnOf(BOT, NUMBER);
