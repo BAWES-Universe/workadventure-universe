@@ -1006,6 +1006,8 @@ const chat: DeepPartial<Translation["chat"]> = {
             screenInControl: "أنت المتحكم · {name} ينتظر",
             screenNone: "الشاشة غير متاحة الآن.",
             screenBack: "العودة إلى المحادثة",
+            screenExpand: "تكبير",
+            screenRestore: "استعادة",
             readyFor: "جاهز لهذه الصفحة",
             readyLine: "{what}. بضغطة واحدة تُرسل إلى {where}.",
             fillIn: "أدخِل بياناتي",
