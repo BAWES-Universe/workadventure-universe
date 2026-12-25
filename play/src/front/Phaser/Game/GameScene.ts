@@ -3930,6 +3930,19 @@ export class GameScene extends DirtyScene {
     }
 
     /**
+     * A link to a place or a person in the room the player is already in ("#moveTo=…", "#moveToUser=…"): walks there,
+     * as arriving by the link would. False when the link names neither.
+     */
+    public goToSpotInRoom(url: string): boolean {
+        const hash = new URL(url).hash;
+        if (!/[#&](moveTo|moveToUser)=/.test(hash)) return false;
+        urlManager.pushStartLayerNameToUrl(hash);
+        this.tryMovePlayerWithMoveToParameter();
+        this.tryMovePlayerWithMoveToUserParameter();
+        return true;
+    }
+
+    /**
      * Walk the player to a floor/click position in game pixels (before the Player's collider offset).
      */
     public async moveTo(

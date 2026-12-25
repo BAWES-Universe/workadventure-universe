@@ -6,7 +6,6 @@
     import PlaceKindIcon from "../../Components/Icons/PlaceKindIcon.svelte";
     import WokaImage from "../../Components/Woka/WokaImage.svelte";
     import { connectionManager } from "../../Connection/ConnectionManager";
-    import { WOKA_SPEED } from "../../Enum/EnvironmentVariable";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { gameSceneStore } from "../../Stores/GameSceneStore";
     import { isLiveStreamingStore } from "../../Stores/IsStreamingStore";
@@ -19,7 +18,6 @@
         pointsAtSpot,
         presenceIn,
         sameRoom,
-        spotPositionOf,
         type RoomCardAnswer,
         type RoomLink,
         type RoomPresence,
@@ -168,15 +166,9 @@
         confirming = false;
         lowerChatForVisit();
         const scene = gameManager.getCurrentGameScene();
-        // In the same room the game only goes to an entry point by itself: an exact place is walked to
-        const position = inRoom ? spotPositionOf(link.url) : undefined;
-        if (!position) {
-            scene.goToRoom(link.url);
-            return;
-        }
-        scene
-            .moveTo(position, false, WOKA_SPEED * 2.5)
-            .catch((error) => console.error("Could not walk to the spot of a link", error));
+        // In the same room, going there only reaches an entry point: a place or a person is walked to
+        if (inRoom && scene.goToSpotInRoom(link.url)) return;
+        scene.goToRoom(link.url);
     }
 
     function signIn() {

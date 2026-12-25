@@ -26,7 +26,7 @@ vi.mock("../LinkPreviewFetcher", async () => {
 
 vi.mock("../../Components/Room/DirectChat/DirectPartnerStore", () => ({ DIRECT_PARTNER_CONTEXT: "partner" }));
 
-vi.mock("../../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.example", WOKA_SPEED: 9 }));
+vi.mock("../../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.example" }));
 vi.mock("../../../Connection/LocalUserStore", () => ({ localUserStore: { getAuthToken: () => "token" } }));
 
 vi.mock("../../../Stores/UserInputStore", async () => {
@@ -50,12 +50,12 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApi
 
 const game = vi.hoisted(() => ({
     goToRoom: vi.fn(),
-    moveTo: vi.fn(() => Promise.resolve()),
+    goToSpotInRoom: vi.fn(() => true),
     roomUrl: undefined as unknown as (url: string) => void,
     peers: undefined as unknown as { set: (boxes: unknown[]) => void },
 }));
 vi.mock("../../../Phaser/Game/GameManager", () => ({
-    gameManager: { getCurrentGameScene: () => ({ goToRoom: game.goToRoom, moveTo: game.moveTo }) },
+    gameManager: { getCurrentGameScene: () => ({ goToRoom: game.goToRoom, goToSpotInRoom: game.goToSpotInRoom }) },
 }));
 vi.mock("../../../Stores/GameSceneStore", async () => {
     const { writable } = await import("svelte/store");
@@ -116,7 +116,7 @@ describe("a room link in chat", () => {
             .mockReset()
             .mockResolvedValue({ available: true, places: [{ roomId: "r1", count: 1, people: [omar] }] });
         game.goToRoom.mockReset();
-        game.moveTo.mockClear();
+        game.goToSpotInRoom.mockClear();
         game.peers.set([]);
         chatSheetSnapStore.set("half");
         target = document.createElement("div");
@@ -216,7 +216,7 @@ describe("a room link in chat", () => {
         card?.$destroy();
         await show({ body: `${lobby}#start&moveTo=320,480` });
         await click("roomCardVisit");
-        expect(game.moveTo).toHaveBeenCalledWith({ x: 320, y: 480 }, false, 22.5);
+        expect(game.goToSpotInRoom).toHaveBeenCalledWith(`${lobby}#start&moveTo=320,480`);
         expect(game.goToRoom).not.toHaveBeenCalled();
         game.roomUrl("http://localhost:3000/@/u/w/lobby");
     });

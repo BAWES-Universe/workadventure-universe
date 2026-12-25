@@ -6,7 +6,6 @@ import {
     pointsAtSpot,
     presenceIn,
     readRoomLink,
-    spotPositionOf,
     type RoomPerson,
 } from "../RoomCard";
 
@@ -32,8 +31,7 @@ describe("readRoomLink", () => {
         expect(pointsAtSpot(`${GAME}/@/a/b/c#start`)).toBe(false);
         expect(pointsAtSpot(`${GAME}/@/a/b/c#stage`)).toBe(true);
         expect(pointsAtSpot(`${GAME}/@/a/b/c#start&moveTo=3,4`)).toBe(true);
-        expect(spotPositionOf(`${GAME}/@/a/b/c#start&moveTo=320,480`)).toEqual({ x: 320, y: 480 });
-        expect(spotPositionOf(`${GAME}/@/a/b/c#moveTo=stage`)).toBeUndefined();
+        expect(pointsAtSpot(`${GAME}/@/a/b/c#moveToUser=u`)).toBe(true);
     });
 
     it.each([

@@ -54,12 +54,6 @@ export function pointsAtSpot(url: string): boolean {
     return spot !== "" && spot !== "start";
 }
 
-/** The exact place a link names ("#moveTo=320,480"), if it names one. */
-export function spotPositionOf(url: string): { x: number; y: number } | undefined {
-    const found = /[#&]moveTo=(\d+),(\d+)(?:&|$)/.exec(url);
-    return found ? { x: Number(found[1]), y: Number(found[2]) } : undefined;
-}
-
 /** Orbit's answer about a room link. */
 export type RoomCardAnswer =
     | { status: "open"; roomId: string; room: string; world: string; pictureUrl: string | undefined }
