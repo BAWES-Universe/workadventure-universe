@@ -252,6 +252,8 @@ export interface AIResponse {
     latency: number;
     error?: boolean;
     truncated?: boolean; // true when the provider hit finish_reason='length' (max_tokens cap)
+    /** How a failed call ended, for the fixed word of its cause (usageFailure.ts). Its words stay on this server. */
+    failedCall?: import('./usageFailure').FailedCall;
 }
 
 /**
@@ -272,6 +274,8 @@ export interface AIUsageMetadata {
     durationSeconds?: number; // For voice AI
     cost?: number;
     error?: boolean;
+    /** Why a failed call failed and on which model (usageFailure.ts); sent with a failed row only. */
+    failure?: import('./usageFailure').UsageFailure;
 }
 
 /**

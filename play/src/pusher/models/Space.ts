@@ -4,6 +4,7 @@ import { SpaceUser, AvailabilityStatus } from "@workadventure/messages";
 import Debug from "debug";
 import { merge } from "lodash";
 import { applyFieldMask } from "protobuf-fieldmask";
+import { reportFailure } from "@workadventure/shared-utils";
 import type { Socket } from "../services/SocketManager";
 import { isMatrixAreaSpaceName } from "../services/MatrixAreaMembership";
 import { WORLD_SPACE_NAME } from "../services/SpaceJoinPolicy";
@@ -287,6 +288,7 @@ export class Space implements SpaceForSpaceConnectionInterface {
             })
             .catch((err) => {
                 console.error(`Failed to connect to space back for space ${this.name}:`, err);
+                reportFailure("play/pusher/models/Space", "Failed to connect to space back for space …", err);
                 this.query.destroy();
             });
     }

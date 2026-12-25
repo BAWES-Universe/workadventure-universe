@@ -184,6 +184,7 @@ describe("AIService – a reply that leaves the person nothing (#1498)", () => {
         mockAdminApiService.isBotPrivate = vi.fn().mockResolvedValue(privateBot);
         const service = new AIService(mockConversationMemory, mockAdminApiService, "http://admin.local");
         await drain(service.generateBotResponseStream("bot-1", 42, message, "You are a bot.", "test-provider", "space-1", ""));
+        return mockAdminApiService;
     };
     const warnings = () => warn.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.includes("did not answer in full"));
 
@@ -217,7 +218,11 @@ describe("AIService – a reply that leaves the person nothing (#1498)", () => {
     it("says why when the call after a tool failed", async () => {
         // The follow-up fails, and so does the retry after it
         mockGenerateStream.mockImplementationOnce(toolCallStream).mockImplementation(followUpErrorStream);
-        await run();
+        const admin = await run();
+
+        // The row Orbit keeps says why, and still counts as the reply it was counted as before
+        await vi.waitFor(() => expect(admin.trackAIUsage).toHaveBeenCalled());
+        expect(admin.trackAIUsage.mock.calls.at(-1)[0]).toMatchObject({ error: false, errorReason: "busy", model: "llama3" });
 
         expect(warnings()).toEqual([
             "[AIService] Bot bot-1 did not answer in full on llama3 (test-provider): the provider failed (502) (kind not recognised)",

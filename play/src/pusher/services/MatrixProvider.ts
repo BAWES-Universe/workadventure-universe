@@ -6,6 +6,7 @@ import pLimit from "p-limit";
 import type { ICreateRoomOpts } from "matrix-js-sdk";
 import { EventType, Visibility } from "matrix-js-sdk";
 import { slugify } from "@workadventure/shared-utils/src/Jitsi/slugify";
+import { reportFailure } from "@workadventure/shared-utils";
 import {
     MATRIX_ADMIN_PASSWORD,
     MATRIX_ADMIN_TOKEN,
@@ -47,6 +48,7 @@ class MatrixProvider {
     constructor() {
         this.overrideRateLimitForAdminAccount().catch((error) => {
             console.error("Failed to override admin account ratelimit:", error);
+            reportFailure("play/pusher/services/MatrixProvider", "Failed to override admin account ratelimit", error);
         });
 
         this.createChatFolderAreaAndSetID()
@@ -55,6 +57,11 @@ class MatrixProvider {
             })
             .catch((error) => {
                 console.error("Failed to create chat folder for room area:", error);
+                reportFailure(
+                    "play/pusher/services/MatrixProvider",
+                    "Failed to create chat folder for room area",
+                    error
+                );
             });
     }
 
@@ -357,6 +364,7 @@ class MatrixProvider {
             return;
         } catch (e) {
             console.error("Failed to kick all user", e);
+            reportFailure("play/pusher/services/MatrixProvider", "Failed to kick all user", e);
             return;
         }
     }

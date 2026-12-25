@@ -15,8 +15,10 @@ import Debug from "debug";
 import { AxiosError } from "axios";
 import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
 import { permissionsFrom } from "@workadventure/shared-utils/src/Permissions/permissions";
+import { reportFailure } from "@workadventure/shared-utils";
 import type { FetchMemberDataByUuidResponse } from "../services/AdminApi";
 import type { AdminSocketTokenData } from "../services/JWTTokenManager";
+import { jsonOrUndefined } from "../services/jsonOrUndefined";
 import { jwtTokenManager, tokenInvalidException } from "../services/JWTTokenManager";
 import type { Socket, SocketUpgradeFailed } from "../services/SocketManager";
 import { socketManager } from "../services/SocketManager";
@@ -112,7 +114,8 @@ export class IoSocketController {
                             console.error(err.issues);
                             Sentry.captureException(err.issues);
                         }
-                        Sentry.captureException(`Invalid message received. ${JSON.stringify(message)}`);
+                        // The message itself names rooms and people: it stays in the log
+                        reportFailure("play/pusher/controllers/IoSocketController", "Invalid admin message received");
                         console.error("Invalid message received.", message);
                         ws.send(
                             JSON.stringify({
@@ -820,10 +823,12 @@ export class IoSocketController {
                             case "updateSpaceMetadataMessage": {
                                 const isMetadata = z
                                     .record(z.string(), z.unknown())
-                                    .safeParse(JSON.parse(message.message.updateSpaceMetadataMessage.metadata));
+                                    .safeParse(jsonOrUndefined(message.message.updateSpaceMetadataMessage.metadata));
                                 if (!isMetadata.success) {
-                                    Sentry.captureException(
-                                        `Invalid metadata received. ${message.message.updateSpaceMetadataMessage.metadata}`
+                                    // The metadata is what the client sent: it stays in the log
+                                    reportFailure(
+                                        "play/pusher/controllers/IoSocketController",
+                                        "Invalid metadata received"
                                     );
                                     console.error(
                                         "Invalid metadata received.",
@@ -1043,6 +1048,11 @@ export class IoSocketController {
                                                 };
                                             } catch (e) {
                                                 console.warn("Error entering chat room area", e);
+                                                reportFailure(
+                                                    "play/pusher/controllers/IoSocketController",
+                                                    "Error entering chat room area",
+                                                    e
+                                                );
                                                 answerMessage.answer = {
                                                     $case: "error",
                                                     error: {
@@ -1065,13 +1075,20 @@ export class IoSocketController {
                                                 this.sendAnswerMessage(socket, answerMessage);
                                             } catch (error) {
                                                 // The refresh token error could be arrived by anything, so let's just log it and send a generic error to the user.
-                                                if (error instanceof AxiosError)
+                                                if (error instanceof AxiosError) {
                                                     console.warn(
                                                         `Token refresh failed for access token: ${error.request?.data} with response => `,
                                                         error.request?.data,
                                                         error.response?.status,
                                                         error.response?.data
                                                     );
+                                                    if (error.response?.data?.error !== "invalid_grant")
+                                                        reportFailure(
+                                                            "play/pusher/controllers/IoSocketController",
+                                                            "Token refresh failed for access token: … with response =>",
+                                                            error
+                                                        );
+                                                }
                                                 const answerMessage: AnswerMessage = {
                                                     id: message.message.queryMessage.id,
                                                 };

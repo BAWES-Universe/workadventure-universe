@@ -1,6 +1,7 @@
 import type { GameMap } from "@workadventure/map-editor";
 import { DeleteEntityCommand } from "@workadventure/map-editor";
 import pLimit from "p-limit";
+import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import type { HookManager } from "../../Modules/HookManager";
 
 const limit = pLimit(10);
@@ -34,6 +35,11 @@ export class DeleteEntityMapStorageCommand extends DeleteEntityCommand {
             await Promise.all(promises);
         } catch (error) {
             console.error(`[${new Date().toISOString()}] Failed to execute all request`, error);
+            reportFailure(
+                "map-storage/Commands/Entity/DeleteEntityMapStorageCommand",
+                "Failed to execute all request",
+                error
+            );
         }
     }
 }

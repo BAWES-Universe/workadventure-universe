@@ -73,6 +73,8 @@ export interface CallOutcome {
     errorText?: string;
     /** Why the provider refused, in fixed words only (refusalReason), read from the whole error before errorText was cut. */
     refusal?: string;
+    /** The provider turned the call down as longer than the model takes. */
+    tooLong?: boolean;
 }
 
 export class UsageLedger {

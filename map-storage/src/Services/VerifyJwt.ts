@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 import z from "zod";
 import type { AreaData, AreaDataProperty, EntityDataProperty } from "@workadventure/map-editor";
 import { WAMFileFormat, isAreaPropertyActive } from "@workadventure/map-editor";
+import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import { fileSystem } from "../fileSystem";
 import { SECRET_KEY } from "../Enum/EnvironmentVariable";
 import { mapPathUsingDomain } from "./PathMapper";
@@ -89,6 +90,7 @@ async function sendHtmlError(res: Response, message: string, statusCode: number 
         res.status(statusCode).send(html);
     } catch (err) {
         console.error("Error reading or sending HTML file:", err);
+        reportFailure("map-storage/Services/VerifyJwt", "Error reading or sending HTML file", err);
         res.status(500).send("Internal Server Error");
     }
 }

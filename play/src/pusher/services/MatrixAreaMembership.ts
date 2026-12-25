@@ -1,6 +1,7 @@
 import * as Sentry from "@sentry/node";
 import type { SpaceUser } from "@workadventure/messages";
 import { hasPermission, Permission } from "@workadventure/shared-utils/src/Permissions/permissions";
+import { reportFailure } from "@workadventure/shared-utils";
 import type { SocketData } from "../models/Websocket/SocketData";
 
 /**
@@ -98,10 +99,16 @@ export class MatrixAreaMembership<S extends MatrixAreaSocket> {
 
             await this.joinAreaSpace(socket, roomID);
 
-            await this.deps.matrix.inviteUserToRoom(chatID, roomID).catch((e) => console.error(e));
+            await this.deps.matrix.inviteUserToRoom(chatID, roomID).catch((e) => {
+                console.error(e);
+                reportFailure("play/pusher/services/MatrixAreaMembership", "in enter", e);
+            });
 
             if (hasPermission(socketData.permissions, Permission.MODERATE_AREA_CHATS)) {
-                await this.deps.matrix.promoteUserToModerator(chatID, roomID).catch((e) => console.error(e));
+                await this.deps.matrix.promoteUserToModerator(chatID, roomID).catch((e) => {
+                    console.error(e);
+                    reportFailure("play/pusher/services/MatrixAreaMembership", "in enter", e);
+                });
             }
         });
     }
@@ -124,6 +131,11 @@ export class MatrixAreaMembership<S extends MatrixAreaSocket> {
             if (socketData.spaces.has(spaceName)) {
                 await this.deps.leaveSpace(socket, spaceName).catch((e) => {
                     console.error("Error while leaving Matrix area space", e);
+                    reportFailure(
+                        "play/pusher/services/MatrixAreaMembership",
+                        "Error while leaving Matrix area space",
+                        e
+                    );
                 });
             }
             await this.release(socket, roomID, chatID, spaceUserId, space);
@@ -232,7 +244,10 @@ export class MatrixAreaMembership<S extends MatrixAreaSocket> {
     }
 
     private async kick(chatID: string, roomID: string): Promise<void> {
-        await this.deps.matrix.kickUserFromRoom(chatID, roomID).catch((e) => console.error(e));
+        await this.deps.matrix.kickUserFromRoom(chatID, roomID).catch((e) => {
+            console.error(e);
+            reportFailure("play/pusher/services/MatrixAreaMembership", "in kick", e);
+        });
     }
 
     private waitForUserRemoval(space: MatrixAreaSpaceView, spaceUserId: string): Promise<void> {

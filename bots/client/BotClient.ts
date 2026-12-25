@@ -41,6 +41,7 @@ import { extractChatLinks } from '../utils/chatLinks';
 import { ourFileAddress, pinnedFetch, RefusedAddressError, uploaderBaseOf } from '../services/OurAddresses';
 import * as Sentry from '@sentry/node';
 import { sanitizedError } from '../utils/sanitizedError';
+import { reportVoiceFault } from '../voice/reportFault';
 import { VoiceCalls } from '../voice/VoiceCalls';
 import { WorkerLink } from '../voice/VoiceLink';
 import { VOICE_BOT_TAG } from '../voice/VoiceBotTag';
@@ -3118,7 +3119,7 @@ export class BotClient {
                     }),
             },
             (handlers) => {
-                const link = new WorkerLink({ url: settings.url, botId: this.config.botId, secret: settings.secret, ...handlers });
+                const link = new WorkerLink({ url: settings.url, botId: this.config.botId, secret: settings.secret, ...handlers, onLost: () => reportVoiceFault('worker_link_lost') });
                 link.start();
                 return link;
             },

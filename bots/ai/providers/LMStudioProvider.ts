@@ -428,6 +428,7 @@ export class LMStudioProvider implements AIProvider {
                     tokensUsed: 0,
                     latency,
                     error: true,
+                    failedCall: { status: statusFromError(error), errorText: providerErrorText(error), refusal: refusalReason(error?.message) },
                 };
             } finally {
                 clearTimeout(timeoutId);

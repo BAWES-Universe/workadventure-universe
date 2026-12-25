@@ -23,6 +23,7 @@ import type { sendUnaryData, ServerDuplexStream, ServerUnaryCall, ServerWritable
 import Debug from "debug";
 import type { Empty } from "@workadventure/messages/src/ts-proto-generated/google/protobuf/empty";
 import * as Sentry from "@sentry/node";
+import { reportFailure } from "@workadventure/shared-utils";
 import { socketManager } from "./Services/SocketManager";
 import { emitError, emitErrorOnAdminSocket, emitErrorOnRoomSocket } from "./Services/MessageHelpers";
 import type { User, UserSocket } from "./Model/User";
@@ -179,9 +180,10 @@ const roomManager = {
                                 break;
                             }
                             case "clickObjectSoundMessage": {
-                                room.clickObjectSound(message.message.clickObjectSoundMessage).catch((e) =>
-                                    console.error("Could not play an object's clicked sound", e)
-                                );
+                                room.clickObjectSound(message.message.clickObjectSoundMessage).catch((e) => {
+                                    console.error("Could not play an object's clicked sound", e);
+                                    reportFailure("back/RoomManager", "Could not play an object's clicked sound", e);
+                                });
                                 break;
                             }
                             case "publicEvent":
@@ -673,7 +675,10 @@ const roomManager = {
     },
     /** Dispatch external module event */
     dispatchExternalModuleMessage(call) {
-        socketManager.handleExternalModuleMessage(call.request).catch((e) => console.error(e));
+        socketManager.handleExternalModuleMessage(call.request).catch((e) => {
+            console.error(e);
+            reportFailure("back/RoomManager", "in dispatchExternalModuleMessage", e);
+        });
     },
 } satisfies RoomManagerServer;
 

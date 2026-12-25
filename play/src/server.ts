@@ -3,7 +3,7 @@ import process from "process";
 import * as Sentry from "@sentry/node";
 import * as grpc from "@grpc/grpc-js";
 import { RoomApiService } from "@workadventure/messages/src/ts-proto-generated/room-api";
-import { setErrorHandler } from "@workadventure/shared-utils";
+import { keepAllowlisted, setErrorHandler, setFailureSender } from "@workadventure/shared-utils";
 import app from "./pusher/app";
 import {
     PUSHER_HTTP_PORT,
@@ -34,7 +34,8 @@ if (SENTRY_DSN != undefined) {
             attachStacktrace: true,
         };
 
-        Sentry.init(sentryOptions);
+        Sentry.init({ ...sentryOptions, beforeSend: (event) => keepAllowlisted(event) });
+        setFailureSender((error, context) => Sentry.captureException(error, context));
 
         setErrorHandler((error: Error) => {
             console.error(error);

@@ -2,6 +2,7 @@ import type { GameMap, WAMEntityData, WAMFileFormat } from "@workadventure/map-e
 import { EntityDataProperty, UpdateEntityCommand } from "@workadventure/map-editor";
 import * as jsonpatch from "fast-json-patch";
 import pLimit from "p-limit";
+import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import type { HookManager } from "../../Modules/HookManager";
 
 const limit = pLimit(10);
@@ -77,6 +78,11 @@ export class UpdateEntityMapStorageCommand extends UpdateEntityCommand {
             await Promise.all(promises);
         } catch (error) {
             console.error(`[${new Date().toISOString()}] Failed to execute all request on resourceUrl`, error);
+            reportFailure(
+                "map-storage/Commands/Entity/UpdateEntityMapStorageCommand",
+                "Failed to execute all request on resourceUrl",
+                error
+            );
         }
 
         return await super.execute();

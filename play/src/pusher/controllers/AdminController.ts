@@ -3,6 +3,7 @@ import type { Application, Request, Response } from "express";
 import type { RoomDescription, RoomsList } from "@workadventure/messages";
 import { z } from "zod";
 import Debug from "debug";
+import { reportFailure } from "@workadventure/shared-utils";
 import { apiClientRepository } from "../services/ApiClientRepository";
 import { socketManager } from "../services/SocketManager";
 import { adminToken } from "../middlewares/AdminToken";
@@ -543,6 +544,11 @@ export class AdminController extends BaseHttpController {
                 });
             } catch (err) {
                 console.error("dispatchExternalModuleEvent => error: " + err, { cause: err });
+                reportFailure(
+                    "play/pusher/controllers/AdminController",
+                    "dispatchExternalModuleEvent => error: …",
+                    err
+                );
                 res.status(500).send({ cause: err });
                 return;
             }

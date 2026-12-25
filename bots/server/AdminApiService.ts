@@ -3627,6 +3627,9 @@ export class AdminApiService {
         };
         latency?: number;
         error?: boolean;
+        /** Why a failed call failed, one fixed word, and the model it was asked of. */
+        errorReason?: string;
+        model?: string;
         timestamp?: string;
         /** Where the reply was given: direct messages or nearby chat (Orbit #491). */
         channel?: "dm" | "nearby" | "task";
@@ -3668,6 +3671,8 @@ export class AdminApiService {
                 ...(usage.price ?? {}),
                 latency: usage.latency ?? null,
                 error: usage.error || false,
+                // Given only when a call failed: the whole reply, or its last follow-up
+                ...(usage.errorReason ? { errorReason: usage.errorReason, ...(usage.model ? { model: usage.model } : {}) } : {}),
                 timestamp: usage.timestamp || new Date().toISOString(),
                 ...(usage.channel ? { channel: usage.channel } : {}),
                 ...(usage.runId ? { runId: usage.runId } : {}),
