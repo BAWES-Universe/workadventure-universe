@@ -28,7 +28,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve4, resolve6 } from 'dns/promises';
 import { extractWebContent } from './WebPageExtractor';
-import { zipReadingOn } from './filereading/limits';
+import { zipReadingOn, zipSizeLimits } from './filereading/limits';
 import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
 import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
 
@@ -220,7 +220,7 @@ export class FileParser {
             const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(arrived));
             ticket.setBytes(buffer.byteLength);
             const output = await ticket.run(
-                { kind, mimeType: base.mimeType, maxChars, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8) },
+                { kind, mimeType: base.mimeType, maxChars, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8), ...(kind === 'archive' ? { zip: zipSizeLimits() } : {}) },
                 new Uint8Array(buffer),
                 options.signal
             );

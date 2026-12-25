@@ -14,6 +14,14 @@ export interface ReadJob {
     maxChars: number;
     /** How long the reader may spend, in milliseconds; it stops early and says so rather than run past it. */
     timeLimitMs: number;
+    /** A ZIP: the sizes Orbit's Limits page sets; the reader's own (READ_LIMITS.zip) for any that is not given. */
+    zip?: ZipSizeLimits;
+}
+
+/** The most a ZIP may unpack to: all of it together, and one file inside. */
+export interface ZipSizeLimits {
+    maxTotalBytes?: number;
+    maxMemberBytes?: number;
 }
 
 /** Why a read ended as it did, when it was not a plain success. Nothing here is ever a file's name or text. */

@@ -75,6 +75,9 @@ export interface BotLimits {
     roomChars: number;
     /** Characters of a file's text Orbit keeps ("Text kept from a file"). */
     fileTextChars: number;
+    /** The most a ZIP may unpack to, all of it and one file inside, as set on Orbit's Limits page; absent from an older Orbit. */
+    zipTotalBytes?: number;
+    zipFileBytes?: number;
     /** Orbit keeps files in bot chats: it served their limits, so it has the routes the file tools use. */
     files?: boolean;
 }
@@ -115,6 +118,11 @@ export function readBotLimits(raw: unknown): BotLimits {
         } else if (typeof value === 'number' && Number.isFinite(value) && (value > 0 || (value === 0 && ZERO_ALLOWED.has(key)))) {
             (out as unknown as Record<string, number>)[key] = value;
         }
+    }
+    // No value of our own here: an Orbit that does not send one leaves the file reader's in place
+    for (const key of ['zipTotalBytes', 'zipFileBytes'] as const) {
+        const value = given[key];
+        if (typeof value === 'number' && Number.isFinite(value) && value > 0) out[key] = value;
     }
     // An Orbit that keeps files in bot chats serves their limits; an older one doesn't, and the file tools stay out
     if (typeof given.findResults === 'number') out.files = true;
