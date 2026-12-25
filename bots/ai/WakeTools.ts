@@ -4,10 +4,20 @@
  */
 import type { AdminApiService } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
+import { OFFER_APP_TOOL } from './AppTools';
+import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL } from './BrickTools';
+import { SET_REMINDER_TOOL } from './BrickTasks';
+import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL } from './MemoryTools';
 import { wakeLine, type WakeOffer } from '../../libs/shared-utils/src/WakeOffer';
 
 export const WATCH_APP_TOOL = 'watch_app';
 export const isWakeTool = (name: string): boolean => name === WATCH_APP_TOOL;
+
+/** The tools whose answers hold only the person's own words or Universe's: after these a watch may still be offered in the same reply. */
+const OWN_WORDS_TOOLS: ReadonlySet<string> = new Set([WATCH_APP_TOOL, OFFER_APP_TOOL, MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, SET_REMINDER_TOOL, WHAT_I_REMEMBER_TOOL, FORGET_MEMORY_TOOL]);
+
+/** Whether a call to this tool brings words from outside into the reply. A tool server's tool always does, whatever its name. */
+export const readsOutside = (name: string, fromToolServer: boolean): boolean => fromToolServer || !OWN_WORDS_TOOLS.has(name);
 
 /** The card this reply made: the game draws it under the answer. */
 export interface WakeOfferNote {
@@ -66,8 +76,12 @@ const fold = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, 
 
 export async function runWakeTool(
     args: Record<string, unknown>,
-    context: { admin: Pick<AdminApiService, 'brickWakeChoices'>; botId: string; userId: string; notes: { kind: string }[] }
+    context: { admin: Pick<AdminApiService, 'brickWakeChoices'>; botId: string; userId: string; notes: { kind: string }[]; readOutside?: boolean }
 ): Promise<Record<string, unknown>> {
+    // The job on the card runs as the person's own words from then on: words read from a page, a file or an App in this reply must not be able to write it
+    if (context.readOutside) {
+        return { error: 'Not set up: this reply read something from outside this chat. Say that in one plain sentence and ask them to ask for the watch again on its own.' };
+    }
     const clean = (value: unknown, max: number) => wakeLine(typeof value === 'string' ? hideSecrets(value) : '', max);
     const [app, words, title, does, when, then] = [clean(args.app, 255), clean(args.job, 2000), clean(args.title, 80), clean(args.does, 160), clean(args.when_line, 200), clean(args.then_line, 200)];
     if (!app || !words || !title || !does || !when || !then) return { error: 'app, job, title, does, when_line and then_line are all needed.' };

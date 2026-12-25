@@ -191,7 +191,7 @@ import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
-import { WATCH_APP_TOOL, wakeToolDefinition, isWakeTool, runWakeTool } from './WakeTools';
+import { WATCH_APP_TOOL, wakeToolDefinition, isWakeTool, readsOutside, runWakeTool } from './WakeTools';
 import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, reportToolDefinition, runReportTool } from './ReportTools';
 import {
     InstantOffers,
@@ -5674,11 +5674,11 @@ ${toolsOffClosing()}`;
     }
 
     /** Runs watch_app for the owner in this direct message: the card with what would be watched waits with the reply. */
-    private async runWakeToolCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+    private async runWakeToolCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number; readOutside?: boolean }): Promise<Record<string, unknown>> {
         const admin = where.adminApiService ?? this.adminApiService;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid || this.talkerIsNotOwner(where.botId, memory.userUuid)) return { error: "That can't be done in this chat right now." };
-        return runWakeTool(args, { admin, botId: where.botId, userId: memory.userUuid, notes: (memory.pendingBricks ??= []) });
+        return runWakeTool(args, { admin, botId: where.botId, userId: memory.userUuid, notes: (memory.pendingBricks ??= []), readOutside: where.readOutside });
     }
 
     private filesOn(botId?: string, adminApiService?: AdminApiService): boolean {
@@ -6208,6 +6208,11 @@ ${toolsOffClosing()}`;
         // refused, one that waits for an OK, or a batch whose GitHub actions were held back
         const sentGitHub = new Set<string>();
 
+        // No watch is offered once a reply has read words from outside the chat (WakeTools.ts). What was read before this round counts; this round's calls count from the next one
+        const turnMemory = channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const readOutsideBefore = !!turnMemory?.outsideRead;
+        if (turnMemory && validToolCalls.some((call) => readsOutside(call.name, !!toolServerMap?.has(call.name)))) turnMemory.outsideRead = true;
+
         // Execute all tool calls in parallel for better performance
         const toolPromises = validToolCalls.map(async (asked) => {
             let toolCall = asked;
@@ -6635,7 +6640,7 @@ ${toolsOffClosing()}`;
                     case WATCH_APP_TOOL:
                         result = await this.runWakeToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
-                            { adminApiService, botId, playerId }
+                            { adminApiService, botId, playerId, readOutside: readOutsideBefore }
                         );
                         break;
 

@@ -645,6 +645,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             cardFrom: "{app} الذي ربطته في التطبيقات (Apps)",
             cardFast: "خلال دقيقة عادةً",
             cardSet: "يطّلع في الوقت الذي تختاره",
+            cardJob: "المهمة كاملةً",
             cardHere: "تراه هنا أولاً",
             cardYes: "لا يُرسل شيء دون موافقتك",
             start: "ابدأ المتابعة",

@@ -124,6 +124,9 @@
             <div class="wo-words">
                 <b dir="auto">{offer.then}</b>
                 <span>{atOnce ? $LL.chat.brick.wake.cardFast() : $LL.chat.brick.wake.cardSet()}</span>
+                <!-- The whole job, exactly as it is stored and will be done: what "Start watching" agrees to -->
+                <span class="wo-job-label">{$LL.chat.brick.wake.cardJob()}</span>
+                <p class="wo-job" dir="auto" data-testid="wakeOfferJob">{offer.words}</p>
             </div>
         </div>
         <div class="wo-step last">
@@ -235,6 +238,17 @@
     .wo-words span {
         font-size: 13px;
         color: rgba(255, 255, 255, 0.6);
+    }
+    .wo-words .wo-job-label {
+        margin-top: 8px;
+    }
+    .wo-job {
+        margin: 2px 0 0;
+        padding-inline-start: 10px;
+        border-inline-start: 2px solid rgba(167, 139, 250, 0.35);
+        font-size: 13px;
+        line-height: 1.4;
+        white-space: pre-wrap;
     }
     .wo-face :global(.top-row-avatar) {
         height: 38px;

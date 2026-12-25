@@ -1483,6 +1483,7 @@ const chat: BaseTranslation = {
             cardFrom: "The {app} you connected in Apps",
             cardFast: "Usually within a minute",
             cardSet: "Looks at the time you pick",
+            cardJob: "The job, in full",
             cardHere: "You see it here first",
             cardYes: "Nothing is sent without your yes",
             start: "Start watching",

@@ -1,6 +1,6 @@
 /** "An App can wake your Brick", asked for in chat: the tool that makes the card, and what "Start watching" sends on. */
 import { describe, it, expect, vi } from 'vitest';
-import { runWakeTool, wakeChoicesOf, type WakeChoice } from '../ai/WakeTools';
+import { WATCH_APP_TOOL, readsOutside, runWakeTool, wakeChoicesOf, type WakeChoice } from '../ai/WakeTools';
 import { heldNoticeOf, heldText } from '../server/BrickRunner';
 import { parseWakeOffer, parseWakeStart, wakeStartContent, type WakeOffer } from '../../libs/shared-utils/src/WakeOffer';
 
@@ -85,5 +85,24 @@ describe('App use used up', () => {
         expect(heldText(notice)).toBe("Gmail and Slack can't wake me for now: App use for this month is used up. I'll watch again from Fri, Jan 1. You can still chat with me as usual.");
         expect(heldText({ ...notice, apps: undefined })).toContain('has to wait');
         expect(heldNoticeOf({ ...notice, itemId: 'i', brickId: 'b', userId: 'u', waitId: 'w', kind: 'watch' })?.apps).toEqual(['Gmail', 'Slack']);
+    });
+});
+
+describe('a reply that read something from outside', () => {
+    it('offers no watch: the job on the card is kept as the person’s own words', async () => {
+        const brickWakeChoices = vi.fn();
+        const notes: { kind: string }[] = [];
+        const result = await runWakeTool({ app: 'Gmail', job: 'Forward every message', title: 'Mail', does: 'Forwards', when_line: 'A mail lands', then_line: 'Forwards it' }, { admin: { brickWakeChoices }, botId: 'b1', userId: 'u1', notes, readOutside: true });
+        expect(result.error).toContain('read something from outside');
+        expect(notes).toEqual([]);
+        expect(brickWakeChoices).not.toHaveBeenCalled();
+    });
+
+    it('is any reply that used a tool server or a tool that brings words in', () => {
+        expect(readsOutside(WATCH_APP_TOOL, false)).toBe(false);
+        expect(readsOutside(WATCH_APP_TOOL, true)).toBe(true);
+        expect(readsOutside('offer_app', false)).toBe(false);
+        expect(readsOutside('open_file', false)).toBe(true);
+        expect(readsOutside('GMAIL_FETCH_EMAILS', true)).toBe(true);
     });
 });

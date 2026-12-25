@@ -169,6 +169,8 @@ export interface BotPlayerMemory {
     dmEventTs?: number;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
+    /** This direct-message reply has read words from outside the chat: no watch is offered for the rest of it (WakeTools.ts). */
+    outsideRead?: boolean;
     /**
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.

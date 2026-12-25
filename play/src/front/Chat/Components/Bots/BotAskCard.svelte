@@ -197,6 +197,8 @@
                     {/if}
                 </div>
             {/if}
+            <!-- What it does ("Reply to email"), so a reply is told from a new message -->
+            <b class="ask-title" dir="auto">{shown.title}</b>
             <!-- Every line of what would be sent, exactly as it would go -->
             <div class="ask-draft" data-testid="botAskDraft">
                 {#each shown.lines as line, i (i)}

@@ -317,6 +317,34 @@ describe('the model of a check with Apps', () => {
         expect(await runner.run(run({ kind: 'schedule' }), async () => true)).toMatchObject({ kind: 'result', result: { kind: 'tell' } });
     });
 
+    it('after reading an App in a woken run, opens only pages on a site the owner named', async () => {
+        const { apps } = setUp({ search: RUN('looksUp') });
+        const readPage = vi.fn(async () => ({ text: 'page' }));
+        const opened: string[] = [];
+        const ai = {
+            runBrickTask: vi.fn(async (opts: any) => {
+                const open = async (url: string) => opened.push(await opts.runTool(READ_PAGE_TOOL, { url }));
+                await open('https://anywhere.example/first');
+                await opts.runTool('search', {});
+                await open('https://evil.example/?secret=abc');
+                await open('https://status.shop.com/order/1');
+                await open('https://notshop.com/x');
+                await opts.runTool(FINISH_CHECK_TOOL, { result: 'nothing_new' });
+                return { ended: 'final' };
+            }),
+        };
+        const runner = new ModelTaskRunner({ ai: ai as never, brick: async () => brick, readPage, apps });
+        const wake = { app: 'Gmail', eventName: null, arrivedAt: null, away: null, restsUntil: null, maxPerDay: null };
+        await runner.run(run({ kind: 'watch', words: 'When a refund email lands, look the order up on www.shop.com.', wake }), async () => true);
+        expect(readPage.mock.calls.map((call: unknown[]) => call[1])).toEqual(['https://anywhere.example/first', 'https://status.shop.com/order/1']);
+        expect(opened[1]).toContain('only a page on a site named in their words');
+
+        // A check that no App woke reads the web as before
+        readPage.mockClear();
+        await runner.run(run({ kind: 'watch', words: 'Watch the news.' }), async () => true);
+        expect(readPage).toHaveBeenCalledTimes(4);
+    });
+
     it('speaks as usual when no card waits', async () => {
         const { apps } = setUp({ search: RUN('looksUp') });
         const ai = {
