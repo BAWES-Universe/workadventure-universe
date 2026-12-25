@@ -8,6 +8,9 @@ describe("chat upload failure reason", () => {
         expect(uploadFailureReason(401, "disabled")).toBe("disabled");
         expect(uploadFailureReason(401, "not-logged")).toBe("refused");
         expect(uploadFailureReason(423, undefined)).toBe("refused");
+        expect(uploadFailureReason(503, "busy")).toBe("busy");
+        expect(uploadFailureReason(408, "upload-stalled")).toBe("stalled");
+        expect(uploadFailureReason(503, "uploads-not-configured")).toBe("other");
         expect(uploadFailureReason(500, "Internal server error")).toBe("other");
         expect(uploadFailureReason(undefined, undefined)).toBe("other");
     });

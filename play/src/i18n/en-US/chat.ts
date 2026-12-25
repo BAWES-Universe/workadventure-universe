@@ -730,6 +730,9 @@ const chat: BaseTranslation = {
         dropToAddHere: "Drop to add to this chat",
         maxFileCount: "Maximum {count} files at a time.",
         unsafeFileType: '"{name}" has an unsafe file type and cannot be uploaded.',
+        broadcastAudioLimit: "Choose a smaller audio file. The broadcast limit is {size} MB.",
+        overSendLimit:
+            "“{name}” is {actual} MB ({bytes} bytes). This chat accepts files up to {size} MB. Choose a smaller file.",
         fileTooLarge: '"{name}" is too large. Maximum size is {size} MB.',
         photosNotSent: "{count:number} photo{{s}} {{wasn't|weren't}} sent.",
         filesNotSent: "{count:number} file{{s}} {{wasn't|weren't}} sent.",
@@ -737,6 +740,8 @@ const chat: BaseTranslation = {
         reasonDisabled: "Sending files is off on this server.",
         reasonRefused: "The server refused the upload; tap Send to try again.",
         reasonOther: "Something went wrong; tap Send to try again.",
+        reasonBusy: "The server is busy; tap Send to try again in a moment.",
+        reasonStalled: "The upload stopped moving; tap Send to try again.",
         dismissError: "Dismiss",
         removeFile: "Remove {name}",
     },

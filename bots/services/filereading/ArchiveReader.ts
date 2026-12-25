@@ -228,7 +228,7 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 } else if (what.kind === 'word') {
                     out = await readWord(content, { ...sub, kind: 'word', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }, officeBudget);
                 } else if (what.kind === 'sheet') {
-                    out = await readSpreadsheet(content, { ...sub, kind: 'spreadsheet', mimeType: extensionOf(info.path) === 'xls' ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, officeBudget);
+                    out = await readSpreadsheet(content, { ...sub, kind: 'spreadsheet', sheet: job.sheet, mimeType: extensionOf(info.path) === 'xls' ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, officeBudget);
                 } else if (what.kind === 'slides') {
                     out = await readPresentation(content, { ...sub, kind: 'presentation', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }, budget);
                 } else {

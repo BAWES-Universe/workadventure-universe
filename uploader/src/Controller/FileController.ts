@@ -5,11 +5,12 @@ import { AxiosError } from "axios";
 import { Express, NextFunction, Request, Response } from "express";
 import multer from "multer";
 import * as Sentry from "@sentry/node";
+import { chatFileLimits, serviceFileLimits, type UploadLimits } from "../Service/ChatFileLimits";
 import { uploaderService, CdnNotConfiguredError } from "../Service/UploaderService";
 import { getCdnProvider, isCdnConfigured } from "../Service/StorageProviderService";
+import { uploadMemory } from "../Service/UploadMemory";
 import { ByteLenghtBufferException } from "../Exception/ByteLenghtBufferException";
 import {
-  ADMIN_API_URL,
   ENABLE_CHAT_UPLOAD,
   S3_CDN_USER_REFS_PUBLIC_URL,
   S3_CDN_BOT_GENS_PUBLIC_URL,
@@ -22,7 +23,6 @@ import {
 } from "../Enum/EnvironmentVariable";
 import {
   AUDIO_MESSAGE_ID_REGEX,
-  AUDIO_MESSAGE_MAX_FILE_SIZE,
   getAudioContentType,
   getAudioExtension,
   validateAudioMessage,
@@ -43,31 +43,14 @@ import {
 } from "../Service/UploadReceipt";
 import { HttpResponseDevice } from "./HttpResponseDevice";
 
-// Files a person may drop in chat at once, and the size of each (the front applies the same limits). multer stops
-// reading a body that is over them, so a refused upload is never held in memory or stored.
-const MAX_FILES_PER_UPLOAD = 10;
-const maxFileSize = parseInt(UPLOAD_MAX_FILESIZE);
 // What the uploader names a stored file: a UUID, with the file's extension (up to 16 characters, as MimeType.ts keeps) kept.
 const CHAT_FILE_ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.[a-z0-9]{1,16})?$/i;
-
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    files: MAX_FILES_PER_UPLOAD,
-    fileSize: maxFileSize,
-  },
-}).any();
 
 /** True when the request carries the bot server's service token (our own services). */
 function isFromBotService(request: Request): boolean {
   const botServiceToken = request.headers["x-bot-service-token"];
   return !!BOT_SERVICE_TOKEN && botServiceToken === BOT_SERVICE_TOKEN;
 }
-
-const uploadAudio = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: AUDIO_MESSAGE_MAX_FILE_SIZE, files: 1 },
-}).single("file");
 
 /** Where a stored chat file can be read: the bucket's public link, a signed one, or the uploader's own path. */
 async function locationOf(bucket: string | undefined, fileUuid: string): Promise<string> {
@@ -126,7 +109,6 @@ function purposeOf(value: unknown): ReceiptPurpose {
 }
 
 class DisabledChat extends Error {}
-class NotLoggedUser extends Error {}
 
 export class FileController {
   constructor(private App: Express) {
@@ -150,66 +132,82 @@ export class FileController {
 
   uploadAudioMessage() {
     this.App.post("/upload-audio-message", (request, response) => {
-      // Checked before multer so that unauthenticated bodies are never buffered. Without a key there is nothing to
-      // check a session against, so nobody gets in.
-      if (!SECRET_KEY) {
-        response.status(503).json({ message: "uploads-not-configured" });
-        return;
-      }
-      if (!isValidPlayAuthToken(request.header("authorization"), SECRET_KEY)) {
-        response.status(401).json({ message: "not-logged" });
-        return;
-      }
+      // The handler is async; nothing that goes wrong in it may be left unhandled
+      this.receiveAudioMessage(request, response).catch((e) => {
+        console.error(e);
+        Sentry.captureException(e);
+        if (!response.headersSent) {
+          response.status(500).send("Internal server error");
+        }
+      });
+    });
+  }
 
-      uploadAudio(request, response, (err: unknown) => {
-        (async () => {
-          if (err instanceof multer.MulterError) {
-            if (err.code === "LIMIT_FILE_SIZE") {
-              return response.status(413).json({
-                message: "file-too-big",
-                maxFileSize: AUDIO_MESSAGE_MAX_FILE_SIZE,
-              });
-            }
-            return response.status(400).send("Invalid upload.");
-          }
-          if (err) {
-            throw err;
-          }
-          if (!request.file) {
-            return response.status(400).send("No files were uploaded.");
-          }
+  private async receiveAudioMessage(request: Request, response: Response): Promise<void> {
+    // Checked before multer so that unauthenticated bodies are never buffered. Without a key there is nothing to
+    // check a session against, so nobody gets in.
+    if (!SECRET_KEY) {
+      response.status(503).json({ message: "uploads-not-configured" });
+      return;
+    }
+    if (!isValidPlayAuthToken(request.header("authorization"), SECRET_KEY)) {
+      response.status(401).json({ message: "not-logged" });
+      return;
+    }
 
-          const extension = validateAudioMessage(
-            request.file.originalname,
-            request.file.mimetype,
-            request.file.buffer
-          );
-          if (extension === undefined) {
-            return response
-              .status(415)
-              .json({ message: "unsupported-audio-file" });
+    const { audio } = await chatFileLimits();
+    const uploadAudio = multer({
+      storage: multer.memoryStorage(),
+      limits: { fileSize: audio + 1, files: 1 },
+    }).single("file");
+    uploadAudio(request, response, (err: unknown) => {
+      (async () => {
+        if (err instanceof multer.MulterError) {
+          if (err.code === "LIMIT_FILE_SIZE") {
+            return response.status(413).json({
+              message: "file-too-big",
+              maxFileSize: audio,
+            });
           }
+          return response.status(400).send("Invalid upload.");
+        }
+        if (err) {
+          throw err;
+        }
+        if (!request.file) {
+          return response.status(400).send("No files were uploaded.");
+        }
 
-          // The extension is part of the id so that the download serves an audio Content-Type.
-          const audioMessageId = `${v4()}.${extension}`;
+        const extension = validateAudioMessage(
+          request.file.originalname,
+          request.file.mimetype,
+          request.file.buffer
+        );
+        if (extension === undefined) {
+          return response
+            .status(415)
+            .json({ message: "unsupported-audio-file" });
+        }
 
-          await uploaderService.uploadTempFile(
-            audioMessageId,
-            request.file.buffer,
-            60
-          );
+        // The extension is part of the id so that the download serves an audio Content-Type.
+        const audioMessageId = `${v4()}.${extension}`;
 
-          return response.status(200).json({
-            id: audioMessageId,
-            path: `/download-audio-message/${audioMessageId}`,
-          });
-        })().catch((e) => {
-          console.error(e);
-          Sentry.captureException(e);
-          if (!response.headersSent) {
-            response.status(500).send("Internal server error");
-          }
+        await uploaderService.uploadTempFile(
+          audioMessageId,
+          request.file.buffer,
+          60
+        );
+
+        return response.status(200).json({
+          id: audioMessageId,
+          path: `/download-audio-message/${audioMessageId}`,
         });
+      })().catch((e) => {
+        console.error(e);
+        Sentry.captureException(e);
+        if (!response.headersSent) {
+          response.status(500).send("Internal server error");
+        }
       });
     });
   }
@@ -303,6 +301,8 @@ export class FileController {
   }
 
   uploadFile() {
+    const hold = uploadMemory();
+
     // Checked before multer so that a body from somebody who never opened the game is never buffered.
     const requireGameSession = (
       request: Request,
@@ -328,17 +328,38 @@ export class FileController {
       response.status(401).json({ message: "not-logged" });
     };
 
-    const readFiles = (
+    const readFiles = async (
       request: Request,
       response: Response,
       next: NextFunction
     ) => {
+      const service = isFromBotService(request);
+      const owner = await chatFileLimits();
+      const limits = service ? serviceFileLimits(owner) : owner;
+      response.locals.uploadLimits = limits;
+      // The multipart purpose may come after its file. Check the whole batch against its
+      // destination before writing any object. Busboy signals LIMIT_FILE_SIZE at equality.
+      // Recorded notes and other audio are never held below what was accepted before the owner's limits.
+      const upper = Math.max(limits.person, limits.brick, service ? 0 : Number(UPLOAD_MAX_FILESIZE));
+      const upload = multer({
+        storage: multer.memoryStorage(),
+        // Busboy signals at equality, so one more byte lets a file of exactly the limit through.
+        limits: { files: limits.files, fileSize: upper + 1 },
+      }).any();
+      // Counts from the first byte: multer starts reading on this same turn, so nothing is missed.
+      const memory = hold(request, response, {
+        player: service ? undefined : (response.locals.gameIdentifier as string),
+        deployedMax: 10 * Number(UPLOAD_MAX_FILESIZE),
+        fileMax: upper,
+      });
       upload(request, response, (err: unknown) => {
+        // Already answered, for holding too much or going quiet.
+        if (response.headersSent) return;
         if (err instanceof multer.MulterError) {
           if (err.code === "LIMIT_FILE_SIZE") {
             response
               .status(413)
-              .json({ message: "file-too-big", maxFileSize: UPLOAD_MAX_FILESIZE });
+              .json({ message: "file-too-big", maxFileSize: service && upper === Number(UPLOAD_MAX_FILESIZE) ? UPLOAD_MAX_FILESIZE : upper });
             return;
           }
           if (err.code === "LIMIT_FILE_COUNT") {
@@ -352,16 +373,28 @@ export class FileController {
           next(err);
           return;
         }
+        memory.storing();
+        response.locals.releaseMemory = memory.release;
         next();
       });
     };
 
-    this.App.post("/upload-file", requireGameSession, readFiles, async (request, response) => {
+    /** Lets go of an upload's memory once its handler is done with it, however it ends. */
+    const thenRelease =
+      (handle: (request: Request, response: Response) => Promise<unknown>) =>
+      async (request: Request, response: Response) => {
+        try {
+          await handle(request, response);
+        } finally {
+          (response.locals.releaseMemory as (() => void) | undefined)?.();
+        }
+      };
+
+    this.App.post("/upload-file", requireGameSession, readFiles, thenRelease(async (request, response) => {
       if (!request.files) {
         return response.status(400).send("No files were uploaded.");
       }
 
-      const userRoomToken = request.body.userRoomToken;
       const botServiceToken = request.headers["x-bot-service-token"] as string | undefined;
       
       // Bot service token check: if valid, route to bot-gens bucket and skip user auth
@@ -370,8 +403,9 @@ export class FileController {
         ? (S3_CDN_BOT_GENS_BUCKET || undefined)
         : (S3_CDN_USER_REFS_BUCKET || S3_CDN_BOT_GENS_BUCKET || undefined);
 
-      // Check file count cap
-      if (!request.files || (request.files as Express.Multer.File[]).length > 10) {
+      const limits: UploadLimits = response.locals.uploadLimits;
+      const maxFileSize = purposeOf(request.body.purpose) === "guest-brick" ? limits.brick : limits.person;
+      if (!request.files || (request.files as Express.Multer.File[]).length > limits.files) {
         return response.status(400).json({ message: "too-many-files" });
       }
       const files = request.files as Express.Multer.File[];
@@ -388,11 +422,11 @@ export class FileController {
           lastingLocation?: string;
         }[] = [];
 
-        // Validate session token if admin API is configured (skip for bot uploads)
-        if (ADMIN_API_URL && !userRoomToken && !isBotUpload) {
-          throw new NotLoggedUser();
+        const capFor = (file: Express.Multer.File) =>
+          file.mimetype.startsWith("audio/") ? Math.max(maxFileSize, Number(UPLOAD_MAX_FILESIZE)) : maxFileSize;
+        if (files.some((file) => file.buffer.byteLength > capFor(file))) {
+          throw new ByteLenghtBufferException("file-too-big");
         }
-
         for (const file of files) {
           // This is needed because of a bug in busboy. Remove this when https://github.com/expressjs/multer/pull/1158 is merged
           const filename = Buffer.from(file.originalname, "latin1").toString(
@@ -413,9 +447,6 @@ export class FileController {
           // Always check file size locally, regardless of ADMIN_API_URL
           if (!ENABLE_CHAT_UPLOAD) {
             throw new DisabledChat("Upload is disabled");
-          }
-          if (file.buffer.byteLength > maxFileSize) {
-            throw new ByteLenghtBufferException(`file-too-big`);
           }
           const fileUuid = await uploaderService.uploadFile(
             filename,
@@ -476,7 +507,8 @@ export class FileController {
           response.status(413);
           return response.json({
             message: err.message,
-            maxFileSize: UPLOAD_MAX_FILESIZE,
+            maxFileSize:
+              isBotUpload && maxFileSize === Number(UPLOAD_MAX_FILESIZE) ? UPLOAD_MAX_FILESIZE : maxFileSize,
           });
         } else if (err instanceof AxiosError) {
           const status = err.response?.status;
@@ -502,9 +534,6 @@ export class FileController {
         } else if (err instanceof DisabledChat) {
           response.status(401);
           return response.json({ message: "disabled" });
-        } else if (err instanceof NotLoggedUser) {
-          response.status(401);
-          return response.json({ message: "not-logged" });
         } else if (err instanceof CdnNotConfiguredError) {
           response.status(400);
           return response.json({
@@ -516,7 +545,7 @@ export class FileController {
           return response.json({ message: "Internal server error" });
         }
       }
-    });
+    }));
   }
 
   /**

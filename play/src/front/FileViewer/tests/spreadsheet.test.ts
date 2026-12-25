@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import JSZip from "jszip";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { refreshFileLimits } from "../FileLimits";
 import { bytesMatchKind, badgeOfKind, fileKindOf } from "../fileKinds";
 import { columnLetters, readSpreadsheet } from "../spreadsheet";
 import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "../textFiles";
@@ -24,6 +25,29 @@ function workbookBytes(
 }
 
 describe("the spreadsheet reader", () => {
+    it("applies a lower cell and grid setting even to short labels", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn().mockResolvedValue(Response.json({ values: { cellChars: 2, tableRows: 1, tableColumns: 1 } }))
+        );
+        try {
+            await refreshFileLimits("https://example.test");
+            const [sheet] = await readSpreadsheet(
+                workbookBytes({
+                    Grid: [
+                        ["sample", "b"],
+                        ["c", "d"],
+                    ],
+                })
+            );
+            expect(sheet.rows).toHaveLength(1);
+            expect(sheet.rows[0].map((cell) => cell.text)).toEqual(["sa…"]);
+        } finally {
+            vi.unstubAllGlobals();
+            await refreshFileLimits("");
+        }
+    });
+
     it("names the columns like Excel does", () => {
         expect([0, 1, 25, 26, 27, 51, 52, 701, 702].map(columnLetters)).toEqual([
             "A",

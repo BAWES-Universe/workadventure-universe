@@ -7,9 +7,6 @@
  */
 import { extensionOf } from "./fileKinds";
 
-/** A page this big is not drawn at all: the viewer's own limit for any file. */
-export const MAX_PAGE_BYTES = 100 * 1024 * 1024;
-
 /**
  * A page up to this size runs by itself in the chat; a bigger one says its size and waits for a tap. It is the total
  * size Google's Lighthouse calls an enormous page (5,000 KiB, "Avoid enormous network payloads").
