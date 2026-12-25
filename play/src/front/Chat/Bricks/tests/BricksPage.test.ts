@@ -700,6 +700,9 @@ describe("the Bricks page (#1995)", () => {
                 "bot-page-group-files",
                 "bot-page-group-access",
                 "bot-page-group-companion",
+                // The website bubble and the chats from it (item 73), after Companion
+                "bot-page-group-website",
+                "bot-page-group-visitors",
                 "bot-page-group-template",
                 "bot-page-group-advanced",
             ]);
