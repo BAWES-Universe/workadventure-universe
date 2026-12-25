@@ -18,6 +18,7 @@ import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
+import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
 // Optional Sentry integration (uncomment if @sentry/node is installed)
 // import * as Sentry from '@sentry/node';
@@ -3230,7 +3231,7 @@ export class AdminApiService {
             const response: AxiosResponse = await axios.get(
                 `${this.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/privacy`,
                 {
-                    headers: { Authorization: `Bearer ${token}` },
+                    headers: { Authorization: `Bearer ${token}`, ...SAVED_IDS_HEADERS },
                     timeout: 5000,
                 }
             );
