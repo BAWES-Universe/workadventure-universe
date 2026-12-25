@@ -18,6 +18,8 @@ import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
+import { wakeChoicesOf, type WakeChoice } from '../ai/WakeTools';
+import type { WakeOffer, WakeOfferState, WakeStart } from '../../libs/shared-utils/src/WakeOffer';
 
 // Optional Sentry integration (uncomment if @sentry/node is installed)
 // import * as Sentry from '@sentry/node';
@@ -1562,6 +1564,35 @@ export class AdminApiService {
         const brick = brickCardOf(response.data?.brick);
         if (!brick) throw new Error('Orbit answered without a Brick');
         return { made: response.data?.made === true, brick };
+    }
+
+    /** What each of the owner's Apps can do to wake this Brick (approved item 44), asked from its chat (GET /api/bots/:id/wake). */
+    async brickWakeChoices(botId: string, userId: string): Promise<WakeChoice[]> {
+        const response = await this.brickCall<unknown>('get', `api/bots/${encodeURIComponent(botId)}/wake`, undefined, { userId });
+        return wakeChoicesOf(response.data);
+    }
+
+    /** "Start watching" on the card in the chat (POST /api/bots/:id/wake). The words say how it ended; anything unknown is `failed`. */
+    async startBrickWake(botId: string, userId: string, offer: WakeOffer, start: WakeStart): Promise<WakeOfferState> {
+        try {
+            await this.brickCall('post', `api/bots/${encodeURIComponent(botId)}/wake`, {
+                userId,
+                serverId: offer.serverId,
+                event: offer.event,
+                words: offer.words,
+                title: offer.title,
+                does: offer.does,
+                timeZone: start.timeZone,
+                ...(offer.event ? { maxPerDay: start.maxPerDay } : { cadence: { type: 'daily', time: start.time, days: [0, 1, 2, 3, 4, 5, 6] } }),
+            });
+            return 'watching';
+        } catch (error: any) {
+            const code = error?.response?.data?.code;
+            if (code === 'no_room' || code === 'too_many' || code === 'too_often') return code;
+            if (code === 'off' || code === 'unavailable' || code === 'not_at_once') return 'unavailable';
+            console.warn(`[AdminApiService] Could not start watching for bot ${botId}:`, error instanceof Error ? error.message : error);
+            return 'failed';
+        }
     }
 
     /** How often a job has to come back before a Brick is suggested for it, and every topic already suggested to this person (#1996). */

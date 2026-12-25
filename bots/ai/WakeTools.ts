@@ -1,0 +1,109 @@
+/**
+ * "An App can wake your Brick", asked for in chat (approved 25 Dec 2026): a person says what to watch for, and the Brick
+ * puts a card under its answer with what it will do. Nothing is watched until they tap "Start watching" on it.
+ */
+import type { AdminApiService } from '../server/AdminApiService';
+import { hideSecrets } from '../server/hideSecretsInChat';
+import { wakeLine, type WakeOffer } from '../../libs/shared-utils/src/WakeOffer';
+
+export const WATCH_APP_TOOL = 'watch_app';
+export const isWakeTool = (name: string): boolean => name === WATCH_APP_TOOL;
+
+/** The card this reply made: the game draws it under the answer. */
+export interface WakeOfferNote {
+    kind: 'wake';
+    offer: WakeOffer;
+}
+
+/** One thing an App can do to wake this Brick, as Orbit lists it. */
+export interface WakeChoice {
+    serverId: string;
+    name: string;
+    delivery: 'direct' | 'scheduled' | 'unavailable';
+    event: string | null;
+    eventName: string | null;
+    logo: string | null;
+}
+
+export function wakeChoicesOf(value: unknown): WakeChoice[] {
+    const apps = (value as { apps?: unknown } | null)?.apps;
+    if (!Array.isArray(apps)) throw new Error('Orbit answered without a list of Apps');
+    return apps.flatMap((one): WakeChoice[] => {
+        const app = (one ?? {}) as Record<string, unknown>;
+        const { serverId, name, delivery, event, eventName, logo } = app;
+        if (typeof serverId !== 'string' || typeof name !== 'string' || (delivery !== 'direct' && delivery !== 'scheduled' && delivery !== 'unavailable')) return [];
+        return [{ serverId, name, delivery, event: typeof event === 'string' ? event : null, eventName: typeof eventName === 'string' ? eventName : null, logo: typeof logo === 'string' ? logo : null }];
+    });
+}
+
+export function wakeToolDefinition(): { type: 'function'; function: { name: string; description: string; parameters: object } } {
+    return {
+        type: 'function',
+        function: {
+            name: WATCH_APP_TOOL,
+            description:
+                'Set up being woken when something new arrives in one of their Apps ("when a customer emails about a refund, get a reply ready"). ' +
+                'Use it instead of a timed watch whenever what starts the job is something arriving in an App. It only shows a card under your answer with what you will do; nothing is watched until they tap "Start watching" on it, so never say you are watching yet. ' +
+                'After it, say in one short sentence which App you can watch and ask them to check the card is right. If they want something changed, call it again.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    app: { type: 'string', description: 'The App\'s name as they know it ("Gmail").' },
+                    event: { type: 'string', description: 'Only when a previous call listed several things that App reports: the one that fits, exactly as listed.' },
+                    job: { type: 'string', description: 'The whole job in their own words and language: what to watch for and what to do with it.' },
+                    title: { type: 'string', description: 'Two to four words naming what arrives, in their language: "Refund emails".' },
+                    does: { type: 'string', description: 'A few words for what you then do, in their language: "Writes a reply".' },
+                    when_line: { type: 'string', description: 'The card\'s first step, in their language: "A refund email lands in your Gmail".' },
+                    then_line: { type: 'string', description: 'The card\'s second step, in their language, with your name: "Scout reads it and writes a reply".' },
+                },
+                required: ['app', 'job', 'title', 'does', 'when_line', 'then_line'],
+            },
+        },
+    };
+}
+
+const fold = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+export async function runWakeTool(
+    args: Record<string, unknown>,
+    context: { admin: Pick<AdminApiService, 'brickWakeChoices'>; botId: string; userId: string; notes: { kind: string }[] }
+): Promise<Record<string, unknown>> {
+    const clean = (value: unknown, max: number) => wakeLine(typeof value === 'string' ? hideSecrets(value) : '', max);
+    const [app, words, title, does, when, then] = [clean(args.app, 255), clean(args.job, 2000), clean(args.title, 80), clean(args.does, 160), clean(args.when_line, 200), clean(args.then_line, 200)];
+    if (!app || !words || !title || !does || !when || !then) return { error: 'app, job, title, does, when_line and then_line are all needed.' };
+    let choices: WakeChoice[];
+    try {
+        choices = await context.admin.brickWakeChoices(context.botId, context.userId);
+    } catch (error) {
+        console.warn('[WakeTools] Could not read what can wake a Brick:', error instanceof Error ? error.message : error);
+        return { error: 'What can be watched could not be read just now. Say so in one plain sentence.' };
+    }
+    const usable = choices.filter((one) => one.delivery !== 'unavailable');
+    const named = usable.filter((one) => fold(one.name) === fold(app));
+    const found = named.length ? named : usable.filter((one) => fold(one.name).includes(fold(app)) || fold(app).includes(fold(one.name)));
+    if (found.length === 0) {
+        const names = [...new Set(usable.map((one) => one.name))];
+        return {
+            error: names.length
+                ? `That App can't be watched for this Brick. The ones that can: ${names.join(', ')}. If they need ${app}, it has to be connected and given to you first (offer_app).`
+                : `None of their Apps can be watched for this Brick yet. If they need ${app}, it has to be connected and given to you first (offer_app).`,
+        };
+    }
+    const wanted = typeof args.event === 'string' ? fold(args.event) : '';
+    const exact = found.find((one) => wanted && (fold(one.event ?? '') === wanted || fold(one.eventName ?? '') === wanted));
+    const serverIds = new Set(found.map((one) => one.serverId));
+    if (!exact && (found.length > 1 || serverIds.size > 1)) {
+        return {
+            pick: 'Call this again with "event" set to the one that fits their words. If none fits, say what can be watched.',
+            events: found.map((one) => one.eventName ?? one.name),
+        };
+    }
+    const choice = exact ?? found[0];
+    // One card a reply: a second call in the same reply replaces the first
+    for (let at = context.notes.length - 1; at >= 0; at--) if (context.notes[at].kind === 'wake') context.notes.splice(at, 1);
+    context.notes.push({
+        kind: 'wake',
+        offer: { v: 1, serverId: choice.serverId, event: choice.event, app: choice.name, logo: choice.logo, words, title, does, when, then, state: 'offered' },
+    } as WakeOfferNote);
+    return { ok: true, note: 'The card is under your answer. Say in one short sentence which App you can watch for that and ask them to check it is right. Do not say you are watching: it starts only when they tap it.' };
+}

@@ -72,3 +72,16 @@ export function restText(app: string, max: number, restsUntil: string, timeZone:
     const times = max === 1 ? 'once' : `${max} times`;
     return `${app} has woken me ${times} in a day, the most you set. I'll wait until ${onClock(restsUntil, now.toISOString(), timeZone)}; if something arrives before then, I'll look then.`;
 }
+
+/** App use is used up: which Apps can't wake the Brick meanwhile, and the day it is back. Said once for all of them. */
+export function appsWaitText(apps: string[], resumesAt: string, timeZone: string): string {
+    const names = apps.length > 1 ? `${apps.slice(0, -1).join(', ')} and ${apps[apps.length - 1]}` : apps[0];
+    let zone = timeZone;
+    try {
+        new Intl.DateTimeFormat('en-US', { timeZone });
+    } catch {
+        zone = 'UTC';
+    }
+    const day = new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(resumesAt));
+    return `${names} can't wake me for now: App use for this month is used up. I'll watch again from ${day}. You can still chat with me as usual.`;
+}

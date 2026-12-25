@@ -19,7 +19,7 @@
 import type { GoalAsk, TaskResult } from './BrickTaskRun';
 import type { StepsField } from '../ai/ToolSteps';
 import { itemReminder } from './BrickCheckDecision';
-import { awayText, captionOf, restText, wakeOf, type RunWake, type WakeCaption } from './BrickWake';
+import { appsWaitText, awayText, captionOf, restText, wakeOf, type RunWake, type WakeCaption } from './BrickWake';
 import { hideSecrets } from './hideSecretsInChat';
 import { checkpointOf, historyOf, refsOf, type CheckHistory, type CheckMessage, type CheckRecords, type Checkpoint, type RaisedRef } from './BrickCheckRecords';
 
@@ -110,6 +110,8 @@ export interface HeldNotice {
     resumesAt: string;
     timeZone: string | null;
     waitId: string;
+    /** What is used up is App use: the Apps that can't wake their Brick meanwhile. */
+    apps?: string[];
 }
 
 /** A run Orbit gave up on without a report (a one-off reminder that failed every try): its person is told once, then Orbit is told they were. */
@@ -236,6 +238,7 @@ export function heldNoticeOf(raw: unknown): HeldNotice | null {
         resumesAt: one.resumesAt,
         timeZone: typeof one.timeZone === 'string' && one.timeZone ? one.timeZone : null,
         waitId: one.waitId,
+        ...(Array.isArray(one.apps) ? { apps: one.apps.filter(text) } : {}),
     };
 }
 
@@ -307,7 +310,9 @@ const FAILED_WORDS: Record<'no_chat' | 'not_allowed', string> = {
 };
 
 /** A goal or task that waits for usage, said once: the check waits, nothing is lost, and when it carries on. */
-export function heldText(notice: Pick<HeldNotice, 'words' | 'resumesAt' | 'timeZone'>): string {
+export function heldText(notice: Pick<HeldNotice, 'words' | 'resumesAt' | 'timeZone' | 'apps'>): string {
+    // App use is used up: one line for everything that waits, with the day it is back
+    if (notice.apps?.length) return appsWaitText(notice.apps, notice.resumesAt, notice.timeZone ?? 'UTC');
     return `"${notice.words.trim()}" has to wait: goals and tasks have used their part of your usage for now. Nothing is lost, and it carries on at ${clockTime(notice.resumesAt, notice.timeZone ?? 'UTC')}. You can still chat with me as usual.`;
 }
 
