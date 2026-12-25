@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
     isLogged: vi.fn(),
     setName: vi.fn(),
     keepCompanion: vi.fn(),
+    getLocalUser: vi.fn(),
     setPlayerName: vi.fn(),
     setCharacterTextureIds: vi.fn(),
     setCompanionTextureId: vi.fn(),
@@ -23,7 +24,12 @@ vi.mock("../../../Connection/ConnectionManager", () => ({
     },
 }));
 vi.mock("../../../Connection/LocalUserStore", () => ({
-    localUserStore: { isLogged: mocks.isLogged, setName: mocks.setName, setCompanionTextureId: mocks.keepCompanion },
+    localUserStore: {
+        isLogged: mocks.isLogged,
+        setName: mocks.setName,
+        setCompanionTextureId: mocks.keepCompanion,
+        getLocalUser: mocks.getLocalUser,
+    },
 }));
 vi.mock("../../../Connection/Capabilities", () => ({ hasCapability: () => "v1" }));
 vi.mock("../../../Phaser/Game/GameManager", () => ({
@@ -49,12 +55,13 @@ describe("saving a change made in the room", () => {
         mocks.saveCompanionTexture.mockResolvedValue("saved");
         mocks.changeAppearance.mockResolvedValue(shown);
         mocks.isLogged.mockReturnValue(true);
+        mocks.getLocalUser.mockReturnValue({ uuid: "me" });
     });
 
     it("shows the others only what was saved, then puts it on your own screen", async () => {
         expect(await changeAvatar(["body1"])).toBe("saved");
         expect(mocks.changeAppearance).toHaveBeenCalledWith({ characterTextureIds: ["body1"] });
-        expect(mocks.applyOwnAppearance).toHaveBeenCalledWith({ characterTextureIds: ["body1"] }, shown);
+        expect(mocks.applyOwnAppearance).toHaveBeenCalledWith({ characterTextureIds: ["body1"] }, shown, true);
     });
 
     it.each(["notAllowed", "failed"])("changes nothing when the save is %s", async (result) => {
@@ -88,8 +95,26 @@ describe("saving a change made in the room", () => {
         expect(mocks.setPlayerName).toHaveBeenCalledWith("Sara");
         expect(mocks.setName).toHaveBeenCalledWith("Sara", true);
         expect(mocks.setCharacterTextureIds).toHaveBeenCalledWith(["body1"]);
-        expect(mocks.keepCompanion).toHaveBeenCalledWith("dog1");
+        // The account has the companion: the device keeps no copy for whoever uses it next
+        expect(mocks.keepCompanion).not.toHaveBeenCalled();
         expect(mocks.setCompanionTextureId).toHaveBeenCalledWith("dog1");
+    });
+
+    it("does not keep the name on the device when another tab signed someone else in meanwhile", async () => {
+        mocks.changeAppearance.mockImplementation(() => {
+            mocks.getLocalUser.mockReturnValue({ uuid: "someone-else" });
+            return Promise.resolve(shown);
+        });
+        expect(await changeName("Sara")).toBe("saved");
+        expect(mocks.applyOwnAppearance).toHaveBeenCalledWith({ name: "Sara" }, shown, false);
+
+        mocks.getLocalUser.mockReturnValue({ uuid: "me" });
+        mocks.changeAppearance.mockImplementation(() => {
+            mocks.getLocalUser.mockReturnValue({ uuid: "someone-else" });
+            return Promise.reject(new Error("connection lost"));
+        });
+        expect(await changeName("Sara")).toBe("notShown");
+        expect(mocks.setName).not.toHaveBeenCalled();
     });
 
     it("tells a guest nothing changed when the room could not be told: they have nothing saved", async () => {

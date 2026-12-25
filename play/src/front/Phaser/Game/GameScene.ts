@@ -1795,14 +1795,15 @@ export class GameScene extends DirtyScene {
             name: string;
             characterTextures: WokaTextureDescriptionInterface[];
             companionTexture: CompanionTextureDescriptionInterface | undefined;
-        }
+        },
+        keepNameOnDevice = true
     ): void {
         if (change.name !== undefined) {
             this.playerName = shown.name;
             this.CurrentPlayer.changeName(shown.name);
             gameManager.setPlayerName(shown.name);
             // Also kept on this device, signed in or not: a device that kept an older name showed it again (#1192).
-            localUserStore.setName(shown.name, localUserStore.isLogged());
+            if (keepNameOnDevice) localUserStore.setName(shown.name, localUserStore.isLogged());
         }
         if (change.characterTextureIds) {
             gameManager.setCharacterTextureIds(change.characterTextureIds);

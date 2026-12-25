@@ -123,10 +123,10 @@ export type AdminSocket = WebSocket<AdminSocketData>;
 export type Socket = WebSocket<SocketData>;
 export type SocketUpgradeFailed = WebSocket<UpgradeFailedData>;
 
-/** The lists a live change of avatar or companion is checked against: the same ones the pickers show. */
 /** The browser waits 15 seconds for the answer: a change that is ready later than this is not applied at all. */
 const APPEARANCE_APPLY_WITHIN_MS = 12_000;
 
+/** The lists a live change of avatar or companion is checked against: the same ones the pickers show. */
 const appearanceSources: AppearanceSources = {
     wokaList: async (roomUrl, identifier) =>
         WokaService.get(await adminService.getCapabilities()).getWokaList(roomUrl, identifier),

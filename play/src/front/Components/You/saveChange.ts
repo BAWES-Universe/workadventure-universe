@@ -16,13 +16,16 @@ interface Change {
     companionTextureId?: string;
 }
 
-/** Shows the change to the others here and on the player's own screen. False when the server could not. */
-async function show(change: Change): Promise<boolean> {
+/**
+ * Shows the change to the others here and on the player's own screen. False when the server could not.
+ * keepName: asked once the answer is in, whether the device may still keep a new name (see deviceUser).
+ */
+async function show(change: Change, keepName: () => boolean = () => true): Promise<boolean> {
     try {
         const scene = gameManager.getCurrentGameScene();
         const shown = await scene.connection?.changeAppearance(change);
         if (!shown) return false;
-        scene.applyOwnAppearance(change, shown);
+        scene.applyOwnAppearance(change, shown, keepName());
         return true;
     } catch (error) {
         console.warn("The change could not be shown to the room", error);
@@ -30,14 +33,21 @@ async function show(change: Change): Promise<boolean> {
     }
 }
 
+/** Whose name the device would mark it as: another tab can sign someone else in while a change is on its way. */
+function deviceUser(): string | undefined {
+    return localUserStore.getLocalUser()?.uuid;
+}
+
 export async function changeName(name: string): Promise<ChangeOutcome> {
+    const changedBy = deviceUser();
+    const stillTheirs = () => deviceUser() === changedBy;
     const saved = await connectionManager.saveAccountName(name);
     if (saved === "failed") return "failed";
-    if (await show({ name })) return "saved";
+    if (await show({ name }, stillTheirs)) return "saved";
     if (saved !== "saved") return "failed";
     // On the account but not shown here: the device keeps it too, so that joining again does not bring the old one back
     gameManager.setPlayerName(name);
-    localUserStore.setName(name, localUserStore.isLogged());
+    if (stillTheirs()) localUserStore.setName(name, localUserStore.isLogged());
     return "notShown";
 }
 
@@ -60,7 +70,7 @@ export async function changeCompanion(textureId: string | null): Promise<ChangeO
     if (saved !== "saved") return saved;
     if (await show({ companionTextureId: textureId ?? "" })) return "saved";
     if (!hasAccountToSaveTo()) return "failed";
-    localUserStore.setCompanionTextureId(textureId);
+    // For this page only: the account has it, and the device's own copy would stay for whoever uses it next
     gameManager.setCompanionTextureId(textureId);
     return "notShown";
 }

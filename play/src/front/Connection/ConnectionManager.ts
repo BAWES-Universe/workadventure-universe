@@ -240,6 +240,8 @@ class ConnectionManager {
         localUserStore.setAuthToken(null);
         // The device kept the account's name: the next guest here gets their own back, or none, not this one (#1192).
         localUserStore.restoreGuestName(wasSignedIn);
+        // Nor the account's companion: the account has it, and the next person here would walk off with it.
+        if (wasSignedIn) localUserStore.setCompanionTextureId(null);
         //user logout, set connected store for menu at false (actually don't do it because we are going to redirect and
         // it shortly displays the "sign in" button before redirect happens)
         //userIsConnected.set(false);

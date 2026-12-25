@@ -155,6 +155,17 @@ describe("signing out", () => {
         expect(localUserStore.getName()).toBeNull();
     });
 
+    it("takes the account's companion off the device at sign-out, and leaves a guest's", async () => {
+        localUserStore.setCompanionTextureId("dog1");
+        connectionManager.logout();
+        expect(localUserStore.getCompanionTextureId()).toBe("dog1");
+
+        mocks.me.mockResolvedValue(meAnswer("Khalid"));
+        await openTheGame();
+        connectionManager.logout();
+        expect(localUserStore.getCompanionTextureId()).toBeNull();
+    });
+
     it("keeps a guest's own name when a guest is logged out (a refused token)", () => {
         localUserStore.setName("Nova");
         connectionManager.logout();
