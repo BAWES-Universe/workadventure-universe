@@ -22,7 +22,12 @@
     const countUp = (counts: Map<string, number>, chat: string) => counts.set(chat, (counts.get(chat) ?? 0) + 1);
     // Chats that sent something since their draft was last written: the reply that draft still names is over
     const sentSinceSaved = new Set<string>();
-    type KeptVoiceNote = { draftId: string; note: UnsentVoiceNote; failure: VoiceFailure };
+    type VoiceNoteNotSent = {
+        failure: VoiceFailure;
+        // The guest's chat runs out: its note is let go with it
+        stillSameChat?: () => boolean;
+    };
+    type KeptVoiceNote = VoiceNoteNotSent & { draftId: string; note: UnsentVoiceNote };
     // Voice notes that did not go and have no recorder to wait in: each waits, for this page, until its chat (and account)
     // is opened again
     const keptVoiceNotes = writable<KeptVoiceNote[]>([]);
@@ -858,12 +863,20 @@
         // The reply a draft names is over if something was sent since it was written: before this read, or during it
         const sentBeforeRead = sentSinceSaved.has(draftRoomId);
         const sendsBeforeRead = sends.get(draftRoomId);
-        const draft = !keepsDraft
-            ? undefined
-            : hasSpaceDrafts
-            ? composerDraftStore.load(draftRoomId, spaceGenerationOf(room))
-            : await draftMessageService.loadDraft(draftId);
-        draftRead = true;
+        let draft:
+            | ReturnType<typeof composerDraftStore.load>
+            | Awaited<ReturnType<typeof draftMessageService.loadDraft>>;
+        try {
+            draft = !keepsDraft
+                ? undefined
+                : hasSpaceDrafts
+                ? composerDraftStore.load(draftRoomId, spaceGenerationOf(room))
+                : await draftMessageService.loadDraft(draftId);
+            draftRead = true;
+        } catch (error) {
+            // It stays unread, so leaving writes nothing over it that this box does not hold. The box works without it
+            console.warn("Could not read the saved draft:", error);
+        }
         if (draft) {
             // A draft saved as a lone <br> counts as empty: the hint shows again.
             // A key is never kept as a draft: one saved by an earlier version is written over at once, not when the chat closes
@@ -929,12 +942,12 @@
             keepVoiceNoteIn(room, voiceSessionId);
         }
         // A note that did not go is not dropped with the box
-        const failure = voiceFailure;
-        if (failure && voiceActive && !sendingVoice) {
+        const notSent = voiceNotSent;
+        if (notSent && voiceActive && !sendingVoice) {
             voiceComposer
                 ?.takeNote()
                 .then((note) => {
-                    if (note) keepVoiceNote(note, failure);
+                    if (note) keepVoiceNote(note, notSent);
                 })
                 .catch((error) => console.error(error));
         }
@@ -1242,8 +1255,9 @@
     let voiceRestored = false;
     // Set while the recorder holds a note the chat did not take: it then stays with its chat until it is sent or deleted.
     // The nearby chat keeps its notes with the stay they were for instead.
-    let voiceFailure: UploadFailure | undefined;
-    $: loadKeptVoiceNote($keptVoiceNotes, draftLoaded, voiceActive, voiceComposer, message, files);
+    let voiceNotSent: VoiceNoteNotSent | undefined;
+    // Only where a note could be recorded now: nothing typed, attached or recorded here, and the chat takes voice notes
+    $: loadKeptVoiceNote($keptVoiceNotes, draftLoaded && canRecordVoice && !voiceActive, voiceComposer);
     $: if ($proximitySessions) {
         keepVoiceNoteOfEndedStay();
         // The stay a note started alone is for gets its id once that stay has one (just after the space is joined).
@@ -1252,31 +1266,24 @@
         }
     }
 
-    function keepVoiceNote(note: UnsentVoiceNote, failure: UploadFailure) {
-        keptVoiceNotes.update((kept) => [...kept, { draftId, note, failure }]);
+    function keepVoiceNote(note: UnsentVoiceNote, notSent: VoiceNoteNotSent) {
+        keptVoiceNotes.update((kept) => [...kept, { ...notSent, draftId, note }]);
     }
 
-    // Back in the recorder once nothing is being typed, attached or recorded here
-    function loadKeptVoiceNote(
-        kept: KeptVoiceNote[],
-        loaded: boolean,
-        recording: boolean,
-        composer: VoiceNoteComposer | undefined,
-        typed: string,
-        attached: unknown[]
-    ) {
-        if (destroyed || !loaded || recording || !composer?.canLoad()) return;
-        if (!isEmptyMessage(typed) || attached.length !== 0) return;
+    // Back in the recorder, to send again or delete
+    function loadKeptVoiceNote(kept: KeptVoiceNote[], free: boolean, composer: VoiceNoteComposer | undefined) {
+        if (destroyed || !free || !composer?.canLoad()) return;
         const next = kept.find((one) => one.draftId === draftId);
         if (!next) return;
         keptVoiceNotes.update((all) => all.filter((one) => one !== next));
+        if (next.stillSameChat && !next.stillSameChat()) return;
         composer.load(next.note);
-        voiceFailure = next.failure;
+        voiceNotSent = next;
         showUploadError(uploadFailureLine([next.note.file], [next.failure]), new Map());
     }
 
     function startVoiceNote() {
-        voiceFailure = undefined;
+        voiceNotSent = undefined;
         voiceRestored = false;
         voiceSpaceGeneration = spaceGenerationOf(room);
         voiceSessionId = room instanceof ProximityChatRoom ? room.currentSessionId : undefined;
@@ -1323,7 +1330,11 @@
         const sentAt = replyCounts();
         isUploading = true;
         sendingVoice = true;
-        voiceFailure = undefined;
+        // Taken as it is sent: by the time it fails, the guest's chat may be another one
+        const stillSameChat =
+            voiceNotSent?.stillSameChat ??
+            (destination.room instanceof GuestBrickChatRoom ? destination.room.sameChatCheck() : undefined);
+        voiceNotSent = undefined;
         let reply: ChatMessage | undefined;
         try {
             if (destination.room instanceof ProximityChatRoom) {
@@ -1382,8 +1393,8 @@
             reportUploadFailure([failure], 1);
             if (!(destination.room instanceof ProximityChatRoom)) {
                 // The box may be gone, and its recorder with it: the note then waits for its chat to be opened again
-                if (destroyed) keepVoiceNote({ file, details }, failure);
-                else voiceFailure = failure;
+                if (destroyed) keepVoiceNote({ file, details }, { failure, stillSameChat });
+                else voiceNotSent = { failure, stillSameChat };
             }
             return false;
         } finally {

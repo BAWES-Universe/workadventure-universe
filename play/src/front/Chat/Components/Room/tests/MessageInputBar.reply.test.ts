@@ -57,6 +57,7 @@ import { composerDraftStore } from "../../../Stores/ComposerDraftStore";
 import { draftMessageService } from "../../../Services/DraftMessageService";
 import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
 import DropPickedReply from "../DropPickedReply.svelte";
+import { GuestBrickChatRoom } from "../../../Bricks/GuestBrickChatRoom";
 import MessageInputBar from "../MessageInputBar.svelte";
 
 function message(id: string): ChatMessage {
@@ -653,7 +654,7 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(drafts.get("!a-0")).toMatchObject({ message: saved.message, replyingToMessageId: null });
     });
 
-    async function recordAndSend(sendVoiceNote: () => Promise<void>) {
+    async function recordAndSend(sendVoiceNote: () => Promise<void>, room = chatA()) {
         vi.stubGlobal("MediaRecorder", Object.assign(class {}, { isTypeSupported: () => true }));
         vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { mediaDevices: {} }));
         URL.createObjectURL = () => "blob:note";
@@ -665,8 +666,7 @@ describe("a reply picked in one chat, when another chat is opened", () => {
             stop: () =>
                 Promise.resolve({ file: new File(["x"], "note.ogg"), details: { duration: 3, waveform: [0.5] } }),
         });
-        const room = chatA();
-        Object.assign(room, { sendVoiceNote });
+        Object.defineProperty(room, "sendVoiceNote", { configurable: true, value: sendVoiceNote });
         const first = await openBox(room);
         await press(first.target, "voiceRecordButton");
         await press(first.target, "voiceSendButton");
@@ -713,6 +713,69 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         await press(again.target, "voiceSendButton");
         closeBox(again.box);
         expect(noteShown((await openBox(room)).target)).toBe(false);
+    });
+
+    async function leaveRefusedNote() {
+        const sending = held<void>();
+        const { room, first } = await recordAndSend(() => sending.promise);
+        closeBox(first.box);
+        sending.reject(new Error("refused"));
+        await settle();
+        return room;
+    }
+
+    it("puts a kept voice note back although the saved draft cannot be read", async () => {
+        const room = await leaveRefusedNote();
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const read = vi.spyOn(draftMessageService, "loadDraft").mockRejectedValueOnce(new Error("no storage"));
+
+        const again = await openBox(room);
+        read.mockRestore();
+
+        expect(noteShown(again.target)).toBe(true);
+        await press(again.target, "voiceDeleteButton");
+    });
+
+    it("keeps a voice note aside while the chat takes no voice notes", async () => {
+        const room = await leaveRefusedNote();
+        const target = document.body.appendChild(document.createElement("div"));
+        const closed = new MessageInputBar({ target, props: { room, allowVoiceNotes: false } });
+        open.push(closed);
+        await settle();
+        expect(noteShown(target)).toBe(false);
+        closeBox(closed);
+
+        const again = await openBox(room);
+        expect(noteShown(again.target)).toBe(true);
+        await press(again.target, "voiceDeleteButton");
+    });
+
+    it.each([
+        ["is still the same one", true],
+        ["ran out", false],
+    ])("gives a guest's kept voice note back only while their chat %s", async (_, same) => {
+        const guest = Object.create(GuestBrickChatRoom.prototype) as GuestBrickChatRoom;
+        Object.defineProperties(guest, {
+            id: { value: "guest-brick" },
+            typingMembers: { value: writable([]) },
+            messages: { value: writable([]) },
+            name: { value: writable("Brick") },
+            startTyping: { value: () => Promise.resolve() },
+            stopTyping: { value: () => Promise.resolve() },
+            sameChatCheck: { value: () => () => same },
+        });
+        vi.stubGlobal("fetch", () =>
+            Promise.resolve({ ok: true, json: () => Promise.resolve({ cdnConfigured: true }) })
+        );
+        const sending = held<void>();
+        const { first } = await recordAndSend(() => sending.promise, guest as never);
+        closeBox(first.box);
+        sending.reject(new Error("refused"));
+        await settle();
+
+        const again = await openBox(guest as never);
+        expect(noteShown(again.target)).toBe(same);
+        if (same) await press(again.target, "voiceDeleteButton");
     });
 
     async function slideDuringUpload(draftReply: string | null) {
