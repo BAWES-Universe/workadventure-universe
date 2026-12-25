@@ -1,0 +1,162 @@
+import type { Readable } from "svelte/store";
+import type { Subscription } from "rxjs";
+import { blackListManager } from "../../WebRtc/BlackListManager";
+import type { BlackListManager } from "../../WebRtc/BlackListManager";
+import { friendsStore } from "../Stores/FriendsStore";
+import type { createFriendsStore } from "../Stores/FriendsStore";
+
+/** How long a choice that did not get through waits before it is sent again; the last one repeats. */
+const RETRY_MS = [5_000, 15_000, 60_000, 300_000];
+
+export interface RequestBlockSync {
+    /** Chat blocks name people by chat address, also people who are away. Call it once the chat is there. */
+    watchChatBlocks(ignored: Readable<string[]>): void;
+    stop(): void;
+}
+
+let started: RequestBlockSync | undefined;
+
+/** Once per page: blocks and the friends list both outlive a room. */
+export function ensureRequestBlockSync(): RequestBlockSync {
+    started ??= startRequestBlockSync();
+    return started;
+}
+
+/**
+ * A Block also stops that person's friend requests, which only Orbit can do: every block and unblock made here (card,
+ * chat, or lifted from another device) is told to it, and the blocks it kept are put back after a reload. A person is
+ * named by account id from the map, and by chat address ("@...") from a chat.
+ */
+export function startRequestBlockSync(
+    store: Pick<ReturnType<typeof createFriendsStore>, "subscribe" | "act"> = friendsStore,
+    blocks: BlackListManager = blackListManager
+): RequestBlockSync {
+    /** What was last chosen on this page, per person: it wins over a list read before Orbit took it. */
+    const chosen = new Map<string, boolean>();
+    /** Choices Orbit has not answered yet (not connected, or the call failed), oldest first: the last one must win. */
+    const unsent = new Set<string>();
+    /** The same for the chat Blocks that were there when the page loaded: they wait for the choices made now. */
+    const unsentSaved = new Set<string>();
+    let sending = false;
+    /** Blocks put back here from Orbit's list. */
+    const restored = new Set<string>();
+    let restoring = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+    /** Refused for asking too often: only the timer tries again. */
+    let limited = false;
+
+    function sendLater(): void {
+        const wait = RETRY_MS[Math.min(failures, RETRY_MS.length - 1)];
+        failures += 1;
+        retry = setTimeout(() => {
+            retry = undefined;
+            sendAll();
+        }, wait);
+    }
+
+    /** One at a time: someone with many chat Blocks sends them all on every load, and a full limit stops the rest. */
+    function sendAll(): void {
+        if (sending || retry !== undefined) return;
+        sending = true;
+        sendInTurn()
+            .catch((e) => console.error(e))
+            .finally(() => {
+                sending = false;
+                if (unsent.size + unsentSaved.size > 0) sendLater();
+            });
+    }
+
+    async function sendInTurn(): Promise<void> {
+        limited = false;
+        const failed = new Set<string>();
+        for (;;) {
+            const who = [...unsent, ...unsentSaved].find((one) => !failed.has(one));
+            if (who === undefined) break;
+            const block = chosen.get(who) === true;
+            try {
+                // Any answer, a refusal too (no account to block), ends it; a call that did not get through is tried again
+                // eslint-disable-next-line no-await-in-loop
+                const answer = await store.act(who, block ? "block_requests" : "unblock_requests");
+                if (answer.error === "rate_limited") throw new Error(answer.error);
+                failures = 0;
+                // Unless it changed again while this one was on its way
+                if ((chosen.get(who) === true) === block) {
+                    unsent.delete(who);
+                    unsentSaved.delete(who);
+                }
+            } catch (e) {
+                failed.add(who);
+                limited = e instanceof Error && e.message === "rate_limited";
+                if (limited) break;
+            }
+        }
+    }
+
+    function choose(who: string, block: boolean, saved = false): void {
+        if (restoring) return;
+        chosen.set(who, block);
+        unsent.delete(who);
+        unsentSaved.delete(who);
+        (saved ? unsentSaved : unsent).add(who);
+        sendAll();
+    }
+
+    const subscriptions: Subscription[] = [
+        blocks.onBlockStream.subscribe((uuid) => choose(uuid, true)),
+        blocks.onUnBlockStream.subscribe((uuid) => choose(uuid, false)),
+    ];
+    const unsubscribers: (() => void)[] = [];
+    unsubscribers.push(
+        store.subscribe((state) => {
+            if (state.status !== "ready") return;
+            const kept = new Set(state.list.requestBlocked);
+            restoring = true;
+            for (const uuid of kept) {
+                if (chosen.has(uuid) || blocks.isBlackListed(uuid)) continue;
+                blocks.blackList(uuid);
+                restored.add(uuid);
+            }
+            // Lifted somewhere else: the list no longer names them
+            for (const uuid of restored) {
+                if (kept.has(uuid) || chosen.has(uuid)) continue;
+                restored.delete(uuid);
+                blocks.cancelBlackList(uuid);
+            }
+            restoring = false;
+            // Orbit answers again: no need to wait for the timer
+            if (retry === undefined || limited) return;
+            clearTimeout(retry);
+            retry = undefined;
+            sendAll();
+        })
+    );
+
+    let watched: Readable<string[]> | undefined;
+
+    return {
+        watchChatBlocks(ignored) {
+            if (watched === ignored) return;
+            watched = ignored;
+            let known = new Set<string>();
+            // The first list that names anyone is what was saved before, not a choice made now
+            let first = true;
+            unsubscribers.push(
+                ignored.subscribe((list) => {
+                    const next = new Set(list);
+                    // The first list includes Blocks made before Orbit was told of any
+                    for (const chatId of next) if (!known.has(chatId)) choose(chatId, true, first);
+                    for (const chatId of known) if (!next.has(chatId)) choose(chatId, false);
+                    if (next.size > 0) first = false;
+                    known = next;
+                })
+            );
+        },
+        stop() {
+            for (const subscription of subscriptions) subscription.unsubscribe();
+            for (const unsubscribe of unsubscribers) unsubscribe();
+            clearTimeout(retry);
+            retry = undefined;
+        },
+    };
+}
