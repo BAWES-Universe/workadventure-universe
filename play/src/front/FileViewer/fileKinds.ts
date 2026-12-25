@@ -162,15 +162,15 @@ const BADGE_BY_KIND: Record<FileViewerKind, FileBadge> = {
 
 /**
  * The badge of a file the viewer opens, from its kind. A spreadsheet's badge shows its own ending (XLSX, XLS, ODS), and
- * so does code (JS, TS) and a web page (HTML, which is a "Page"). Audio says its ending in words too ("MP3 · 2.1 MB"), as its name is often just "Audio".
+ * so does code (JS, TS) and a web page (HTML, which is a "Web page file"). Audio says its ending in words too ("MP3 · 2.1 MB"), as its name is often just "Audio".
  */
 export function badgeOfKind(kind: FileViewerKind, name?: string): FileBadge {
     const badge = BADGE_BY_KIND[kind];
     if (kind !== "excel" && kind !== "code" && kind !== "audio") return badge;
     const extension = extensionOf(name).toUpperCase();
     if (kind === "audio") return { ...badge, label: extension || badge.label, kindName: extension || badge.kindName };
-    // An HTML file runs as a page in the viewer, so its card does not call it code.
-    if (extension === "HTML" || extension === "HTM") return { ...badge, label: extension, kindName: "Page" };
+    // An HTML file runs as a page, so it is not called code.
+    if (extension === "HTML" || extension === "HTM") return { ...badge, label: extension, kindName: "Web page file" };
     return { ...badge, label: extension || badge.label };
 }
 

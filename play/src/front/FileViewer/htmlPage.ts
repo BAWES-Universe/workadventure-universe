@@ -7,8 +7,14 @@
  */
 import { extensionOf } from "./fileKinds";
 
-/** A bigger page is shown as its code, with the download: it is Claude's limit for one published page. */
-export const MAX_PAGE_BYTES = 16 * 1024 * 1024;
+/** A page this big is not drawn at all: the viewer's own limit for any file. */
+export const MAX_PAGE_BYTES = 100 * 1024 * 1024;
+
+/**
+ * A page up to this size runs by itself in the chat; a bigger one says its size and waits for a tap. It is the total
+ * size Google's Lighthouse calls an enormous page (5,000 KiB, "Avoid enormous network payloads").
+ */
+export const PAGE_AUTO_BYTES = 5000 * 1024;
 
 /** The same as a mini app's frame: never `allow-same-origin`, which would give the page the game's own origin. */
 export const PAGE_SANDBOX = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox";

@@ -19,7 +19,10 @@ describe("HTML files in the viewer", () => {
     });
 
     it("calls it a page on its card, and other code still code", () => {
-        expect(badgeOfKind(fileKindOf("rave.html")!, "rave.html")).toMatchObject({ label: "HTML", kindName: "Page" });
+        expect(badgeOfKind(fileKindOf("rave.html")!, "rave.html")).toMatchObject({
+            label: "HTML",
+            kindName: "Web page file",
+        });
         expect(badgeOfKind(fileKindOf("welcome.ts")!, "welcome.ts")).toMatchObject({ label: "TS", kindName: "Code" });
     });
 

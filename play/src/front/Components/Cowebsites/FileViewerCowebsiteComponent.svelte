@@ -74,7 +74,7 @@
     let sheetCount = 0;
     let menuOpen = false;
     /** An HTML file runs as a page; the person can turn to its code and back. */
-    let codeOn = false;
+    let codeOn = actualCowebsite.source.showCode === true;
     let findOpen = false;
     let findQuery = "";
     let findTimer: ReturnType<typeof setTimeout> | undefined;

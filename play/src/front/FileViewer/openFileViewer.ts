@@ -97,6 +97,8 @@ export interface ChatFileToOpen {
     inChat?: FileViewerAudio["inChat"];
     startPlaying?: boolean;
     startAt?: number;
+    /** For an HTML file: see `FileViewerSource.showCode`. */
+    showCode?: boolean;
 }
 
 /**
@@ -110,7 +112,9 @@ export function openChatFileInViewer(file: ChatFileToOpen): void {
     const existing = get(coWebsites).find(
         (coWebsite) => coWebsite instanceof FileViewerCoWebsite && coWebsite.source.key === key
     );
-    if (existing && !(existing instanceof FileViewerCoWebsite && existing.source.audio && file.startPlaying)) {
+    // Asked for its code: the panel opens afresh on the code, whatever it showed.
+    if (existing && file.showCode) coWebsites.remove(existing);
+    else if (existing && !(existing instanceof FileViewerCoWebsite && existing.source.audio && file.startPlaying)) {
         // Already open: with other panels open, it moves to the end, where the container shows the newest panel.
         if (get(coWebsites).length > 1) {
             coWebsites.remove(existing);
@@ -132,6 +136,7 @@ export function openChatFileInViewer(file: ChatFileToOpen): void {
         name: file.name,
         senderName: file.senderName,
         sentByMe: file.sentByMe,
+        showCode: file.showCode,
         audio: isAudio
             ? {
                   url: file.url,

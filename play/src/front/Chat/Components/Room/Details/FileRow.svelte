@@ -72,6 +72,8 @@
         waiting = true;
         waitTimeout = setTimeout(stopWaiting, FILE_WAIT_MS);
         unsubscribe ??= message.content.subscribe((content) => {
+            // A big web page file waits to be asked for: this tap asks.
+            if (waiting) content.deferred?.load();
             url = content.url;
             if (url && waiting) {
                 waiting = false;

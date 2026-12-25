@@ -17,6 +17,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         visitCard: "بطاقة الزيارة",
         addFriend: "إضافة صديق",
     },
+    fileViewer: {
+        webPageFile: "ملف صفحة ويب",
+        loadSize: "تحميل {size}",
+        notDownloaded: "ملف كبير. لم يتم تنزيل أي شيء بعد.",
+        largeFile: "ملف كبير.",
+    },
     loader: "جار التحميل...",
     typing: "يكتب...",
     users: "المستخدمون",
