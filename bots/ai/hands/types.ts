@@ -1,0 +1,99 @@
+/**
+ * One seamless Brick: the Brick that answers the chat does the work itself, and the computer is its own tools. These are the things
+ * its loop (BrickHands) needs from the rest of the bot server, so it can be run against a pretend computer and a pretend model.
+ */
+import type { AIStreamChunk } from '../types';
+
+/** One message of the conversation the model reads, in the chat shape providers take. */
+export interface Turn {
+    role: 'user' | 'assistant' | 'tool';
+    content: unknown;
+    tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[];
+    tool_call_id?: string;
+    reasoning_content?: string;
+}
+
+export interface HandsModel {
+    /** One call of the Brick's model with its instructions and the whole conversation. `purpose` says why, for how use is counted. */
+    stream(system: string, turns: Turn[], tools: unknown[], signal: AbortSignal, purpose: string): AsyncIterable<AIStreamChunk>;
+}
+
+export type StepState = 'running' | 'done' | 'failed' | 'cut' | 'unknown';
+
+export type BrowserAction =
+    | { action: 'open'; url: string }
+    | { action: 'text' }
+    | { action: 'click'; selector: string }
+    | { action: 'type'; selector: string; text: string }
+    | { action: 'look'; phone?: boolean };
+
+/** What one step does on the computer. The same shapes Orbit's step door takes. */
+export type StepAction =
+    | { kind: 'setup' }
+    | { kind: 'run'; command: string; background?: boolean; timeoutSeconds?: number }
+    | { kind: 'check'; of: string; waitSeconds?: number }
+    | { kind: 'end'; of: string }
+    | { kind: 'put'; path: string; data: string }
+    | { kind: 'get'; path: string; offset?: number; length?: number }
+    | ({ kind: 'browser' } & BrowserAction);
+
+export interface ComputerStep {
+    state: StepState;
+    exitCode?: number;
+    timedOut?: boolean;
+    stdout?: string;
+    stderr?: string;
+    sha256?: string;
+    size?: number;
+    data?: string;
+    missing?: boolean;
+}
+
+/** Why the computer did not take a step. */
+export type StepRefusal =
+    'superseded' | 'control_changed' | 'person_has_it' | 'not_running' | 'finish_pending' | 'starting' | 'reused' | 'no_machine' | 'not_found' | 'failed';
+
+export class StepRefused extends Error {
+    constructor(readonly reason: StepRefusal) {
+        super(`the computer did not take the step: ${reason}`);
+    }
+}
+
+export interface StepComputer {
+    /** A step id is run once: asked again it answers how that step stands. Throws StepRefused. */
+    step(stepId: string, action: StepAction, purpose?: string): Promise<ComputerStep>;
+}
+
+export interface HandsFile {
+    name: string;
+    bytes: Buffer;
+    sha256: string;
+}
+
+export interface HandsChat {
+    /** Words and files to the person, in the chat the work was asked in. */
+    say(text: string, files: HandsFile[]): Promise<void> | void;
+}
+
+export interface RecordEntry {
+    n: number;
+    at: string;
+    kind: string;
+    [key: string]: unknown;
+}
+
+/** What was said, done and made, in order. It is what a later session knows. */
+export interface HandsRecord {
+    readonly entries: readonly RecordEntry[];
+    add(kind: string, data: Record<string, unknown>): number;
+}
+
+export class MemoryRecord implements HandsRecord {
+    readonly entries: RecordEntry[] = [];
+
+    add(kind: string, data: Record<string, unknown>): number {
+        const n = this.entries.length + 1;
+        this.entries.push({ ...data, n, at: new Date().toISOString(), kind });
+        return n;
+    }
+}
