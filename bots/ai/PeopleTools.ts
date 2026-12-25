@@ -264,6 +264,9 @@ export type AskToMeetAnswer = { relationship: string } | { refused: string };
 
 const refusal = (code: string, name: string): string => {
     if (code === 'already_asked') return `You already asked ${name}.`;
+    // Either way Orbit changed nothing, so the note is still theirs to send
+    if (code === 'already_friends') return `You and ${name} are friends already. Your note wasn't sent, so you can write it to ${name} in your chat.`;
+    if (code === 'they_asked_first') return `${name} already asked to be your friend, so your note wasn't sent. Ask me who ${name} is and you can say yes on their card.`;
     if (code === 'too_many_open_requests') return 'You have too many requests waiting. Cancel one in Friends, then ask again.';
     if (code === 'sign_in_required') return 'Sign in to send it.';
     if (code === 'reason_too_long' || code === 'invalid_reason') return "The note couldn't be sent as written.";
@@ -287,7 +290,5 @@ export async function sendAskToMeet(
         return { error: `It may or may not have reached ${args.name}. Check Requests in Friends before trying again.` };
     }
     if ('refused' in answer) return { error: refusal(answer.refused, args.name), outcome: 'not_sent' };
-    // Friends already, or they had asked first and this said yes to them: either way the note did not go with it
-    if (answer.relationship === 'friends') return `You and ${args.name} are friends now. Your note wasn't sent, so you can write it to ${args.name} in your chat.`;
     return `Sent to ${args.name}. If ${args.name} says yes, you'll see it here.`;
 }

@@ -1586,9 +1586,17 @@ export class AdminApiService {
         return { made: response.data?.made === true, brick };
     }
 
+    /**
+     * Looking people up and sending as a player is the game's own authority, so Orbit takes the credential its friend
+     * actions take (ADMIN_API_TOKEN), not the bot service token that other services hold too.
+     */
+    private asTheGame(): Record<string, string> {
+        return { Authorization: `Bearer ${this.adminApiToken}` };
+    }
+
     /** Who the person asking can find by this name, with only what each shows them (Orbit decides). Throws when Orbit cannot answer. */
     async findPeople(viaBotId: string, userId: string, name: string, uuid?: string): Promise<PeopleFound> {
-        const response = await this.brickCall<{ people?: unknown; more?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/people`, undefined, { userId, q: name, ...(uuid ? { uuid } : {}) });
+        const response = await this.brickCall<{ people?: unknown; more?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/people`, undefined, { userId, q: name, ...(uuid ? { uuid } : {}) }, undefined, this.asTheGame());
         const people = Array.isArray(response.data?.people) ? response.data.people : [];
         return { people: people.flatMap((row) => foundPersonOf(row) ?? []), more: response.data?.more === true };
     }
@@ -1596,7 +1604,7 @@ export class AdminApiService {
     /** Sends the person's friend request with their words. A refusal is an answer; anything else throws, and it may have been sent. */
     async askToMeet(viaBotId: string, userId: string, targetUuid: string, reason: string): Promise<AskToMeetAnswer> {
         try {
-            const response = await this.brickCall<{ relationship?: unknown }>('post', `api/bots/${encodeURIComponent(viaBotId)}/people/ask`, { userId, targetUuid, reason });
+            const response = await this.brickCall<{ relationship?: unknown }>('post', `api/bots/${encodeURIComponent(viaBotId)}/people/ask`, { userId, targetUuid, reason }, undefined, undefined, this.asTheGame());
             if (typeof response.data?.relationship !== 'string') throw new Error('Orbit answered without a relationship');
             return { relationship: response.data.relationship };
         } catch (error) {

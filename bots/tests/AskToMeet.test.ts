@@ -269,7 +269,8 @@ describe('the send card', () => {
         expect(await sendAskToMeet(async () => ({ refused: 'Unauthorized' }), args2)).toEqual({ error: "It couldn't be sent. Try again in a moment.", outcome: 'not_sent' });
         const unknown = await sendAskToMeet(async () => Promise.reject(new Error('timeout')), args2);
         expect(unknown).not.toHaveProperty('outcome');
-        expect(await sendAskToMeet(async () => ({ relationship: 'friends' }), args2)).toBe("You and Lina are friends now. Your note wasn't sent, so you can write it to Lina in your chat.");
+        expect(await sendAskToMeet(async () => ({ refused: 'already_friends' }), args2)).toEqual({ error: "You and Lina are friends already. Your note wasn't sent, so you can write it to Lina in your chat.", outcome: 'not_sent' });
+        expect(await sendAskToMeet(async () => ({ refused: 'they_asked_first' }), args2)).toEqual({ error: "Lina already asked to be your friend, so your note wasn't sent. Ask me who Lina is and you can say yes on their card.", outcome: 'not_sent' });
     });
 });
 
@@ -290,6 +291,8 @@ describe('what the bot server asks Orbit', () => {
         const found = await orbit().findPeople(BRICK, 'uuid-adam', 'Lina');
         expect(found.people).toEqual([lina()]);
         expect(request).toHaveBeenCalledWith(expect.objectContaining({ method: 'get', url: `http://orbit.test/api/bots/${BRICK}/people`, params: { userId: 'uuid-adam', q: 'Lina' } }));
+        // The game's own credential: the bot service token is not enough to act as a player
+        expect(request).toHaveBeenCalledWith(expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer admin-token' }) }));
     });
 
     it('takes a refusal as an answer and anything else as not knowing', async () => {
@@ -297,7 +300,7 @@ describe('what the bot server asks Orbit', () => {
         expect(await orbit().askToMeet(BRICK, 'uuid-adam', 'uuid-lina', HELLO)).toEqual({ refused: 'cannot_ask' });
         request.mockRejectedValueOnce({ isAxiosError: true, response: { status: 500, data: { error: 'Internal server error' } } });
         await expect(orbit().askToMeet(BRICK, 'uuid-adam', 'uuid-lina', HELLO)).rejects.toBeDefined();
-        expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ url: `http://orbit.test/api/bots/${BRICK}/people/ask`, data: { userId: 'uuid-adam', targetUuid: 'uuid-lina', reason: HELLO } }));
+        expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ url: `http://orbit.test/api/bots/${BRICK}/people/ask`, data: { userId: 'uuid-adam', targetUuid: 'uuid-lina', reason: HELLO }, headers: expect.objectContaining({ Authorization: 'Bearer admin-token' }) }));
     });
 });
 
