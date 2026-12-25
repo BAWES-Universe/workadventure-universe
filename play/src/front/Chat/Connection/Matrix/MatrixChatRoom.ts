@@ -159,6 +159,10 @@ function markAsOneSend(contents: Record<string, unknown>[]): void {
         Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
 }
 
+// The uploaded content of each voice note: one tried again is the same message, not a new upload, and it tells a note that got
+// through although its send failed
+const voiceNoteUploads = new WeakMap<File, Awaited<ReturnType<MatrixChatRoom["fileContent"]>>>();
+
 export class MatrixChatRoom
     implements ChatRoom, ChatRoomMembershipManagement, ChatRoomModeration, ChatRoomNotificationControl, ChatRoomPins
 {
@@ -204,8 +208,6 @@ export class MatrixChatRoom
     private readonly notSentRows: NotSentRows;
     /** What `sendOrDrop` could not send, by its content, for when the caller tries the same again. */
     private readonly refusedSends = new Map<string, MatrixEvent>();
-    /** The uploaded content of recordings: one tried again is the same message, not a new upload. */
-    private readonly uploadedNotes = new WeakMap<File, Awaited<ReturnType<MatrixChatRoom["fileContent"]>>>();
     /** My messages that were not sent, drawn among `messages` at the place they were sent. */
     readonly notSentMessages: NotSentRows["messages"];
 
@@ -1615,13 +1617,23 @@ export class MatrixChatRoom
     async sendVoiceNote(file: File, details: VoiceNoteDetails): Promise<void> {
         // Taken now, before the upload: the composer's reply target is global, and may be gone or another chat's after it
         const replyTo = get(selectedChatMessageToReply)?.id;
-        const uploaded = this.uploadedNotes.get(file) ?? (await this.fileContent(file, details, undefined, true));
-        this.uploadedNotes.set(file, uploaded);
+        const uploaded = voiceNoteUploads.get(file) ?? (await this.fileContent(file, details, undefined, true));
+        voiceNoteUploads.set(file, uploaded);
         const content =
             replyTo === undefined
                 ? uploaded
                 : { ...uploaded, "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } };
         await this.sendOrDrop(content as unknown as RoomMessageEventContent, true);
+    }
+
+    /** Whether a note whose send failed is in the chat after all: the answer was lost, and sync has shown it since. */
+    voiceNoteArrived(file: File): boolean {
+        const url = voiceNoteUploads.get(file)?.url;
+        if (url === undefined) return false;
+        return this.matrixRoom
+            .getLiveTimeline()
+            .getEvents()
+            .some((event) => !event.status && event.getContent().url === url);
     }
 
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {

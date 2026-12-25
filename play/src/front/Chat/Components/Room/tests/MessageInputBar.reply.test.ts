@@ -38,6 +38,8 @@ vi.mock("../../../../Phaser/Game/GameManager", () => ({
 vi.mock("../../../../Phaser/Entity/CharacterLayerManager", () => ({ CharacterLayerManager: {} }));
 vi.mock("../../../../Rules/StatusRules/statusChangerFunctions", () => ({}));
 vi.mock("../../../../Phaser/Game/UI/UIWebsiteManager", () => ({ uiWebsiteManager: {} }));
+const recorder = vi.hoisted(() => ({ start: vi.fn() }));
+vi.mock("../../../VoiceNote/VoiceNoteRecorder", () => ({ startVoiceNoteRecording: recorder.start }));
 const upload = vi.hoisted(() => ({
     uploadToUploader: vi.fn<(file: File) => Promise<{ location: string; name: string; type: string }>>(),
 }));
@@ -55,6 +57,7 @@ import { composerDraftStore } from "../../../Stores/ComposerDraftStore";
 import { draftMessageService } from "../../../Services/DraftMessageService";
 import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
 import DropPickedReply from "../DropPickedReply.svelte";
+import { GuestBrickChatRoom } from "../../../Bricks/GuestBrickChatRoom";
 import MessageInputBar from "../MessageInputBar.svelte";
 
 function message(id: string): ChatMessage {
@@ -617,6 +620,213 @@ describe("a reply picked in one chat, when another chat is opened", () => {
     });
 
     /** Files sent from a box that the layout then slides away from, the upload failing before or after it is gone. */
+    it.each([
+        ["left as it is", ""],
+        ["with new words", "typed at once"],
+    ])(
+        "lets the saved reply go after a pick was cancelled before the draft was read, the chat then %s",
+        async (_, typed) => {
+            const { first, saved, answer } = await openUnread();
+            selectedChatMessageToReply.set(message("$two"));
+            await settle();
+            selectedChatMessageToReply.set(null);
+            const field = first.target.querySelector<HTMLElement>('[data-testid="messageInput"]')!;
+            field.innerHTML = typed;
+            field.dispatchEvent(new Event("input"));
+            await settle();
+
+            closeBox(first.box);
+            await answer();
+
+            expect(drafts.get("!a-0")).toMatchObject({ message: typed || saved.message, replyingToMessageId: null });
+        }
+    );
+
+    it("does not show the saved reply after a pick was cancelled before the draft was read", async () => {
+        const { first, saved, answer } = await openUnread();
+        selectedChatMessageToReply.set(message("$two"));
+        await settle();
+        selectedChatMessageToReply.set(null);
+        await answer();
+
+        expect(replyShown(first.target)).toBeUndefined();
+        closeBox(first.box);
+        expect(drafts.get("!a-0")).toMatchObject({ message: saved.message, replyingToMessageId: null });
+    });
+
+    async function recordAndSend(sendVoiceNote: () => Promise<void>, room = chatA()) {
+        vi.stubGlobal("MediaRecorder", Object.assign(class {}, { isTypeSupported: () => true }));
+        vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { mediaDevices: {} }));
+        URL.createObjectURL = () => "blob:note";
+        URL.revokeObjectURL = () => {};
+        HTMLMediaElement.prototype.pause = () => {};
+        recorder.start.mockResolvedValue({
+            level: () => 0,
+            cancel: () => {},
+            stop: () =>
+                Promise.resolve({ file: new File(["x"], "note.ogg"), details: { duration: 3, waveform: [0.5] } }),
+        });
+        Object.defineProperty(room, "sendVoiceNote", { configurable: true, value: sendVoiceNote });
+        const first = await openBox(room);
+        await press(first.target, "voiceRecordButton");
+        await press(first.target, "voiceSendButton");
+        return { room, first };
+    }
+    async function press(target: HTMLElement, testId: string) {
+        target.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!.click();
+        await settle();
+    }
+    const noteShown = (target: HTMLElement) => target.querySelector('[data-testid="voiceReview"]') !== null;
+
+    it("keeps a voice note refused after its chat was left, for when that chat is opened again", async () => {
+        const sending = held<void>();
+        const { room, first } = await recordAndSend(() => sending.promise);
+        closeBox(first.box);
+        sending.reject(new Error("refused"));
+        await settle();
+
+        const other = await openBox(chatB());
+        expect(noteShown(other.target)).toBe(false);
+        closeBox(other.box);
+        const again = await openBox(room);
+        expect(noteShown(again.target)).toBe(true);
+
+        // Left once more without sending, it still waits; deleted, it is gone
+        closeBox(again.box);
+        const third = await openBox(room);
+        expect(noteShown(third.target)).toBe(true);
+        await press(third.target, "voiceDeleteButton");
+        closeBox(third.box);
+        expect(noteShown((await openBox(room)).target)).toBe(false);
+    });
+
+    it("keeps a voice note that did not go when the chat is left after the error, until it is sent", async () => {
+        const sendVoiceNote = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("refused"));
+        const { room, first } = await recordAndSend(sendVoiceNote);
+        expect(noteShown(first.target)).toBe(true);
+        closeBox(first.box);
+        await settle();
+
+        const again = await openBox(room);
+        expect(noteShown(again.target)).toBe(true);
+        sendVoiceNote.mockResolvedValue();
+        await press(again.target, "voiceSendButton");
+        closeBox(again.box);
+        expect(noteShown((await openBox(room)).target)).toBe(false);
+    });
+
+    async function leaveRefusedNote() {
+        const sending = held<void>();
+        const { room, first } = await recordAndSend(() => sending.promise);
+        closeBox(first.box);
+        sending.reject(new Error("refused"));
+        await settle();
+        return room;
+    }
+
+    it("puts a kept voice note back although the saved draft cannot be read", async () => {
+        const room = await leaveRefusedNote();
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const read = vi.spyOn(draftMessageService, "loadDraft").mockRejectedValueOnce(new Error("no storage"));
+
+        const again = await openBox(room);
+        read.mockRestore();
+
+        expect(noteShown(again.target)).toBe(true);
+        await press(again.target, "voiceDeleteButton");
+    });
+
+    it("keeps a voice note aside while the chat takes no voice notes", async () => {
+        const room = await leaveRefusedNote();
+        const target = document.body.appendChild(document.createElement("div"));
+        const closed = new MessageInputBar({ target, props: { room, allowVoiceNotes: false } });
+        open.push(closed);
+        await settle();
+        expect(noteShown(target)).toBe(false);
+        closeBox(closed);
+
+        const again = await openBox(room);
+        expect(noteShown(again.target)).toBe(true);
+        await press(again.target, "voiceDeleteButton");
+    });
+
+    it.each([
+        ["is still the same one", true],
+        ["ran out", false],
+    ])("gives a guest's kept voice note back only while their chat %s", async (_, same) => {
+        const guest = guestChat(() => same);
+        const sending = held<void>();
+        const { first } = await recordAndSend(() => sending.promise, guest);
+        closeBox(first.box);
+        sending.reject(new Error("refused"));
+        await settle();
+
+        const again = await openBox(guest);
+        expect(noteShown(again.target)).toBe(same);
+        if (same) await press(again.target, "voiceDeleteButton");
+    });
+
+    it("does not send again a voice note that showed up in the chat after its send failed", async () => {
+        const arrived = vi.fn(() => false);
+        const room = chatA();
+        Object.defineProperty(room, "voiceNoteArrived", { value: arrived });
+        const sendVoiceNote = vi.fn<() => Promise<void>>().mockRejectedValue(new Error("answer lost"));
+        const { first } = await recordAndSend(sendVoiceNote, room);
+        expect(noteShown(first.target)).toBe(true);
+
+        arrived.mockReturnValue(true);
+        await press(first.target, "voiceSendButton");
+
+        expect(sendVoiceNote).toHaveBeenCalledOnce();
+        expect(noteShown(first.target)).toBe(false);
+    });
+
+    it("does not offer again a kept voice note that showed up in the chat meanwhile", async () => {
+        const arrived = vi.fn(() => false);
+        const room = chatA();
+        Object.defineProperty(room, "voiceNoteArrived", { value: arrived });
+        const { first } = await recordAndSend(() => Promise.reject(new Error("answer lost")), room);
+        closeBox(first.box);
+        await settle();
+
+        arrived.mockReturnValue(true);
+
+        expect(noteShown((await openBox(room)).target)).toBe(false);
+    });
+
+    function guestChat(same: () => boolean) {
+        const guest = Object.create(GuestBrickChatRoom.prototype) as GuestBrickChatRoom;
+        Object.defineProperties(guest, {
+            id: { value: "guest-brick" },
+            typingMembers: { value: writable([]) },
+            messages: { value: writable([]) },
+            name: { value: writable("Brick") },
+            startTyping: { value: () => Promise.resolve() },
+            stopTyping: { value: () => Promise.resolve() },
+            sameChatCheck: { value: () => same },
+        });
+        vi.stubGlobal("fetch", () =>
+            Promise.resolve({ ok: true, json: () => Promise.resolve({ cdnConfigured: true }) })
+        );
+        return guest as never;
+    }
+
+    it("does not send a guest's voice note into a chat that took the place of the one it was tried in", async () => {
+        let same = true;
+        const sendVoiceNote = vi.fn<() => Promise<void>>().mockRejectedValue(new Error("no uploads"));
+        const { first } = await recordAndSend(
+            sendVoiceNote,
+            guestChat(() => same)
+        );
+        expect(noteShown(first.target)).toBe(true);
+
+        same = false;
+        await press(first.target, "voiceSendButton");
+
+        expect(sendVoiceNote).toHaveBeenCalledOnce();
+        expect(noteShown(first.target)).toBe(false);
+    });
+
     async function slideDuringUpload(draftReply: string | null) {
         vi.spyOn(console, "error").mockImplementation(() => {});
         vi.spyOn(console, "warn").mockImplementation(() => {});

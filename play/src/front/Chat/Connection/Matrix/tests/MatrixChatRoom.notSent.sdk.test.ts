@@ -575,7 +575,8 @@ describe("a message the chat server does not take", () => {
     it("tries a voice note again as the same event, without a second upload, once the answer was lost", async () => {
         const { chat, client } = open();
         const upload = vi.spyOn(client, "uploadContent");
-        const send = () => chat.sendVoiceNote(note, { duration: 1, waveform: [1] });
+        const [recorded] = files("voice.png") as unknown as File[];
+        const send = () => chat.sendVoiceNote(recorded, { duration: 1, waveform: [1] });
         answer = () => "offline";
         await expect(send()).rejects.toThrow();
         await expect(send()).rejects.toThrow();
@@ -588,7 +589,8 @@ describe("a message the chat server does not take", () => {
 
     it("does not send a voice note again when its copy came back after the failure", async () => {
         const { chat, room } = open();
-        const send = () => chat.sendVoiceNote(note, { duration: 1, waveform: [1] });
+        const [recorded] = files("voice.png") as unknown as File[];
+        const send = () => chat.sendVoiceNote(recorded, { duration: 1, waveform: [1] });
         answer = () => "offline";
         await expect(send()).rejects.toThrow();
         await echo(room, requests[0]);
