@@ -821,6 +821,30 @@ const chat: DeepPartial<Translation["chat"]> = {
             notReady: "تعذّر تجهيز الحاسوب. لم يتغيّر شيء عليه. حاول مرة أخرى.",
             takeOverShared:
                 "يعمل {name} على أكثر من مهمة واحدة على هذا الحاسوب. يمكنك تولّي التحكم عندما تبقى مهمة واحدة، أو أوقف المهام الأخرى مؤقتًا أولًا.",
+            machine: "حاسوب {name}",
+            stop: "إيقاف",
+            watch: "شاهد",
+            takeOver: "تولَّ التحكم",
+            // The card's main line, in Arabic as the approved frame draws it ("ينتظرك · تسجيل الدخول"). Wording beyond that frame needs a native read.
+            wakingUp: "جارٍ التشغيل",
+            barJob: "{job} · {step}",
+            barAskYou: "ينتظرك · {what}",
+            withFiles: "الملفات: {count}",
+            waitingDetails: "بياناتك",
+            waitingSignin: "تسجيل الدخول",
+            waitingUpload: "مستندك",
+            waitingPay: "دفعتك",
+            waitingSubmit: "موافقتك على الإرسال",
+            waitingAnswer: "إجابتك",
+            stepOf: "الخطوة {done} من {total}",
+            gettingReady: "جارٍ التجهيز",
+        },
+        computerCard: {
+            live: "مباشر",
+            stillAt: "{time}",
+            doneAt: "حاسوب {name} · انتهى {time}",
+            activity: "النشاط",
+            screenLabel: "شاشة {name}: {step}",
         },
         templates: {
             // Brick جديد، والقوائم القصيرة الثلاث
