@@ -64,6 +64,8 @@ const DIRECT_CHAT_TIMEOUT_MS = 5000;
 const SESSION_EXCHANGE_MS = 15_000;
 /** How long a change to one of the person's Bricks may take before it counts as failed, so no switch or button hangs. */
 const BRICK_WRITE_TIMEOUT_MS = 20_000;
+/** How long a save that makes Orbit read public pages may take. */
+const WEBSITE_PAGES_TIMEOUT_MS = 120_000;
 /**
  * The header a control of a computer job carries its own id in (GPT's sixth answer, finding 4): Orbit does that control once per id and answers a repeat with what it did the first
  * time, so a tap whose request is sent again (the sign-in was renewed in the middle of it) pauses once, cancels once and makes one note.
@@ -2235,6 +2237,61 @@ export class BotApiService {
             `/api/bricks/${encodeURIComponent(brickId)}/files/results/${encodeURIComponent(fileId)}`,
             { method: "DELETE" }
         );
+    }
+
+    /** A Brick's website as its owner sees it (item 73): sites, what visitors get, who pays, limits and counts. */
+    async getBrickWebsite(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/website`, {});
+    }
+
+    /** Saves what the owner changed on the Website screen; answers the screen again. */
+    async saveBrickWebsite(brickId: string, change: object): Promise<unknown> {
+        const options = { method: "PUT", body: JSON.stringify(change) };
+        const endpoint = `/api/bricks/${encodeURIComponent(brickId)}/website`;
+        // Saving public pages makes Orbit read each of them first, which takes longer than a switch
+        if (!("pages" in change)) return await this.brickWrite(endpoint, options);
+        return await this.withDeadline("Orbit did not answer in time", WEBSITE_PAGES_TIMEOUT_MS, async (signal) => {
+            const response = await this.fetch(endpoint, { ...options, signal });
+            return (await response.json()) as unknown;
+        });
+    }
+
+    /** Looks at one of the sites for the bubble's line of code. */
+    async checkBrickWebsiteSite(brickId: string, site: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/website/check`, {
+            method: "POST",
+            body: JSON.stringify({ site }),
+        });
+    }
+
+    /** The visitors' chats, newest first; `before` reads the ones older than it. */
+    async getBrickWebsiteChats(brickId: string, before?: string): Promise<unknown> {
+        const query = before ? `?before=${encodeURIComponent(before)}` : "";
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/website/chats${query}`, {});
+    }
+
+    /** One visitor's chat. */
+    async getBrickWebsiteChat(brickId: string, visitorId: string): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/website/chats/${encodeURIComponent(visitorId)}`,
+            {}
+        );
+    }
+
+    /** "Let Brick carry on": the visitor's request for a person is dealt with. */
+    async carryOnBrickWebsiteChat(brickId: string, visitorId: string): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/website/chats/${encodeURIComponent(visitorId)}`,
+            { method: "POST" }
+        );
+    }
+
+    /** "Ask for more" Universe AI replies when the website ran out of them. */
+    async askBrickWebsiteReplies(brickId: string, lang: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/website/ask-for-more`, {
+            method: "POST",
+            body: JSON.stringify({ lang }),
+        });
     }
 
     /** What a person's Bricks' computers made, whose Brick is gone: theirs, with "A deleted Brick" on them. */

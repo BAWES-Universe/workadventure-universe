@@ -1,0 +1,349 @@
+import { tick } from "svelte";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WebsiteView } from "../Website";
+
+const game = vi.hoisted(() => ({
+    getBrickWebsite: vi.fn<(brickId: string) => Promise<unknown>>(),
+    saveBrickWebsite: vi.fn<(brickId: string, change: object) => Promise<unknown>>(),
+    checkBrickWebsiteSite: vi.fn<(brickId: string, site: string) => Promise<unknown>>(),
+    askBrickWebsiteReplies: vi.fn<(brickId: string, lang: string) => Promise<unknown>>(),
+    getBrickWebsiteChats: vi.fn<(brickId: string, before?: string) => Promise<unknown>>(),
+    getBrickWebsiteChat: vi.fn<(brickId: string, visitorId: string) => Promise<unknown>>(),
+    carryOnBrickWebsiteChat: vi.fn<(brickId: string, visitorId: string) => Promise<unknown>>(),
+    ensureBrickChat: vi.fn<(brickId: string) => Promise<void>>(),
+    openBrickChat: vi.fn<(brickId: string) => Promise<void>>(),
+    openOrbitPage: vi.fn<(path: string) => void>(),
+    openUsagePage: vi.fn<() => void>(),
+}));
+// The tests run Svelte's server build, where onMount does nothing; the screens read on mount.
+// eslint-disable-next-line svelte/no-svelte-internal
+vi.mock("svelte", async () => await import("svelte/internal"));
+vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
+vi.mock("../../../external-modules/admin-api/index", () => ({
+    canOpenOrbit: () => true,
+    openOrbitPage: game.openOrbitPage,
+}));
+vi.mock("../BrickChat", () => ({ ensureBrickChat: game.ensureBrickChat, openBrickChat: game.openBrickChat }));
+vi.mock("../OpenUsage", () => ({ openUsagePage: game.openUsagePage }));
+vi.mock("../../../Stores/ModalStore", async () => {
+    const store = await import("svelte/store");
+    return { modalVisibilityStore: store.writable(false) };
+});
+vi.mock("../../../Stores/MenuStore", async () => {
+    const store = await import("svelte/store");
+    return { userIsConnected: store.writable(true) };
+});
+vi.mock("../../../Stores/MobileLayoutStore", async () => {
+    const store = await import("svelte/store");
+    return { mobileLayoutStore: store.writable(true) };
+});
+vi.mock("../../../Stores/MapEditorStore", async () => {
+    const store = await import("svelte/store");
+    return { mapEditorVisibilityStore: store.writable(false) };
+});
+
+import { loadLocale } from "../../../../i18n/i18n-util.sync";
+import { setLocale } from "../../../../i18n/i18n-svelte";
+import BrickVisitorsPage from "../BrickVisitorsPage.svelte";
+import BrickWebsitePage from "../BrickWebsitePage.svelte";
+import BrickWebsiteRows from "../BrickWebsiteRows.svelte";
+import { forgetBrickWebsites } from "../Website";
+
+const view = (over: Partial<WebsiteView> = {}): WebsiteView => ({
+    brick: { id: "b1", name: "Lumen" },
+    saved: true,
+    snippet: '<script async src="https://orbit.example/brick.js" data-brick="pub_1"></script>',
+    sites: [{ site: "https://a.example", host: "a.example", check: null }],
+    companyName: "",
+    defaultCompanyName: "Sam",
+    hello: "",
+    questions: [],
+    linkLabel: "",
+    linkUrl: "",
+    instructions: "",
+    notes: [],
+    pages: [],
+    privacyUrl: "",
+    filesOn: false,
+    payer: null,
+    keyId: null,
+    keys: [],
+    perVisitorReplies: 20,
+    perVisitorSeconds: 240,
+    totalReplies: null,
+    totalHours: null,
+    fileMbPerVisitor: null,
+    fileMbTotal: null,
+    keepMonths: 12,
+    problem: "no-payer",
+    allowance: { out: false, resetsAt: null, asked: false },
+    chats: { total: 0, asking: 0 },
+    ...over,
+});
+
+async function settle(): Promise<void> {
+    for (let i = 0; i < 3; i++) {
+        // eslint-disable-next-line no-await-in-loop
+        await tick();
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 0);
+        });
+    }
+    await tick();
+}
+
+describe("the owner's website screens (item 73)", () => {
+    let target: HTMLElement;
+    let page: { $destroy: () => void } | undefined;
+
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+    beforeEach(() => {
+        vi.clearAllMocks();
+        forgetBrickWebsites();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        game.ensureBrickChat.mockResolvedValue(undefined);
+        game.openBrickChat.mockResolvedValue(undefined);
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+    afterEach(() => {
+        page?.$destroy();
+        page = undefined;
+        target.remove();
+    });
+
+    const byId = <T extends HTMLElement = HTMLElement>(id: string) => target.querySelector<T>(`[data-testid="${id}"]`);
+    const all = (id: string) => [...target.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
+    const text = () => (target.textContent ?? "").replace(/\s+/g, " ");
+
+    async function website(over: Partial<WebsiteView> = {}) {
+        game.getBrickWebsite.mockResolvedValue(view(over));
+        page = new BrickWebsitePage({ target, props: { botId: "b1", name: "Lumen", onBack: () => undefined } });
+        await settle();
+    }
+
+    const total = { totalReplies: 100, totalHours: 24 };
+    const typeIn = (id: string, value: string) => {
+        const field = byId<HTMLInputElement>(id) as HTMLInputElement;
+        field.value = value;
+        field.dispatchEvent(new Event("input"));
+    };
+
+    it("asks for the total at the moment who pays is picked, with nothing filled in, and saves both together", async () => {
+        const key = { id: "k1", name: "My key", model: "m1", down: false };
+        await website({ keys: [key] });
+        byId<HTMLInputElement>("websitePayKey")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+        expect(byId<HTMLInputElement>("websiteTotalReplies")?.value).toBe("");
+        expect(byId<HTMLInputElement>("websiteTotalHours")?.value).toBe("");
+        expect(text()).toContain("Universe doesn't limit what your key costs you");
+        expect(text()).not.toContain("Bounded by");
+        byId<HTMLButtonElement>("websiteSave")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+
+        game.saveBrickWebsite.mockResolvedValue(view({ keys: [key], payer: "own-key", keyId: "k1", ...total }));
+        typeIn("websiteTotalReplies", "100");
+        typeIn("websiteTotalHours", "24");
+        byId<HTMLButtonElement>("websiteSave")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).toHaveBeenCalledWith("b1", { payer: "own-key", keyId: "k1", ...total });
+        expect(byId("websiteTotalReplies")).toBeNull();
+    });
+
+    it("asks how much space files may take before it turns them on", async () => {
+        await website();
+        byId<HTMLInputElement>("websiteFiles")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+        expect(byId<HTMLInputElement>("websiteFiles")?.checked).toBe(false);
+        game.saveBrickWebsite.mockResolvedValue(view({ filesOn: true, fileMbPerVisitor: 50, fileMbTotal: 500 }));
+        typeIn("websiteFileMbPerVisitor", "50");
+        typeIn("websiteFileMbTotal", "500");
+        byId<HTMLButtonElement>("websiteSave")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).toHaveBeenCalledWith("b1", {
+            filesOn: true,
+            fileMbPerVisitor: 50,
+            fileMbTotal: 500,
+        });
+        expect(byId("websiteEditFileSpace")?.textContent).toContain("50 MB per visitor");
+    });
+
+    it("picks nobody to pay until the owner does", async () => {
+        await website(total);
+        expect(byId<HTMLInputElement>("websitePayUniverse")?.checked).toBe(false);
+        expect(byId<HTMLInputElement>("websitePayKey")?.checked).toBe(false);
+        expect(text()).toContain("Visitors aren't answered until you choose");
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+
+        game.saveBrickWebsite.mockResolvedValue(view({ payer: "universe-ai", problem: null }));
+        byId<HTMLInputElement>("websitePayUniverse")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).toHaveBeenCalledWith("b1", { payer: "universe-ai" });
+        expect(byId<HTMLInputElement>("websitePayUniverse")?.checked).toBe(true);
+    });
+
+    it("saves nothing for 'Your own key' with no key, and opens AI keys to connect one", async () => {
+        await website();
+        byId<HTMLInputElement>("websitePayKey")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+        expect(text()).toContain("No key connected yet");
+        byId("websiteConnectKey")?.click();
+        expect(game.openOrbitPage).toHaveBeenCalledWith("/admin/you/ai-keys");
+    });
+
+    it("saves the one key when 'Your own key' is chosen, and waits for a pick among several", async () => {
+        const key = { id: "k1", name: "My key", model: "m1", down: false };
+        await website({ keys: [key], ...total });
+        game.saveBrickWebsite.mockResolvedValue(view({ keys: [key], payer: "own-key", keyId: "k1", problem: null }));
+        byId<HTMLInputElement>("websitePayKey")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).toHaveBeenCalledWith("b1", { payer: "own-key", keyId: "k1" });
+
+        page?.$destroy();
+        forgetBrickWebsites();
+        game.saveBrickWebsite.mockClear();
+        await website({ keys: [key, { ...key, id: "k2", name: "Other" }], ...total });
+        byId<HTMLInputElement>("websitePayKey")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+        expect(all("websiteKey")).toHaveLength(2);
+    });
+
+    it("says the allowance is used up, asks for more once, and says it was asked", async () => {
+        await website({ payer: "universe-ai", problem: null, allowance: { out: true, resetsAt: null, asked: false } });
+        expect(byId("websiteOut")?.textContent).toContain("You've used your Universe AI replies for now");
+        game.askBrickWebsiteReplies.mockResolvedValue({ asked: true });
+        game.getBrickWebsite.mockResolvedValue(
+            view({ payer: "universe-ai", problem: null, allowance: { out: true, resetsAt: null, asked: true } })
+        );
+        byId("websiteAskMore")?.click();
+        await settle();
+        expect(game.askBrickWebsiteReplies).toHaveBeenCalledWith("b1", "en");
+        expect(byId("websiteOut")?.textContent).toContain("You asked for more");
+        expect(byId("websiteAskMore")).toBeNull();
+    });
+
+    it("makes the chat a visitor's request is told in, once the Brick has a site", async () => {
+        await website({ sites: [] });
+        expect(game.ensureBrickChat).not.toHaveBeenCalled();
+        page?.$destroy();
+        forgetBrickWebsites();
+        await website();
+        expect(game.ensureBrickChat).toHaveBeenCalledWith("b1");
+    });
+
+    it("saves a changed limit and draws back a number that can't be taken", async () => {
+        await website();
+        game.saveBrickWebsite.mockResolvedValue(view({ keepMonths: 3 }));
+        const months = () => byId<HTMLInputElement>("websiteKeepMonths") as HTMLInputElement;
+        months().value = "0";
+        months().dispatchEvent(new Event("change"));
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+        expect(months().value).toBe("12");
+        months().value = "3";
+        months().dispatchEvent(new Event("change"));
+        await settle();
+        expect(game.saveBrickWebsite).toHaveBeenCalledWith("b1", { keepMonths: 3 });
+    });
+
+    it("lists visitors' chats, opens one, and lets the Brick carry on", async () => {
+        game.getBrickWebsite.mockResolvedValue(view());
+        game.getBrickWebsiteChats.mockResolvedValue({
+            chats: [
+                {
+                    id: "v1",
+                    label: "Visitor 4F2A",
+                    preview: "Which level?",
+                    site: "a.example",
+                    lastAt: new Date().toISOString(),
+                    asking: true,
+                    answered: true,
+                },
+                {
+                    id: "v2",
+                    label: "Visitor 9C01",
+                    preview: "Are you open?",
+                    site: "a.example",
+                    lastAt: new Date().toISOString(),
+                    asking: false,
+                    answered: false,
+                },
+            ],
+            next: null,
+        });
+        game.getBrickWebsiteChat.mockResolvedValue({
+            id: "v1",
+            label: "Visitor 4F2A",
+            site: "a.example",
+            email: "dana@mail.example",
+            asking: true,
+            sentAt: new Date().toISOString(),
+            messages: [{ from: "visitor", text: "Which level?", files: ["report.pdf"], at: new Date().toISOString() }],
+        });
+        page = new BrickVisitorsPage({ target, props: { botId: "b1", name: "Lumen", onBack: () => undefined } });
+        await settle();
+        expect(byId("visitorRow")?.textContent).toContain("Asked for a person");
+        // A question the Brick never answered is not said to be answered
+        expect(all("visitorRow")[1].textContent).not.toContain("answered");
+        byId("visitorRow")?.click();
+        await settle();
+        expect(byId("visitorEmail")?.textContent).toBe("dana@mail.example");
+        expect(byId<HTMLAnchorElement>("visitorReply")?.getAttribute("href")).toBe("mailto:dana@mail.example");
+        expect(byId("visitorMessage")?.textContent).toContain("report.pdf");
+        byId("visitorOpenChat")?.click();
+        expect(game.openBrickChat).toHaveBeenCalledWith("b1");
+
+        game.carryOnBrickWebsiteChat.mockResolvedValue({ ok: true });
+        byId("visitorCarryOn")?.click();
+        await settle();
+        expect(game.carryOnBrickWebsiteChat).toHaveBeenCalledWith("b1", "v1");
+        expect(byId("visitorCarryOn")).toBeNull();
+    });
+
+    it("puts both rows on the Brick page, and a Usage row only while the replies are used up", async () => {
+        game.getBrickWebsite.mockResolvedValue(
+            view({
+                payer: "universe-ai",
+                problem: null,
+                allowance: { out: true, resetsAt: null, asked: false },
+                chats: { total: 2, asking: 1 },
+            })
+        );
+        const onOpenWebsite = vi.fn<() => void>();
+        const onOpenChats = vi.fn<() => void>();
+        page = new BrickWebsiteRows({
+            target,
+            props: { botId: "b1", name: "Lumen", enabled: true, onOpenWebsite, onOpenChats },
+        });
+        await settle();
+        expect(text()).toContain("Can't answer visitors · allowance used up");
+        expect(text()).toContain("1 asks for a person");
+        expect(text()).toContain("Universe AI · used up");
+        byId("bot-page-group-website")?.querySelector("button")?.click();
+        byId("bot-page-group-visitors")?.querySelector("button")?.click();
+        byId("bot-page-group-website-usage")?.querySelector("button")?.click();
+        expect(onOpenWebsite).toHaveBeenCalled();
+        expect(onOpenChats).toHaveBeenCalled();
+        expect(game.openUsagePage).toHaveBeenCalled();
+    });
+
+    it("says the bubble is hidden as soon as the Brick is switched off on its page", async () => {
+        game.getBrickWebsite.mockResolvedValue(view({ payer: "universe-ai", problem: null }));
+        const nothing = () => undefined;
+        page = new BrickWebsiteRows({
+            target,
+            props: { botId: "b1", name: "Lumen", enabled: false, onOpenWebsite: nothing, onOpenChats: nothing },
+        });
+        await settle();
+        expect(text()).toContain("Hidden on your sites while Lumen is off");
+    });
+});
