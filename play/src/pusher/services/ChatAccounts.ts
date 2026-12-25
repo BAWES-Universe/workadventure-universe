@@ -151,9 +151,10 @@ export class ChatAccounts {
         }
     }
 
-    async remove(person: ChatPerson, erase: boolean): Promise<void> {
+    /** `taken`: whether another game server has taken this removal over, and with it the account's lock. */
+    async remove(person: ChatPerson, erase: boolean, taken?: () => Promise<boolean>): Promise<void> {
         for (const account of await this.accountsOf(person)) {
-            if (!account.deactivated) await this.close(account.name, erase);
+            if (!account.deactivated) await this.close(account.name, erase, taken);
             await this.unlink(account);
         }
     }
@@ -323,7 +324,7 @@ export class ChatAccounts {
         await this.expect("put", `_synapse/admin/v2/users/${encode(userId)}`, { locked });
     }
 
-    private async close(userId: string, erase: boolean): Promise<void> {
+    private async close(userId: string, erase: boolean, taken?: () => Promise<boolean>): Promise<void> {
         await this.setLocked(userId, true);
         const failed = erase ? await this.redactEverything(userId) : 0;
 
@@ -361,7 +362,8 @@ export class ChatAccounts {
             if (failed > 0) throw new Error(`${failed} messages could not be erased`);
             await this.expect("post", `_synapse/admin/v1/deactivate/${encode(userId)}`, { erase });
         } catch (error) {
-            await this.setLocked(userId, true).catch(() => {});
+            // Locking it under the server that is now closing it would make that one fail
+            if (!(await taken?.())) await this.setLocked(userId, true).catch(() => {});
             throw error;
         }
     }
@@ -634,6 +636,8 @@ export interface JobRecord {
     error?: string;
     /** It failed because the account could not be shown to be theirs. */
     notTheirs?: boolean;
+    /** The work itself is under way: a claim that was never started does not say so. */
+    started?: boolean;
 }
 
 export interface JobRecords {
@@ -690,6 +694,8 @@ const pause = (ms: number) =>
 export class ChatAccountJobs {
     /** The jobs running in this process. */
     private readonly running = new Set<string>();
+    /** Ends this server could not note: said when it is asked again, so finished work is not done over. */
+    private readonly unnoted = new Map<string, JobRecord>();
     private readonly owner = randomUUID();
 
     constructor(
@@ -702,9 +708,14 @@ export class ChatAccountJobs {
         }
     ) {}
 
-    async ask(key: string, work: () => Promise<void>): Promise<"working" | "done"> {
+    /** `work` is told how to find out that another server has taken the job over. */
+    async ask(key: string, work: (taken: () => Promise<boolean>) => Promise<void>): Promise<"working" | "done"> {
         if (this.running.has(key)) return "working";
-        const job = await this.records.read(key);
+        const asked = this.options.now();
+        let job = await this.records.read(key);
+        const unnoted = this.unnoted.get(key);
+        if (unnoted && (!job || job.owner === this.owner)) job = unnoted;
+        this.unnoted.delete(key);
         if (job && job.state !== "working") {
             await this.records.write(key, undefined);
             if (job.state === "done") return "done";
@@ -717,6 +728,10 @@ export class ChatAccountJobs {
         this.running.add(key);
         try {
             await this.records.write(key, this.note("working"));
+            // A claim this slow to be noted may have landed after another server had looked and started
+            if (this.options.settleMs > 0 && this.options.now() - asked > this.options.settleMs) {
+                throw new Error("The chat server was too slow to note a job");
+            }
             // Another server claimed it at the same moment, and noted it last: it is theirs
             if (!(await this.isMine(key))) {
                 this.running.delete(key);
@@ -747,7 +762,17 @@ export class ChatAccountJobs {
         };
     }
 
-    private async run(key: string, work: () => Promise<void>): Promise<void> {
+    private async takenOver(key: string): Promise<boolean> {
+        try {
+            const job = await this.records.read(key);
+            return !!job?.started && job.state === "working" && job.owner !== this.owner;
+        } catch {
+            // Not known: the work goes on as its own
+            return false;
+        }
+    }
+
+    private async run(key: string, work: (taken: () => Promise<boolean>) => Promise<void>): Promise<void> {
         try {
             if (this.options.settleMs > 0) {
                 await pause(this.options.settleMs);
@@ -759,18 +784,21 @@ export class ChatAccountJobs {
         }
     }
 
-    private async doAndNote(key: string, work: () => Promise<void>): Promise<void> {
+    private async doAndNote(key: string, work: (taken: () => Promise<boolean>) => Promise<void>): Promise<void> {
         // One after another, so an earlier one never lands on a later one. Taken over by another server, it is theirs to note
         let beating: Promise<void> = Promise.resolve();
         const noteIfMine = async (job: JobRecord) => {
             if (await this.isMine(key)) await this.records.write(key, job);
         };
+        const working = () => ({ ...this.note("working"), started: true });
         const beat = setInterval(() => {
-            beating = beating.then(() => noteIfMine(this.note("working"))).catch(() => {});
+            beating = beating.then(() => noteIfMine(working())).catch(() => {});
         }, this.options.beatMs);
+        // Said at once, so a server this one took over from knows it
+        beating = noteIfMine(working()).catch(() => {});
         let ended: JobRecord;
         try {
-            await work();
+            await work(() => this.takenOver(key));
             ended = this.note("done");
         } catch (error) {
             ended = this.note("failed", error ?? "Unknown failure");
@@ -779,6 +807,17 @@ export class ChatAccountJobs {
         }
         // A beat on its way must not land on top of the end
         await beating;
-        await noteIfMine(ended);
+        for (let attempt = 1; ; attempt += 1) {
+            try {
+                await noteIfMine(ended);
+                return;
+            } catch (error) {
+                if (attempt === 3) {
+                    this.unnoted.set(key, ended);
+                    throw error;
+                }
+                await pause(this.options.settleMs);
+            }
+        }
     }
 }

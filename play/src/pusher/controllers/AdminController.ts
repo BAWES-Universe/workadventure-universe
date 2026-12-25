@@ -496,7 +496,7 @@ export class AdminController extends BaseHttpController {
                     // A later erasure of the same sign-in has its own moment, so it is another job
                     const state = await this.chatAccountJobs.ask(
                         JSON.stringify([action, person.subject, person.createdBefore ?? null]),
-                        () => accounts.remove(person, action === "erase")
+                        (taken) => accounts.remove(person, action === "erase", taken)
                     );
                     res.json({ state });
                 }

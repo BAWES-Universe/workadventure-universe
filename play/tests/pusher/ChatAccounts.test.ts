@@ -119,6 +119,14 @@ describe("the chat side of deleting an account", () => {
         ]);
     });
 
+    it("leaves the lock to the server that has taken the removal over", async () => {
+        const { chat, did, refuses } = chatServer({ "@sam:chat": me() });
+        refuses.push("/deactivate/");
+        await expect(chat.remove(person, true, () => Promise.resolve(true))).rejects.toThrow("500");
+        const locks = did("admin/v2/users/@sam:chat").flatMap((c) => (c.method === "put" ? [c.body] : []));
+        expect(locks.at(-1)).toEqual({ locked: false });
+    });
+
     it("locks the account again when the chat server does not close it", async () => {
         const users = { "@sam:chat": me() };
         const { chat, did, refuses } = chatServer(users);
@@ -413,6 +421,7 @@ describe("a long job", () => {
         const { server, notes, clock } = shared();
         const { work, finish } = held();
         await server().ask("a", work);
+        await tick();
         const theirs: JobRecord = { state: "working", owner: "other", beat: clock.now };
         notes.set("a", theirs);
         await new Promise<void>((resolve) => {
@@ -421,6 +430,52 @@ describe("a long job", () => {
         finish();
         await tick();
         expect(notes.get("a")).toEqual(theirs);
+    });
+
+    it("is not started on a claim that took longer to note than others wait", async () => {
+        const { server, records, clock } = shared();
+        const write = records.write.bind(records);
+        records.write = (key, note) => {
+            clock.now += 31;
+            return write(key, note);
+        };
+        const { work } = held();
+        await expect(server(30).ask("a", work)).rejects.toThrow("too slow");
+        expect(work).not.toHaveBeenCalled();
+    });
+
+    it("tells the work when another server has started on it, not when one only claimed it", async () => {
+        const { server, notes, clock } = shared();
+        const { work, finish } = held();
+        let taken = () => Promise.resolve(false);
+        await server().ask("a", (ask) => {
+            taken = ask;
+            return work();
+        });
+        await tick();
+        notes.set("a", { state: "working", owner: "other", beat: clock.now });
+        expect(await taken()).toBe(false);
+        notes.set("a", { state: "working", owner: "other", beat: clock.now, started: true });
+        expect(await taken()).toBe(true);
+        finish();
+        await tick();
+    });
+
+    it("does not repeat finished work whose end the chat server would not take", async () => {
+        const { server, records } = shared();
+        const write = records.write.bind(records);
+        const jobs = server();
+        const { work, finish } = held();
+        await jobs.ask("a", work);
+        await tick();
+        records.write = () => Promise.reject(new Error("down"));
+        finish();
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 20);
+        });
+        records.write = write;
+        expect(await jobs.ask("a", work)).toBe("done");
+        expect(work).toHaveBeenCalledTimes(1);
     });
 
     it("is taken over once the server doing it has gone quiet, and not before", async () => {
