@@ -47,6 +47,25 @@ describe('PersistentMemory: a player number that was let go', () => {
 
     const lines = () => memory.getMemory(BOT, NUMBER)?.conversationHistory.map((m) => m.message) ?? [];
 
+    it('does not say it has flushed while a save a let-go number started is still on its way', async () => {
+        let arrive: (() => void) | undefined;
+        vi.mocked(memory.getMemoryStorage().saveMemory).mockImplementationOnce(
+            () => new Promise<boolean>((resolve) => (arrive = () => resolve(true))),
+        );
+        annaSpeaks();
+        memory.release(BOT, NUMBER);
+
+        let flushed = false;
+        const flushing = memory.flushAllPendingSaves().then(() => (flushed = true));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(arrive).toBeDefined();
+        expect(flushed).toBe(false);
+
+        arrive!();
+        await flushing;
+        expect(flushed).toBe(true);
+    });
+
     it('keeps a turn that outlives the connection on its own person', async () => {
         annaSpeaks();
         const annasTurn = memory.turnOf(BOT, NUMBER);
