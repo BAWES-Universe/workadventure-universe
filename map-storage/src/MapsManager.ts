@@ -14,6 +14,7 @@ import { WebHookService } from "./Services/WebHookService";
 import { SECRET_KEY, WEB_HOOK_URL } from "./Enum/EnvironmentVariable";
 import { editionLocks } from "./Services/EditionLocks";
 import { FileNotFoundError } from "./Upload/FileNotFoundError";
+import { UnsafeUpdateError } from "./Upload/UnsafeUpdateError";
 import type { FileVersion } from "./Upload/FileSystemInterface";
 import { mergeWam } from "./Services/WamMerge";
 import { uploadDetector } from "./Services/UploadDetector";
@@ -497,7 +498,16 @@ class MapsManager {
         try {
             await editionLocks.waitForLock(key, async () => {
                 // A PUT or PATCH ahead of us in the queue may have replaced and evicted this map.
-                if (this.loadedMaps.has(key)) await this.saveMapNow(key, true);
+                if (!this.loadedMaps.has(key)) return;
+                try {
+                    await this.saveMapNow(key, true);
+                } catch (error) {
+                    // No retry can save it there: keep the edits beside the file.
+                    if (!(error instanceof UnsafeUpdateError)) throw error;
+                    console.error(`Failed to flush ${key} on shutdown.`, error);
+                    Sentry.captureException(error);
+                    await this.keepUnsaved(key);
+                }
             });
         } catch (error) {
             console.error(`Failed to flush ${key} on shutdown. Retrying.`, error);

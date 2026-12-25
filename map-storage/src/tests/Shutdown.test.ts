@@ -4,7 +4,8 @@ import { promisify } from "node:util";
 import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
 import { expect, it } from "vitest";
 
-it("SIGTERM persists all outstanding edits through the S3 client, including a retry and a late edit", async () => {
+/** Runs a map-storage with unsaved edits against a local S3 endpoint and ends it with SIGTERM. */
+async function terminate(honoursIfMatch: boolean) {
     // A local S3 endpoint. Use a real S3FileSystem and AWS client without any remote bucket.
     const bucket = new Map<string, string>();
     const conditions: (string | undefined)[] = [];
@@ -13,17 +14,46 @@ it("SIGTERM persists all outstanding edits through the S3 client, including a re
     const lastMapSaved = new Promise<void>((resolve) => {
         releaseCache = resolve;
     });
+    let probe = false;
     const server = createServer((req, res) => {
         const key = req.url?.split("?")[0];
         if (!key) {
             res.writeHead(400).end();
             return;
         }
+        // The scratch key of the bucket check.
+        if (key.includes(".conditional-write-probe-")) {
+            req.resume();
+            const ifMatch = req.headers["if-match"];
+            if (req.method === "DELETE") {
+                probe = false;
+                res.writeHead(204).end();
+            } else if (req.method === "PUT") {
+                if (probe && req.headers["if-none-match"]) return void res.writeHead(412).end();
+                if (honoursIfMatch && ifMatch && ifMatch !== '"probe"') return void res.writeHead(412).end();
+                probe = true;
+                res.writeHead(200, { ETag: '"probe"' }).end();
+            } else {
+                res.writeHead(probe ? 200 : 404, { ETag: '"probe"' }).end(req.method === "HEAD" ? "" : "{}");
+            }
+            return;
+        }
+        // Only a recovery copy is looked for before it is written.
+        if (req.method === "HEAD") {
+            res.writeHead(bucket.has(key) ? 200 : 404).end();
+            return;
+        }
         if (req.method === "GET" && key === "/maps/__cache.json") {
             // The metadata refresh starts during drain and is still pending after both maps are safe.
+            // No map file is saved by a store that cannot check an update.
+            if (!honoursIfMatch) releaseCache();
             void lastMapSaved.then(() => {
                 setTimeout(() => res.end(JSON.stringify({ version: WAMVersionHash, maps: {} })), 100);
             });
+            return;
+        }
+        if (req.method === "GET" && key.endsWith(".bak")) {
+            res.end(bucket.get(key));
             return;
         }
         if (req.method === "GET") {
@@ -77,15 +107,29 @@ it("SIGTERM persists all outstanding edits through the S3 client, including a re
                 TSX_TSCONFIG_PATH: "tsconfig-node.json",
             },
         });
-        expect(refused).toBe(true);
-        expect(conditions).toEqual(['"original"', '"original"', '"original"']);
-        expect(JSON.parse(bucket.get("/maps/__cache.json") ?? "{}")).toMatchObject({
-            maps: { "second.wam": { mapUrl: "map.tmj" } },
-        });
-        for (const key of ["/maps/first.wam", "/maps/second.wam"]) {
-            expect(JSON.parse(bucket.get(key) ?? "{}")).toMatchObject({ entities: { chair: { x: 10, y: 20 } } });
-        }
     } finally {
         server.close();
+    }
+    return { bucket, conditions, refused };
+}
+
+it("SIGTERM persists all outstanding edits through the S3 client, including a retry and a late edit", async () => {
+    const { bucket, conditions, refused } = await terminate(true);
+    expect(refused).toBe(true);
+    expect(conditions).toEqual(['"original"', '"original"', '"original"']);
+    expect(JSON.parse(bucket.get("/maps/__cache.json") ?? "{}")).toMatchObject({
+        maps: { "second.wam": { mapUrl: "map.tmj" } },
+    });
+    for (const key of ["/maps/first.wam", "/maps/second.wam"]) {
+        expect(JSON.parse(bucket.get(key) ?? "{}")).toMatchObject({ entities: { chair: { x: 10, y: 20 } } });
+    }
+}, 25_000);
+
+it("SIGTERM keeps unsaved edits beside a room file that the store cannot safely update", async () => {
+    const { bucket, conditions } = await terminate(false);
+    expect(conditions).toEqual([]);
+    for (const key of ["/maps/first.wam", "/maps/second.wam"]) {
+        const copy = [...bucket.keys()].find((name) => name.startsWith(key + ".unsaved-"));
+        expect(JSON.parse(bucket.get(copy ?? "") ?? "{}")).toMatchObject({ entities: { chair: { x: 10, y: 20 } } });
     }
 }, 25_000);

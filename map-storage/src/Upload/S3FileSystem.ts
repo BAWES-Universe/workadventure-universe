@@ -23,6 +23,7 @@ import * as Sentry from "@sentry/node";
 import { MapListService } from "../Services/MapListService";
 import { s3UploadConcurrencyLimit } from "../Services/S3Client";
 import { FileNotFoundError } from "./FileNotFoundError";
+import { UnsafeUpdateError } from "./UnsafeUpdateError";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { isRecoveryCopy, RECOVERY_COPY } from "./RecoveryCopy";
 
@@ -40,6 +41,8 @@ export class S3FileSystem implements FileSystemInterface {
     private ifNoneMatch = true;
     private missingIsForbidden = false;
     // Whether a whole check has seen the bucket refuse a second create. Unknown until then, and never assumed.
+    // Whether a write naming the version it replaces was seen to be refused once that version is gone.
+    private updatesOnce: boolean | undefined;
     private createsOnce: boolean | undefined;
     private checking: Promise<void> | undefined;
     private nextCheck: NodeJS.Timeout | undefined;
@@ -140,16 +143,22 @@ export class S3FileSystem implements FileSystemInterface {
             this.ifMatch &&= ifMatch;
             this.ifNoneMatch = ifNoneMatch;
             this.createsOnce = ifNoneMatch && !problems.includes("ignores If-None-Match");
+            this.updatesOnce = ifMatch && !problems.includes("ignores If-Match");
             clearTimeout(this.nextCheck);
             if (problems.length) {
-                const creating = this.createsOnce ? "" : " New map files cannot be created until this is fixed.";
-                const message = `Map storage bucket ${problems.join(
-                    ", "
-                )}. Saving continues with less protection.${creating}`;
+                const blocked = [this.createsOnce ? "" : "created", this.updatesOnce ? "" : "updated"]
+                    .filter(Boolean)
+                    .join(" or ");
+                const effect = blocked
+                    ? `Room files cannot be ${blocked} until this is fixed.`
+                    : "Saving continues with less protection.";
+                const message = `Map storage bucket ${problems.join(", ")}. ${effect}`;
                 console.error(`[${new Date().toISOString()}] ${message}`);
                 Sentry.captureMessage(message, { level: "error", extra: { problems } });
             } else if (!this.ifMatch) {
-                console.warn(`[${new Date().toISOString()}] Bucket is fixed. Restart to save with If-Match again.`);
+                console.warn(
+                    `[${new Date().toISOString()}] Bucket is fixed. Restart to save the map list with If-Match again.`
+                );
             } else {
                 console.info(`[${new Date().toISOString()}] Bucket supports conditional writes`);
             }
@@ -170,7 +179,7 @@ export class S3FileSystem implements FileSystemInterface {
      * then the check is made where the file asked about is.
      */
     private async checkFor(key: string | undefined): Promise<void> {
-        if (!this.createsOnce) await this.checkBucket();
+        if (!this.createsOnce || !this.updatesOnce) await this.checkBucket();
         if (this.createsOnce === undefined && key?.includes("/")) {
             await this.checkBucket(key.slice(0, key.lastIndexOf("/") + 1));
         }
@@ -489,7 +498,7 @@ export class S3FileSystem implements FileSystemInterface {
                 throw new Error("Missing body");
             }
 
-            if (version && this.ifMatch) version.etag = file.ETag;
+            if (version) version.etag = file.ETag;
             return file.Body.transformToString("utf-8");
         } catch (e) {
             if (
@@ -505,8 +514,12 @@ export class S3FileSystem implements FileSystemInterface {
     }
 
     async writeStringAsFile(virtualPath: string, content: string, version?: FileVersion): Promise<void> {
+        // A room's file is only updated where the store was seen to refuse a stale write: without that, a map-storage
+        // holding an older map could silently save it over a newer one.
+        const room = version !== undefined && virtualPath.endsWith(".wam");
+        if (room) await this.assertCanUpdate(virtualPath);
         // An old process flushing edits after a replacement must never fall back to an unconditional PUT.
-        const condition = this.ifMatch ? version : undefined;
+        const condition = room || this.ifMatch ? version : undefined;
         if (condition && !condition.etag) throw new Error("Cannot update a map without its S3 ETag");
         const written = await s3UploadConcurrencyLimit(() =>
             this.s3.send(
@@ -520,6 +533,18 @@ export class S3FileSystem implements FileSystemInterface {
             )
         );
         if (condition) condition.etag = written.ETag;
+    }
+
+    /** Throws unless the bucket was seen to refuse a stale write. A "no" is checked again: it may be fixed. */
+    private async assertCanUpdate(key: string): Promise<void> {
+        if (!this.updatesOnce) await this.checkFor(key);
+        if (this.updatesOnce) return;
+        if (this.updatesOnce === undefined) {
+            throw new Error("Map storage bucket has not been checked yet, so a room's file cannot be updated");
+        }
+        throw new UnsafeUpdateError(
+            "Map storage bucket does not honour If-Match, so a room's file cannot be updated safely"
+        );
     }
 
     async writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean> {

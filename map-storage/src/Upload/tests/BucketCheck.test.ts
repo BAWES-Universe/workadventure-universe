@@ -8,6 +8,7 @@ import { mapsManager } from "../../MapsManager";
 import { FileNotFoundError } from "../FileNotFoundError";
 import type { FileSystemInterface, FileVersion } from "../FileSystemInterface";
 import { S3FileSystem } from "../S3FileSystem";
+import { UnsafeUpdateError } from "../UnsafeUpdateError";
 
 vi.hoisted(() => {
     process.env.API_URL = "localhost:50051";
@@ -107,15 +108,20 @@ describe("the startup bucket check", () => {
         expect(puts[puts.length - 1].ifNoneMatch).toBe("*");
     });
 
-    it.each(["rejects If-Match", "no ETag"] as const)(
-        "goes on saving, and reports it, when the bucket %s",
+    it.each(["rejects If-Match", "no ETag", "ignores conditions"] as const)(
+        "updates no room file, and reports it, when the bucket %s, where an older map could replace a newer one",
         async (flaw) => {
             const files = await bucket(flaw);
             await files.checkBucket();
-            expect((await update(files)).ifMatch).toBeUndefined();
-            expect(console.error).toHaveBeenCalledWith(
-                expect.stringContaining("Saving continues with less protection")
-            );
+            await expect(update(files)).rejects.toBeInstanceOf(UnsafeUpdateError);
+            expect(puts.filter((put) => put.key === "map.wam")).toHaveLength(0);
+            expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/Room files cannot be .*updated/));
+            // The map list is rebuilt from the files, so it goes on being saved.
+            objects.set("__cache.json", '"current"');
+            const version: FileVersion = {};
+            await files.readFileAsString("__cache.json", version);
+            await files.writeStringAsFile("__cache.json", "{}", version);
+            expect(puts[puts.length - 1].key).toBe("__cache.json");
         }
     );
 
@@ -126,7 +132,7 @@ describe("the startup bucket check", () => {
             await files.checkBucket();
             await expect(files.writeStringAsFileIfAbsent("new.wam", "{}")).rejects.toThrow("does not honour");
             expect(puts.filter((put) => put.key === "new.wam")).toHaveLength(0);
-            expect(console.error).toHaveBeenCalledWith(expect.stringContaining("New map files cannot be created"));
+            expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Room files cannot be created"));
             // An existing file is still answered as existing, and a copy named by its content is still kept.
             objects.set("map.wam", '"current"');
             await expect(files.writeStringAsFileIfAbsent("map.wam", "{}")).resolves.toBe(false);
@@ -218,9 +224,11 @@ describe("the startup bucket check", () => {
         objects.set("map.wam", '"current"');
         const version: FileVersion = {};
         await files.readFileAsString("map.wam", version);
+        await expect(files.writeStringAsFile("map.wam", "{}", version)).rejects.toThrow("does not honour If-Match");
         broken = false;
-        await files.assertCanCreate();
+        // The save looks at the bucket again itself, and names the version read while it was broken.
         await files.writeStringAsFile("map.wam", "{}", version);
+        expect(puts[puts.length - 1]).toMatchObject({ key: "map.wam", ifMatch: '"current"' });
     });
 
     it("checks the bucket before a create that arrives first", async () => {
