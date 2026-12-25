@@ -71,6 +71,23 @@ describe("a guest's chat with the Brick for guests (#1997)", () => {
         expect(asked).toEqual([]);
     });
 
+    it("tells what is kept outside it whether the chat is still the same one", async () => {
+        let guest = GUEST;
+        const { room, device, settle } = setup({ guestId: () => guest });
+        const beforeAnyWords = room.sameChatCheck();
+        room.sendMessage("hello");
+        await settle();
+        const sameChat = room.sameChatCheck();
+        device.clock += HOUR - 1;
+        expect(sameChat()).toBe(true);
+        expect(beforeAnyWords()).toBe(true);
+
+        device.clock += 2;
+        expect(sameChat()).toBe(false);
+        guest = "4f1d2c3b-bbbb-4bbb-8ccc-0123456789ab";
+        expect(beforeAnyWords()).toBe(false);
+    });
+
     it("is its own chat: no chat address, no members, nothing on any chat server", () => {
         const { room } = setup();
         expect(room.id).toBe("guest-brick");

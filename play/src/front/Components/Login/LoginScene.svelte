@@ -95,7 +95,6 @@
 {/if}
 
 <form
-    autocomplete="off"
     class="loginScene min-h-dvh flex flex-col items-center justify-start md:justify-center pointer-events-auto relative z-30 px-4 pt-[max(60px,calc(env(safe-area-inset-top)+12px))] pb-6 md:p-6"
     on:submit|preventDefault={submit}
 >
@@ -142,7 +141,7 @@
                     <input
                         type="text"
                         name="display-name"
-                        autocomplete="off"
+                        autocomplete="nickname"
                         data-1p-ignore
                         data-lpignore="true"
                         data-bwignore
