@@ -28,6 +28,7 @@ spec:
         {{- include "workadventure.selectorLabels" . | nindent 8 }}
         role: mapstorage
     spec:
+      terminationGracePeriodSeconds: 90
       {{- if or .Values.imageCredentials.enabled .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- if .Values.imageCredentials.enabled }}

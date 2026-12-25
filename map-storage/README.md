@@ -103,7 +103,8 @@ If `directory` is not passed, upload is performed at the root of the storage dir
 
 **Response**:
 
-- 200: OK
+- 200: OK. The body is `File successfully uploaded.` If the ZIP holds a [recovery copy](#recovery-copies) that differs
+  from the one already stored, the stored one is kept and the body goes on to name the entries left unchanged.
 - 400: Validation error (for instance: invalid maps)
   **Sample:**
   ```json
@@ -118,3 +119,12 @@ If `directory` is not passed, upload is performed at the root of the storage dir
     ]
   }
   ```
+
+## Recovery copies
+
+When map-storage cannot save an edit over a room's file without losing something, it keeps a copy beside the file, named
+`<room>.wam.unsaved-<hash>.bak` or `<room>.wam.replaced-<hash>.bak`. To read one, copy it to a new name with `POST /copy`.
+
+A single recovery copy cannot be deleted or moved through the API. To remove one, delete that file directly in the
+storage (under `STORAGE_DIRECTORY` on disk, or the object in the S3 bucket). Deleting the whole folder through the API
+also removes the copies in it, along with everything else there.

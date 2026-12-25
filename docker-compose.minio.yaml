@@ -6,7 +6,7 @@ services:
           - 'cdn-mapstorage.workadventure.localhost'
 
   minio-mapstorage:
-    image: bitnamilegacy/minio:2022.9.7
+    image: bitnamilegacy/minio:2025.4.22
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.minio-mapstorage.rule=Host(`minio-mapstorage.workadventure.localhost`)"

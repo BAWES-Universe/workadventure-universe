@@ -1,7 +1,8 @@
 import path from "node:path";
-import type { Request, Response, NextFunction } from "express";
-import { mapPath } from "../Services/PathMapper";
+import type { Request, Response, NextFunction, RequestHandler } from "express";
+import { mapPath, mapPathUsingDomain, storageDomain } from "../Services/PathMapper";
 import type { FileSystemInterface } from "../Upload/FileSystemInterface";
+import { isRecoveryCopy } from "../Upload/RecoveryCopy";
 import { CACHE_CONTROL } from "../Enum/EnvironmentVariable";
 
 const staticFileExtensions = ["png", "css", "js", "jpg", "jpeg", "ico", "svg", "html", "htm", "jpeg"];
@@ -9,6 +10,82 @@ const staticFileExtensions = ["png", "css", "js", "jpg", "jpeg", "ico", "svg", "
 // An SVG opened as a page (a map's "Open file", a new tab) could run code on this address. This rule only stops code:
 // the picture draws the same, and browsers ignore it where an SVG is used as a picture.
 export const SVG_NO_CODE_POLICY = "script-src 'none'; object-src 'none'";
+
+// The authenticator is passed in, so that serving files does not load the sign-in code with this module.
+export function checkWam(fileSystem: FileSystemInterface, authenticate: RequestHandler) {
+    return (req: Request, res: Response, next: NextFunction) => {
+        if (req.path.includes("..") || req.hostname.includes("..")) {
+            res.status(400).send("Invalid request");
+            return;
+        }
+        res.set("Content-Type", "application/json");
+        // Only callers with upload rights can bypass the editor after a lost PATCH reply.
+        if (req.query._wamCheck === undefined || !req.headers.authorization) return next();
+
+        res.set("Cache-Control", "no-store");
+        const key = mapPath(req.path, req); // Use the same raw path and forwarded host as PATCH.
+        authenticate(req, res, (error?: unknown) => {
+            if (error) return next(error);
+            fileSystem.serveStaticFile(key, res, (readError?: unknown) => {
+                if (readError) return next(readError);
+                // A miss is final. proxyFiles would decode the path and try a different key.
+                res.status(404).end();
+            });
+        });
+    };
+}
+
+// The editor's RPCs name a map by URL.hostname, which has no port: a forwarded host can carry one.
+// The proxy has already removed the public path prefix from an HTTP request, unlike from the RPCs' full address.
+function editorKey(req: Request): string {
+    const hostname = storageDomain(req).split(",")[0].trim().replace(/:\d+$/, "").toLowerCase();
+    return mapPathUsingDomain(req.path, hostname);
+}
+
+/** A room's WAM: the editor copy while there is one, else the file. */
+export function serveWam(
+    fileSystem: FileSystemInterface,
+    editorCopy: (key: string) => object | undefined,
+    confirmWithStore: (key: string) => Promise<void> = () => Promise.resolve()
+): (req: Request, res: Response, next: NextFunction) => void {
+    return (req, res, next) => {
+        // The same key as the file, the map list and uploads: the forwarded host first.
+        const key = mapPath(req.path, req);
+
+        // Let's disable any kind of cache (we allow for a 5 seconds cache just to avoid spamming the server and
+        // to allow a CDN to take over the load). 5 seconds is ok, because it is lower than the 30 seconds of
+        // the command queue.
+        res.setHeader("Cache-Control", "max-age=5");
+
+        const serve = () => {
+            // Maybe the map is already in memory (in case this map is edited by the current map storage)
+            const wam = editorCopy(editorKey(req));
+            if (wam) {
+                res.send(wam);
+            } else {
+                // Let's load the map, but do not put it in memory (because it might become outdated if another
+                // map-storage changes the map)
+                fileSystem.serveStaticFile(key, res, (error?: unknown) => {
+                    // A file can be under the host without its port, where reads looked before.
+                    if (error) return next(error);
+                    let canonical: string;
+                    try {
+                        canonical = mapPathUsingDomain(req.path, req.hostname);
+                    } catch {
+                        return next(); // Not a host name: nothing is kept under it.
+                    }
+                    if (canonical === key) return next();
+                    fileSystem.serveStaticFile(canonical, res, next);
+                });
+            }
+        };
+
+        if (req.query._wamRetry === undefined) return serve();
+        // Back's last check before it applies a recovered room's rules: the copy in memory must not be older than
+        // the file another map-storage may just have saved.
+        confirmWithStore(editorKey(req)).then(serve).catch(next);
+    };
+}
 
 export function proxyFiles(fileSystem: FileSystemInterface) {
     return (req: Request, res: Response, next: NextFunction) => {
@@ -38,8 +115,14 @@ export function proxyFiles(fileSystem: FileSystemInterface) {
             }
         }
 
-        // The file system resolves "x.svg/", "x.svg/." and "dir/../x.svg" to the SVG: so the rule looks at that form.
+        // The file system resolves "x.svg/", "x.svg/." and "dir/../x.svg" to the SVG: so the rules look at that form.
         const resolvedPath = path.posix.normalize(unescapedPath).replace(/\/+$/, "");
+        // Copies kept for manual recovery can hold what an editor replaced or never published.
+        if (isRecoveryCopy(resolvedPath)) {
+            res.set("Cache-Control", "no-store");
+            res.status(404).end();
+            return;
+        }
         if (/\.svgz?$/i.test(resolvedPath)) {
             res.set("Content-Security-Policy", SVG_NO_CODE_POLICY);
         }
