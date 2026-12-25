@@ -667,6 +667,7 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     private reportForgottenItems(botId: string, forgets: Array<{ id: string; at: number }>): void {
+        if (this.handedOver) return;
         const fresh = forgets.filter((one) => !this.reporting.has(`${botId}|item:${one.id}`));
         if (fresh.length === 0) return;
         const pending = fresh.map((one) => one.id);
@@ -914,6 +915,7 @@ export class PersistentMemory extends ConversationMemory {
      * The dropped people are never wiped twice meanwhile, because the id stays in appliedForgets.
      */
     private reportForgotten(botId: string, ids: string[]): void {
+        if (this.handedOver) return;
         const pending = ids.filter((id) => !this.reporting.has(`${botId}|${id}`));
         if (pending.length === 0) return;
         for (const id of pending) this.reporting.add(`${botId}|${id}`);
@@ -1277,6 +1279,8 @@ export class PersistentMemory extends ConversationMemory {
     private readonly heldFromRead = new Set<string>();
     /** The same of people Orbit had then: when it no longer has them, somebody forgot them while these copies waited. */
     private readonly heldOfKnown = new Set<string>();
+    /** This server is stopping and has left copies for the next one: a Forget is that one's to report, with those copies to drop. */
+    private handedOver = false;
     /** When this server fetched what the last one left. */
     private takenAt = 0;
     /** The people Orbit has a memory of, as far as this server knows. */
@@ -1735,6 +1739,8 @@ export class PersistentMemory extends ConversationMemory {
             const memory = { ...this.withEveryLine(botId, userUuid, freshest), userUuid };
             saves.push({ botId, userUuid, late: this.unread.has(botId) && !this.readOnce.has(botId), known: this.inOrbit.has(key) || this.heldOfKnown.has(key), memory });
         }
+        // Before the write: from the moment they are there the next server may hold them
+        if (saves.length > 0) this.handedOver = true;
         await store.keep(saves);
     }
 
@@ -1744,8 +1750,9 @@ export class PersistentMemory extends ConversationMemory {
      */
     async takeFromLastServer(store: HeldSaves): Promise<void> {
         await this.forgetQueueReady;
+        const left = await store.take();
         this.takenAt = Date.now();
-        for (const { botId, userUuid, late, known, memory } of await store.take()) {
+        for (const { botId, userUuid, late, known, memory } of left) {
             const key = savedKey(botId, userUuid);
             this.dropRecordedForgets(botId, memory, userUuid);
             this.loadedMemoriesByUuid.set(key, memory);
@@ -1889,19 +1896,30 @@ export class PersistentMemory extends ConversationMemory {
 
     /**
      * People forgotten while no bot server held them: what was kept of them goes, and what they have said to this one since
-     * stays. Only their lines: nothing drawn from them is kept.
+     * stays, also when they have left again. Only their own lines: nothing drawn from them is kept, and an answer of the
+     * bot's may repeat what they had forgotten.
      */
     private dropWhatWasKept(botId: string, userUuids: string[]): void {
         const who = new Set(userUuids.map(playerIdOf));
         const prefix = `${botId}_`;
+        const linesSince = (memory: BotPlayerMemory) => memory.conversationHistory.filter((line) => line.sender === 'person' && line.timestamp >= this.takenAt);
         const since = [...this.getAllMemories()]
             .filter(([name, memory]) => name.startsWith(prefix) && who.has(playerIdOf(this.personOf(name, memory))))
-            .map(([name, memory]) => ({ playerId: Number(name.slice(prefix.length)), lines: memory.conversationHistory.filter((line) => line.timestamp >= this.takenAt) }));
+            .map(([name, memory]) => ({ playerId: Number(name.slice(prefix.length)), lines: linesSince(memory) }));
+        const left = [...this.loadedMemoriesByUuid]
+            .filter(([key]) => key.startsWith(prefix) && who.has(playerIdOf(key.slice(prefix.length))))
+            .map(([key, memory]) => ({ key, memory, lines: linesSince(memory) }));
         this.dropForgotten(botId, { everyone: false, userUuids });
         for (const { playerId, lines } of since) {
             if (lines.length === 0) continue;
             this.getOrCreateMemory(botId, playerId).conversationHistory = lines;
             this.scheduleDebouncedSave(botId, playerId);
+        }
+        for (const { key, memory, lines } of left) {
+            if (lines.length === 0) continue;
+            const { userUuid, isGuest, playerId } = memory;
+            this.loadedMemoriesByUuid.set(key, { ...super.startingMemory(`${prefix}${playerId}`, playerId), userUuid, isGuest, conversationHistory: lines });
+            this.waitToSend(botId, userUuid);
         }
     }
 
