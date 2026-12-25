@@ -591,16 +591,17 @@ describe('reply limits', () => {
 });
 
 describe('telling Orbit how the providers did', () => {
-    async function connected(parts: { recognition: string; speech: string }, ids = { ears: 'ears', voice: 'voice-a' }) {
+    async function connected(parts: { recognition: string; speech: string }, ids = { ears: 'ears', voice: 'voice-a' }, served: { keyVersion?: string } = {}) {
         const o = orbit();
         o.state.active.alice = speaking({
             parts: parts as never,
             profile: profile({ recognition: { providerId: ids.ears, model: 'stt-v1' }, speech: { providerId: ids.voice, model: 'tts-v1', voiceId: 'voice-1' } }),
         });
         o.state.providers[ids.ears] = provider(ids.ears, 'soniox', KEYS.ears);
-        o.state.providers[ids.voice] = provider(ids.voice, 'elevenlabs', KEYS.voiceA);
+        o.state.providers[ids.voice] = { ...provider(ids.voice, 'elevenlabs', KEYS.voiceA), ...served };
         const alice = bot('alice', o.fake);
         await alice.connect();
+        expect(JSON.stringify(alice.opens()[0])).not.toContain('keyVersion');
         return { o, alice, session: alice.opens()[0].sessionId };
     }
 
@@ -612,6 +613,12 @@ describe('telling Orbit how the providers did', () => {
             ['voice-a', { part: 'speech', ok: true, botId: 'alice' }],
             ['voice-a', { part: 'speech', ok: true, botId: 'alice' }],
         ]);
+    });
+
+    it('names back the version of the key each session was served, never one fetched later, and sends the worker none', async () => {
+        const { o, alice, session } = await connected({ recognition: 'owner', speech: 'owner' }, undefined, { keyVersion: 'v1' });
+        alice.fromWorker({ type: 'provider.failed', sessionId: session, part: 'speech', adapter: 'elevenlabs', status: 403 });
+        expect(o.fake.reportVoiceHealth.mock.calls.at(-1)?.[1]).toEqual({ part: 'speech', ok: false, botId: 'alice', status: 403, keyVersion: 'v1' });
     });
 
     it("sends each part's outcome to the provider that part runs on", async () => {
@@ -797,6 +804,26 @@ describe('settings for talking to Orbit', () => {
         expect(await settings.active()).toEqual({ speaks: false, reason: 'orbit' });
         o.state.active.alice = speaking();
         expect(await settings.active()).toMatchObject({ speaks: true });
+    });
+});
+
+describe('the version of a key a reused answer names', () => {
+    it('is the latest one served, and none once it is served without one', async () => {
+        const o = orbit();
+        o.state.active.alice = speaking({ parts: { recognition: 'owner', speech: 'owner' } });
+        o.state.providers.ears = provider('ears', 'soniox', KEYS.ears);
+        o.state.providers['voice-a'] = provider('voice-a', 'elevenlabs', KEYS.voiceA);
+        o.state.providers.ears = { ...provider('ears', 'soniox', KEYS.ears), keyVersion: 'v1' };
+        o.state.providers['voice-a'] = { ...provider('voice-a', 'elevenlabs', KEYS.voiceA), keyVersion: 'v1' };
+        const settings = new BotVoiceSettings('alice', o.fake, { timeoutMs: 1000, activeCacheMs: 3000, limitsCacheMs: 1000 }, () => undefined);
+        const active = await settings.active();
+        if (!('providers' in active)) throw new Error('voice is off');
+        await settings.sessionSettings(active);
+        expect([active.providers.recognition.keyVersion, active.providers.speech.keyVersion]).toEqual(['v1', 'v1']);
+        o.state.providers.ears = provider('ears', 'soniox', KEYS.ears);
+        o.state.providers['voice-a'] = provider('voice-a', 'elevenlabs', KEYS.voiceA);
+        await settings.sessionSettings(active);
+        expect([active.providers.recognition.keyVersion, active.providers.speech.keyVersion]).toEqual([undefined, undefined]);
     });
 });
 
