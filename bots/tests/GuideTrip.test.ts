@@ -249,6 +249,39 @@ describe('a Brick guiding someone', () => {
         ]);
     });
 
+    /** Sara and a bot stand in the bubble too. */
+    const crowd = (world: Awaited<ReturnType<typeof room>>) => {
+        const sara = addSara(world, { x: 260, y: 520 });
+        const otherBot = 98;
+        vi.spyOn(world.bot, 'isOtherBot').mockImplementation((id) => id === otherBot);
+        (world.behavior as any).engagedWithUsers.set(sara.userId, { spaceName: 's#1' });
+        (world.behavior as any).engagedWithUsers.set(otherBot, { spaceName: 's#1' });
+        return sara;
+    };
+
+    it('walks the one who asked, and only asks the other people in the bubble, once', async () => {
+        const world = await room('homed');
+        const sara = crowd(world);
+        await world.lead(STAGE);
+
+        const asked = [
+            expect.objectContaining({ forceFollow: true, people: [1] }),
+            expect.objectContaining({ forceFollow: false, people: [sara.userId] }),
+        ];
+        expect(world.requests()).toEqual(asked);
+        await world.run(15);
+        expect(world.requests()).toEqual(asked);
+        expect(world.states()).toEqual([GuideTripState.GUIDE_GOING, GuideTripState.GUIDE_ARRIVED]);
+    });
+
+    it.each(['an accepted offer', 'a visiting Brick'])('asks nobody else along for %s', async (what) => {
+        const world = await room(what === 'a visiting Brick' ? 'visiting' : 'homed');
+        crowd(world);
+        await world.lead(STAGE, { tripId: what === 'an accepted offer' ? 'offer-1' : undefined });
+
+        expect(world.requests()).toEqual([expect.objectContaining({ forceFollow: true, people: [1] })]);
+    });
+
     it('asks only the one who accepted its offer to follow, by name', async () => {
         const world = await room('homed');
         await world.lead(STAGE, { tripId: 'offer-1' });

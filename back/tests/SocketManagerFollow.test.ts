@@ -206,6 +206,58 @@ describe("SocketManager follow requests", () => {
         expect(second.following).toBeUndefined();
     });
 
+    /** A guide asks the one who asked, then the others. */
+    const askOneThenOthers = (room: GameRoom, leader: User, first: User, second: User) => {
+        const named = (forceFollow: boolean, people: number[]) =>
+            socketManager.handleFollowRequestMessage(room, leader, { leader: leader.id, forceFollow, people });
+        named(true, [first.id]);
+        named(false, [second.id]);
+    };
+
+    it("still takes the first one's yes after asking someone else too", async () => {
+        const { room, leader, first, second } = await createBubble();
+        askOneThenOthers(room, leader, first, second);
+
+        answerYes(room, first, leader);
+        answerYes(room, second, leader);
+
+        expect(first.following).toBe(leader);
+        expect(second.following).toBe(leader);
+
+        abort(room, leader, leader);
+        expect(first.following).toBeUndefined();
+        expect(second.following).toBeUndefined();
+    });
+
+    it("lets go of and tells everyone asked in either request when the leader stops", async () => {
+        const { room, leader, first, second } = await createBubble();
+        askOneThenOthers(room, leader, first, second);
+        clearSent(leader, first, second);
+
+        abort(room, leader, leader);
+
+        const cancelled = { $case: "followAbortMessage", followAbortMessage: { leader: leader.id, follower: 0 } };
+        expect(sent(first, "followAbortMessage")).toEqual([cancelled]);
+        expect(sent(second, "followAbortMessage")).toEqual([cancelled]);
+        answerYes(room, first, leader);
+        answerYes(room, second, leader);
+        expect(leader.hasFollowers()).toBe(false);
+    });
+
+    it("does not bring back a request whose time is up", async () => {
+        vi.useFakeTimers();
+        const { room, leader, first, second } = await createBubble();
+        const named = (people: number[]) =>
+            socketManager.handleFollowRequestMessage(room, leader, { leader: leader.id, forceFollow: false, people });
+        named([first.id]);
+        vi.advanceTimersByTime(FOLLOW_REQUEST_TIMEOUT_MS + 5_000);
+        named([second.id]);
+
+        answerYes(room, first, leader);
+
+        expect(first.following).toBeUndefined();
+    });
+
     it("saying no to one leader does not stop following another", async () => {
         const { room, leader, first, second } = await createBubble();
         ask(room, second);
