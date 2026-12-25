@@ -76,6 +76,14 @@ function heard() {
 const settings = (endpoint: string, changes: object = {}) => ({ adapter: 'meta', model: 'muse-voice-transcribe-1.0', key: new Secret(KEY), endpoint, language: 'ar-KW', ...changes });
 
 describe('hearing with Meta', () => {
+    it('maps follow codes to the supported bias names in preference order', async () => {
+        const m = await fakeMeta();
+        const stream = new MetaRecognition().listen(settings(m.base, { language: undefined, languages: ['ar', 'zz', 'en'] }), heard().events);
+        await waitFor('the handshake', () => m.seen.handshakes.length === 1);
+        expect(m.seen.handshakes[0].languageBias).toEqual(['Arabic', 'English']);
+        stream.close();
+    });
+
     it('sends the key in the handshake, holds the audio until Meta takes it, and ends with the last words when Meta closes', async () => {
         const m = await fakeMeta({
             onEnd: (ws) => {
