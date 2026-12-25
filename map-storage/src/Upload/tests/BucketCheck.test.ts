@@ -57,7 +57,10 @@ async function bucket(flaw: Flaw) {
                         `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${contents}</ListBucketResult>`
                     );
             }
-            if (!objects.has(key)) return void res.status(flaw === "403 if missing" ? 403 : 404).end();
+            if (!objects.has(key)) {
+                if (flaw === "403 if missing") return void res.status(403).end();
+                return void res.status(404).type("application/xml").send("<Error><Code>NoSuchKey</Code></Error>");
+            }
             // Express would add its own ETag.
             res.writeHead(200, flaw === "no ETag" ? {} : { ETag: '"current"' }).end(req.method === "HEAD" ? "" : "{}");
         });
@@ -403,6 +406,29 @@ describe("the startup bucket check", () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         const error = (await served(files, "rooms/a/map.wam"))[0];
         expect(error).toMatchObject({ name });
+    });
+
+    it("does not serve a 404 that does not come from the store's key lookup as an absent room file", async () => {
+        const files = await bucket("none");
+        await files.checkBucket();
+        s3.middlewareStack.add(
+            () => () =>
+                Promise.reject(
+                    new S3ServiceException({ name: "NotFound", $fault: "client", $metadata: { httpStatusCode: 404 } })
+                ),
+            { step: "initialize" }
+        );
+        const error = (await served(files, "rooms/a/map.wam"))[0];
+        expect(error).toMatchObject({ name: "NotFound" });
+    });
+
+    it("writes one access proof for a burst of requests for missing room files", async () => {
+        const files = await bucket("403 if missing");
+        await files.checkBucket();
+        const before = puts.length;
+        await expect(served(files, "rooms/a/map.wam")).resolves.toEqual([]);
+        await expect(served(files, "rooms/b/map.wam")).resolves.toEqual([]);
+        expect(puts).toHaveLength(before + 1);
     });
 
     it("takes a 404 as proof that a file is missing", async () => {

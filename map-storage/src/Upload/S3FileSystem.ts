@@ -34,12 +34,14 @@ function statusOf(error: unknown): number | undefined {
 }
 
 const PROBE_RETRY_MS = 60_000;
+const ACCESS_PROOF_MS = 30_000;
 
 export class S3FileSystem implements FileSystemInterface {
     // What the bucket does, as found by checkBucket. Until then assume it honours conditional writes.
     private ifMatch = true;
     private ifNoneMatch = true;
     private missingIsForbidden = false;
+    private refusalIsMissingUntil = 0;
     // Whether a whole check has seen the bucket refuse a second create. Unknown until then, and never assumed.
     // Whether a write naming the version it replaces was seen to be refused once that version is gone.
     private updatesOnce: boolean | undefined;
@@ -490,14 +492,19 @@ export class S3FileSystem implements FileSystemInterface {
             });
     }
 
-    // The game server takes "not found" for a room's file to mean there are no room rules to wait for, so a missing
-    // bucket or refused credentials must not answer it.
+    // The game server takes "not found" for a room's file to mean there are no room rules to wait for. So only the
+    // store's own "no such key" counts (a gateway or a missing bucket answers 404 too), or a refusal proven to be one.
     private async isNotFound(error: unknown, key: string): Promise<boolean> {
-        const name = error instanceof Error ? error.constructor.name : "";
-        if (name === "NoSuchKey") return true;
+        if (error instanceof Error && (error.name === "NoSuchKey" || error.constructor.name === "NoSuchKey")) {
+            return true;
+        }
         if (!key.endsWith(".wam")) return this.isMissing(error);
-        if (name === "NoSuchBucket" || (error as Error | undefined)?.name === "NoSuchBucket") return false;
-        return this.confirmsMissing(error, key).catch(() => false);
+        if (statusOf(error) !== 403) return false;
+        // Anyone can ask for a file that is not there: one proof of access serves them all for a while.
+        if (Date.now() < this.refusalIsMissingUntil) return true;
+        const confirmed = await this.confirmsMissing(error, key).catch(() => false);
+        if (confirmed) this.refusalIsMissingUntil = Date.now() + ACCESS_PROOF_MS;
+        return confirmed;
     }
 
     async readFileAsString(virtualPath: string, version?: FileVersion, readOnly?: boolean): Promise<string> {

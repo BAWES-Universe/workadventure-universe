@@ -170,7 +170,12 @@ export class DiskFileSystem implements FileSystemInterface {
     serveStaticFile(virtualPath: string, res: Response, next: NextFunction): void {
         (async () => {
             const fullPath = this.getFullPath(virtualPath);
-            if (await fs.pathExists(fullPath)) {
+            // A disk that cannot be read is not a missing file: the game server opens a room's areas for a missing one.
+            const found = await fs.promises.stat(fullPath).catch((error: NodeJS.ErrnoException) => {
+                if (["ENOENT", "ENOTDIR", "ENAMETOOLONG"].includes(error.code ?? "")) return undefined;
+                throw error;
+            });
+            if (found) {
                 res.sendFile(fullPath, (err) => {
                     if (err) {
                         next(err);

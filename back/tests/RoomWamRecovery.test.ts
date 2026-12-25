@@ -1182,6 +1182,37 @@ describe("GameRoom after a map-storage restart", () => {
         expect(details).toHaveBeenCalledTimes(3);
     });
 
+    it("keeps looking for a WAM in an occupied plain room, and applies it once there is one", async () => {
+        vi.useFakeTimers();
+        storageAnswers(404);
+        const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+        vi.spyOn(mapFetcher, "fetchMap").mockResolvedValue(tmj);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        const write = vi.fn<(message: ServerToClientMessage) => boolean>(() => true);
+        const { room, user } = await socketManager.handleJoinRoom(
+            { write, writable: true } as unknown as UserSocket,
+            JoinRoomMessage.fromPartial({
+                roomId: roomId + "-plain",
+                userUuid: "resident",
+                positionMessage: { x: 32, y: 32 },
+            })
+        );
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect((await room.getAreaSpacePolicyFor(plainVisitor)).areaSpacesUnknown).toBe(false);
+        const asked = details.mock.calls.length;
+
+        // A lookup does not wait for the next look.
+        expect(room.recoverWamIfMissing()).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(125_000);
+        expect(details.mock.calls.length).toBeGreaterThan(asked);
+        expect(room.wamUrl).toBeUndefined();
+
+        details.mockResolvedValue(restored);
+        await vi.advanceTimersByTimeAsync(125_000);
+        expect(room.wamUrl).toBe(restored.wamUrl);
+        socketManager.leaveRoom(room, user);
+    });
+
     it("keeps areas closed while map-storage answers its ping but cannot read the room's file", async () => {
         storageAnswers(500);
         const manager = new SocketManager();

@@ -3,6 +3,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import * as fs from "fs-extra";
 import type * as unzipper from "unzipper";
+import type { Response } from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DiskFileSystem } from "../DiskFileSystem";
 
@@ -133,5 +134,33 @@ describe("a disk write that stops partway", () => {
         await disk.writeStringAsFile("room/map.wam", "later");
         expect(await disk.readFileAsString("room/map.wam")).toBe("later");
         expect(await disk.listFiles("room")).toEqual(["map.wam"]);
+    });
+});
+
+describe("serving a file from disk", () => {
+    let directory: string;
+
+    beforeEach(async () => {
+        directory = await fs.mkdtemp(path.join(os.tmpdir(), "map-storage-"));
+    });
+    afterEach(async () => {
+        await fs.rm(directory, { recursive: true, force: true });
+    });
+
+    async function served(key: string) {
+        const next = vi.fn();
+        new DiskFileSystem(directory).serveStaticFile(key, {} as Response, next);
+        await vi.waitFor(() => expect(next).toHaveBeenCalled());
+        return next.mock.calls[0] as unknown[];
+    }
+
+    it("serves an absent room file as not found", async () => {
+        await expect(served("room/map.wam")).resolves.toEqual([]);
+    });
+
+    it("does not serve a file it cannot look up as not found", async () => {
+        // A link to itself: the lookup fails without saying whether a file is there.
+        await fs.symlink("map.wam", path.join(directory, "map.wam"));
+        expect((await served("map.wam"))[0]).toMatchObject({ code: "ELOOP" });
     });
 });

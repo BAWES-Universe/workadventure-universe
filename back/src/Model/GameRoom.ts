@@ -253,12 +253,12 @@ export class GameRoom implements BrothersFinder {
             (PUBLIC_MAP_STORAGE_URL || INTERNAL_MAP_STORAGE_URL) &&
             this._roomGroup &&
             !this._wamUrl &&
-            !this.bareByDesign &&
             canHaveWam(this._roomUrl)
         );
     }
 
-    // Set once Orbit has answered without a WAM and map-storage holds none either: the room is a plain TMJ map.
+    // Set once Orbit has answered without a WAM and map-storage holds none either: the room is a plain TMJ map, so its
+    // areas open. A file can still be written later, so an occupied room keeps looking, without making anyone wait.
     private bareByDesign = false;
 
     private selectTmj(mapUrl: string): void {
@@ -273,7 +273,11 @@ export class GameRoom implements BrothersFinder {
     private selectingMap = false;
 
     public recoverWamIfMissing(): Promise<void> | undefined {
-        if (!this.mayHaveMissingWam()) return;
+        if (!this.mayHaveMissingWam() || this.bareByDesign) return;
+        return this.startWamRecovery();
+    }
+
+    private startWamRecovery(): Promise<void> {
         this.wamRecovery ??= this.recoverWam().finally(() => {
             this.wamRecovery = undefined;
         });
@@ -291,11 +295,11 @@ export class GameRoom implements BrothersFinder {
         if (this.wamRetryTimer !== undefined) return;
         const timer = setTimeout(
             () => {
-                void this.recoverWamIfMissing()
-                    ?.catch((error) => console.warn("Could not restore the room's WAM", error))
+                void this.startWamRecovery()
+                    .catch((error) => console.warn("Could not restore the room's WAM", error))
                     .finally(() => {
                         // Still closed after the first 90 seconds: someone has to hear about it.
-                        if (attempt === 5 && this.mayHaveMissingWam()) {
+                        if (attempt === 5 && this.mayHaveMissingWam() && !this.bareByDesign) {
                             Sentry.captureMessage("A room has no WAM address: its restricted areas stay closed", {
                                 level: "error",
                                 extra: { roomUrl: this._roomUrl },
@@ -307,7 +311,7 @@ export class GameRoom implements BrothersFinder {
                         this.updateWamRetry(attempt + 1);
                     });
             },
-            attempt >= 6 ? 120000 : Math.min(2000 * 2 ** attempt, 30000)
+            this.bareByDesign || attempt >= 6 ? 120000 : Math.min(2000 * 2 ** attempt, 30000)
         );
         this.wamRetryTimer = timer;
         timer.unref?.();
@@ -322,6 +326,7 @@ export class GameRoom implements BrothersFinder {
         if (!details.wamUrl && (await storageHasNoWam(this._roomUrl))) {
             details = await GameRoom.getMapDetails(this._roomUrl, AbortSignal.timeout(10000));
             if (selection === this.mapSelection && !details.wamUrl && details.group === this._roomGroup) {
+                if (this.bareByDesign) return;
                 this.bareByDesign = true;
                 this.updateWamRetry();
                 await this.sendMegaphoneSettingsToUsers();
@@ -1757,7 +1762,7 @@ export class GameRoom implements BrothersFinder {
         });
         // Even the first join can precede Orbit returning a WAM address. Recovery sends everyone
         // the actual restrictions once the file is synchronized.
-        if (this.mayHaveMissingWam() && !bypassesAreaSpaceRights(user)) {
+        if (this.mayHaveMissingWam() && !this.bareByDesign && !bypassesAreaSpaceRights(user)) {
             return { ...compute(undefined), areaSpacesUnknown: true };
         }
         try {
