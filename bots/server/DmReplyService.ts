@@ -17,7 +17,7 @@ import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionPar
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
-import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
+import type { ConversationMemory, ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
 import { ReplySteps, type StepsField } from '../ai/ToolSteps';
 import type { ReplyLimitReached } from '../ai/types';
@@ -400,6 +400,43 @@ export class DmReplyService extends BaseBehavior {
         return next;
     }
 
+    /**
+     * A question and the fixed answer it got without a turn (why a held check did not run): remembered like any others, so a follow-up has its
+     * context. Kept in the chat's own order, behind a reply under way and ahead of the next one.
+     */
+    keepExchange(botId: string, person: DmPerson, said: string, answered: string): void {
+        const key = `${botId}|${person.matrixUserId}`;
+        const next = (this.queues.get(key) ?? Promise.resolve())
+            .catch(() => undefined)
+            .then(async () => {
+                const memory = this.conversationMemory;
+                if (!memory) return;
+                await this.ensureMemoriesLoaded(botId);
+                const playerId = this.playerIdFor(person.matrixUserId);
+                this.keepSaid(memory, botId, playerId, person, said);
+                memory.addMessage(botId, playerId, answered, 'bot', DM_SPACE_NAME);
+            })
+            .catch((error) => console.warn(`[DmReplyService] Could not remember an answer of bot ${botId}:`, error));
+        // Words that come after this wait behind it, never in a batch from before it: they read the fixed answer as context
+        this.waiting?.delete(key);
+        this.queues.set(key, next);
+        void next.finally(() => {
+            if (this.queues.get(key) === next) this.queues.delete(key);
+        });
+    }
+
+    /** The person's side of a line answered with fixed words: nothing is learned about them from it. */
+    private keepSaid(memory: ConversationMemory, botId: string, playerId: number, person: DmPerson, said: string): void {
+        const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
+        withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
+        const lastMet = memory.getMemory(botId, playerId)?.relationship?.lastMet ?? 0;
+        if (Date.now() - lastMet > NEW_CONVERSATION_AFTER_MS) memory.startConversation(botId, playerId);
+        memory.addMessage(botId, playerId, said, 'person', DM_SPACE_NAME, false);
+        if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
+            withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
+        }
+    }
+
     /** A stable negative player id per Matrix user. Map players have positive ids and tests use 999999. */
     playerIdFor(matrixUserId: string): number {
         let id = this.playerIds.get(matrixUserId);
@@ -526,13 +563,8 @@ export class DmReplyService extends BaseBehavior {
         // "See what I can do" under a Brick's hello (#1995): fixed words, so no model is asked and nothing is counted. Both
         // lines are remembered like any others, so the bot knows what it offered when the person picks one or asks on.
         if (config.brick && hooks.starter === STARTER_IDEAS && attachments.length === 0) {
-            const lastMet = memory.getMemory(botId, playerId)?.relationship?.lastMet ?? 0;
-            if (Date.now() - lastMet > NEW_CONVERSATION_AFTER_MS) memory.startConversation(botId, playerId);
             // Their tap, not words they typed: nothing is learned about them from it
-            memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
-            if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
-                withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
-            }
+            this.keepSaid(memory, botId, playerId, person, text);
             let said = false;
             const keep = () => {
                 if (said) return;

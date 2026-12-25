@@ -226,6 +226,10 @@ export interface MatrixDmBridgeDeps {
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
     getBotConfig(botId: string, fresh?: boolean): Promise<BotConfiguration | null>;
     checkAccess(botId: string, chatId: string): Promise<DmAccessResult>;
+    quietHolds?: Pick<import('../server/QuietHolds').QuietHolds, 'take'>;
+    heldQuestion?(brick: string, owner: string, words: string): Promise<string | undefined>;
+    /** Keeps a question and the fixed answer it got without a turn in the chat's history. */
+    keepExchange?(botId: string, person: DmPerson, said: string, answered: string): void;
     /**
      * Whether this person really has this App connected for this Brick (game #2001), asked before the Brick carries on as if they had.
      * Without it, or when Orbit cannot say, the continuation is not carried on.
@@ -641,6 +645,8 @@ const DIRECT_ROOMS_MAX = 5000;
  */
 /** How long a message waits for the person's waiting cards to be closed before the bot answers anyway. */
 const APPROVALS_WAIT_MS = 2_000;
+/** How long a finished reply waits to hear who is in the room before it goes without the overnight line */
+const LINE_ROOM_LOOK_MS = 750;
 
 /** Waits for a promise, but no longer than `ms`. The promise keeps going; what it settles with is not used. */
 async function withinMs(work: Promise<unknown>, ms: number): Promise<void> {
@@ -1144,6 +1150,25 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!joined || signal?.aborted) return null;
         this.roomMembers.set(roomId, joined);
         return joined.size === 2 && joined.has(botUserId) && joined.has(matrixUserId);
+    }
+
+    /** `isOnlyTheTwoOf` for words that must not be kept waiting: null when the homeserver has not answered within `LINE_ROOM_LOOK_MS`. */
+    private async isOnlyTheTwoOfSoon(botId: string, matrixUserId: string, roomId: string): Promise<boolean | null> {
+        const giveUp = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            return await Promise.race([
+                this.isOnlyTheTwoOf(botId, matrixUserId, roomId, giveUp.signal),
+                new Promise<null>((resolve) => {
+                    timer = setTimeout(() => {
+                        giveUp.abort();
+                        resolve(null);
+                    }, LINE_ROOM_LOOK_MS);
+                }),
+            ]);
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     private async noteDirectRoom(botId: string, matrixUserId: string, roomId: string): Promise<void> {
@@ -2885,8 +2910,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
         let stepsEventId: string | undefined;
         const sentAt = event.origin_server_ts ?? Date.now();
         if (!catchUp) this.answeringLive.set(event.room_id, sentAt);
+        // The overnight line this turn's answer may carry, and its settlement in the shared store once it is decided
+        let fold: Awaited<ReturnType<NonNullable<MatrixDmBridgeDeps['quietHolds']>['take']>>;
+        let settling: Promise<unknown> | undefined;
         try {
             const pointedArtifactIds = await this.repliedArtifactIds(botUserId, event);
+            // Taken from the shared store BEFORE anything is paid for or written, and settled only after the words went: the store is never waited for between a
+            // finished reply and its send, so a worker stopped there cannot lose the reply for the sake of the line
+            if (config.brick && this.stillTheirs(event.room_id, botUserId, event.sender)) fold = await this.deps.quietHolds?.take({ brickId: botId, matrixUserId: event.sender });
             // A send put together here leaves the parked place only now. When it is not there any more, the wait has answered it already: nothing more is answered here
             const tookCompleted = completedHeld;
             if (!(await releaseCompleted())) return;
@@ -2908,6 +2939,24 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     );
                 }
                 throw error;
+            }
+            if (config.brick && !user.isGuest && !catchUp && !attachments.length && this.deps.heldQuestion && this.stillTheirs(event.room_id, botUserId, event.sender)) {
+                const reason = await this.deps.heldQuestion(botId, user.uuid, text);
+                if (reason) {
+                    // The usage and the next time are said only into a room that is still the two of them, by what the bridge knows and then by what the homeserver says now (the bridge can be
+                    // behind a member who has just joined). In any other case they are not said, and the person gets the ordinary answer below, with all its checks.
+                    if (this.stillTheirs(event.room_id, botUserId, event.sender) && (await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) === true) {
+                        const sent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reason }, `held-question:${event.event_id}`);
+                        // The proof that the person was answered, as for any other answer: without the link a server that takes the event over after the paid fence tells the person it was not answered.
+                        // A send that was suppressed (no id) proves nothing.
+                        if (sent) {
+                            this.deps.keepExchange?.(botId, person, text, reason);
+                            await hooks?.answered?.(sent);
+                        }
+                        answered = !!sent;
+                        return;
+                    }
+                }
             }
             paidBegun = true;
             const reply = await this.deps.reply(botId, person, text, attachments, {
@@ -3022,10 +3071,38 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
                 return;
             }
+            // The line goes only with a real answer. It tells when the checks were paused: only into a room the homeserver says is still the two of them (what the
+            // bridge knows can be behind a member who has just joined). That one read has to come after the reply was made, so it is waited for only briefly;
+            // unanswered or unreadable, the words go now and the line stays for the next answer
+            // Never on a Brick's fixed "what I can do": the game shows its own translated sentence in place of these words, so a line in them would never be seen
+            let included = fold && reply.text && !reply.ideas && this.stillTheirs(event.room_id, botUserId, event.sender) && (await this.isOnlyTheTwoOfSoon(botId, event.sender, event.room_id)) === true && this.stillTheirs(event.room_id, botUserId, event.sender) ? fold : undefined;
+            // The line counts in the cards' size limits (the words and the pieces together): when it alone would push a reply's cards out of them, the line
+            // is not added to this message but kept for the next answer (the cards are the answer; the limits themselves are the shared ones, unchanged)
+            let withCards: ReplyCardsToSend | undefined;
+            if (included && reply.cards) {
+                withCards = {
+                    blocks: { ...reply.cards.blocks, segments: [{ text: included.line }, ...reply.cards.blocks.segments] },
+                    wanted: reply.cards.wanted.map((one) => ({ ...one, segment: one.segment + 1 })),
+                };
+                const without = parseReplyBlocks(reply.text, reply.cards.blocks);
+                const within = parseReplyBlocks(included.line + reply.text, withCards.blocks);
+                if (without.hasCards && !within.hasCards) {
+                    included = undefined;
+                    withCards = undefined;
+                }
+            }
+            // Whether the line is in the words that go: the fixed line of a held-back review answer replaces them
+            let foldIn = !!included;
+            if (included) {
+                reply.text = included.line + reply.text;
+                // The cards' pieces make the words to the letter, or no card is drawn: the line goes in as one more piece in front, and the places the pictures are looked for move up by one
+                if (withCards) reply.cards = withCards;
+            }
             // A reply made from a file review's notes (the person's own file material) is checked right before it goes: a third person who joined while the Brick
             // wrote must not read it. Their words are then one fixed line, and nothing the reply carried goes with them
             if (reply.usedReviewNotes && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
                 reply.text = SOMEONE_JOINED_REVIEW_LINE;
+                foldIn = false;
                 reply.media = [];
                 reply.artifacts = undefined;
                 reply.roomLink = undefined;
@@ -3072,40 +3149,46 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
-            if (reply.roomLink && reply.text) {
-                // A reply that names the bot's room carries it, so the game shows a card to go there.
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, {
-                    msgtype: 'm.text',
-                    body: reply.text,
-                    [ROOM_LINK_KEY]: reply.roomLink,
-                    ...cardsField,
-                    ...reportField,
-                });
-            } else if (reply.text && reply.ideas) {
-                // A Brick's fixed "what I can do": the game shows its ideas to tap with it (#1995)
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...cardsField, ...reportField });
-            } else if (reply.text && reply.bricks?.some((note) => note.kind === 'made')) {
-                // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
-                const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField });
-            } else if (reply.text && (reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD])) {
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField });
-            } else if (reply.text) {
-                wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
+            try {
+                if (reply.roomLink && reply.text) {
+                    // A reply that names the bot's room carries it, so the game shows a card to go there.
+                    wordsEvent = await out.sendMessage(botUserId, event.room_id, {
+                        msgtype: 'm.text',
+                        body: reply.text,
+                        [ROOM_LINK_KEY]: reply.roomLink,
+                        ...cardsField,
+                        ...reportField,
+                    });
+                } else if (reply.text && reply.ideas) {
+                    // A Brick's fixed "what I can do": the game shows its ideas to tap with it (#1995)
+                    wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...cardsField, ...reportField });
+                } else if (reply.text && reply.bricks?.some((note) => note.kind === 'made')) {
+                    // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
+                    const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
+                    wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField });
+                } else if (reply.text && (reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD])) {
+                    wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField });
+                } else if (reply.text) {
+                    wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
+                }
+                // Kept (and the computer jobs it names confirmed to Orbit) only once Matrix took the words of the reply AND gave the event's id: a card or a file that comes after, and fails, changes nothing
+                // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
+                // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
+                if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
+                // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
+                // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
+                // no item wants one
+                if (wordsEvent && reply.text && reply.cards && reply.cards.wanted.length > 0 && cardsField[REPLY_BLOCKS_FIELD] && !reply.usedReviewNotes) {
+                    void this.addCardPictures(botUserId, botId, event.room_id, person.matrixUserId, clearEpoch, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content, guard) => this.sendPicturesEvent(botId, botUserId, event.room_id, content, guard));
+                }
+                // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
+                // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
+                if (wordsEvent) await hooks?.answered?.(wordsEvent);
+            } finally {
+                // Settled in the shared store only after the proof that the person was answered is kept, and without holding up what Orbit is told or the parts that follow: it is
+                // waited for at the very end, so a worker stopped while the store answers has already linked the reply and confirmed its notes
+                settling = fold?.finish(foldIn && !!wordsEvent);
             }
-            // Kept (and the computer jobs it names confirmed to Orbit) only once Matrix took the words of the reply AND gave the event's id: a card or a file that comes after, and fails, changes nothing
-            // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
-            // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
-            if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
-            // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
-            // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
-            // no item wants one
-            if (wordsEvent && reply.text && reply.cards && reply.cards.wanted.length > 0 && cardsField[REPLY_BLOCKS_FIELD] && !reply.usedReviewNotes) {
-                void this.addCardPictures(botUserId, botId, event.room_id, person.matrixUserId, clearEpoch, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content, guard) => this.sendPicturesEvent(botId, botUserId, event.room_id, content, guard));
-            }
-            // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
-            // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
-            if (wordsEvent) await hooks?.answered?.(wordsEvent);
             // The receipts of this reply's notes to the Universe team rode on that event: Orbit is told once, so it keeps them (a note whose
             // receipt never got out, the send suppressed or failed, is withdrawn by Orbit after 15 minutes, like Take it back)
             if (wordsEvent && reportsHere.length > 0) void reply.reportsDelivered?.();
@@ -3288,6 +3371,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             console.error(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}:`, error?.message ?? error);
             await couldNotAnswer(config);
         } finally {
+            // A turn that ended before its words were sent gives the line back
+            await (settling ?? fold?.finish(false));
             clearTimeout(typingTimer);
             clearInterval(typingRefresh);
             typingTimer = undefined;

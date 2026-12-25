@@ -10,6 +10,8 @@
  */
 
 import "./instrument";
+import { HeldStore, QuietHolds } from './QuietHolds';
+import { answerHeldQuestion } from './HeldQuestion';
 import { installAxiosErrorRedaction } from "./redactAxiosErrors";
 
 import { randomUUID } from 'crypto';
@@ -323,9 +325,22 @@ async function setupMatrix(): Promise<void> {
             void (await (matrixBridge ? matrixBridge.sendAsBrick(botId, sendIt) : sendIt()));
         },
     };
+    const quietHolds = new QuietHolds(
+        new HeldStore(() => botRegistry.evidenceClient()),
+        async (brick, owner) => {
+            const settings = await adminApiService.brickItemSettings(brick, owner);
+            return settings.ok ? settings.timeZone : null;
+        },
+        Date.now,
+        // A server that was never given a shared store sends its notices as before, without a summary line; one that has a store that is down waits for it
+        () => botRegistry.sharedStoreExpected(),
+        (brick, owner) => adminApiService.listBrickItems(brick, owner)
+    );
     matrixBridge = new MatrixDmBridge(matrixConfig, matrixClient, {
         approvals,
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
+        quietHolds,
+        heldQuestion: (brick, owner, text) => answerHeldQuestion(adminApiService, brick, owner, text),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
         appName: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).find((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected)?.name ?? null,
@@ -333,6 +348,7 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
+        keepExchange: (botId, person, said, answered) => dmReplyService.keepExchange(botId, person, said, answered),
         rooms: botRegistry,
         uploadAttachment,
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
@@ -387,6 +403,7 @@ async function setupMatrix(): Promise<void> {
     // Reminders (#2002): what Orbit says is due is said in the owner's own chat with their Brick
     brickRunner = new BrickRunner(
         {
+            quietHolds,
             claimDue: (kinds) => adminApiService.claimDueItems(kinds),
             checkRun: (runId, attempt) => adminApiService.checkItemRun(runId, attempt),
             keepDelivered: (runId, eventId, report) => adminApiService.keepItemDelivered(runId, eventId, report),
