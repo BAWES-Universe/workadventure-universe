@@ -246,6 +246,9 @@ describe('What Orbit did not take is sent again', () => {
         await after.tick();
         expect(before.admin.trackAIUsage).not.toHaveBeenCalled();
         expect(before.admin.finishWebsiteTurn).not.toHaveBeenCalled();
+        const said = vi.mocked(console.warn).mock.calls.filter(([line]) => String(line).includes('Gave up on'));
+        expect(said).toHaveLength(2);
+        expect(JSON.stringify(said)).not.toContain('Yes, two.');
         expect(store.kept.get('website:unreported')?.size).toBe(0);
         expect(store.kept.get('website:unclosed')?.size).toBe(0);
     });

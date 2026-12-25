@@ -227,6 +227,7 @@ export class WebsiteBrickService {
 
     /** What an earlier run of this server wrote down and Orbit never took. */
     private async restore<T>(key: string, waiting: Map<string, Waiting<T>>): Promise<void> {
+        const dropped: string[] = [];
         await this.written(async (store) => {
             for (const [id, text] of Object.entries(await store.hGetAll(key))) {
                 if (waiting.has(id) || waiting.size >= UNCLOSED_MAX) continue;
@@ -236,19 +237,34 @@ export class WebsiteBrickService {
                 } catch {
                     kept = undefined;
                 }
-                if (!kept?.value || this.tooOld(kept)) await store.hDel(key, id);
+                if (!kept?.value || this.tooOld(kept)) {
+                    dropped.push(id);
+                    await store.hDel(key, id);
+                }
                 // The record of a call's start: its server may still be waiting for the answer
                 else if (!kept.after || kept.after <= this.clock().getTime()) waiting.set(id, { at: kept.at, value: kept.value });
             }
         });
+        this.sayDropped(key, dropped);
+    }
+
+    /** What was given up on, by name only: never its words. */
+    private sayDropped(key: string, ids: string[]): void {
+        if (ids.length) console.warn(`[WebsiteBrick] Gave up on ${ids.length} kept in ${key}, too old or unreadable:`, ids.slice(0, 50).join(', '));
     }
 
     /** What Orbit could not be told: every one is tried, unless several in a row fail, which means Orbit is away. */
     private async retry<T>(key: string, waiting: Map<string, Waiting<T>>, send: (one: T) => Promise<boolean | void>): Promise<void> {
         await this.restore(key, waiting);
+        const old = [...waiting].filter(([, one]) => this.tooOld(one)).map(([id]) => id);
+        for (const id of old) {
+            waiting.delete(id);
+            await this.taken(key, id);
+        }
+        this.sayDropped(key, old);
         let failed = 0;
         for (const [id, one] of [...waiting]) {
-            const told = this.tooOld(one) || (await send(one.value));
+            const told = await send(one.value);
             waiting.delete(id);
             if (told === false) {
                 // To the back, behind the others

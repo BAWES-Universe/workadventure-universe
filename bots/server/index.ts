@@ -21,7 +21,6 @@ import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
 import { ComputerReports } from './ComputerReports';
 import { WebsiteBrickService } from './WebsiteBrickService';
-import { GUEST_REPLY_CEILING_MS } from './GuestBrickService';
 import { movementLogger } from '../utils/MovementLogger';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
 import { ModelTaskRunner } from './BrickTaskModel';
@@ -501,9 +500,8 @@ async function shutdown(signal: string) {
             matrixRouter ? matrixRouter.settle(DM_SHUTDOWN_GRACE_MS) : true,
             matrixBridge ? matrixBridge.stop(DM_SHUTDOWN_GRACE_MS) : true,
             chatPurges?.stop(DM_SHUTDOWN_GRACE_MS),
-            // A website reply may run longer than that: it is waited for to its own ceiling. Where the container stops this server first,
-            // what was written down before the model was called is sent by the next one.
-            websiteBrick?.stop(GUEST_REPLY_CEILING_MS),
+            // A website reply cut off here is still closed and counted: what was written down before the model was called is sent by the next one
+            websiteBrick?.stop(DM_SHUTDOWN_GRACE_MS),
         ]);
         if (!settled || !drained) {
             console.warn('[BotServer] Some direct messages were still being answered at shutdown');
