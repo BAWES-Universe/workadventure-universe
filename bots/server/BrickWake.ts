@@ -13,6 +13,8 @@ export interface RunWake {
     /** This was the last wake of the owner's most a day: when it can be woken again. */
     restsUntil: string | null;
     maxPerDay: number | null;
+    /** Orbit's own address of the App's picture, when it has one. */
+    logo?: string | null;
 }
 
 /** The chat field of a message said by a woken run: the caption above it ("Shop Inbox · 9:05 AM"). */
@@ -22,6 +24,7 @@ export interface WakeCaption {
     v: 1;
     app: string;
     at: string;
+    logo?: string;
 }
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
@@ -42,10 +45,11 @@ export function wakeOf(raw: unknown): RunWake | null {
         away: from && to ? { from, to } : null,
         restsUntil: time(wake.restsUntil),
         maxPerDay: typeof wake.maxPerDay === 'number' ? wake.maxPerDay : null,
+        ...(text(wake.logo) ? { logo: text(wake.logo) } : {}),
     };
 }
 
-export const captionOf = (wake: RunWake, now: Date = new Date()): WakeCaption => ({ v: 1, app: wake.app, at: wake.arrivedAt ?? now.toISOString() });
+export const captionOf = (wake: RunWake, now: Date = new Date()): WakeCaption => ({ v: 1, app: wake.app, at: wake.arrivedAt ?? now.toISOString(), ...(wake.logo ? { logo: wake.logo } : {}) });
 
 /** A time on the owner's clock, with its day when that is not the day of `beside`. */
 function onClock(iso: string, beside: string, timeZone: string): string {

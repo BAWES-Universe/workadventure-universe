@@ -48,6 +48,8 @@ export interface AskField {
     notReviewed?: boolean;
     /** Drawn open, not folded to its first lines. */
     unfolded?: boolean;
+    /** A message a woken Brick would send: drawn as the draft itself, with Send, Edit and Skip. */
+    draft?: boolean;
     checkAt?: { label: string; url: string };
     /**
      * A ready-made App's action on the person's own Brick (game "Ask, Do, Ignore" for Bricks): the card links to what the Brick may do
@@ -245,6 +247,8 @@ export interface CardFacts {
     app?: { botId: string; serverId: string; name: string };
     /** Drawn open, not folded to its first lines. */
     unfolded?: boolean;
+    /** A message a woken Brick would send, shown as a draft. */
+    draft?: boolean;
 }
 
 /** The `universe.ask` field for an action as it stands. `answer` is set once the card has ended. */
@@ -262,6 +266,7 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
         ...(everyTime ? { everyTime: true } : {}),
         ...(facts.notReviewed ? { notReviewed: true } : {}),
         ...(facts.unfolded ? { unfolded: true } : {}),
+        ...(facts.draft ? { draft: true } : {}),
         ...(facts.checkAt ? { checkAt: facts.checkAt } : {}),
         ...(facts.app ? { app: { botId: facts.app.botId, serverId: facts.app.serverId, name: clip(facts.app.name, 120) } } : {}),
         // A number the game can count from, whatever Orbit sent: a card without a usable end would be dropped there

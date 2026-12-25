@@ -335,6 +335,8 @@ export class TaskApps {
             args,
             decision,
             task: { itemId: run.itemId },
+            // Woken by an App: something it would send shows as a draft to Send, Edit or Skip
+            ...(run.wake ? { draft: true } : {}),
             // The owner's own goal, in their own chat
             ownersCard: true,
         });

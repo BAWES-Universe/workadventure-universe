@@ -147,6 +147,8 @@ export interface ProposeInput {
      * asked again on a later check joins the card that waits: no second card, and so no second message.
      */
     task?: { itemId: string };
+    /** A Brick woken by an App puts up this card (approved 25 Dec 2026): a message it would send is shown as a draft to Send, Edit or Skip. */
+    draft?: boolean;
     /**
      * The Brick's owner asked, for themselves: a GitHub card (permission card, 7 Dec 2026) that comes back from the approved call may be
      * shown to them, as it would be from a direct call. Left out (anyone else asked, or the card was rebuilt after a restart), none is.
@@ -379,16 +381,19 @@ export class ToolApprovals {
             // A batch call of the App link ("run these tools") is named by what its tools do. The card before making more than the
             // limit keeps its own title and buttons.
             const said = cardWords(toolName, words ? words.title : input.toolTitle, args, entry.inputSchema, entry.serverName, entry.serverId);
+            const title = words ? cardTitle(toolName, words.title) : said.title;
+            const draft = !!input.draft && !words && !said.buttons && decision.heading === 'deletesOrSends' && /^(send|reply)\b/i.test(title);
             const facts: CardFacts = {
                 action,
-                title: words ? cardTitle(toolName, words.title) : said.title,
+                title,
                 ...(entry.serverName ? { actsAs: entry.serverName } : {}),
                 lines: withWorkflowLine([...(words?.lines ?? []), ...said.lines], decision.coversWorkflows === true, decision.workflowUnchecked === true),
                 offer,
                 notReviewed: decision.notReviewed,
                 waitMinutes: wait,
-                ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : {}),
-                ...(said.unfolded ? { unfolded: true } : {}),
+                ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : draft ? { buttons: { approve: 'Send', decline: 'Skip' } } : {}),
+                ...(draft ? { draft: true } : {}),
+                ...(said.unfolded || draft ? { unfolded: true } : {}),
                 ...appOf(entry, botId),
             };
             const card: Card = {

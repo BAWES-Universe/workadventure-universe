@@ -483,3 +483,21 @@ describe('a goal’s card that could not be shown, remembered for every bot serv
         expect(sent).toHaveLength(1);
     });
 });
+
+describe('the card a Brick woken by an App puts up', () => {
+    const SEND = { toolName: 'gmail_send_email', toolTitle: 'Send email', args: { to: 'lina@example.com', body: 'Hi Lina, of course.' }, decision: { ...ASK, heading: 'deletesOrSends' as const } };
+
+    it('shows a message it would send as a draft, with Send and Skip, drawn open', async () => {
+        const approvals = make(orbit, sent);
+        await approvals.propose(input({ ...SEND, draft: true }));
+        expect(field(sent[0].content)).toMatchObject({ draft: true, unfolded: true, options: [{ id: 'approve', label: 'Send' }, { id: 'decline', label: 'Skip' }] });
+    });
+
+    it('keeps its usual words for anything that is not a send, and for a goal nothing woke', async () => {
+        const approvals = make(orbit, sent);
+        await approvals.propose(input({ ...SEND, toolName: 'gmail_delete_email', toolTitle: 'Delete email', draft: true }));
+        await approvals.propose(input(SEND));
+        for (const { content } of sent) expect(field(content).draft).toBeUndefined();
+        expect(field(sent[1].content).options[0].label).toBe('Send email');
+    });
+});
