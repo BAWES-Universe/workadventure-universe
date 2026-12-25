@@ -94,6 +94,7 @@ describe("the timeline of a Brick's chat that is still being made", () => {
                 isDefault: true,
                 createdAt: "2026-11-11T10:00:00.000Z",
                 hello: null,
+                madeBy: null,
             }),
             {
                 now: () => Date.now(),
@@ -115,6 +116,49 @@ describe("the timeline of a Brick's chat that is still being made", () => {
         expect(target.textContent).toContain("brief at 8?");
         // The hello stays: it gives way only when the chat takes the screen's place
         expect(target.querySelectorAll('[data-testid="brickHello"]')).toHaveLength(1);
+        view.$destroy();
+    });
+    it("gives a Brick that another Brick made its hello, a Made by line and one Start card, and Start sends the person's own words", async () => {
+        const room = new PendingBrickChatRoom(
+            writable({
+                id: "0b7c1d2e-1111-4222-8333-944455556666",
+                name: "Recipe Brick",
+                description: "Keeps your mum's recipes",
+                characterTextureId: "brick-red",
+                enabled: true,
+                isDefault: false,
+                createdAt: "2026-12-08T10:00:00.000Z",
+                hello: "Hi Khalid, I'm Recipe Brick. Brick made me. First I'll ask which recipe to save. Tap Start and I'll begin.",
+                madeBy: { id: "maker-1", name: "Brick" },
+            }),
+            {
+                now: () => Date.now(),
+                setTimer: () => 0,
+                clearTimer: () => undefined,
+                sayStillLoading: () => undefined,
+                isShown: () => true,
+                retry: () => undefined,
+            }
+        );
+        const target = document.createElement("div");
+        document.body.appendChild(target);
+        const view = new RoomTimeline({ target, props: { room } });
+        await vi.waitFor(() => expect(target.querySelector('[data-testid="brickHello"]')).not.toBeNull());
+
+        // Its own words first, then who made it
+        expect(target.textContent).toContain("Tap Start and I'll begin.");
+        expect(target.querySelector('[data-testid="brickMadeBy"]')?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+            "Made by Brick"
+        );
+        // One question, Start: not the list of ways to start
+        await vi.waitFor(() => expect(target.querySelector('[data-choice="start"]')).not.toBeNull());
+        expect(target.textContent).toContain("Start on “Keeps your mum's recipes”?");
+        expect(target.querySelector('[data-choice="ideas"]')).toBeNull();
+        expect(target.querySelector('[data-choice="make"]')).toBeNull();
+
+        // A tap on Start is the person's own message, and nothing else is sent
+        target.querySelector<HTMLElement>('[data-choice="start"]')!.click();
+        await vi.waitFor(() => expect(target.textContent).toContain("Go ahead and start."));
         view.$destroy();
     });
 });

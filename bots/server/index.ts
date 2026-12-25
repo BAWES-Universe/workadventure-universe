@@ -409,7 +409,8 @@ async function setupMatrix(): Promise<void> {
             brick: async (brickId) => {
                 const config = await dmReplyService.getBotConfig(brickId);
                 if (!config || !config.brick) return null;
-                return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
+                // A watch, briefing or goal is the owner's own, and reports into their chat
+                return { name: config.name || 'Brick', instructions: instructionsFor(config, true), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
             },
             readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId)),
             // The owner's Apps, used as their own chat would, a step that makes, sends or deletes asking on a card first
