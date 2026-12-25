@@ -360,4 +360,89 @@ describe("startRequestBlockSync", () => {
         expect(act.mock.calls.map(([who]) => who)).not.toContain("omar");
         sync.stop();
     });
+
+    const answered = () => Promise.resolve({ relationship: "none", error: "" });
+    const offline = () => Promise.reject(new Error("not connected"));
+
+    it("drops a choice that did not get through once another tab has had the later word", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const other = setup();
+        const { state, act, blocks, sync } = setup();
+        blocks.blackList("omar");
+        await settle();
+        act.mockImplementationOnce(offline);
+        blocks.cancelBlackList("omar");
+        await settle();
+        other.blocks.blackList("omar");
+        await settle();
+        state.set(ready(["omar"]));
+        await settle();
+        expect(act.mock.calls.map(([, action]) => action)).toEqual(["block_requests", "unblock_requests"]);
+        expect(blocks.isBlackListed("omar")).toBe(true);
+        sync.stop();
+        other.sync.stop();
+    });
+
+    it("follows the list when another tab chose again while the answer was on its way", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const other = setup();
+        let answer: () => void = () => {};
+        const { state, act, blocks, sync } = setup();
+        act.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = () => resolve({ relationship: "none", error: "" });
+                })
+        );
+        blocks.blackList("omar");
+        other.blocks.blackList("omar");
+        other.blocks.cancelBlackList("omar");
+        await settle();
+        answer();
+        await settle();
+        state.set(ready([]));
+        await settle();
+        expect(blocks.isBlackListed("omar")).toBe(false);
+        sync.stop();
+        other.sync.stop();
+    });
+
+    it("sends a Block chosen again while the first was on its way, after what was chosen in between", async () => {
+        const { act, blocks, sync } = setup();
+        blocks.blackList("@omar:chat");
+        await settle();
+        let answer: () => void = () => {};
+        act.mockImplementation(answered);
+        act.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = () => resolve({ relationship: "none", error: "" });
+                })
+        );
+        blocks.blackList("omar");
+        blocks.cancelBlackList("@omar:chat");
+        blocks.cancelBlackList("omar");
+        blocks.blackList("omar");
+        answer();
+        await settle();
+        await settle();
+        expect(act.mock.calls.slice(-2)).toEqual([
+            ["@omar:chat", "unblock_requests"],
+            ["omar", "block_requests"],
+        ]);
+        sync.stop();
+    });
+
+    it("keeps a choice under the account that made it when another tab signs in as someone else", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const { act, blocks, sync } = setup();
+        act.mockImplementation(offline);
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "someone-else" }));
+        blocks.blackList("omar");
+        await settle();
+        sync.stop();
+        expect(Object.keys(localStorage).filter((key) => key.startsWith("unsentRequestBlocks:"))).toEqual([
+            "unsentRequestBlocks:me",
+        ]);
+    });
 });

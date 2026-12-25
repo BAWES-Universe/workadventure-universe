@@ -6,8 +6,8 @@ import { z } from "zod";
  */
 export interface UnsentRequestBlocks {
     all(): [string, boolean][];
-    /** `block` undefined: nothing left to tell Orbit about this person. */
-    set(who: string, block: boolean | undefined): void;
+    /** `block` undefined: nothing left to tell Orbit about this person. True when the choice is now kept on this device. */
+    set(who: string, block: boolean | undefined): boolean;
     /** Orbit answered this choice. A newer one, made in another tab meanwhile, stays. */
     sent(who: string, block: boolean): void;
 }
@@ -33,13 +33,15 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
         return `unsentRequestBlocks:${uuid}`;
     }
 
-    function write(key: string, unsent: z.infer<typeof Schema>): void {
+    function write(key: string, unsent: z.infer<typeof Schema>): boolean {
         try {
             if (Object.keys(unsent).length === 0) localStorage.removeItem(key);
             else localStorage.setItem(key, JSON.stringify(unsent));
+            return true;
         } catch (e) {
             // Storage full or refused: the choice is still sent from this page
             console.warn("Could not keep a block choice", e);
+            return false;
         }
     }
 
@@ -50,12 +52,12 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
         },
         set(who, block) {
             const uuid = account();
-            if (!uuid) return;
+            if (!uuid) return false;
             const unsent = read(keyOf(uuid));
             // A choice made again goes to the end: the next page sends them in the order chosen
             delete unsent[who];
             if (block !== undefined) unsent[who] = { block, at: Date.now() };
-            write(keyOf(uuid), unsent);
+            return write(keyOf(uuid), unsent) && block !== undefined;
         },
         sent(who, block) {
             const uuid = account();

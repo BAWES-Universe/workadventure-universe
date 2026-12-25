@@ -17,12 +17,26 @@ export interface RequestBlockSync {
     stop(): void;
 }
 
-let started: RequestBlockSync | undefined;
+let started: { account: string | undefined; sync: RequestBlockSync } | undefined;
 
-/** Once per page: blocks and the friends list both outlive a room. */
+/**
+ * Once per page and account: blocks and the friends list both outlive a room. Called as a room is joined, so the account is
+ * the one this page is connected as; one that changed since starts again, with that account's own kept choices.
+ */
 export function ensureRequestBlockSync(): RequestBlockSync {
-    started ??= startRequestBlockSync();
-    return started;
+    const account = localUserStore.getLocalUser()?.uuid;
+    if (started && started.account !== account) {
+        started.sync.stop();
+        started = undefined;
+    }
+    started ??= { account, sync: startRequestBlockSync() };
+    return started.sync;
+}
+
+/** The choices kept for the account signed in now: another tab can sign in as someone else and rewrite that later. */
+function keptForThisAccount(): UnsentRequestBlocks {
+    const account = localUserStore.getLocalUser()?.uuid;
+    return unsentRequestBlocks(() => account);
 }
 
 /**
@@ -34,7 +48,7 @@ export function ensureRequestBlockSync(): RequestBlockSync {
 export function startRequestBlockSync(
     store: Pick<ReturnType<typeof createFriendsStore>, "subscribe" | "act"> = friendsStore,
     blocks: BlackListManager = blackListManager,
-    device: UnsentRequestBlocks = unsentRequestBlocks(() => localUserStore.getLocalUser()?.uuid)
+    device: UnsentRequestBlocks = keptForThisAccount()
 ): RequestBlockSync {
     /** What was chosen here, per person, until a list agrees: it wins over a list read before Orbit took it. */
     const chosen = new Map<string, boolean>();
@@ -46,17 +60,22 @@ export function startRequestBlockSync(
     /** Blocks put back here from Orbit's list. */
     const restored = new Set<string>();
     let restoring = false;
+    /** The last list from Orbit, and whether a choice was since left to it. */
+    let listed: Set<string> | undefined;
+    let leftOne = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     /** Refused for asking too often: only the timer tries again. */
     let limited = false;
-    /** Choices an earlier page (or another tab) could not send yet. */
-    const earlier = new Set<string>();
+    /** Choices this page knows are kept on the device: one gone from there was settled in another tab. */
+    const onDevice = new Set<string>();
+    /** Counts the choices made per person, so an answer is only taken for the choice it was sent for. */
+    const choices = new Map<string, number>();
 
     for (const [who, block] of device.all()) {
         chosen.set(who, block);
         unsent.add(who);
-        earlier.add(who);
+        onDevice.add(who);
         // It holds here already, whether or not Orbit answers
         if (block) blocks.blackList(who);
     }
@@ -64,16 +83,17 @@ export function startRequestBlockSync(
     /** Another tab sent this choice, or the person chose again there: what is kept on the device is the last word. */
     function settledElsewhere(who: string, block: boolean): boolean {
         const kept = device.all().find(([one]) => one === who)?.[1];
-        return kept === undefined ? earlier.has(who) : kept !== block;
+        return kept === undefined ? onDevice.has(who) : kept !== block;
     }
 
     /** Nothing more to tell from here: the next list says whether the Block stays. */
     function leaveToList(who: string): void {
         unsent.delete(who);
         unsentSaved.delete(who);
-        earlier.delete(who);
+        onDevice.delete(who);
         chosen.delete(who);
         if (blocks.isBlackListed(who)) restored.add(who);
+        leftOne = true;
     }
 
     function sendLater(): void {
@@ -93,6 +113,9 @@ export function startRequestBlockSync(
             .catch((e) => console.error(e))
             .finally(() => {
                 sending = false;
+                // The list that says so may have come while the choice still waited here
+                if (leftOne && listed) follow(listed);
+                leftOne = false;
                 if (unsent.size + unsentSaved.size > 0) sendLater();
             });
     }
@@ -121,20 +144,22 @@ export function startRequestBlockSync(
                 leaveToList(who);
                 continue;
             }
+            const sent = choices.get(who);
             try {
                 // Any answer, a refusal too (no account to block), ends it; a call that did not get through is tried again
                 // eslint-disable-next-line no-await-in-loop
                 const answer = await store.act(who, block ? "block_requests" : "unblock_requests");
                 if (answer.error === "rate_limited") throw new Error(answer.error);
                 failures = 0;
-                // Unless it changed again while this one was on its way
-                if ((chosen.get(who) === true) !== block) continue;
+                // Unless it was chosen again while this one was on its way
+                if (choices.get(who) !== sent) continue;
+                // Looked at before this answer takes it off the device: another tab may have had the later word meanwhile
+                const overtaken = settledElsewhere(who, block);
                 unsent.delete(who);
                 unsentSaved.delete(who);
                 device.sent(who, block);
-                earlier.delete(who);
-                // Chosen again in another tab, which tells Orbit itself
-                if (settledElsewhere(who, block)) leaveToList(who);
+                onDevice.delete(who);
+                if (overtaken) leaveToList(who);
             } catch (e) {
                 failed.add(who);
                 limited = e instanceof Error && e.message === "rate_limited";
@@ -149,9 +174,10 @@ export function startRequestBlockSync(
         unsent.delete(who);
         unsentSaved.delete(who);
         (saved ? unsentSaved : unsent).add(who);
-        earlier.delete(who);
+        choices.set(who, (choices.get(who) ?? 0) + 1);
         // A chat Block is read from the chat again by the next page, which also knows if it was lifted since
-        device.set(who, block && who.startsWith("@") ? undefined : block);
+        if (device.set(who, block && who.startsWith("@") ? undefined : block)) onDevice.add(who);
+        else onDevice.delete(who);
         sendAll();
     }
 
@@ -160,30 +186,35 @@ export function startRequestBlockSync(
         blocks.onUnBlockStream.subscribe((uuid) => choose(uuid, false)),
     ];
     const unsubscribers: (() => void)[] = [];
+    /** Brings the blocks here in line with what Orbit's list names, leaving alone what was chosen here and not yet agreed. */
+    function follow(kept: Set<string>): void {
+        // Orbit took the choice and the list agrees: it is done with, and what changes elsewhere applies here again
+        for (const [who, block] of chosen) {
+            if (unsent.has(who) || unsentSaved.has(who) || kept.has(who) !== block) continue;
+            chosen.delete(who);
+            if (block && blocks.isBlackListed(who)) restored.add(who);
+            else restored.delete(who);
+        }
+        restoring = true;
+        for (const uuid of kept) {
+            if (chosen.has(uuid) || blocks.isBlackListed(uuid)) continue;
+            blocks.blackList(uuid);
+            restored.add(uuid);
+        }
+        // Lifted somewhere else: the list no longer names them
+        for (const uuid of restored) {
+            if (kept.has(uuid) || chosen.has(uuid)) continue;
+            restored.delete(uuid);
+            blocks.cancelBlackList(uuid);
+        }
+        restoring = false;
+    }
+
     unsubscribers.push(
         store.subscribe((state) => {
             if (state.status !== "ready") return;
-            const kept = new Set(state.list.requestBlocked);
-            // Orbit took the choice and the list agrees: it is done with, and what changes elsewhere applies here again
-            for (const [who, block] of chosen) {
-                if (unsent.has(who) || unsentSaved.has(who) || kept.has(who) !== block) continue;
-                chosen.delete(who);
-                if (block && blocks.isBlackListed(who)) restored.add(who);
-                else restored.delete(who);
-            }
-            restoring = true;
-            for (const uuid of kept) {
-                if (chosen.has(uuid) || blocks.isBlackListed(uuid)) continue;
-                blocks.blackList(uuid);
-                restored.add(uuid);
-            }
-            // Lifted somewhere else: the list no longer names them
-            for (const uuid of restored) {
-                if (kept.has(uuid) || chosen.has(uuid)) continue;
-                restored.delete(uuid);
-                blocks.cancelBlackList(uuid);
-            }
-            restoring = false;
+            listed = new Set(state.list.requestBlocked);
+            follow(listed);
             // Orbit answers again: no need to wait for the timer
             if (retry === undefined || limited) return;
             clearTimeout(retry);
