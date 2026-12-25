@@ -34,7 +34,11 @@ export async function changeName(name: string): Promise<ChangeOutcome> {
     const saved = await connectionManager.saveAccountName(name);
     if (saved === "failed") return "failed";
     if (await show({ name })) return "saved";
-    return saved === "saved" ? "notShown" : "failed";
+    if (saved !== "saved") return "failed";
+    // On the account but not shown here: the device keeps it too, so that joining again does not bring the old one back
+    gameManager.setPlayerName(name);
+    localUserStore.setName(name, localUserStore.isLogged());
+    return "notShown";
 }
 
 /** A guest has nothing kept on a server: when the room cannot be shown a change, nothing has changed. */
@@ -46,12 +50,17 @@ export async function changeAvatar(textureIds: string[]): Promise<ChangeOutcome>
     const saved = await connectionManager.saveTextures(textureIds);
     if (saved !== "saved") return saved;
     if (await show({ characterTextureIds: textureIds })) return "saved";
-    return hasAccountToSaveTo() ? "notShown" : "failed";
+    if (!hasAccountToSaveTo()) return "failed";
+    gameManager.setCharacterTextureIds(textureIds);
+    return "notShown";
 }
 
 export async function changeCompanion(textureId: string | null): Promise<ChangeOutcome> {
     const saved = await connectionManager.saveCompanionTexture(textureId);
     if (saved !== "saved") return saved;
     if (await show({ companionTextureId: textureId ?? "" })) return "saved";
-    return hasAccountToSaveTo() ? "notShown" : "failed";
+    if (!hasAccountToSaveTo()) return "failed";
+    localUserStore.setCompanionTextureId(textureId);
+    gameManager.setCompanionTextureId(textureId);
+    return "notShown";
 }

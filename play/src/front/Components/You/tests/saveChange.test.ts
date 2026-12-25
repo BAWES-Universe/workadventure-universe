@@ -8,6 +8,11 @@ const mocks = vi.hoisted(() => ({
     changeAppearance: vi.fn(),
     applyOwnAppearance: vi.fn(),
     isLogged: vi.fn(),
+    setName: vi.fn(),
+    keepCompanion: vi.fn(),
+    setPlayerName: vi.fn(),
+    setCharacterTextureIds: vi.fn(),
+    setCompanionTextureId: vi.fn(),
 }));
 
 vi.mock("../../../Connection/ConnectionManager", () => ({
@@ -17,7 +22,9 @@ vi.mock("../../../Connection/ConnectionManager", () => ({
         saveCompanionTexture: mocks.saveCompanionTexture,
     },
 }));
-vi.mock("../../../Connection/LocalUserStore", () => ({ localUserStore: { isLogged: mocks.isLogged } }));
+vi.mock("../../../Connection/LocalUserStore", () => ({
+    localUserStore: { isLogged: mocks.isLogged, setName: mocks.setName, setCompanionTextureId: mocks.keepCompanion },
+}));
 vi.mock("../../../Connection/Capabilities", () => ({ hasCapability: () => "v1" }));
 vi.mock("../../../Phaser/Game/GameManager", () => ({
     gameManager: {
@@ -25,6 +32,9 @@ vi.mock("../../../Phaser/Game/GameManager", () => ({
             connection: { changeAppearance: mocks.changeAppearance },
             applyOwnAppearance: mocks.applyOwnAppearance,
         }),
+        setPlayerName: mocks.setPlayerName,
+        setCharacterTextureIds: mocks.setCharacterTextureIds,
+        setCompanionTextureId: mocks.setCompanionTextureId,
     },
 }));
 
@@ -69,12 +79,27 @@ describe("saving a change made in the room", () => {
         expect(mocks.applyOwnAppearance).not.toHaveBeenCalled();
     });
 
+    it("keeps on the device what the account took, so that joining again does not bring the old one back", async () => {
+        mocks.changeAppearance.mockRejectedValue(new Error("connection lost"));
+        await changeName("Sara");
+        await changeAvatar(["body1"]);
+        await changeCompanion("dog1");
+
+        expect(mocks.setPlayerName).toHaveBeenCalledWith("Sara");
+        expect(mocks.setName).toHaveBeenCalledWith("Sara", true);
+        expect(mocks.setCharacterTextureIds).toHaveBeenCalledWith(["body1"]);
+        expect(mocks.keepCompanion).toHaveBeenCalledWith("dog1");
+        expect(mocks.setCompanionTextureId).toHaveBeenCalledWith("dog1");
+    });
+
     it("tells a guest nothing changed when the room could not be told: they have nothing saved", async () => {
         mocks.isLogged.mockReturnValue(false);
         mocks.saveAccountName.mockResolvedValue("skipped");
         mocks.changeAppearance.mockRejectedValue(new Error("timeout"));
         expect(await changeName("Sara")).toBe("failed");
         expect(await changeAvatar(["body1"])).toBe("failed");
+        expect(mocks.setPlayerName).not.toHaveBeenCalled();
+        expect(mocks.setCharacterTextureIds).not.toHaveBeenCalled();
     });
 
     it("asks for no companion with an empty id", async () => {

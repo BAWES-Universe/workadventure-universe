@@ -124,6 +124,9 @@ export type Socket = WebSocket<SocketData>;
 export type SocketUpgradeFailed = WebSocket<UpgradeFailedData>;
 
 /** The lists a live change of avatar or companion is checked against: the same ones the pickers show. */
+/** The browser waits 15 seconds for the answer: a change that is ready later than this is not applied at all. */
+const APPEARANCE_APPLY_WITHIN_MS = 12_000;
+
 const appearanceSources: AppearanceSources = {
     wokaList: async (roomUrl, identifier) =>
         WokaService.get(await adminService.getCapabilities()).getWokaList(roomUrl, identifier),
@@ -2016,9 +2019,10 @@ export class SocketManager implements ZoneEventListener {
             return Promise.reject(new AppearanceRefusal("Too many changes, try again in a moment"));
         }
         socketData.pendingAppearanceChanges = pending + 1;
+        const askedAt = Date.now();
         const answer = (socketData.appearanceChange ?? Promise.resolve())
             .catch(() => {})
-            .then(() => this.changeAppearance(client, query))
+            .then(() => this.changeAppearance(client, query, askedAt))
             .finally(() => {
                 socketData.pendingAppearanceChanges = (socketData.pendingAppearanceChanges ?? 1) - 1;
             });
@@ -2026,7 +2030,11 @@ export class SocketManager implements ZoneEventListener {
         return answer;
     }
 
-    private async changeAppearance(client: Socket, query: ChangeAppearanceQuery): Promise<ChangeAppearanceAnswer> {
+    private async changeAppearance(
+        client: Socket,
+        query: ChangeAppearanceQuery,
+        askedAt: number
+    ): Promise<ChangeAppearanceAnswer> {
         const socketData = client.getUserData();
         const appearance = await resolveAppearance(
             query,
@@ -2043,6 +2051,10 @@ export class SocketManager implements ZoneEventListener {
         );
         if (socketData.disconnecting) {
             throw new AppearanceRefusal("The connection is closing");
+        }
+        // Showing it now would tell the others after the player was told that they cannot see it
+        if (Date.now() - askedAt > APPEARANCE_APPLY_WITHIN_MS) {
+            throw new AppearanceRefusal("It took too long, try again in a moment");
         }
 
         // Kept on the socket: what a space joined later, a message sent to the world and friends are shown.

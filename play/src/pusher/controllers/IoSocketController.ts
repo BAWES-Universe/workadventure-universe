@@ -313,7 +313,8 @@ export class IoSocketController {
                         microphoneState,
                     } = query;
                     // Invisible and text-direction characters never reach the room. A name of nothing else is "Guest".
-                    const name = cleanUserName(query.name, FRONT_ENVIRONMENT_VARIABLES.MAX_USERNAME_LENGTH) || "Guest";
+                    const typedName = cleanUserName(query.name, FRONT_ENVIRONMENT_VARIABLES.MAX_USERNAME_LENGTH);
+                    const name = typedName || "Guest";
 
                     // The chat ID the browser claims is not trusted (it could be anyone's). Only a bot may use one
                     // given here, and only its own bot account; see below.
@@ -411,7 +412,7 @@ export class IoSocketController {
                                     botChatID,
                                     // Only a guest's typed name goes to Orbit. A member's name comes from their
                                     // account, and a bot has its own.
-                                    isLogged || botChatID ? undefined : name.slice(0, 100) || undefined
+                                    isLogged || botChatID ? undefined : typedName.slice(0, 100) || undefined
                                 );
 
                                 if (userData.status === "ok" && !userData.isCharacterTexturesValid) {

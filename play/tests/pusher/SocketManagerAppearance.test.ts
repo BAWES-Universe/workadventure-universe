@@ -59,6 +59,16 @@ describe("changing your name while in the room", () => {
         expect(write).toHaveBeenCalledTimes(20);
     });
 
+    it("shows nothing once the player's browser has given up waiting", async () => {
+        const { client, data, write } = player();
+        const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+        const late = rename(client, "Sara");
+        now.mockReturnValue(1_000_000 + 12_001);
+        await expect(late).rejects.toThrow(AppearanceRefusal);
+        expect(data.name).toBe("Old");
+        expect(write).not.toHaveBeenCalled();
+    });
+
     it("still answers when a space could not be told after the room was", async () => {
         const { client, data, write } = player();
         data.spaces.add("left-already");
