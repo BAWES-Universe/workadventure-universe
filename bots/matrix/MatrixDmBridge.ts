@@ -253,7 +253,7 @@ export interface MatrixDmApprovals {
     /** The person's message starts a new request: what the last one made no longer counts against it (#1662). Never throws. */
     newRequest?(botId: string, roomId: string, person: Asker): void;
     /** A "Start a new job?" card went out saying a yes starts it: `takeBack` is sent once none does. Never throws. */
-    jobCardSaysYes?(botId: string, roomId: string, person: Asker, title: string, takeBack: Record<string, unknown>): Promise<void>;
+    jobCardSaysYes?(botId: string, roomId: string, person: Asker, title: string, takeBack: Record<string, unknown>, offer?: DmReply['newJob']): Promise<void>;
 }
 
 export interface MatrixDmBridgeDeps {
@@ -3283,7 +3283,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         (eventId) => {
                             // A send that was suppressed resolves with no event id: no card reached the chat, so no typed yes may accept it
                             if (eventId) reply.newJobDelivered?.();
-                            if (eventId && newJob.sayYes) void this.deps.approvals?.jobCardSaysYes?.(botId, event.room_id, asker, newJob.title, newJobUnsaid(eventId, content));
+                            if (eventId && newJob.sayYes) void this.deps.approvals?.jobCardSaysYes?.(botId, event.room_id, asker, newJob.title, newJobUnsaid(eventId, content), newJob);
                         },
                         (error) => console.warn(`[MatrixDmBridge] Could not send a "start a new job" card from bot ${botId}:`, error?.message ?? error)
                     );

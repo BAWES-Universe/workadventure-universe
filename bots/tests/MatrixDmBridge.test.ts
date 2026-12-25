@@ -5667,7 +5667,9 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         deps.reply.mockResolvedValueOnce({ text: 'Start it?', media: [], newJob: { title: 'Find flights', ask: true, sayYes: true } });
         await bridge.onEvent(message('go'));
         expect(jobCardSaysYes).toHaveBeenCalledTimes(1);
-        const [bot, room, person, title, unsaid] = jobCardSaysYes.mock.calls[0] as any[];
+        const [bot, room, person, title, unsaid, offer] = jobCardSaysYes.mock.calls[0] as any[];
+        // The card as sent, so it can go out again when its question is asked again
+        expect(offer).toEqual({ title: 'Find flights', ask: true, sayYes: true });
         expect([bot, room, person.matrixUserId, title]).toEqual([BOT, ROOM, ALICE, 'Find flights']);
         expect(unsaid['m.relates_to'].rel_type).toBe('m.replace');
         expect(unsaid['m.new_content']).toEqual({ msgtype: 'm.text', body: 'Find flights', 'universe.computer_new_job_offer': { title: 'Find flights', ask: true } });

@@ -64,13 +64,15 @@
     // A sent tap waits for the bot server's edit of the card. If none comes (the bot is resting, the tap was refused),
     // the card lets the person try again rather than staying shut.
     const EDIT_WAIT_MS = 10_000;
-    // A pinned card that changes to another one takes no tap for a moment: the tap was meant for the one before
+    // A pinned card that changes to another one, or whose buttons move as "say yes" comes or goes, takes no tap for a
+    // moment: the tap was meant for what was there before
     const CHANGED_WAIT_MS = 500;
     let deafUntil = 0;
     let editTimer: ReturnType<typeof setTimeout> | undefined;
     onDestroy(() => clearTimeout(editTimer));
     $: if (ask !== seen) {
-        if (docked && seen && seen.id !== ask.id) deafUntil = Date.now() + CHANGED_WAIT_MS;
+        if (docked && seen && (seen.id !== ask.id || !seen.sayYes !== !ask.sayYes))
+            deafUntil = Date.now() + CHANGED_WAIT_MS;
         seen = ask;
         clearTimeout(editTimer);
         // Folded unless the card says its lines are what the person decides on

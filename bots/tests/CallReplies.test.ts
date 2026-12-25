@@ -356,6 +356,13 @@ describe('a question asked out loud before an action', () => {
         expect(t.asks.spokenAnswer).toHaveBeenCalledWith('b1', '!a', person, spoken.words, { startedAt: 1234, speech: 'none', speechReported: true });
     });
 
+    it('sends the new job card after a question asked again', async () => {
+        const newJob = { title: 'Find flights', ask: true, sayYes: true };
+        const t = asking({ again: question, newJob });
+        expect(await t.speak()).toMatchObject({ text: question, newJob });
+        expect(t.reply).not.toHaveBeenCalled();
+    });
+
     it('never takes a typed line or a note from the server as an answer', async () => {
         const t = asking('yes');
         await t.speak({ roomId: '!a' });

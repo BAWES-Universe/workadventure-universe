@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { get, writable } from "svelte/store";
 import { SearchableArrayStore } from "@workadventure/store-utils";
 import {
@@ -206,6 +206,19 @@ describe("a card shown because it was asked aloud", () => {
         expect(at(["a", "b"], undefined, [true, true])).toBe(0);
         expect(at(["a", "b"], undefined, [true, false])).toBe(0);
         expect(at(["a", "b", "c"], undefined, [false, false, true])).toBe(2);
+    });
+
+    it("takes over again when it is asked aloud again, also from a card the person paged to", () => {
+        const unpage = vi.fn();
+        const at = askPin(unpage);
+        expect(at(["a", "b"], undefined, [true, false], [100, 100])).toBe(0);
+        expect(at(["a", "b"], "b", [true, false], [100, 100])).toBe(1);
+        expect(unpage).not.toHaveBeenCalled();
+        expect(at(["a", "b"], "b", [true, false], [200, 100])).toBe(0);
+        expect(unpage).toHaveBeenCalledTimes(1);
+        // With the paging forgotten it stays; paged away once more, that holds until it is asked again
+        expect(at(["a", "b"], undefined, [true, false], [200, 100])).toBe(0);
+        expect(at(["a", "b"], "b", [true, false], [200, 100])).toBe(1);
     });
 
     it("gives way when it ends, and when the person pages away", () => {

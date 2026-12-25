@@ -331,6 +331,16 @@ describe('what a person says while their card waits in a bubble (#1658)', () => 
         expect(wait).toHaveBeenCalledTimes(1);
     });
 
+    it('tells nobody to tap a card their tap ended while their held words were looked at', async () => {
+        const { service, approvals, quick } = waitingService('Send email', 'CONFIRM');
+        approvals.waitingLabel.mockReturnValueOnce('Send email').mockReturnValue(undefined);
+        Object.assign(approvals, { spokenAnswer: vi.fn(async () => 'none') });
+        const held = { ...bubble, answersHeld: () => true };
+        expect(await service['whileCardWaits']('b1', 7, 'yes', 'prov', 'room#bubble', held as never)).toBe(false);
+        expect(quick).not.toHaveBeenCalled();
+        expect(approvals.replyPrivately).not.toHaveBeenCalled();
+    });
+
     it('answers a yes to them alone, never sends, and ends the turn', async () => {
         const { service, approvals } = waitingService('Send email', 'CONFIRM');
         expect(await ask(service, 'Yes, send it')).toBe(true);

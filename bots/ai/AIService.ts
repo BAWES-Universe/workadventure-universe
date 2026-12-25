@@ -7063,6 +7063,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     await approvals.onPersonMessage(botId, spaceName, person, message);
                     return false;
                 }
+                // Their tap ended the card while these words were being looked at: there is nothing left to tell them to tap
+                if (!approvals.waitingLabel(botId, spaceName, person)) return false;
             }
             let yes = false;
             try {

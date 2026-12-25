@@ -53,6 +53,8 @@ const MAX_CARDS = 2000;
 /** How long after an edit that takes "say yes" off a card failed it is sent again, longer each time, and how often. */
 const UNSAY_AGAIN_MS = 5_000;
 const UNSAY_TRIES = 5;
+/** The longest a question asked again waits for its card's edit before it is said. */
+const AGAIN_DRAW_WAIT_MS = 1_000;
 /** The longest how a card ended waits for the line that says the bot asks (a reply that never says it must not hold it back). */
 const ASK_LINE_WAIT_MS = 20_000;
 
@@ -155,6 +157,14 @@ export interface ApprovalDeps {
     /** Where a direct chat's words that must not stay (ProposeInput.unsaved) are taken out again (PrivateWords). */
     privateWords?: { chat: PrivateWordsChat; store?: PrivateWordsStore };
     now?: () => number;
+}
+
+/** The "Start a new job?" card as the chat takes it (DmReply.newJob). */
+export interface NewJobCard {
+    title: string;
+    running?: string;
+    ask?: boolean;
+    sayYes?: boolean;
 }
 
 /** `typed`: asked by a typed line while its person was alone; its lines are theirs alone, and the rest is as for any typed card. */
@@ -261,6 +271,13 @@ interface Card {
     lineTitle?: string;
 }
 
+/** Waits for `work`, but no longer than `ms`: it goes on by itself after that. */
+async function waitAtMost(work: Promise<unknown>, ms: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([work, new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
+    clearTimeout(timer);
+}
+
 /** A card of the built-in file actions (a job that uses the person's file, the computer being off for it): its words name the file, the job and the brief. */
 const isFileCard = (card: Card): boolean => card.facts.action.toolFingerprint === COMPUTER_FILE_JOB_FINGERPRINT || card.facts.action.toolFingerprint === COMPUTER_FILE_OFF_FINGERPRINT;
 
@@ -350,7 +367,7 @@ export class ToolApprovals {
     /** Who said no or wait after their last spoken yes (by SpokenAsks.key): what that yes has not started yet is not started. */
     private readonly calledOffSince = new Set<string>();
     /** The "Start a new job?" cards in direct chats that still say a yes starts it, by SpokenAsks.key. `takeBack`: the edit that stops one saying so. */
-    private readonly jobCards = new Map<string, { cardId: string; takeBack: Record<string, unknown> }>();
+    private readonly jobCards = new Map<string, { cardId: string; takeBack: Record<string, unknown>; offer?: NewJobCard }>();
     private readonly words?: PrivateWords;
     /** How long after the question a yes may begin. */
     private readonly yesWaitMs: number;
@@ -501,9 +518,6 @@ export class ToolApprovals {
                 if (decision.workflowUnchecked && !decision.coversWorkflows && !this.dispatching.has(sameCard.facts.action.id) && sameCard.waiting && !sameCard.closing && !sameCard.facts.lines.some((line) => line.text === WORKFLOW_UNCHECKED_LINE)) {
                     sameCard.facts = { ...sameCard.facts, lines: withWorkflowLine(sameCard.facts.lines, false, true) };
                     await this.redraw(sameCard.facts.action.id, sameCard, undefined);
-                    // A tap that settled the card while this edit was on its way: the chat may have taken the edit last, so it shows the card's real state again.
-                    // Not while the tool is still running: the end of that run draws the card, and no answer is known yet
-                    if (!sameCard.waiting && !this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined, sameCard.lastAnswer).catch(() => undefined);
                 }
                 // Drawn again each time it is asked aloud: a game offers "say yes" only on a card written during the call it is in
                 if (again?.kept && sameCard.waiting && !sameCard.closing && !this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined);
@@ -788,9 +802,10 @@ export class ToolApprovals {
     /**
      * A line this person said out loud while they are asked about a card. `yes`: it approves that card, as their tap would, once.
      * The card must be the one asked about, unchanged and still waiting, with none shown to them since they heard the question.
-     * `again`: the words to say back instead, the question once more or that they should tap. Never throws.
+     * `again`: the words to say back instead, the question once more or that they should tap. `newJob`: the "Start a new job?" card
+     * to send after those words. Never throws.
      */
-    async spokenAnswer(botId: string, roomId: string, person: Asker, words: string, heard: Heard): Promise<SpokenVerdict['kind'] | { again: string } | { computer: ComputerYes }> {
+    async spokenAnswer(botId: string, roomId: string, person: Asker, words: string, heard: Heard): Promise<SpokenVerdict['kind'] | { again: string; newJob?: NewJobCard } | { computer: ComputerYes }> {
         const key = SpokenAsks.key(botId, roomId, person.uuid);
         const asked = this.spokenAsks.get(key);
         if (!asked) return 'none';
@@ -821,9 +836,22 @@ export class ToolApprovals {
         // No yes counts for this card any more, so it stops saying that one does
         if (verdict.kind === 'no' || verdict.kind === 'tap' || verdict.kind === 'dropped') await this.unsay(botId, roomId, person);
         if (verdict.kind === 'again') {
-            // Written again: a game offers "say yes" only on a card written during the call that is on, which may be a new one
-            if (card?.facts.sayYes) await this.redraw(asked.cardId, card, undefined);
-            return { again: verdict.question };
+            // Written again: a game offers "say yes" only on a card written during the call that is on, which may be a new one.
+            // The words are not held on a slow edit
+            if (card?.facts.sayYes) await waitAtMost(this.redraw(asked.cardId, card, undefined), AGAIN_DRAW_WAIT_MS);
+            // A tap or a typed line may have ended it meanwhile: what is done or declined is not asked about again
+            const open = this.spokenAsks.get(key)?.cardId === asked.cardId && (!card || (card.waiting && !card.closing && !this.dispatching.has(asked.cardId)));
+            if (!open) {
+                if (this.spokenAsks.get(key)?.cardId === asked.cardId) this.spokenAsks.drop(key);
+                return 'none';
+            }
+            const job = this.jobCards.get(key);
+            if (!job?.offer || job.cardId !== asked.cardId) return { again: verdict.question };
+            // The game shows the new job card only while it is the newest message, so it goes out again after the words, and the
+            // one before stops saying that a yes starts it
+            this.jobCards.delete(key);
+            void this.sendTakeBack(botId, roomId, job.takeBack);
+            return { again: verdict.question, newJob: { ...job.offer, sayYes: true } };
         }
         if (verdict.kind === 'tap') return { again: verdict.line };
         if (verdict.kind === 'yes') {
@@ -850,13 +878,14 @@ export class ToolApprovals {
 
     /**
      * A "Start a new job?" card went into a direct chat saying a yes starts the job it names (`title`, as on the card). It is kept
-     * to be taken back with `takeBack` once no yes does, at once when none does already. Never throws.
+     * to be taken back with `takeBack` once no yes does, at once when none does already. `offer`: the card, sent again when its
+     * question is asked again. Never throws.
      */
-    async jobCardSaysYes(botId: string, roomId: string, person: Asker, title: string, takeBack: Record<string, unknown>): Promise<void> {
+    async jobCardSaysYes(botId: string, roomId: string, person: Asker, title: string, takeBack: Record<string, unknown>, offer?: NewJobCard): Promise<void> {
         const key = SpokenAsks.key(botId, roomId, person.uuid);
         const ask = this.spokenAsks.get(key);
         const cardId = ask?.then?.kind === 'newJob' && hideSecrets(ask.then.title) === title ? ask.cardId : '';
-        this.jobCards.set(key, { cardId, takeBack });
+        this.jobCards.set(key, { cardId, takeBack, ...(offer ? { offer } : {}) });
         if (this.jobCards.size > MAX_CARDS) this.jobCards.delete(this.jobCards.keys().next().value as string);
         await this.unsay(botId, roomId, person);
     }
@@ -963,7 +992,14 @@ export class ToolApprovals {
         if (!answer && card.facts.sayYes && !card.saidYes && !this.yesCounts(id, card.facts.action.revision, card.botId, card.roomId, card.person)) card.facts = { ...card.facts, sayYes: false, pay: undefined };
         // What it ended with, for a person who comes back to the bubble (#1658)
         card.lastAnswer = answer;
-        const ask: AskField = buildAsk(card.facts, this.now(), answer);
+        const shown = await this.put(id, card, buildAsk(card.facts, this.now(), answer), answer !== undefined);
+        // A tap settled the card while this edit of the waiting card was on its way: the chat may have taken it last, so the
+        // ending is drawn again. With no ending drawn yet, the one still to come follows this edit
+        if (!answer && !card.waiting && card.lastAnswer) await this.redraw(id, card, undefined, card.lastAnswer);
+        return shown;
+    }
+
+    private async put(id: string, card: Card, ask: AskField, ended: boolean): Promise<boolean> {
         try {
             if (card.eventId) {
                 await this.sendCard(card, ask, true);
@@ -975,7 +1011,7 @@ export class ToolApprovals {
         } catch (error) {
             console.warn(`[ToolApprovals] Could not update the card ${id}:`, errorText(error));
             // How it ended is still owed to the person: when only the edit failed, it goes in the same private chat as a new notice. Taken as shown only once the chat gives back an event id for it
-            if (answer !== undefined && card.eventId && !card.nearby) {
+            if (ended && card.eventId && !card.nearby) {
                 try {
                     card.eventId = await this.sendCard(card, ask, false);
                     return true;

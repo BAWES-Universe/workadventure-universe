@@ -73,7 +73,7 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
             return reply(botId, person, text, attachments, hooks);
         }
         // A plain yes to the question the Brick asked out loud is used up here: the model never reads it, so nothing runs twice
-        let askedAgain: string | undefined;
+        let askedAgain: DmReply | undefined;
         // What a yes to a question about the computer goes on into the turn as, and what is still being done on an earlier yes
         let carried: Pick<DmReplyHooks, 'saidYes' | 'newJobAsked' | 'runningOutLoud'> = {};
         if (spoken && !hooks.note && asks && hooks.roomId) {
@@ -83,7 +83,7 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
             });
             if (verdict === 'yes') return { text: '', media: [], answeredTogether: true };
             if (typeof verdict === 'object') {
-                if ('again' in verdict) askedAgain = verdict.again;
+                if ('again' in verdict) askedAgain = { text: verdict.again, media: [], ...(verdict.newJob ? { newJob: verdict.newJob } : {}) };
                 else carried = { saidYes: verdict.computer, ...(verdict.computer.kind === 'newJob' ? { newJobAsked: { title: verdict.computer.title } } : {}) };
             }
             const running = asks.runningOutLoud?.(botId, hooks.roomId, person) ?? [];
@@ -110,7 +110,7 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
             if (turn && (await within(answer.readItAll ? turn.say(answer.text, answer.mood, true) : turn.say(answer.text, answer.mood), SAID_WAIT_MS))) answer.spokenInCall = true;
         };
         try {
-            const answer: DmReply | null = askedAgain ? { text: askedAgain, media: [] } : await reply(botId, person, text, attachments, { ...hooks, ...carried, onMoreWords: () => turn?.moreWords(), sayAnswer: say });
+            const answer: DmReply | null = askedAgain ?? await reply(botId, person, text, attachments, { ...hooks, ...carried, onMoreWords: () => turn?.moreWords(), sayAnswer: say });
             if (answer) await say(answer);
             return answer;
         } finally {

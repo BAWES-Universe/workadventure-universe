@@ -164,6 +164,17 @@ describe("the card pinned above the message box", () => {
         });
         tapDoIt();
         expect(answerBotAsk).toHaveBeenCalledTimes(1);
+
+        // Paged to the other card, then this one is asked aloud again: it takes over
+        older.set({ ...card("older", true), receivedAt: 1 });
+        await tick();
+        target.querySelector<HTMLElement>('[data-testid="botAskNext"]')?.click();
+        await vi.waitFor(() => expect(pinned()).toBe("Card asked"));
+        older.set({ ...card("older", true), receivedAt: 2 });
+        await vi.waitFor(() => expect(pinned()).toBe("Card older"));
+        // The paging was forgotten, so the pager moves on from here as before
+        target.querySelector<HTMLElement>('[data-testid="botAskNext"]')?.click();
+        await vi.waitFor(() => expect(pinned()).toBe("Card asked"));
         view.$destroy();
     });
 });

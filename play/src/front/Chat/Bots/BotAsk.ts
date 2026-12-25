@@ -374,19 +374,31 @@ export function shownAskPosition(
 /**
  * `shownAskPosition` for one timeline, remembering the card it shows because it was asked aloud: it stays on show when it no
  * longer says so ("Check the card and tap"), so it never gives way under the person's finger to another one. It gives way
- * when it ends, when the person pages away, and to a card that is asked aloud after it.
+ * when it ends, when the person pages away, and to a card that is asked aloud after it: one that starts to say yes, or that
+ * the bot wrote again saying so (`writtenAt`, in the same order). That one takes over from a card the person paged to as
+ * well, and `unpage` is told to forget the paging.
  */
-export function askPin(): (
+export function askPin(
+    unpage: () => void = () => undefined
+): (
     waitingIds: readonly string[],
     pagedToId: string | undefined,
-    saysYes: readonly boolean[]
+    saysYes: readonly boolean[],
+    writtenAt?: readonly (number | undefined)[]
 ) => number {
     let held: string | undefined;
     let saidYes = new Set<string>();
-    return (waitingIds, pagedToId, saysYes) => {
-        const saying = waitingIds.filter((_, i) => saysYes[i]);
-        held = saying.filter((id) => !saidYes.has(id)).pop() ?? held;
-        saidYes = new Set(saying);
+    return (waitingIds, pagedToId, saysYes, writtenAt = []) => {
+        const saying = waitingIds.flatMap((id, i) =>
+            saysYes[i] ? [{ id, asked: `${writtenAt[i] ?? ""} ${id}` }] : []
+        );
+        const askedNow = saying.filter(({ asked }) => !saidYes.has(asked)).pop()?.id;
+        saidYes = new Set(saying.map(({ asked }) => asked));
+        if (askedNow !== undefined) {
+            held = askedNow;
+            if (pagedToId !== undefined) unpage();
+            pagedToId = undefined;
+        }
         const paged = pagedToId !== undefined && waitingIds.includes(pagedToId);
         const at = shownAskPosition(waitingIds, pagedToId, saysYes, held);
         held = !paged && (saysYes[at] || waitingIds[at] === held) ? waitingIds[at] : undefined;

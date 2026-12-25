@@ -648,11 +648,12 @@
     }
     // Which waiting card is on show: the one last asked aloud, else the oldest, unless the person paged to another
     let pagedToAskId: string | undefined;
-    const pinnedAsk = askPin();
+    const pinnedAsk = askPin(() => (pagedToAskId = undefined));
     $: shownAskIndex = pinnedAsk(
         waitingAsks.map((entry) => entry.message.id),
         pagedToAskId,
-        waitingAsks.map((entry) => entry.ask.sayYes === true)
+        waitingAsks.map((entry) => entry.ask.sayYes === true),
+        waitingAsks.map((entry) => entry.ask.receivedAt)
     );
     $: shownAsk = waitingAsks[shownAskIndex];
     $: queuedSoonIndex = waitingAsks.findIndex((entry, i) => i !== shownAskIndex && closesSoon(entry.ask, askNow));

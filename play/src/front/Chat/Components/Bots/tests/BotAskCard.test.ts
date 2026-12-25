@@ -127,6 +127,26 @@ describe("the card a bot shows before it changes something", () => {
         }
     });
 
+    it.each([
+        ["gains", {}, { sayYes: true }],
+        ["loses", { sayYes: true }, {}],
+    ] as const)('takes no tap for a moment when the pinned card %s "say yes"', async (_how, before, after) => {
+        vi.useFakeTimers();
+        try {
+            await show(ask(before), { docked: true });
+            const approve = () => click(target.querySelector('[data-option="approve"]'));
+            shown?.$set({ ask: ask({ revision: 4, ...after }) });
+            await tick();
+            await approve();
+            expect(onTap).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(600);
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("takes a tap at once on the same card as the bot server changes it", async () => {
         await show(ask(), { docked: true });
         shown?.$set({ ask: ask({ revision: 4 }) });
