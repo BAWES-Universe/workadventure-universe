@@ -295,6 +295,14 @@ describe("credentials and what was handed in", () => {
     });
 });
 
+describe("a parameter name written in % codes", () => {
+    it("is read as the plain one, in error text", () => {
+        const value = "call /x?access%5Ftoken=ENCSECRET&page=2 failed";
+        const event = cleanSentryRequest({ exception: { values: [{ type: "Error", value }] } });
+        expect(event.exception.values[0].value).not.toContain("ENCSECRET");
+    });
+});
+
 describe("edge cases", () => {
     it("reads a String object wherever it is, and the Bearer scheme in any case", () => {
         const event = cleanSentryRequest({ extra: { said: [new String("bEARER abcdefgh12345678")] } });
