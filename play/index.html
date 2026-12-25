@@ -39,9 +39,11 @@
                 }
             })();
         </script>
+        <!-- `frame-src *` does not cover blob:, mail or phone addresses, so they are named: an artifact's frame inherits this
+             policy and may open them (play/src/front/Artifacts/artifactHolder.ts). -->
         <meta
             http-equiv="Content-Security-Policy"
-            content="default-src * 'unsafe-inline' 'unsafe-eval'; script-src * 'unsafe-inline' 'unsafe-eval'; connect-src data: blob: * 'unsafe-inline'; img-src * data: blob: 'unsafe-inline'; media-src * data: blob:; font-src * data: ; frame-src *; style-src * 'unsafe-inline'; worker-src 'self' blob:;" />
+            content="default-src * 'unsafe-inline' 'unsafe-eval'; script-src * 'unsafe-inline' 'unsafe-eval'; connect-src data: blob: * 'unsafe-inline'; img-src * data: blob: 'unsafe-inline'; media-src * data: blob:; font-src * data: ; frame-src * blob: mailto: tel: sms: whatsapp:; style-src * 'unsafe-inline'; worker-src 'self' blob:;" />
         <meta http-equiv="X-UA-Compatible" content="ie=edge" />
 
         <!-- TRACK CODE -->

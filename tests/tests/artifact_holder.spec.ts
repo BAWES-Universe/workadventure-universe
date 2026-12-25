@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import path from 'path';
 import { expect, test, type FrameLocator, type Page } from '@playwright/test';
 import { artifactHolderDocument, HOLDER_SANDBOX } from '../../play/src/front/Artifacts/artifactHolder';
 
@@ -31,11 +33,16 @@ parent.postMessage({ universe: "use-app", app: "shop", request: "r1", session: "
 
 const OTHER = 'https://other.artifact.test';
 
+/** The policy of the game's own page, which the holder (a `srcdoc` frame) inherits: read from the page itself. */
+const GAME_POLICY = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(
+    readFileSync(path.join(__dirname, '../../play/index.html'), 'utf8')
+)?.[1];
+
 async function openInHolder(page: Page, body = PAGE) {
     await page.route(`${GAME}/**`, (route) =>
         route.fulfill({
             contentType: 'text/html',
-            body: `<!doctype html><title>Game</title><script>
+            body: `<!doctype html><meta http-equiv="Content-Security-Policy" content="${GAME_POLICY}"><title>Game</title><script>
 window.heard = [];
 addEventListener("message", function (event) {
     var frame = document.getElementById("holder");
@@ -125,6 +132,12 @@ test.describe('Artifact holder page', () => {
     });
 
     for (const [what, body, button, shows] of [
+        [
+            'a mail address',
+            `<button onclick="location.href='mailto:a@b.test'">Write</button><p>Dinner</p>`,
+            'Write',
+            'Dinner',
+        ],
         ['a phone address', `<button onclick="location.href='tel:+100'">Call</button><p>Dinner</p>`, 'Call', 'Dinner'],
         [
             'a page it made itself, which keeps the lock',
