@@ -483,7 +483,6 @@ async function shutdown(signal: string) {
         stopBrickListening?.();
         brickRunner?.stop();
         computerReports?.stop();
-        websiteBrick?.stop();
         
         // Stop movement analysis
         stopMovementAnalysis();
@@ -501,6 +500,7 @@ async function shutdown(signal: string) {
             matrixRouter ? matrixRouter.settle(DM_SHUTDOWN_GRACE_MS) : true,
             matrixBridge ? matrixBridge.stop(DM_SHUTDOWN_GRACE_MS) : true,
             chatPurges?.stop(DM_SHUTDOWN_GRACE_MS),
+            websiteBrick?.stop(DM_SHUTDOWN_GRACE_MS),
         ]);
         if (!settled || !drained) {
             console.warn('[BotServer] Some direct messages were still being answered at shutdown');
@@ -535,6 +535,7 @@ async function start() {
         const websiteBridge = matrixBridge;
         let websiteReader: DmReplyService | undefined;
         websiteBrick = new WebsiteBrickService(adminApiService, {
+            store: () => botRegistry.evidenceClient(),
             say: websiteBridge ? (botId, matrixUserId, text, transactionId, extra) => websiteBridge.speakInDirectChat(botId, matrixUserId, text, transactionId, extra) : null,
             readFiles: (text, files, readChars) => (websiteReader ??= new DmReplyService(botManager)).readCheckedFiles(text, files, readChars),
         });

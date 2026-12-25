@@ -26,6 +26,7 @@
             data-testid={first.testId}
             aria-label={first.label}
             value={one}
+            readonly={busy}
             on:input={(e) => (one = e.currentTarget.value)}
         />
         {first.unit}
@@ -36,6 +37,7 @@
             data-testid={second.testId}
             aria-label={second.label}
             value={two}
+            readonly={busy}
             on:input={(e) => (two = e.currentTarget.value)}
         />
         {second.unit}

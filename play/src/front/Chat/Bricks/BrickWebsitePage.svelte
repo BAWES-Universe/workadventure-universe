@@ -487,6 +487,7 @@
                         aria-label={$LL.chat.brick.website.instructions()}
                         maxlength="100000"
                         bind:value={text}
+                        readonly={busy}
                     />
                     <div class="bw-acts">
                         <button type="submit" class="bw-small go" data-testid="websiteSave" disabled={busy}
@@ -526,6 +527,7 @@
                         dir="ltr"
                         data-testid="websitePages"
                         bind:value={text}
+                        readonly={busy}
                     />
                     {#each notes as _, index (index)}
                         <label class="bw-label" for="bw-note-{index}"
@@ -539,6 +541,7 @@
                             maxlength="20000"
                             data-testid="websiteNote"
                             bind:value={notes[index]}
+                            readonly={busy}
                         />
                         <button
                             type="button"
@@ -643,6 +646,7 @@
                         placeholder={view.defaultCompanyName}
                         data-testid="websiteCompany"
                         bind:value={text}
+                        readonly={busy}
                     />
                     <div class="bw-acts">
                         <button type="submit" class="bw-small go" data-testid="websiteSave" disabled={busy}
@@ -673,6 +677,7 @@
                         aria-label={$LL.chat.brick.website.hello()}
                         data-testid="websiteHello"
                         bind:value={text}
+                        readonly={busy}
                     />
                     <div class="bw-acts">
                         <button type="submit" class="bw-small go" data-testid="websiteSave" disabled={busy}
@@ -707,6 +712,7 @@
                         dir="auto"
                         data-testid="websiteQuestions"
                         bind:value={text}
+                        readonly={busy}
                     />
                     <div class="bw-acts">
                         <button type="submit" class="bw-small go" data-testid="websiteSave" disabled={busy}
@@ -737,6 +743,7 @@
                         maxlength="60"
                         data-testid="websiteLinkLabel"
                         bind:value={text}
+                        readonly={busy}
                     />
                     <label class="bw-label" for="bw-link-url">{$LL.chat.brick.website.linkUrl()}</label>
                     <input
@@ -747,6 +754,7 @@
                         placeholder="https://"
                         data-testid="websiteLinkUrl"
                         bind:value={second}
+                        readonly={busy}
                     />
                     <div class="bw-acts">
                         <button type="submit" class="bw-small go" data-testid="websiteSave" disabled={busy}
@@ -777,6 +785,7 @@
                         aria-label={$LL.chat.brick.website.privacy()}
                         data-testid="websitePrivacy"
                         bind:value={text}
+                        readonly={busy}
                     />
                     <div class="bw-acts">
                         <button type="submit" class="bw-small go" data-testid="websiteSave" disabled={busy}

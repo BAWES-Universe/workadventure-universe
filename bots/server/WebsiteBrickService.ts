@@ -47,7 +47,21 @@ export interface WebsiteAnswer {
 /** Says something in the owner's own chat with their Brick; null where direct messages are off on this server. */
 export type WebsiteSay = (botId: string, matrixUserId: string, text: string, transactionId: string, extra?: { files?: AttachedFile[] }) => Promise<ComputerSpoke>;
 
+/** The part of the shared store that keeps what Orbit has not taken yet, across restarts. */
+export interface WebsiteKept {
+    hGetAll(key: string): Promise<Record<string, string>>;
+    hSet(key: string, field: string, value: string): Promise<unknown>;
+    hDel(key: string, field: string): Promise<unknown>;
+}
+
+export const UNREPORTED_KEY = 'website:unreported';
+export const UNCLOSED_KEY = 'website:unclosed';
+/** How long a reply waits for the shared store before going on with what it holds in memory. */
+const STORE_WAIT_MS = 1000;
+
 export interface WebsiteBrickDeps {
+    /** The shared store while it is up; without one, what is waiting lasts as long as this server does. */
+    store?: () => WebsiteKept | null;
     say: WebsiteSay | null;
     /** The text every bot reads for files, from bytes already in hand, and the pictures for a model that sees them. */
     readFiles(text: string, files: { url: string; type: string; bytes: ArrayBuffer }[], readChars: number): Promise<{ text: string; images: string[] }>;
@@ -70,10 +84,13 @@ const FAILED: WebsiteAnswer = { status: 502, body: { error: 'Could not answer ju
 type ReplyResult = { failed: boolean; text: string; called: boolean; attempt?: string };
 type UsageReport = Parameters<AdminApiService['trackAIUsage']>[0];
 
-/** Sets one entry and drops the oldest past the bound. */
-function keepBounded<T>(map: Map<string, T>, key: string, value: T): void {
+/** Sets one entry and drops the oldest past the bound; the key of the one dropped. */
+function keepBounded<T>(map: Map<string, T>, key: string, value: T): string | undefined {
     map.set(key, value);
-    if (map.size > UNCLOSED_MAX) map.delete(map.keys().next().value!);
+    if (map.size <= UNCLOSED_MAX) return undefined;
+    const oldest = map.keys().next().value!;
+    map.delete(oldest);
+    return oldest;
 }
 
 export class WebsiteBrickService {
@@ -83,6 +100,8 @@ export class WebsiteBrickService {
     private readonly clock: () => Date;
     private timer: ReturnType<typeof setInterval> | undefined;
     private ticking = false;
+    /** Turns under way, which shutting down waits for. */
+    private readonly answering = new Set<Promise<unknown>>();
     /** What came of replies Orbit could not be told about yet, by attempt: closing one twice changes nothing there. */
     private readonly unclosed = new Map<string, { turnId: string; result: ReplyResult }>();
     /** Usage Orbit did not acknowledge, under the report's own id: Orbit records one id once, however often it is sent. */
@@ -103,9 +122,12 @@ export class WebsiteBrickService {
         const uploads = ask.files.length > 0;
         if (uploads && this.withUploads >= this.uploadsAtOnce) return { status: 200, body: { busy: true } };
         if (uploads) this.withUploads++;
+        const turn = this.turn(ask);
+        this.answering.add(turn);
         try {
-            return await this.turn(ask);
+            return await turn;
         } finally {
+            this.answering.delete(turn);
             if (uploads) this.withUploads--;
         }
     }
@@ -142,23 +164,71 @@ export class WebsiteBrickService {
     }
 
     private async close(turnId: string, result: ReplyResult): Promise<void> {
-        if ((await this.admin.finishWebsiteTurn(turnId, result)) !== false) return;
-        keepBounded(this.unclosed, result.attempt ?? turnId, { turnId, result });
+        const id = result.attempt ?? turnId;
+        // Written down before it is sent: a restart in between sends it again, and closing twice changes nothing
+        await this.written((store) => store.hSet(UNCLOSED_KEY, id, JSON.stringify({ turnId, result })));
+        if ((await this.admin.finishWebsiteTurn(turnId, result)) !== false) return this.taken(UNCLOSED_KEY, id);
+        const dropped = keepBounded(this.unclosed, id, { turnId, result });
+        if (dropped) await this.taken(UNCLOSED_KEY, dropped);
     }
 
     /** One report; kept to be sent again, under the same id, until Orbit says it has it. */
     private async record(report: UsageReport): Promise<void> {
-        if ((await this.admin.trackAIUsage(report)) === false) keepBounded(this.unreported, report.eventId!, report);
+        const id = report.eventId!;
+        await this.written((store) => store.hSet(UNREPORTED_KEY, id, JSON.stringify(report)));
+        if ((await this.admin.trackAIUsage(report)) !== false) return this.taken(UNREPORTED_KEY, id);
+        const dropped = keepBounded(this.unreported, id, report);
+        if (dropped) await this.taken(UNREPORTED_KEY, dropped);
     }
 
-    /** What Orbit could not be told: the next round tries again, and one that keeps failing goes to the back, behind the others. */
-    private async retry<T>(waiting: Map<string, T>, send: (one: T) => Promise<boolean | void>): Promise<void> {
+    private async taken(key: string, id: string): Promise<void> {
+        await this.written((store) => store.hDel(key, id));
+    }
+
+    /** One write to the shared store. A store that is away or silent never holds a reply up: what waits stays in memory. */
+    private async written(write: (store: WebsiteKept) => Promise<unknown>): Promise<void> {
+        const store = this.deps.store?.();
+        if (!store) return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const done = write(store);
+            done.catch(() => undefined);
+            await Promise.race([done, new Promise((resolve) => (timer = setTimeout(resolve, STORE_WAIT_MS)))]);
+        } catch (error) {
+            console.warn('[WebsiteBrick] Could not write down what is waiting:', error instanceof Error ? error.message : error);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    /** What an earlier run of this server wrote down and Orbit never took. */
+    private async restore<T>(key: string, waiting: Map<string, T>): Promise<void> {
+        await this.written(async (store) => {
+            for (const [id, text] of Object.entries(await store.hGetAll(key))) {
+                if (waiting.has(id) || waiting.size >= UNCLOSED_MAX) continue;
+                try {
+                    waiting.set(id, JSON.parse(text) as T);
+                } catch {
+                    await store.hDel(key, id);
+                }
+            }
+        });
+    }
+
+    /** What Orbit could not be told: every one is tried, unless several in a row fail, which means Orbit is away. */
+    private async retry<T>(key: string, waiting: Map<string, T>, send: (one: T) => Promise<boolean | void>): Promise<void> {
+        await this.restore(key, waiting);
+        let failed = 0;
         for (const [id, one] of [...waiting]) {
             const told = await send(one);
             waiting.delete(id);
             if (told === false) {
+                // To the back, behind the others
                 waiting.set(id, one);
-                return;
+                if (++failed >= 3) return;
+            } else {
+                failed = 0;
+                await this.taken(key, id);
             }
         }
     }
@@ -329,8 +399,8 @@ export class WebsiteBrickService {
         if (this.ticking) return;
         this.ticking = true;
         try {
-            await this.retry(this.unreported, (report) => this.admin.trackAIUsage(report));
-            await this.retry(this.unclosed, ({ turnId, result }) => this.admin.finishWebsiteTurn(turnId, result));
+            await this.retry(UNREPORTED_KEY, this.unreported, (report) => this.admin.trackAIUsage(report));
+            await this.retry(UNCLOSED_KEY, this.unclosed, ({ turnId, result }) => this.admin.finishWebsiteTurn(turnId, result));
             if (!this.deps.say) return;
             const outbox = await this.admin.websiteOutbox();
             for (const delivery of outbox.handoffs) await this.deliver(delivery);
@@ -350,7 +420,12 @@ export class WebsiteBrickService {
         this.timer.unref?.();
     }
 
-    stop(): void {
+    /** Stops the rounds and waits, up to the grace, for the turns under way to be written down and told. */
+    async stop(graceMs = 0): Promise<void> {
         if (this.timer) clearInterval(this.timer);
+        if (!this.answering.size) return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([Promise.allSettled([...this.answering]), new Promise((resolve) => (timer = setTimeout(resolve, graceMs)))]);
+        clearTimeout(timer);
     }
 }

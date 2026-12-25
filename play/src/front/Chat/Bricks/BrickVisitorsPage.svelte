@@ -65,14 +65,19 @@
             .finally(() => (readingMore = false));
     }
 
+    /** How many "carry on" have gone through: a chat read that crossed one is out of date. */
+    let carried = 0;
+
     async function open(id: string) {
         const mine = ++look;
+        const carriedBefore = carried;
         openId = id;
         chat = undefined;
         chatProblem = "";
         try {
             const read = visitorChat(await botApiService.getBrickWebsiteChat(botId, id));
             if (mine !== look) return;
+            if (carried !== carriedBefore) return open(id);
             chat = read;
             now = Date.now();
         } catch (error) {
@@ -95,9 +100,11 @@
         if (busy) return;
         busy = true;
         chatProblem = "";
+        const view = look;
         botApiService
             .carryOnBrickWebsiteChat(botId, id)
             .then(() => {
+                carried += 1;
                 if (chat?.id === id) chat = { ...chat, asking: false };
                 rows = rows.map((row) => (row.id === id ? { ...row, asking: false } : row));
                 // The row on the Brick page counts who still asks
@@ -105,7 +112,8 @@
             })
             .catch((error: unknown) => {
                 console.warn("Could not let the Brick carry on", error);
-                chatProblem = $LL.chat.brick.website.saveFailed();
+                // Said only where it was asked: another chat may be open by now
+                if (view === look) chatProblem = $LL.chat.brick.website.saveFailed();
             })
             .finally(() => (busy = false));
     }

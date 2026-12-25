@@ -163,6 +163,8 @@ export function brickWebsite(brickId: string): BrickWebsite {
     let saved = 0;
     let saving = 0;
     let readAgain = false;
+    // Two saves crossed: the earlier answer is not shown, so what Orbit holds is read once both are done
+    let crossed = false;
     const checked = (answer: unknown): WebsiteView => {
         if (!isWebsiteView(answer)) throw new Error("Orbit answered with no website settings");
         return answer;
@@ -198,6 +200,7 @@ export function brickWebsite(brickId: string): BrickWebsite {
         load,
         save: async (change) => {
             const mine = ++saved;
+            if (saving > 0) crossed = true;
             saving += 1;
             try {
                 const view = checked(await botApiService.saveBrickWebsite(brickId, change));
@@ -205,8 +208,9 @@ export function brickWebsite(brickId: string): BrickWebsite {
                 return view;
             } finally {
                 saving -= 1;
-                if (saving === 0 && readAgain) {
+                if (saving === 0 && (readAgain || crossed)) {
                     readAgain = false;
+                    crossed = false;
                     load().catch((error) => console.error(error));
                 }
             }

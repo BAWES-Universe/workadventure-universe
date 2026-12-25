@@ -10,7 +10,7 @@ import express from 'express';
 
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 
-import { WebsiteBrickService, type WebsiteSay } from '../server/WebsiteBrickService';
+import { WebsiteBrickService, type WebsiteKept, type WebsiteSay } from '../server/WebsiteBrickService';
 import { registerWebsiteBrickRoutes, visitorAddress } from '../server/websiteBrickRoutes';
 import type { WebsiteClaim, WebsiteDelivery, WebsiteHandoffClaim, WebsiteTurnClaimed } from '../server/AdminApiService';
 
@@ -41,7 +41,7 @@ const CLAIMED: WebsiteTurnClaimed = {
 };
 const DELIVERY: WebsiteDelivery = { requestId: 'req-00000001', botId: 'brick-1', matrixUserId: '@owner:test', text: 'A visitor asked for a person.', transactionId: 'website-handoff:req-00000001', files: [] };
 
-function make(options: { claim?: WebsiteClaim; handoff?: WebsiteHandoffClaim; say?: WebsiteSay | null; answer?: string; error?: string } = {}) {
+function make(options: { claim?: WebsiteClaim; handoff?: WebsiteHandoffClaim; say?: WebsiteSay | null; answer?: string; error?: string; store?: () => WebsiteKept | null } = {}) {
     const order: string[] = [];
     const admin = {
         claimWebsiteTurn: vi.fn(async () => (order.push('claim'), options.claim ?? { claim: CLAIMED })),
@@ -57,7 +57,7 @@ function make(options: { claim?: WebsiteClaim; handoff?: WebsiteHandoffClaim; sa
     const providers = { getOrCreateProvider: vi.fn((..._args: unknown[]) => ({ isReady: () => true, generate })) };
     const readFiles = vi.fn(async (text: string) => ({ text: `${text}\n[school report]`, images: [] as string[] }));
     const say = options.say === undefined ? vi.fn(async (..._args: Parameters<WebsiteSay>) => ({ ok: true as const, eventId: '$1' })) : options.say;
-    const service = new WebsiteBrickService(admin as never, { say, readFiles, providers: providers as never });
+    const service = new WebsiteBrickService(admin as never, { say, readFiles, providers: providers as never, ...(options.store ? { store: options.store } : {}) });
     return { admin, generate, providers, readFiles, say, service, order };
 }
 
@@ -175,6 +175,45 @@ describe('A reply that stalls, and an Orbit that cannot be told', () => {
 });
 
 describe('What Orbit did not take is sent again', () => {
+    function sharedStore(): WebsiteKept & { kept: Map<string, Map<string, string>> } {
+        const kept = new Map<string, Map<string, string>>();
+        const of = (key: string) => kept.get(key) ?? kept.set(key, new Map()).get(key)!;
+        return {
+            kept,
+            hGetAll: async (key) => Object.fromEntries(of(key)),
+            hSet: async (key, field, value) => of(key).set(field, value),
+            hDel: async (key, field) => of(key).delete(field),
+        };
+    }
+
+    it('survives a restart: the next server sends what the last one could not, and forgets it once taken', async () => {
+        const store = sharedStore();
+        const before = make({ store: () => store });
+        before.admin.trackAIUsage.mockResolvedValue(false as never);
+        before.admin.finishWebsiteTurn.mockResolvedValue(false as never);
+        await before.service.reply(ask());
+        await before.service.stop(100);
+        expect(store.kept.get('website:unreported')?.size).toBe(1);
+        expect(store.kept.get('website:unclosed')?.size).toBe(1);
+
+        const after = make({ store: () => store });
+        after.admin.websiteOutbox.mockResolvedValue({ handoffs: [], told: [] });
+        await after.service.tick();
+        expect(after.admin.trackAIUsage).toHaveBeenCalledWith(before.admin.trackAIUsage.mock.calls[0][0]);
+        expect(after.admin.finishWebsiteTurn).toHaveBeenCalledWith(...before.admin.finishWebsiteTurn.mock.calls[0]);
+        expect(store.kept.get('website:unreported')?.size).toBe(0);
+        expect(store.kept.get('website:unclosed')?.size).toBe(0);
+    });
+
+    it('waits for the reply under way before it stops, and a store that is silent holds nothing up', async () => {
+        const silent = { hGetAll: () => new Promise<never>(() => undefined), hSet: () => new Promise<never>(() => undefined), hDel: () => new Promise<never>(() => undefined) };
+        const { service, admin } = make({ store: () => silent });
+        const answered = service.reply(ask());
+        await service.stop(10_000);
+        expect(admin.finishWebsiteTurn).toHaveBeenCalled();
+        expect((await answered).status).toBe(200);
+    }, 15_000);
+
     it('keeps a usage report under one id until Orbit has it', async () => {
         const { service, admin, generate } = make();
         admin.trackAIUsage.mockResolvedValueOnce(false as never);
