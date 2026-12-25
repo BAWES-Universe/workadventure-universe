@@ -52,8 +52,9 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
             const uuid = account();
             if (!uuid) return;
             const unsent = read(keyOf(uuid));
-            if (block === undefined) delete unsent[who];
-            else unsent[who] = { block, at: Date.now() };
+            // A choice made again goes to the end: the next page sends them in the order chosen
+            delete unsent[who];
+            if (block !== undefined) unsent[who] = { block, at: Date.now() };
             write(keyOf(uuid), unsent);
         },
         sent(who, block) {

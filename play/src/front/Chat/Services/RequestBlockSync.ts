@@ -38,7 +38,7 @@ export function startRequestBlockSync(
 ): RequestBlockSync {
     /** What was chosen here, per person, until a list agrees: it wins over a list read before Orbit took it. */
     const chosen = new Map<string, boolean>();
-    /** Choices Orbit has not answered yet (not connected, or the call failed), oldest first: the last one must win. */
+    /** Choices Orbit has not answered yet (not connected, or the call failed), oldest first, and sent in that order. */
     const unsent = new Set<string>();
     /** The same for the chat Blocks that were there when the page loaded: they wait for the choices made now. */
     const unsentSaved = new Set<string>();
@@ -99,9 +99,10 @@ export function startRequestBlockSync(
 
     async function sendInTurn(): Promise<void> {
         limited = false;
-        const failed = new Set<string>();
+        // Strictly in the order chosen. One person can be named twice (chat address, account id), so a later choice must
+        // never overtake an earlier one that did not get through: its retry would undo the later one.
         for (;;) {
-            const who = [...unsent, ...unsentSaved].find((one) => !failed.has(one));
+            const who = [...unsent, ...unsentSaved][0];
             if (who === undefined) break;
             const block = chosen.get(who) === true;
             if (settledElsewhere(who, block)) {
@@ -123,9 +124,8 @@ export function startRequestBlockSync(
                 // Chosen again in another tab, which tells Orbit itself
                 if (settledElsewhere(who, block)) leaveToList(who);
             } catch (e) {
-                failed.add(who);
                 limited = e instanceof Error && e.message === "rate_limited";
-                if (limited) break;
+                break;
             }
         }
     }

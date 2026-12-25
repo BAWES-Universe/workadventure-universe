@@ -303,4 +303,25 @@ describe("startRequestBlockSync", () => {
         expect(second.act.mock.calls).toEqual([["@lina:chat", "block_requests"]]);
         second.sync.stop();
     });
+
+    it("never lets an earlier choice that failed go after a later one, also under the other name", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const { state, act, blocks, sync } = setup();
+        act.mockRejectedValueOnce(new Error("not connected"));
+        const ignored = writable<string[]>([]);
+        sync.watchChatBlocks(ignored);
+        // The same person: lifted in the chat, then blocked from their card
+        blocks.blackList("@omar:chat");
+        await settle();
+        blocks.cancelBlackList("@omar:chat");
+        blocks.blackList("omar");
+        state.set(ready([]));
+        await settle();
+        await settle();
+        expect(act.mock.calls.slice(-2)).toEqual([
+            ["@omar:chat", "unblock_requests"],
+            ["omar", "block_requests"],
+        ]);
+        sync.stop();
+    });
 });
