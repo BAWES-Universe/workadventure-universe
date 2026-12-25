@@ -795,7 +795,26 @@ const chat: DeepPartial<Translation["chat"]> = {
                 },
             },
         },
+        usage: {
+            // A paused computer job's receipt so far, and a job that ran in parts because it was paused
+            activityPaused: "متوقف مؤقتًا",
+            soFar: "{amount} حتى الآن",
+            receiptPausedByYou:
+                "أوقفته أنت مؤقتًا. لا يُحتسب شيء أثناء الإيقاف، ولا يُحجز له شيء. عند المتابعة يُضاف الوقت إلى هذا الإيصال نفسه.",
+            receiptPausedMonth:
+                "متوقف مؤقتًا: نفد وقت الحاسوب لهذا الشهر. لا يُحتسب شيء أثناء الإيقاف، ولا يُحجز له شيء. عند المتابعة يُضاف الوقت إلى هذا الإيصال نفسه.",
+            receiptPausedRule:
+                "متوقف مؤقتًا: بلغ حد الإنفاق الذي حددته. لا يُحتسب شيء أثناء الإيقاف، ولا يُحجز له شيء. عند المتابعة يُضاف الوقت إلى هذا الإيصال نفسه.",
+            partTimes: "من {from} إلى {to}",
+            receiptRanInParts:
+                "جرى على {count} {{أجزاء|جزء|جزأين|أجزاء|جزءًا|جزء}}: {parts}. لم يُحتسب الوقت بينها، حين كان متوقفًا مؤقتًا.",
+        },
         computer: {
+            activityPausedFor: "متوقف مؤقتًا · {time} حتى الآن",
+            activityTimeAfter: "{line} · {time} حتى الآن",
+            activityMinutes: "{count} {{دقيقة|دقيقة|دقيقتان|دقائق|دقيقة|دقيقة}}",
+            activityHours: "{count} {{ساعة|ساعة|ساعتان|ساعات|ساعة|ساعة}}",
+            activityHoursMinutes: "{hours} و{minutes}",
             screenInControl: "أنت المتحكم · {name} ينتظر",
             lastStepLine: "ادفع وأرسل، ثم أعد التحكم. {name} ينتظر حتى تنتهي.",
             trustTitle: "{name} يستخدم هذا الحاسوب بالكامل",
