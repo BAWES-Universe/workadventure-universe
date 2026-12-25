@@ -307,6 +307,7 @@ describe("a parameter name written in % codes", () => {
         "/x?code=ONE%26authorization=Bearer TWOSECRET",
         '/x?code=ONE%26password="TWO SECRET"',
         "/x?%74oken=ONE%26session_uri%3Dh;sig=TWOSECRET",
+        '/x?pass%77ord="TWO SECRET"',
     ])("a secret is read past an encoded &, and so is what follows it: %s", (value) => {
         const event = cleanSentryRequest({ exception: { values: [{ type: "Error", value }] } });
         expect(event.exception.values[0].value).not.toMatch(/TWO|SECRET/);
