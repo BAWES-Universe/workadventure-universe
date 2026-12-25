@@ -146,8 +146,12 @@ export function startRequestBlockSync(
             const block = chosen.get(who) === true;
             // Sending it now could undo a later choice whose note the sign-out took away
             if (signedOutSince(who)) {
-                unsent.delete(who);
-                unsentSaved.delete(who);
+                // An unblock nothing on the device stands for any more must not decide what this page shows either
+                if (!block && !who.startsWith("@") && device.latest(who) !== block) leaveToList(who);
+                else {
+                    unsent.delete(who);
+                    unsentSaved.delete(who);
+                }
                 continue;
             }
             if (overtakenElsewhere(who, block)) {

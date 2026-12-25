@@ -547,6 +547,9 @@ describe("startRequestBlockSync", () => {
         const before = first.act.mock.calls.length;
         await vi.advanceTimersByTimeAsync(600_000);
         expect(first.act.mock.calls).toHaveLength(before);
+        // And it shows what Orbit says now, not its own dropped unblock
+        first.state.set(ready(["omar"]));
+        expect(first.blocks.isBlackListed("omar")).toBe(true);
         first.sync.stop();
         second.sync.stop();
         vi.useRealTimers();
