@@ -216,6 +216,7 @@ import {
     stableJson,
 } from './InstantTools';
 import { brickFollowUpRules } from './brickRules';
+import { lookUpActs, takesAway } from '../mcp/SaidBack';
 import { brickAbilitiesNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, keepCancelled, noteCancel, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
@@ -695,6 +696,15 @@ export class AIService {
         return this.callMcpTool(entry, toolName, bare, playerUuid, abortSignal, toolTimeoutSeconds, { ...use, callId: `${use.callId}:no-session` });
     }
 
+    /**
+     * Something deleted through an App, or maybe so (it is noted as the call goes, whatever comes back), is the last thing
+     * cancelled: a "put it back" that names nothing then restores no earlier reminder in its place.
+     */
+    private noteAppDelete(toolName: string, args: Record<string, unknown>, playerUuid: string | undefined, use: (AppUseRequest & { botId: string }) | undefined): void {
+        if (!use?.botId || !playerUuid || !takesAway(toolName, args)) return;
+        if (use.heading !== 'looksUp' || lookUpActs(toolName, args)) noteCancel(use.botId, playerUuid);
+    }
+
     /** One call to a tool server's tool, and what comes back made ready for the bot: blobs uploaded, errors as results. */
     private async callMcpTool(
         entry: ToolServerEntry,
@@ -720,6 +730,7 @@ export class AIService {
             // An App with a key (#2044) is used only through Orbit, which holds the key, checks the use again and answers with the fields
             // the App lists: nothing here ever reaches the service
             if (entry.keyApp) {
+                this.noteAppDelete(toolName, args, playerUuid, use);
                 return await callKeyApp(
                     { adminApiUrl: this.adminApiUrl, serviceToken: process.env.BOT_SERVICE_TOKEN || '' },
                     entry,
@@ -764,6 +775,7 @@ export class AIService {
             // check of who asks, as on a call a person approved on a card) its stored link is never called, whatever else is known about it
             if (entry.readyMade && !(entry.orbitUrl && use)) return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
             let sharedTry = !!shared && !!use;
+            this.noteAppDelete(toolName, args, playerUuid, use);
             try {
                 const rawResult = await MCPConnector.executeToolCall(
                     entry.serverId,
@@ -5299,11 +5311,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             ...(memory.dmEventId ? { inbound: { eventId: memory.dmEventId } } : {}),
             // The jobs that ended lately, so the jobs list never reads a finished job as "no job" (the Brick chat audit, 26 Nov)
             ...(admin.computerState ? { jobsNow: async () => (await admin.computerState(where.botId!, userId)).jobs ?? null } : {}),
+            // A job cancelled or stopped, or maybe so, is the last thing cancelled: a "put it back" after it brings back no reminder
+            cancelSent: () => noteCancel(where.botId!, userId),
         });
         // What the bar says has changed: read it fresh next time
         this.computerOnCache.delete(`${where.botId}|${userId}`);
-        // A job cancelled or stopped is the last thing cancelled: a "put it back" after it brings back no reminder
-        if ((name === CANCEL_JOB_TOOL || name === STOP_COMPUTER_TOOL) && (result as { done?: unknown }).done === true) noteCancel(where.botId, userId);
         // In a call, a question this control asked ("Cancel …?") is asked out loud. One at a time: a yes could not say which of two it answers
         const waiting = [...(memory.computerControls?.asks.values() ?? [])].filter((ask) => !ask.told && !ask.answerable);
         if (waiting.length === 1 && waiting[0].line) {

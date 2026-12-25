@@ -398,6 +398,8 @@ export interface ComputerControlContext {
     spoken?: boolean;
     /** Set where a spoken yes allowed this control: whether they have said no or wait since. Asked right before anything is changed. */
     calledOff?: () => boolean;
+    /** A cancel or a stop went to Orbit and was not refused: a job is gone, or may be. */
+    cancelSent?: () => void;
     /**
      * The message of the person this control was asked in: every control of it goes to Orbit under an id made from that message, so the same control sent again (the reply written
      * again, an answer that was lost, the whole event delivered again) is done once. Without it a control has a random id, as before: it is done once per request only.
@@ -595,7 +597,19 @@ async function control(name: string, args: Record<string, unknown>, context: Com
     const door = (ask: Omit<ComputerControlAsk, 'isGuest'>): Promise<ComputerControlAnswer> => {
         // Reading changes nothing; anything else is held back when their yes was taken back
         if (ask.action !== 'list' && ask.action !== 'activity' && context.calledOff?.()) return Promise.resolve({ ok: false, reason: 'called_off' });
-        return context.admin.controlComputerJobs(context.botId, context.userId, { ...ask, ...(typeof context.isGuest === 'boolean' ? { isGuest: context.isGuest } : {}) });
+        const sent = context.admin.controlComputerJobs(context.botId, context.userId, { ...ask, ...(typeof context.isGuest === 'boolean' ? { isGuest: context.isGuest } : {}) });
+        if (ask.action !== 'cancel' && ask.action !== 'stop') return sent;
+        // Cancelled, or maybe: no answer, or one that did not come back whole, counts too
+        return sent.then(
+            (answer) => {
+                if (answer.ok || reasonOf(answer) === 'unknown') context.cancelSent?.();
+                return answer;
+            },
+            (error) => {
+                context.cancelSent?.();
+                throw error;
+            }
+        );
     };
     /** A control that changes something carries its own id: the same control sent again is done once (finding 4). Reading the list changes nothing and carries none. */
     const acting = (ask: Omit<ComputerControlAsk, 'isGuest' | 'commandId'>, extra = ''): Promise<ComputerControlAnswer> =>

@@ -279,8 +279,8 @@ function deletesByWords(words: readonly string[]): boolean {
     });
 }
 
-/** Whether the inputs say so: a trashed flag, the Trash label, a deleted state, a DELETE or DROP statement, or a delete, spend or send operation. */
-function inputsDeleteOrAct(name: string, args: unknown): boolean {
+/** Whether the inputs say so: a trashed flag, the Trash label, a deleted state, a DELETE or DROP statement, or a delete, spend or send operation (`acts` false: deleting alone). */
+function inputsDeleteOrAct(name: string, args: unknown, acts = true): boolean {
     const sql = /SQL/i.test(name);
     return inputsOf(args).some(([key, value]) => {
         if (DELETE_FLAGS.has(key) && !saysNothing(value) && !saysNo(value)) return true;
@@ -294,7 +294,7 @@ function inputsDeleteOrAct(name: string, args: unknown): boolean {
         if (!VERB_INPUTS.has(key)) return false;
         const words = wordsOf(value);
         // "list_orders" reads; what it names is not what it does
-        return !READS.has(words[0] ?? '') && (deletesByWords(words) || has(words, SPENDS) || words.some((word) => SPENDS_INSIDE.test(word)) || nameRule(value) !== null);
+        return !READS.has(words[0] ?? '') && (deletesByWords(words) || (acts && (has(words, SPENDS) || words.some((word) => SPENDS_INSIDE.test(word)) || nameRule(value) !== null)));
     });
 }
 
@@ -426,16 +426,62 @@ export function buysAtAShop(name: string, title = ''): boolean {
 
 /** Inputs that may say a payment asks for money rather than sends it. */
 const REQUEST_INPUTS = /^(paymenttype|transactiontype|type|kind|action|operation|mode|intent|direction|paymentdirection|side|request|isrequest)$/;
+/** A value of one that is a request word and nothing more: "request", "money_request", "Request payment". */
+const REQUEST_WORD = /^((money|payment) )?request( (money|payment))?$/;
 
-/** Whether a call asks someone for money: by its name or title (paying or approving a request is not asking), or by an input. */
-export function asksForMoney(name: string, args: unknown, title = ''): boolean {
-    const words = [...wordsOf(name), ...wordsOf(title)];
-    if (has(words, set('REQUEST REQUESTS INVOICE INVOICES')) && !has(words, set('PAY PAYS APPROVE ACCEPT DECLINE REJECT CANCEL'))) return true;
-    return inputsOf(args).some(([key, value]) => {
-        if (!REQUEST_INPUTS.test(key)) return false;
-        if (key === 'request' || key === 'isrequest') return value === true || (typeof value === 'string' && /^(true|yes|1)$/i.test(value.trim()));
-        return typeof value === 'string' && /request|collect|receive|pull/i.test(value);
-    });
+/** Whether an input only says, in so many words, that the call is a request. */
+export function isRequestFlag(key: string, value: unknown): boolean {
+    const name = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!REQUEST_INPUTS.test(name)) return false;
+    if ((name === 'request' || name === 'isrequest') && (value === true || (typeof value === 'string' && /^(true|yes|1)$/i.test(value.trim())))) return true;
+    return typeof value === 'string' && REQUEST_WORD.test(value.toLowerCase().replace(/[^a-z]+/g, ' ').trim());
+}
+
+/** A name's words without the App's own name in front. */
+export function withoutApp(name: string, app: string): string[] {
+    const words = wordsOf(name);
+    const own = wordsOf(app);
+    if (own.length && own.every((word, at) => words[at] === word)) return words.slice(own.length);
+    return own.length && words[0] === own.join('') ? words.slice(1) : words;
+}
+
+/**
+ * Whether anything says a call may have to do with asking for money. Which way the money goes is then only said where
+ * `asksForMoney` is sure of it.
+ */
+export function mayAskForMoney(name: string, args: unknown, title = ''): boolean {
+    if (has([...wordsOf(name), ...wordsOf(title)], set('REQUEST REQUESTS INVOICE INVOICES'))) return true;
+    return inputsOf(args).some(([key, value]) => isRequestFlag(key, value) || (REQUEST_INPUTS.test(key) && typeof value === 'string' && /request|collect|receive|pull/i.test(value)));
+}
+
+/** The only words a name or title may hold for the call to be said as asking them for money. */
+const ASKING_WORDS = set('REQUEST REQUESTS INVOICE INVOICES MONEY PAYMENT PAYMENTS FUNDS CREATE NEW MAKE SUBMIT SEND SENDS A AN THE');
+/** A word, in a name or in any input, that says it may be something else: paying a request, answering one, moving money. */
+const NOT_ASKING = /^(PAY|PAYS|PAID|PAYING|SETTL.*|FULFIL.*|CONFIRM.*|COMPLET.*|APPROV.*|ACCEPT.*|TRANSFER.*|PAYOUT.*|WITHDR.*|REFUND.*)$/;
+/** The same run together, or answering one, in an input that says what is done ("payrequest", "cancel"). */
+const NOT_ASKING_INSIDE = /pay(?!ment|able)|settl|fulfil|confirm|complet|approv|accept|transfer|payout|withdr|refund|declin|reject|cancel|void/i;
+
+/**
+ * Whether a call surely asks someone for money, so it may be said as "I'll ask": a request with money or a payment, or an
+ * invoice that is made or sent, and no word anywhere that could turn it round. An input naming who pays or whom it is from
+ * is enough to leave the direction unsaid. `app`: the App it goes through, whose own name says nothing.
+ */
+export function asksForMoney(name: string, args: unknown, title = '', app = ''): boolean {
+    const own = [...withoutApp(name, app), ...withoutApp(title, app)];
+    if (!own.every((word) => ASKING_WORDS.has(word))) return false;
+    const inputs = inputsOf(args);
+    const turned = inputs.some(
+        ([key, value, written]) =>
+            (!saysNothing(value) && (/^from|payer|(?<!request|requested)from$/.test(key) || (value === true && wordsOf(written).some((word) => NOT_ASKING.test(word))))) ||
+            (REQUEST_INPUTS.test(key) && typeof value === 'string' && NOT_ASKING_INSIDE.test(value))
+    );
+    const values = textsOf(args).flatMap(wordsOf);
+    if (turned || values.some((word) => NOT_ASKING.test(word))) return false;
+    const invoice = set('INVOICE INVOICES');
+    if (has([...own, ...values], invoice) && has([...own, ...values], set('PAYMENT PAYMENTS'))) return false;
+    if (has(own, invoice)) return has(own, set('CREATE SEND SENDS'));
+    const requested = has(own, set('REQUEST REQUESTS')) || inputs.some(([key, value]) => isRequestFlag(key, value));
+    return requested && has(own, set('MONEY PAYMENT PAYMENTS'));
 }
 
 /** Inputs that hold what is paid. A total wins over what one item costs. */
@@ -573,6 +619,13 @@ export function alwaysSaidBack(name: string, args?: unknown, title = ''): boolea
         inputsDeleteOrAct(name, args) ||
         overwritesOrReachesOut(name, args)
     );
+}
+
+/** Whether a call takes something away, by its name, title or inputs. A batch is when any of its actions is. */
+export function takesAway(name: string, args?: unknown, title = ''): boolean {
+    const calls = batchCalls(args);
+    if (calls) return calls.some((call) => takesAway(call.slug, call.args));
+    return deletesByWords(wordsOf(name)) || deletesByWords(wordsOf(title)) || (/^notion/i.test(name) && wordsOf(name).includes('ARCHIVE')) || inputsDeleteOrAct(name, args, false);
 }
 
 /* ------------------------------------ what is known to be plain ------------------------------------ */

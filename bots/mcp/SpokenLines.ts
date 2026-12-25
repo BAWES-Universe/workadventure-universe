@@ -28,6 +28,8 @@ export interface SaidFacts {
     money?: boolean;
     /** It asks them for the money: whoever it is addressed to is who is asked, nothing "goes to" them. */
     asks?: boolean;
+    /** It may be a request or paying one: who is named, never which way the money goes. */
+    unsure?: boolean;
     /** Money paid to them. Without it (a refund, a request) a merchant is only named, never said as paid. */
     paysThem?: boolean;
 }
@@ -57,7 +59,7 @@ const changesNothing = (line: SaidLine, toolName: string): boolean =>
 const ARABIC_SELLERS: Readonly<Record<string, string>> = { merchant: 'التاجر', payee: 'المستلم', vendor: 'البائع', seller: 'البائع' };
 
 /** One input as a sentence. */
-function input(line: SaidLine, arabic: boolean, facts: Pick<SaidFacts, 'asks' | 'paysThem'>): string {
+function input(line: SaidLine, arabic: boolean, facts: Pick<SaidFacts, 'asks' | 'unsure' | 'paysThem'>): string {
     const label = line.label.toLowerCase();
     const plain = trimmed(line.text);
     const text = quoted(line.text, arabic);
@@ -65,6 +67,7 @@ function input(line: SaidLine, arabic: boolean, facts: Pick<SaidFacts, 'asks' | 
     if (SUBJECT.test(label)) return stop(arabic ? `الموضوع ${text}` : `The subject is ${text}`);
     if (BODY.test(label)) return stop(arabic ? `النص ${text}` : `It says ${text}`);
     if (TO.test(label) && facts.asks) return stop(arabic ? `المبلغ مطلوب من ${plain}` : `The money is asked from ${plain}`);
+    if (TO.test(label) && facts.unsure) return stop(arabic ? `الاسم المذكور ${plain}` : `It names ${plain}`);
     if (TO.test(label)) return stop(arabic ? `يوصل إلى ${plain}` : `It goes to ${plain}`);
     if (label === 'cc') return stop(arabic ? `ونسخة إلى ${plain}` : `A copy goes to ${plain}`);
     if (label === 'bcc') return stop(arabic ? `ونسخة مخفية إلى ${plain}` : `A hidden copy goes to ${plain}`);

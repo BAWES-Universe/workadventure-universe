@@ -14,7 +14,7 @@ import { plainWords } from '../ai/ComputerTryAgain';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { spokenVersion } from '../voice/SpokenText';
 import { argumentLines, type AskLine } from './ApprovalCard';
-import { asksForMoney, buysAtAShop, priceOf, saysThePrice, spendKind, textsOf, tooBigToRead, wordsOf } from './SaidBack';
+import { asksForMoney, buysAtAShop, isRequestFlag, mayAskForMoney, priceOf, saysThePrice, spendKind, textsOf, tooBigToRead, withoutApp, wordsOf } from './SaidBack';
 import { isIdInput, kindLabel, kindOfInput, saidItem, type KnownItem } from './KnownItems';
 import { okAsked, saidSentences, type NamedLine } from './SpokenLines';
 
@@ -189,7 +189,7 @@ const SEND_WORDS = new Set('SEND SENDS PAY PAYS PAYMENT PAYMENTS PAYOUT PAYOUTS 
 const BUY_WORDS = new Set('ORDER ORDERS PURCHASE PURCHASES BUY BUYS CHECKOUT'.split(' '));
 const SEND_BESIDE = new Set('CREATE NEW MAKE SUBMIT A AN THE MONEY FUNDS'.split(' '));
 const BUY_BESIDE = new Set('CREATE NEW MAKE SUBMIT PLACE A AN THE'.split(' '));
-/** The words a request for money may hold and still be said as "I'll ask". */
+/** The words a request for money may hold and still be said in one sentence: an invoice is named too. */
 const ASK_WORDS = new Set([...SEND_WORDS, 'REQUEST', 'REQUESTS']);
 /** Words of paying: only with one of them, and no refund anywhere, is a merchant said to be paid. */
 const PAYING_WORDS = new Set([...SEND_WORDS, ...BUY_WORDS, 'BILL', 'SETTLE', 'DONATE']);
@@ -198,10 +198,7 @@ const ASKED_LABEL = /^(to|to (name|e-?mail|phone)|request(ed)? from|(recipient|c
 
 /** Whether a name or title says no more than "send money" (or "buy", or "ask for money"), the App's own name aside. */
 function saysOnly(name: string, app: string, verbs: ReadonlySet<string>, beside: ReadonlySet<string>): boolean {
-    let words = wordsOf(name);
-    const own = wordsOf(app);
-    if (own.length && own.every((word, at) => words[at] === word)) words = words.slice(own.length);
-    else if (words[0] === own.join('')) words = words.slice(1);
+    const words = withoutApp(name, app);
     return words.some((word) => verbs.has(word)) && words.every((word) => verbs.has(word) || beside.has(word));
 }
 
@@ -225,7 +222,7 @@ export function payKey(facts: Pick<QuestionFacts, 'toolName' | 'title' | 'actsAs
     // The App stands in for the seller only where no line names one, sayable or not
     const seller = lines.some((line) => /\b(merchant|payee|vendor|seller|store|shop)\b/i.test(line.label));
     const who = payee?.text.replace(/[.!؟?]+$/, '') ?? (atAShop && app && !seller ? app : undefined);
-    return { ...(who ? { who } : {}), amount, ...(asksForMoney(facts.toolName, facts.args, facts.title) ? { request: true as const } : {}) };
+    return { ...(who ? { who } : {}), amount, ...(asksForMoney(facts.toolName, facts.args, facts.title, app) ? { request: true as const } : {}) };
 }
 
 /**
@@ -279,10 +276,13 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
     const whole = lines.find((line) => line.text === price && holdsPrice(line));
     let rest = lines.filter((line) => line === whole || !holdsPrice(line));
     // A request for money sends nothing to them and pays them nothing
-    const asks = spend === 'money' && asksForMoney(facts.toolName, facts.args, facts.title);
+    const asks = spend === 'money' && asksForMoney(facts.toolName, facts.args, facts.title, app);
+    // It may be a request, or paying or answering one: which way the money goes is then not said
+    const unsure = spend === 'money' && !asks && mayAskForMoney(facts.toolName, facts.args, facts.title);
     const paysThem =
         spend === 'money' &&
         !asks &&
+        !unsure &&
         [facts.toolName, facts.title].some((name) => wordsOf(name).some((word) => PAYING_WORDS.has(word))) &&
         !/refund|revers|chargeback/i.test(`${facts.toolName} ${facts.title} ${JSON.stringify(facts.args ?? {})}`);
     const [verbs, beside] = atAShop ? [BUY_WORDS, BUY_BESIDE] : [SEND_WORDS, SEND_BESIDE];
@@ -293,7 +293,8 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
         !facts.said &&
         saysOnly(facts.toolName, app, verbs, beside) &&
         saysOnly(facts.title, app, verbs, beside) &&
-        !asks
+        !asks &&
+        !unsure
             ? payeeOf(others, atAShop ? SELLER_LABEL : PAYEE_LABEL)
             : undefined;
     // Every input beside who and how much must only describe it
@@ -320,7 +321,7 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
         const who = asked.text.replace(/[.!؟?]+$/, '');
         const through = app && app.toLowerCase() !== who.toLowerCase() ? app : '';
         // The input that only says it is a request is said by "ask" itself
-        const flags = Object.entries(argsOf(facts)).filter(([key, value]) => asksForMoney('', { [key]: value }));
+        const flags = Object.entries(argsOf(facts)).filter(([key, value]) => isRequestFlag(key, value));
         const flagLines = flags.flatMap(([key, value]) => argumentLines({ [key]: value }));
         const isFlag = (line: { label: string; text: string }) => flagLines.some((one) => one.label === line.label && one.text === line.text);
         const alone =
@@ -345,7 +346,7 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
     const price1 = whole && !asked ? { label: '', text: arabic ? `المبلغ ${price}` : `It's ${price}` } : null;
     const said = saidSentences(
         // With the payment sentence no action is named here, so none of the other lines is taken into it
-        { toolName: facts.toolName, action: sentence ? '' : action, app: place, ids: ids.lines, lines: rest.map((line) => (price1 && line === whole ? price1 : line)), post, usesCredit: credit, money: spend === 'money', asks, paysThem },
+        { toolName: facts.toolName, action: sentence ? '' : action, app: place, ids: ids.lines, lines: rest.map((line) => (price1 && line === whole ? price1 : line)), post, usesCredit: credit, money: spend === 'money', asks, unsure, paysThem },
         arabic
     );
     // A payment's one sentence already says the action: only what stands beside who and how much follows it

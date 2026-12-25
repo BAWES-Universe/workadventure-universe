@@ -9,6 +9,7 @@ import { ASK_KEY, type AskField } from '../ApprovalCard';
 import { isOwnAction, ownEntry, ownVerdict } from '../OwnActionCard';
 import { COMPUTER_FILE_JOB_TOOL, fileJobEntry, fileJobVerdict, fileQuestion, isBuiltInFileAction } from '../ComputerFileCard';
 import { AIService } from '../../ai/AIService';
+import { MCPConnector } from '../MCPConnector';
 import { newControlState, startControlTurn } from '../../ai/ComputerControlTools';
 import { ConfirmationQueue } from '../../ai/ComputerTools';
 import { rememberingAsks, sayingCallReplies } from '../../server/CallReplies';
@@ -270,6 +271,75 @@ describe('cancelling what can be put back', () => {
         expect(await s.service['runComputerControlCall']('cancel_computer_job', {}, { botId: 'b1', playerId: 7 })).toMatchObject({ done: true });
         expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ error: expect.any(String) });
         expect(s.setBrickItem).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['came back unknown', async () => ({ ok: false, reason: 'unknown' })],
+        [
+            'broke on the way',
+            async () => {
+                throw new Error('socket hang up');
+            },
+        ],
+    ])('takes no id for a reminder once a job cancel %s', async (_how, cancel) => {
+        const s = await twoCancelled();
+        s.memory.dmSpoken = false;
+        s.admin.controlComputerJobs.mockImplementation(async (_bot, _user, ask) =>
+            (ask.action === 'list' ? { ok: true, view: { job: null, queued: [{ id: 'j1', title: 'Book the hotel', status: 'queued', queuedFor: 'turn' }] } } : await cancel()) as never
+        );
+        await s.service['runComputerControlCall']('cancel_computer_job', {}, { botId: 'b1', playerId: 7 }).catch(() => undefined);
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ error: expect.any(String) });
+        expect(s.setBrickItem).not.toHaveBeenCalled();
+    });
+
+    it('still puts it back after a job cancel Orbit refused', async () => {
+        const s = await twoCancelled();
+        s.memory.dmSpoken = false;
+        s.admin.controlComputerJobs.mockImplementation(async (_bot, _user, ask) =>
+            (ask.action === 'list' ? { ok: true, view: { job: null, queued: [{ id: 'j1', title: 'Book the hotel', status: 'queued', queuedFor: 'turn' }] } } : { ok: false, reason: 'over' }) as never
+        );
+        await s.service['runComputerControlCall']('cancel_computer_job', {}, { botId: 'b1', playerId: 7 });
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ put_back: true });
+    });
+
+    /** One call to an App, as an approved card or a reply makes it. */
+    const appCall = (s: Awaited<ReturnType<typeof twoCancelled>>, slug: string, args: Record<string, unknown>, heading: string, batched = false) =>
+        s.service.runApprovedTool(
+            'b1',
+            { serverId: 's9', serverUrl: 'https://cal.test/mcp', authType: 'none', fingerprint: 'fp', ...(batched ? { appAction: { slug, batchTool: 'COMPOSIO_MULTI_EXECUTE_TOOL' } } : {}) } as never,
+            slug,
+            args,
+            SARA.uuid,
+            undefined,
+            { heading: heading as never, callId: 'c9' }
+        );
+
+    it.each([
+        ['a delete', 'GOOGLECALENDAR_DELETE_EVENT', { event_id: 'e1' }, 'deletesOrSends', false, false],
+        ['a delete in a batch', 'GOOGLECALENDAR_DELETE_EVENT', { event_id: 'e1' }, 'deletesOrSends', true, false],
+        ['a delete that got no answer', 'GOOGLECALENDAR_DELETE_EVENT', { event_id: 'e1' }, 'deletesOrSends', false, true],
+        ['a trashed flag', 'DRIVE_UPDATE_FILE', { trashed: true }, 'changes', false, false],
+    ])('takes no id for a reminder after %s through an App', async (_what, slug, args, heading, batched, broke) => {
+        const s = await twoCancelled();
+        const run = vi.spyOn(MCPConnector, 'executeToolCall');
+        if (broke) run.mockRejectedValue(new Error('timeout'));
+        else run.mockResolvedValue([{ type: 'text', text: 'ok' }] as never);
+        await appCall(s, slug, args, heading, batched);
+        expect(run).toHaveBeenCalled();
+        run.mockRestore();
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ error: expect.stringContaining('cancelled last is not one I can put back') });
+        expect(s.setBrickItem).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['a look at deleted things', 'GMAIL_LIST_DELETED_MESSAGES', {}, 'looksUp'],
+        ['a change that takes nothing away', 'GOOGLECALENDAR_CREATE_EVENT', { title: 'Lunch' }, 'changes'],
+    ])('still puts it back after %s through an App', async (_what, slug, args, heading) => {
+        const s = await twoCancelled();
+        const run = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue([{ type: 'text', text: 'ok' }] as never);
+        await appCall(s, slug, args, heading);
+        run.mockRestore();
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ put_back: true });
     });
 
     it.each([
@@ -650,6 +720,55 @@ describe('a computer job, said out loud', () => {
         await s.say('yes');
         expect(acted(s)).toEqual([]);
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'notSent' }]);
+    });
+
+    const NEXT_QUESTION: Array<[string, Record<string, unknown>]> = [
+        ['another step', { stepLabel: 'Confirm the card' }],
+        ['a later count of steps', { stepDone: 3 }],
+        ['another thing it waits for', { waitingFor: 'submit' }],
+    ];
+
+    describe.each([
+        ['resume_computer_job', {}],
+        ['tell_computer_job', { job: 'hotel', message: 'Yes' }],
+    ])('a yes to %s', (tool, args) => {
+        it.each(NEXT_QUESTION)('does not answer a later question: %s', async (_what, later) => {
+            const s = waiting('answer');
+            Object.assign(s.job, { stepLabel: 'Choose a room', stepDone: 2 });
+            await s.call(tool, args);
+            s.heard();
+            Object.assign(s.job, later);
+            await s.say('yes');
+            expect(acted(s)).toEqual([]);
+            expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'notSent' }]);
+        });
+
+        it('still runs where the job stands as asked', async () => {
+            const s = waiting('answer');
+            Object.assign(s.job, { stepLabel: 'Choose a room', stepDone: 2 });
+            await s.call(tool, args);
+            s.heard();
+            await s.say('yes');
+            expect(acted(s)).toEqual([expect.objectContaining({ action: 'note', jobId: 'j1' })]);
+            expect(Object.keys(acted(s)[0]!)).not.toEqual(expect.arrayContaining(['stepLabel']));
+        });
+    });
+
+    it('says the step in the question, and cuts a long one short', async () => {
+        const carry = waiting('pay');
+        Object.assign(carry.job, { stepLabel: 'Card details' });
+        await carry.call('resume_computer_job', {});
+        expect(carry.memory.askedAloud).toBe("The job “Book the hotel” is waiting to pay at “Card details”. I'll tell it to carry on. OK?");
+
+        const tell = waiting('answer');
+        Object.assign(tell.job, { stepLabel: 'Choose a room.' });
+        await tell.call('tell_computer_job', { job: 'hotel', message: 'The cheaper one' });
+        expect(tell.memory.askedAloud).toBe('I\'ll tell the job “Book the hotel”, at “Choose a room”: “The cheaper one”. OK?');
+
+        const long = waiting('pay');
+        Object.assign(long.job, { stepLabel: 'Filling in the guest names and the passport numbers for everyone who travels' });
+        await long.call('resume_computer_job', {});
+        expect(long.memory.askedAloud).toContain('at “Filling in the guest names and the passport numbers for”.');
     });
 
     it('carries on the paused job at once while another waits', async () => {

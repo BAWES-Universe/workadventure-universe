@@ -206,12 +206,11 @@ describe('the App is named as who is paid only when no line names a seller', () 
 
 describe('a request for money is marked for the slim bar', () => {
     it.each([
-        ['PAYPAL_REQUEST_MONEY', 'Request money', {}],
-        ['XERO_SEND_INVOICE', 'Send invoice', {}],
+        ['REQUEST_MONEY', 'Request money', {}],
+        ['SEND_INVOICE', 'Send invoice', {}],
         ['SEND_MONEY', 'Send money', { payment_type: 'request' }],
         ['SEND_MONEY', 'Send money', { transaction_type: 'MONEY_REQUEST' }],
         ['SEND_MONEY', 'Send money', { is_request: true }],
-        ['SEND_MONEY', 'Send money', { payment_direction: 'collect' }],
     ])('%s %s %o', (name, title, extra) => {
         expect(payKey(facts(name, title, { to: 'Ali', total: 5, currency: 'KWD', ...extra }))).toEqual({ who: 'Ali', amount: '5 KWD', request: true });
     });
@@ -221,8 +220,67 @@ describe('a request for money is marked for the slim bar', () => {
         ['SEND_MONEY', 'Send money', { is_request: false, payment_type: 'send' }],
         ['PAY_INVOICE', 'Pay invoice', {}],
         ['APPROVE_PAYMENT_REQUEST', 'Approve payment request', {}],
+        // "Collect" may be charging their card: it is not a request word
+        ['SEND_MONEY', 'Send money', { payment_direction: 'collect' }],
     ])('%s %s %o is not one', (name, title, extra) => {
         expect(payKey(facts(name, title, { to: 'Ali', total: 5, currency: 'KWD', ...extra }))).not.toHaveProperty('request');
+    });
+});
+
+describe('only what is surely a request is said as asking them for money', () => {
+    const TO = { to: 'Ali', total: 5, currency: 'KWD' };
+
+    it.each([
+        ['SEND_PAYMENT', 'Send payment', { action: 'pay_request' }],
+        ['SEND_PAYMENT', 'Send payment', { action: 'accept_request' }],
+        ['SEND_PAYMENT', 'Send payment', { action: 'payrequest' }],
+        ['SETTLE_PAYMENT_REQUEST', 'Settle payment request', {}],
+        ['FULFILL_PAYMENT_REQUEST', 'Fulfill payment request', {}],
+        ['CONFIRM_PAYMENT_REQUEST', 'Confirm payment request', {}],
+        ['COMPLETE_MONEY_REQUEST', 'Complete money request', {}],
+        ['CREATE_INVOICE_PAYMENT', 'Create invoice payment', {}],
+        ['CREATE_INVOICE', 'Create invoice', { type: 'payment' }],
+        ['SETTLE_INVOICE', 'Settle invoice', {}],
+        ['REQUEST_TRANSFER', 'Request transfer', {}],
+        ['REQUEST_WITHDRAWAL', 'Request withdrawal', {}],
+        ['REQUEST_PAYOUT', 'Request payout', {}],
+        ['REQUEST_REFUND', 'Request refund', {}],
+        ['REQUEST_MONEY', 'Request money', { note: 'Refund for the chair' }],
+        ['REQUEST_PAYMENT', 'Request payment', { from_account: 'Savings' }],
+        ['REQUEST_PAYMENT', 'Request payment', { payer_email: 'omar@example.com' }],
+        ['UPDATE_PAYMENT_REQUEST', 'Update payment request', {}],
+    ])('never with a direction: %s %s %o', (name, title, extra) => {
+        const call = facts(name, title, { ...TO, ...extra });
+        const en = composeQuestion(call, false)!;
+        const ar = composeQuestion(call, true)!;
+        expect(en).not.toMatch(/I'll ask|asked from|goes to|paid to|^5 KWD/);
+        expect(ar).not.toMatch(/سأطلب|مطلوب من|يوصل إلى|الدفع إلى|^5 KWD/);
+        for (const question of [en, ar]) {
+            expect(question).toContain('Ali');
+            expect(question).toContain('5 KWD');
+        }
+        expect(payKey(call)).not.toHaveProperty('request');
+    });
+
+    it('names the action, the person and the amount', () => {
+        const call = facts('SETTLE_PAYMENT_REQUEST', 'Settle payment request', TO);
+        expect(composeQuestion(call, false)).toBe("I'll do “Settle payment request” in Bank. It names Ali. It's 5 KWD. OK?");
+        expect(composeQuestion(call, true)).toBe('سأنفّذ «Settle payment request» في Bank. الاسم المذكور Ali. المبلغ 5 KWD. تمام؟');
+    });
+
+    it.each([
+        ['BANK_REQUEST_MONEY', 'Request money', {}],
+        ['CREATE_PAYMENT_REQUEST', 'Create payment request', {}],
+        ['SEND_PAYMENT', 'Send payment', { type: 'request' }],
+        ['SEND_MONEY', 'Send money', { action: 'request_money' }],
+    ])('still asks them for it: %s %s %o', (name, title, extra) => {
+        const call = facts(name, title, { ...TO, ...extra });
+        expect(composeQuestion(call, false)).toBe("I'll ask Ali for 5 KWD with Bank. OK?");
+        expect(payKey(call)).toEqual({ who: 'Ali', amount: '5 KWD', request: true });
+    });
+
+    it('leaves a plain send as it was, whatever its note says', () => {
+        expect(composeQuestion(facts('SEND_PAYMENT', 'Send payment', { ...TO, note: 'Invoice request' }), false)).toBe('5 KWD to Ali, with Bank. The note says “Invoice request”. OK?');
     });
 });
 
