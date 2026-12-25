@@ -223,6 +223,67 @@ describe("a Brick's computer on screen (#2000)", () => {
         second.$destroy();
     });
 
+    it("says the person has the screen once they took over, and offers Hand back (one tap, no second while it goes) instead of Take over (8 Dec)", async () => {
+        game.getBrickComputer.mockResolvedValue(
+            computer({
+                machine: "working",
+                job: job({ title: "Avatar render", status: "waiting", waitingFor: "answer", control: "person" }),
+            })
+        );
+        await loadBrickComputer(BRICK);
+        piece = new BrickComputerBar({ target, props: { brick } });
+        await settle();
+        expect(byId("brickComputerBar")?.textContent).toContain("You have the screen · Avatar render waits for you");
+        expect(text()).not.toContain("Take over");
+        expect(text()).not.toContain("Waiting for you");
+        expect(byId("brickComputerBarWatch")).toBeNull();
+        expect(byId("brickComputerBarStop")).not.toBeNull();
+        let answer: (value: unknown) => void = () => undefined;
+        game.brickComputerAction.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        byId("brickComputerBarHandBack")?.click();
+        byId("brickComputerBarHandBack")?.click();
+        await settle();
+        expect(game.brickComputerAction).toHaveBeenCalledTimes(1);
+        expect(game.brickComputerAction).toHaveBeenCalledWith(BRICK, "hand-back");
+        expect(byId("brickComputerBarHandBack")?.hasAttribute("disabled")).toBe(true);
+        // Brick has it again: the bar is the usual one
+        answer(computer({ machine: "working", job: job({ status: "running", control: "brick" }) }));
+        await settle();
+        expect(byId("brickComputerBarHandBack")).toBeNull();
+        expect(byId("brickComputerBarWatch")).not.toBeNull();
+    });
+
+    it("keeps Take over while the job waits and Brick still has the screen, and while a check before the take over is asking", async () => {
+        game.getBrickComputer.mockResolvedValue(
+            computer({ machine: "working", job: job({ status: "waiting", waitingFor: "signin", control: "brick" }) })
+        );
+        await loadBrickComputer(BRICK);
+        const first = new BrickComputerBar({ target, props: { brick } });
+        await settle();
+        expect(text()).toContain("Waiting for you");
+        expect(text()).toContain("Take over");
+        expect(byId("brickComputerBarHandBack")).toBeNull();
+        first.$destroy();
+        // The person is still watching while Orbit asks them about a program that is still running: the screen is not theirs yet
+        game.getBrickComputer.mockResolvedValue(
+            computer({
+                machine: "working",
+                job: job({ status: "waiting", waitingFor: "signin", control: "person" }),
+                check: { state: "blocked", restartOffered: true },
+            })
+        );
+        await loadBrickComputer(BRICK);
+        piece = new BrickComputerBar({ target, props: { brick } });
+        await settle();
+        expect(byId("brickComputerBarHandBack")).toBeNull();
+        expect(text()).toContain("Take over");
+    });
+
     it("tells the person, on the page and in the chat, that a handover ended because nobody answered, and Dismiss clears both", async () => {
         const ended = computer({ notice: { jobId: "j9", how: "unanswered" } });
         await showGroup(ended);
