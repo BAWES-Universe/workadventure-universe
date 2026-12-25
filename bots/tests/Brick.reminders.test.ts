@@ -251,13 +251,16 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         Object.assign(client, { getEvent });
         expect(await bridge.speakInDirectChat(BRICK, SARA, 'Two parcels arrived.', 'brick-run:run-1')).toEqual({ ok: true, eventId: '$said' });
         expect(getEvent).not.toHaveBeenCalled();
-        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Two parcels arrived.', 'brick-run:run-1', { again: true })).toEqual({ ok: true, eventId: '$said', earlier: true });
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Two parcels arrived.', 'brick-run:run-1', { again: true })).toEqual({ ok: true, eventId: '$said', earlier: { words: 'One parcel arrived.', sameThings: false } });
+        const check = { v: 1 as const, runId: 'run-1', itemId: 'item-1', items: [{ name: null }], told: 'abc0123456789def' };
+        getEvent.mockResolvedValueOnce({ content: { body: 'One parcel arrived.', 'universe.check': check } } as never);
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'A parcel came.', 'brick-run:run-1', { again: true, check })).toMatchObject({ earlier: { sameThings: true } });
         expect(await bridge.speakInDirectChat(BRICK, SARA, 'One parcel arrived.', 'brick-run:run-1', { again: true })).toEqual({ ok: true, eventId: '$said' });
     });
 
     it('carries which check and items a check’s message tells, and nothing extra on other messages', async () => {
         const { bridge, sendMessage } = bridgeWith({});
-        const check = { v: 1 as const, runId: 'run-1', itemId: 'item-1', items: [{ name: 'Postline' }, { name: null }] };
+        const check = { v: 1 as const, runId: 'run-1', itemId: 'item-1', items: [{ name: 'Postline' }, { name: null }], told: 'abc0123456789def' };
         await bridge.speakInDirectChat(BRICK, SARA, 'Two payments failed.', 'brick-run:run-1', { check });
         expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Two payments failed.', 'net.bawes.universe.alone': true, 'universe.check': check }, 'brick-run:run-1');
     });

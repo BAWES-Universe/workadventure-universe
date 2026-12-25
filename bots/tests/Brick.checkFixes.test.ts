@@ -364,19 +364,30 @@ describe('a run handed out again after a restart', () => {
 
 
 describe('a run handed out again whose earlier words are what is in the chat', () => {
-    it('says none of its own were told: they are neither kept as told nor as looked at', async () => {
+    async function retried(sameThings: boolean) {
         const due = dueRunOf({ ...run(), attempt: 2 })!;
         const report = vi.fn(async () => ({ tellPerson: false }));
         const keepDelivered = vi.fn(async () => true);
         const api = { claimDue: async () => ({ runs: [due], held: [], failed: [] }), checkRun: async () => ({ ok: true }), report, keepDelivered } as unknown as BrickRunnerApi;
-        const say = vi.fn(async () => ({ ok: true as const, eventId: '$old', earlier: true as const }));
+        const say = vi.fn(async () => ({ ok: true as const, eventId: '$old', earlier: { words: 'One payment failed.', sameThings } }));
         const records = { raised: [thing('inv_00042', 'failed')], held: [], complete: true };
         const model = { run: vi.fn(async () => ({ kind: 'result' as const, result: { kind: 'tell' as const, message: 'Two payments failed.', progress: {}, records } })) };
         const runner = new BrickRunner(api, { say } as never, { warn: vi.fn() }, model as never);
         await runner.tick();
         await runner.idle();
         expect(say).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'Two payments failed.', 'brick-run:run-1', expect.objectContaining({ again: true }));
-        expect(keepDelivered).toHaveBeenCalledWith('run-1', '$old', { outcome: 'spoke', result: 'Two payments failed.' });
-        expect(report).toHaveBeenCalledWith('run-1', { attempt: 2, state: 'done', outcome: 'spoke', result: 'Two payments failed.' });
+        return { report, keepDelivered };
+    }
+
+    it('keeps none of its own as told or looked at, gives the words that are there, and keeps a watch on', async () => {
+        const { report, keepDelivered } = await retried(false);
+        const left = { outcome: 'spoke', result: 'One payment failed.', more: true };
+        expect(keepDelivered).toHaveBeenCalledWith('run-1', '$old', left);
+        expect(report).toHaveBeenCalledWith('run-1', { attempt: 2, state: 'done', ...left });
+    });
+
+    it('keeps them when that message told the very same things in other words', async () => {
+        const { report } = await retried(true);
+        expect(report).toHaveBeenCalledWith('run-1', expect.objectContaining({ result: 'One payment failed.', raised: [thing('inv_00042', 'failed')], complete: true }));
     });
 });

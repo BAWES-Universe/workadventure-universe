@@ -253,7 +253,7 @@ describe('a watch, a briefing or a goal runs on a model', () => {
             await runner.idle();
             expect(reports[0].report).toMatchObject({ state: 'done', outcome: 'waiting', ask: 'unsure', result: 'The site shows Pending, not Issued. Is the visa in hand?', progress: { statusLine: 'Waiting on the decision' } });
             expect(say).toHaveBeenCalledTimes(1);
-            expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', 'The site shows Pending, not Issued. Is the visa in hand?\n\nYou can tell me: close it, keep going, or change it.', 'brick-run:run-1');
+            expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', 'The site shows Pending, not Issued. Is the visa in hand?\n\nYou can tell me: close it, keep going, or change it.', 'brick-ask:run-1');
             expect(api.keepAsked).toHaveBeenCalledWith('run-1');
             const order = [(api.report as any).mock.invocationCallOrder[0], say.mock.invocationCallOrder[0], (api.keepAsked as any).mock.invocationCallOrder[0]];
             expect(order).toEqual([...order].sort((a, b) => a - b));

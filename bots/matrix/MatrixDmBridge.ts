@@ -41,7 +41,7 @@ import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
 import { hideSecretsInContent } from '../server/hideSecretsInChat';
 import { pictureSettlePolicy } from '../services/pictureSettlePolicy';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
-import type { AttachedFile, ComputerSpoke, FilesAnswer } from '../server/ComputerReports';
+import type { AttachedFile, ComputerSpoke, EarlierWords, FilesAnswer } from '../server/ComputerReports';
 import type { CheckMessage } from '../server/BrickCheckRecords';
 
 /** On a check's message: which check and run it is, and the short name of each item it tells, in order. */
@@ -1378,10 +1378,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // A try handed out again: Matrix keeps the first message of a transaction id, so these words may not be what is in the chat.
             // One that cannot be read counts as other words: telling a thing twice is better than never
             const inChat = extra?.again ? await this.client.getEvent(this.botUserId(botId), room.roomId, eventId) : null;
-            const earlier = extra?.again && inChat?.content?.body !== hideSecretsInContent(content).body;
+            const words = typeof inChat?.content?.body === 'string' ? inChat.content.body : null;
+            const told = extra?.check?.told;
+            const earlier: EarlierWords | undefined =
+                extra?.again && words !== hideSecretsInContent(content).body ? { words, sameThings: !!told && inChat?.content?.[CHECK_KEY]?.told === told } : undefined;
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
-            return { ok: true, eventId, ...(earlier ? { earlier: true as const } : {}), ...(files ? { files } : {}) };
+            return { ok: true, eventId, ...(earlier ? { earlier } : {}), ...(files ? { files } : {}) };
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not speak in the direct chat of bot ${botId}:`, error?.message ?? error);
             // The chat turned the message down for good (the bot may no longer speak there): trying it again will not change that. A server that did not answer is not this.

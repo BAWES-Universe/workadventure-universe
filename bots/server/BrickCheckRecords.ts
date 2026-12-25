@@ -19,6 +19,8 @@ export interface CheckMessage {
     runId: string;
     itemId: string;
     items: { name: string | null }[];
+    /** A digest of the things told, so two wordings of the same news are known as the same. */
+    told: string;
 }
 
 export interface CheckHistory {

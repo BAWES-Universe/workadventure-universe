@@ -140,7 +140,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     // A watch that has spoken and is still on gets one more look for the rest. Something was read and nothing is new: that is its look,
     // not a failed check (Orbit ends it after a few such looks), so an App that always answers in pages never keeps it on for good
     const spokeBefore = !!run.history?.lastMessage;
-    if (run.kind === 'watch' && spokeBefore && uncertain && reads.readAnything && !named.length) return { kind: 'nothing_new', progress: result.progress, ...facts };
+    if (run.kind === 'watch' && spokeBefore && uncertain && reads.readAnything && !unverified) return { kind: 'nothing_new', progress: result.progress, ...facts };
     const found = result.kind === 'reached';
     if (!schedule && uncertain && !found) return { kind: 'cannot', reason: INCOMPLETE };
     let under = '';
