@@ -94,6 +94,13 @@ body {
     }
 }
 
+// In RTL, Phaser's DOM container and the elements in it (names, speech bubbles) have no "left", so they get a static
+// position at the right edge; pin both left.
+[dir="rtl"] #game > div,
+[dir="rtl"] #game > div > div {
+    left: 0;
+}
+
 .chat-mode > div {
     margin: 1%;
     max-height: 96%;

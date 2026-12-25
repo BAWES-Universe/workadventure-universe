@@ -1034,6 +1034,8 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
     assignment?: number;
 };
 
+export type BrickLeaveAnswer = { left: true; place: string } | { left: false; reason: 'not_visiting' | 'not_allowed' };
+
 export class AdminApiService {
     private adminApiUrl: string;
     // Cache for room metadata (room URL -> metadata, cached for 5 minutes)
@@ -1269,6 +1271,12 @@ export class AdminApiService {
         if (!this.isConfigured()) return undefined;
         const response = await this.brickCall<{ alive?: unknown }>('post', 'api/brick-visits/seen', { botId, ownerUuid, roomUrl });
         return typeof response.data?.alive === 'boolean' ? response.data.alive : undefined;
+    }
+
+    /** Ends a visit for its owner (game #2406). Throws when Orbit cannot answer. */
+    async leaveVisit(botId: string, askerUuid: string): Promise<BrickLeaveAnswer> {
+        const { data } = await this.brickCall<BrickLeaveAnswer>('post', 'api/brick-visits/leave', { botId, askerUuid });
+        return data;
     }
 
     /**

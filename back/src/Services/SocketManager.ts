@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import type {
+    ServerToClientMessage,
     ZoneMessage,
     AskPositionMessage,
     BanUserMessage,
@@ -11,6 +12,8 @@ import type {
     FollowAbortMessage,
     FollowConfirmationMessage,
     FollowRequestMessage,
+    GuideAnswerMessage,
+    GuideTripMessage,
     ItemEventMessage,
     ItemStateMessage,
     JitsiJwtAnswer,
@@ -49,6 +52,8 @@ import type {
     AbortQueryMessage,
 } from "@workadventure/messages";
 import {
+    GuideAnswer,
+    GuideTripState,
     AnswerMessage,
     RoomJoinedMessage,
     UserJoinedZoneMessage,
@@ -77,6 +82,7 @@ import type { Admin } from "../Model/Admin";
 import { Space } from "../Model/Space";
 import type { SpacesWatcher } from "../Model/SpacesWatcher";
 import { eventProcessor } from "../Model/EventProcessorInit";
+import { isBot } from "./AreaSpaceRights";
 import { gaugeManager } from "./GaugeManager";
 import { clientEventsEmitter } from "./ClientEventsEmitter";
 import { getMapStorageClient } from "./MapStorageClient";
@@ -1256,10 +1262,19 @@ export class SocketManager {
     }
 
     handleFollowRequestMessage(room: GameRoom, user: User, message: FollowRequestMessage) {
-        // Everyone else in the bubble is asked at once. Remember who, so that cancelling (or the time running out)
-        // reaches the same people and a late answer is ignored.
-        user.startFollowRequest(user.group?.getUsers().filter((currentUser) => currentUser !== user) ?? []);
-        room.sendToOthersInGroupIncludingUser(user, {
+        // Everyone else in the bubble is asked at once, or only the people named. A guide can also name someone who
+        // invited it, wherever they are. Remember who, so that cancelling (or the time running out) reaches the same
+        // people and a late answer is ignored.
+        const others = user.group?.getUsers().filter((currentUser) => currentUser !== user) ?? [];
+        let named: User[] | undefined;
+        if (message.people?.length) {
+            const invited = [...user.guideInvitedBy]
+                .map((id) => room.getUserById(id))
+                .filter((person): person is User => person !== undefined && !others.includes(person));
+            named = [...others, ...invited].filter((other) => message.people.includes(other.id));
+        }
+        user.startFollowRequest(named ?? others);
+        const request: ServerToClientMessage = {
             message: {
                 $case: "followRequestMessage",
                 followRequestMessage: {
@@ -1267,6 +1282,64 @@ export class SocketManager {
                     leader: user.id,
                 },
             },
+        };
+        if (named) {
+            named.forEach((other) => other.socket.write(request));
+        } else {
+            room.sendToOthersInGroupIncludingUser(user, request);
+        }
+    }
+
+    /**
+     * How a trip is going, from the one guiding to the one guided. Only a Brick guides: a person's trip would let their
+     * follow request past "Ignore follow requests". It reaches only someone in the sender's bubble, or someone this same
+     * trip already guides (they may have fallen behind).
+     */
+    handleGuideTripMessage(room: GameRoom, user: User, message: GuideTripMessage) {
+        const person = room.getUserById(message.person);
+        if (!isBot(user) || !person || person === user) {
+            return;
+        }
+        const sameTrip = user.guideTrip?.person === person.id && user.guideTrip.tripId === message.tripId;
+        const together = user.group !== undefined && person.group === user.group;
+        if (!sameTrip && !together && !user.guideInvitedBy.has(person.id)) {
+            return;
+        }
+        const trip: GuideTripMessage = { ...message, guide: user.id, place: message.place.slice(0, 100) };
+        const underWay =
+            message.state === GuideTripState.GUIDE_COMING ||
+            message.state === GuideTripState.GUIDE_GOING ||
+            message.state === GuideTripState.GUIDE_WAITING;
+        if (underWay) {
+            user.guideTrip = trip;
+        } else {
+            // A "no" to someone else's tap ends their invitation, not the trip the guide is on
+            if (user.guideTrip?.tripId === message.tripId) user.guideTrip = undefined;
+            user.guideInvitedBy.delete(person.id);
+        }
+        person.socket.write({ message: { $case: "guideTripMessage", guideTripMessage: trip } });
+    }
+
+    /**
+     * The guided person's answer: theirs counts only for the trip that is under way. "Go with" comes before there is one,
+     * and only a Brick in the room can be invited.
+     */
+    handleGuideAnswerMessage(room: GameRoom, user: User, message: GuideAnswerMessage) {
+        const guide = room.getUserById(message.guide);
+        if (!guide || guide === user) {
+            return;
+        }
+        if (message.answer === GuideAnswer.GUIDE_COME) {
+            if (!isBot(guide)) {
+                return;
+            }
+            guide.guideInvitedBy.add(user.id);
+        } else if (guide.guideTrip?.person !== user.id || guide.guideTrip.tripId !== message.tripId) {
+            return;
+        }
+        // Who tapped is what the server knows, never what their screen says
+        guide.socket.write({
+            message: { $case: "guideAnswerMessage", guideAnswerMessage: { ...message, person: user.id } },
         });
     }
 
@@ -1295,7 +1368,9 @@ export class SocketManager {
 
         // By security, we look at the group leader. If the group leader is NOT the leader in the message,
         // everybody should stop following the group leader (to avoid having 2 group leaders)
-        if (user?.group?.leader && user?.group?.leader !== leader) {
+        // Someone who leaves their bubble to go with a guide they invited leaves its leader's followers alone.
+        const leavingForGuide = leader.guideInvitedBy.has(user.id) && leader.group !== user.group;
+        if (!leavingForGuide && user?.group?.leader && user?.group?.leader !== leader) {
             user?.group?.leader?.stopLeading();
         }
 

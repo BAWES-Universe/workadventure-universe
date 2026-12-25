@@ -50,17 +50,18 @@ export function onlyReaderOf(
 
 /**
  * An event as the pusher forwards it for the person who sent it, from the sending socket (the one identity the pusher can trust): only a
- * bot's word that an event is for one person alone is kept. From anyone else the field is cleared, so every event that reaches the
+ * bot may offer a guide (game #2406), and only a bot's word that an event is for one person alone is kept. From anyone else the fields are cleared, so every event that reaches the
  * dispatcher with that field set was said by a bot, even when the dispatcher no longer has the sender in its map (it left, or the space
  * lists only some of its people), and then it can safely go to that one person alone.
  */
 export function onlyForOfBotsOnly<E extends SpaceEventOneof>(event: E, sender: Pick<SpaceUser, "tags" | "uuid">): E {
-    if (!targetOf(event) || isBotSender(sender)) return event;
+    if (isBotSender(sender)) return event;
+    if (event?.$case === "spaceMessage" && (event.spaceMessage.onlyFor || event.spaceMessage.guideOffer)) {
+        return { ...event, spaceMessage: { ...event.spaceMessage, onlyFor: "", guideOffer: undefined } };
+    }
+    if (!targetOf(event)) return event;
     if (event?.$case === "spaceStreamMessage") {
         return { ...event, spaceStreamMessage: { ...event.spaceStreamMessage, onlyFor: "" } };
-    }
-    if (event?.$case === "spaceMessage") {
-        return { ...event, spaceMessage: { ...event.spaceMessage, onlyFor: "" } };
     }
     return event;
 }

@@ -74,6 +74,7 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
+import { readBrickVisit } from "../../Bricks/BrickVisitField";
 import { dropFailedSend } from "./dropFailedSend";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { SEND_GROUP_KEY, SEND_TOTAL_KEY } from "./MatrixMediaGroup";
@@ -587,6 +588,7 @@ export class MatrixChatRoom
                     this.handleMessageModification(event);
                 } else {
                     this.handleNewMessage(event, isFresh);
+                    this.comeIfAsked(event, isFresh);
                 }
             }
             if (event.getType() === "m.reaction") {
@@ -596,6 +598,31 @@ export class MatrixChatRoom
             // read from history finds its own in the timeline's relations when it is built
             if (event.getType() === CARD_PICTURES_EVENT) this.handleCardPictures(event);
         });
+    }
+
+    /** Whether the newest message the person wrote in this chat was sent from this tab. */
+    private wroteFromHere = false;
+
+    /**
+     * A Brick answering that it comes (game #2406) is brought along by the game, and only by the tab the person wrote
+     * from: a message sent here carries its transaction id, one from another device or tab does not.
+     */
+    private comeIfAsked(event: MatrixEvent, isFresh: boolean): void {
+        const sender = event.getSender();
+        const eventId = event.getId();
+        if (!sender || !eventId) return;
+        if (sender === this.matrixRoom.client.getSafeUserId()) {
+            this.wroteFromHere = event.getTxnId() !== undefined;
+            return;
+        }
+        if (!isFresh || !this.wroteFromHere) return;
+        const visit = readBrickVisit(sender, event.getOriginalContent());
+        if (!visit) return;
+        const members = get(this.members).map((member) => member.id);
+        // Loaded when needed: it brings the bot server's client with it, which the chat itself does not need
+        import("../../Bricks/BrickVisitLine")
+            .then(({ comeFromChat }) => comeFromChat(eventId, sender, visit, members))
+            .catch((error) => console.error(error));
     }
 
     /** A pictures event of a Brick's card reply came in live: the message it points at (if the list holds it) takes it when it passes the rule. */

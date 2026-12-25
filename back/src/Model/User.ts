@@ -4,6 +4,7 @@ import type {
     ApplicationMessage,
     CharacterTextureMessage,
     CompanionTextureMessage,
+    GuideTripMessage,
     PusherToBackMessage,
     SayMessage,
     ServerToClientMessage,
@@ -42,6 +43,10 @@ export class User implements Movable, CustomJsonReplacerInterface {
      * when an answer counts.
      */
     private followRequest: { asked: Set<User>; deadline: number } | undefined;
+    /** The trip this user is guiding someone on, while it is under way: what that person was last told. */
+    public guideTrip: GuideTripMessage | undefined;
+    /** Who tapped "Go with" on this Brick (game #2406): its trip messages reach them before they share a bubble. */
+    public readonly guideInvitedBy = new Set<number>();
     /** What this player may do in the world: Orbit's number, or what their tags stand for when it sent none. */
     public readonly permissions: number;
     public disconnected = false;

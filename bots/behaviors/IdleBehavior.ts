@@ -7,7 +7,6 @@ import { BaseBehavior, type BehaviorConfig } from './BaseBehavior';
 import { greetingReplyId } from '../client/GreetingReply';
 import { PositionMessage_Direction, type SpaceUser } from '@workadventure/messages';
 import { ConversationMemory } from '../memory/ConversationMemory';
-import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk, detectEmotionPrefixAtEnd, moodOf, WAVE_MOOD } from '../ai/EmotionParser';
 import { createBatchState, batchAppend, batchFlush } from '../ai/StreamBatcher';
 import type { Heard } from '../memory/Heard';
@@ -52,19 +51,17 @@ export class IdleBehavior extends BaseBehavior {
             this.endSummonIfPersonAway();
         }
 
-        // If bot is summoned or leading, allow movement (idle bots can move when summoned or leading)
-        if (this.isSummoned || this.isLeading) {
-            // When leading, get the target from leadingTarget instead of summonedPlayerUuid
+        // On a trip the walk is the trip's (see GuideTrip)
+        if (this.guide) {
+            this.guide.tick();
+            this.onBotPositionUpdated();
+            return;
+        }
+
+        // If bot is summoned, allow movement (idle bots can move when summoned)
+        if (this.isSummoned) {
             const botPos = this.bot.getState().getPosition();
-            let targetPos: { x: number; y: number } | null = null;
-            
-            if (this.isLeading && this.leadingTarget) {
-                // When leading, use the leading target position
-                targetPos = this.leadingTarget.position;
-            } else if (this.isSummoned && this.summonedPlayerUuid) {
-                // When summoned, use the summoned player position
-                targetPos = this.getSummonedPlayerPosition();
-            }
+            const targetPos = this.summonedPlayerUuid ? this.getSummonedPlayerPosition() : null;
             
             if (targetPos) {
                 const dx = targetPos.x - botPos.x;
@@ -79,98 +76,6 @@ export class IdleBehavior extends BaseBehavior {
                         this.bot.cancelPathfinding();
                     }
                     this.bot.stop();
-                    
-                    // The arrival is said once per trip: later ticks at the target only keep facing it. While an earlier goodbye is still being made, the claim is kept for this trip (the check is first, so it is not used up)
-                    if (this.isLeading && this.leadingTarget && (this.isSendingGoodbye || !this.claimArrival())) {
-                        this.facePosition(targetPos);
-                        this.onBotPositionUpdated();
-                        return;
-                    }
-                    
-                    // If leading to a person, leave current space and move one step closer to trigger bubble, then end leading
-                    if (this.isLeading && this.leadingTarget?.type === 'person') {
-                        // Leading to a person - send goodbye message to follower, then return
-                        // Prevent multiple concurrent calls
-                        if (this.isSendingGoodbye) {
-                            return;
-                        }
-                        
-                        const targetPersonName = this.leadingTarget.name;
-                        
-                        // Find the follower (they should be nearby since they're following)
-                        const nearbyPlayers = this.bot.getNearbyPlayers(200); // Larger radius to find follower
-                        const followers = nearbyPlayers.filter(p => !BotClient.isBot(p.userId));
-                        
-                        if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                            console.log(`[IdleBehavior] 🎯 Reached person destination: ${targetPersonName}, found ${followers.length} followers`);
-                        }
-                        
-                        if (followers.length > 0) {
-                            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                                console.log(`[IdleBehavior] 📤 Calling sendPersonArrivalMessage for ${followers.length} follower(s)`);
-                            }
-                            // Send goodbye message, then end leading and return
-                            const trip = this.tripCount;
-                            this.sendPersonArrivalMessage(targetPersonName, followers).then(() => {
-                                if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                                    console.log(`[IdleBehavior] ✅ Person arrival message sent, ending leading and returning`);
-                                }
-                                this.finishTrip(trip);
-                            }).catch(error => {
-                                console.error(`[IdleBehavior] ❌ Error sending person arrival message:`, error);
-                                this.finishTrip(trip);
-                            });
-                        } else {
-                            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                                console.warn(`[IdleBehavior] ⚠️ No followers found when reaching person destination`);
-                            }
-                            this.endLeading();
-                            this.returnAfterLeading();
-                        }
-                    } else if (this.isLeading && this.leadingTarget?.type === 'area') {
-                        // Leading to an area - send arrival and goodbye message, then return
-                        // Prevent multiple concurrent calls
-                        if (this.isSendingGoodbye) {
-                            return;
-                        }
-                        
-                        const areaName = this.leadingTarget.name;
-                        
-                        // Find the follower (they should be nearby since they're following)
-                        const nearbyPlayers = this.bot.getNearbyPlayers(200); // Larger radius to find follower
-                        const followers = nearbyPlayers.filter(p => !BotClient.isBot(p.userId));
-                        
-                        if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                            console.log(`[IdleBehavior] 🎯 Reached area destination: ${areaName}, found ${followers.length} followers`);
-                        }
-                        
-                        if (followers.length > 0) {
-                            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                                console.log(`[IdleBehavior] 📤 Calling sendAreaArrivalMessage for ${followers.length} follower(s)`);
-                            }
-                            // Send goodbye message, then end leading and return
-                            const trip = this.tripCount;
-                            this.sendAreaArrivalMessage(areaName, followers).then(() => {
-                                if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                                    console.log(`[IdleBehavior] ✅ Area arrival message sent, ending leading and returning`);
-                                }
-                                this.finishTrip(trip);
-                            }).catch(error => {
-                                console.error(`[IdleBehavior] ❌ Error sending area arrival message:`, error);
-                                this.finishTrip(trip);
-                            });
-                        } else {
-                            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                                console.warn(`[IdleBehavior] ⚠️ No followers found when reaching area destination`);
-                            }
-                            this.endLeading();
-                            this.returnAfterLeading();
-                        }
-                    } else {
-                        // Not leading, just end leading normally
-                        this.endLeading();
-                    }
-                    
                     // Face the target position
                     this.facePosition(targetPos);
                     this.onBotPositionUpdated();
@@ -179,8 +84,7 @@ export class IdleBehavior extends BaseBehavior {
             }
             
             // If we're in a conversation space, stop and engage normally (not ghost)
-            // BUT: When leading, don't stop just because we're in a space - continue to target
-            if (this.engagedWithUsers.size > 0 && !this.isLeading) {
+            if (this.engagedWithUsers.size > 0) {
                 // Bot reached player and is in conversation - stop and face
                 if (this.bot.getIsFollowingPath()) {
                     this.bot.cancelPathfinding();
@@ -197,20 +101,11 @@ export class IdleBehavior extends BaseBehavior {
                 return;
             }
             
-            // Path ended but not close to target and not in space
-            // When leading, don't stop - the pathfinding should continue or we should recalculate
-            // When summoned, stop and wait for bubble
-            if (this.isSummoned && !this.isLeading) {
-                this.bot.stop();
-                this.updateProximityEngagement(); // Face the player if nearby
-                this.onBotPositionUpdated();
-                return;
-            }
-            // When leading, if path ended but we're not at target, continue (pathfinding will handle it)
-            if (this.isLeading) {
-                this.onBotPositionUpdated();
-                return;
-            }
+            // Path ended but not close to target and not in space: stop and wait for bubble
+            this.bot.stop();
+            this.updateProximityEngagement(); // Face the player if nearby
+            this.onBotPositionUpdated();
+            return;
         }
 
         // If bot is returning to original position after leading/summon, allow movement
@@ -226,8 +121,7 @@ export class IdleBehavior extends BaseBehavior {
         }
 
         // If engaged, just update facing (idle bots don't move, so no need to stop)
-        // BUT: When leading, don't stop just because we're engaged - continue to target
-        if (this.isEngaged && !this.isLeading) {
+        if (this.isEngaged) {
             // Update engagement to ensure facing is correct
             this.updateProximityEngagement();
             this.onBotPositionUpdated(); // Track position
@@ -1074,7 +968,7 @@ export class IdleBehavior extends BaseBehavior {
      * Send area arrival message to follower(s)
      * Sends one message to the space - all followers in that space will receive it
      */
-    private async sendAreaArrivalMessage(areaName: string, followers: Array<{ userId: number; name?: string; position: { x: number; y: number } }>): Promise<void> {
+    protected async sendAreaArrivalMessage(areaName: string, followers: Array<{ userId: number; name?: string; position: { x: number; y: number } }>): Promise<void> {
         if (!this.bot || !this.aiService || followers.length === 0) {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.warn(`[IdleBehavior] sendAreaArrivalMessage: Missing bot/aiService or no followers`);
@@ -1111,7 +1005,7 @@ export class IdleBehavior extends BaseBehavior {
             console.log(`[IdleBehavior] sendAreaArrivalMessage: spaceName=${spaceName}, followerUserId=${followerUserId}, areaName=${areaName}`);
         }
         
-        this.isSendingGoodbye = true;
+        this.isSendingArrival = true;
         
         let arrivalResponseId = '';
         let fullMessage = '';
@@ -1119,7 +1013,7 @@ export class IdleBehavior extends BaseBehavior {
         
         try {
             const context = this.conversationMemory?.getConversationContext(botId, followerUserId) || '';
-            const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to the ${areaName} area. Let them know you've arrived at the destination, it was nice talking to them, and you'll see them soon. Then say goodbye.`;
+            const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to the ${areaName} area. Let them know you've arrived at the destination. You are staying with them for now, so don't say goodbye.`;
             
             // Start typing indicator
             this.bot?.startTyping(spaceName);
@@ -1265,8 +1159,7 @@ export class IdleBehavior extends BaseBehavior {
         } finally {
             // Stop typing indicator regardless of how the stream ended
             this.bot?.stopTyping(spaceName);
-            this.isSendingGoodbye = false;
-            await this.bot.leaveAllSpaces();
+            this.isSendingArrival = false;
         }
     }
 
@@ -1274,7 +1167,7 @@ export class IdleBehavior extends BaseBehavior {
      * Send person arrival message to follower(s)
      * Similar to sendAreaArrivalMessage but for when leading to a person
      */
-    private async sendPersonArrivalMessage(personName: string, followers: Array<{ userId: number; name?: string; position: { x: number; y: number } }>): Promise<void> {
+    protected async sendPersonArrivalMessage(personName: string, followers: Array<{ userId: number; name?: string; position: { x: number; y: number } }>): Promise<void> {
         if (!this.bot || !this.aiService || followers.length === 0) {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.warn(`[IdleBehavior] sendPersonArrivalMessage: Missing bot/aiService or no followers`);
@@ -1313,7 +1206,7 @@ export class IdleBehavior extends BaseBehavior {
             console.log(`[IdleBehavior] sendPersonArrivalMessage: spaceName=${spaceName}, followerUserId=${followerUserId}, personName=${personName}`);
         }
         
-        this.isSendingGoodbye = true;
+        this.isSendingArrival = true;
         
         let arrivalResponseId = '';
         let fullMessage = '';
@@ -1321,7 +1214,7 @@ export class IdleBehavior extends BaseBehavior {
         
         try {
             const context = this.conversationMemory?.getConversationContext(botId, followerUserId) || '';
-            const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to ${personName}. Let them know you've arrived at the destination, it was nice talking to them, and you'll see them soon. Then say goodbye.`;
+            const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to ${personName}. Let them know you've arrived at the destination. You are staying with them for now, so don't say goodbye.`;
             
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[IdleBehavior] sendPersonArrivalMessage: Generating AI response...`);
@@ -1467,8 +1360,7 @@ export class IdleBehavior extends BaseBehavior {
         } finally {
             // Stop typing indicator regardless of how the stream ended
             this.bot?.stopTyping(spaceName);
-            this.isSendingGoodbye = false;
-            await this.bot.leaveAllSpaces();
+            this.isSendingArrival = false;
         }
     }
 

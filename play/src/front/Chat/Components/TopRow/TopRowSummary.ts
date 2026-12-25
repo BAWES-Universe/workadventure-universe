@@ -9,6 +9,9 @@ export type TopRowSpaceKind = "none" | "bubble" | "meeting" | "stream";
 export interface TopRowPerson {
     id: string;
     name: string;
+    uuid?: string;
+    /** Whose Brick this is, for one that walks beside someone. */
+    visiting?: string;
 }
 
 export type TopRowArea<P extends TopRowPerson = TopRowPerson> =

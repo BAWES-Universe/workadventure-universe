@@ -37,6 +37,8 @@ import {
 } from "../../Stores/ChatStore";
 import { selectedRoomStore } from "../../Stores/SelectRoomStore";
 import { isBotUser, mapExtendedSpaceUserToChatUser } from "../../UserProvider/ChatUserMapper";
+import type { GuideOffer } from "../../../Stores/GuideOfferStore";
+import { visitingWith } from "../../Bricks/BrickVisit";
 import { parseNoteTranscript, type NoteTranscript } from "../../Bots/BotTranscript";
 import { fileNameOfLink } from "../../../FileViewer/fileKinds";
 import { parseBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
@@ -133,6 +135,8 @@ export interface ProximityChatParticipant {
     readonly name: string;
     readonly pictureStore: PictureStore;
     readonly bot: boolean;
+    /** Whose Brick this is, for one that walks beside someone (game #2005). */
+    readonly visiting?: string;
     /** Their chat account, which gives them their colour from People. */
     readonly chatId?: string;
     /** Their account's id, which tells another tab or device of your own account from someone else (a call's walk-up). */
@@ -229,6 +233,8 @@ export class ProximityChatMessage implements ChatMessage {
     ask?: Writable<BotAsk | undefined>;
     /** Set on a reply a bot wrote for this person alone (#1658). Local and in memory only. */
     privateReply?: boolean;
+    /** Set on a Brick's words that offer another guide (game #2406): the card under them. */
+    guideOffer?: GuideOffer;
     /** Set on a line made from what its sender said out loud to a voice bot (#1664). */
     spoken?: boolean;
     /** Who sent it, by spaceUserId, when it was sent in this chat: what a bot heard in a note goes under that sender's note only. */
@@ -906,7 +912,8 @@ export class ProximityChatRoom implements ChatRoom {
         replyTo?: SpaceMessageQuote | null,
         spoken?: boolean,
         voiceDurationMs?: number | null,
-        voiceWaveform?: number[] | null
+        voiceWaveform?: number[] | null,
+        guideOffer?: Omit<GuideOffer, "at">
     ): void {
         // Ignore messages from the current user
         if (senderUserId === this._spaceUserId) {
@@ -1000,6 +1007,11 @@ export class ProximityChatRoom implements ChatRoom {
             }
         );
 
+        // Only a bot offers a guide
+        if (guideOffer && spaceUser && isBotUser(spaceUser)) {
+            newMessage.guideOffer = { ...guideOffer, at: Date.now() };
+        }
+
         // Add message to the list
         this.messages.push(newMessage);
         const noteKey = transcriptKey(senderUserId, newMessage.id);
@@ -1011,11 +1023,13 @@ export class ProximityChatRoom implements ChatRoom {
 
         this.lastMessageTimestamp = newMessage.date.getTime();
 
-        this.notifyNewMessage(newMessage);
-
-        this.markUnread();
+        // An offer's card comes after the words, with none of its own: they already told the person
+        if (!(newMessage.guideOffer && message === "")) {
+            this.notifyNewMessage(newMessage);
+            this.markUnread();
+        }
         // Send bubble message to WorkAdventure scripting API (text only)
-        if (messageType === "proximity") {
+        if (messageType === "proximity" && message !== "") {
             try {
                 iframeListener.sendUserInputChat(message, senderUserId);
             } catch (e) {
@@ -1964,6 +1978,7 @@ export class ProximityChatRoom implements ChatRoom {
                         name: user.name,
                         pictureStore: user.pictureStore,
                         bot: isBotUser(user),
+                        visiting: isBotUser(user) ? visitingWith(user.tags) : undefined,
                         chatId: user.chatID,
                         uuid: user.uuid,
                     }))
@@ -2021,7 +2036,8 @@ export class ProximityChatRoom implements ChatRoom {
                 event.spaceMessage.replyTo,
                 event.spaceMessage.spoken !== undefined,
                 event.spaceMessage.voiceDurationMs,
-                event.spaceMessage.voiceWaveform
+                event.spaceMessage.voiceWaveform,
+                event.spaceMessage.guideOffer
             );
             // if the proximity chat is not open, open it to see the message
             openChat("bubble");

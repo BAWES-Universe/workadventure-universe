@@ -26,6 +26,7 @@
     import { visitingWith } from "../../Chat/Bricks/BrickVisit";
     import BotFeelings from "../../external-modules/bots/components/BotFeelings.svelte";
     import PersonCardView from "./PersonCardView.svelte";
+    import VisitingBrickCard from "./VisitingBrickCard.svelte";
     import { worldUsersStore } from "./personCardContext";
     import {
         findWorldUser,
@@ -88,18 +89,9 @@
     $: statusStore = isSelf
         ? availabilityStatusStore
         : worldUser?.reactiveUser.availabilityStatus ?? readable(undefined);
-    // A Brick that walks beside someone (game #2005) says whose it is and who it is with, in the place of "Online", unless
-    // it is resting or not ready: that is worth more to know
+    // A Brick that walks beside someone (game #2005) has its own card: rows, under whose it is
     $: visiting = isBot ? visitingWith(worldUser?.tags) : undefined;
-    $: ordinaryStatus = cardStatus(isBot, $botAvailability, $statusStore, isSelf, isMyOtherSession, $LL);
-    $: status =
-        visiting && ordinaryStatus?.colour === botStatusColour("online")
-            ? {
-                  label: `${$LL.chat.brick.madeBy({ name: visiting })} · ${$LL.chat.brick.visitingWith({
-                      name: visiting,
-                  })}`,
-              }
-            : ordinaryStatus;
+    $: status = cardStatus(isBot, $botAvailability, $statusStore, isSelf, isMyOtherSession, $LL);
 
     function cardStatus(
         bot: boolean,
@@ -198,7 +190,26 @@
 
 <svelte:window on:keydown={onKeyDown} />
 
-{#if wokaMenuData}
+{#if wokaMenuData && visiting && botId}
+    <div
+        class="m-auto my-0 min-h-0 z-50 pointer-events-auto flex flex-col screen-blocker max-sm:max-w-full"
+        data-testid="person-card"
+    >
+        {#key botId}
+            <VisitingBrickCard
+                name={displayName(wokaMenuData.wokaName)}
+                {botId}
+                userId={wokaMenuData.userId}
+                owner={visiting}
+                state={status?.colour === botStatusColour("online") ? undefined : status?.label}
+                loading={(wokaMenuData.pending.length ?? 0) > 0}
+                actions={[...tiles, ...moreRows]}
+                on:close={dismiss}
+                on:select={(event) => runAction(event.detail)}
+            />
+        {/key}
+    </div>
+{:else if wokaMenuData}
     <!-- screen-blocker: the camera keeps the person this card is about in the space beside it, not under it. -->
     <div
         class="m-auto my-0 min-h-0 max-w-lg min-w-48 max-sm:max-w-[89%] z-50 transition-all rounded-lg pointer-events-auto flex flex-col screen-blocker"
@@ -236,11 +247,6 @@
                 {#if $botInfo.description}
                     <p class="bot-description">{$botInfo.description}</p>
                 {/if}
-                {#if visiting}
-                    <p class="bot-visiting" data-testid="visitingBrickLine">
-                        {$LL.chat.brick.visitingCardLine({ name: visiting })}
-                    </p>
-                {/if}
                 {#if $botInfo.emotions !== undefined}
                     <BotFeelings botName={displayName(wokaMenuData.wokaName)} emotions={$botInfo.emotions} />
                 {/if}
@@ -252,12 +258,6 @@
 {/if}
 
 <style lang="scss">
-    .bot-visiting {
-        margin: 0 18px 10px;
-        font-size: 14.5px;
-        line-height: 1.45;
-        color: rgb(255 255 255 / 0.62);
-    }
     .bot-description {
         margin: 4px 18px 10px;
         font-size: 15px;

@@ -27,6 +27,28 @@ describe("the nearby chat line the server passes on", () => {
         });
     });
 
+    it('keeps a Brick\'s "Go with" card, and who it is for', () => {
+        const guideOffer = { offerId: "o-1", guideUserId: 7, guideName: "Nora" };
+        const processed = eventProcessor.processPublicEvent(
+            {
+                $case: "spaceMessage",
+                spaceMessage: {
+                    message: "",
+                    characterTextures: [],
+                    galleryUrls: [],
+                    fileNames: [],
+                    voiceWaveform: [],
+                    onlyFor: "room_9",
+                    guideOffer,
+                },
+            },
+            "room_7",
+            [sender]
+        );
+        expect(processed.$case === "spaceMessage" && processed.spaceMessage.guideOffer).toEqual(guideOffer);
+        expect(processed.$case === "spaceMessage" && processed.spaceMessage.onlyFor).toBe("room_9");
+    });
+
     it("leaves a typed line without it", () => {
         const processed = eventProcessor.processPublicEvent(
             {

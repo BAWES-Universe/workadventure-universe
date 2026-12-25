@@ -45,11 +45,13 @@
     import { streamableCollectionStore } from "../Stores/StreamableCollectionStore";
     import { inputFormFocusStore } from "../Stores/UserInputStore";
     import { isExploringTheRoom, leaveExploreTheRoom } from "../Phaser/Game/MapEditor/ExploreTheRoom";
+    import { guideTripStore } from "../Stores/FollowStore";
     import RingOverlay from "../Chat/Components/UserList/RingOverlay.svelte";
     import CallFloatingBar from "../Chat/Bricks/Call/CallFloatingBar.svelte";
     import CallWalkUpHost from "../Chat/Bricks/Call/CallWalkUpHost.svelte";
     import { botCallStore } from "../Chat/Bricks/Call/CallStore";
     import { expressTrayStore } from "../Stores/ExpressStore";
+    import GuideCard from "./Guide/GuideCard.svelte";
     import ActionBar from "./ActionBar/ActionBar.svelte";
     import EditMode from "./MapEditor/EditMode/EditMode.svelte";
     import HelpWebRtcSettingsPopup from "./HelpSettings/HelpWebRtcSettingsPopup.svelte";
@@ -336,10 +338,17 @@
             <CallWalkUpHost />
 
             <ExternalComponents zone="popup" />
+            <!-- Before the person card in the page, and never above its layer, so that card is drawn over it where a small
+                 screen has both. -->
+            {#if $guideTripStore}
+                <GuideCard />
+            {/if}
             {#if $requestVisitCardsStore || $wokaMenuStore || $actionsMenuStore}
                 <div
                     transition:fly={{ x: 210, duration: 500 }}
-                    class="person-card-stack absolute bottom-0 w-full h-fit max-h-[calc(100dvh-100px)] md:top-0 md:right-0 md:w-fit flex flex-col gap-2 items-end justify-start p-0 m-0 mr-3 overflow-y-auto no-scroll-bar"
+                    class="person-card-stack absolute bottom-0 w-full h-fit max-h-[calc(100dvh-100px)] md:top-0 md:right-0 md:w-fit flex flex-col gap-2 items-end justify-start p-0 m-0 mr-3 overflow-y-auto no-scroll-bar {$guideTripStore
+                        ? 'z-[21]'
+                        : ''}"
                 >
                     {#if $requestVisitCardsStore}
                         <VisitCard visitCardUrl={$requestVisitCardsStore} />

@@ -8,6 +8,7 @@
     import TopRowAvatar from "../../TopRow/TopRowAvatar.svelte";
     import { formatPeopleNames, resolveTopRowState } from "../../TopRow/TopRowSummary";
     import { nearbyTitleLines } from "../Thread/nearbyTitle";
+    import { myBricksStore } from "../../../Bricks/MyBricksStore";
     import { PERSON_COLOUR_CONTEXT, type PersonColourOf } from "../../../Stores/ChatUserWokaStore";
     import { selectedProximitySessionStore } from "../../../Stores/ProximitySessionStore";
     import { sessionOfStay } from "../../../Connection/Proximity/ProximitySessions";
@@ -65,7 +66,12 @@
                       : ""),
               isLive: false,
           }
-        : nearbyTitleLines(state, names, $LL));
+        : nearbyTitleLines(
+              state,
+              names,
+              $LL,
+              ($myBricksStore ?? []).map((brick) => brick.id)
+          ));
 
     function close() {
         openRoomDetailsIdStore.set(undefined);

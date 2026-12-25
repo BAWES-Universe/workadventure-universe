@@ -380,6 +380,17 @@ describe('A reply that made a Brick, or suggests one', () => {
         expect(first).not.toHaveProperty('bricks');
     });
 
+    it('carries a visit ended by talking with the reply, once, and nothing left from a turn before (game #2406)', async () => {
+        const visit = { did: 'left' as const, brickId: BRICK, place: 'Lantern Souk' };
+        const { service } = makeReplies(brickConfig, (memory, playerId) => {
+            memory.getMemory(BRICK, playerId)!.pendingVisit = visit;
+        });
+        expect((await service.reply(BRICK, person, 'you can go now', [], { roomId: ROOM }))!.brickVisit).toEqual(visit);
+
+        const plain = makeReplies(brickConfig);
+        expect(await plain.service.reply(BRICK, person, 'hello', [], { roomId: ROOM })).not.toHaveProperty('brickVisit');
+    });
+
     // GPT's sixth answer, finding 6
     it('carries the "Start a new job" offer with the reply, once, and only with words of an answer', async () => {
         let once = true;

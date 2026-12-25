@@ -3,6 +3,8 @@
  */
 
 import { BotClient } from '../client/BotClient';
+import { GuideTrip, type GuideAsker, type GuideHost, type GuideOwner, type GuideTarget } from './GuideTrip';
+import { BOT_LIMIT_DEFAULTS } from '../ai/types';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 import type { SpaceUser } from '@workadventure/messages';
 import { PositionMessage_Direction } from '@workadventure/messages';
@@ -264,12 +266,13 @@ export abstract class BaseBehavior {
     protected leadingPersonUuid: string | null = null;
     protected leadingTarget: { type: 'person' | 'area'; name: string; position: PositionInterface } | null = null;
     protected leadingStartPosition: PositionInterface | null = null; // Position where leading started
-    protected leadingSpaceName: string | null = null; // Space name that was active during leading (for goodbye message)
-    /** Whether this trip's arrival message has been started (it is said once per trip, however many ticks the Brick stands at the target) */
-    private arrivalClaimed = false;
-    /** Counts trips: a goodbye still being made when a new trip starts must not end that new trip when it finishes */
-    protected tripCount = 0;
-    protected isSendingGoodbye = false; // Track if we're currently sending goodbye message (prevent returnToAssignedSpace)
+    protected leadingSpaceName: string | null = null; // Space name that was active during leading (for the arrival message)
+    /** The trip being walked: set from setting off until the Brick leaves the person it took there */
+    protected guide: GuideTrip | null = null;
+    protected isSendingArrival = false; // Track if we're currently sending the arrival message (prevent returnToAssignedSpace)
+    /** What it says in the chat on arriving; made by each behavior that can lead */
+    protected sendAreaArrivalMessage?(areaName: string, followers: Array<{ userId: number; name?: string; position: PositionInterface }>): Promise<void>;
+    protected sendPersonArrivalMessage?(personName: string, followers: Array<{ userId: number; name?: string; position: PositionInterface }>): Promise<void>;
     protected justCompletedLeading: { targetPersonId: number | null; followerUuid: string | null } | null = null; // Track when we just completed leading to trigger special greeting
     // Track players who already received a leading-completion greeting (from onSpaceJoined).
     // Used to prevent a duplicate generic greeting from onMemoryReady when
@@ -498,7 +501,7 @@ export abstract class BaseBehavior {
         if (this.bot.getIsFollowingPath() || state.isMoving() || this.isSummoned || this.isLeading || this.isReturning) {
             this.restDirection = null;
         }
-        if (this.isEngaged || this.isSummoned || this.isLeading || this.isReturning) {
+        if (this.isEngaged || this.isSummoned || this.isLeading || this.isReturning || this.guide) {
             this.lookingAtPlayerId = null;
             this.nobodyInSightSince = 0;
             return;
@@ -611,6 +614,10 @@ export abstract class BaseBehavior {
         const behaviorType = (this.config as any).type;
         const respondToPlayers = (this.config as any).respondToPlayers;
         const shouldStopForPlayers = behaviorType === 'patrol' && respondToPlayers !== false;
+
+        // On a trip it walks on and, while waiting, faces only who it guides; on the way back nobody passing stops it
+        const headingBackFromTrip = this.isReturning && !!this.leadingStartPosition && this.bot.getIsFollowingPath();
+        if (this.guide?.isUnderWay() || headingBackFromTrip) return;
         
         if (this.isEngaged) {
             // Find closest player (check both nearbyPlayers and engagedWithUsers)
@@ -766,10 +773,13 @@ export abstract class BaseBehavior {
             this.leadingGreetedPlayers.clear();
         }
         
+        // The trip decides when the Brick goes back
+        if (this.guide) return;
+
         // If we just finished leading (not currently leading but have leadingStartPosition), check if follower left
         if (!this.isLeading && this.leadingStartPosition) {
-            // If we're sending goodbye, don't return yet - wait for message to complete
-            if (this.isSendingGoodbye) {
+            // If we're sending the arrival message, don't return yet - wait for it to complete
+            if (this.isSendingArrival) {
                 return;
             }
             // Check if any followers are still nearby
@@ -791,8 +801,8 @@ export abstract class BaseBehavior {
             return;
         }
         
-        // If we're sending goodbye message, don't return to assigned space yet
-        if (this.isSendingGoodbye) {
+        // If we're sending the arrival message, don't return to assigned space yet
+        if (this.isSendingArrival) {
             return;
         }
         
@@ -821,6 +831,18 @@ export abstract class BaseBehavior {
         const actualEngagedCount = this.engagedWithUsers.size;
         this.isEngaged = actualEngagedCount > 0;
 
+        // On a trip, the owner's call always wins; anyone else finds the Brick busy
+        const trip = this.guide;
+        const calledBack = !!trip && this.guideOwner()?.uuid === playerUuid;
+        if (trip && !calledBack) {
+            if (trip.isUnderWay()) {
+                throw new BotBusyError(trip.isAsker(playerUuid, this.getUserIdForUuid(playerUuid)));
+            }
+            // It got there: with an empty bubble it is free. Otherwise the engaged rule below answers.
+            if (actualEngagedCount === 0) trip.release();
+        }
+        if (calledBack) trip?.calledBack();
+
         // If bot was returning (from summon or leading), cancel the return and start new summon
         // Allow summoning even if engaged when returning (returning is a transitional state)
         if (this.isReturning) {
@@ -835,6 +857,10 @@ export abstract class BaseBehavior {
                 this.bot.cancelPathfinding();
             }
             // Clear engagement state when returning (bot is transitioning)
+            this.engagedWithUsers.clear();
+            this.isEngaged = false;
+        } else if (calledBack) {
+            // It walks out on whoever it was guiding: their bubble must not stop it on the way
             this.engagedWithUsers.clear();
             this.isEngaged = false;
         } else {
@@ -1060,12 +1086,34 @@ export abstract class BaseBehavior {
     }
 
     /**
-     * Start leading - bot is leading people to a destination
-     * @param personUuid Person UUID (or 'group' for group leading)
+     * Start leading - bot takes the person who asked to a place (see GuideTrip for how the walk goes)
+     * @param asker Who asked
      * @param target Target destination (person or area)
      */
-    startLeading(personUuid: string, target: { type: 'person' | 'area'; name: string; position: PositionInterface }): void {
-        if (!this.bot) return;
+    startLeading(asker: GuideAsker, target: GuideTarget): GuideTrip | null {
+        if (!this.bot) return null;
+
+        const current = this.guide;
+        const uuid = this.bot.getPlayerInfo(asker.userId)?.uuid ?? '';
+        // A visiting Brick walks only with its owner, whatever it was asked
+        const owner = this.guideOwner();
+        if (owner?.visiting && owner.uuid !== uuid) {
+            throw new Error(`You stay with ${owner.name || 'your owner'}, so you cannot walk anyone else anywhere.`);
+        }
+        // While it is on the way for someone, only they or its owner can send it elsewhere
+        const takesOver = !!current?.isUnderWay() && !current.isAsker(uuid, asker.userId);
+        if (current && takesOver && this.guideOwner()?.uuid !== uuid) {
+            throw new Error(
+                `You are already taking someone else to ${current.place()}. Tell them you can take them once you are done.`
+            );
+        }
+
+        // One trip at a time: the new one takes the place of the one before, and still goes back to where that one started
+        const startPosition = this.leadingStartPosition;
+        // The owner taking it over is a call back: whoever it was guiding is told why
+        if (takesOver) current?.calledBack();
+        else current?.cancel(asker.userId);
+        this.leadingStartPosition = startPosition;
 
         // If bot was returning, cancel the return and start leading
         if (this.isReturning) {
@@ -1089,9 +1137,7 @@ export abstract class BaseBehavior {
         }
         
         this.isLeading = true;
-        this.tripCount++;
-        this.arrivalClaimed = false;
-        this.leadingPersonUuid = personUuid;
+        this.leadingPersonUuid = this.bot.getPlayerInfo(asker.userId)?.uuid ?? null;
         this.leadingTarget = target;
         
         // Store start position for return (only on first lead, similar to summon)
@@ -1122,6 +1168,103 @@ export abstract class BaseBehavior {
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
             console.log(`[Behavior] Bot started leading to ${target.type} "${target.name}" at (${target.position.x}, ${target.position.y})`);
         }
+        this.guide = new GuideTrip(this.guideHost(this.bot), asker, target);
+        return this.guide;
+    }
+
+    /** The trip being walked, if any. */
+    getGuide(): GuideTrip | null {
+        return this.guide;
+    }
+
+    /** A rebuilt behavior takes over the trip the one before was walking. */
+    carryGuideFrom(previous: BaseBehavior): void {
+        if (!previous.guide || !this.bot) return;
+        this.guide = previous.guide;
+        previous.guide = null;
+        this.isLeading = previous.isLeading;
+        this.leadingPersonUuid = previous.leadingPersonUuid;
+        this.leadingTarget = previous.leadingTarget;
+        this.leadingStartPosition = previous.leadingStartPosition;
+        this.leadingSpaceName = previous.leadingSpaceName;
+        // The game does not say again who is in its bubble, and the trip would take it for empty
+        for (const [userId, at] of previous.engagedWithUsers) this.engagedWithUsers.set(userId, at);
+        this.isEngaged = previous.isEngaged;
+        this.guide.moveTo(this.guideHost(this.bot));
+    }
+
+    /** The connection is gone, and the trip with it. */
+    dropGuide(): void {
+        if (!this.guide) return;
+        this.guide.drop();
+        this.guide = null;
+        this.isLeading = false;
+        this.leadingTarget = null;
+        this.leadingStartPosition = null;
+    }
+
+    /** Whose Brick this is, when it lives in a room. */
+    protected guideOwner(): GuideOwner | undefined {
+        const brick = this.bot?.getFullConfig?.()?.brick;
+        const company = brick?.visiting ?? brick?.home;
+        return company ? { uuid: company.ownerUuid, name: company.ownerName, visiting: !!brick?.visiting } : undefined;
+    }
+
+    /** Its owner, when it is a Brick walking beside them. */
+    visitingOwner(): GuideOwner | undefined {
+        const owner = this.guideOwner();
+        return owner?.visiting ? owner : undefined;
+    }
+
+    /** Whether it has something better to do than take this person somewhere: a trip, a summon, or someone else talking with it. */
+    isTaken(userId: number): boolean {
+        if (this.guide?.isUnderWay() || this.isSummoned) return true;
+        return [...this.engagedWithUsers.keys()].some((other) => other !== userId && !this.bot?.isOtherBot(other));
+    }
+
+    /** Whether it stands away from where it goes back to after a trip. */
+    protected awayFromSpot(): boolean {
+        if (!this.bot || !this.leadingStartPosition) return false;
+        const at = this.bot.getState().getPosition();
+        return Math.hypot(at.x - this.leadingStartPosition.x, at.y - this.leadingStartPosition.y) > 50;
+    }
+
+    /** Once a trip is over: back to where it started from. */
+    protected returnHomeFromGuide(): void {
+        this.returnAfterLeading();
+    }
+
+    private guideHost(bot: BotClient): GuideHost {
+        return {
+            bot,
+            owner: () => this.guideOwner(),
+            waitMs: () => (this.aiService?.botLimitsFor?.(bot.getBotId()) ?? BOT_LIMIT_DEFAULTS).guideWaitSeconds * 1000,
+            inBubble: (userId) => this.engagedWithUsers.has(userId),
+            talkingWithOthers: (userId) =>
+                [...this.engagedWithUsers.keys()].some((other) => other !== userId && !bot.isOtherBot(other)),
+            face: (position) => this.facePosition(position),
+            isSendingArrival: () => this.isSendingArrival,
+            sendArrival: (target, askerId) => {
+                const followers = bot
+                    .getNearbyPlayers(200)
+                    .filter((player) => !BotClient.isBot(player.userId))
+                    .sort((a, b) => Number(b.userId === askerId) - Number(a.userId === askerId));
+                const send = target.type === 'person' ? this.sendPersonArrivalMessage : this.sendAreaArrivalMessage;
+                send?.call(this, target.name, followers).catch((error) => {
+                    console.error(`[Behavior] Error sending the arrival message:`, error);
+                });
+            },
+            arrived: () => this.endLeading(),
+            awayFromSpot: () => this.awayFromSpot(),
+            over: (goHome) => {
+                this.guide = null;
+                bot.cancelPathfinding();
+                if (this.isLeading) this.endLeading();
+                bot.stopAndUpdate();
+                if (goHome) this.returnHomeFromGuide();
+                else this.leadingStartPosition = null;
+            },
+        };
     }
 
     /**
@@ -1129,22 +1272,6 @@ export abstract class BaseBehavior {
      * @param targetPersonId Optional: ID of the person we led to (for special greeting)
      * @param followerUuid Optional: UUID of the person who was following (for special greeting)
      */
-    /**
-     * True the first time it is asked on a trip, false after. The Brick's update runs every tick and the arrival message is a slow model
-     * reply, so without this each tick at the target started another goodbye (20 to 50 in a minute in Khalid's chats).
-     */
-    protected finishTrip(trip: number): void {
-        if (trip !== this.tripCount) return;
-        this.endLeading();
-        this.returnAfterLeading();
-    }
-
-    protected claimArrival(): boolean {
-        if (this.arrivalClaimed) return false;
-        this.arrivalClaimed = true;
-        return true;
-    }
-
     endLeading(targetPersonId?: number, followerUuid?: string): void {
         if (!this.bot) return;
 
@@ -1266,7 +1393,7 @@ export abstract class BaseBehavior {
      * Uses pathfinding to walk back (not teleport)
      */
     protected returnToAssignedSpace(): void {
-        if (!this.bot || !this.config.assignedSpace) return;
+        if (!this.bot || !this.config.assignedSpace || this.guide) return;
 
         const assignedSpace = this.config.assignedSpace;
         const botPos = this.bot.getState().getPosition();

@@ -113,6 +113,8 @@
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
+    import BrickVisitNote from "../../Bricks/BrickVisitNote.svelte";
+    import GuideOfferCard from "../../../Components/Guide/GuideOfferCard.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
@@ -1830,14 +1832,27 @@
                         {:else}
                             <!-- A first file shown alone becomes a gallery when the rest of its send comes late: the bubble is drawn again for it,
                                  as it reads what it shows once, when it is made. -->
-                            {#key entry.message.type}
-                                <Message
-                                    on:updateMessageBody={onUpdateMessageBody}
-                                    message={entry.message}
-                                    runStart={place?.runStart ?? true}
-                                    plain={entry.message.local === true}
+                            <!-- An offer comes on its own, with no words: only its card is drawn. -->
+                            {#if !entry.message.guideOffer || get(entry.message.content).body !== ""}
+                                {#key entry.message.type}
+                                    <Message
+                                        on:updateMessageBody={onUpdateMessageBody}
+                                        message={entry.message}
+                                        runStart={place?.runStart ?? true}
+                                        plain={entry.message.local === true}
+                                    />
+                                {/key}
+                            {/if}
+                            {#if entry.message.guideOffer}
+                                <GuideOfferCard offer={entry.message.guideOffer} />
+                            {/if}
+                            {#if entry.message.brickVisit}
+                                <BrickVisitNote
+                                    messageId={entry.message.id}
+                                    visit={entry.message.brickVisit}
+                                    name={entry.message.sender?.username ?? $roomName}
                                 />
-                            {/key}
+                            {/if}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
                             {/if}

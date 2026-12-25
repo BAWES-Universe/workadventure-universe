@@ -138,6 +138,14 @@ const roomManager = {
                                 socketManager.handleFollowAbortMessage(room, user, message.message.followAbortMessage);
                                 break;
                             }
+                            case "guideTripMessage": {
+                                socketManager.handleGuideTripMessage(room, user, message.message.guideTripMessage);
+                                break;
+                            }
+                            case "guideAnswerMessage": {
+                                socketManager.handleGuideAnswerMessage(room, user, message.message.guideAnswerMessage);
+                                break;
+                            }
                             case "lockGroupPromptMessage": {
                                 socketManager.handleLockGroupPromptMessage(
                                     room,

@@ -258,6 +258,33 @@ const chat: DeepPartial<Translation["chat"]> = {
         inThisRoom: "Sie sind in diesem Raum",
     },
     brick: {
+        // A visiting Brick's card, the line its chat shows when it leaves, and the card offering the room's Brick
+        yourVisiting: "Dein Brick, mit dir zu Besuch in diesem Raum",
+        ownersVisiting: "Brick von {name}, zu Besuch in diesem Raum",
+        chatWith: "Mit {name} chatten",
+        chatWithLine: "Der Chat damit zählt zu deiner eigenen Nutzung",
+        takeMe: "Bring mich irgendwohin",
+        takeMeLine: "{name} geht vor dir her",
+        takeMeStart: "Bring mich zu ",
+        bringAlongLivesIn: "Es wohnt in {room}. Nimm es dort zuerst heraus oder setze es woanders hin.",
+        notTaken:
+            "{place} nimmt keine Besuchs-Bricks auf. {name} antwortet hier weiterhin in deinen Direktnachrichten.",
+        bringAlongFailed: "{name} konnte nicht mitgenommen werden. Versuche es noch einmal.",
+        bringAlongNotYet: "{name} ist noch nicht auf der Karte. Es kommt dazu, wenn du den nächsten Raum betrittst.",
+        isOff: "{name} ist aus",
+        endVisit: "Besuch beenden",
+        endVisitCardLine: "{name} verlässt die Karte. Es bleibt in deinen Chats.",
+        endingVisit: "Verlässt die Karte…",
+        endVisitFailed: "Der Besuch konnte nicht beendet werden. Versuch es noch einmal.",
+        tellIt: 'Oder sag einfach: "{name}, du kannst jetzt gehen."',
+        leftPlace: "{name} hat {place} verlassen",
+        leftRoom: "{name} hat den Raum verlassen",
+        roomBrick: "Der Brick dieses Raums",
+        goWith: "Mit {name} gehen",
+        goingWith: "Du gehst mit {name}",
+        askingGuide: "{name} wird gefragt…",
+        guideCant: "{name} kann gerade nicht kommen",
+        offerEnded: "Dieses Angebot ist abgelaufen",
         apps: {
             github: {
                 repoKeyTitle: "Schlüssel für {repo}",
