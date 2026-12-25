@@ -123,6 +123,22 @@ describe("an artifact's share link pasted in a chat", () => {
         );
     });
 
+    it("shows what it opened after a tap: a renamed newer version's title, maker and label", async () => {
+        const opened = (version: number, title: string, makerName: string) =>
+            answer(200, { artifact: { id: ID, title, kind: "page", makerName, version } });
+        vi.spyOn(globalThis, "fetch")
+            .mockResolvedValueOnce(opened(4, "Dubai trip, day 3", "Laura"))
+            .mockResolvedValueOnce(opened(5, "Dubai trip, days 3 and 4", "Omar"));
+        await show(`Here is the page ${LINK}`);
+        const card = target.querySelector<HTMLButtonElement>('[data-testid="artifactCard"]');
+
+        card?.click();
+        await vi.waitFor(() => expect(card?.textContent).toContain("Dubai trip, days 3 and 4"));
+        expect(card?.textContent).toContain("By Omar");
+        expect(card?.textContent).not.toContain("Laura");
+        expect(card?.getAttribute("aria-label")).toBe("Open Dubai trip, days 3 and 4");
+    });
+
     it("stays a plain link when the person may not open it, showing nothing about the artifact", async () => {
         vi.spyOn(globalThis, "fetch").mockResolvedValue(answer(404, { error: "not_found" }));
         await show(`Look at this ${LINK}`);

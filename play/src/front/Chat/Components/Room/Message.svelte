@@ -386,8 +386,7 @@
                         <MessageForwarded forwarded={$content.forwarded} part="label" />
                     {/if}
                     {#if artifactCard}
-                        <!-- A card of its own, with no bubble behind it -->
-                        <div class="box-border w-[318px] max-w-full">
+                        <div class="artifact-card-holder">
                             <ArtifactCardView card={artifactCard} makerName={sender?.username} mine={isMyMessage} />
                         </div>
                     {:else if cardsDrawn && replyCards}
@@ -709,6 +708,12 @@
     /* A bot's steps line is as wide as its words */
     .message.steps-line {
         min-width: 0;
+    }
+
+    /* A bot's artifact card stands on its own, with no bubble behind it: its frame is its edge. */
+    .artifact-card-holder {
+        width: 318px;
+        max-width: 100%;
     }
 
     .message {

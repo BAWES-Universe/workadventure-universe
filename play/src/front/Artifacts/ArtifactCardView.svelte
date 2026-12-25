@@ -31,7 +31,8 @@
             coWebsite instanceof ArtifactCoWebsite && coWebsite.artifactId === card.id
     );
     $: shownVersion = openWindow?.version;
-    /** A pasted link's card, as asked again on its last tap: the version its window opened at. */
+    /** A pasted link's card, as asked again on its last tap: the version its window opened at. Everything the card
+        shows (title, kind, maker, version) is read from it, so it never names one version and opens another. */
     let tapped: ArtifactCard | undefined;
     $: shownCard = tapped?.id === card.id ? tapped : card;
     $: isOpen = openWindow !== undefined && $shownVersion === shownCard.version;
@@ -69,13 +70,13 @@
     }
     onDestroy(() => turn++);
 
-    $: kind = card.kind ?? preview?.kind;
+    $: kind = shownCard.kind ?? preview?.kind;
     $: kindName = artifactKindName(kind, $LL);
     $: KindIcon =
         kind === "markdown" ? IconFileText : kind === "svg" ? IconPhoto : kind === "app" ? IconApps : IconWorld;
     /* The picture's place is held from the start, so the chat doesn't jump when the page arrives. */
-    $: hasPicture = asked ? preview?.holder !== undefined : isDrawnKind(card.kind);
-    $: linkMaker = card.maker ?? makerName;
+    $: hasPicture = asked ? preview?.holder !== undefined : isDrawnKind(shownCard.kind);
+    $: linkMaker = shownCard.maker ?? makerName;
     $: sub = line(kindName, fromLink ? linkMaker : undefined, preview?.updatedAt, shownCard.version, $LL);
 
     function line(
@@ -120,7 +121,7 @@
                 {#key preview.holder}
                     <!-- The page is shut in: see previewDocument -->
                     <iframe
-                        title={card.title}
+                        title={shownCard.title}
                         srcdoc={preview.holder}
                         sandbox="allow-scripts"
                         referrerpolicy="no-referrer"
@@ -142,12 +143,12 @@
         type="button"
         class="foot"
         class:open={isOpen}
-        aria-label={$LL.chat.artifacts.cardAria({ title: card.title, version: card.version })}
+        aria-label={$LL.chat.artifacts.cardAria({ title: shownCard.title, version: shownCard.version })}
         data-testid="artifactCard"
         on:click={open}
     >
         <span class="text">
-            <span class="name" dir="auto">{card.title}</span>
+            <span class="name" dir="auto">{shownCard.title}</span>
             <span class="sub">
                 <span class="kind" aria-hidden="true"><svelte:component this={KindIcon} font-size="15" /></span>
                 <span>{sub}</span>
