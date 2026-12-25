@@ -63,6 +63,7 @@ function service(
         },
         approve: () => Promise.resolve(true),
     };
+    const allowance = vi.fn(() => Promise.resolve(more.allowance ?? null));
     const offered: string[][] = [];
     const extraTools: { type: 'function'; function: { name: string } }[] = [];
     const extras = vi.fn(
@@ -82,7 +83,7 @@ function service(
             },
             recordHandsAnswer: () => Promise.resolve(),
             handsOn: () => Promise.resolve(more.computer ?? true),
-            handsAllowance: () => Promise.resolve(more.allowance ?? null),
+            handsAllowance: allowance,
             handsExtras: extras,
         },
         people,
@@ -113,6 +114,7 @@ function service(
         extraTools,
         settled,
         o,
+        allowance,
     };
 }
 
@@ -185,6 +187,58 @@ describe('direct messages and the Brick’s own work', () => {
         await s.settled();
         expect(s.offered[0]).not.toContain('gmail_send');
         expect(s.offered.at(-1)).toContain('gmail_send');
+    });
+
+    it('passes a message to work under way also at the reply limit: it may be the one that says stop', async () => {
+        let limit: unknown = null;
+        const s = service();
+        s.allowance.mockImplementation(() => Promise.resolve(limit as never));
+        s.model.script.push(
+            () => ({ content: 'On it.', calls: [['run', { command: 'sleep 1' }]] }),
+            () => ({ content: 'Stopped.' }),
+        );
+        await s.service.take('b', person, '!dm:x', 'build it', s.files);
+        limit = { replyLimit: {} };
+        expect(await s.service.take('b', person, '!dm:x', 'stop, do not send it', s.files)).toEqual({ taken: true });
+        await s.settled();
+        expect(JSON.stringify(s.model.seen)).toContain('stop, do not send it');
+    });
+
+    it('keeps messages in the order they were written, also when the first carries a slow file', async () => {
+        const s = service();
+        s.model.script.push(
+            () => ({ content: 'On it.', calls: [['run', { command: 'sleep 1' }]] }),
+            () => ({ content: 'ok' }),
+        );
+        await s.service.take('b', person, '!dm:x', 'build it', s.files);
+        const slow = async () => {
+            await sleep(300);
+            return [{ name: 'logo.png', bytes: Buffer.from('x') }];
+        };
+        await Promise.all([s.service.take('b', person, '!dm:x', 'FIRST here is the logo', slow), s.service.take('b', person, '!dm:x', 'SECOND now use it', s.files)]);
+        await s.settled();
+        const seen = JSON.stringify(s.model.seen.at(-1));
+        expect(seen.indexOf('FIRST')).toBeGreaterThan(-1);
+        expect(seen.indexOf('FIRST')).toBeLessThan(seen.indexOf('SECOND'));
+    });
+
+    it('tells the Brick of a file that did not reach its computer', async () => {
+        const s = service();
+        s.model.script.push(() => ({ content: 'Which file?' }));
+        await s.service.take('b', person, '!dm:x', 'edit this', (missed) => {
+            missed('[The file "film.mov" did not reach your computer: it is over 25 MB.]');
+            return Promise.resolve([]);
+        });
+        await s.settled();
+        expect(JSON.stringify(s.model.seen[0])).toContain('did not reach your computer');
+    });
+
+    it('marks the message answered with the event of its first words', async () => {
+        const s = service();
+        s.model.script.push(() => ({ content: 'Hello Sara.' }));
+        const answered = vi.fn();
+        await s.service.take('b', person, '!dm:x', 'hi', s.files, { answered });
+        expect(answered).toHaveBeenCalledWith('$1');
     });
 
     it('says the words of reply cards as they are, and the turn is over', async () => {

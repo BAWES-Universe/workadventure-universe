@@ -48,7 +48,7 @@ import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
-import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
+import { ReplySteps as StepsLine, describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
 import { heldContinuation, holdToolsOff, toolsOffClosing, type HeldToolsOff, type ToolsOffOutcome } from './ToolsOffAnswer';
 import { jsonrepair } from 'jsonrepair';
 import { resolveVisionSupport } from './providers/visionModels';
@@ -390,11 +390,13 @@ const REVIEW_NOTE_TOOLS: readonly string[] = [START_REVIEW_TOOL, KEEP_NOTE_TOOL,
 /** How a call a Brick's own loop made ended, for its record: it answered, nothing was done, a card waits, or it is not known. */
 export function appCallEnd(results: readonly unknown[]): AppAnswer['how'] {
     const ends = results.map((result): AppAnswer['how'] => {
-        const { status, outcome, error } = (result ?? {}) as { status?: unknown; outcome?: unknown; error?: unknown };
+        const { status, outcome, error, success } = (result ?? {}) as { status?: unknown; outcome?: unknown; error?: unknown; success?: unknown };
         if (status === 'waiting_for_ok') return 'asked';
         // No answer came back, or the App said no partway: it may have run
         if (outcome === 'uncertain' || toolErrorMayHaveRun(result) || (typeof error === 'string' && error.startsWith('MCP tool error:'))) return 'unknown';
-        return outcome === 'not_sent' || outcome === 'failed' ? 'not_sent' : 'done';
+        if (outcome === 'not_sent' || outcome === 'failed') return 'not_sent';
+        // An error with no proof either way: it may have run (as `outcomeOf` reads an approved action's)
+        return typeof error === 'string' || success === false ? 'unknown' : 'done';
     });
     return (['unknown', 'asked', 'done'] as const).find((end) => ends.includes(end)) ?? (ends.length ? 'not_sent' : 'done');
 }
@@ -1255,9 +1257,21 @@ export class AIService {
                 if (!offered.has(name)) return 'no such tool';
                 const call: ToolCall = { id: `hands-${Date.now()}-${++calls}`, name, arguments: JSON.stringify(args) };
                 const uuid = this.conversationMemory?.getMemory(botId, playerId)?.userUuid;
+                // The steps line of the words that follow ("Used Gmail"), as under a reply
+                const waits = this.conversationMemory?.getMemory(botId, playerId);
+                if (waits) (waits.pendingSteps ??= new StepsLine()).start(this.stepsOf([call], toolServerMap));
                 const results = await this.executeToolCalls(
                     [call], undefined, admin, toolServerMap, uuid, spaceName, botId, playerId, signal, toolTimeoutSeconds,
                     false, undefined, [], undefined, !!tasks, false, false, new Set(), 'dm', undefined, undefined, undefined, undefined, true,
+                );
+                waits?.pendingSteps?.finish(
+                    results.map((tr) => {
+                        const ended = resultOf(tr.id, tr.result, tr.name);
+                        const shows = toolServerMap.has(tr.name)
+                            ? stepDetails(call.arguments, ended.ok ? tr.result : undefined, false, toolServerMap.get(tr.name)?.serverName)
+                            : undefined;
+                        return shows ? { ...ended, shows } : ended;
+                    })
                 );
                 // Media and files the call made wait with the person's memory and go out with what the Brick says next
                 this.noteMadeMedia([call], results);

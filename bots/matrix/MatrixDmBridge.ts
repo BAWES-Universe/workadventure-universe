@@ -1468,6 +1468,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         // A reply made from a review's notes is checked again right before each part that comes after its words (a card, a file): the first part to find someone else in the room stops the rest
         const alone = (): boolean => !reply.usedReviewNotes || this.stillTheirs(roomId, botUserId, matrixUserId);
+        // What the Brick did on the way goes first, for words that come with their own steps (ai/hands)
+        if (reply.steps && alone()) {
+            const { field, text } = reply.steps;
+            reply.steps = undefined;
+            await out
+                .sendMessage(botUserId, roomId, { msgtype: 'm.notice', body: text, [STEPS_KEY]: field })
+                .catch((error) => console.warn(`[MatrixDmBridge] Could not show the steps in ${roomId}:`, error?.message ?? error));
+        }
         // The id Matrix gave the event that carries the words of the reply (none when the send was suppressed, or gave none)
         let wordsEvent: string | undefined;
         // The notes this reply sent to the Universe team ride on its words, whichever card the words carry too
@@ -1605,7 +1613,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 });
         }
         // Once the Brick carried on after an App was connected, what it may do with it (fixed words)
-        const justConnected = reply.text ? to.connectedApp : null;
+        const justConnected = reply.text ? (to.connectedApp ?? reply.justConnected) : null;
         if (justConnected) {
             await out
                 .sendText(botUserId, roomId, appConnectedLine(justConnected.name))
@@ -3271,6 +3279,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 ...(connectedApp ? { note: true, connectedApp } : {}),
                 // "Start a new job" tapped on a card for a job Orbit would not carry on (finding 6): an ordinary new start of that job, never a continuation
                 ...(!catchUp && newJobOfferOf(content[COMPUTER_NEW_JOB_KEY]) ? { newJobAsked: newJobOfferOf(content[COMPUTER_NEW_JOB_KEY])! } : {}),
+                ...(hooks?.answered ? { answered: hooks.answered } : {}),
                 onInterimMessage: async (interim, fromReview) => {
                     // A line said while a review's notes are in the reply is the person's own file material: it goes only while the room is still theirs alone (right before it is sent)
                     if (fromReview && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;

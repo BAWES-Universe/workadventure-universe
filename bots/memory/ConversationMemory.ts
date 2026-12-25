@@ -166,6 +166,8 @@ export interface BotPlayerMemory {
     pendingGitHubAccess?: import('../mcp/GitHubAccessCard').GitHubAccessCard;
     pendingSignIn?: { card: import('../mcp/ToolSignInCard').ToolSignInCard; delivery: import('../mcp/ToolSignInCard').ToolSignInDelivery };
     pendingReviewNotes?: boolean;
+    pendingSteps?: import('../ai/ToolSteps').ReplySteps;
+    pendingConnected?: string;
     dmRoomId?: string;
     /** The Matrix event of the message this turn answers (the start of a computer job is keyed by it). Runtime only. */
     dmEventId?: string;

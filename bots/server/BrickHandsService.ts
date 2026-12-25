@@ -99,12 +99,23 @@ const attached = (file: HandsFile): AttachedFile => ({
     delivered: async () => {},
 });
 
+/** A message's place in its chat's line. `turn` comes when the messages before it are in; `done` lets the next one in. */
+export interface HandsPlace {
+    turn(): Promise<void>;
+    done(): void;
+}
+
+/** A message that got stuck never holds the ones behind it up for longer than this. */
+const PLACE_MOST_MS = 90_000;
+
 export class BrickHandsService {
+    /** The end of each chat's line of messages coming in. */
+    private readonly lines = new Map<string, Promise<void>>();
     readonly host: BrickHandsHost;
     /** Replies the chat has not taken yet, by the loop's own id. */
     private readonly unsent = new Map<string, DmReply>();
     /** Who is waiting for a chat's first words. */
-    private readonly waiting = new Map<string, () => void>();
+    private readonly waiting = new Map<string, (eventId?: string) => void>();
     /** What the last message of a chat said of its person: a job taken up after a restart knows only their ids. */
     private readonly persons = new Map<string, HandsPerson>();
 
@@ -130,10 +141,58 @@ export class BrickHandsService {
     }
 
     /**
+     * Taken the moment a message comes in, before anything is awaited: messages reach the work in the order they were written,
+     * also when an earlier one carries a file that takes long to fetch.
+     */
+    place(botId: string, room: string): HandsPlace {
+        const key = `${botId}:${room}`;
+        const before = this.lines.get(key) ?? Promise.resolve();
+        let done!: () => void;
+        const mine = new Promise<void>((resolve) => (done = resolve));
+        const tail = before.then(() => mine);
+        this.lines.set(key, tail);
+        void tail.then(() => {
+            if (this.lines.get(key) === tail) this.lines.delete(key);
+        });
+        return {
+            turn: async () => {
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                await Promise.race([before, new Promise<void>((resolve) => (timer = setTimeout(resolve, PLACE_MOST_MS)))]);
+                clearTimeout(timer);
+            },
+            done,
+        };
+    }
+
+    /**
      * A message of a direct chat. Null: it is not the loop's (this person has no computer with this Brick), and is answered as before.
      * `files` is read only once the message is certainly taken.
      */
-    async take(botId: string, person: HandsPerson, room: string, text: string, files: () => Promise<Attachment[]>): Promise<HandsTaken | null> {
+    async take(
+        botId: string,
+        person: HandsPerson,
+        room: string,
+        text: string,
+        files: (missed: (line: string) => void) => Promise<Attachment[]>,
+        more: { place?: HandsPlace; answered?: (eventId: string) => unknown } = {}
+    ): Promise<HandsTaken | null> {
+        const place = more.place ?? this.place(botId, room);
+        try {
+            return await this.takeInPlace(botId, person, room, text, files, place, more.answered);
+        } finally {
+            place.done();
+        }
+    }
+
+    private async takeInPlace(
+        botId: string,
+        person: HandsPerson,
+        room: string,
+        text: string,
+        files: (missed: (line: string) => void) => Promise<Attachment[]>,
+        place: HandsPlace,
+        answered?: (eventId: string) => unknown
+    ): Promise<HandsTaken | null> {
         const key = `${botId}:${room}`;
         const already = this.host.working(botId, room);
         const playerId = await this.deps.people.ready(botId, person, room);
@@ -141,14 +200,17 @@ export class BrickHandsService {
         if (!this.host.holds(botId, room) && !(await this.deps.ai.handsOn(botId, playerId))) return null;
         const config = await this.deps.people.config(botId);
         if (!config) return null;
-        const allowance = await this.deps.ai.handsAllowance({
-            botId,
-            providerId: config.providerId,
-            asker: person.uuid,
-            isGuest: person.isGuest,
-            roomUrl: config.roomUrl,
-        });
-        if (allowance) return allowance;
+        // At a reply limit, or with a resting key, a message still reaches work under way: it may be the one that says to stop
+        if (!already && !this.host.holds(botId, room)) {
+            const allowance = await this.deps.ai.handsAllowance({
+                botId,
+                providerId: config.providerId,
+                asker: person.uuid,
+                isGuest: person.isGuest,
+                roomUrl: config.roomUrl,
+            });
+            if (allowance) return allowance;
+        }
         this.persons.set(key, person);
         const where: HandsWhere = {
             botId,
@@ -157,12 +219,22 @@ export class BrickHandsService {
             userId: person.uuid,
             isGuest: person.isGuest,
         };
-        const carried = await files();
-        let spoke!: () => void;
-        const first = new Promise<void>((resolve) => (spoke = resolve));
-        this.waiting.set(key, spoke);
+        const missed: string[] = [];
+        const carried = await files((line) => missed.push(line));
+        await place.turn();
+        // The first words prove the message was answered, also if this server stops before it returns from here
+        let spoke!: (eventId?: string) => void;
+        const first = new Promise<void>((resolve) => {
+            spoke = (eventId) => {
+                if (eventId) void Promise.resolve(answered?.(eventId)).catch(() => undefined);
+                resolve();
+            };
+        });
+        if (!already) this.waiting.set(key, spoke);
         try {
-            if (!(await this.host.say(where, text, carried))) return null;
+            // A file that did not get here is said with the message, so the Brick never looks for one that is not there
+            if (!(await this.host.say(where, [text, ...missed].join('\n'), carried))) return null;
+            place.done();
             // Messages of a chat are answered one at a time: a message to work already under way never holds up the next one
             if (already) return { taken: true };
             let timer: ReturnType<typeof setTimeout> | undefined;
@@ -251,7 +323,7 @@ export class BrickHandsService {
                     if (spoke.ok === false) throw new Error(`the chat did not take it (${spoke.reason})`);
                     if (spoke.files?.missed.some((file) => file.again)) throw new Error('a file did not reach the chat');
                     this.unsent.delete(id);
-                    this.waiting.get(key)?.();
+                    this.waiting.get(key)?.(spoke.eventId);
                 },
                 approve: (click, signal) =>
                     surface.approve(

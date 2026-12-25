@@ -10,7 +10,7 @@
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
 import { hideSecrets } from './hideSecretsInChat';
-import { HANDS_FILE_MOST, type BrickHandsService, type HandsPeople } from './BrickHandsService';
+import { HANDS_FILE_MOST, type BrickHandsService, type HandsPeople, type HandsPlace } from './BrickHandsService';
 import { readUpTo } from './readUpTo';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
@@ -165,6 +165,10 @@ export interface DmReplyHooks {
      * is an ORDINARY new one (its own key, no continuation), so "try again" is not offered to the model in this turn.
      */
     newJobAsked?: { title: string };
+    /** Told the id of the event that proves the message was answered, for an answer this service sends itself (ai/hands). */
+    answered?: (eventId: string) => unknown;
+    /** The message's place in the line of a chat whose Brick is at work (set here). */
+    place?: HandsPlace;
 }
 
 export interface DmReply {
@@ -198,6 +202,10 @@ export interface DmReply {
     ideas?: boolean;
     /** What this turn did about Bricks (#1996): Bricks it made go with the text, a suggestion goes out as a card after it. */
     bricks?: BrickNote[];
+    /** What the Brick did on the way, to go before the words: for words this service sends by itself (ai/hands). */
+    steps?: { field: StepsField; text: string };
+    /** An App that was just connected, for words this service sends by itself: what the Brick may do with it is said after. */
+    justConnected?: { name: string };
     /**
      * For a reply with notes to the Universe team: tells Orbit, once, that the message carrying their receipts (and Take it back) went out.
      * Call it only once Matrix took that message. A note never confirmed is withdrawn by Orbit after 15 minutes, so none stays that the
@@ -255,7 +263,7 @@ const MAX_LAST_FILES = 500;
 export class DmReplyService extends BaseBehavior {
     private queues = new Map<string, Promise<unknown>>();
     /** Per chat, the words that wait behind the answer in progress, to be answered together once it is done. */
-    private waiting = new Map<string, { texts: string[]; pointed: string[]; note: boolean; starter: boolean; answer: Promise<DmReply | null> }>();
+    private waiting = new Map<string, { texts: string[]; places: HandsPlace[]; pointed: string[]; note: boolean; starter: boolean; answer: Promise<DmReply | null> }>();
     /**
      * What a model reads of the files a guest sent the Brick for guests (plan v3 section 5): the same reading every bot does (the
      * text of each file, then the pictures for a model that sees them), from bytes the caller already read and checked. Nothing
@@ -321,14 +329,16 @@ export class DmReplyService extends BaseBehavior {
     }
 
     /** The bytes of what a message came with, for the computer. One that cannot be read is left to the words, which name it. */
-    private async handsFiles(attachments: DmAttachment[]): Promise<{ name: string; bytes: Buffer }[]> {
+    private async handsFiles(attachments: DmAttachment[], missed: (line: string) => void): Promise<{ name: string; bytes: Buffer }[]> {
         const files: { name: string; bytes: Buffer }[] = [];
         for (const attachment of attachments) {
             const name = attachment.name || attachment.url.split('?')[0].split('/').pop() || attachment.mediaType || 'file';
             try {
                 const bytes = await readUpTo(attachment.url, HANDS_FILE_MOST);
                 if (bytes) files.push({ name, bytes });
+                else missed(`[The file "${name}" did not reach your computer: it is over ${HANDS_FILE_MOST / (1024 * 1024)} MB.]`);
             } catch (error) {
+                missed(`[The file "${name}" did not reach your computer: it could not be fetched.]`);
                 console.warn('[DmReplyService] Could not fetch a file for the computer:', error instanceof Error ? error.message : error);
             }
         }
@@ -413,7 +423,10 @@ export class DmReplyService extends BaseBehavior {
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[] = [], hooks: DmReplyHooks = {}): Promise<DmReply | null> {
         const key = `${botId}|${person.matrixUserId}`;
         // The Brick is at work in this chat: what they write joins it now, and never waits behind the reply that began it
-        if (hooks.roomId && this.hands?.working(botId, hooks.roomId)) return this.replyNow(botId, person, text, attachments, hooks);
+        // Its place in a Brick's line, taken before anything is awaited: messages reach its work in the order they were written
+        const place = hooks.roomId && !hooks.note ? this.hands?.place(botId, hooks.roomId) : undefined;
+        const answer = (words: string, how: DmReplyHooks) => this.replyNow(botId, person, words, attachments, place ? { ...how, place } : how);
+        if (hooks.roomId && this.hands?.working(botId, hooks.roomId)) return answer(text, hooks).finally(() => place?.done());
         // One reply at a time (#1159): messages that come in while the bot is answering wait, and the ones that are
         // only words get one answer together. A message with a file is answered on its own, as before.
         const waiting = this.waiting.get(key);
@@ -423,6 +436,8 @@ export class DmReplyService extends BaseBehavior {
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
         if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
             waiting.texts.push(text);
+            // Its words go with the batch, so it lets the next one in when the batch does
+            if (place) waiting.places.push(place);
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
             return waiting.answer.then((reply) => ({
@@ -432,8 +447,9 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
+        const batch = { texts: [text], places: [], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
             texts: string[];
+            places: HandsPlace[];
             pointed: string[];
             note: boolean;
             starter: boolean;
@@ -444,7 +460,10 @@ export class DmReplyService extends BaseBehavior {
             .then(() => {
                 if (this.waiting.get(key) === batch) this.waiting.delete(key);
                 const pointedArtifactIds = [...new Set(batch.pointed)];
-                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, pointedArtifactIds.length ? { ...hooks, pointedArtifactIds } : hooks);
+                return answer(batch.texts.join('\n'), pointedArtifactIds.length ? { ...hooks, pointedArtifactIds } : hooks).finally(() => {
+                    place?.done();
+                    for (const other of batch.places) other.done();
+                });
             });
         batch.answer = next.catch(() => null);
         // Words that come after a file wait behind the file, never in a batch from before it
@@ -738,9 +757,25 @@ export class DmReplyService extends BaseBehavior {
             this.hands && hooks.roomId && !hooks.newJobAsked
                 ? hooks.note
                     ? await this.hands.hear(botId, person, hooks.roomId, augmented)
-                    : await this.hands.take(botId, person, hooks.roomId, augmented, () => this.handsFiles(attachments))
+                    : await this.hands.take(botId, person, hooks.roomId, augmented, (missed) => this.handsFiles(attachments, missed), {
+                          place: hooks.place,
+                          answered: hooks.answered,
+                      })
                 : null;
         if (taken) {
+            // The App they just connected: the line says so at once, and the Brick's next words say what it may do with it
+            if (hooks.connectedApp) {
+                if (hooks.onSteps) {
+                    const id = `app-connected-${hooks.connectedApp.app}`;
+                    const connected = new ReplySteps();
+                    connected.start([{ id, doing: `Connecting ${hooks.connectedApp.name}`, done: `Connected ${hooks.connectedApp.name}`, group: id }]);
+                    connected.finish([{ id, ok: true }]);
+                    connected.end();
+                    await hooks.onSteps(connected.field(), connected.text(), false);
+                }
+                const theirs = this.conversationMemory?.getMemory(botId, playerId);
+                if (theirs) theirs.pendingConnected = hooks.connectedApp.name;
+            }
             if ('replyLimit' in taken) return { text: '', media: [], replyLimit: taken.replyLimit };
             if ('resting' in taken) return { text: taken.resting, media: [] };
             return { text: '', media: [], answeredTogether: true };
@@ -1106,12 +1141,18 @@ export class DmReplyService extends BaseBehavior {
         const bricks = (memory?.pendingBricks?.splice(0) ?? []).filter((note) => text.trim() || (note.kind !== 'offer' && note.kind !== 'app'));
         const githubAccess = memory?.pendingGitHubAccess;
         const signIn = memory?.pendingSignIn;
+        const connected = memory?.pendingConnected;
+        const done = memory?.pendingSteps;
+        done?.end();
+        const steps = done && done.size > 0 && (await this.shouldShowToolCalls(botId)) ? { field: done.field(), text: done.text() } : undefined;
         const usedReviewNotes = memory?.pendingReviewNotes === true || this.conversationMemory?.holdsReviewWords?.(botId, playerId) === true;
         if (memory) {
             delete memory.pendingCards;
             delete memory.pendingGitHubAccess;
             delete memory.pendingSignIn;
             delete memory.pendingReviewNotes;
+            delete memory.pendingSteps;
+            delete memory.pendingConnected;
         }
         const config = await this.getBotConfig(botId);
         const roomLink =
@@ -1142,6 +1183,8 @@ export class DmReplyService extends BaseBehavior {
             ...(githubAccess ? { githubAccess } : {}),
             ...(signIn ? { toolSignIn: signIn.card, toolSignInDelivery: signIn.delivery } : {}),
             ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
+            ...(steps ? { steps } : {}),
+            ...(connected ? { justConnected: { name: connected } } : {}),
             ...(claimOffer ? { claimOffer } : {}),
             ...(claimApp ? { claimApp } : {}),
             ...(releaseOffer ? { releaseOffer } : {}),
