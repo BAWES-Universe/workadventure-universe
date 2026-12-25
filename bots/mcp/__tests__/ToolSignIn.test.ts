@@ -324,7 +324,7 @@ describe('reportToolState', () => {
         expect(await reportToolState(orbit, 'bot 1', 'srv/1', 'expired', '2026-11-05T09:54:00.000Z', 401)).toBe(true);
         expect(http.put).toHaveBeenCalledWith(
             'https://orbit.test/api/bots/bot%201/mcp-servers/srv%2F1/sign-in',
-            { state: 'expired', at: '2026-11-05T09:54:00.000Z', status: 401 },
+            { state: 'expired', at: '2026-11-05T09:54:00.000Z', ageMs: expect.any(Number), status: 401 },
             expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer tok' }) })
         );
     });
@@ -332,7 +332,7 @@ describe('reportToolState', () => {
     it('sends no status with anything but an expired sign-in', async () => {
         http.put.mockResolvedValue({ data: {} });
         await reportToolState(orbit, 'b', 's', 'ok', '2026-11-05T10:00:00.000Z', 401);
-        expect(http.put.mock.calls.at(-1)![1]).toEqual({ state: 'ok', at: '2026-11-05T10:00:00.000Z' });
+        expect(http.put.mock.calls.at(-1)![1]).toEqual({ state: 'ok', at: '2026-11-05T10:00:00.000Z', ageMs: expect.any(Number) });
     });
 
     it('does not throw when Orbit cannot be reached', async () => {

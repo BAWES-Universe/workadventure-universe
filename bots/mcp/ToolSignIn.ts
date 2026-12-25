@@ -382,6 +382,8 @@ export async function reportToolState(
             {
                 state,
                 at,
+                // How long ago that was: Orbit's clock and this one need not agree
+                ageMs: Math.max(0, Math.round(Date.now() - Date.parse(at))) || 0,
                 ...(status !== undefined && state === 'expired' ? { status } : {}),
                 ...(call.onCall && state === 'expired' ? { onCall: true } : {}),
                 ...(call.used && state === 'ok' ? { used: true } : {}),
