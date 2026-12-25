@@ -2559,7 +2559,7 @@ export abstract class BaseBehavior {
         personRef: string | null;
         /** Everyone else who was in the bubble or meeting room when the files were sent (#1993). Nobody in a direct message. */
         others?: string[];
-    }): { line: string; keep: () => void } {
+    }): { line: string; keep: () => Promise<string[]> } {
         const files = where.uploads.map((upload) => {
             const parsed = where.read.get(upload.url) ?? null;
             const kind = kindOf(upload);
@@ -2567,14 +2567,18 @@ export abstract class BaseBehavior {
             return { upload, parsed, kind, pages, note: fileNote({ name: upload.name, kind, pages, lengthSeconds: upload.lengthSeconds }) };
         });
         const line = withFileNotes(where.text, files.map((file) => file.note));
-        const keep = () => {
+        // Resolves with the ids Orbit gave the files, as soon as each has one: a computer job ordered with them takes them (`ComputerFiles`)
+        const keep = (): Promise<string[]> => {
             const admin = this.adminApiService;
-            if (!where.call || !admin || files.length === 0) return;
+            if (!where.call || !admin || files.length === 0) return Promise.resolve([]);
+            const given: Array<string | undefined> = files.map(() => undefined);
+            let done!: () => void;
+            const all = new Promise<void>((resolve) => (done = resolve));
             // The line as it is in the history now: the ids go into its notes as Orbit gives them
             const entry = this.conversationMemory?.lastPersonLine?.(where.botId, where.playerId);
             const maxTextChars = this.aiService?.botLimitsFor(where.botId).fileTextChars ?? 0;
             const readChars = this.aiService?.readCharsFor(where.botId) ?? 0;
-            const jobs: FileJob[] = files.map((file) => {
+            const jobs: FileJob[] = files.map((file, at) => {
                 // A file with text to keep: one FileParser read as text, or a document it could not read this time
                 const textual = file.parsed ? file.parsed.type === 'text' || file.parsed.type === 'document' : file.kind === 'document';
                 // All of it was read for the reply; or only part, so the whole file is read again afterwards
@@ -2590,13 +2594,17 @@ export abstract class BaseBehavior {
                     ...(where.others?.length ? { others: where.others } : {}),
                     ...(!textual ? {} : readAgain ? { readAgain: { mimeType: file.parsed!.mimeType } } : { text: keptTextOf(file.parsed) }),
                     onRef: (ref) => {
+                        given[at] = ref;
+                        if (given.every(Boolean)) done();
                         if (entry?.message.includes(file.note)) {
                             entry.message = entry.message.replace(file.note, () => fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds }));
                         }
                     },
                 };
             });
-            void chatFileKeeper.keepAll(admin, jobs);
+            // Done once each file has been tried for the list; the text of a long document is still being written then
+            void Promise.resolve(chatFileKeeper.keepAll(admin, jobs, done)).then(done, done);
+            return all.then(() => given.filter((ref): ref is string => !!ref));
         };
         return { line, keep };
     }
