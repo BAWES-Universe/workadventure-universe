@@ -16,6 +16,7 @@ import {
     openProximityThread,
     position,
     send,
+    serveEmojiData,
     teleport,
     touchHold,
     typeInField,
@@ -117,11 +118,12 @@ test("CH-020 The composer's smiley opens an emoji picker, inserts the emoji, and
     browser,
     url,
 }, testInfo) => {
+    await serveEmojiData(player);
     await inBubble(browser, testInfo, player, url);
     const smiley = player.getByTestId("emojiPickerButton");
     await smiley.click();
     await expect(smiley).toHaveAttribute("aria-pressed", "true");
-    const picker = player.getByTestId("emojiPicker");
+    const picker = player.locator("emoji-picker");
     await expect(picker).toBeVisible({ timeout: 30_000 });
     const emoji = picker.getByRole("menuitem").first();
     await expect(emoji).toBeVisible({ timeout: 20_000 });

@@ -174,6 +174,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailed: "삭제하지 못했습니다. 아직 채팅에 남아 있습니다.",
     deleteFailedFiles: "파일 {total}개 중 {failed}개를 삭제하지 못했습니다. 아직 채팅에 남아 있습니다.",
     deleteRetry: "다시 시도",
+    messageNotSent: "전송되지 않았습니다.",
     emoji: {
         icon: "이모티콘 선택 팝업을 열거나 닫는 아이콘",
         search: "이모티콘 검색...",
@@ -483,11 +484,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     reconnect: "다시 연결",
     failedToJoinRoom: "방 참가 실패",
     failedToLeaveRoom: "방 나가기 실패",
-    refreshChat: "채팅 새로고침",
-    dismiss: "닫기",
-    whoops: "앗! 문제가 발생했습니다",
     failedToOpenRoom: "방 열기 실패: {roomId}",
-    refreshChatError: "채팅 새로고침 실패",
     discord: {
         chatBand: {
             configure: "구성",
@@ -937,35 +934,6 @@ const chat: DeepPartial<Translation["chat"]> = {
         saidOwnCopyNearby: "{bot}, 변경 사항은 내 사본에 넣어 줘.",
         onlyYou: "이 카드는 나만 볼 수 있어요. {bot}은(는) 내 것이에요.",
         close: "닫기",
-    },
-    emojiPicker: {
-        title: "이모지 선택기",
-        search: "이모지 검색",
-        results: "검색 결과",
-        noResults: "이모지를 찾을 수 없습니다",
-        frequentlyUsed: "자주 사용함",
-        skinTone: "피부색",
-        loading: "불러오는 중…",
-        loadError: "이모지를 불러올 수 없습니다",
-        retry: "다시 시도",
-        skinTones: {
-            default: "기본",
-            light: "밝은",
-            mediumLight: "약간 밝은",
-            medium: "중간",
-            mediumDark: "약간 어두운",
-            dark: "어두운",
-        },
-        groups: {
-            smileysPeople: "표정 및 사람",
-            animalsNature: "동물 및 자연",
-            foodDrink: "음식 및 음료",
-            travelPlaces: "여행 및 장소",
-            activities: "활동",
-            objects: "사물",
-            symbols: "기호",
-            flags: "깃발",
-        },
     },
 };
 

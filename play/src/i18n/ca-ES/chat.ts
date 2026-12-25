@@ -225,6 +225,8 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "No s'{{failed:ha|han}} pogut suprimir {failed} de {total} fitxers. Encara {{failed:és|són}} al xat.",
     deleteRetry: "Torna-ho a provar",
+    messageNotSent: "No s'ha enviat.",
+    delete: "Suprimeix",
     sendTo: {
         title: "Envia a…",
         titleTo: "Envia a {who}",
@@ -473,35 +475,6 @@ const chat: DeepPartial<Translation["chat"]> = {
         saidOwnCopyNearby: "{bot}, posa els canvis a la meva pròpia còpia, si us plau.",
         onlyYou: "Només tu veus aquesta targeta. {bot} és teu.",
         close: "Tancar",
-    },
-    emojiPicker: {
-        title: "Selector d'emojis",
-        search: "Cerca emojis",
-        results: "Resultats",
-        noResults: "No s'ha trobat cap emoji",
-        frequentlyUsed: "Utilitzats sovint",
-        skinTone: "To de pell",
-        loading: "S'està carregant…",
-        loadError: "No s'han pogut carregar els emojis",
-        retry: "Torna-ho a provar",
-        skinTones: {
-            default: "Per defecte",
-            light: "Clar",
-            mediumLight: "Mitjà clar",
-            medium: "Mitjà",
-            mediumDark: "Mitjà fosc",
-            dark: "Fosc",
-        },
-        groups: {
-            smileysPeople: "Cares i persones",
-            animalsNature: "Animals i natura",
-            foodDrink: "Menjar i beguda",
-            travelPlaces: "Viatges i llocs",
-            activities: "Activitats",
-            objects: "Objectes",
-            symbols: "Símbols",
-            flags: "Banderes",
-        },
     },
 };
 

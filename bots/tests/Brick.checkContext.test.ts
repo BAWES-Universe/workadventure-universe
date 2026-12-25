@@ -337,17 +337,19 @@ it('the App that was approved supplies the id after routing, even when the model
     expect(await check.run(run(), async () => true)).toMatchObject({ result: { records: { raised: [{ ...news, source: app }] } } });
 });
 
-it.each(['ask_them', 'reached'] as const)('keeps the exact chat event for a goal that asks about items (%s)', async (kind) => {
+it.each(['ask', 'reached'] as const)('keeps the exact chat event for a goal result carrying items (%s)', async (kind) => {
     const task = run({ kind: 'goal', checkpoint: checkpoint() });
-    const result = decide({ ...proposed, result: kind, ask: 'unsure', evidence: 'Confirmed.', raised: [{ ...news, name: 'Design' }] }, task);
+    const result = decide({ ...proposed, result: kind === 'ask' ? 'ask_them' : 'reached', ask: 'unsure', evidence: 'Confirmed.', raised: [{ ...news, name: 'Design' }] }, task);
     const { say, api, fire } = dispatch(task, { kind: 'result', result });
     vi.mocked(api.report).mockResolvedValue({ tellPerson: false, askPerson: 'unsure' });
     api.keepAsked = vi.fn(async () => true);
     await fire();
     expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', expect.stringContaining(proposed.message), 'brick-run:occ-1',
         { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }] } });
-    expect(api.keepDelivered).toHaveBeenCalledWith('occ-1', '$notification', expect.objectContaining({ outcome: 'waiting', result: proposed.message, raised: [news] }));
-    expect(api.keepAsked).toHaveBeenCalledTimes(1);
+    expect(api.keepDelivered).toHaveBeenCalledWith('occ-1', '$notification', expect.objectContaining({
+        outcome: kind === 'ask' ? 'waiting' : 'spoke', result: kind === 'ask' ? proposed.message : 'Confirmed.', raised: [news],
+    }));
+    expect(api.keepAsked).toHaveBeenCalledTimes(kind === 'ask' ? 1 : 0);
 });
 
 it('keeps a message that went out and the report it carried when Orbit did not take the delivery, and offers only those again', async () => {

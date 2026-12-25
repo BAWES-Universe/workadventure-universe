@@ -20,7 +20,6 @@ function list(names: string[] = []): FriendsListAnswer {
         incoming: [],
         outgoing: [],
         blocked: [],
-        requestBlocked: [],
     };
 }
 

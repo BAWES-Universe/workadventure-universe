@@ -332,3 +332,55 @@ export async function deviceContext(browser: Browser, testInfo: TestInfo): Promi
         baseURL: use.baseURL,
     });
 }
+
+const EMOJI_DATA = [
+    ["😀", "grinning face"],
+    ["😃", "grinning face with big eyes"],
+    ["😄", "grinning face with smiling eyes"],
+    ["😁", "beaming face with smiling eyes"],
+    ["😆", "grinning squinting face"],
+    ["😅", "grinning face with sweat"],
+    ["🤣", "rolling on the floor laughing"],
+    ["😂", "face with tears of joy"],
+    ["🙂", "slightly smiling face"],
+    ["🙃", "upside-down face"],
+    ["😉", "winking face"],
+    ["😊", "smiling face with smiling eyes"],
+    ["😇", "smiling face with halo"],
+    ["🥰", "smiling face with hearts"],
+    ["😍", "smiling face with heart-eyes"],
+    ["🤩", "star-struck"],
+    ["😘", "face blowing a kiss"],
+    ["😗", "kissing face"],
+    ["😚", "kissing face with closed eyes"],
+    ["😙", "kissing face with smiling eyes"],
+    ["😋", "face savoring food"],
+    ["😛", "face with tongue"],
+].map(([emoji, annotation], order) => ({
+    annotation,
+    emoji,
+    group: 0,
+    order: order + 1,
+    shortcodes: [annotation.replace(/[^a-z]+/g, "_")],
+    tags: annotation.split(" "),
+    version: 1,
+}));
+
+/**
+ * The emoji picker loads its emoji list from cdn.jsdelivr.net, which the local test machine cannot reach. This serves
+ * a small list in its place, so the picker itself can be tested.
+ */
+export async function serveEmojiData(page: Page): Promise<void> {
+    await page.context().route(/cdn\.jsdelivr\.net\/npm\/emoji-picker-element-data/, (route) =>
+        route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            headers: {
+                ETag: '"sn-emoji-1"',
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Expose-Headers": "ETag",
+            },
+            body: route.request().method() === "HEAD" ? "" : JSON.stringify(EMOJI_DATA),
+        })
+    );
+}

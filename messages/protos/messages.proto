@@ -713,8 +713,6 @@ message FriendsListAnswer {
   repeated FriendRequest incoming = 2;
   repeated FriendRequest outgoing = 3;
   repeated BlockedPerson blocked = 4;
-  // Whom you blocked from their card or a chat (account ids), so the game keeps them blocked after a reload.
-  repeated string requestBlocked = 5;
 }
 
 message FriendActionAnswer {

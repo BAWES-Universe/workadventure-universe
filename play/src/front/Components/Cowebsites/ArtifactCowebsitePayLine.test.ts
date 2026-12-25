@@ -578,7 +578,7 @@ describe("the line under a paying page in the artifact window (the approved mock
         expect(text()).toBe("This page was updated. Open the latest version to see it before you pay. Back to latest");
         api.fetchArtifact.mockClear();
         await press("latest");
-        expect(api.fetchArtifact).toHaveBeenCalledWith("a1", undefined, undefined, "window");
+        expect(api.fetchArtifact).toHaveBeenCalledWith("a1", undefined, undefined);
         expect(line()).toBeNull();
         view.$destroy();
     });

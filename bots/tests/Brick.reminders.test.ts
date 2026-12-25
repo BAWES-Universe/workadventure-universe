@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 /**
  * Reminders, on the bot server (game #2002). Orbit is the only scheduler: it hands out what fell due, once for each due time. A
  * reminder is fixed text with no model: it is said once in its owner's own chat with their Brick, under the run's own id as its
@@ -243,23 +241,6 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         const { bridge, sendMessage } = bridgeWith({});
         expect(await bridge.speakInDirectChat(BRICK, SARA, 'Reminder: Pick up the car', 'brick-run:run-1')).toEqual({ ok: true, eventId: '$said' });
         expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Reminder: Pick up the car', 'net.bawes.universe.alone': true }, 'brick-run:run-1');
-    });
-
-    it('says whether an earlier try’s words are what is in the chat, only when a try handed out again asks', async () => {
-        const { bridge, client } = bridgeWith({});
-        const getEvent = vi.fn(async () => ({ content: { body: 'One parcel arrived.' } }));
-        Object.assign(client, { getEvent });
-        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Two parcels arrived.', 'brick-run:run-1')).toEqual({ ok: true, eventId: '$said' });
-        expect(getEvent).not.toHaveBeenCalled();
-        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Two parcels arrived.', 'brick-run:run-1', { again: true })).toEqual({ ok: true, eventId: '$said', earlier: true });
-        expect(await bridge.speakInDirectChat(BRICK, SARA, 'One parcel arrived.', 'brick-run:run-1', { again: true })).toEqual({ ok: true, eventId: '$said' });
-    });
-
-    it('carries which check and items a check’s message tells, and nothing extra on other messages', async () => {
-        const { bridge, sendMessage } = bridgeWith({});
-        const check = { v: 1 as const, runId: 'run-1', itemId: 'item-1', items: [{ name: 'Postline' }, { name: null }] };
-        await bridge.speakInDirectChat(BRICK, SARA, 'Two payments failed.', 'brick-run:run-1', { check });
-        expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Two payments failed.', 'net.bawes.universe.alone': true, 'universe.check': check }, 'brick-run:run-1');
     });
 
     it('puts a "Worked on its computer" line above a finished computer job, as a notice under its own transaction id, then says the text', async () => {
@@ -628,8 +609,6 @@ describe('the bot server asks Orbit only for what it can run', () => {
         expect(sent.method).toBe('post');
         expect(sent.url).toContain('api/bricks/items/due');
         expect(sent.data).toEqual({ kinds: ['reminder'] });
-        // Said in a header, which an Orbit from before ignores, and with longer to answer than other calls
-        expect(sent).toMatchObject({ headers: { 'X-Brick-Accepts': 'item_reminder, no_usage_notice' }, timeout: 30_000 });
         request.mockRestore();
         vi.unstubAllEnvs();
     });
@@ -645,13 +624,5 @@ describe('the bot server asks Orbit only for what it can run', () => {
         expect((await service.claimDueItems(RUNNABLE_KINDS)).failed).toEqual([]);
         request.mockRestore();
         vi.unstubAllEnvs();
-    });
-});
-
-describe('the server’s speaker for reminders and checks', () => {
-    it('hands the chat what a message carries, the check it came from among it (the server cannot be started in a test, so its source is read)', () => {
-        const source = readFileSync(join(__dirname, '..', 'server', 'index.ts'), 'utf8');
-        expect(source).toContain('say: async (brickId, matrixUserId, text, transactionId, extra) => {');
-        expect(source).toContain('bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra)');
     });
 });

@@ -828,8 +828,10 @@ export class SocialBehavior extends BaseBehavior {
         }
         
         // Store player's message in memory (original, without augmented file content)
-        if (arrived) this.conversationMemory?.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
-        else this.conversationMemory?.addMessage(botId, senderId, historyMessage, 'person', spaceName);
+        // The memory this line's turn began with: a file of theirs may have been read past the connection's end
+        const memory = ConversationMemory.ofTurn(botId, senderId) ?? this.conversationMemory;
+        if (arrived) memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
+        else memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName);
         keepFiles();
 
         // Store player's message in conversation storage (original, without augmented file content)

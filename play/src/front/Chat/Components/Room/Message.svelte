@@ -13,6 +13,7 @@
     import { ProximityChatMessage } from "../../Connection/Proximity/ProximityChatRoom";
     import LinkPreview from "../../LinkPreview/LinkPreview.svelte";
     import ReplyCards from "../../Bots/ReplyCards/ReplyCards.svelte";
+    import { firstLinkIsInACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
@@ -171,6 +172,9 @@
 
     // A message still on its way to the chat server (words written while a Brick's chat was being made): faded until it is there
     const sending = message.sending ?? readable(false);
+    // Mine that the chat server did not take: "Not sent" with Try again and Delete, and nothing else to do with it
+    const unsent = message.unsent;
+    $: showNotSentLine = unsent !== undefined && !$sending;
     // A delete on its way ("Deleting…") or one that did not go through ("Couldn't delete" with Try again)
     const deleteState = message.deleteState ?? readable<DeleteState | undefined>(undefined);
     $: deleting = $deleteState?.kind === "deleting" ? $deleteState : undefined;
@@ -178,6 +182,7 @@
 
     $: actionable =
         !plain &&
+        !unsent &&
         !isSteps &&
         replyDepth === 0 &&
         !isQuotedMessage &&
@@ -234,6 +239,7 @@
         !isQuotedMessage &&
         contentType === "text" &&
         $content?.body === cardsBody;
+    $: linkIsInACard = replyCards ? firstLinkIsInACard(replyCards.segments) : false;
 
     // A text message with a link gets a card under it.
     // A bot's artifact is a card, not text: from the field of its direct message, or from the line it put in nearby chat.
@@ -345,6 +351,7 @@
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
                     {deleteFailed && !$isDeleted ? 'delete-failed border border-dashed border-danger-400/60' : ''}
+                    {showNotSentLine ? 'send-failed border border-dashed border-danger-400/60' : ''}
                     {$reactionsWithUsers.length > 0 && !$isDeleted && replyDepth === 0 ? 'mb-4 p-0.5' : ''}
                     {!isQuotedMessage ? 'my' : ''}"
         >
@@ -396,13 +403,14 @@
                             taps={cardTaps}
                             on:updateMessageBody={updateMessageBody}
                         />
-                        <!-- A card's own links are sent without a preview (plainText): only a link in the words gets one -->
-                        <LinkPreview
-                            body={$content?.body}
-                            mine={isMyMessage}
-                            alone={false}
-                            brick={message.brickDirect === true}
-                        />
+                        {#if !linkIsInACard}
+                            <LinkPreview
+                                body={$content?.body}
+                                mine={isMyMessage}
+                                alone={false}
+                                brick={message.brickDirect === true}
+                            />
+                        {/if}
                     {:else if !hasLinkCard}
                         <svelte:component
                             this={messageType[contentType]}
@@ -464,6 +472,30 @@
                     </p>
                 {/if}
 
+                {#if unsent && showNotSentLine}
+                    <p
+                        class="m-0 flex items-start gap-1.5 px-2 pb-1.5 pt-1.5 text-xs leading-5 text-white/85"
+                        data-testid="messageSendFailed"
+                        role="status"
+                    >
+                        <IconAlertTriangle font-size="14" class="mt-[3px] shrink-0 text-danger-400" />
+                        <span
+                            >{$LL.chat.messageNotSent()}
+                            <button
+                                type="button"
+                                class="send-failed-action m-0 ms-1 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                data-testid="messageSendRetry"
+                                on:click={() => unsent?.retry()}>{$LL.chat.deleteRetry()}</button
+                            >
+                            <button
+                                type="button"
+                                class="send-failed-action m-0 ms-4 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                data-testid="messageSendDelete"
+                                on:click={() => unsent?.discard()}>{$LL.chat.delete()}</button
+                            ></span
+                        >
+                    </p>
+                {/if}
                 {#if deleteFailed}
                     <p
                         class="m-0 flex items-start gap-1.5 px-2 pb-1.5 pt-1.5 text-xs leading-5 text-white/85"
@@ -608,6 +640,17 @@
     /* Not at the chat server yet: faded until it is, then as every message. */
     .message.sending {
         opacity: 0.55;
+    }
+
+    /* Easier to hit with a finger than the words alone, and never the other one's. */
+    .send-failed-action {
+        position: relative;
+    }
+
+    .send-failed-action::after {
+        content: "";
+        position: absolute;
+        inset: -10px -8px;
     }
 
     .message.lifted {

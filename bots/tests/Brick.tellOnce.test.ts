@@ -172,7 +172,7 @@ describe('a check that was told it already said it stays quiet', () => {
     const brick: TaskBrick = { name: 'Brick', instructions: 'You are Brick.', providerId: 'universe-ai', deleted: false };
     const page = JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'failed' }, { id: 'inv_00044', status: 'failed' }, { id: 'inv_00050', status: 'failed' }] });
 
-    function modelEnds(finish: Record<string, unknown>, checkpoint: Checkpoint | null, kind: DueRun['kind'] = 'watch', read = page) {
+    function modelEnds(finish: Record<string, unknown>, checkpoint: Checkpoint | null, kind: DueRun['kind'] = 'watch') {
         const runner = new ModelTaskRunner({
             ai: {
                 runBrickTask: vi.fn(async (opts: any) => {
@@ -182,7 +182,7 @@ describe('a check that was told it already said it stays quiet', () => {
                 }),
             } as never,
             brick: async () => brick,
-            readPage: async () => JSON.parse(read),
+            readPage: async () => JSON.parse(page),
             now: () => new Date('2026-12-07T06:00:00Z'),
         });
         return runner.run(run({ kind, ...(checkpoint ? { checkpoint } : {}) }), async () => true);
@@ -212,11 +212,11 @@ describe('a check that was told it already said it stays quiet', () => {
         expect(await modelEnds(tell([failed('inv_00042')]), null)).toMatchObject({ result: { kind: 'tell' } });
     });
 
-    it('always delivers a briefing, and a goal that found its outcome is asked about, not held back', async () => {
+    it('always delivers a briefing, and a goal that reached its outcome is not held back', async () => {
         const briefing = await modelEnds(tell([failed('inv_00042')]), checkpoint, 'schedule');
         expect(briefing).toMatchObject({ result: { kind: 'tell' } });
-        const reached = await modelEnds({ result: 'reached', message: 'Paid.', evidence: 'Receipt inv_00042 shows paid', raised: [failed('inv_00042', 'paid')] }, point(told('inv_00042', 'paid')), 'goal', page.replace('"failed"', '"paid"'));
-        expect(reached).toMatchObject({ result: { kind: 'ask', ask: 'unsure' } });
+        const reached = await modelEnds({ result: 'reached', message: 'Paid.', evidence: 'Receipt inv_00042 shows paid', raised: [failed('inv_00042')] }, checkpoint, 'goal');
+        expect(reached).toMatchObject({ result: { kind: 'reached' } });
     });
 
     it('a goal is silent about repeats too', async () => {
@@ -267,7 +267,7 @@ describe('what a check reports about what it told', () => {
         const { runner, api, reports } = setUp(async () => outcome);
         await runner.tick();
         await runner.idle();
-        expect(api.keepDelivered).toHaveBeenCalledWith('run-1', '$e1', { outcome: 'spoke', result: 'A payment failed.', raised: records.raised, held: records.held, complete: true });
+        expect(api.keepDelivered).toHaveBeenCalledWith('run-1', '$e1', { outcome: 'spoke', result: 'A payment failed.', raised: records.raised });
         expect(reports[0].report).toMatchObject({ state: 'done', outcome: 'spoke', raised: records.raised, held: records.held, complete: true });
     });
 

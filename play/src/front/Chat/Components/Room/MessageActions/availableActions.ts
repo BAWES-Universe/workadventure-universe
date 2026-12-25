@@ -1,4 +1,5 @@
 import { derived, get, type Readable } from "svelte/store";
+import type { EmojiClickEvent } from "emoji-picker-element/shared";
 import type { ChatMessage } from "../../../Connection/ChatConnection";
 import { selectedChatMessageToEdit, selectedChatMessageToReply } from "../../../Stores/ChatStore";
 import { notificationPlayingStore } from "../../../../Stores/NotificationStore";
@@ -6,7 +7,6 @@ import { showCopiedPill } from "../../../Stores/CopiedPillStore";
 import LL from "../../../../../i18n/i18n-svelte";
 import { showFloatingUi } from "../../../../Utils/svelte-floatingui-show";
 import LazyEmote from "../../../../Components/EmoteMenu/LazyEmote.svelte";
-import type { PickedEmoji } from "../../../../Components/EmojiPicker/emojiData";
 import { pinActionOf, type PinAction } from "../Details/Pins";
 import { openSendTo } from "../../../../Artifacts/sendToStore";
 import { fileFromAddress } from "../../../../Artifacts/fileFromAddress";
@@ -127,15 +127,17 @@ export function openReactionPicker(message: ChatMessage, anchor: Element, onClos
         anchor,
         LazyEmote,
         {
-            onPick: ({ emoji }: PickedEmoji) => {
-                reactTo(message, emoji);
+            onEmojiClick: (event: EmojiClickEvent) => {
+                // Custom emoji have no unicode: there is nothing to react with.
+                const emoji = event.detail.unicode;
+                if (emoji) reactTo(message, emoji);
                 close();
             },
             onClose: close,
         },
         { placement: "top-end" },
-        8,
-        false
+        12,
+        true
     );
     return close;
 }

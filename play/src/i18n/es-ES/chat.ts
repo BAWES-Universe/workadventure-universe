@@ -225,6 +225,8 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "No se {{failed:pudo|pudieron}} eliminar {failed} de {total} archivos. {{failed:Sigue|Siguen}} en el chat.",
     deleteRetry: "Intentar de nuevo",
+    messageNotSent: "No enviado.",
+    delete: "Eliminar",
     sendTo: {
         title: "Enviar a…",
         titleTo: "Enviar a {who}",
@@ -471,35 +473,6 @@ const chat: DeepPartial<Translation["chat"]> = {
         saidOwnCopyNearby: "{bot}, pon los cambios en mi propia copia, por favor.",
         onlyYou: "Solo tú ves esta tarjeta. {bot} es tuyo.",
         close: "Cerrar",
-    },
-    emojiPicker: {
-        title: "Selector de emojis",
-        search: "Buscar emojis",
-        results: "Resultados",
-        noResults: "No se ha encontrado ningún emoji",
-        frequentlyUsed: "Usados con frecuencia",
-        skinTone: "Tono de piel",
-        loading: "Cargando…",
-        loadError: "No se han podido cargar los emojis",
-        retry: "Reintentar",
-        skinTones: {
-            default: "Predeterminado",
-            light: "Claro",
-            mediumLight: "Claro medio",
-            medium: "Medio",
-            mediumDark: "Oscuro medio",
-            dark: "Oscuro",
-        },
-        groups: {
-            smileysPeople: "Caras y personas",
-            animalsNature: "Animales y naturaleza",
-            foodDrink: "Comida y bebida",
-            travelPlaces: "Viajes y lugares",
-            activities: "Actividades",
-            objects: "Objetos",
-            symbols: "Símbolos",
-            flags: "Banderas",
-        },
     },
 };
 

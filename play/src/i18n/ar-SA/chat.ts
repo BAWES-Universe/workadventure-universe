@@ -166,6 +166,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailed: "تعذّر الحذف. لا تزال في المحادثة.",
     deleteFailedFiles: "تعذّر حذف {failed} من {total} من الملفات. لا تزال في المحادثة.",
     deleteRetry: "حاول مرة أخرى",
+    messageNotSent: "لم تُرسل.",
     emoji: {
         icon: "رمز لفتح أو إغلاق نافذة اختيار الرموز التعبيرية",
         search: "ابحث عن الرموز التعبيرية...",
@@ -474,11 +475,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     reconnect: "إعادة الاتصال", // Reconnect
     failedToJoinRoom: "فشل في الانضمام إلى الغرفة", // Failed to join room
     failedToLeaveRoom: "فشل في مغادرة الغرفة", // Failed to leave room
-    refreshChat: "تحديث الدردشة", // Refresh Chat
-    dismiss: "رفض", // Dismiss
-    whoops: "عذرًا! حدث خطأ ما", // Whoops! Something went wrong
     failedToOpenRoom: "فشل في فتح الغرفة: {roomId}", // Failed to open room: {roomId}
-    refreshChatError: "فشل في تحديث الدردشة", // Failed to refresh chat
     discord: {
         chatBand: {
             configure: "تكوين", // Configure
@@ -1447,35 +1444,6 @@ const chat: DeepPartial<Translation["chat"]> = {
         saidOwnCopyNearby: "{bot}، ضع التغييرات في نسختي الخاصة من فضلك.",
         onlyYou: "أنت وحدك ترى هذه البطاقة. {bot} لك.",
         close: "إغلاق",
-    },
-    emojiPicker: {
-        title: "منتقي رموز المشاعر",
-        search: "ابحث عن رمز",
-        results: "النتائج",
-        noResults: "لا توجد رموز مطابقة",
-        frequentlyUsed: "المستخدمة كثيرًا",
-        skinTone: "درجة لون البشرة",
-        loading: "جارٍ التحميل…",
-        loadError: "تعذر تحميل رموز المشاعر",
-        retry: "حاول مرة أخرى",
-        skinTones: {
-            default: "افتراضي",
-            light: "فاتح",
-            mediumLight: "فاتح متوسط",
-            medium: "متوسط",
-            mediumDark: "داكن متوسط",
-            dark: "داكن",
-        },
-        groups: {
-            smileysPeople: "الوجوه والأشخاص",
-            animalsNature: "الحيوانات والطبيعة",
-            foodDrink: "الطعام والشراب",
-            travelPlaces: "السفر والأماكن",
-            activities: "الأنشطة",
-            objects: "الأشياء",
-            symbols: "الرموز",
-            flags: "الأعلام",
-        },
     },
 };
 

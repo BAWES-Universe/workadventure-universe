@@ -141,6 +141,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "{failed} van {total} bestanden {{failed:kon|konden}} niet worden verwijderd. {{failed:Het staat|Ze staan}} nog in de chat.",
     deleteRetry: "Opnieuw proberen",
+    messageNotSent: "Niet verzonden.",
     emoji: {
         icon: "Icoon om het emoji-selectiepopup te openen of te sluiten",
         search: "Zoek emoji's...",
@@ -709,35 +710,6 @@ const chat: DeepPartial<Translation["chat"]> = {
         saidOwnCopyNearby: "{bot}, zet de wijzigingen alsjeblieft in mijn eigen kopie.",
         onlyYou: "Alleen jij ziet deze kaart. {bot} is van jou.",
         close: "Sluiten",
-    },
-    emojiPicker: {
-        title: "Emojikiezer",
-        search: "Emoji's zoeken",
-        results: "Resultaten",
-        noResults: "Geen emoji gevonden",
-        frequentlyUsed: "Vaak gebruikt",
-        skinTone: "Huidskleur",
-        loading: "Laden…",
-        loadError: "Kan emoji's niet laden",
-        retry: "Opnieuw proberen",
-        skinTones: {
-            default: "Standaard",
-            light: "Licht",
-            mediumLight: "Middellicht",
-            medium: "Gemiddeld",
-            mediumDark: "Middeldonker",
-            dark: "Donker",
-        },
-        groups: {
-            smileysPeople: "Smileys en mensen",
-            animalsNature: "Dieren en natuur",
-            foodDrink: "Eten en drinken",
-            travelPlaces: "Reizen en plaatsen",
-            activities: "Activiteiten",
-            objects: "Objecten",
-            symbols: "Symbolen",
-            flags: "Vlaggen",
-        },
     },
 };
 

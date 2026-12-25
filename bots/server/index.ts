@@ -11,6 +11,7 @@
 
 import "./instrument";
 import { installAxiosErrorRedaction } from "./redactAxiosErrors";
+import { installEmailRedaction } from "./redactEmails";
 
 import { randomUUID } from 'crypto';
 import { BotManager } from './BotManager';
@@ -66,6 +67,8 @@ import { captureServerEvent } from '../ai/PostHogClient';
 
 // Before anything calls Orbit or an MCP server: a failed call must never put a token or a transcript in the logs
 installAxiosErrorRedaction();
+// Sentry is up (./instrument), so what it is handed is clean too
+installEmailRedaction();
 
 // Environment variables
 const BOT_SERVER_PORT = parseInt(process.env.BOT_SERVER_PORT || '3001', 10);
@@ -388,7 +391,7 @@ async function setupMatrix(): Promise<void> {
     brickRunner = new BrickRunner(
         {
             claimDue: (kinds) => adminApiService.claimDueItems(kinds),
-            checkRun: (runId, attempt, paidBy) => adminApiService.checkItemRun(runId, attempt, paidBy),
+            checkRun: (runId, attempt) => adminApiService.checkItemRun(runId, attempt),
             keepDelivered: (runId, eventId, report) => adminApiService.keepItemDelivered(runId, eventId, report),
             report: (runId, report) => adminApiService.reportItemRun(runId, report),
             keepTold: (runId) => adminApiService.keepItemTold(runId),
@@ -397,8 +400,8 @@ async function setupMatrix(): Promise<void> {
         },
         {
             // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
-            say: async (brickId, matrixUserId, text, transactionId, extra) => {
-                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
+            say: async (brickId, matrixUserId, text, transactionId) => {
+                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId);
                 return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
             },
         },

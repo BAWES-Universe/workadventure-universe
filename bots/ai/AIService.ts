@@ -1192,7 +1192,11 @@ export class AIService {
             // Orbit always says; if it ever didn't, the safe reading is that the person typed the address
             // The number of the Brick's choice that Orbit served this for. Not kept when the answer is for someone else: a reply
             // served to them (on a model a lend may have narrowed) says nothing about the Brick's own choice
-            config.ownKey = { addressTyped: answer.keyAddressTyped !== false, ...(typeof answer.assignment === 'number' && !answer.forOthers ? { assignment: answer.assignment } : {}) };
+            config.ownKey = {
+                addressTyped: answer.keyAddressTyped !== false,
+                ...(typeof answer.assignment === 'number' && !answer.forOthers ? { assignment: answer.assignment } : {}),
+                ...(shortText(answer.keyVersion, 64) ? { keyVersion: answer.keyVersion } : {}),
+            };
         }
         return { resting: false, config, source: answer.source, ...(answer.forOthers ? { forOthers: true } : {}), vision: this.visionFromAnswer(answer.vision) };
     }
@@ -4046,6 +4050,9 @@ ${toolsOffClosing()}`;
                         ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
                         ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
                         ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
+                        // Health is kept for each model of a key, so every reply names the one it went out on, and which version of the key
+                        ...(shortText(config.providerId, 100) && shortText(config.model, 255) ? { sentModel: config.model } : {}),
+                        ...(config.ownKey?.keyVersion ? { keyVersion: config.ownKey.keyVersion } : {}),
                     };
                     this.adminApiService
                         .reportAiHealth(botId, { ...(failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true }), ...sentOn })
@@ -5407,18 +5414,14 @@ ${toolsOffClosing()}`;
         tools: any[];
         maxSteps: number;
         signal?: AbortSignal;
-        /** `paidBy` says Universe AI pays for the model reached, so Orbit can check the usage of a run it did not check for that. */
-        permit: (paidBy?: 'universe') => Promise<boolean>;
-        runTool: (name: string, args: Record<string, unknown>, last?: boolean) => Promise<string>;
+        permit: () => Promise<boolean>;
+        runTool: (name: string, args: Record<string, unknown>) => Promise<string>;
         final: string;
         usage: { runId: string; attempt: number; userId?: string };
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
-        // Asked as the owner, as their own reply is: a Brick that is out visiting is otherwise asked about for nobody, and would be served
-        // Universe AI for a check on its owner's own key
-        const resolved = await this.resolveProvider(opts.providerId, opts.botId, opts.usage.userId ? { asker: opts.usage.userId } : undefined);
+        const resolved = await this.resolveProvider(opts.providerId, opts.botId);
         if (resolved.resting) return { ended: 'resting' };
         const config = resolved.config;
-        const paidBy = 'source' in resolved && resolved.source === 'own-key' ? undefined : ('universe' as const);
         // The rounds of a run keep the room a chat reply's steps have ("Room for tool results in one reply"): older results are set aside
         // to a line and what still passes the room together is cut from the newest answer, saying so, so eight rounds of long answers never outgrow the model's context
         const room = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars, true);
@@ -5428,7 +5431,7 @@ ${toolsOffClosing()}`;
         let nudged = false;
         for (let round = 1; round <= opts.maxSteps; round++) {
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
-            if (!(await opts.permit(paidBy))) return { ended: 'not_permitted' };
+            if (!(await opts.permit())) return { ended: 'not_permitted' };
             // One ledger for each call: each is a usage row of its own
             const ledger = new UsageLedger();
             const startedAt = Date.now();
@@ -5495,11 +5498,11 @@ ${toolsOffClosing()}`;
             const results: { id: string; name: string; text: string }[] = [];
             let finished = false;
             for (const call of pending) {
-                if (!(await opts.permit(paidBy))) return { ended: 'not_permitted' };
+                if (!(await opts.permit())) return { ended: 'not_permitted' };
                 const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
-                    text = await opts.runTool(call.name, args, round >= opts.maxSteps);
+                    text = await opts.runTool(call.name, args);
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
                     console.warn(`[AIService] A step of a goal or task failed (${call.name}):`, error instanceof Error ? error.message : error);

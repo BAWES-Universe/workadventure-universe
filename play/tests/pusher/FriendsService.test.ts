@@ -81,7 +81,6 @@ describe("FriendsService", () => {
                         incoming: [],
                         outgoing: [],
                         blocked: [],
-                        requestBlocked: [],
                     },
                 })
             ),
@@ -177,7 +176,6 @@ describe("FriendsService", () => {
                 { uuid: "p", name: "P", chatId: "@p:chat", sentAt: "2026-11-05" },
             ],
             blocked: [],
-            requestBlocked: [],
         };
         const http = { get: vi.fn(() => Promise.resolve({ data: list })), post: vi.fn(), put: vi.fn() };
         const service = new FriendsService("https://orbit.test", "token", http);

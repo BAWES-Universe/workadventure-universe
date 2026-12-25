@@ -90,10 +90,7 @@
                 ? [sayStatus(item, ll)]
                 : [
                       item.state === "paused" ? ll.chat.brick.goals.paused() : "",
-                      // One that waits says so where it says when it runs
-                      item.state === "on" && item.heldSince !== null
-                          ? sayStatus(item, ll)
-                          : sayWhen(item, Date.now(), ll, lang),
+                      sayWhen(item, Date.now(), ll, lang),
                       saySnoozed(item, Date.now(), ll, lang),
                   ];
         return [nameOf(item), ...said].filter((bit) => bit !== "").join(" · ");

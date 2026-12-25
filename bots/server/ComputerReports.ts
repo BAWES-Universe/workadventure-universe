@@ -423,8 +423,7 @@ export interface FilesAnswer {
 export type UndeliverableWhy = 'no_chat' | 'not_allowed' | 'origin_gone' | 'refused';
 
 /** What saying something came to: in the chat, not yet (try again), or never (and why). */
-/** `earlier`: what is in the chat under that transaction id is not these words (asked for with `again`). */
-export type ComputerSpoke = { ok: true; eventId: string; earlier?: true; files?: FilesAnswer } | { ok: false; reason: UndeliverableWhy | 'unsure' };
+export type ComputerSpoke = { ok: true; eventId: string; files?: FilesAnswer } | { ok: false; reason: UndeliverableWhy | 'unsure' };
 
 /** Says something in a person's own chat with a Brick; `steps` puts a "Worked on its computer" line above it, `files` follow it as file cards. */
 export interface ComputerSpeaker {

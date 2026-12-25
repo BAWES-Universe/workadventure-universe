@@ -169,9 +169,8 @@ export function parseReplyBlocks(body: unknown, blocks: unknown): ParsedReply {
         try {
             let valid = validateCard(card);
             if (plainText(valid) !== text) throw new CardRejected("text_mismatch");
-            // Each field was checked alone; markup can be split across two of them (a title ending in "[" and a shop name that closes it).
-            // The brackets plainText puts round each destination are its own, not markup
-            if (looksLikeMarkup(text.replace(/<(https:\/\/[^\s<>]*)>/gi, "$1"))) throw new CardRejected("bad_text");
+            // Each field was checked alone; markup can be split across two of them (a title ending in "[" and a shop name that closes it)
+            if (looksLikeMarkup(text)) throw new CardRejected("bad_text");
             // ...and so can a reference that another part of the body defines (`![sale]` here, `[sale]: https://...` in the words around)
             if (bodyDefinesReference && hasBracketPair(text)) throw new CardRejected("bad_text");
             if (graphemeLength(text) > MAX_CARD_TEXT_CHARS) throw new CardRejected("too_big");

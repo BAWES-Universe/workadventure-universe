@@ -20,17 +20,7 @@ export interface FriendsConnection {
     friendsUpdateMessageStream: Observable<FriendsUpdateMessage>;
 }
 
-export type FriendAction =
-    | "request"
-    | "accept"
-    | "ignore"
-    | "cancel"
-    | "remove"
-    | "block"
-    | "unblock"
-    // Sent by the Block sync (card and chat Blocks), not by a friends button
-    | "block_requests"
-    | "unblock_requests";
+export type FriendAction = "request" | "accept" | "ignore" | "cancel" | "remove" | "block" | "unblock";
 
 export type Relationship =
     | "none"

@@ -8,6 +8,7 @@
     import { cubicOut } from "svelte/easing";
     import type { TransitionConfig } from "svelte/transition";
     import type { Action } from "svelte/action";
+    import type { EmojiClickEvent } from "emoji-picker-element/shared";
     import {
         emoteDataStore,
         emoteMenuSubCurrentEmojiSelectedStore,
@@ -19,8 +20,7 @@
     import { expressTrayOpenOptions, expressTrayStore } from "../../../Stores/ExpressStore";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import { showFloatingUi } from "../../../Utils/svelte-floatingui-show";
-    import LazyEmote, { warmEmojiPicker } from "../../EmoteMenu/LazyEmote.svelte";
-    import type { PickedEmoji } from "../../EmojiPicker/emojiData";
+    import LazyEmote from "../../EmoteMenu/LazyEmote.svelte";
     import { availabilityStatusStore, requestedStatusStore } from "../../../Stores/MediaStore";
     import { inputFormFocusStore } from "../../../Stores/UserInputStore";
     import { popupJustClosed } from "../../../Phaser/Game/Say/SayManager";
@@ -90,7 +90,7 @@
 
     function deepActiveElement(): Element | null {
         let active = document.activeElement;
-        // A component with a shadow root keeps its focused field inside it.
+        // The emoji picker keeps its search field in a shadow root.
         while (active?.shadowRoot?.activeElement) {
             active = active.shadowRoot.activeElement;
         }
@@ -162,7 +162,6 @@
         if (editing) {
             expressTrayStore.open();
         } else {
-            warmEmojiPicker();
             expressTrayStore.edit();
         }
     }
@@ -181,16 +180,20 @@
             anchor,
             LazyEmote,
             {
-                onPick: (picked: PickedEmoji) => {
-                    emoteDataStore.pushNewEmoji(picked);
+                onEmojiClick: (event: EmojiClickEvent) => {
+                    const emojiObj = event.detail.emoji;
+                    emoteDataStore.pushNewEmoji({
+                        name: "annotation" in emojiObj ? emojiObj.annotation : emojiObj.name,
+                        emoji: event.detail.unicode ?? "",
+                    });
                     vibrate();
                     closePicker();
                 },
                 onClose: closePicker,
             },
             { placement: "top" },
-            8,
-            false
+            12,
+            true
         );
     }
 

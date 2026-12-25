@@ -148,8 +148,6 @@ export class SocketManager implements ZoneEventListener {
         lookupPlace: (playUri) => this.friendsPresence.placeOf(playUri),
     });
     private readonly friendActionLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
-    /** Of its own: the game sends a person's saved Blocks on every load, which must not use up their friend actions. */
-    private readonly requestBlockLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
     private readonly friendSearchLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
     private readonly ringLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
 
@@ -1562,7 +1560,6 @@ export class SocketManager implements ZoneEventListener {
                         at: request.sentAt,
                     })),
                     blocked: list.blocked.map((person) => ({ uuid: person.uuid, name: person.name ?? "" })),
-                    requestBlocked: list.requestBlocked ?? [],
                 },
             };
         } catch (e) {
@@ -1577,11 +1574,10 @@ export class SocketManager implements ZoneEventListener {
         if (refused) {
             return refused;
         }
-        const { action, targetUuid } = query;
-        const everydayBlock = action === "block_requests" || action === "unblock_requests";
-        if (!(everydayBlock ? this.requestBlockLimiter : this.friendActionLimiter).take(client)) {
+        if (!this.friendActionLimiter.take(client)) {
             return { $case: "error", error: { message: "rate_limited" } };
         }
+        const { action, targetUuid } = query;
         if (!isFriendAction(action)) {
             return { $case: "friendActionAnswer", friendActionAnswer: { relationship: "", error: "unknown_action" } };
         }
@@ -1593,8 +1589,7 @@ export class SocketManager implements ZoneEventListener {
             }
             if (targetUuid !== userUuid) {
                 const toTell = [
-                    // Never the person blocked: a reload with nothing new in it would tell them
-                    ...(everydayBlock ? [] : this.friendsPresence.socketsOf(targetUuid)),
+                    ...this.friendsPresence.socketsOf(targetUuid),
                     ...this.friendsPresence.socketsOf(userUuid).filter((socket) => socket !== client),
                 ];
                 for (const socket of toTell) {

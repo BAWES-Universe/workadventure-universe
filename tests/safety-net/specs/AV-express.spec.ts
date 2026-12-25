@@ -193,9 +193,9 @@ test("AV-080 Right-click or long-press opens Edit Express; a changed phrase is k
         await player.getByTestId("express-button").click();
         await player.getByTestId("express-button").click({ button: "right" });
         await player.getByTestId("express-emote-2").click();
-        await expect(player.getByTestId("emojiPicker")).toBeVisible();
+        await expect(player.locator("emoji-picker")).toBeVisible();
         await player.keyboard.press("Escape");
-        await expect(player.getByTestId("emojiPicker")).toHaveCount(0);
+        await expect(player.locator("emoji-picker")).toHaveCount(0);
         await expect(player.getByTestId("express-edit-title")).toBeVisible();
         await player.keyboard.press("Escape");
         await expect(player.getByTestId("express-edit-title")).toHaveCount(0);

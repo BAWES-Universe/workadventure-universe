@@ -42,7 +42,6 @@ const row = (over: Record<string, unknown> = {}) => ({
     result: null,
     doneAt: null,
     heldSince: null,
-    noUsage: false,
     asking: null,
     ...over,
 });
@@ -111,22 +110,6 @@ describe("Goals and tasks group on a Brick's page (#2002)", () => {
         all(id)[nth].click();
         await settle();
     }
-
-    it("says on the row of a watch that waits that it waits, where it says when it runs", async () => {
-        await show([
-            row({
-                id: "w",
-                kind: "watch",
-                words: "Flight under KWD 90",
-                cadence: { type: "daily", time: "08:00", days: [0, 1, 2, 3, 4, 5, 6] },
-                heldSince: "2026-11-15T13:00:00.000Z",
-                noUsage: true,
-                nextDueAt: null,
-            }),
-        ]);
-        expect(text(byId("goalScheduled"))).toContain("Waiting. Your account has no Universe AI usage right now");
-        expect(text(byId("goalScheduled"))).not.toContain("8:00 AM");
-    });
 
     it("starts with Optional when nothing is set, and Give Brick a goal opens its chat", async () => {
         await show([]);
@@ -344,7 +327,7 @@ describe("Goals and tasks group on a Brick's page (#2002)", () => {
 
     it("asks the question a goal has open, and Keep going answers it", async () => {
         await show([goal({ asking: "unsure" })]);
-        expect(text(byId("goalAsk"))).toBe("Brick thinks this may be done. Is it?");
+        expect(text(byId("goalAsk"))).toBe("Brick isn't sure it got there. Is this done?");
         game.getBrickItems.mockResolvedValue({ items: [goal()] });
         await press("goalKeep");
         expect(game.tapBrickItem).toHaveBeenLastCalledWith(BOT, "g1", "keep");

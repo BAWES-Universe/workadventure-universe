@@ -54,18 +54,9 @@ export function showHideableFloatingUi<Component extends SvelteComponentTyped>(
     props: ComponentProps<Component>,
     options?: Partial<ComputePositionConfig>,
     offsetMainAxis = 0,
-    withArrow = true,
-    offsetAlignmentAxis = 0
+    withArrow = true
 ): HideableFloatingUi {
-    const { id, destroy } = mountFloatingUi(
-        referenceNode,
-        component,
-        props,
-        options,
-        offsetMainAxis,
-        withArrow,
-        offsetAlignmentAxis
-    );
+    const { id, destroy } = mountFloatingUi(referenceNode, component, props, options, offsetMainAxis, withArrow);
     const setHidden = (hidden: boolean) => {
         floatingUiComponents.update((components) => {
             const entry = components.get(id);

@@ -162,6 +162,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "Não foi possível excluir {failed} de {total} arquivos. {{failed:Ele ainda está|Eles ainda estão}} na conversa.",
     deleteRetry: "Tentar de novo",
+    messageNotSent: "Não enviada.",
     emoji: {
         icon: "Ícone para abrir ou fechar popup de emoji selecionado",
         search: "Procurar emojis...",
@@ -470,11 +471,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     reconnect: "Reconectar",
     failedToJoinRoom: "Falha ao entrar na sala",
     failedToLeaveRoom: "Falha ao sair da sala",
-    refreshChat: "Atualizar Chat",
-    dismiss: "Dispensar",
-    whoops: "Ops! algo deu errado",
     failedToOpenRoom: "Falha ao abrir sala: {roomId}",
-    refreshChatError: "Falha ao atualizar chat",
     discord: {
         chatBand: {
             configure: "Configurar",
@@ -928,35 +925,6 @@ const chat: DeepPartial<Translation["chat"]> = {
         saidOwnCopyNearby: "{bot}, coloque as mudanças na minha própria cópia, por favor.",
         onlyYou: "Só você vê este cartão. {bot} é seu.",
         close: "Fechar",
-    },
-    emojiPicker: {
-        title: "Seletor de emojis",
-        search: "Buscar emojis",
-        results: "Resultados",
-        noResults: "Nenhum emoji encontrado",
-        frequentlyUsed: "Usados com frequência",
-        skinTone: "Tom de pele",
-        loading: "Carregando…",
-        loadError: "Não foi possível carregar os emojis",
-        retry: "Tentar novamente",
-        skinTones: {
-            default: "Padrão",
-            light: "Claro",
-            mediumLight: "Médio claro",
-            medium: "Médio",
-            mediumDark: "Médio escuro",
-            dark: "Escuro",
-        },
-        groups: {
-            smileysPeople: "Carinhas e pessoas",
-            animalsNature: "Animais e natureza",
-            foodDrink: "Comidas e bebidas",
-            travelPlaces: "Viagens e lugares",
-            activities: "Atividades",
-            objects: "Objetos",
-            symbols: "Símbolos",
-            flags: "Bandeiras",
-        },
     },
 };
 

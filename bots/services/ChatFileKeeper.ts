@@ -10,6 +10,7 @@ import type { AdminApiService, ArtifactCall, BotFileSummary } from '../server/Ad
 import type { MemoryForgetNotice } from '../memory/ForgetNotice';
 import { FileParser } from './FileParser';
 import { keptTextOf, kindOf, piecesOf, storeOf, TEXT_PIECE_CHARS, type ChatUpload, type FileKind, type MadeWith, type SentMedia } from './ChatFiles';
+import { playerIdOf } from '../utils/playerId';
 
 /** Waited before the one retry of an add Orbit did not answer. */
 const RETRY_AFTER_MS = 2_000;
@@ -151,16 +152,16 @@ export class ChatFileKeeper {
         };
         if (notice.rows && notice.rows.length > 0) {
             for (const row of notice.rows) {
-                if (once(`row:${row.id}`, FORGET_ROW_KEEP_MS)) bump(`${botId}|${row.userUuid ?? '*'}`);
+                if (once(`row:${row.id}`, FORGET_ROW_KEEP_MS)) bump(`${botId}|${row.userUuid ? playerIdOf(row.userUuid) : '*'}`);
             }
             return;
         }
         if (notice.everyone && once('*', FORGET_REPEAT_WINDOW_MS)) bump(`${botId}|*`);
-        for (const uuid of notice.userUuids) if (once(`uuid:${uuid}`, FORGET_REPEAT_WINDOW_MS)) bump(`${botId}|${uuid}`);
+        for (const uuid of notice.userUuids) if (once(`uuid:${uuid}`, FORGET_REPEAT_WINDOW_MS)) bump(`${botId}|${playerIdOf(uuid)}`);
     }
 
     private epochOf(botId: string, personRef: string | null): string {
-        return `${this.forgets.get(`${botId}|*`) ?? 0}:${personRef ? (this.forgets.get(`${botId}|${personRef}`) ?? 0) : 0}`;
+        return `${this.forgets.get(`${botId}|*`) ?? 0}:${personRef ? (this.forgets.get(`${botId}|${playerIdOf(personRef)}`) ?? 0) : 0}`;
     }
 
     private async keep(admin: AdminApiService, job: FileJob): Promise<string | null> {
@@ -174,7 +175,8 @@ export class ChatFileKeeper {
             await this.keepText(admin, job, added.ref, job.text, wanted);
         } else if (job.readAgain) {
             const readAgain = job.readAgain;
-            const flightKey = `${job.call.botId}|${job.personRef ?? ''}`;
+            // A Forget names a person by their saved id, which is never their email (#505)
+            const flightKey = `${job.call.botId}|${playerIdOf(job.personRef ?? '')}`;
             const attempt = (n: number): void =>
                 this.queueRead(async () => {
                     if (!wanted()) return;
