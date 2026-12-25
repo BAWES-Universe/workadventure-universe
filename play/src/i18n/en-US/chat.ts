@@ -191,6 +191,7 @@ const chat: BaseTranslation = {
     deleteFailedFiles:
         "Couldn't delete {failed:number} of {total:number} files. {{failed:It's|They're}} still in the chat.",
     deleteRetry: "Try again",
+    messageNotSent: "Not sent.",
     emoji: {
         icon: "Icon to open or close emoji selected popup",
         search: "Search emojis...",
@@ -784,12 +785,8 @@ const chat: BaseTranslation = {
     failedToJoinRoom: "Failed to join group",
     invitationNoLongerAvailable: "This invitation is no longer available",
     failedToLeaveRoom: "Failed to leave group",
-    refreshChat: "Refresh Chat",
-    dismiss: "Dismiss",
-    whoops: "Whoops ! something went wrong",
     failedToOpenRoom: "Failed to open group : {roomId}",
     chatsStillLoading: "Your chats are still loading. Try again in a moment.",
-    refreshChatError: "Failed to refresh chat",
     discord: {
         chatBand: {
             configure: "Configure",

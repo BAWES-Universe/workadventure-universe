@@ -20,7 +20,15 @@ import { MatrixChatRoom } from "../MatrixChatRoom";
 
 function roomSending(sendMessage = vi.fn(() => Promise.resolve({ event_id: "$sent" }))) {
     const room = Object.create(MatrixChatRoom.prototype) as MatrixChatRoom;
-    Object.assign(room, { matrixRoom: { client: { sendMessage }, roomId: "!brick:chat.example.com" } });
+    Object.assign(room, {
+        refusedSends: new Map(),
+        matrixRoom: {
+            client: { sendMessage, makeTxnId: () => "m1.1" },
+            roomId: "!brick:chat.example.com",
+            on: () => undefined,
+            off: () => undefined,
+        },
+    });
     return { room, sendMessage };
 }
 
@@ -29,12 +37,16 @@ describe('a tap on "Start a new job", on the card for a job Orbit would not carr
         const { room, sendMessage } = roomSending();
         await room.sendNewJob("Start a new job", { title: "Visa form" });
         expect(sendMessage).toHaveBeenCalledTimes(1);
-        expect(sendMessage).toHaveBeenCalledWith("!brick:chat.example.com", {
-            body: "Start a new job",
-            msgtype: "m.text",
-            formatted_body: "Start a new job",
-            "universe.computer_new_job": { title: "Visa form" },
-        });
+        expect(sendMessage).toHaveBeenCalledWith(
+            "!brick:chat.example.com",
+            {
+                body: "Start a new job",
+                msgtype: "m.text",
+                formatted_body: "Start a new job",
+                "universe.computer_new_job": { title: "Visa form" },
+            },
+            "m1.1"
+        );
     });
 
     it("tells the chat when the message could not be sent, so the card stays", async () => {

@@ -43,6 +43,7 @@ import { raceTimeout } from "../Utils/PromiseUtils";
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { openChatRoom } from "../Chat/Utils";
 import LL from "../../i18n/i18n-svelte";
+import { forgetNotSentMessages } from "../Chat/Connection/Matrix/notSentStorage";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
@@ -231,6 +232,8 @@ class ConnectionManager {
         analyticsClient.forgetPerson();
         // save the current token to use it in the redirect logout url
         const tokenTmp = localUserStore.getAuthToken();
+        // A message that was not sent does not stay on the device for the next person
+        forgetNotSentMessages();
         localUserStore.dropGuestTokenAside();
         // A chat a guest had with the Brick does not stay on the device for the next person
         localUserStore.dropGuestBrickChat();

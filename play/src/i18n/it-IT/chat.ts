@@ -147,6 +147,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailed: "Impossibile eliminare. È ancora nella chat.",
     deleteFailedFiles: "Impossibile eliminare {failed} file su {total}. {{failed:È ancora|Sono ancora}} nella chat.",
     deleteRetry: "Riprova",
+    messageNotSent: "Non inviato.",
     emoji: {
         icon: "Icona per aprire o chiudere il popup di selezione emoji",
         search: "Cerca emoji...",

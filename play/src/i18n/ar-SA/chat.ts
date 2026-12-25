@@ -166,6 +166,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailed: "تعذّر الحذف. لا تزال في المحادثة.",
     deleteFailedFiles: "تعذّر حذف {failed} من {total} من الملفات. لا تزال في المحادثة.",
     deleteRetry: "حاول مرة أخرى",
+    messageNotSent: "لم تُرسل.",
     emoji: {
         icon: "رمز لفتح أو إغلاق نافذة اختيار الرموز التعبيرية",
         search: "ابحث عن الرموز التعبيرية...",
@@ -474,11 +475,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     reconnect: "إعادة الاتصال", // Reconnect
     failedToJoinRoom: "فشل في الانضمام إلى الغرفة", // Failed to join room
     failedToLeaveRoom: "فشل في مغادرة الغرفة", // Failed to leave room
-    refreshChat: "تحديث الدردشة", // Refresh Chat
-    dismiss: "رفض", // Dismiss
-    whoops: "عذرًا! حدث خطأ ما", // Whoops! Something went wrong
     failedToOpenRoom: "فشل في فتح الغرفة: {roomId}", // Failed to open room: {roomId}
-    refreshChatError: "فشل في تحديث الدردشة", // Failed to refresh chat
     discord: {
         chatBand: {
             configure: "تكوين", // Configure
