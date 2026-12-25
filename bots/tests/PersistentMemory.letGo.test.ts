@@ -232,6 +232,20 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(saved.at(-1)?.lines).toEqual(['my door code is 4711', 'and here is the plan']);
     });
 
+    it('saves a late line when its person is back under another number', async () => {
+        annaSpeaks();
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        await vi.advanceTimersByTimeAsync(120_000);
+        saved.length = 0;
+
+        annasTurn(() => ConversationMemory.ofTurn(BOT, NUMBER)!.addMessage(BOT, NUMBER, 'and here is the plan', 'person', 'bubble'));
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved.at(-1)?.lines).toEqual(['my door code is 4711', 'and here is the plan']);
+    });
+
     it('keeps a late line when it was somebody else who was forgotten meanwhile', async () => {
         annaSpeaks();
         const annasTurn = memory.turnOf(BOT, NUMBER);
