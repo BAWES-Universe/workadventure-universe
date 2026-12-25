@@ -15,7 +15,7 @@ import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCred
 import { KEY_NOT_LENT_LINE, reachFor } from '../server/AdminApiService';
 import { BotAccessGate } from '../server/BotAccessGate';
 import { BotClient } from '../client/BotClient';
-import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall } from './types';
+import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall, UsageSoFar } from './types';
 import { BOT_LIMIT_DEFAULTS, readBotLimits } from './types';
 import type { AIProvider } from './AIProvider';
 import { decryptApiKey } from './encryption';
@@ -136,7 +136,7 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 // PostHog LLM Analytics — captures $ai_trace + $ai_generation events alongside Sentry
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
-import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
+import { UsageLedger, priceMetadata, estimateStoppedCall, hasFigure, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
@@ -1373,13 +1373,13 @@ export class AIService {
 
     /**
      * A look Universe AI's vision took at an image, reported as the person's Universe AI use (G7): priced from what the provider said, on the
-     * provider that looked, and marked so Orbit never counts it as a reply. A look that was stopped (the reply was cut short) is not reported,
-     * as a stopped reply is not. Never throws and never holds up the reply.
+     * provider that looked, and marked so Orbit never counts it as a reply. A look that was stopped before it answered has no figure and is
+     * not reported; one that answered was paid for, so it is, even when the reply was then cut short. Never throws and never holds up the reply.
      */
     private trackImageRead(readFor: ImageReadFor, call: DescribeCall, abortSignal?: AbortSignal): void {
         try {
-            if (abortSignal?.aborted) return;
             const { response, config, sentAt } = call;
+            if (abortSignal?.aborted && (!response || response.error === true)) return;
             const failed = !response || response.error === true;
             const ledger = new UsageLedger();
             ledger.add(priceMetadata(config, response ? { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error } : { error: true }, sentAt));
@@ -1966,6 +1966,8 @@ export class AIService {
         // What each call to the provider cost, priced as it finishes; the reply's cost is their sum (#1173). Two answers
         // to one message add to the same one.
         const ledger = options?.usage?.ledger ?? new UsageLedger();
+        // The reply ended by breaking, not by finishing or being stopped
+        let replyThrew = false;
         // Whether the reply's usage has been recorded, so a failure after that is not recorded with the same cost again
         let usageRecorded = false;
         // The confirmations of the computer jobs an EARLIER answer named are dropped when a new answer is begun (a newer message, or this one asked again): only the answer that is delivered
@@ -3799,6 +3801,9 @@ ${toolsOffClosing()}`;
                 // $ai_generation for non-tool-call flow captured in finally block
                 // (must be there because the for-await loop may throw after the last chunk)
                 
+            } catch (broke) {
+                replyThrew = true;
+                throw broke;
             } finally {
                 // Capture $ai_generation (per-call) in finally block — the for-await
                 // loop may throw after the last chunk, so code after the loop never
@@ -3997,6 +4002,9 @@ ${toolsOffClosing()}`;
                 usageRecorded = true;
                 // With an earlier answer to the same message, its figures are added: one message, one row (#1993)
                 const before = options?.usage?.held;
+                // Count nothing when the fault is ours: a reply that broke, or that a failed call left unanswered, is not one of the
+                // person's replies. One they stopped themselves is, whatever the stop did to the call.
+                const ourFault = abortSignal?.aborted !== true && (replyThrew || ledger.leftUnanswered());
                 const figures = {
                     providerId: usageProviderId,
                     latency,
@@ -4005,9 +4013,9 @@ ${toolsOffClosing()}`;
                     completionTokens: completionTokens + (before?.completionTokens ?? 0),
                     cacheReadTokens: cacheLedger.read + (before?.cacheReadTokens ?? 0),
                     cacheWriteTokens: cacheLedger.write + (before?.cacheWriteTokens ?? 0),
-                    error,
+                    error: error || ourFault,
                 };
-                if (options?.usage?.hold) {
+                if (options?.usage?.hold && !replyThrew) {
                     // A second answer follows: it records both
                     options.usage.held = figures;
                 } else {
@@ -4018,7 +4026,7 @@ ${toolsOffClosing()}`;
                         completionTokens: figures.completionTokens,
                         ...(figures.cacheReadTokens || figures.cacheWriteTokens ? { cacheReadTokens: figures.cacheReadTokens, cacheWriteTokens: figures.cacheWriteTokens } : {}),
                         latency,
-                        error,
+                        error: figures.error,
                     }, ledger.summary(), this.usageTalker(botId, playerId, channel, greeting)).catch(err => {
                         // Always log errors, even without debug mode
                         console.error('[AIService] Failed to track usage:', err);
@@ -4148,13 +4156,18 @@ ${toolsOffClosing()}`;
                 console.log(`[AIService] trackUsage called: botId=${botId}, providerId=${providerId}, tokensUsed=${metadata.tokensUsed}, cost=${cost.micros} micro-dollars (${cost.basis})`);
             }
 
+            // A stopped call has no token counts of its own, so an estimated row's counts take the estimate: a cost never stands beside no tokens
+            const estimate = cost.basis === 'estimated' ? cost.usage : null;
+            const promptTokens = Math.max(metadata.promptTokens || 0, estimate ? estimate.inputTokens + estimate.cachedTokens + estimate.cacheWriteTokens : 0);
+            const completionTokens = Math.max(metadata.completionTokens || 0, estimate ? estimate.outputTokens + estimate.reasoningTokens : 0);
+
             // Track via Admin API
             await this.adminApiService.trackAIUsage({
                 botId,
                 providerId,
-                tokensUsed: metadata.tokensUsed || 0,
-                promptTokens: metadata.promptTokens || 0,
-                completionTokens: metadata.completionTokens || 0,
+                tokensUsed: Math.max(metadata.tokensUsed || 0, estimate ? promptTokens + completionTokens : 0),
+                promptTokens,
+                completionTokens,
                 ...(metadata.cacheReadTokens ? { cacheReadTokens: metadata.cacheReadTokens } : {}),
                 ...(metadata.cacheWriteTokens ? { cacheWriteTokens: metadata.cacheWriteTokens } : {}),
                 apiCalls: 1,
@@ -4188,7 +4201,8 @@ ${toolsOffClosing()}`;
     /**
      * One call to a provider, priced as it finishes and added to the reply's ledger (#1173). Passes every chunk through
      * unchanged. The time the call was sent picks DeepSeek's peak or off-peak price; the call's own context picks a
-     * long-context tier. A call that is stopped before it finishes adds nothing, as it recorded no tokens before either.
+     * long-context tier. A call that is stopped before the provider said what it used is added as an estimate from the
+     * text, marked as one: it was paid for all the same.
      */
     private async *meteredStream(
         ledger: UsageLedger,
@@ -4202,10 +4216,20 @@ ${toolsOffClosing()}`;
         steps?: ReplySteps
     ): AsyncGenerator<AIStreamChunk> {
         const sentAt = new Date();
+        // A call already stopped before it could be sent cost nothing
+        const sent = !signal?.aborted;
+        let added = false;
+        let received = '';
+        const soFar: UsageSoFar = {};
+        // Only a call that can be stopped needs telling what it has used before it ends
+        const watched: AIProviderConfig = signal ? { ...config, onUsageSoFar: (now) => Object.assign(soFar, now) } : config;
         try {
-            for await (const chunk of this.providerRegistry.generateStream(providerId, systemPrompt, userMessage, config, tools, signal, images, steps)) {
-                // A call that was stopped before it said what it used has no figure to add; the calls that finished keep theirs
-                if (chunk.done && !chunk.metadata?.cancelled) {
+            for await (const chunk of this.providerRegistry.generateStream(providerId, systemPrompt, userMessage, watched, tools, signal, images, steps)) {
+                received += chunk.content ?? '';
+                for (const call of chunk.toolCalls ?? []) received += (call.name ?? '') + (call.arguments ?? '');
+                // A call that was stopped before it said what it used has no figure here: it is estimated below
+                if (chunk.done && !chunk.metadata?.cancelled && !(signal?.aborted && !hasFigure(chunk.metadata))) {
+                    added = true;
                     ledger.add(priceMetadata(config, chunk.metadata, sentAt));
                     const meta = chunk.metadata;
                     ledger.noteOutcome(meta?.error ? { failed: true, status: meta.errorStatus, errorText: meta.errorText, refusal: meta.refusal } : { failed: false });
@@ -4215,6 +4239,15 @@ ${toolsOffClosing()}`;
         } catch (error) {
             if (!signal?.aborted) ledger.noteOutcome({ failed: true, errorText: providerErrorText(error), refusal: refusalReason(error instanceof Error ? error.message : undefined) });
             throw error;
+        } finally {
+            // Also reached when the reader of this stream walks away from it, which is how most stops arrive
+            if (sent && !added && signal?.aborted) {
+                const sentTexts = [systemPrompt, userMessage, tools ? JSON.stringify(tools) : '', steps ? JSON.stringify(steps) : ''];
+                const estimate = estimateStoppedCall(config, sentTexts, received + (soFar.pendingText ?? ''), sentAt, soFar);
+                // An estimate nobody can price must not take away the figure the reply's finished calls already have
+                if (estimate.cost.basis !== 'unknown' || !ledger.summary()) ledger.add(estimate);
+                else ledger.leftOneOut();
+            }
         }
     }
 
@@ -4252,6 +4285,9 @@ ${toolsOffClosing()}`;
                 `apologize, or add a closing line — just continue the response from the last sentence.`;
 
             let stillTruncated = false;
+            // The person already has words of this answer: a call that fails while finishing it takes nothing away from them
+            // (An emotion block alone is not words, whole or cut off: the chat strips it.)
+            const answered = !!parseEmotionsFromResponse(content).cleanedResponse.split(/\[EMOTION_UPDATE/i)[0].trim();
             try {
                 for await (const chunk of this.meteredStream(
                     ledger,
@@ -4274,9 +4310,11 @@ ${toolsOffClosing()}`;
                     tokenSink.cached = addCachedTokens(tokenSink.cached, chunk.metadata?.cachedPromptTokens);
                     if (chunk.done) {
                         stillTruncated = !!chunk.metadata?.truncated;
+                        if (answered && chunk.metadata?.error) ledger.keepAnswer();
                     }
                 }
             } catch (continuationError) {
+                if (answered) ledger.keepAnswer();
                 // Continuation is best-effort: a provider failure mid-continuation
                 // must NOT propagate to the outer turn handler — that would yield
                 // an error done chunk after real content was already streamed,
