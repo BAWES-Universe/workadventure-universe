@@ -7,6 +7,8 @@ import {
 
 /** How long an answer is kept: a picture's address changes when its page's sharing does. */
 export const PICTURE_KEPT_MS = 5 * 60 * 1000;
+/** The most answers kept: the longest ago asked goes first. */
+export const PICTURES_KEPT = 500;
 
 /** One question per version and chat, however often its card scrolls by. */
 const kept = new Map<string, { at: number; answer: Promise<ArtifactVersionPicture | undefined> }>();
@@ -28,6 +30,8 @@ export function versionPicture(
         if (!(error instanceof ArtifactRequestError && error.notAvailable)) kept.delete(key);
         return undefined;
     });
+    kept.delete(key);
+    if (kept.size >= PICTURES_KEPT) kept.delete(kept.keys().next().value as string);
     kept.set(key, { at: Date.now(), answer });
     return answer;
 }

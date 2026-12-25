@@ -1,8 +1,10 @@
 <script lang="ts">
-    import { getContext, hasContext } from "svelte";
+    import { getContext, hasContext, onDestroy } from "svelte";
+    import { merge } from "rxjs";
     import LL from "../../i18n/i18n-svelte";
     import { IconApps, IconFileText, IconPhoto, IconWorld } from "../Components/Icons";
     import { coWebsites } from "../Stores/CoWebsiteStore";
+    import { blackListManager } from "../WebRtc/BlackListManager";
     import { ArtifactCoWebsite } from "../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat } from "./ArtifactApi";
     import { artifactKindName } from "./artifactBadge";
@@ -22,6 +24,8 @@
     export let fromLink = false;
     /** On the sender's own (blue) bubble the card is darker, as a link's card is. */
     export let mine = false;
+    /** Who sent the message: no picture is shown for someone who is blocked. */
+    export let senderUuid: string | undefined = undefined;
 
     const chatOf: ArtifactChatOf | undefined = hasContext(ARTIFACT_CHAT_CONTEXT)
         ? getContext(ARTIFACT_CHAT_CONTEXT)
@@ -37,6 +41,16 @@
     let tapped: ArtifactCard | undefined;
     $: shownCard = tapped?.id === card.id ? tapped : card;
     $: isOpen = openWindow !== undefined && $shownVersion === shownCard.version;
+
+    let blockChanges = 0;
+    const blocks = merge(blackListManager.onBlockStream, blackListManager.onUnBlockStream).subscribe(
+        () => blockChanges++
+    );
+    onDestroy(() => blocks.unsubscribe());
+    $: blocked = isBlocked(senderUuid, blockChanges);
+    function isBlocked(uuid: string | undefined, _changes: number): boolean {
+        return uuid !== undefined && blackListManager.isBlackListed(uuid);
+    }
 
     /* Its picture and date are asked only while the card is on screen or near it. */
     let near = false;
@@ -65,7 +79,7 @@
 
     $: linkMaker = shownCard.maker ?? makerName;
     /* A document has no picture, and a pasted link's card names its maker, so that one has nothing to ask. */
-    $: pictured = shownCard.kind === "page" || shownCard.kind === "app" || shownCard.kind === "svg";
+    $: pictured = !blocked && (shownCard.kind === "page" || shownCard.kind === "app" || shownCard.kind === "svg");
     $: if (near && (pictured || !(fromLink && linkMaker))) {
         ask(card.id, shownCard.version).catch((error) => console.error(error));
     }

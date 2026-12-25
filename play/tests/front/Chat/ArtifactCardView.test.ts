@@ -40,9 +40,28 @@ const api = vi.hoisted(() => ({
     },
 }));
 vi.mock("../../../src/front/Artifacts/ArtifactApi", () => api);
+const blocks = vi.hoisted(() => ({ list: new Set<string>(), changed: [] as (() => void)[] }));
+vi.mock("../../../src/front/WebRtc/BlackListManager", async () => {
+    const { Observable } = await import("rxjs");
+    const changes = new Observable<void>((subscriber) => {
+        blocks.changed.push(() => subscriber.next());
+    });
+    return {
+        blackListManager: {
+            isBlackListed: (uuid: string) => blocks.list.has(uuid),
+            onBlockStream: changes,
+            onUnBlockStream: changes,
+        },
+    };
+});
 
 import ArtifactCardView from "../../../src/front/Artifacts/ArtifactCardView.svelte";
-import { forgetVersionPictures, PICTURE_KEPT_MS } from "../../../src/front/Artifacts/versionPicture";
+import {
+    forgetVersionPictures,
+    PICTURE_KEPT_MS,
+    PICTURES_KEPT,
+    versionPicture,
+} from "../../../src/front/Artifacts/versionPicture";
 import { ARTIFACT_CHAT_CONTEXT } from "../../../src/front/Artifacts/artifactChatContext";
 import { openArtifactWindow } from "../../../src/front/Artifacts/openArtifact";
 import { coWebsites } from "../../../src/front/Stores/CoWebsiteStore";
@@ -212,6 +231,29 @@ describe("an artifact card in the chat", () => {
             show(true);
             await vi.waitFor(() => expect(image()).not.toBeNull());
             expect(button.textContent).toContain("chat.artifacts.cardBy(");
+        });
+
+        it("shows no picture from a blocked sender, and shows it once they are unblocked", async () => {
+            blocks.list.add("sender");
+            mountCard(2, { ...page(2), senderUuid: "sender" });
+            show(true);
+            await vi.waitFor(() => expect(target.textContent).toContain("chat.artifacts.cardUpdatedNow("));
+            expect(image()).toBeNull();
+            expect(target.querySelector(".picture")).toBeNull();
+
+            blocks.list.clear();
+            blocks.changed.forEach((changed) => changed());
+            await vi.waitFor(() => expect(image()).not.toBeNull());
+        });
+
+        it("keeps only so many answers, letting the longest ago asked go", async () => {
+            const versions = Array.from({ length: PICTURES_KEPT + 1 }, (_, at) => at + 1);
+            await Promise.all(versions.map((version) => versionPicture(ID, version, undefined)));
+            api.fetchArtifactPicture.mockClear();
+            await versionPicture(ID, PICTURES_KEPT + 1, undefined);
+            expect(api.fetchArtifactPicture).not.toHaveBeenCalled();
+            await versionPicture(ID, 1, undefined);
+            expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(1);
         });
 
         it("asks nothing for a pasted link's document", async () => {
