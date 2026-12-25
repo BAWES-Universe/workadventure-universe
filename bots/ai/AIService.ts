@@ -384,6 +384,9 @@ const SHARED_LINE = 'sharedLine';
 /** With it, the cards whose "the bot asks" line this is, so what comes after is said after it. */
 const SHARED_LINE_ID = 'sharedLineId';
 
+/** The tools whose answers are the person's own file material: words made from them are checked against who is in the room. */
+const REVIEW_NOTE_TOOLS: readonly string[] = [START_REVIEW_TOOL, KEEP_NOTE_TOOL, FINISH_REVIEW_TOOL, READ_REVIEW_TOOL];
+
 /** How a call a Brick's own loop made ended, for its record: it answered, nothing was done, a card waits, or it is not known. */
 export function appCallEnd(results: readonly unknown[]): AppAnswer['how'] {
     const ends = results.map((result): AppAnswer['how'] => {
@@ -1240,6 +1243,10 @@ export class AIService {
             toolIssueNote(issues ?? []),
         ].filter(Boolean);
         const offered = new Set<string>(tools.map((tool) => tool?.function?.name ?? ''));
+        // A sign-in that expired: its card goes with the next words, as after a reply
+        const signIn = await this.toolSignInFor(botId, issues, 'dm', undefined, spaceName, playerId);
+        const own = this.conversationMemory?.getMemory(botId, playerId);
+        if (own && signIn) own.pendingSignIn = signIn;
         let calls = 0;
         return {
             tools,
@@ -1255,8 +1262,17 @@ export class AIService {
                 // Media and files the call made wait with the person's memory and go out with what the Brick says next
                 this.noteMadeMedia([call], results);
                 this.preQueueToolResults(results, new Set(), botId, playerId, true, playerId);
+                const how = appCallEnd(results.map((result) => result.result));
+                const memory = this.conversationMemory?.getMemory(botId, playerId);
+                // What the tools left to go with the next words: GitHub's card, and the mark of a file review's notes
+                const github = takeGitHubAccess(results, true);
+                if (memory && github) memory.pendingGitHubAccess = github;
+                if (memory && REVIEW_NOTE_TOOLS.includes(name)) memory.pendingReviewNotes = true;
+                // Cards are shown with their own words, which are the answer: they are said as they are
+                if (memory?.pendingCards && isShowCardsTool(name))
+                    return { text: 'The cards and their words are sent. Write nothing more.', how, say: memory.pendingCards.body };
                 const text = results.map((result) => this.formatToolResult(result, botId, toolServerMap.has(result.name))).join('\n') || 'done';
-                return { text, how: appCallEnd(results.map((result) => result.result)) };
+                return { text, how };
             },
         };
     }
@@ -3137,7 +3153,7 @@ export class AIService {
                                 if (turn) turn.fileDerived = { joined: () => this.someoneCameSince(botClient, spaceName, playerId, present) };
                             }
                             // A review's notes were read into this turn (the person's own file material): the bridge checks right before the words go that nobody joined
-                            if (channel === 'dm' && toolResults.some((tr) => tr.name === START_REVIEW_TOOL || tr.name === KEEP_NOTE_TOOL || tr.name === FINISH_REVIEW_TOOL || tr.name === READ_REVIEW_TOOL)) {
+                            if (channel === 'dm' && toolResults.some((tr) => REVIEW_NOTE_TOOLS.includes(tr.name))) {
                                 yield { content: '', done: false, usedReviewNotes: true };
                             }
                             const sharedLine = sharedLineOf(toolResults) || (readForTheGroup && this.someoneCameSince(botClient, spaceName, playerId, present) ? SOMEONE_CAME_READING : '');

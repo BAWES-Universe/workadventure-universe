@@ -36,6 +36,8 @@ export interface HandsExtras {
 export interface AppAnswer {
     text: string;
     how: 'done' | 'not_sent' | 'asked' | 'unknown';
+    /** Words that are the answer as they stand (reply cards carry their own): the loop says them and the turn is over. */
+    say?: string;
 }
 
 export type StepState = 'running' | 'done' | 'failed' | 'cut' | 'unknown';

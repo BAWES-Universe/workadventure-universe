@@ -162,6 +162,10 @@ export interface BotPlayerMemory {
     // Live artifacts a direct-message turn made, waiting to go out as cards with the reply, and the Matrix room the
     // turn is in. Runtime only: nothing here is saved.
     pendingArtifacts?: Array<{ id: string; version: number; title: string; kind: 'app' | 'page' | 'markdown' | 'svg'; maker: string }>;
+    /** Cards and a file review's mark a Brick's own loop (ai/hands) left to go with what it says next. Runtime only. */
+    pendingGitHubAccess?: import('../mcp/GitHubAccessCard').GitHubAccessCard;
+    pendingSignIn?: { card: import('../mcp/ToolSignInCard').ToolSignInCard; delivery: import('../mcp/ToolSignInCard').ToolSignInDelivery };
+    pendingReviewNotes?: boolean;
     dmRoomId?: string;
     /** The Matrix event of the message this turn answers (the start of a computer job is keyed by it). Runtime only. */
     dmEventId?: string;

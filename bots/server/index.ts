@@ -372,8 +372,7 @@ async function setupMatrix(): Promise<void> {
             ai: aiService,
             people: dmReplyService.handsPeople(),
             surface: {
-                speak: (brickId, matrixUserId, text, transactionId, extra) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra),
-                sendMade: (brickId, matrixUserId, roomId, made) => bridge.sendMade(brickId, matrixUserId, roomId, made),
+                deliver: (brickId, matrixUserId, roomId, reply, transactionId, files) => bridge.deliverHands(brickId, matrixUserId, roomId, reply, transactionId, files),
                 approve: (place, click, signal) => handsClicks.approve(place, click, signal),
             },
             run: `hands-${randomUUID()}`,

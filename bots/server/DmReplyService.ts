@@ -300,11 +300,14 @@ export class DmReplyService extends BaseBehavior {
                 this.aiService?.noteBrick?.(botId, config.brick, config.name);
                 return { providerId: config.aiProviderRef, instructions: instructionsFor(config), roomUrl: config.roomUrl, toolTimeoutSeconds: config.toolTimeoutSeconds };
             },
-            ready: async (botId, person) => {
+            ready: async (botId, person, roomId) => {
                 const playerId = this.playerIdFor(person.matrixUserId);
                 await this.ensureMemoriesLoaded(botId);
                 const memory = this.conversationMemory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
                 memory.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
+                // A card asked for from the work goes to this chat, also for work taken up after a restart
+                const theirs = roomId ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+                if (theirs) theirs.dmRoomId = roomId;
                 return playerId;
             },
             history: (botId, playerId) => {
@@ -313,11 +316,7 @@ export class DmReplyService extends BaseBehavior {
                 while (said.at(-1)?.sender === 'person') said.pop();
                 return said.slice(-HANDS_HISTORY).map((m) => ({ role: m.sender === 'bot' ? ('assistant' as const) : ('user' as const), content: m.message }));
             },
-            said: (botId, playerId, text) => this.conversationMemory?.addMessage(botId, playerId, text, 'bot', DM_SPACE_NAME),
-            made: (botId, playerId) => {
-                const memory = this.conversationMemory?.getMemory(botId, playerId);
-                return { media: memory?.pendingMedia?.splice(0) ?? [], artifacts: memory?.pendingArtifacts?.splice(0) ?? [] };
-            },
+            reply: (botId, person, playerId, words, roomId) => this.handsReply(botId, person, playerId, words, roomId),
         };
     }
 
@@ -1036,19 +1035,7 @@ export class DmReplyService extends BaseBehavior {
         const roomLink = this.isInBotRoom(botId, person.uuid)
             ? undefined
             : await this.roomLinkFor(config.roomUrl, replyText, askedForRoom, `${botId}:${person.matrixUserId}`);
-        // Each file the tools made goes on this person's list once it reached them, with the tool that made it
-        const mediaSent = (item: PendingMedia) => {
-            const admin = this.adminApiService;
-            // A file sent again is on the list already
-            if (!admin || !hooks.roomId || item.again) return;
-            const where = {
-                call: { botId, person: { signedIn: true, identifier: person.uuid, name: person.name }, chat: { kind: 'dm' as const, ref: hooks.roomId } },
-                personRef: person.uuid,
-                maxTextChars: this.aiService?.botLimitsFor(botId).fileTextChars ?? 0,
-            };
-            const made = this.aiService?.madeFor(item.originalUrl, item.url) ?? null;
-            void chatFileKeeper.keepAll(admin, [sentMediaJob({ ...item, mimeType: item.mimeType || null, caption: item.caption || null }, where, made)]);
-        };
+        const mediaSent = this.mediaKeeper(botId, person, hooks.roomId);
         // A reply that said nothing on an own key says why (cut off); one that has words never carries a reason, and the one kept is let go
         const silent = this.keyFailureField(botId, playerId);
         // ...and one that is let go must not keep holding the notice it may have reserved
@@ -1086,6 +1073,80 @@ export class DmReplyService extends BaseBehavior {
             ...(toolSignIn ? { toolSignIn, ...(toolSignInDelivery ? { toolSignInDelivery } : {}) } : {}),
             ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
             ...(githubAccess ? { githubAccess } : {}),
+        };
+    }
+
+    /** Each file the tools made goes on this person's list once it reached them, with the tool that made it. */
+    private mediaKeeper(botId: string, person: DmPerson, roomId: string | undefined): (item: PendingMedia) => void {
+        return (item) => {
+            const admin = this.adminApiService;
+            // A file sent again is on the list already
+            if (!admin || !roomId || item.again) return;
+            const where = {
+                call: { botId, person: { signedIn: true, identifier: person.uuid, name: person.name }, chat: { kind: 'dm' as const, ref: roomId } },
+                personRef: person.uuid,
+                maxTextChars: this.aiService?.botLimitsFor(botId).fileTextChars ?? 0,
+            };
+            const made = this.aiService?.madeFor(item.originalUrl, item.url) ?? null;
+            void chatFileKeeper.keepAll(admin, [sentMediaJob({ ...item, mimeType: item.mimeType || null, caption: item.caption || null }, where, made)]);
+        };
+    }
+
+    /**
+     * What a Brick's own loop says (ai/hands), with what its tools left to go with it, as a reply carries it. What waits in the
+     * person's memory is taken here, once.
+     */
+    private async handsReply(botId: string, person: DmPerson, playerId: number, words: string, roomId: string): Promise<DmReply> {
+        const memory = this.conversationMemory?.getMemory(botId, playerId);
+        // No part of a key, token, password or login code is said or kept, as in a reply
+        const text = hideSecrets(withoutRoomCardMark(words));
+        const media = memory?.pendingMedia?.splice(0) ?? [];
+        const artifacts = memory?.pendingArtifacts?.splice(0) ?? [];
+        const cards = cardsForReply(memory?.pendingCards, text).cards;
+        const bricks = (memory?.pendingBricks?.splice(0) ?? []).filter((note) => text.trim() || (note.kind !== 'offer' && note.kind !== 'app'));
+        const githubAccess = memory?.pendingGitHubAccess;
+        const signIn = memory?.pendingSignIn;
+        const usedReviewNotes = memory?.pendingReviewNotes === true || this.conversationMemory?.holdsReviewWords?.(botId, playerId) === true;
+        if (memory) {
+            delete memory.pendingCards;
+            delete memory.pendingGitHubAccess;
+            delete memory.pendingSignIn;
+            delete memory.pendingReviewNotes;
+        }
+        const config = await this.getBotConfig(botId);
+        const roomLink =
+            !config || this.isInBotRoom(botId, person.uuid)
+                ? undefined
+                : await this.roomLinkFor(config.roomUrl, text, words.toUpperCase().includes(ROOM_CARD_MARK), `${botId}:${person.matrixUserId}`);
+        let kept = false;
+        const keep = (said: string, review?: boolean) => {
+            if (kept || !said) return;
+            kept = true;
+            this.conversationMemory?.addMessage(botId, playerId, said, 'bot', DM_SPACE_NAME, true, undefined, review);
+        };
+        const claimOffer = this.offerClaim(bricks, botId, person.uuid);
+        const claimApp = this.appClaim(bricks, botId, person.uuid);
+        const releaseOffer = this.offerRelease(bricks, botId, person.uuid);
+        const releaseApp = this.appRelease(bricks, botId, person.uuid);
+        const reportsDelivered = this.reportReceipts(bricks, botId);
+        return {
+            text,
+            media,
+            keep: () => keep(text, usedReviewNotes),
+            keepWarning: (line) => keep(line),
+            mediaSent: this.mediaKeeper(botId, person, roomId),
+            ...(artifacts.length ? { artifacts } : {}),
+            ...(cards ? { cards } : {}),
+            ...(bricks.length ? { bricks } : {}),
+            ...(roomLink ? { roomLink } : {}),
+            ...(githubAccess ? { githubAccess } : {}),
+            ...(signIn ? { toolSignIn: signIn.card, toolSignInDelivery: signIn.delivery } : {}),
+            ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
+            ...(claimOffer ? { claimOffer } : {}),
+            ...(claimApp ? { claimApp } : {}),
+            ...(releaseOffer ? { releaseOffer } : {}),
+            ...(releaseApp ? { releaseApp } : {}),
+            ...(reportsDelivered ? { reportsDelivered } : {}),
         };
     }
 

@@ -7,10 +7,8 @@ import { brickModel, type HandsAi } from '../ai/hands/model';
 import type { Attachment } from '../ai/hands/BrickHands';
 import type { HeldClick, HandsFile, Turn } from '../ai/hands/types';
 import type { AIService } from '../ai/AIService';
-import type { ArtifactCard } from '../ai/ArtifactTools';
-import type { PendingMedia } from '../memory/ConversationMemory';
+import type { DmReply } from './DmReplyService';
 import type { ClickPlace } from '../mcp/HandsClickCard';
-import { hideSecrets } from './hideSecretsInChat';
 import { BrickHandsHost, type HandsBrick, type HandsWhere, type HostOrbit } from './BrickHandsHost';
 import type { AttachedFile, ComputerSpoke } from './ComputerReports';
 import type { ReplyLimitReached } from '../ai/types';
@@ -35,16 +33,15 @@ export interface HandsPeople {
     /** Null: no AI, or the Brick was deleted. */
     config(botId: string): Promise<HandsConfig | null>;
     /** The person's memory for this Brick is loaded and theirs: the id it is kept under. */
-    ready(botId: string, person: HandsPerson): Promise<number>;
+    ready(botId: string, person: HandsPerson, roomId?: string): Promise<number>;
     history(botId: string, playerId: number): Turn[];
-    said(botId: string, playerId: number, text: string): void;
-    /** What tools made and have not sent: taken, so it goes once. */
-    made(botId: string, playerId: number): { media: PendingMedia[]; artifacts: ArtifactCard[] };
+    /** The words as a reply, with what the tools left to go with them: taken, so it goes once. */
+    reply(botId: string, person: HandsPerson, playerId: number, words: string, roomId: string): Promise<DmReply>;
 }
 
 export interface HandsSurface {
-    speak(botId: string, matrixUserId: string, text: string, transactionId: string, extra: { files?: AttachedFile[]; room: string }): Promise<ComputerSpoke>;
-    sendMade(botId: string, matrixUserId: string, roomId: string, made: { media: PendingMedia[]; artifacts: ArtifactCard[] }): Promise<void>;
+    /** Sent as any reply is; `files` are what was made on the computer. */
+    deliver(botId: string, matrixUserId: string, roomId: string, reply: DmReply, transactionId: string, files?: AttachedFile[]): Promise<ComputerSpoke>;
     approve(place: ClickPlace, click: HeldClick, signal: AbortSignal): Promise<boolean | null>;
 }
 
@@ -104,6 +101,8 @@ const attached = (file: HandsFile): AttachedFile => ({
 
 export class BrickHandsService {
     readonly host: BrickHandsHost;
+    /** Replies the chat has not taken yet, by the loop's own id. */
+    private readonly unsent = new Map<string, DmReply>();
     /** Who is waiting for a chat's first words. */
     private readonly waiting = new Map<string, () => void>();
     /** What the last message of a chat said of its person: a job taken up after a restart knows only their ids. */
@@ -137,7 +136,7 @@ export class BrickHandsService {
     async take(botId: string, person: HandsPerson, room: string, text: string, files: () => Promise<Attachment[]>): Promise<HandsTaken | null> {
         const key = `${botId}:${room}`;
         const already = this.host.working(botId, room);
-        const playerId = await this.deps.people.ready(botId, person);
+        const playerId = await this.deps.people.ready(botId, person, room);
         // Work under way takes every message of its chat, also when the computer has just been turned off: it says how that ended
         if (!this.host.holds(botId, room) && !(await this.deps.ai.handsOn(botId, playerId))) return null;
         const config = await this.deps.people.config(botId);
@@ -151,7 +150,13 @@ export class BrickHandsService {
         });
         if (allowance) return allowance;
         this.persons.set(key, person);
-        const where: HandsWhere = { botId, matrixUserId: person.matrixUserId, room, userId: person.uuid, isGuest: person.isGuest };
+        const where: HandsWhere = {
+            botId,
+            matrixUserId: person.matrixUserId,
+            room,
+            userId: person.uuid,
+            isGuest: person.isGuest,
+        };
         const carried = await files();
         let spoke!: () => void;
         const first = new Promise<void>((resolve) => (spoke = resolve));
@@ -175,10 +180,16 @@ export class BrickHandsService {
      * message. Null: the chat is not the loop's.
      */
     async hear(botId: string, person: HandsPerson, room: string, text: string): Promise<{ taken: true } | null> {
-        const playerId = await this.deps.people.ready(botId, person);
+        const playerId = await this.deps.people.ready(botId, person, room);
         if (!this.host.holds(botId, room) && !(await this.deps.ai.handsOn(botId, playerId))) return null;
         this.persons.set(`${botId}:${room}`, person);
-        const where: HandsWhere = { botId, matrixUserId: person.matrixUserId, room, userId: person.uuid, isGuest: person.isGuest };
+        const where: HandsWhere = {
+            botId,
+            matrixUserId: person.matrixUserId,
+            room,
+            userId: person.uuid,
+            isGuest: person.isGuest,
+        };
         // The record never keeps what an App answered
         const [kept] = text.split(' What the tool said');
         return (await this.host.hear(where, text, kept, true)) ? { taken: true } : null;
@@ -196,12 +207,23 @@ export class BrickHandsService {
         const known = this.persons.get(key);
         const uuid = where.userId ?? known?.uuid;
         if (!uuid) return null;
-        const person: HandsPerson = { matrixUserId, uuid, name: known?.name ?? null, isGuest: where.isGuest ?? known?.isGuest ?? false };
+        const person: HandsPerson = {
+            matrixUserId,
+            uuid,
+            name: known?.name ?? null,
+            isGuest: where.isGuest ?? known?.isGuest ?? false,
+        };
         const config = await this.deps.people.config(botId);
         if (!config) return null;
-        const playerId = await this.deps.people.ready(botId, person);
+        const playerId = await this.deps.people.ready(botId, person, room);
         const { ai, people, surface } = this.deps;
-        const ask = { botId, providerId: config.providerId, asker: uuid, isGuest: person.isGuest, roomUrl: config.roomUrl };
+        const ask = {
+            botId,
+            providerId: config.providerId,
+            asker: uuid,
+            isGuest: person.isGuest,
+            roomUrl: config.roomUrl,
+        };
         const [model, extra] = await Promise.all([
             brickModel(ai, ask, jobId),
             ai.handsExtras(botId, playerId, config.providerId, 'matrix-dm', config.toolTimeoutSeconds),
@@ -213,25 +235,34 @@ export class BrickHandsService {
             refresh: async () => {
                 const now = await this.deps.people.config(botId);
                 if (!now) throw new Error('the Brick could not be read');
-                return { extra: await ai.handsExtras(botId, playerId, now.providerId, 'matrix-dm', now.toolTimeoutSeconds), instructions: now.instructions };
+                return {
+                    extra: await ai.handsExtras(botId, playerId, now.providerId, 'matrix-dm', now.toolTimeoutSeconds),
+                    instructions: now.instructions,
+                };
             },
             history: people.history(botId, playerId),
             chat: {
                 say: async (text, files, id) => {
-                    // No part of a key, token, password or login code is said or kept, as in a reply
-                    const words = hideSecrets(text.trim() ? text : files.map((f) => f.name).join(', '));
-                    const spoke = await surface.speak(botId, matrixUserId, words, `hands:${id}`, {
-                        room,
-                        ...(files.length ? { files: files.map(attached) } : {}),
-                    });
+                    const words = text.trim() ? text : files.map((f) => f.name).join(', ');
+                    // Built once: a second try sends the same reply, with what went with it
+                    const reply = this.unsent.get(id) ?? (await people.reply(botId, person, playerId, words, room));
+                    this.unsent.set(id, reply);
+                    const spoke = await surface.deliver(botId, matrixUserId, room, reply, `hands:${id}`, files.length ? files.map(attached) : undefined);
                     if (spoke.ok === false) throw new Error(`the chat did not take it (${spoke.reason})`);
                     if (spoke.files?.missed.some((file) => file.again)) throw new Error('a file did not reach the chat');
-                    people.said(botId, playerId, words);
-                    const made = people.made(botId, playerId);
-                    if (made.media.length || made.artifacts.length) await surface.sendMade(botId, matrixUserId, room, made);
+                    this.unsent.delete(id);
                     this.waiting.get(key)?.();
                 },
-                approve: (click, signal) => surface.approve({ botId, roomId: room, person: { uuid, matrixUserId, isGuest: person.isGuest } }, click, signal),
+                approve: (click, signal) =>
+                    surface.approve(
+                        {
+                            botId,
+                            roomId: room,
+                            person: { uuid, matrixUserId, isGuest: person.isGuest },
+                        },
+                        click,
+                        signal
+                    ),
             },
         };
     }

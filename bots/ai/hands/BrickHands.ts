@@ -299,6 +299,8 @@ export class BrickHands {
     /** Something has been taken in since this loop was made: what it was made with is no longer the newest. */
     private taken = false;
     private readonly apps = new Set<AbortController>();
+    /** Words a call left that are the answer as they stand (reply cards). */
+    private answerWords: string | null = null;
     /** A pause or take over the model has not been told the end of yet. */
     private interrupted: { how: 'paused' | 'taken over'; from: string; why?: string } | null = null;
     /** Why the stop or pause that holds now is not the person's button. */
@@ -1666,8 +1668,9 @@ export class BrickHands {
         const pressed = new Promise<never>((_resolve, reject) => cut.signal.addEventListener('abort', () => reject(new Interrupted()), { once: true }));
         try {
             const answered = await Promise.race([this.extra!.run(name, args, cut.signal), pressed]);
-            const { text, how } = typeof answered === 'string' ? { text: answered, how: 'done' as const } : answered;
+            const { text, how, say } = typeof answered === 'string' ? { text: answered, how: 'done' as const, say: undefined } : answered;
             record.add('app_done', { id, how });
+            if (say && this.stops === stops) this.answerWords = say;
             return how === 'unknown' ? `${text}\n${MAY_HAVE}` : text;
         } catch (error) {
             // Closed: the end stays unwritten, which reads as unknown to whoever takes the job up
@@ -2029,6 +2032,15 @@ export class BrickHands {
                 }
                 const n = record.add('result', { call: call.id, tool: call.name, result: clip(result) });
                 this.messages.push({ role: 'tool', tool_call_id: call.id, content: result, record: n });
+                if (this.answerWords) {
+                    const checked = this.heldBack(this.answerWords);
+                    this.answerWords = null;
+                    unbacked.push(...checked.why);
+                    if (checked.say) {
+                        await this.tell(checked.say, []);
+                        spoke = answered = last = true;
+                    }
+                }
             }
             for (const { of, url } of this.shots.splice(0))
                 this.messages.push({
