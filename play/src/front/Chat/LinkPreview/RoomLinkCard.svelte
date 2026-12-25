@@ -6,6 +6,7 @@
     import PlaceKindIcon from "../../Components/Icons/PlaceKindIcon.svelte";
     import WokaImage from "../../Components/Woka/WokaImage.svelte";
     import { connectionManager } from "../../Connection/ConnectionManager";
+    import { WOKA_SPEED } from "../../Enum/EnvironmentVariable";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { gameSceneStore } from "../../Stores/GameSceneStore";
     import { isLiveStreamingStore } from "../../Stores/IsStreamingStore";
@@ -15,14 +16,16 @@
     import {
         hereLine,
         othersInOrder,
+        pointsAtSpot,
         presenceIn,
         sameRoom,
+        spotPositionOf,
         type RoomCardAnswer,
         type RoomLink,
         type RoomPresence,
     } from "./RoomCard";
     import { lowerChatForVisit } from "./lowerChatForVisit";
-    import { roomCardAnswer, roomLiveViewStore } from "./roomCardData";
+    import { ANSWER_KEPT_MS, roomCardAccountStore, roomCardAnswer, roomLiveViewStore } from "./roomCardData";
     import { IconLock, IconLogin } from "@wa-icons";
 
     /**
@@ -51,41 +54,67 @@
     let question = "";
     let presence: RoomPresence | undefined;
     let stopPresence: (() => void) | undefined;
+    let followed: string | undefined;
+    let again: ReturnType<typeof setInterval> | undefined;
 
-    $: ask(link.path);
+    $: ask(link.path, $roomCardAccountStore);
 
-    function ask(path: string) {
-        if (path === asked) return;
-        asked = path;
+    function ask(path: string, account: number) {
+        const wanted = `${account} ${path}`;
+        if (wanted === asked) return;
+        asked = wanted;
         answer = undefined;
         answered = false;
         pictureFailed = false;
         confirming = false;
         presence = undefined;
-        stopPresence?.();
-        stopPresence = undefined;
+        stopFollowing();
+        read(path, wanted);
+        // The room can close to the reader while its card is on screen: asked again once the answer is old
+        again = setInterval(() => read(path, wanted), ANSWER_KEPT_MS + 1_000);
+    }
+
+    function read(path: string, wanted: string) {
         roomCardAnswer(path)
             .then((result) => {
-                if (asked !== path) return;
+                // No answer this time keeps what was already shown
+                if (asked !== wanted || (!result && answer)) return;
                 answer = result;
                 answered = true;
-                if (result?.status !== "open") return;
-                stopPresence = roomLiveViewStore.subscribe((view) => {
-                    presence = presenceIn(view, result.roomId);
-                });
+                follow(result?.status === "open" ? result.roomId : undefined);
             })
             .catch((error) => {
                 console.error(error);
-                if (asked === path) answered = true;
+                if (asked === wanted) answered = true;
             });
+    }
+
+    /** Follows who is in the room while it is one the reader may see. */
+    function follow(roomId: string | undefined) {
+        if (roomId === followed) return;
+        stopPresence?.();
+        stopPresence = undefined;
+        presence = undefined;
+        followed = roomId;
+        if (!roomId) return;
+        stopPresence = roomLiveViewStore.subscribe((view) => {
+            presence = presenceIn(view, roomId);
+        });
+    }
+
+    function stopFollowing() {
+        clearInterval(again);
+        follow(undefined);
     }
 
     onDestroy(() => {
         asked = undefined;
-        stopPresence?.();
+        stopFollowing();
     });
 
-    $: here = sameRoom($gameSceneStore?.roomUrl, link.url);
+    $: inRoom = sameRoom($gameSceneStore?.roomUrl, link.url);
+    // In the room already, a link to a spot in it still takes you to the spot
+    $: here = inRoom && !pointsAtSpot(link.url);
     $: others = presence ? othersInOrder(presence.people, $partner?.uuid) : [];
     $: avatars = [...others, ...(presence?.people.filter((person) => person.you) ?? [])]
         .filter((person) => person.woka.length > 0)
@@ -138,7 +167,16 @@
     function go() {
         confirming = false;
         lowerChatForVisit();
-        gameManager.getCurrentGameScene().goToRoom(link.url);
+        const scene = gameManager.getCurrentGameScene();
+        // In the same room the game only goes to an entry point by itself: an exact place is walked to
+        const position = inRoom ? spotPositionOf(link.url) : undefined;
+        if (!position) {
+            scene.goToRoom(link.url);
+            return;
+        }
+        scene
+            .moveTo(position, false, WOKA_SPEED * 2.5)
+            .catch((error) => console.error("Could not walk to the spot of a link", error));
     }
 
     function signIn() {

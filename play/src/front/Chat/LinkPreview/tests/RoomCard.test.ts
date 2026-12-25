@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { hereLine, othersInOrder, parseRoomCardAnswer, presenceIn, readRoomLink, type RoomPerson } from "../RoomCard";
+import {
+    hereLine,
+    othersInOrder,
+    parseRoomCardAnswer,
+    pointsAtSpot,
+    presenceIn,
+    readRoomLink,
+    spotPositionOf,
+    type RoomPerson,
+} from "../RoomCard";
 
 const GAME = "https://universe.example";
 
@@ -10,6 +19,21 @@ describe("readRoomLink", () => {
             path: "/@/bawes/bawes/diwaniya",
         });
         expect(readRoomLink(`${GAME}/@/a/b/c/`, GAME)?.path).toBe("/@/a/b/c");
+    });
+
+    it("reads an address the message box wrote with &amp;", () => {
+        expect(readRoomLink(`${GAME}/@/a/b/c#moveToUser=u&amp;moveToAvatar=3`, GAME)?.url).toBe(
+            `${GAME}/@/a/b/c#moveToUser=u&moveToAvatar=3`
+        );
+    });
+
+    it("tells a spot in the room from the room", () => {
+        expect(pointsAtSpot(`${GAME}/@/a/b/c`)).toBe(false);
+        expect(pointsAtSpot(`${GAME}/@/a/b/c#start`)).toBe(false);
+        expect(pointsAtSpot(`${GAME}/@/a/b/c#stage`)).toBe(true);
+        expect(pointsAtSpot(`${GAME}/@/a/b/c#start&moveTo=3,4`)).toBe(true);
+        expect(spotPositionOf(`${GAME}/@/a/b/c#start&moveTo=320,480`)).toEqual({ x: 320, y: 480 });
+        expect(spotPositionOf(`${GAME}/@/a/b/c#moveTo=stage`)).toBeUndefined();
     });
 
     it.each([

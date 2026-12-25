@@ -20,7 +20,8 @@ const ROOM_PATH = /^\/@\/[^/]+\/[^/]+\/[^/]+\/?$/;
 export function readRoomLink(url: string, gameOrigin: string): RoomLink | undefined {
     let parsed: URL;
     try {
-        parsed = new URL(url);
+        // The message box writes "&" as "&amp;"
+        parsed = new URL(url.replace(/&amp;/g, "&"));
     } catch {
         return undefined;
     }
@@ -42,6 +43,21 @@ export function sameRoom(a: string | undefined, b: string | undefined): boolean 
     if (!a || !b) return false;
     const path = pathOf(a);
     return path !== undefined && path === pathOf(b);
+}
+
+/**
+ * Whether a link points at a spot in its room ("meet me at the stage"), so that visiting it moves you even when you
+ * are in the room already. "#start" is the way in every room has, which the share menu writes on a plain room link.
+ */
+export function pointsAtSpot(url: string): boolean {
+    const spot = url.split("#")[1] ?? "";
+    return spot !== "" && spot !== "start";
+}
+
+/** The exact place a link names ("#moveTo=320,480"), if it names one. */
+export function spotPositionOf(url: string): { x: number; y: number } | undefined {
+    const found = /[#&]moveTo=(\d+),(\d+)(?:&|$)/.exec(url);
+    return found ? { x: Number(found[1]), y: Number(found[2]) } : undefined;
 }
 
 /** Orbit's answer about a room link. */

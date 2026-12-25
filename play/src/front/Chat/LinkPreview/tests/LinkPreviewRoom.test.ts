@@ -26,7 +26,7 @@ vi.mock("../LinkPreviewFetcher", async () => {
 
 vi.mock("../../Components/Room/DirectChat/DirectPartnerStore", () => ({ DIRECT_PARTNER_CONTEXT: "partner" }));
 
-vi.mock("../../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.example" }));
+vi.mock("../../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.example", WOKA_SPEED: 9 }));
 vi.mock("../../../Connection/LocalUserStore", () => ({ localUserStore: { getAuthToken: () => "token" } }));
 
 vi.mock("../../../Stores/UserInputStore", async () => {
@@ -40,19 +40,28 @@ const orbit = vi.hoisted(() => ({
     adminOrigin: "https://orbit.example",
     getRoomCard: vi.fn(),
     getLiveView: vi.fn(),
+    accountChanged: () => {},
+    onIdentityChange(listener: () => void) {
+        this.accountChanged = listener;
+        return () => {};
+    },
 }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: orbit }));
 
 const game = vi.hoisted(() => ({
     goToRoom: vi.fn(),
+    moveTo: vi.fn(() => Promise.resolve()),
+    roomUrl: undefined as unknown as (url: string) => void,
     peers: undefined as unknown as { set: (boxes: unknown[]) => void },
 }));
 vi.mock("../../../Phaser/Game/GameManager", () => ({
-    gameManager: { getCurrentGameScene: () => ({ goToRoom: game.goToRoom }) },
+    gameManager: { getCurrentGameScene: () => ({ goToRoom: game.goToRoom, moveTo: game.moveTo }) },
 }));
 vi.mock("../../../Stores/GameSceneStore", async () => {
     const { writable } = await import("svelte/store");
-    return { gameSceneStore: writable({ roomUrl: "http://localhost:3000/@/u/w/lobby" }) };
+    const scene = writable({ roomUrl: "http://localhost:3000/@/u/w/lobby" });
+    game.roomUrl = (roomUrl) => scene.set({ roomUrl });
+    return { gameSceneStore: scene };
 });
 vi.mock("../../../Stores/IsStreamingStore", async () => {
     const { writable } = await import("svelte/store");
@@ -107,6 +116,7 @@ describe("a room link in chat", () => {
             .mockReset()
             .mockResolvedValue({ available: true, places: [{ roomId: "r1", count: 1, people: [omar] }] });
         game.goToRoom.mockReset();
+        game.moveTo.mockClear();
         game.peers.set([]);
         chatSheetSnapStore.set("half");
         target = document.createElement("div");
@@ -118,9 +128,8 @@ describe("a room link in chat", () => {
         target.remove();
     });
 
-    async function show(props: Record<string, unknown> = {}) {
-        card = new LinkPreview({ target, props: { body: ROOM, linkHidden: true, ...props } });
-        // Orbit's answer and the live view arrive over a few turns
+    // Orbit's answer and the live view arrive over a few turns
+    async function settle() {
         await new Promise<void>((resolve) => {
             setTimeout(() => {
                 setTimeout(() => {
@@ -129,6 +138,10 @@ describe("a room link in chat", () => {
             }, 0);
         });
         await tick();
+    }
+    async function show(props: Record<string, unknown> = {}) {
+        card = new LinkPreview({ target, props: { body: ROOM, linkHidden: true, ...props } });
+        await settle();
     }
     const find = (testId: string) => target.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
     const click = async (testId: string) => {
@@ -184,6 +197,28 @@ describe("a room link in chat", () => {
         expect(find("roomCardFallback")?.textContent?.trim()).toBe(ROOM);
         await click("roomCardFallback");
         expect(game.goToRoom).toHaveBeenCalledWith(ROOM);
+    });
+
+    it("forgets the last account's room when the account changes", async () => {
+        await show();
+        orbit.getRoomCard.mockResolvedValue({ status: "unavailable" });
+        orbit.accountChanged();
+        await settle();
+        expect(find("roomCard")).toBeNull();
+        expect(find("roomCardClosed")).not.toBeNull();
+    });
+
+    it("still takes you to a spot in the room you are in", async () => {
+        const lobby = `${window.location.origin}/@/u/w/lobby`;
+        game.roomUrl(lobby);
+        await show({ body: lobby });
+        expect(find("roomCardHere")).not.toBeNull();
+        card?.$destroy();
+        await show({ body: `${lobby}#start&moveTo=320,480` });
+        await click("roomCardVisit");
+        expect(game.moveTo).toHaveBeenCalledWith({ x: 320, y: 480 }, false, 22.5);
+        expect(game.goToRoom).not.toHaveBeenCalled();
+        game.roomUrl("http://localhost:3000/@/u/w/lobby");
     });
 
     it("draws no second card for the room a Brick's reply already carries", async () => {

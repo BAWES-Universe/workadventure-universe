@@ -6,6 +6,11 @@ const orbit = vi.hoisted(() => ({
     adminOrigin: "https://orbit.example" as string | null,
     getRoomCard: vi.fn(),
     getLiveView: vi.fn(),
+    accountChanged: () => {},
+    onIdentityChange(listener: () => void) {
+        this.accountChanged = listener;
+        return () => {};
+    },
 }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: orbit }));
 const scene = vi.hoisted(() => ({ store: undefined as unknown }));
@@ -30,6 +35,14 @@ describe("roomCardAnswer", () => {
         expect(await roomCardAnswer("/@/a/b/c")).toEqual({ status: "unavailable" });
         expect(await roomCardAnswer("/@/a/b/c")).toEqual({ status: "unavailable" });
         expect(orbit.getRoomCard).toHaveBeenCalledTimes(1);
+    });
+
+    it("forgets what another account was told", async () => {
+        orbit.getRoomCard.mockResolvedValue({ status: "unavailable" });
+        await roomCardAnswer("/@/a/b/c");
+        orbit.accountChanged();
+        await roomCardAnswer("/@/a/b/c");
+        expect(orbit.getRoomCard).toHaveBeenCalledTimes(2);
     });
 
     it("asks again after no answer", async () => {
