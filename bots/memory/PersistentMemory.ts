@@ -1188,7 +1188,22 @@ export class PersistentMemory extends ConversationMemory {
     /** One save to Orbit, held to every Forget: the copy stays within a Forget's reach until it has gone. */
     private send(botId: string, userUuid: string, memory: BotPlayerMemory, saveType: 'periodic' | 'immediate'): Promise<boolean> {
         // A save is the memory's own work, not the turn's that led to it: its answer may carry a Forget for anybody
-        return ConversationMemory.outsideTurns(() => this.sendNow(botId, userUuid, memory, saveType));
+        return ConversationMemory.outsideTurns(() => this.sendNow(botId, userUuid, this.withEveryLine(botId, userUuid, memory), saveType));
+    }
+
+    /**
+     * Orbit keeps one history of a person and a save replaces it: what one tab saves carries the lines of their other chats
+     * too, or the last tab to save would take the lines of the others out.
+     */
+    private withEveryLine(botId: string, userUuid: string, memory: BotPlayerMemory): BotPlayerMemory {
+        const snapshot = this.loadedMemoriesByUuid.get(savedKey(botId, userUuid));
+        const active = [...this.getAllMemories()].filter(([name, other]) => name.startsWith(`${botId}_`) && samePerson(this.personOf(name, other), userUuid)).map(([, other]) => other);
+        const max = Math.max(this.historyLimit(botId), memory.maxHistorySize || 0);
+        let lines = memory.conversationHistory;
+        for (const other of [...active, ...(snapshot ? [snapshot] : [])]) {
+            if (other !== memory) lines = PersistentMemory.mergeHistories(lines, other.conversationHistory, max);
+        }
+        return lines === memory.conversationHistory ? memory : { ...this.cloneMemory(memory), conversationHistory: lines.map((line) => ({ ...line })) };
     }
 
     /** False only when Orbit was asked and did not take it. */

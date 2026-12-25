@@ -16,6 +16,8 @@ describe('PersistentMemory: a player number that was let go', () => {
     let guests: Array<[string | undefined, boolean | undefined]>;
 
     beforeEach(() => {
+        // A token in the shell must not change what these tests see being saved
+        vi.stubEnv('BOT_SERVICE_TOKEN', '');
         vi.useFakeTimers();
         memory = new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false });
         saved = [];
@@ -30,6 +32,7 @@ describe('PersistentMemory: a player number that was let go', () => {
     afterEach(() => {
         vi.useRealTimers();
         vi.restoreAllMocks();
+        vi.unstubAllEnvs();
     });
 
     function annaSpeaks(): void {
@@ -112,6 +115,22 @@ describe('PersistentMemory: a player number that was let go', () => {
         memory.setUserUuid(BOT, NUMBER + 2, 'anna', true);
 
         expect(memory.getMemory(BOT, NUMBER + 2)?.conversationHistory.map((m) => m.message)).toEqual(['said in the first tab', 'said in the second tab']);
+    });
+
+    it('saves the lines of both tabs, whichever of them saves last', async () => {
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        memory.addMessage(BOT, NUMBER, 'said in the first tab', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+        memory.addMessage(BOT, NUMBER + 1, 'said in the second tab', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(saved.at(-1)?.lines).toEqual(['said in the first tab', 'said in the second tab']);
+
+        memory.addMessage(BOT, NUMBER, 'and one more', 'person', 'bubble');
+        memory.release(BOT, NUMBER + 1);
+        memory.release(BOT, NUMBER);
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(saved.at(-1)?.lines).toEqual(['said in the first tab', 'said in the second tab', 'and one more']);
     });
 
     it('names a file in every copy of its line when the id comes after the connection ended', async () => {
