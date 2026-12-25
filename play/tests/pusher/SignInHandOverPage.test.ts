@@ -169,6 +169,8 @@ describe("an app's sign-in return page", () => {
         ran.say({ type: "universe-sign-in-here", page: "two" });
         ran.after(1000);
         expect(ran.posted.at(-1)).toMatchObject({ type: "universe-sign-in-return", page: "two" });
+        ran.say({ type: "universe-sign-in-got", page: "two" });
+        expect(ran.line.textContent).toBe("Finishing your sign-in…");
         // The timer of the page that was given up on ends nothing
         ran.say({ type: "universe-sign-in-finished", page: "two", ok: true });
         expect(ran.location.replace).toHaveBeenCalledWith("/oauth-popup-callback.html?oauth=success");

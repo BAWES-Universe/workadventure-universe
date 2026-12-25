@@ -96,6 +96,8 @@ export function signInHandOverPage(back: { state: string; code: string } | { ses
           if (!picking) picking = setTimeout(pick, 1000);
         } else if (answer.type === "universe-sign-in-got" && answer.page === chosen) {
           turn.got = true;
+          // A page is on it: what was said while waiting no longer holds
+          line.textContent = "Finishing your sign-in…";
         } else if (answer.type === "universe-sign-in-finished" && answer.page === chosen) {
           clearTimeout(giveUp);
           turn.got = true;
