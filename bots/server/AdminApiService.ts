@@ -992,6 +992,8 @@ export type BotAiCredentialsAnswer =
           keyAddressTyped?: boolean;
           /** Own key only: the number of the Brick's choice of key and model this answer is for; a report of the reply names it back (Orbit #1102). */
           assignment?: number;
+          /** Own key only: which address and secret of the key this answer is for; a report of the reply names it back. */
+          keyVersion?: string;
           standingInFor?: string;
           movedFromKey?: string;
           /** Orbit says the answer is for someone the Brick does not belong to (#2005): its owner's apps, files and computer stay out of the reply. */
@@ -1032,6 +1034,10 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
     providerId?: string;
     model?: string;
     assignment?: number;
+    /** The model the reply went out on, whoever it was served to: Orbit keeps health for each model of a key. */
+    sentModel?: string;
+    /** Which address and secret of the key it went out on, as Orbit served it. */
+    keyVersion?: string;
 };
 
 export class AdminApiService {

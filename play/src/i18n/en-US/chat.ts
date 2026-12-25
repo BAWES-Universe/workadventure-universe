@@ -979,6 +979,8 @@ const chat: BaseTranslation = {
         /** The same, where the name starts a sentence ("{provider} turned each one down"). */
         unknownProviderFirst: "Your AI provider",
         keyTurnedDown: "Your key was turned down. Add it again, or use Universe AI.",
+        requestBlocked:
+            "{providerFirst} blocked this request. If it keeps happening, check your key or pick another model.",
         outOfCredit: "Your {provider} account is out of credit.",
         modelNotFound: "{providerFirst} doesn't have this model for your key. Pick another.",
         modelNoTools: "This model can't use tools. Pick another model.",
@@ -2735,9 +2737,9 @@ const chat: BaseTranslation = {
         badgePage: "PAGE",
         badgeMarkdown: "DOC",
         badgeSvg: "SVG",
-        cardLine: "{kind} · Version {version} · Tap to open",
-        linkCardLine: "{kind} · By {maker} · Tap to open",
-        linkCardLineOpen: "{kind} · By {maker} · Open",
+        cardLine: "Version {version} · Tap to open",
+        linkCardLine: "By {maker} · Tap to open",
+        linkCardLineOpen: "By {maker} · Open",
         cardAria: "Open {title}, version {version}",
         by: "By {maker}",
         yours: "Your artifacts",

@@ -117,6 +117,27 @@ export function workKindOf(steps: BotSteps): BotStepKind | undefined {
     return currentStep(steps)?.kind ?? "write";
 }
 
+/**
+ * What a steps line says about how this reply went, for the Brick's tile (Living Bricks): a failed or unknown step, or a
+ * reply that stopped part-way, is `failed`. A step waiting for the person's OK is `waiting`. `allOk` needs the line to be
+ * done, with at least one step, every step done and none of the rest, so a reply with no steps never counts as a success.
+ */
+export interface StepSignals {
+    hadWork: boolean;
+    failed: boolean;
+    waiting: boolean;
+    allOk: boolean;
+}
+
+export function stepSignals(steps: BotSteps): StepSignals {
+    const list = steps.steps;
+    const failed =
+        steps.state === "stopped" || list.some((step) => step.state === "failed" || step.state === "unknown");
+    const waiting = list.some((step) => step.state === "waiting");
+    const allOk = !failed && steps.state === "done" && list.length > 0 && list.every((step) => step.state === "done");
+    return { hadWork: list.length > 0, failed, waiting, allOk };
+}
+
 /** What a step shows under its words: why it didn't work or may have run, else what it was about. */
 export function stepMore(step: BotStep): string | undefined {
     if ((step.state === "failed" || step.state === "unknown" || step.state === "waiting") && step.note)
