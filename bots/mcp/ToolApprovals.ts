@@ -254,6 +254,7 @@ const OWNER_ONLY_ACCOUNTS_RESULT = { error: 'Only people with an account can do 
 /** What the person who asked reads when the owner's card ends without the call running. */
 const OWNER_SAID_NO = 'The owner said no, so nothing was done.';
 const OWNER_NO_ANSWER = 'The owner did not answer in time, so nothing was done. You can ask me again.';
+const ASK_ENDED_LINE = 'You can’t use that App here any more, so I can’t pass anything on about that request.';
 
 /** The same, in a bubble: the line everyone reads is the bot's whole reply, and nothing from the card goes in it. */
 const WAITING_NEARBY_RESULT = {
@@ -564,6 +565,23 @@ export class ToolApprovals {
         const asker = card.asker;
         if (!asker?.tell) return;
         await this.tell(card.botId, asker.roomId, asker.person, line).catch((error) => console.warn(`[ToolApprovals] Could not tell who asked in ${asker.roomId}:`, errorText(error)));
+    }
+
+    /**
+     * Whether the person a card was asked for may still ask this owner for this App, read afresh: their role, or who the App is
+     * shared with, can change while the card waits or while it runs. A check that cannot be made is not passed.
+     */
+    private async askerStillMay(card: Card): Promise<boolean> {
+        if (!card.asker) return true;
+        const { connectionRef, heading } = card.facts.action;
+        if (!this.deps.appUse || !connectionRef) return false;
+        try {
+            const use = await this.deps.appUse(card.botId, connectionRef, { requesterKey: card.asker.person.uuid, callId: randomKey(), heading });
+            return use.allowed && use.askOwner?.ownerUuid === card.person.uuid;
+        } catch (error) {
+            console.warn(`[ToolApprovals] Could not check who asked for ${card.facts.action.id}:`, errorText(error));
+            return false;
+        }
     }
 
     /**
@@ -927,6 +945,8 @@ export class ToolApprovals {
             if (!claim.claimed) {
                 // Nobody started it in time (or another dispatcher did): the card shows what it is now
                 if (claim.action) await this.redrawFor(id, card, claim.action);
+                // Orbit closed it because the person it was for may no longer ask: they are told, not left waiting
+                if (claim.action?.status === 'closed' && !(await this.askerStillMay(card))) await this.tellAsker(card, ASK_ENDED_LINE);
                 return;
             }
             const action = claim.action;
@@ -960,6 +980,9 @@ export class ToolApprovals {
             if (verdict.kind === 'ask' && verdict.coversWorkflows === true && action.coversWorkflows !== true) {
                 return void (await finish('notSent', { result: WORKFLOW_NOT_ASKED_LINE }, 'failed'));
             }
+
+            // The tool runs as the owner, so whoever they said yes to is checked here too, as the very last thing before it
+            if (!(await this.askerStillMay(card))) return void (await finish('notSent', { result: ASK_ENDED_LINE }, 'failed'));
 
             started = true;
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
@@ -1096,6 +1119,8 @@ export class ToolApprovals {
         if (card.asker) {
             const { person, roomId, tell } = card.asker;
             if (!tell) return;
+            // Checked once more before anything of the run goes back: someone who may no longer ask hears only that
+            if (!(await this.askerStillMay(card))) return void (await this.tellAsker(card, ASK_ENDED_LINE));
             const theirs: Outcome = { ...outcome, roomId, person, byOwner: true };
             if (person.playerId === undefined) return void (await this.deps.followUp?.(theirs).catch(() => undefined));
             // In a bubble the line is private but says no more than how it ended: what came back goes to their own chat, when they have one

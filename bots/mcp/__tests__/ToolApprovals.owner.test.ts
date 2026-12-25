@@ -201,6 +201,49 @@ describe('an Ask on an App shared on a map Brick', () => {
         expect(later.followUp).toHaveBeenCalledWith(expect.objectContaining({ roomId: ROOM, person: { uuid: SARA.uuid } }));
     });
 
+    const ENDED = 'You can’t use that App here any more, so I can’t pass anything on about that request.';
+
+    it('asks again who may use it right before running: a role lost while the card waited runs nothing', async () => {
+        const s = setup();
+        await s.propose();
+        s.appUse.mockResolvedValue({ allowed: false, reason: 'not_owner' });
+        await s.tap('approve');
+        await settle();
+        await settle();
+        expect(s.appUse).toHaveBeenLastCalledWith('b1', ENTRY.serverId, expect.objectContaining({ requesterKey: SARA.uuid }));
+        expect(s.run).not.toHaveBeenCalled();
+        expect(s.followUp).not.toHaveBeenCalled();
+        expect(s.said).toContainEqual({ room: ROOM, text: ENDED });
+    });
+
+    it('asks once more before giving anything back: a role lost while it ran gets nothing of the run', async () => {
+        const s = setup();
+        await s.propose();
+        s.run.mockImplementation(async () => {
+            s.appUse.mockResolvedValue({ allowed: false, reason: 'not_owner' });
+            return [{ type: 'text', text: 'Sent' }];
+        });
+        await s.tap('approve');
+        await settle();
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        expect(s.followUp).not.toHaveBeenCalled();
+        expect(s.said).toContainEqual({ room: ROOM, text: ENDED });
+    });
+
+    it('gives nothing back when the check cannot be made, and tells the asker of a card Orbit closed', async () => {
+        const s = setup();
+        await s.propose();
+        s.appUse.mockRejectedValue(new Error('down'));
+        s.orbit.claim = (async (_bot: string, id: string) => ({ claimed: false as const, reason: 'stale' as const, action: { ...s.orbit.actions.get(id)!, status: 'closed', closedReason: 'cancelled' } })) as never;
+        await s.tap('approve');
+        await settle();
+        await settle();
+        expect(s.run).not.toHaveBeenCalled();
+        expect(s.followUp).not.toHaveBeenCalled();
+        expect(s.said).toContainEqual({ room: ROOM, text: ENDED });
+    });
+
     it('takes what came back to the own chat of someone who asked in a bubble, and says so to them alone', async () => {
         for (const ownChat of [true, false]) {
             const s = setup(ALLOWED, { ownChat });
