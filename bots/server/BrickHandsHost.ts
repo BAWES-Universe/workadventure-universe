@@ -4,7 +4,7 @@
  * the job's lease, watches what the person presses in the bar, finishes the job once the work has rested, and after a restart takes
  * up the jobs that were left and answers in the chat each was asked in.
  */
-import { BrickHands, STOPPED, type Attachment, type BrickHandsOptions } from '../ai/hands/BrickHands';
+import { BrickHands, STOPPED, WORDS, type Attachment, type BrickHandsOptions } from '../ai/hands/BrickHands';
 import { OrbitComputer, OrbitRecord, readRecord, type HandsOrbit, type OrbitJob, type OrbitJobRef } from '../ai/hands/orbit';
 import {
     MemoryRecord,
@@ -22,6 +22,7 @@ import {
 } from '../ai/hands/types';
 import type { AdminApiService } from './AdminApiService';
 import type { HandsJobRef } from '../ai/hands/books';
+import type { ComputerWords, ComputerWordsKey } from '../ai/hands/computerLine';
 
 export interface HandsWhere {
     botId: string;
@@ -104,7 +105,7 @@ export interface HostDeps {
 const TITLE_MOST = 120;
 
 /** How a job that ended without the person's own Stop is said, in the words the product has for each cause; null says nothing, as today. */
-const ENDINGS = {
+export const ENDINGS = {
     allowance: {
         said: "My computer time for this month ran out partway through this. What I'd done is saved. To go on, tap Ask for more in Usage, then ask me to carry on.",
         told: 'Their month of computer time ran out, so Universe ended the work on your computer. They did not press Stop.',
@@ -130,6 +131,26 @@ const ENDINGS = {
 } satisfies Record<string, EndedWhy>;
 
 type Cause = 'person' | keyof typeof ENDINGS;
+
+/** The sentences the loop and this server say by themselves, by their English, so each goes out with its name for the game to word. */
+const FIXED = new Map<string, ComputerWordsKey>([
+    [WORDS.stopped, 'stopped'],
+    [WORDS.modelFailed, 'modelFailed'],
+    [WORDS.stepLimit, 'stepLimit'],
+    [WORDS.recordFull, 'recordFull'],
+    [WORDS.broke, 'broke'],
+    [ENDINGS.allowance.said, 'endedAllowance'],
+    [ENDINGS.rule.said, 'endedRule'],
+    [ENDINGS.unanswered.said, 'endedUnanswered'],
+    [ENDINGS.failed.said, 'endedFailed'],
+    [ENDINGS.closed.said, 'endedClosed'],
+]);
+
+/** What a message of the loop's is, when it is one of those sentences; `notMeasured` ends words the model wrote. */
+export function fixedWords(text: string): ComputerWords | undefined {
+    const words = FIXED.get(text) ?? (text.endsWith(WORDS.notMeasured) ? 'notMeasured' : undefined);
+    return words && { words };
+}
 
 /** The endings Orbit would otherwise tell them itself, by the name it has for each. */
 const TOLD_AS = { allowance: 'month', rule: 'rule', unanswered: 'unanswered', failed: 'failed' } as const;

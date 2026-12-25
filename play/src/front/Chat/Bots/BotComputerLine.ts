@@ -55,3 +55,49 @@ export function restedJob(
 export function isRested(job: { id: string; stepDone: number }, rested: ReturnType<typeof restedJob>): boolean {
     return rested?.jobId === job.id && (rested.steps === undefined || job.stepDone <= rested.steps);
 }
+
+/**
+ * A fixed sentence about the computer (the warning, a pause, carrying on, what stopped the work), said as an ordinary message
+ * whose `universe.computer` field names it. The game words it in the person's language; the English body is for other clients.
+ */
+export const COMPUTER_WORDS = [
+    "monthLow",
+    "pausedMonth",
+    "pausedMonthScreen",
+    "pausedRule",
+    "pausedRuleScreen",
+    "carriedOn",
+    "backInLine",
+    "canCarryOn",
+    "stopped",
+    "modelFailed",
+    "stepLimit",
+    "notMeasured",
+    "recordFull",
+    "broke",
+    "endedAllowance",
+    "endedRule",
+    "endedUnanswered",
+    "endedFailed",
+    "endedClosed",
+] as const;
+export interface BotComputerWords {
+    words: (typeof COMPUTER_WORDS)[number];
+    /** The job's title, where the sentence names it. */
+    name: string;
+}
+
+export function readBotComputerWords(
+    sender: string | null | undefined,
+    content: Record<string, unknown> | undefined
+): BotComputerWords | undefined {
+    if (!content || !botIdFromChatId(sender) || content.msgtype !== "m.text") return undefined;
+    const field = content["universe.computer"];
+    if (!field || typeof field !== "object") return undefined;
+    const { words, name } = field as Record<string, unknown>;
+    const known = COMPUTER_WORDS.find((each) => each === words);
+    return known && { words: known, name: typeof name === "string" ? name.slice(0, 120) : "" };
+}
+
+/** The end of an answer that had to lose a sentence, as the bot server writes it: only that end is worded by the game. */
+export const NOT_MEASURED_BODY = "(I left out what I had not measured.)";

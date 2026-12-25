@@ -148,7 +148,14 @@ export function longDay(date: string | number | Date, locale?: string): string {
 function dayOfMonth(date: string | number | Date, locale: string | undefined, month: "short" | "long"): string {
     const day = new Date(date);
     if (Number.isNaN(day.getTime())) return "";
-    return day.toLocaleDateString(locale?.toLowerCase().startsWith("en") ? "en-GB" : locale, {
+    // Arabic names the same calendar as every other date (ar-SA's own default is the Hijri one), in the digits the cards use
+    const lower = locale?.toLowerCase();
+    const written = lower?.startsWith("en")
+        ? "en-GB"
+        : lower?.startsWith("ar")
+        ? `${locale}-u-ca-gregory-nu-latn`
+        : locale;
+    return day.toLocaleDateString(written, {
         day: "numeric",
         month,
     });

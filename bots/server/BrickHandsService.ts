@@ -12,7 +12,7 @@ import type { ComputerLine } from '../ai/hands/computerLine';
 import type { AIService } from '../ai/AIService';
 import type { DmReply } from './DmReplyService';
 import type { ClickPlace } from '../mcp/HandsClickCard';
-import { BrickHandsHost, type HandsBrick, type HandsWhere, type HostOrbit } from './BrickHandsHost';
+import { BrickHandsHost, fixedWords, type HandsBrick, type HandsWhere, type HostOrbit } from './BrickHandsHost';
 import type { AttachedFile, ComputerSpoke } from './ComputerReports';
 import type { ReplyLimitReached } from '../ai/types';
 
@@ -374,6 +374,9 @@ export class BrickHandsService {
                     // Built once: a second try sends the same reply, with what went with it
                     const reply = this.unsent.get(id) ?? (await people.reply(botId, person, playerId, words, room));
                     this.unsent.set(id, reply);
+                    // A fixed sentence goes out with its name, so the game words it in the person's language
+                    const fixed = fixedWords(reply.text);
+                    if (fixed) reply.computerWords = fixed;
                     const spoke = await surface.deliver(botId, matrixUserId, room, reply, `hands:${id}`, files.length ? files.map(attached) : undefined);
                     if (spoke.ok === false) throw new Error(`the chat did not take it (${spoke.reason})`);
                     if (spoke.files?.missed.some((file) => file.again)) throw new Error('a file did not reach the chat');

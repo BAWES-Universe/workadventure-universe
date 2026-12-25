@@ -9,6 +9,7 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
+import type { ComputerWords } from '../ai/hands/computerLine';
 import { hideSecrets } from './hideSecretsInChat';
 import { HANDS_FILE_MOST, type BrickHandsService, type HandsPeople, type HandsPlace } from './BrickHandsService';
 import { readUpTo } from './readUpTo';
@@ -202,6 +203,8 @@ export interface DmReply {
     replyLimit?: ReplyLimitReached;
     /** The text is a Brick's fixed "what I can do" (#1995): the game shows its ideas to tap with it. */
     ideas?: boolean;
+    /** The text is a fixed sentence about the computer: the game words it in the person's language. */
+    computerWords?: ComputerWords;
     /** What this turn did about Bricks (#1996): Bricks it made go with the text, a suggestion goes out as a card after it. */
     bricks?: BrickNote[];
     /** What the Brick did on the way, to go before the words: for words this service sends by itself (ai/hands). */

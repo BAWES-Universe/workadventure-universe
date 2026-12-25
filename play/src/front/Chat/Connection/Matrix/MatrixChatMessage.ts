@@ -32,7 +32,12 @@ import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
-import { readBotComputerLine, type BotComputerLine } from "../../Bots/BotComputerLine";
+import {
+    NOT_MEASURED_BODY,
+    readBotComputerLine,
+    readBotComputerWords,
+    type BotComputerLine,
+} from "../../Bots/BotComputerLine";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type {
     ChatMessage,
@@ -837,7 +842,8 @@ export class MatrixChatMessage implements ChatMessage {
         return {
             // The fixed answer is the same sentence for everyone: shown in this person's language, like the ideas under
             // it. The words it was sent with stand in while no language is loaded.
-            body: (this.brickIdeas && get(LL).chat.brick.ideasLine()) || content.body,
+            body:
+                (this.brickIdeas && get(LL).chat.brick.ideasLine()) || this.computerWordsBody(content) || content.body,
             // A reply whose quoted message is not loaded, or that has no HTML form, still has the earlier sender's quoted lines in its plain text: Forward sends on only the reply's own words
             plainBody: this.event.replyEventId ? this.withoutQuote(content.body) : undefined,
             url: undefined,
@@ -845,6 +851,21 @@ export class MatrixChatMessage implements ChatMessage {
             filename: undefined,
             fileNames: undefined,
         };
+    }
+
+    /** A fixed sentence about a Brick's computer, in this person's language; nothing when the message is none. */
+    private computerWordsBody(content: IContent): string | undefined {
+        const said = readBotComputerWords(this.senderId, content);
+        const body: unknown = content.body;
+        if (!said || typeof body !== "string") return undefined;
+        const words = get(LL).chat.brick.computer.said;
+        // Only the end of the model's own words is the fixed sentence
+        if (said.words === "notMeasured") {
+            return body.endsWith(NOT_MEASURED_BODY)
+                ? body.slice(0, -NOT_MEASURED_BODY.length) + words.notMeasured()
+                : undefined;
+        }
+        return (words[said.words] as (values: { name: string }) => string)({ name: said.name });
     }
 
     /** Whether the message is a voice message, and the length and shape its sender wrote with it (MSC1767). */

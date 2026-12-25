@@ -213,7 +213,8 @@ describe("the job controls on a Brick's computer", () => {
 
     it("says why a Resume could not carry on yet, and the job stays paused", async () => {
         await showBar(computer({ machine: "resting", queued: [{ ...visaPaused, pausedWhy: "allowance" }] }));
-        expect(words(one("brickComputerBar"))).toContain("Paused · this month's computer time is used up");
+        expect(words(one("brickComputerBar"))).toContain("Paused");
+        expect(words(one("brickComputerBar"))).not.toContain("used up");
         game.brickComputerJobAction.mockRejectedValue(
             Object.assign(new Error("no"), { status: 409, reason: "allowance" })
         );

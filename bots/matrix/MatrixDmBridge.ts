@@ -32,7 +32,7 @@ import { addPictures, CARD_PICTURES_BUDGET_MS, FINAL_CHECK_RESERVE_MS, pictureRe
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
-import { COMPUTER_LINE_KEY, COMPUTER_LINE_WORDS, type ComputerLine } from '../ai/hands/computerLine';
+import { COMPUTER_LINE_KEY, COMPUTER_LINE_WORDS, type ComputerLine, type ComputerWords } from '../ai/hands/computerLine';
 import { tidyTranscript } from '../voice/NoteHearing';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
@@ -1377,7 +1377,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; words?: ComputerWords }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1395,7 +1395,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Asked again right before the message: someone may have joined while the line above was on its way, and then nothing goes there (the work's own chat is
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
-            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true }, transactionId));
+            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.words ? { [COMPUTER_LINE_KEY]: extra.words } : {}) }, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
@@ -1515,6 +1515,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // carries only picture references, never a word or a note field
         const reportsHere = reports.length > 0 && this.stillTheirs(roomId, botUserId, matrixUserId) ? reports : [];
         const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
+        // A fixed sentence about the computer carries its name (the game words it)
+        const wordsField = reply.computerWords ? { [COMPUTER_LINE_KEY]: reply.computerWords } : {};
         if (reply.roomLink && reply.text) {
             // A reply that names the bot's room carries it, so the game shows a card to go there.
             wordsEvent = await out.sendMessage(botUserId, roomId, {
@@ -1531,8 +1533,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
             const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
             wordsEvent = await out.sendMessage(botUserId, roomId, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField }, to.wordsTxn);
-        } else if (reply.text && (reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD])) {
-            wordsEvent = await out.sendMessage(botUserId, roomId, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField }, to.wordsTxn);
+        } else if (reply.text && (reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD] || reply.computerWords)) {
+            wordsEvent = await out.sendMessage(botUserId, roomId, { msgtype: 'm.text', body: reply.text, ...wordsField, ...cardsField, ...reportField }, to.wordsTxn);
         } else if (reply.text) {
             wordsEvent = to.wordsTxn ? await out.sendMessage(botUserId, roomId, { msgtype: 'm.text', body: reply.text }, to.wordsTxn) : await out.sendText(botUserId, roomId, reply.text);
         }

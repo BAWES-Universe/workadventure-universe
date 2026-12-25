@@ -1805,7 +1805,6 @@ const chat: BaseTranslation = {
             barUsedUp: "Waiting · this month's computer time is used up",
             // A paused job on the bar: "<title> · paused", and why when the month's computer time ran out (decided 23 Nov)
             barPaused: "paused",
-            barPausedMonth: "paused · this month's computer time is used up",
             // A job that "Do this first" put back in line, named after what runs now: "Airport taxi · getting it ready · Visa form next"
             barNext: "{line} · {title} next",
             // The computer's jobs, one row each (steering mock, approved 23 Nov)
@@ -1882,6 +1881,35 @@ const chat: BaseTranslation = {
             askForMore: "Ask for more",
             askedForMore: "Asked",
             backOn: "Back on {day}",
+            // Fixed sentences the Brick says about its computer (the message names which; these word it)
+            said: {
+                monthLow:
+                    "One thing to know: most of this month's computer time is used. If it runs out, I'll pause that work and keep it. We can still chat. [See usage](#usage)",
+                pausedMonth: "This month's computer time is used up, so I paused “{name}”. What's done is saved.",
+                pausedMonthScreen:
+                    "I had to take the screen back and pause “{name}”: this month's computer time is used up. The job and its files are kept. Tap Ask for more in [Usage](#usage), and I'll ask you before I carry on.",
+                pausedRule:
+                    "I paused “{name}”: it reached the spending limit you set. Nothing is lost. Raise the limit or say resume.",
+                pausedRuleScreen:
+                    "I had to take the screen back and pause “{name}”: it reached the spending limit you set. The job and its files are kept. Raise the limit or say resume.",
+                carriedOn: "I'm carrying on with “{name}”.",
+                backInLine: "“{name}” is back in line. It carries on by itself when its turn comes.",
+                canCarryOn: "“{name}” can carry on now. Want me to?",
+                stopped: "Stopped. What I was doing is not finished.",
+                modelFailed: "I could not reach the model, so this is not finished.",
+                stepLimit: "I reached my step limit and saved where I was.",
+                notMeasured: "(I left out what I had not measured.)",
+                recordFull:
+                    "This has run very long, so I stopped here. What I made is still on the computer. Say go on and I carry on.",
+                broke: "Something went wrong on my side, so this is not finished. Write to me and I carry on.",
+                endedAllowance:
+                    "My computer time for this month ran out partway through this. What I'd done is saved. To go on, tap Ask for more in Usage, then ask me to carry on.",
+                endedRule: "I stopped because of a spending limit you set. My computer kept what I had ready.",
+                endedUnanswered:
+                    "I stopped waiting for you. I waited at a step that needed you and nobody came, so my computer went to rest. Everything is saved: tell me when you're ready and I'll pick it up from there.",
+                endedFailed: "I couldn't finish this. My computer kept what I had ready. Want me to try again?",
+                endedClosed: "That computer job was closed before I finished. What I'd done is saved.",
+            },
             doneLine: "{name}'s computer · Done",
             ranLine: "{name}'s computer",
             activity: "Activity",

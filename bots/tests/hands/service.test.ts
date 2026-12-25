@@ -1,4 +1,6 @@
 /** Direct messages joined to the Brick's own loop: who is taken, what is said and kept, and nothing waiting behind work. */
+import { WORDS } from '../../ai/hands/BrickHands';
+import { ENDINGS, fixedWords } from '../../server/BrickHandsHost';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BrickHandsService, mimeOfName, type HandsPeople, type HandsSurface } from '../../server/BrickHandsService';
 import type { HostOrbit } from '../../server/BrickHandsHost';
@@ -57,6 +59,7 @@ function service(
                 text: reply.text,
                 files: (files ?? []).map((f) => `${f.name}:${f.mime}`),
                 room,
+                ...(reply.computerWords ? { words: reply.computerWords } : {}),
             });
             reply.keep?.();
             return Promise.resolve({ ok: true, eventId: `$${spoken.length}` });
@@ -134,6 +137,16 @@ describe('direct messages and the Brick’s own work', () => {
         expect(s.spoken).toEqual([{ text: 'Hello Sara.', files: [], room: '!dm:x' }]);
         expect(s.kept).toEqual(['Hello Sara.']);
         expect(s.files).toHaveBeenCalledOnce();
+    });
+
+    it('names a fixed sentence it says, so the game can word it, and no other words', async () => {
+        const s = service();
+        s.model.script.push(() => ({ content: WORDS.stepLimit }));
+        await s.service.take('b', person, '!dm:x', 'hi', s.files);
+        expect(s.spoken).toEqual([{ text: WORDS.stepLimit, files: [], room: '!dm:x', words: { words: 'stepLimit' } }]);
+        expect(fixedWords(ENDINGS.allowance.said)).toEqual({ words: 'endedAllowance' });
+        expect(fixedWords(`About 89 BPM. ${WORDS.notMeasured}`)).toEqual({ words: 'notMeasured' });
+        expect(fixedWords('Hello Sara.')).toBeUndefined();
     });
 
     it('leaves a person with no computer to the reply as before, and reads no file', async () => {

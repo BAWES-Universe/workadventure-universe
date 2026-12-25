@@ -83,7 +83,7 @@ export interface LoopWords {
     broke: string;
 }
 
-const WORDS: LoopWords = {
+export const WORDS: LoopWords = {
     stopped: 'Stopped. What I was doing is not finished.',
     modelFailed: 'I could not reach the model, so this is not finished.',
     stepLimit: 'I reached my step limit and saved where I was.',

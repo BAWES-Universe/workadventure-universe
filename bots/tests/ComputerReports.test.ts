@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ComputerReports, FILE_TRIES, computerReportOf, missedText, moneyText, reportText, receiptOf, workedLine, type AttachedFile, type ComputerReport, type ComputerReportsApi, type ComputerSpeaker, type ComputerSpoke, type FilesAnswer, type UndeliverableWhy } from '../server/ComputerReports';
+import { ComputerReports, FILE_TRIES, computerReportOf, missedText, moneyText, reportText, reportWords, receiptOf, workedLine, type AttachedFile, type ComputerReport, type ComputerReportsApi, type ComputerSpeaker, type ComputerSpoke, type FilesAnswer, type UndeliverableWhy } from '../server/ComputerReports';
 import axios from 'axios';
 import { AdminApiService } from '../server/AdminApiService';
 
@@ -1151,3 +1151,16 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
     });
 });
 
+
+describe('the name of a fixed sentence about the computer', () => {
+    it('goes with the warning, a pause and carrying on, and with nothing made from what happened', () => {
+        expect(reportWords(report({ kind: 'month_low', seq: 1 }))).toEqual({ words: 'monthLow' });
+        expect(reportWords(report({ kind: 'paused', pausedWhy: 'allowance' }))).toEqual({ words: 'pausedMonth', name: 'Visa form' });
+        expect(reportWords(report({ kind: 'paused', pausedWhy: 'allowance', heldScreen: true }))).toEqual({ words: 'pausedMonthScreen', name: 'Visa form' });
+        expect(reportWords(report({ kind: 'paused', pausedWhy: 'rule' }))).toEqual({ words: 'pausedRule', name: 'Visa form' });
+        expect(reportWords(report({ kind: 'carried_on', seq: 1 }))).toEqual({ words: 'carriedOn', name: 'Visa form' });
+        expect(reportWords(report({ kind: 'back_in_line', seq: 1 }))).toEqual({ words: 'backInLine', name: 'Visa form' });
+        expect(reportWords(report({ kind: 'can_carry_on', seq: 1 }))).toEqual({ words: 'canCarryOn', name: 'Visa form' });
+        expect(reportWords(report({}))).toBeUndefined();
+    });
+});

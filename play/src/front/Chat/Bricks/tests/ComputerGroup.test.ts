@@ -238,6 +238,20 @@ describe("a Brick's computer on screen (#2000)", () => {
         expect(byId("brickComputerWhoseTime")?.textContent).toBe("Uses your computer time");
         working.$destroy();
 
+        // A wait for their sign-in is not counted; having the screen is
+        const signin = { status: "waiting", waitingFor: "signin" };
+        const whose = async (over: Record<string, unknown>) => {
+            game.getBrickComputer.mockResolvedValue(computer({ machine: "working", job: job(over) }));
+            await loadBrickComputer(BRICK);
+            const bar = new BrickComputerBar({ target, props: { brick } });
+            await settle();
+            const said = byId("brickComputerWhoseTime")?.textContent;
+            bar.$destroy();
+            return said;
+        };
+        expect(await whose(signin)).toBeUndefined();
+        expect(await whose({ ...signin, control: "person" })).toBe("Uses your computer time");
+
         const paused = { status: "queued", queuedFor: "paused", pausedWhy: "allowance", stepDone: 6, stepTotal: 8 };
         const month = { leftFraction: 0.02, unlimited: false, endsAt: "2027-01-01T12:00:00.000Z" };
         game.getBrickComputer.mockResolvedValue(computer({ queued: [job(paused)], month: { ...month, out: true } }));
@@ -352,7 +366,9 @@ describe("a Brick's computer on screen (#2000)", () => {
         );
         await loadBrickComputer(BRICK);
         await settle();
-        expect(byId("brickComputerBar")?.textContent).toContain("Paused · this month's computer time is used up");
+        // Paused by the month, with time back: it no longer says the month is used up
+        expect(byId("brickComputerBar")?.textContent).toContain("Paused");
+        expect(byId("brickComputerBar")?.textContent).not.toContain("used up");
     });
 
     it("shows the screen only for a working computer, and the one tap names exactly what goes in", async () => {

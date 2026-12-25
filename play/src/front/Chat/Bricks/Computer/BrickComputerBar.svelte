@@ -16,7 +16,16 @@
         followBrickComputer,
         pendingJobCalls,
     } from "./BrickComputerStore";
-    import { barJob, barState, canWatch, holdsComputer, inLine, noticeToTell, sentenceStart } from "./BrickComputer";
+    import {
+        barJob,
+        barState,
+        canWatch,
+        holdsComputer,
+        inLine,
+        noticeToTell,
+        personHasScreen,
+        sentenceStart,
+    } from "./BrickComputer";
     import { brickScreenStore, openBrickScreen, type BrickRef } from "./BrickScreenStore";
     import BrickScreenView from "./BrickScreenView.svelte";
     import { refusalWords, stepLine, waitingWhat } from "./ComputerJobWords";
@@ -45,11 +54,8 @@
         : pausedJob.stepDone
         ? $LL.chat.brick.computer.pausedAt({ done: pausedJob.stepDone })
         : $LL.chat.brick.computer.barPaused();
-    $: pausedWords = usedUp
-        ? pausedAt
-        : pausedJob?.pausedWhy === "allowance"
-        ? $LL.chat.brick.computer.barPausedMonth()
-        : $LL.chat.brick.computer.barPaused();
+    // With time back, a job the month paused is only paused: saying the month is used up would no longer be so
+    $: pausedWords = usedUp ? pausedAt : $LL.chat.brick.computer.barPaused();
     // Nothing is happening, and the last job ended in a way the person should hear about: said once, until dismissed or a new job starts
     $: notice = state ? null : noticeToTell(view);
     // With one job there is nothing to tell apart: the card says what is being done, not what the job is called
@@ -177,7 +183,7 @@
                             font-size="15"
                         /></span
                     ><span class="cb-l">{fullLine}</span
-                    >{#if state === "waking" || state === "working" || state === "waiting"}<span
+                    >{#if state === "waking" || state === "working" || (state === "waiting" && personHasScreen(view))}<span
                             class="cb-l cb-whose"
                             data-testid="brickComputerWhoseTime">{$LL.chat.brick.computer.usesYourTime()}</span
                         >{/if}</button

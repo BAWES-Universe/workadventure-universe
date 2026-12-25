@@ -23,6 +23,7 @@
  */
 
 import type { StepsField } from '../ai/ToolSteps';
+import type { ComputerWords } from '../ai/hands/computerLine';
 
 export type ReportKind = 'done' | 'failed' | 'needs' | 'unanswered' | 'month' | 'rule' | 'late' | 'paused' | 'carried_on' | 'can_carry_on' | 'back_in_line' | 'month_low';
 /** Why Orbit paused a job by itself (computers plan, piece 3): the person's month of computer time is used up, or a spending limit they set was reached. */
@@ -297,6 +298,28 @@ const NEEDS_NEXT: Record<Waiting, string> = {
 };
 
 /** What Brick says, in its own voice. The first sentence is the news: a locked phone shows it as the title. */
+/** The name of a report's fixed sentence, so the game words it in the person's language; none for words made from what happened. */
+export function reportWords(report: ComputerReport): ComputerWords | undefined {
+    const name = nameOf(report.title);
+    switch (report.kind) {
+        case 'month_low':
+            return { words: 'monthLow' };
+        case 'paused': {
+            const rule = report.pausedWhy === 'rule';
+            if (report.heldScreen) return { words: rule ? 'pausedRuleScreen' : 'pausedMonthScreen', name };
+            return { words: rule ? 'pausedRule' : 'pausedMonth', name };
+        }
+        case 'carried_on':
+            return { words: 'carriedOn', name };
+        case 'back_in_line':
+            return { words: 'backInLine', name };
+        case 'can_carry_on':
+            return { words: 'canCarryOn', name };
+        default:
+            return undefined;
+    }
+}
+
 export function reportText(report: ComputerReport): string {
     const name = nameOf(report.title);
     switch (report.kind) {
@@ -435,7 +458,7 @@ export interface ComputerSpeaker {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; words?: ComputerWords }
     ): Promise<ComputerSpoke>;
 }
 
@@ -527,10 +550,12 @@ export class ComputerReports {
                       .filter((file) => !sent.has(file.id) && !this.givenUp.get(report.key)?.has(file.id))
                       .map((file) => ({ ...file, load: () => this.api.file(report.jobId, file.id), delivered: async () => void (await this.api.keepFileDelivered(report.jobId, file.id)) }))
                 : [];
+        const fixed = reportWords(report);
         const spoke = await this.speaker.say(report.botId, report.matrixUserId, reportText(report), report.key, {
             // Back to the conversation the job began in: never a chat made or picked for it
             ...(report.origin ? { room: report.origin.ref } : {}),
             ...(report.kind === 'done' ? { steps: workedLine(report), ...(files.length > 0 ? { files } : {}) } : {}),
+            ...(fixed ? { words: fixed } : {}),
         });
         if ('eventId' in spoke) {
             for (const id of spoke.files?.attached ?? []) sent.add(id);
