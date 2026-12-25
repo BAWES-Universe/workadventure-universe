@@ -9,7 +9,7 @@ import { isBatchTool, nameRule } from './AppActions';
 import { batchCalls } from './AppBatch';
 
 /** The words of a name (GMAIL_SEND_EMAIL, place_order, createOrder), in capitals. */
-const wordsOf = (text: string): string[] =>
+export const wordsOf = (text: string): string[] =>
     text
         .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
         .toUpperCase()
@@ -454,6 +454,18 @@ export function priceOf(name: string, args: unknown, app = ''): string | null {
     if (key === 'amountmicros') return Number(value) > 0 ? moneyText(String(Number(value) / 1_000_000), currency) : null;
     if (typeof value === 'number') return moneyText(String(value), currency);
     return typeof value === 'string' ? moneyText(value, currency) : null;
+}
+
+/** Whether an input only says again what `priceOf` read as the price ("4.5 KWD"): its amount, or its currency. */
+export function saysThePrice(key: string, value: unknown, price: string): boolean {
+    const name = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const [amount, unit] = price.split(' ');
+    if (CURRENCY_INPUTS.has(name)) return typeof value === 'string' && value.trim().toUpperCase() === unit;
+    if (!TOTAL_INPUTS.has(name) && !PRICE_INPUTS.has(name)) return false;
+    if (name === 'amountmicros') return Number(value) / 1_000_000 === numberIn(amount);
+    if (typeof value === 'number') return value === numberIn(amount);
+    // Text with a currency of its own that is another one says something else
+    return typeof value === 'string' && !!moneyText(value, unit) && numberIn(value) === numberIn(amount);
 }
 
 /* ------------------------------------ the check ------------------------------------ */

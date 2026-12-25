@@ -6,8 +6,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToolApprovals, type Outcome, type ProposeInput } from '../ToolApprovals';
 import { FakeOrbit } from './FakeOrbit';
-import { ASK_KEY, type AskField } from '../ApprovalCard';
-import { cannotSayLine, composeQuestion, notRecordedLine, parseSpokenAnswer, SpokenAsks } from '../SpokenAsk';
+import { argumentLines, ASK_KEY, type AskField } from '../ApprovalCard';
+import { cannotSayLine, composeQuestion, notRecordedLine, parseSpokenAnswer, payKey, SpokenAsks } from '../SpokenAsk';
 import type { GateDecision } from '../ToolGate';
 import { MCPConnector, type ToolServerEntry } from '../MCPConnector';
 import { ToolGate } from '../ToolGate';
@@ -717,6 +717,65 @@ describe('a spend is asked with its price', () => {
     });
 });
 
+describe('a payment is one plain sentence', () => {
+    const pay = (toolName: string, title: string, args: Record<string, unknown>, actsAs = 'Example Pay') => ({
+        toolName,
+        title,
+        actsAs,
+        lines: argumentLines(args),
+        args,
+        notReviewed: false,
+    });
+    const noor = { recipient: 'Noor Flowers', amount: 45, currency: 'KWD' };
+
+    it('says who and how much once, in English and Arabic', () => {
+        const facts = pay('EXAMPLEPAY_SEND_PAYMENT', 'Send payment', noor);
+        expect(composeQuestion(facts, false)).toBe("I'll send 45 KWD to Noor Flowers with Example Pay. Shall I go ahead?");
+        expect(composeQuestion(facts, true)).toBe('سأرسل 45 KWD إلى Noor Flowers عبر Example Pay. هل أتابع؟');
+    });
+
+    it('has its own form for a purchase', () => {
+        const facts = pay('SHOP_PLACE_ORDER', 'Place order', { merchant: 'Noor Flowers', total: '45', currency: 'KWD', item: 'Roses' }, 'Shop');
+        expect(composeQuestion(facts, false)).toBe("I'll buy from Noor Flowers for 45 KWD with Shop. Item: Roses. Shall I go ahead?");
+        expect(composeQuestion(facts, true)).toBe('سأشتري من Noor Flowers بمبلغ 45 KWD عبر Shop. Item: Roses. هل أتابع؟');
+    });
+
+    it('still says every other input', () => {
+        const args = { ...noor, note: '45 KWD', from_account: 'Savings' };
+        expect(composeQuestion(pay('SEND_PAYMENT', 'Send payment', args), false)).toBe(
+            "I'll send 45 KWD to Noor Flowers with Example Pay. Note: 45 KWD. From account: Savings. Shall I go ahead?"
+        );
+    });
+
+    it.each([
+        ['an action that says more', 'SCHEDULE_PAYMENT', 'Schedule payment', noor],
+        ['a refund', 'CREATE_REFUND', 'Create refund', noor],
+        ['a request for money', 'REQUEST_PAYMENT', 'Request payment', noor],
+        ['an input that may change what it is', 'SEND_PAYMENT', 'Send payment', { ...noor, type: 'request' }],
+        ['two people paid', 'SEND_PAYMENT', 'Send payment', { to: 'Ali', recipient: 'Omar', amount: 45, currency: 'KWD' }],
+        ['two names in one', 'SEND_PAYMENT', 'Send payment', { to: 'Ali, Omar', amount: 45, currency: 'KWD' }],
+    ])('keeps the list, with the price once, for %s', (_what, toolName, title, args) => {
+        const question = composeQuestion(pay(toolName, title, args), false)!;
+        expect(question).toContain(`I'll do this: ${title} in Example Pay.`);
+        expect(question.match(/45/g)).toHaveLength(1);
+        expect(question).toContain('Price: 45 KWD.');
+        expect(question).not.toContain('Currency');
+    });
+
+    it('keeps a line that already is the price, and says no second one', () => {
+        const question = composeQuestion(pay('CREATE_REFUND', 'Create refund', { recipient: 'Noor Flowers', total: '45 KWD' }), false)!;
+        expect(question).toContain('Total: 45 KWD.');
+        expect(question).not.toContain('Price:');
+    });
+
+    it('gives the slim bar who and how much, and nothing without a price', () => {
+        expect(payKey(pay('SEND_PAYMENT', 'Send payment', noor))).toEqual({ who: 'Noor Flowers', amount: '45 KWD' });
+        expect(payKey(pay('SHOP_PLACE_ORDER', 'Place order', { total: 45, currency: 'KWD' }, 'Shop'))).toEqual({ who: 'Shop', amount: '45 KWD' });
+        expect(payKey(pay('SEND_PAYMENT', 'Send payment', { recipient: 'Noor Flowers', amount: 45 }))).toBeUndefined();
+        expect(payKey(pay('GMAIL_SEND_EMAIL', 'Send email', { to: 'a@b.com' }))).toBeUndefined();
+    });
+});
+
 describe('no or wait after the yes, or heard only in part', () => {
     /** A yes is taken and the run is held just before the tool; `then` happens; the run goes on. */
     async function afterTheYes(then: (s: ReturnType<typeof setup>) => unknown) {
@@ -808,8 +867,8 @@ describe('a payment or a computer job on a spoken yes', () => {
 
     it('asks with the recipient and amount of the held call, and pays that call once on one yes', async () => {
         const s = await paying();
-        expect(s.question).toContain('To: Omar.');
-        expect(s.question).toContain('Price: 5 KWD.');
+        expect(s.question).toBe("I'll send 5 KWD to Omar with Bank. Shall I go ahead?");
+        expect((s.sent[0].content[ASK_KEY] as AskField).pay).toEqual({ who: 'Omar', amount: '5 KWD' });
         s.heard(s.question);
         expect(await s.say('yes, send it')).toBe('yes');
         expect(await s.say('yes')).toBe('none');
@@ -823,7 +882,7 @@ describe('a payment or a computer job on a spoken yes', () => {
         s.heard(s.question);
         expect(await s.say('make it 50')).toBe('no');
         const again = (await s.propose({ ...PAY, args: { ...s.args, amount: 50 } })) as { line: string };
-        expect(again.line).toContain('Price: 50 KWD.');
+        expect(again.line).toBe("I'll send 50 KWD to Omar with Bank. Shall I go ahead?");
         expect(await s.say('yes')).not.toBe('yes');
         expect(s.run).not.toHaveBeenCalled();
         s.heard(again.line);

@@ -232,6 +232,27 @@ describe("the card a bot shows before it changes something", () => {
         expect(byId("botAskOpen")).not.toBeNull();
     });
 
+    it("says who is paid and how much on the slim bar, and cuts only the name", async () => {
+        const pay = { who: "Noor Flowers and Garden Centre of Salmiya", amount: "45 KWD" };
+        await show(ask({ pay }), { docked: true, compact: true });
+        expect(byId("botAskPay")).toBeNull();
+        shown?.$set({ ask: ask({ sayYes: true, pay }) });
+        await tick();
+        const [who, , amount] = byId("botAskPay")?.children ?? [];
+        expect(who.textContent).toBe(pay.who);
+        expect(who.classList.contains("truncate")).toBe(true);
+        expect(amount.textContent).toBe("45 KWD");
+        expect(amount.classList.contains("truncate")).toBe(false);
+        expect(byId("botAskSayYes")?.textContent).toBe("Say yes, or tap");
+    });
+
+    it("mirrors the previous and next arrows right to left", async () => {
+        await show(ask(), { docked: true, position: { at: 1, total: 2 } });
+        for (const id of ["botAskPrevious", "botAskNext"]) {
+            expect(byId(id)?.querySelector("svg")?.getAttribute("class")).toContain("rtl:-scale-x-100");
+        }
+    });
+
     it("says it asks every time for deletes and sends", async () => {
         await show(ask({ everyTime: true, options: [ask().options[0], ask().options[2]] }), { docked: true });
         expect(text()).toContain("Uses Sara's Linear account · Asks every time");

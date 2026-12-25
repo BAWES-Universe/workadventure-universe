@@ -14,7 +14,7 @@ import { plainWords } from '../ai/ComputerTryAgain';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { spokenVersion } from '../voice/SpokenText';
 import { argumentLines, type AskLine } from './ApprovalCard';
-import { buysAtAShop, priceOf, spendKind } from './SaidBack';
+import { buysAtAShop, priceOf, saysThePrice, spendKind, wordsOf } from './SaidBack';
 import { isIdInput, kindLabel, kindOfInput, saidItem, type KnownItem } from './KnownItems';
 
 /* -------------------------------------- the question -------------------------------------- */
@@ -50,7 +50,7 @@ interface NamedIds {
     someone: boolean;
 }
 
-const argsOf = (facts: QuestionFacts): Record<string, unknown> =>
+const argsOf = (facts: Pick<QuestionFacts, 'args'>): Record<string, unknown> =>
     facts.args && typeof facts.args === 'object' && !Array.isArray(facts.args) ? (facts.args as Record<string, unknown>) : {};
 
 /** The call's ids, each said by its name. Null when any of them has none that can be said: then the card is tapped. */
@@ -198,6 +198,47 @@ function publicPost(toolName: string, args: Record<string, unknown>): boolean {
 }
 const POST_WORDS = ['text', 'commentary'];
 
+/* A payment in one sentence: "I'll send 45 KWD to Noor Flowers with <App>." */
+
+/** Labels of the line that says who is paid: money sent to someone, and a purchase (where "to" may be where it is delivered). */
+const PAYEE_LABEL = /^(to|to (name|e-?mail|phone)|(recipient|payee|beneficiary|receiver|merchant|vendor|seller)( (name|e-?mail|phone))?)$/i;
+const SELLER_LABEL = /^(payee|merchant|vendor|seller|store|shop)( name)?$/i;
+/** Inputs that may turn a payment into something else (a request for money): with one, the question stays the list. */
+const KIND_LABEL = /^(type|action|operation|mode|direction|intent)$/i;
+/** The words an action's name may hold and still be said as "send" or "buy". Any other (request, schedule, refund, book…) would be lost. */
+const SEND_WORDS = new Set('SEND SENDS PAY PAYS PAYMENT PAYMENTS PAYOUT PAYOUTS TRANSFER TRANSFERS'.split(' '));
+const BUY_WORDS = new Set('ORDER ORDERS PURCHASE PURCHASES BUY BUYS CHECKOUT'.split(' '));
+const SEND_BESIDE = new Set('CREATE NEW MAKE SUBMIT A AN THE MONEY FUNDS'.split(' '));
+const BUY_BESIDE = new Set('CREATE NEW MAKE SUBMIT PLACE A AN THE'.split(' '));
+
+/** Whether a name or title says no more than "send money" (or "buy"), the App's own name aside. */
+function saysOnly(name: string, app: string, buying: boolean): boolean {
+    let words = wordsOf(name);
+    const own = wordsOf(app);
+    if (own.length && own.every((word, at) => words[at] === word)) words = words.slice(own.length);
+    else if (words[0] === own.join('')) words = words.slice(1);
+    const [verbs, beside] = buying ? [BUY_WORDS, BUY_BESIDE] : [SEND_WORDS, SEND_BESIDE];
+    return words.some((word) => verbs.has(word)) && words.every((word) => verbs.has(word) || beside.has(word));
+}
+
+/** The one line that names who is paid. None when there are several, several names in it, or it is nothing a person knows by ear. */
+function payeeOf<T extends { label: string; text: string }>(others: readonly T[], label: RegExp): T | undefined {
+    const [line, second] = others.filter((one) => label.test(one.label));
+    return line && !second && namesSomeone(line) && !/[,;،؛]/.test(line.text) ? line : undefined;
+}
+
+/** Who a payment goes to and how much, from the held call: the slim bar's one line on a phone. None without one price. */
+export function payKey(facts: Pick<QuestionFacts, 'toolName' | 'title' | 'actsAs' | 'lines' | 'args'>): { who?: string; amount: string } | undefined {
+    const app = (facts.actsAs ?? '').replace(/\s+/g, ' ').trim();
+    const amount = spendKind(facts.toolName, facts.title) === 'money' ? priceOf(facts.toolName, facts.args, app) : null;
+    if (!amount) return undefined;
+    const atAShop = buysAtAShop(facts.toolName, facts.title);
+    const lines = facts.lines.map((line) => ({ label: line.label ?? '', text: line.text.replace(/\s+/g, ' ').trim() }));
+    const payee = payeeOf(othersLines(lines, facts.toolName, argsOf(facts)), atAShop ? SELLER_LABEL : PAYEE_LABEL);
+    const who = payee?.text.replace(/[.!؟?]+$/, '') ?? (atAShop && app ? app : undefined);
+    return { ...(who ? { who } : {}), amount };
+}
+
 /**
  * The question for a card, or null when it can't be said from the card's own facts: a tool nobody reviewed, a line too long or
  * not sayable, an id whose App has not named it in this chat (KnownItems.ts), a send with no one named, a payment whose call holds no one price with its currency or does not say who is
@@ -234,20 +275,46 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
     // Money moved to someone: who gets it is in words of the call itself, never a name looked up for an id
     if (spend === 'money' && ids.lines.length > 0 && !atAShop) return null;
     if (spend === 'money' && (!price || (!others.some(namesSomeone) && !(app && atAShop)))) return null;
+    // The price is said once: a line that already is it stays, and the lines that only hold its amount or currency go
+    const priced = price
+        ? Object.entries(argsOf(facts))
+              .filter(([key, value]) => saysThePrice(key, value, price))
+              .flatMap(([key, value]) => argumentLines({ [key]: value }))
+        : [];
+    const holdsPrice = (line: { label: string; text: string }) => priced.some((one) => one.label === line.label && one.text === line.text);
+    const whole = lines.find((line) => line.text === price && holdsPrice(line));
+    let rest = lines.filter((line) => line === whole || !holdsPrice(line));
+    // Where who and how much are known, and the action says no more than "send" or "buy", that is one plain sentence
+    const payee =
+        spend === 'money' &&
+        price &&
+        !facts.said &&
+        saysOnly(facts.toolName, app, atAShop) &&
+        saysOnly(facts.title, app, atAShop) &&
+        !lines.some((line) => KIND_LABEL.test(line.label))
+            ? payeeOf(others, atAShop ? SELLER_LABEL : PAYEE_LABEL)
+            : undefined;
+    let sentence: string | undefined;
+    if (payee && price) {
+        rest = rest.filter((line) => line !== payee && !holdsPrice(line));
+        const who = payee.text.replace(/[.!؟?]+$/, '');
+        const through = app && app.toLowerCase() !== who.toLowerCase() ? app : '';
+        if (arabic) sentence = `${atAShop ? `سأشتري من ${who} بمبلغ ${price}` : `سأرسل ${price} إلى ${who}`}${through ? ` عبر ${through}` : ''}.`;
+        else sentence = `${atAShop ? `I'll buy from ${who} for ${price}` : `I'll send ${price} to ${who}`}${through ? ` with ${through}` : ''}.`;
+    }
     const details = [
         ...ids.lines.map((line) => `${line.label}: ${line.text}.`),
-        ...lines.map((line) => {
+        ...rest.map((line) => {
             const label = arabic ? (ARABIC_LABELS[line.label.toLowerCase()] ?? line.label) : line.label;
             const text = line.text.replace(/[.!؟?]+$/, '');
             return label ? `${label}: ${text}.` : `${text}.`;
         }),
     ];
     if (spend && !price) details.push(arabic ? 'السعر غير معروف.' : "The price isn't known.");
-    else if (price && !lines.some((line) => line.text === price)) details.push(arabic ? `السعر: ${price}.` : `Price: ${price}.`);
+    else if (price && !whole && !sentence) details.push(arabic ? `السعر: ${price}.` : `Price: ${price}.`);
     const { action, app: place } = facts.said ?? { action: title, app };
-    const question = arabic
-        ? [`سأنفّذ هذا: ${action}${place ? ` في ${place}` : ''}.`, ...details, 'هل أتابع؟'].join(' ')
-        : [`I'll do this: ${action}${place ? ` in ${place}` : ''}.`, ...details, 'Shall I go ahead?'].join(' ');
+    const opening = sentence ?? (arabic ? `سأنفّذ هذا: ${action}${place ? ` في ${place}` : ''}.` : `I'll do this: ${action}${place ? ` in ${place}` : ''}.`);
+    const question = [opening, ...details, arabic ? 'هل أتابع؟' : 'Shall I go ahead?'].join(' ');
     return sayable(question);
 }
 

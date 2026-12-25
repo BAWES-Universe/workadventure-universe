@@ -84,6 +84,8 @@ export interface BotAsk {
     unfolded?: boolean;
     /** Its question is being asked out loud: a spoken yes answers it as a tap would, and the card says so. */
     sayYes?: boolean;
+    /** Beside `sayYes`, for a payment: who is paid and how much, for the slim bar's one line. */
+    pay?: { who?: string; amount: string };
     /** Where to look when the outcome could not be confirmed. */
     checkAt?: { label: string; url: string };
     /** Only the person who asked sees this card: it came to them alone in nearby chat (#1658), not in a direct message. */
@@ -111,6 +113,7 @@ const TEXT_MAX = 2000;
 const LABEL_MAX = 80;
 const LINES_MAX = 20;
 const ACTS_AS_MAX = 120;
+const AMOUNT_MAX = 40;
 
 const clip = (value: unknown, max: number): string | undefined =>
     typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined;
@@ -126,6 +129,15 @@ function parseLines(value: unknown): BotAskLine[] {
         lines.push(label ? { label, text } : { text });
     }
     return lines;
+}
+
+function parsePay(value: unknown): BotAsk["pay"] {
+    if (!value || typeof value !== "object") return undefined;
+    const o = value as Record<string, unknown>;
+    const amount = clip(o.amount, AMOUNT_MAX);
+    if (!amount) return undefined;
+    const who = clip(o.who, ACTS_AS_MAX);
+    return who ? { who, amount } : { amount };
 }
 
 function parseOptions(value: unknown): BotAskOption[] {
@@ -266,6 +278,7 @@ function parseAskField(field: unknown, receivedAt: number): BotAsk | undefined {
         notReviewed: o.notReviewed === true || undefined,
         unfolded: o.unfolded === true || undefined,
         sayYes: o.sayYes === true || undefined,
+        pay: isQuestion ? undefined : parsePay(o.pay),
         checkAt: parseCheckAt(o.checkAt),
         app: isQuestion ? undefined : parseApp(o.app),
         expiresAt: receivedAt + (o.expiresAt - o.now),

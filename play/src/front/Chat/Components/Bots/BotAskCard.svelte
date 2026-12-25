@@ -144,6 +144,13 @@
         <div class="flex min-w-0 flex-1 flex-col">
             <span class="ask-from" dir="auto">{headLine ?? $LL.chat.botAsk.needsAnswer({ name: botName })}</span>
             <b class="ask-title truncate" dir="auto">{shown.title}</b>
+            {#if shown.sayYes && shown.pay}
+                <!-- Who and how much: a long name is cut, the amount never is -->
+                <span class="ask-key" data-testid="botAskPay">
+                    {#if shown.pay.who}<bdi class="truncate">{shown.pay.who}</bdi><span class="flex-none">·</span>{/if}
+                    <bdi class="ask-amount">{shown.pay.amount}</bdi>
+                </span>
+            {/if}
             {#if shown.sayYes}
                 <span class="ask-say truncate" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
             {/if}
@@ -188,7 +195,7 @@
                         aria-label={$LL.chat.botAsk.previousCard()}
                         disabled={position.at === 1}
                         data-testid="botAskPrevious"
-                        on:click={onPrevious}><IconChevronLeft /></button
+                        on:click={onPrevious}><IconChevronLeft class="rtl:-scale-x-100" /></button
                     >
                     <span>{$LL.chat.botAsk.pager({ at: position.at, total: position.total })}</span>
                     <button
@@ -197,7 +204,7 @@
                         aria-label={$LL.chat.botAsk.nextCard()}
                         disabled={position.at === position.total}
                         data-testid="botAskNext"
-                        on:click={onNext}><IconChevronRight /></button
+                        on:click={onNext}><IconChevronRight class="rtl:-scale-x-100" /></button
                     >
                 </div>
             {/if}
@@ -499,7 +506,8 @@
         flex: none;
         width: 44px;
         height: 44px;
-        margin: -10px -10px -10px 0;
+        margin-block: -10px;
+        margin-inline: 0 -10px;
         padding: 0;
         border: 0;
         background: none;
@@ -518,13 +526,13 @@
         display: flex;
         align-items: center;
         flex: none;
-        margin-right: 6px;
+        margin-inline-end: 6px;
         font-size: 12px;
         color: rgba(255, 255, 255, 0.6);
     }
     .ask-pager .ask-icon {
         width: 36px;
-        margin: -10px 0;
+        margin-inline: 0;
     }
     .ask.answered {
         gap: 6px;
@@ -542,6 +550,17 @@
         border-top: 1px solid rgba(255, 255, 255, 0.1);
         color: rgba(255, 255, 255, 0.66);
         font-size: 14px;
+    }
+    .ask-key {
+        display: flex;
+        gap: 4px;
+        min-width: 0;
+        font-size: 13px;
+        line-height: 18px;
+    }
+    .ask-amount {
+        flex: none;
+        white-space: nowrap;
     }
     .ask-acts {
         font-size: 12px;

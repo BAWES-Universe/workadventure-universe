@@ -29,7 +29,7 @@ import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT, fileQuestion } from './ComputerFileCard';
 import { OWN_ACTION_FINGERPRINT, ownArgsOf } from './OwnActionCard';
 import { PRIVATE_WORDS_KEY, PrivateWords, stillShowsLine, type PrivateWordsChat, type PrivateWordsStore } from './PrivateWords';
-import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, refusesOrChanges, refusesSoFar, sayable, SpokenAsks, takesBack, type AskVerb, type ComputerYes, type Heard, type SpokenVerdict } from './SpokenAsk';
+import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, payKey, refusesOrChanges, refusesSoFar, sayable, SpokenAsks, takesBack, type AskVerb, type ComputerYes, type Heard, type SpokenVerdict } from './SpokenAsk';
 import { batchCalls } from './AppBatch';
 import { KnownItems } from './KnownItems';
 import { keptTimeZone } from '../ai/BrickTasks';
@@ -474,7 +474,7 @@ export class ToolApprovals {
                 // Asked out loud again, or for the first time: the card says a yes answers it
                 const again = task ? undefined : this.askAloud(sameCard, input);
                 const newlySaid = again?.kept === true && !sameCard.facts.sayYes;
-                if (newlySaid) sameCard.facts = { ...sameCard.facts, sayYes: true };
+                if (newlySaid) sameCard.facts = { ...sameCard.facts, sayYes: true, pay: again.pay };
                 // Asked for again by voice: what carries on from its tap is taken as said. Never the other way round: a
                 // typed turn that asks again may be the model repeating what was said, which cannot be told apart here
                 if (input.spoken) sameCard.spoken = true;
@@ -573,7 +573,7 @@ export class ToolApprovals {
             }
             // Worked out before the card goes out, so the card can say that a yes answers it. It counts only once heard
             const aloud = task ? undefined : this.askAloud(card, input);
-            if (aloud?.kept) card.facts = { ...card.facts, sayYes: true };
+            if (aloud?.kept) card.facts = { ...card.facts, sayYes: true, pay: aloud.pay };
             try {
                 // Someone may have joined the room while Orbit saved the card: then it goes nowhere, and the saved step is closed below
                 if (task && person.matrixUserId && this.deps.roomStillTheirs && !this.deps.roomStillTheirs(botId, roomId, person.matrixUserId)) throw new Error('The chat is not only theirs any more');
@@ -691,7 +691,7 @@ export class ToolApprovals {
      * The words that ask the person about this card out loud, and what the model is told. A question only from the card's own
      * facts; one that can't be said so says to tap. Undefined when not asked aloud, or when another card's question is on its way.
      */
-    private askAloud(card: Card, input: ProposeInput): { result: Record<string, unknown>; line: string; kept: boolean } | undefined {
+    private askAloud(card: Card, input: ProposeInput): { result: Record<string, unknown>; line: string; kept: boolean; pay?: AskField['pay'] } | undefined {
         if (!input.askAloud) return undefined;
         const { facts } = card;
         const { arabic } = input.askAloud;
@@ -704,7 +704,9 @@ export class ToolApprovals {
         const verbs = askVerbs(facts.action.toolName, facts.title, own?.approve ?? '', ...(batchCalls(facts.action.arguments)?.map((call) => call.slug) ?? []));
         const kept = this.spokenAsks.prepare(SpokenAsks.key(card.botId, card.roomId, card.person.uuid), { cardId: facts.action.id, revision: facts.action.revision, question, sends, verbs, arabic });
         if (kept && card.unsavedSay) card.privateQuestion = question;
-        return kept ? { result: ASKED_ALOUD_RESULT, line: question, kept } : undefined;
+        const only = first && !second ? first : { slug: facts.action.toolName, args: facts.action.arguments };
+        const pay = own ? undefined : payKey({ toolName: only.slug, title: facts.title, actsAs: facts.actsAs, lines: facts.lines, args: only.args });
+        return kept ? { result: ASKED_ALOUD_RESULT, line: question, kept, pay } : undefined;
     }
 
     /** The card's question from its own facts, or null when it can't be said from them. */
