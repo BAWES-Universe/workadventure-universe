@@ -1143,6 +1143,19 @@ export class BotApiService {
     }
 
     /**
+     * This player started a Broadcast in the room at `playUri` (#863): Orbit tells the friends who switched on
+     * "A friend goes live". Never throws; going live doesn't depend on it.
+     */
+    async reportPushLive(playUri: string): Promise<void> {
+        if (!this.adminUrl || !this.accessToken) return;
+        try {
+            await this.fetch("/api/me/push/live", { method: "POST", body: JSON.stringify({ playUri }) });
+        } catch {
+            // Friends aren't told this time.
+        }
+    }
+
+    /**
      * Everything Settings > Notifications shows. Null when this server has no Orbit, so nothing is sent while Universe
      * is closed; undefined when Orbit can't be reached.
      */

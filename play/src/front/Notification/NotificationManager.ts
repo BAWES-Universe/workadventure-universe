@@ -1,5 +1,6 @@
 import { z } from "zod";
 import * as Sentry from "@sentry/svelte";
+import { derived } from "svelte/store";
 import type { Subscriber, Unsubscriber, Writable } from "svelte/store";
 import { statusChanger } from "../Components/ActionBar/AvailabilityStatus/statusChanger";
 import { localUserStore } from "../Connection/LocalUserStore";
@@ -9,6 +10,7 @@ import { selectedRoomStore } from "../Chat/Stores/SelectRoomStore";
 import { proximityMeetingStore } from "../Stores/MyMediaStore";
 import { openChat } from "../Chat/openChat";
 import { gameSceneIsLoadedStore } from "../Stores/GameSceneStore";
+import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { waitForStoreValue } from "../Stores/Utils/waitForStoreValue";
 import type { NotificationWA } from "./Notification";
 import { findChatRoom } from "./findChatRoom";
@@ -72,6 +74,14 @@ class NotificationManager {
                 .catch(() => port.postMessage(false));
             return;
         }
+        const openRoom = OpenRoomSchema.safeParse(event.data);
+        if (openRoom.success) {
+            this.goToNotificationRoom(openRoom.data.data.url).catch((error) => {
+                Sentry.captureException(error);
+                console.error("Could not go to the room of a notification:", error);
+            });
+            return;
+        }
         const result = NotificationSchema.safeParse(event.data);
         if (!result.success) {
             return;
@@ -99,6 +109,26 @@ class NotificationManager {
             .finally(() => clearPendingChat(chatRoomId));
     }
 
+    private async goToNotificationRoom(url: string) {
+        const target = new URL(url, window.location.href);
+        if (target.origin !== window.location.origin) return;
+        const state = await waitForStoreValue(
+            derived([gameSceneIsLoadedStore, errorScreenStore], ([loaded, error]) => {
+                // A window that is reconnecting gets back by itself: the tap waits for it.
+                if (error?.type === "reconnecting") return undefined;
+                return loaded ? "inRoom" : error ? "errorScreen" : undefined;
+            })
+        );
+        // A window stopped on any other error screen loads no room: it opens the address as a new page.
+        if (state === "errorScreen") {
+            window.location.assign(target.href);
+            return;
+        }
+        // Already there: going again would put the player back at the entrance.
+        if (target.pathname === window.location.pathname) return;
+        gameManager.tryGetCurrentGameScene()?.goToRoom(target.href);
+    }
+
     private async handleMessageNotification(chatRoomId: string) {
         // A window the tap just opened is still getting in: its chat is ready once the room is.
         await waitForStoreValue(gameSceneIsLoadedStore);
@@ -122,6 +152,13 @@ const NotificationSchema = z.object({
     type: z.literal("openChat"),
     data: z.object({
         chatRoomId: z.string(),
+    }),
+});
+
+const OpenRoomSchema = z.object({
+    type: z.literal("openRoom"),
+    data: z.object({
+        url: z.string(),
     }),
 });
 
