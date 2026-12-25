@@ -866,11 +866,21 @@ describe("the Apps home and the page of an App that is not connected", () => {
             await settle();
         };
 
-        it("says there is no Universe fee, that the App may charge, and where it connects, before connecting", async () => {
+        it("says, in three lines, that they sign in once, what follows and that there is no Universe fee", async () => {
             await open({ host: "mcp.sap.com", secure: true });
-            expect(words(byId("appDirectoryOwnFee"))).toBe("No Universe fee · uses your own SAP account");
-            expect(words(byId("appDirectoryOwnAddress"))).toBe("SAP may charge you. Connects to mcp.sap.com");
+            const steps = words(byId("appDirectoryOwnSteps"));
+            expect(steps).toContain("Sign in to SAP once");
+            expect(steps).toContain("On SAP's own page. Universe never sees your password.");
+            expect(steps).toContain("That's it");
+            expect(steps).toContain("can use SAP as you.");
+            expect(words(byId("appDirectoryOwnFee"))).toContain("No Universe fee");
+            expect(words(byId("appDirectoryOwnFee"))).toContain("It uses your own SAP account. SAP may charge you.");
+            expect(words(byId("appDirectoryOwnAddress"))).toBe("Connects to mcp.sap.com");
+            expect(words(byId("appDirectoryConnect"))).toBe("Connect SAP");
             expect(byId("appDirectoryOwnInsecure")).toBeNull();
+            // The page is those lines and Connect: not the list of what the ready-made way can do
+            expect(byId("appDirectoryCan")).toBeNull();
+            expect(byId("appDirectoryDescription")).toBeNull();
         });
 
         it("warns when that address is not secure", async () => {
@@ -880,8 +890,9 @@ describe("the Apps home and the page of an App that is not connected", () => {
 
         it("says none of it for any other App", async () => {
             await open(undefined);
-            expect(byId("appDirectoryOwnFee")).toBeNull();
+            expect(byId("appDirectoryOwnSteps")).toBeNull();
             expect(byId("appDirectoryOwnAddress")).toBeNull();
+            expect(byId("appDirectoryCan")).not.toBeNull();
         });
     });
 
