@@ -1516,22 +1516,25 @@ export class BotApiService {
         return response.json();
     }
 
-    /** Brick schools: what one of the person's own Bricks learned and can learn (Orbit answers only its owner). */
-    async brickLessons(brickId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/lessons`, { method: "GET" });
+    /** The skills of one of the person's own Bricks, and what comes ready from Universe (Orbit answers only its owner). */
+    async brickSkills(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/skills`, { method: "GET" });
     }
 
-    /** "The test" of one lesson: every question, before and after. */
-    async brickLessonTest(brickId: string, lessonId: string): Promise<unknown> {
+    /** One skill, or one being checked, with every file. */
+    async brickSkill(brickId: string, skillId: string): Promise<unknown> {
         return await this.brickWrite(
-            `/api/bricks/${encodeURIComponent(brickId)}/lessons?test=${encodeURIComponent(lessonId)}`,
+            `/api/bricks/${encodeURIComponent(brickId)}/skills?skill=${encodeURIComponent(skillId)}`,
             { method: "GET" }
         );
     }
 
-    /** Learn, Forget or the by-itself setting. Answers with the lessons as they are now. */
-    async changeBrickLessons(brickId: string, change: Record<string, string>): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/lessons`, {
+    /**
+     * Looks at a link or a file, or adds, switches, removes or saves a skill. A look answers `{ id }`; the rest answer with the
+     * skills as they are now. Throws with Orbit's word for why as `code`.
+     */
+    async changeBrickSkills(brickId: string, change: Record<string, string | boolean>): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/skills`, {
             method: "POST",
             body: JSON.stringify(change),
         });

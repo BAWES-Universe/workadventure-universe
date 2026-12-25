@@ -76,6 +76,7 @@
     import { emoteMenuStore } from "../../../Stores/EmoteStore";
     import LazyEmote from "../../../Components/EmoteMenu/LazyEmote.svelte";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
+    import { composerSeedStore } from "../../Stores/ComposerSeedStore";
     import { draftMessageService } from "../../Services/DraftMessageService";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
     import { localUserStore } from "../../../Connection/LocalUserStore";
@@ -304,6 +305,14 @@
     let draftLoaded = false;
     let restoredDraftFor: string | undefined;
     $: restoreContinuedDraft($proximitySessions, draftLoaded);
+
+    // Words another screen asked this chat's box to start with ("Teach it in chat"): put there once, never over what is typed
+    $: takeSeed($composerSeedStore, draftLoaded);
+    function takeSeed(seed: { roomId: string; text: string } | undefined, loaded: boolean) {
+        if (!loaded || seed?.roomId !== room.id) return;
+        composerSeedStore.set(undefined);
+        if (isEmptyMessage(message)) message = seed.text;
+    }
 
     function restoreContinuedDraft(sessions: ProximitySession<ChatMessage>[], loaded: boolean) {
         if (!loaded || !(room instanceof ProximityChatRoom)) return;

@@ -114,9 +114,7 @@
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
-    import BrickLessonCard from "../../Bricks/Lessons/BrickLessonCard.svelte";
-    import BrickLessonOffer from "../../Bricks/Lessons/BrickLessonOffer.svelte";
-    import BrickLearnedLine from "../../Bricks/Lessons/BrickLearnedLine.svelte";
+    import BrickSkillOfferCard from "../../Bricks/Skills/BrickSkillOfferCard.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
     import PendingBrickTitle from "../../Bricks/PendingBrickTitle.svelte";
@@ -1830,8 +1828,6 @@
                             />
                         {:else if entry.message.botStatus}
                             <BotStatusNoteCard note={entry.message.botStatus} />
-                        {:else if entry.message.brickLesson}
-                            <BrickLessonCard result={entry.message.brickLesson} deleted={entry.message.isDeleted} />
                         {:else}
                             <!-- A first file shown alone becomes a gallery when the rest of its send comes late: the bubble is drawn again for it,
                                  as it reads what it shows once, when it is made. -->
@@ -1846,11 +1842,12 @@
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
                             {/if}
-                            {#if entry.message.brickLearned}
-                                <BrickLearnedLine school={entry.message.brickLearned} />
-                            {/if}
-                            {#if entry.message.brickLessonOffer}
-                                <BrickLessonOffer offer={entry.message.brickLessonOffer} />
+                            {#if entry.message.brickSkillOffer}
+                                <BrickSkillOfferCard
+                                    offer={entry.message.brickSkillOffer}
+                                    messageId={entry.message.id}
+                                    deleted={entry.message.isDeleted}
+                                />
                             {/if}
                             {#if entry.message.brickReports?.length}
                                 <BrickReportLine

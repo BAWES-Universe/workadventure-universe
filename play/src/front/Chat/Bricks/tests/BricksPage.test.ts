@@ -80,8 +80,8 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         setBrickEnabled: game.setBrickEnabled,
         deleteMyBrick: game.deleteMyBrick,
         undoMyBrick: game.undoMyBrick,
-        // The Skills group reads what the Brick learned (approved item 43); its rules are tested in Lessons/tests
-        brickLessons: () => Promise.resolve({ by: "ask", lessons: [] }),
+        // The Skills row reads the Brick's skills (approved item 21); its screens are tested in Skills/tests
+        brickSkills: () => Promise.resolve({ skills: [], universe: [] }),
         tellBrickChanged: game.tellBrickChanged,
         getBot: game.getBot,
         changeMyBrick: game.changeMyBrick,
