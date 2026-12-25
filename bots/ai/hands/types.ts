@@ -56,7 +56,17 @@ export interface ComputerStep {
 
 /** Why the computer did not take a step. */
 export type StepRefusal =
-    'superseded' | 'control_changed' | 'person_has_it' | 'not_running' | 'finish_pending' | 'starting' | 'reused' | 'no_machine' | 'not_found' | 'failed';
+    | 'superseded'
+    | 'control_changed'
+    | 'person_has_it'
+    | 'paused'
+    | 'not_running'
+    | 'finish_pending'
+    | 'starting'
+    | 'reused'
+    | 'no_machine'
+    | 'not_found'
+    | 'failed';
 
 export class StepRefused extends Error {
     constructor(readonly reason: StepRefusal) {
@@ -91,6 +101,10 @@ export interface RecordEntry {
 export interface HandsRecord {
     readonly entries: readonly RecordEntry[];
     add(kind: string, data: Record<string, unknown>): number;
+    /** Where the record is kept elsewhere: resolves when what was added is there. */
+    flush?(): Promise<void>;
+    /** Another server has the job: what this one still had to say is that server's now. */
+    readonly lost?: boolean;
 }
 
 export class MemoryRecord implements HandsRecord {

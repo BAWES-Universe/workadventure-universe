@@ -8,11 +8,12 @@
  *  - from Take over until Hand back nothing runs, though messages are still answered; after it the Brick carries on;
  *  - nothing is said about a song that was not measured, no page goes out that was not opened as it is now.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { headerSize, sniffType } from '../../services/ImageThumbnail';
 import type { AIStreamChunk } from '../types';
-import { describe, type Measured, unsupported } from './facts';
+import { backedOnly, describe, givenBy, type Backing, type Measured, unsupported } from './facts';
 import { HANDS_RULES, HANDS_TOOLS } from './tools';
 import {
     StepRefused,
@@ -23,6 +24,7 @@ import {
     type HandsRecord,
     type StepAction,
     type StepComputer,
+    type RecordEntry,
     type StepRefusal,
     type Turn,
 } from './types';
@@ -48,12 +50,15 @@ export interface LoopWords {
     stopped: string;
     modelFailed: string;
     stepLimit: string;
+    /** Said after words that had to lose a sentence nothing backs. */
+    notMeasured: string;
 }
 
 const WORDS: LoopWords = {
     stopped: 'Stopped. What I was doing is not finished.',
     modelFailed: 'I could not reach the model, so this is not finished.',
     stepLimit: 'I reached my step limit and saved where I was.',
+    notMeasured: '(I left out what I had not measured.)',
 };
 
 export interface BrickHandsOptions {
@@ -71,6 +76,10 @@ export interface BrickHandsOptions {
     scripts?: { measureSong: string; openPage: string };
     /** A later session: what was said and which files came or were made is read back from the record. */
     remembers?: boolean;
+    /** Put before every step id: a server that takes a job up never uses an id an earlier one did. */
+    stepPrefix?: string;
+    /** The bytes of a file a message came with, from Universe's copy, after a restart. */
+    refetch?: (name: string, sha256: string) => Promise<Buffer | null>;
     /** How long a computer may take to start, and the first pause before something is asked again. */
     timing?: { wakeMs?: number; retryMs?: number };
 }
@@ -140,6 +149,10 @@ const FIRST_WORD_MS = 2_500;
 const PICTURE_MOST = 1.5 * 1024 * 1024;
 const PICTURE_SIDE_MOST = 8000;
 const MODEL_TRIES = 3;
+/** Then it is tried at longer pauses, in multiples of the first: half a minute, two minutes, eight minutes. */
+const LONG_PAUSES = [30, 120, 480];
+/** Words are held back this often for one message; then they go without what is not backed. */
+const MOST_HOLDS = 2;
 /** One piece of a record entry read again. */
 const ENTRY_PIECE = 12_000;
 const TOOLS_DIR = '.universe/hands-tools';
@@ -237,6 +250,13 @@ export class BrickHands {
     private readonly texts = new Map<string, string>();
     /** Messages marked "kept for afterwards" that were not taken up again yet. */
     private readonly kept: string[] = [];
+    /** The work stopped because the model could not answer: it is still to do. */
+    private unfinished = false;
+    private holds = 0;
+    /** The computer said it is starting, and no step has been taken since. */
+    private starting = false;
+    /** Set while one of the model's own calls runs; `left` once the Brick stopped waiting for it, so nothing of it is sent after. */
+    private readonly tooling = new AsyncLocalStorage<{ left: boolean }>();
 
     constructor(private readonly options: BrickHandsOptions) {
         this.blind = options.model.sees === false;
@@ -310,17 +330,26 @@ export class BrickHands {
     carryOn(): void {
         if (this.control !== 'taken over' && this.control !== 'paused') return;
         this.control = 'go';
+        // The computer may have rested meanwhile: it is made ready again
+        this.prepared = null;
         this.options.record.add('control', { how: 'carry on' });
         this.wake();
     }
 
     private start(): void {
-        this.running ??= this.work()
+        if (this.running) return;
+        this.options.record.add('work', {});
+        this.running = this.work()
             .catch((error: unknown) => {
                 this.options.record.add('failed', { error: error instanceof Error ? error.message : String(error) });
             })
             .finally(() => {
                 this.running = null;
+                // At rest: a restart finds nothing to carry on. A job that went elsewhere is that server's to say
+                if (this.control !== 'gone' && !this.unfinished) {
+                    this.options.record.add('rest', {});
+                    this.asked = [];
+                }
                 // A message that came as the work was ending is not left lying
                 if (this.inbox.length > 0 && this.control !== 'gone') this.start();
             });
@@ -333,6 +362,89 @@ export class BrickHands {
     /** Ends at the next message, Stop, Pause, Take over or Hand back. */
     private woken(): Promise<void> {
         return new Promise((resolve) => this.wakers.push(resolve));
+    }
+
+    /**
+     * The job is taken up after a restart. What the record holds is brought back: what was asked and not finished, what was
+     * pressed, the commands left running, the files still to copy and words that may not have arrived. Unfinished work goes on.
+     */
+    async takeUp(steps: { stepId: string; kind: string; state: string }[]): Promise<void> {
+        const entries = [...this.options.record.entries];
+        const rested = entries.map((e) => e.kind).lastIndexOf('rest');
+        const since = entries.slice(rested + 1);
+        const unfinished = since.some((e) => e.kind === 'work');
+        const stopped = since.map((e) => e.kind).lastIndexOf('stopped');
+        const live = since.slice(stopped + 1);
+        for (const e of live) {
+            if (e.kind === 'message') {
+                this.asked.push(String(e.text));
+                this.texts.set(String(e.id), String(e.text));
+            }
+            if (e.kind === 'mark' && e.mark === 'kept for afterwards') this.kept.push(this.texts.get(String(e.id)) ?? String(e.id));
+        }
+        const press = live.filter((e) => e.kind === 'control').pop();
+        if (press?.how === 'stopped') {
+            this.control = 'stopped';
+            this.stoppedAt = Date.parse(press.at);
+        } else if (press?.how === 'paused' || press?.how === 'taken over') {
+            this.control = press.how;
+            this.interrupted = { how: press.how, from: press.at };
+        }
+        for (const step of steps) if (step.kind === 'run' && (step.state === 'running' || step.state === 'unknown')) this.keep(step.stepId, false);
+        const running = [...this.jobs.keys()];
+        this.messages.push({
+            role: 'user',
+            content: `(from the system, not the person) The server you run on restarted${unfinished ? ' while you were working' : ''}. From your record of this chat:\n${this.recall()}\n${unfinished ? `What they asked is not finished yet: ${this.asked.map((a) => `“${a}”`).join(' and ')}. Carry on with it. ` : ''}${running.length ? `Commands that may still be running: ${running.join(', ')}; look with check. ` : ''}Check the real state before you do anything again.`,
+        });
+        await this.sendAgain(since);
+        this.copyAgain(since);
+        if (unfinished && this.control !== 'gone') this.start();
+    }
+
+    /** Words written down as going out and never as sent: sent again under the same id, which the chat shows once. */
+    private async sendAgain(since: readonly RecordEntry[]): Promise<void> {
+        for (const e of since) {
+            if (e.kind !== 'sending' || since.some((o) => o.kind === 'sent' && o.id === e.id)) continue;
+            const files: HandsFile[] = [];
+            try {
+                for (const file of e.files as { name: string; sha256: string }[]) {
+                    const path = [...this.options.record.entries].reverse().find((o) => o.kind === 'file' && o.sha256 === file.sha256)?.path;
+                    const bytes = path ? await this.get(String(path)) : undefined;
+                    if (!bytes || sha256(bytes) !== file.sha256) throw new Error(`${file.name} is not on the computer as it was`);
+                    files.push({ name: file.name, bytes, sha256: file.sha256 });
+                }
+                await this.options.chat.say(String(e.text), files, String(e.id));
+                this.options.record.add('sent', { id: e.id, text: e.text, files: e.files });
+            } catch (error) {
+                this.news.push(
+                    `Your message “${String(e.text)}” may not have reached them (${error instanceof Error ? error.message : String(error)}). Send it again if it still holds.`,
+                );
+            }
+        }
+    }
+
+    /** Files that came with a message and never got to the computer are fetched from Universe again. */
+    private copyAgain(since: readonly RecordEntry[]): void {
+        const { refetch, record } = this.options;
+        for (const e of since) {
+            if (e.kind !== 'message') continue;
+            const missing = (e.files as { name: string; sha256: string }[]).filter(
+                (file) => !record.entries.some((o) => o.kind === 'file' && o.from === `message ${String(e.id)}` && o.sha256 === file.sha256),
+            );
+            for (const file of missing) {
+                const late: Promise<void> = (async () => {
+                    const bytes = await refetch?.(file.name, file.sha256).catch(() => null);
+                    this.news.push(
+                        bytes && sha256(bytes) === file.sha256
+                            ? await this.copy({ id: String(e.id), at: Date.parse(e.at), text: '', files: [] }, { name: file.name, bytes })
+                            : `Attachment ${safeName(file.name)} of ${String(e.id)} is NOT on your computer, and it could not be fetched again. Ask them to send it again.`,
+                    );
+                    this.copies.delete(late);
+                    this.wake();
+                })();
+                this.copies.add(late);
+            }
+        }
     }
 
     private recall(): string {
@@ -368,7 +480,7 @@ export class BrickHands {
     // ---- The computer ----
 
     private nextStep(kind: string): string {
-        const id = `s${++this.steps}`;
+        const id = `${this.options.stepPrefix ?? ''}s${++this.steps}`;
         this.options.record.add('step', { id, what: kind });
         return id;
     }
@@ -377,7 +489,9 @@ export class BrickHands {
     private refused(reason: StepRefusal): void {
         if (reason === 'person_has_it') {
             if (this.control === 'go') this.stop('taken over');
-        } else if (reason === 'superseded' || reason === 'not_running' || reason === 'finish_pending') {
+        } else if (reason === 'paused') {
+            if (this.control === 'go') this.stop('paused');
+        } else if (reason === 'superseded' || reason === 'not_running' || reason === 'finish_pending' || reason === 'not_found') {
             // Another server has the work now, or it is over: this loop does nothing more
             this.control = 'gone';
             this.call.abort();
@@ -415,10 +529,13 @@ export class BrickHands {
         const since = Date.now();
         const wake = this.options.timing?.wakeMs ?? WAKE_MS;
         let lost = 0;
+        const call = this.tooling.getStore();
         for (;;) {
             if (this.halts !== halts || this.control !== 'go') throw new Interrupted();
+            if (call?.left) throw new StepRefused('starting');
             try {
                 const step = await this.unlessPressed(this.options.computer.step(id, action));
+                this.starting = false;
                 // Asked for again while the first request is still on its way: it is not answered yet
                 if (step.state !== 'running' || (action.kind !== 'put' && action.kind !== 'setup') || Date.now() - since > wake) return step;
                 await this.unlessPressed(this.rest(this.retryMs));
@@ -426,6 +543,15 @@ export class BrickHands {
                 if (error instanceof Interrupted) throw error;
                 if (error instanceof StepRefused) {
                     if (error.reason === 'starting' && Date.now() - since < wake) {
+                        if (!this.starting) {
+                            this.starting = true;
+                            this.wake();
+                        }
+                        // The model's own call does not keep a message waiting for a computer that has not taken it
+                        if (call && this.inbox.length > 0) {
+                            call.left = true;
+                            throw error;
+                        }
                         await this.unlessPressed(this.rest(this.retryMs));
                         continue;
                     }
@@ -438,26 +564,50 @@ export class BrickHands {
         }
     }
 
+    /**
+     * For one of the model's own calls: a message ends its wait for a computer that is still starting. What is waited for goes on
+     * by itself; nothing more of the call is sent.
+     */
+    private unlessMessaged<T>(waited: Promise<T>): Promise<T> {
+        const call = this.tooling.getStore();
+        if (!call) return waited;
+        return new Promise<T>((resolve, reject) => {
+            let over = false;
+            const look = () => {
+                if (over) return;
+                if (this.starting && this.inbox.length > 0) {
+                    call.left = true;
+                    reject(new StepRefused('starting'));
+                } else this.wakers.push(look);
+            };
+            look();
+            waited.then(resolve, reject).finally(() => (over = true));
+        });
+    }
+
     /** The computer is made ready once: its sign-in for code, and the programs that measure and look. */
     private ready(): Promise<void> {
-        this.prepared ??= (async () => {
-            const made = async (action: StepAction) => {
-                const step = await this.door(this.nextStep(action.kind), action);
-                if (step.state !== 'done') throw new Error('the computer could not be made ready');
-            };
-            await made({ kind: 'setup' });
-            const { scripts } = this.options;
-            if (!scripts) return;
-            for (const [name, source] of [
-                ['measure-song.mjs', scripts.measureSong],
-                ['open-page.mjs', scripts.openPage],
-            ] as const)
-                await made({ kind: 'put', path: `${TOOLS_DIR}/${name}`, data: Buffer.from(source).toString('base64') });
-        })().catch((error) => {
-            this.prepared = null;
-            throw error;
-        });
-        return this.prepared;
+        // Made ready for everyone who needs it, so it is nobody's own call
+        this.prepared ??= this.tooling
+            .exit(async () => {
+                const made = async (action: StepAction) => {
+                    const step = await this.door(this.nextStep(action.kind), action);
+                    if (step.state !== 'done') throw new Error('the computer could not be made ready');
+                };
+                await made({ kind: 'setup' });
+                const { scripts } = this.options;
+                if (!scripts) return;
+                for (const [name, source] of [
+                    ['measure-song.mjs', scripts.measureSong],
+                    ['open-page.mjs', scripts.openPage],
+                ] as const)
+                    await made({ kind: 'put', path: `${TOOLS_DIR}/${name}`, data: Buffer.from(source).toString('base64') });
+            })
+            .catch((error) => {
+                this.prepared = null;
+                throw error;
+            });
+        return this.unlessMessaged(this.prepared);
     }
 
     private async step(action: StepAction): Promise<ComputerStep> {
@@ -483,7 +633,7 @@ export class BrickHands {
 
     /** A command that goes on by itself from here: the Brick is told when it ends. */
     private keep(step: string, awaited: boolean): { id: string; job: Job } {
-        const id = `j${step.slice(1)}`;
+        const id = `j${step.replace(/s/, '')}`;
         const job: Job = { step, done: false, output: '', told: false, call: this.current?.call ?? '', awaited, unknowns: 0 };
         this.jobs.set(id, job);
         return { id, job };
@@ -529,6 +679,12 @@ export class BrickHands {
             const first = this.door(id, action);
             first.catch(() => undefined);
             let step = await Promise.race([first, aborted, messaged]);
+            // A command the computer has not taken yet does not become a job: it is not run at all, and is asked for again
+            const call = this.tooling.getStore();
+            if (step === 'message' && this.starting && call) {
+                call.left = true;
+                throw new StepRefused('starting');
+            }
             let unknown = 0;
             while (step !== null && step !== 'message' && !wait.signal.aborted) {
                 if (step.state === 'unknown' && unknown < UNKNOWN_LOOKS) {
@@ -848,20 +1004,49 @@ export class BrickHands {
     }
 
     /**
-     * What the words are held against: every song measured in this work, and the one meant when none is named, which is the
-     * newest the person sent or the Brick fetched itself.
+     * What the words are held against: every song measured in this work, the one meant when none is named (the newest the person
+     * sent or the Brick fetched itself), and what may be said besides: the person's own figures and those of files the Brick made.
      */
-    private unbacked(text: string): string[] {
+    private backing(): Backing | null {
         const sent = new Set<string>();
+        const made = new Set<string>();
+        const said: string[] = [];
         let newest: string | undefined;
         for (const e of this.options.record.entries) {
+            if (e.kind === 'message') said.push(String(e.text));
+            if (e.kind === 'file' && e.from === 'written by the Brick') made.add(String(e.sha256));
             if (e.kind === 'file' && String(e.from).startsWith('message ') && SOUND.test(String(e.path))) {
                 newest = String(e.sha256);
                 sent.add(newest);
             } else if (e.kind === 'measured' && !sent.has(String(e.sha256))) newest = String(e.sha256);
         }
-        if (newest === undefined && this.known.length === 0) return [];
-        return unsupported(text, this.known, { newest: this.known.find((song) => song.sha256 === newest) ?? null });
+        if (newest === undefined && this.known.length === 0) return null;
+        const allowed = givenBy(said);
+        for (const song of this.known) {
+            // What it rendered beside a song the person sent has no "file" entry of its own: any other measured file is one it made or fetched
+            if (!made.has(song.sha256) && !(sent.size > 0 && !sent.has(song.sha256))) continue;
+            allowed.tempos.push(...song.sections.flatMap((p) => (p.tempo.sure && p.tempo.bpm !== null ? [p.tempo.bpm] : [])));
+            if (song.key.sure && song.key.key) allowed.keys.push(song.key.key);
+        }
+        return { newest: this.known.find((song) => song.sha256 === newest) ?? null, allowed };
+    }
+
+    private unbacked(text: string): string[] {
+        const backing = this.backing();
+        return backing ? unsupported(text, this.known, backing) : [];
+    }
+
+    /**
+     * The words as they may go out. What nothing backs is held back for the model to put right, twice at most for one message;
+     * after that the words go without those sentences, and say so.
+     */
+    private heldBack(text: string): { say: string; why: string[] } {
+        const why = this.unbacked(text);
+        if (why.length === 0) return { say: text, why };
+        this.options.record.add('not_shown', { text, why });
+        if (++this.holds <= MOST_HOLDS) return { say: '', why };
+        const words = this.options.words ?? WORDS;
+        return { say: `${backedOnly(text, this.known, this.backing()!)} ${words.notMeasured}`.trim(), why: [] };
     }
 
     /** Opens a page once as the person would and writes down what is wrong with it. */
@@ -888,7 +1073,8 @@ export class BrickHands {
             const shown = Object.values(seen.seen)
                 .map((s) => s.text ?? '')
                 .join('\n');
-            page.problems.push(...unsupported(`${source.replace(/data:[^"')]{500,}/g, '')}\n${shown}`, facts ? [facts] : [], { page: true }));
+            const allowed = this.backing()?.allowed;
+            page.problems.push(...unsupported(`${source.replace(/data:[^"')]{500,}/g, '')}\n${shown}`, facts ? [facts] : [], { page: true, allowed }));
         }
         page.sums = await this.sums([path, ...page.files]);
         page.checks++;
@@ -975,6 +1161,8 @@ export class BrickHands {
         const id = `o${randomUUID().slice(0, 8)}`;
         const entry = { id, text, files: files.map((f) => ({ name: f.name, sha256: f.sha256, bytes: f.bytes.length })) };
         this.options.record.add('sending', entry);
+        await this.options.record.flush?.();
+        if (this.options.record.lost) return this.refused('superseded');
         await this.options.chat.say(text, files, id);
         this.options.record.add('sent', entry);
     }
@@ -993,12 +1181,13 @@ export class BrickHands {
 
     private async send(args: Record<string, unknown>): Promise<string> {
         const halts = this.halts;
-        const text = String(args.text ?? '');
+        let text = String(args.text ?? '');
         const paths = [...((args.files as string[] | undefined) ?? [])];
         if (this.held && paths.length > 0) return 'Not sent: the computer is not yours right now, so no file can be taken from it. Words can be sent.';
         // Nothing about a song goes out as a fact that no measurement backs
-        const unbacked = this.unbacked(text);
-        if (unbacked.length > 0) return `Not sent. ${unbacked.join(' ')} Correct it or say you are not sure, and send again.`;
+        const checked = this.heldBack(text);
+        if (checked.why.length > 0) return `Not sent. ${checked.why.join(' ')} Correct it or say you are not sure, and send again.`;
+        text = checked.say;
         // No page goes out that was not opened exactly as it is now
         for (const path of paths.filter((p) => /\.html?$/i.test(p))) {
             const known = this.pages.get(path);
@@ -1081,7 +1270,7 @@ export class BrickHands {
             case 'measure_song': {
                 if (!this.options.scripts) return 'songs cannot be measured here';
                 const path = String(args.path);
-                return describe(await this.measure(path, (await this.sums([path])).trim()));
+                return describe(await this.unlessMessaged(this.measure(path, (await this.sums([path])).trim())));
             }
             case 'make_page':
                 return this.writePage(args);
@@ -1168,7 +1357,6 @@ export class BrickHands {
     private async work(): Promise<void> {
         const { record } = this.options;
         const words = this.options.words ?? WORDS;
-        this.asked = [];
         let purpose = 'start';
         // A message that starts work, or follows a Stop, is that work; later ones join it
         let joining = false;
@@ -1184,6 +1372,15 @@ export class BrickHands {
         let spokeHeld = false;
         let refusals = 0;
         let downs = 0;
+        let pauses = 0;
+        let toldDown = false;
+        if (this.unfinished) {
+            this.unfinished = false;
+            this.messages.push({
+                role: 'user',
+                content: `(from the system, not the person) You could not be reached for a while, so this is not finished: ${this.asked.map((a) => `“${a}”`).join(' and ')}. Carry on with it, and deal with anything new.`,
+            });
+        }
         // How often the very same look was taken in the last minute, with nothing done in between that could change it
         const looked = new Map<string, { times: number; since: number }>();
         // When the person last got something, or the model was last reminded that they wait
@@ -1207,6 +1404,7 @@ export class BrickHands {
                 spokeHeld = false;
             }
             if (this.control === 'stopped') {
+                this.unfinished = false;
                 record.add('stopped', {});
                 await this.tell(words.stopped, []);
                 this.control = 'go';
@@ -1229,6 +1427,11 @@ export class BrickHands {
                 joining = false;
             }
             const arrived = await this.takeInbox(joining);
+            if (arrived > 0) {
+                downs = 0;
+                pauses = 0;
+                this.holds = 0;
+            }
             if (arrived > 0 && joining) {
                 purpose = 'after a new message';
                 // What was made so far may no longer be what they want: nothing has to go out first, and repairs count anew
@@ -1262,12 +1465,25 @@ export class BrickHands {
                     await Promise.race([this.rest(this.retryMs * 2 ** downs), this.woken()]);
                     continue;
                 }
-                await this.tell(words.modelFailed, []);
+                if (!toldDown) await this.tell(words.modelFailed, []);
+                toldDown = true;
+                if (answer.failed === 'down' && pauses < LONG_PAUSES.length) {
+                    await Promise.race([this.rest(this.retryMs * LONG_PAUSES[pauses++]), this.woken()]);
+                    continue;
+                }
+                // What is unfinished stays where it was: a Hand back or the next message finds it
+                if (this.held) {
+                    owed = false;
+                    continue;
+                }
+                this.unfinished = true;
                 return;
             }
             purpose = 'continue';
             refusals = 0;
             downs = 0;
+            pauses = 0;
+            toldDown = false;
             // Thinking that hit the length limit is not the end of the work: it is left out, the model is told, and the work goes on
             if (answer.truncated && !answer.content.trim() && answer.calls.length === 0 && ++lengthCuts <= 3) {
                 this.messages.push({
@@ -1296,13 +1512,12 @@ export class BrickHands {
             // So are words that only follow a send while there is nothing to do but wait for a file
             const echo = justSent && answer.calls.length === 0 && this.copies.size > 0;
             if (echo) record.add('not_shown', { text: answer.content });
-            const unbacked = answer.content.trim() ? this.unbacked(answer.content) : [];
-            if (unbacked.length > 0) record.add('not_shown', { text: answer.content, why: unbacked });
+            const { say, why: unbacked } = answer.content.trim() && !placing && !echo ? this.heldBack(answer.content) : { say: '', why: [] };
             let answered = false;
-            if (answer.content.trim() && !placing && !echo && unbacked.length === 0) {
+            if (say.trim()) {
                 spoke = true;
                 answered = true;
-                await this.tell(answer.content, []);
+                await this.tell(say, []);
             }
             let last = false;
             justSent = answer.calls.some((c) => c.name === 'send') && answer.calls.every((c) => c.name === 'send' || c.name === 'mark_message');
@@ -1336,7 +1551,7 @@ export class BrickHands {
                             ? held
                             : times > 3
                               ? 'Not run: you already did exactly this three times and nothing you did has changed it since. Use what you saw, and finish or do something else.'
-                              : await this.tool(call.name, args);
+                              : await this.tooling.run({ left: false }, () => this.tool(call.name, args));
                     } catch (error) {
                         result =
                             error instanceof Interrupted
@@ -1346,9 +1561,11 @@ export class BrickHands {
                                       ? 'Not run: the computer changed hands since you last looked. Look at it again, then decide.'
                                       : error.reason === 'person_has_it'
                                         ? 'Not run: the person took over the screen.'
-                                        : error.reason === 'starting'
-                                          ? 'Not run: your computer has not started yet. It has not failed; try again later.'
-                                          : `Not run: the computer did not take it (${error.reason}).`
+                                        : error.reason === 'paused'
+                                          ? 'Not run: the person paused the work.'
+                                          : error.reason === 'starting'
+                                            ? 'Not done yet: your computer is still starting. It has not failed. Answer what was asked, then do this again.'
+                                            : `Not run: the computer did not take it (${error.reason}).`
                                   : `failed: ${error instanceof Error ? error.message : String(error)}`;
                     }
                     this.current = null;

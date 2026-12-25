@@ -97,16 +97,60 @@ function aboutOf(text: string, songs: Measured[], newest: Measured | null): (sen
     };
 }
 
+/** What the person said themselves, as they said it, is theirs to hear again: "make it 128 BPM". What they asked is not. */
+export function givenBy(messages: string[]): { tempos: number[]; keys: string[] } {
+    const tempos: number[] = [];
+    const keys: string[] = [];
+    for (const message of messages) {
+        for (const sentence of sentences(message)) {
+            if (sentence.text.trim().endsWith('?')) continue;
+            for (const pattern of TEMPO) for (const found of sentence.text.matchAll(pattern)) tempos.push(...[found[1], found[2]].filter(Boolean).map(Number));
+            for (const found of sentence.text.matchAll(KEY)) keys.push(keyOf(found));
+        }
+    }
+    return { tempos, keys };
+}
+
+const keyOf = (found: RegExpMatchArray) => `${found[1]}${/#|♯|sharp/.test(found[2] ?? '') ? '#' : found[2] ? 'b' : ''} ${found[3]}`;
+
+export interface Backing {
+    page?: boolean;
+    newest?: Measured | null;
+    /** Tempos and keys that may be said though they are not the song's own: the person's words, and files the Brick made. */
+    allowed?: { tempos: number[]; keys: string[] };
+}
+
 /**
  * The sentences that state something about a song that no measurement backs, with what the measurement says. Empty when all is
  * well. `newest` is the song meant when none is named (by default the last of `songs`); null when that one was not measured.
  */
-export function unsupported(text: string, songs: Measured[], options: { page?: boolean; newest?: Measured | null } = {}): string[] {
+export function unsupported(text: string, songs: Measured[], options: Backing = {}): string[] {
+    return backing(text, songs, options).wrong;
+}
+
+/** The same words without the sentences that nothing backs. */
+export function backedOnly(text: string, songs: Measured[], options: Backing = {}): string {
+    const { left } = backing(text, songs, options);
+    return sentences(text)
+        .filter((s) => !left.has(s.from))
+        .map((s) => s.text)
+        .join(' ')
+        .trim();
+}
+
+function backing(text: string, songs: Measured[], options: Backing): { wrong: string[]; left: Set<number> } {
     const wrong = new Set<string>();
+    const left = new Set<number>();
+    const allowed = options.allowed ?? { tempos: [], keys: [] };
     const nearby = (at: number) => text.slice(Math.max(0, at - 160), at + 160);
     const all = sentences(text);
     const about = aboutOf(text, songs, options.newest === undefined ? (songs.at(-1) ?? null) : options.newest);
-    const aboutAt = (at: number) => about(all.find((s) => at >= s.from && at < s.to) ?? { from: at, to: at + 1, text: '' });
+    const sentenceAt = (at: number) => all.find((s) => at >= s.from && at < s.to) ?? { from: at, to: at + 1, text: '' };
+    const aboutAt = (at: number) => about(sentenceAt(at));
+    const hold = (at: number, why: string) => {
+        wrong.add(why);
+        left.add(sentenceAt(at).from);
+    };
     const truth = (meant: Measured[]) =>
         meant.length
             ? meant.map((s) => s.sections.map((p) => `${clock(p.from)}-${clock(p.to)} ${tempoWords(p.tempo)}`).join(', ')).join(' | ')
@@ -117,16 +161,18 @@ export function unsupported(text: string, songs: Measured[], options: { page?: b
             const tempos = meant.flatMap((s) => s.sections.map((p) => p.tempo));
             for (const said of [found[1], found[2]].filter(Boolean).map(Number)) {
                 if (tempos.some((t) => t.sure && t.bpm !== null && Math.abs(t.bpm - said) <= 1.5)) continue;
-                if (HEDGE.test(nearby(found.index))) continue;
-                wrong.add(`It states ${said} BPM as a fact. Measured: ${truth(meant)}`);
+                if (allowed.tempos.some((t) => Math.abs(t - said) <= 1.5) || HEDGE.test(nearby(found.index))) continue;
+                hold(found.index, `It states ${said} BPM as a fact. Measured: ${truth(meant)}`);
             }
         }
     }
     for (const found of text.matchAll(KEY)) {
-        const said = `${found[1]}${/#|♯|sharp/.test(found[2] ?? '') ? '#' : found[2] ? 'b' : ''} ${found[3]}`;
+        const said = keyOf(found);
         const meant = aboutAt(found.index);
-        if (meant.some((s) => s.key.sure && sameKey(s.key.key!, said)) || HEDGE.test(nearby(found.index))) continue;
-        wrong.add(
+        if (meant.some((s) => s.key.sure && sameKey(s.key.key!, said)) || allowed.keys.some((k) => sameKey(k, said)) || HEDGE.test(nearby(found.index)))
+            continue;
+        hold(
+            found.index,
             `It states the key ${said} as a fact. Measured: ${meant.map((s) => (s.key.sure ? s.key.key : `UNSURE, ${s.key.note}`)).join(' | ') || 'nothing'}`,
         );
     }
@@ -139,11 +185,12 @@ export function unsupported(text: string, songs: Measured[], options: { page?: b
             for (const found of sentence.text.matchAll(/\b(\d{1,2}):(\d{2})\b/g)) {
                 const at = Number(found[1]) * 60 + Number(found[2]);
                 if (!edges.some((e) => Math.abs(e - at) <= 3))
-                    wrong.add(
+                    hold(
+                        sentence.from,
                         `It says something happens in the song at ${found[0]}. No change was measured there; measured changes: ${meant.map((s) => s.sections.map((p) => clock(p.from)).join(', ')).join(' | ') || 'none for this song'}`,
                     );
             }
         }
     }
-    return [...wrong];
+    return { wrong: [...wrong], left };
 }

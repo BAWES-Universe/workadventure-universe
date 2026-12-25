@@ -701,3 +701,90 @@ describe('what the loop holds when things go wrong', () => {
         expect(JSON.stringify(t.model.seen.at(-1)!.at(-1))).toMatch(/kept these for afterwards: “and a logo”/);
     }, 20_000);
 });
+
+describe('what the loop holds when the model or the computer is not there', () => {
+    it('a model that is down while the person has the screen does not lose the work', async () => {
+        const t = make({ timing: { retryMs: 5 } });
+        const usual = t.model.stream.bind(t.model);
+        let down = false;
+        (t.model as any).stream = async function* (...a: any[]) {
+            if (down) throw new Error('503 overloaded');
+            yield* (usual as any)(...a);
+        };
+        t.model.script = [
+            () => ({ calls: [['run', { command: 'sleep 20' }]] }),
+            () => ({ calls: [['run', { command: 'touch finished' }]] }),
+            () => ({ content: 'done' }),
+        ];
+        t.brick.say('work');
+        await sleep(500);
+        t.brick.stop('taken over');
+        await sleep(100);
+        down = true;
+        t.brick.say('hi');
+        await sleep(1500);
+        down = false;
+        t.brick.carryOn();
+        await sleep(1500);
+        expect(existsSync(t.at('finished'))).toBe(true);
+    }, 20_000);
+    it('a message is answered while a file waits for the computer to wake', async () => {
+        const wakes = Date.now() + 6000;
+        const t = make({
+            timing: { retryMs: 100 },
+            wrap: (c) => ({
+                step: async (id, a) => {
+                    if (Date.now() < wakes) throw new StepRefused('starting');
+                    return c.step(id, a);
+                },
+            }),
+        });
+        t.model.script = [() => ({ calls: [['write_file', { path: 'a.txt', content: 'x' }]] }), () => ({ content: 'Yes, my computer is waking up.' })];
+        t.brick.say('write it');
+        await sleep(500);
+        t.brick.say('are you there?');
+        await sleep(3000);
+        const said = t.sent.map((s) => s.text);
+        await t.brick.idle();
+        expect(said).toContain('Yes, my computer is waking up.');
+    }, 20_000);
+    it('the figure the person gave is not held back', async () => {
+        const t = make({ scripts });
+        t.model.script = [
+            () => ({ calls: [['measure_song', { path: 'a.mp3' }]] }),
+            ...Array.from({ length: 199 }, () => () => ({ content: 'I made your remix at 128 BPM.' })),
+        ];
+        writeFileSync(t.at('a.mp3'), 'song');
+        t.brick.say('make a remix at 128 BPM');
+        await t.brick.idle();
+        expect(t.sent.map((s) => s.text)).toEqual(['I made your remix at 128 BPM.']);
+        expect(t.model.seen.length).toBeLessThan(10);
+    }, 60_000);
+
+    it('holds words twice, then sends them without what was not measured', async () => {
+        const t = make({ scripts });
+        t.model.script = [
+            () => ({ calls: [['measure_song', { path: 'a.mp3' }]] }),
+            ...Array.from({ length: 9 }, () => () => ({ content: 'Here is your song. It runs at 128 BPM.' })),
+        ];
+        writeFileSync(t.at('a.mp3'), 'song');
+        t.brick.say('how fast is it?');
+        await t.brick.idle();
+        expect(t.model.seen.length).toBe(4);
+        expect(t.sent.map((s) => s.text)).toEqual(['Here is your song. (I left out what I had not measured.)']);
+    }, 20_000);
+
+    it('keeps the work for the next message when the model cannot be used', async () => {
+        const t = make();
+        const usual = t.model.stream.bind(t.model);
+        (t.model as any).stream = async function* () {
+            yield { content: '', done: true, metadata: { error: true, errorStatus: 401 } };
+        };
+        t.brick.say('make a page');
+        await t.brick.idle();
+        (t.model as any).stream = usual;
+        t.brick.say('try now');
+        await t.brick.idle();
+        expect(JSON.stringify(t.model.seen.at(-1))).toMatch(/not finished: “make a page”/);
+    }, 20_000);
+});
