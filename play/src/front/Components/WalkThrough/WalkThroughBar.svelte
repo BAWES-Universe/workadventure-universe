@@ -4,6 +4,8 @@
     import LL from "../../../i18n/i18n-svelte";
     import { gameSceneIsLoadedStore } from "../../Stores/GameSceneStore";
     import { gameManager } from "../../Phaser/Game/GameManager";
+    import { chatVisibilityStore } from "../../Stores/ChatStore";
+    import { openHereSheetUpStore } from "../../Stores/OpenHereSheetStore";
     import { canOpenOrbit, openOrbitPage } from "../../external-modules/admin-api";
     import { walkBarInLayoutStore, walkThroughOf } from "./walkThrough";
     import { IconWalk } from "@wa-icons";
@@ -45,7 +47,7 @@
                     <div class="text-xs text-white/60">{$LL.walkThrough.onlyYou()}</div>
                 </div>
             </div>
-            <div class="flex w-full md:w-auto gap-2">
+            <div class="flex w-full md:w-auto gap-2 mobile:hidden">
                 <button
                     type="button"
                     class="flex-1 md:flex-none h-11 rounded-full px-4 text-sm font-bold bg-white/10 hover:bg-white/20"
@@ -64,5 +66,31 @@
                 {/if}
             </div>
         </div>
+    </div>
+{/if}
+
+<!-- On a phone the two buttons sit at the bottom, above the game's own bar and clear of the column on the right.
+     Apart, so that you still see yourself between them where the map ends at the bottom. -->
+{#if walk && !inline && !$chatVisibilityStore && !$openHereSheetUpStore}
+    <div
+        class="hidden mobile:flex justify-between gap-2 fixed z-[1100] pointer-events-none left-2 right-[68px] bottom-[calc(104px+env(safe-area-inset-bottom))] text-white"
+        data-testid="walk-through-buttons"
+    >
+        <button
+            type="button"
+            class="u-surface pointer-events-auto h-12 rounded-full px-4 text-sm font-bold"
+            on:click={() => walk && open(walk.back)}
+        >
+            {$LL.walkThrough.back()}
+        </button>
+        {#if walk.use}
+            <button
+                type="button"
+                class="u-cta pointer-events-auto h-12 rounded-full px-4 text-sm font-bold"
+                on:click={() => walk?.use && open(walk.use)}
+            >
+                {$LL.walkThrough.use()}
+            </button>
+        {/if}
     </div>
 {/if}
