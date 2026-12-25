@@ -1,20 +1,23 @@
 <script lang="ts">
-    import { getContext, hasContext } from "svelte";
+    import { getContext, hasContext, onDestroy } from "svelte";
     import LL from "../../i18n/i18n-svelte";
+    import { IconApps, IconFileText, IconPhoto, IconWorld } from "../Components/Icons";
     import { coWebsites } from "../Stores/CoWebsiteStore";
     import { ArtifactCoWebsite } from "../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat } from "./ArtifactApi";
-    import { artifactBadge, artifactKindName } from "./artifactBadge";
+    import { artifactKindName } from "./artifactBadge";
     import type { ArtifactCard } from "./artifactCard";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
+    import { cardPreview, isDrawnKind, type CardPreview } from "./artifactPreview";
     import { openArtifactFromCard } from "./openArtifact";
+    import { whenLabel } from "./whenLabel";
 
-    /** A bot's artifact as a card in the chat: tap it to open the artifact in the window. */
+    /** A bot's artifact as a card in the chat, a page drawn on it: tap it to open the artifact in the window. */
     export let card: ArtifactCard;
     /** The name of the bot that sent the message, when the card itself does not say. */
     export let makerName: string | undefined = undefined;
-    /** A card for a pasted share link (game #1582): it names its maker instead of a version, and says when it is open. */
+    /** A card for a pasted share link (game #1582): it names its maker instead of when it was made. */
     export let fromLink = false;
     /** On the sender's own (blue) bubble the card is darker, as a link's card is. */
     export let mine = false;
@@ -32,16 +35,68 @@
     let tapped: ArtifactCard | undefined;
     $: shownCard = tapped?.id === card.id ? tapped : card;
     $: isOpen = openWindow !== undefined && $shownVersion === shownCard.version;
-    $: badge = artifactBadge(card.kind, $LL);
-    $: kindName = artifactKindName(card.kind, $LL);
+
+    /* The page is drawn only while its card is on screen or near it. */
+    let near = false;
+    let preview: CardPreview | undefined;
+    let asked = false;
+    let turn = 0;
+    let width = 0;
+    let observer: IntersectionObserver | undefined;
+
+    function watch(node: HTMLElement) {
+        if (typeof IntersectionObserver === "undefined") return;
+        observer = new IntersectionObserver(
+            (entries) => {
+                near = entries[entries.length - 1]?.isIntersecting ?? near;
+            },
+            { rootMargin: "200px" }
+        );
+        observer.observe(node);
+        return { destroy: () => observer?.disconnect() };
+    }
+
+    async function ask(id: string, version: number) {
+        const mine = ++turn;
+        const answer = await cardPreview(id, version, chatOf?.());
+        if (mine !== turn) return;
+        preview = answer;
+        asked = true;
+    }
+
+    $: if (near) {
+        ask(card.id, shownCard.version).catch((error) => console.error(error));
+    }
+    onDestroy(() => turn++);
+
+    $: kind = card.kind ?? preview?.kind;
+    $: kindName = artifactKindName(kind, $LL);
+    $: KindIcon =
+        kind === "markdown" ? IconFileText : kind === "svg" ? IconPhoto : kind === "app" ? IconApps : IconWorld;
+    /* The picture's place is held from the start, so the chat doesn't jump when the page arrives. */
+    $: hasPicture = asked ? preview?.holder !== undefined : isDrawnKind(card.kind);
     $: linkMaker = card.maker ?? makerName;
-    $: sub =
-        fromLink && linkMaker
-            ? (isOpen ? $LL.chat.artifacts.linkCardLineOpen : $LL.chat.artifacts.linkCardLine)({
-                  kind: kindName,
-                  maker: linkMaker,
-              })
-            : $LL.chat.artifacts.cardLine({ kind: kindName, version: shownCard.version });
+    $: sub = line(kindName, fromLink ? linkMaker : undefined, preview?.updatedAt, shownCard.version, $LL);
+
+    function line(
+        kind: string,
+        maker: string | undefined,
+        updatedAt: string | undefined,
+        version: number,
+        texts: typeof $LL
+    ): string {
+        const words = texts.chat.artifacts;
+        if (maker) return words.cardBy({ kind, maker });
+        const when = updatedAt ? whenLabel(updatedAt) : "";
+        if (!updatedAt || !when) return words.cardVersion({ kind, version });
+        if (Date.now() - Date.parse(updatedAt) < 2 * 60_000) return words.cardUpdatedNow({ kind });
+        return words.cardUpdated({ kind, when });
+    }
+
+    /* The page is laid out as on a narrow phone, then shrunk to the card's width. */
+    const PAGE_WIDTH = 370;
+    const PICTURE_HEIGHT = 190;
+    $: scale = width > 0 ? width / PAGE_WIDTH : 0;
 
     async function open() {
         const chat: ArtifactChat | undefined = chatOf?.();
@@ -58,68 +113,116 @@
     }
 </script>
 
-<button
-    type="button"
-    class="artifact-card"
-    class:open={isOpen}
-    class:mine
-    aria-label={$LL.chat.artifacts.cardAria({ title: card.title, version: card.version })}
-    data-testid="artifactCard"
-    on:click={open}
->
-    <span class="badge" style:background={badge.color} aria-hidden="true">{badge.label}</span>
-    <span class="text">
-        <span class="name">{card.title}</span>
-        <span class="sub">{sub}</span>
-    </span>
-</button>
+<div class="artifact-card" class:open={isOpen} class:mine use:watch>
+    {#if hasPicture}
+        <div class="picture" style:height="{PICTURE_HEIGHT}px" bind:clientWidth={width} inert={true}>
+            {#if near && preview?.holder && scale}
+                {#key preview.holder}
+                    <!-- The page is shut in: see previewDocument -->
+                    <iframe
+                        title={card.title}
+                        srcdoc={preview.holder}
+                        sandbox="allow-scripts"
+                        referrerpolicy="no-referrer"
+                        allow=""
+                        tabindex="-1"
+                        aria-hidden="true"
+                        scrolling="no"
+                        data-testid="artifactCardPicture"
+                        style:width="{PAGE_WIDTH}px"
+                        style:height="{PICTURE_HEIGHT / scale}px"
+                        style:transform="scale({scale})"
+                    />
+                {/key}
+            {/if}
+        </div>
+    {/if}
+    <!-- Its hit area covers the whole card, the picture too -->
+    <button
+        type="button"
+        class="foot"
+        class:open={isOpen}
+        aria-label={$LL.chat.artifacts.cardAria({ title: card.title, version: card.version })}
+        data-testid="artifactCard"
+        on:click={open}
+    >
+        <span class="text">
+            <span class="name" dir="auto">{card.title}</span>
+            <span class="sub">
+                <span class="kind" aria-hidden="true"><svelte:component this={KindIcon} font-size="15" /></span>
+                <span>{sub}</span>
+            </span>
+        </span>
+        <span class="cta">{$LL.chat.artifacts.cardOpen()}</span>
+    </button>
+</div>
 
 <style>
-    /* The same card as a link's preview, so it reads as part of the message; soft violet when it is the one that is open. */
     .artifact-card {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        min-width: 230px;
+        box-sizing: border-box;
+        overflow: hidden;
+        border: 1px solid rgba(167, 139, 250, 0.26);
+        border-radius: 20px;
+        background: #211d30;
+        box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.7);
+        color: #fff;
+    }
+    /* Soft violet when it is the one that is open. */
+    .artifact-card.open {
+        border-color: rgba(167, 139, 250, 0.75);
+        background: #2a2244;
+    }
+    .artifact-card.mine {
+        border-color: rgba(255, 255, 255, 0.24);
+    }
+    .artifact-card:focus-within {
+        outline: 2px solid #c4b5fd;
+        outline-offset: 2px;
+    }
+    .picture {
+        position: relative;
+        overflow: hidden;
+        background: linear-gradient(150deg, #2f2845, #1d1a2a);
+    }
+    .picture iframe {
+        display: block;
+        border: 0;
+        /* The page is left to right whatever the chat is: it shrinks from its own top left corner */
+        position: absolute;
+        top: 0;
+        left: 0;
+        transform-origin: 0 0;
+        pointer-events: none;
+    }
+    .foot {
         display: flex;
         align-items: center;
         gap: 12px;
         width: 100%;
-        min-width: 230px;
-        min-height: 56px;
         box-sizing: border-box;
-        padding: 8px;
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 10px;
-        background: rgba(255, 255, 255, 0.05);
-        color: #fff;
+        margin: 0;
+        padding-block: 12px;
+        padding-inline: 14px 12px;
+        border: 0;
+        background: transparent;
+        color: inherit;
         font: inherit;
         text-align: start;
         cursor: pointer;
     }
-    .artifact-card:hover {
-        background: rgba(255, 255, 255, 0.09);
+    .foot::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 1;
     }
-    .artifact-card.mine {
-        background: rgba(0, 0, 0, 0.18);
-        border-color: rgba(255, 255, 255, 0.18);
-    }
-    .artifact-card:focus-visible {
-        outline: 2px solid #c4b5fd;
-        outline-offset: 2px;
-    }
-    .artifact-card.open {
-        outline: 2px solid rgba(167, 139, 250, 0.7);
-        outline-offset: -2px;
-        background: rgba(134, 41, 252, 0.14);
-    }
-    .badge {
-        flex: none;
-        width: 40px;
-        height: 40px;
-        border-radius: 8px;
-        display: grid;
-        place-items: center;
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        color: #fff;
+    .foot:focus-visible {
+        outline: none;
     }
     .text {
         flex: 1;
@@ -128,17 +231,42 @@
         flex-direction: column;
     }
     .name {
-        font-size: 14px;
-        line-height: 20px;
-        color: rgba(255, 255, 255, 0.9);
-        white-space: nowrap;
+        font-size: 15.5px;
+        font-weight: 700;
+        line-height: 1.25;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
         overflow: hidden;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
+        text-align: start;
     }
     .sub {
-        font-size: 12px;
-        line-height: 16px;
-        color: rgba(255, 255, 255, 0.6);
+        display: flex;
+        align-items: center;
+        gap: 6px;
         margin-top: 2px;
+        font-size: 13.5px;
+        line-height: 1.38;
+        color: rgba(255, 255, 255, 0.62);
+    }
+    .kind {
+        flex: none;
+        display: grid;
+        place-items: center;
+    }
+    .cta {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        height: 36px;
+        padding: 0 16px;
+        border-radius: 99px;
+        background: linear-gradient(90deg, #8629fc, #4156f6);
+        box-shadow: 0 8px 24px -10px rgba(134, 41, 252, 0.7);
+        font-size: 13.5px;
+        font-weight: 700;
+        white-space: nowrap;
     }
 </style>

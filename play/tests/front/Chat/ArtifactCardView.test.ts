@@ -18,12 +18,30 @@ vi.mock("../../../src/front/Stores/SideWindowInFrontStore", async (importOrigina
 }));
 // A pasted link's card asks Orbit again on the tap; these cards are a bot's, which never do.
 vi.mock("../../../src/front/Artifacts/artifactLinkCard", () => ({ refreshLinkedArtifactCard: vi.fn() }));
+// Every text is its own key, with what was put in it: "chat.artifacts.cardBy(Page,Scout)".
 vi.mock("../../../src/i18n/i18n-svelte", () => {
-    const deep = (): unknown => new Proxy(() => "", { get: () => deep() });
-    return { default: readable(deep()) };
+    const deep = (path: string): unknown =>
+        new Proxy((values?: Record<string, unknown>) => `${path}(${Object.values(values ?? {}).join(",")})`, {
+            get: (_, key) => deep(path ? `${path}.${String(key)}` : String(key)),
+        });
+    return { default: readable(deep("")) };
 });
+const api = vi.hoisted(() => ({
+    fetchArtifact: vi.fn(),
+    fetchArtifactCode: vi.fn(),
+    ArtifactRequestError: class extends Error {
+        constructor(public readonly status: number, public readonly code: string) {
+            super(code);
+        }
+        get notAvailable(): boolean {
+            return this.status === 404;
+        }
+    },
+}));
+vi.mock("../../../src/front/Artifacts/ArtifactApi", () => api);
 
 import ArtifactCardView from "../../../src/front/Artifacts/ArtifactCardView.svelte";
+import { forgetCardPreviews, previewDocument, PREVIEW_MAX_BYTES } from "../../../src/front/Artifacts/artifactPreview";
 import { ARTIFACT_CHAT_CONTEXT } from "../../../src/front/Artifacts/artifactChatContext";
 import { openArtifactWindow } from "../../../src/front/Artifacts/openArtifact";
 import { coWebsites } from "../../../src/front/Stores/CoWebsiteStore";
@@ -97,5 +115,104 @@ describe("an artifact card in the chat", () => {
         expect(openArtifactWindow(ID)).toBe(opened);
         expect(get(opened!.version)).toBe(3);
         expect(sheet.bringOpenHereInFront).toHaveBeenCalledTimes(2);
+    });
+
+    describe("with the page drawn on it", () => {
+        /** Says which cards are on screen, as the browser's observer would. */
+        let show: (visible: boolean) => void = () => undefined;
+
+        beforeEach(() => {
+            forgetCardPreviews();
+            api.fetchArtifactCode.mockResolvedValue({ content: "<h1>Menu</h1>" });
+            vi.stubGlobal(
+                "IntersectionObserver",
+                class {
+                    constructor(report: (entries: { isIntersecting: boolean }[]) => void) {
+                        show = (visible) => report([{ isIntersecting: visible }]);
+                    }
+                    observe() {}
+                    disconnect() {}
+                }
+            );
+        });
+
+        afterEach(() => vi.unstubAllGlobals());
+
+        const opened = (version: Record<string, unknown>) => ({
+            artifact: { id: ID, title: "Quests board", kind: "app", version: 2 },
+            version: { number: 2, createdAt: new Date().toISOString(), sizeBytes: 900, ...version },
+        });
+        const picture = () => target.querySelector<HTMLIFrameElement>('[data-testid="artifactCardPicture"]');
+        /** happy-dom lays nothing out, so the picture's box is given a width. */
+        async function visible(): Promise<void> {
+            Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, value: 316 });
+            show(true);
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenCalled());
+            await tick();
+            await tick();
+        }
+
+        it("asks for nothing until the card is on screen, then draws the card's version, shut off", async () => {
+            api.fetchArtifact.mockResolvedValue(opened({ url: "https://files.example/a/2" }));
+            mountCard(2);
+            await tick();
+            expect(api.fetchArtifact).not.toHaveBeenCalled();
+
+            await visible();
+            expect(api.fetchArtifact).toHaveBeenCalledWith(ID, { kind: "nearby", ref: "bubble" }, 2);
+            await vi.waitFor(() => expect(picture()).not.toBeNull());
+            expect(api.fetchArtifactCode).toHaveBeenCalledWith(ID, 2, { kind: "nearby", ref: "bubble" });
+            expect(picture()?.getAttribute("sandbox")).toBe("allow-scripts");
+            expect(picture()?.getAttribute("srcdoc")).toContain("default-src 'none'");
+            expect(picture()?.getAttribute("srcdoc")).toContain("Menu");
+            expect(target.textContent).toContain("chat.artifacts.cardUpdatedNow(");
+
+            // Scrolled away: the page stops running.
+            show(false);
+            await tick();
+            expect(picture()).toBeNull();
+        });
+
+        it.each([
+            ["is larger than the chat draws", { url: "https://files.example/a/2", sizeBytes: PREVIEW_MAX_BYTES + 1 }],
+            ["has no address to draw from", { url: null }],
+        ])("shows no picture when the page %s", async (_, version) => {
+            api.fetchArtifact.mockResolvedValue(opened(version));
+            mountCard(2);
+            await visible();
+            await vi.waitFor(() => expect(target.textContent).toContain("chat.artifacts.cardUpdatedNow("));
+            expect(picture()).toBeNull();
+            expect(target.querySelector(".picture")).toBeNull();
+        });
+
+        it("keeps the card without a picture for someone who may not open it", async () => {
+            api.fetchArtifact.mockRejectedValue(new api.ArtifactRequestError(404, "not_found"));
+            const button = mountCard(2);
+            await visible();
+            await vi.waitFor(() => expect(target.querySelector(".picture")).toBeNull());
+            expect(button.textContent).toContain("Quests board");
+            expect(button.textContent).toContain("chat.artifacts.cardVersion(");
+        });
+
+        it("shuts the page in: its own files, code libraries and fonts, and nowhere else", () => {
+            const holder = previewDocument(
+                '<img src="https://evil.example/?x">',
+                'https://files.example/p/a;b,c/v2.html"',
+                false
+            )!;
+            const doc = new DOMParser().parseFromString(holder, "text/html");
+            const policy = doc.querySelector("meta[http-equiv]")!.getAttribute("content")!;
+            expect(policy).toContain("default-src 'none'");
+            expect(policy).toContain("img-src https://files.example/p/a%3Bb%2Cc/ data: blob:");
+            expect(policy).toContain("connect-src data: blob:");
+            expect(policy).not.toContain("evil.example");
+            // The page's own frame has the same rules, ahead of anything the page holds
+            const page = doc.querySelector("iframe")!.getAttribute("srcdoc")!;
+            expect(doc.querySelector("iframe")!.getAttribute("sandbox")).toBe("allow-scripts");
+            expect(page.indexOf("Content-Security-Policy")).toBeLessThan(page.indexOf("evil.example"));
+
+            expect(previewDocument("<svg/>", "https://files.example/p/v2.svg", true)).not.toContain("script-src");
+            expect(previewDocument("x", "javascript:alert(1)", false)).toBeUndefined();
+        });
     });
 });

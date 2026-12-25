@@ -339,10 +339,10 @@
             class="message rounded-md
                     {$isDeleted && !isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
                     {$isDeleted && isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
-                    {!isMyMessage && !messageFromSystem && !$isDeleted && !isSteps && replyDepth === 0
+                    {!isMyMessage && !messageFromSystem && !$isDeleted && !isSteps && !artifactCard && replyDepth === 0
                 ? 'bg-contrast'
                 : ''}
-                    {isMyMessage && !messageFromSystem && !$isDeleted && replyDepth === 0 && !notSent
+                    {isMyMessage && !messageFromSystem && !$isDeleted && !artifactCard && replyDepth === 0 && !notSent
                 ? 'u-bubble-mine'
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
@@ -386,8 +386,8 @@
                         <MessageForwarded forwarded={$content.forwarded} part="label" />
                     {/if}
                     {#if artifactCard}
-                        <!-- Set in from the bubble's edge and as wide as a link's card, so its frame shows -->
-                        <div class="box-border w-[316px] max-w-full p-2">
+                        <!-- A card of its own, with no bubble behind it -->
+                        <div class="box-border w-[318px] max-w-full">
                             <ArtifactCardView card={artifactCard} makerName={sender?.username} mine={isMyMessage} />
                         </div>
                     {:else if cardsDrawn && replyCards}
