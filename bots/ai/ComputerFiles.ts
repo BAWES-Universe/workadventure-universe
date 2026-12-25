@@ -35,10 +35,16 @@ export function fileRefs(raw: unknown): string[] {
     return [...new Set(refs)];
 }
 
-/** The ids in the file notes of a history line (`[file f3 · "plan.pdf" · PDF]`). Notes are added after the person's words, so the last `count` are the message's own. */
+// A whole line that is a file's note, with its id once Orbit gave one (`fileNote`)
+const NOTE_LINE = /^\[file(?: (f[1-9][0-9]{0,8}))? · [^\]\n]*\]$/gm;
+
+/**
+ * The ids in the file notes of a history line (`[file f3 · "plan.pdf" · PDF]`). Notes are added after the person's words, one a line, so the last `count` note lines are the
+ * message's own. One with no id yet (`[file · "new.pdf" · PDF]`) gives none: an id in their own words never stands in for it.
+ */
 export function fileIdsInNotes(line: string, count: number): string[] {
     if (count <= 0) return [];
-    return [...line.matchAll(/\[file (f[1-9][0-9]{0,8}) · /g)].map((match) => match[1]).slice(-count);
+    return [...line.matchAll(NOTE_LINE)].slice(-count).flatMap((match) => (match[1] ? [match[1]] : []));
 }
 
 /** The ids of the message's files, or those there are none for yet after `waitMs`. */

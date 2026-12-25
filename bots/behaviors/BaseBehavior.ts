@@ -2602,7 +2602,8 @@ export abstract class BaseBehavior {
                     },
                 };
             });
-            void Promise.resolve(chatFileKeeper.keepAll(admin, jobs)).then(done, done);
+            // Done once each file has been tried for the list; the text of a long document is still being written then
+            void Promise.resolve(chatFileKeeper.keepAll(admin, jobs, done)).then(done, done);
             return all.then(() => given.filter((ref): ref is string => !!ref));
         };
         return { line, keep };

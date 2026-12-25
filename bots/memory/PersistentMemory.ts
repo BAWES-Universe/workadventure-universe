@@ -1480,6 +1480,7 @@ export class PersistentMemory extends ConversationMemory {
             dmSystemTurn: undefined,
             dmFiles: undefined,
             dmSaid: undefined,
+            dmSaidSpent: undefined,
             newJobAsked: undefined,
             dmRoomId: undefined,
             dmEventId: undefined,

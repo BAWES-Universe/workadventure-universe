@@ -180,6 +180,8 @@ export interface BotPlayerMemory {
     dmFiles?: import('../ai/ComputerFiles').MessageFiles;
     /** What they typed lately in this direct chat, oldest first: all the order check is given of their side. Never file, page or forwarded text. */
     dmSaid?: string[];
+    /** Something was forgotten since the latest of `dmSaid` was typed: that line serves the reply it is answering and no later one. Runtime only. */
+    dmSaidSpent?: boolean;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
     pendingCards?: import('../ai/ReplyCards').PendingCards;
     /** The web addresses (by `linkKey`) this turn's own web lookups (page reading, a search) showed the Brick: a card's picture is looked for only at one of them. Runtime only. */

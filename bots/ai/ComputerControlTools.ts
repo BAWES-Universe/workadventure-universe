@@ -734,7 +734,8 @@ async function control(name: string, args: Record<string, unknown>, context: Com
                 if (answered !== 'yes') return { done: false, note: answered === 'no' ? NOT_ASKED_NOTE : NOT_CHECKED_NOTE };
             }
             return once(context, noteKey(job.id, message, args), async () => {
-                const answer = await acting({ action: 'note', jobId: job.id, text: message, ...(file ? { files: [{ ref: file }] } : {}) }, file ? `${message}|${file}` : message);
+                // A message has no control characters (`cleanMessage`), so no words of theirs can read as the one that goes with a file
+                const answer = await acting({ action: 'note', jobId: job.id, text: message, ...(file ? { files: [{ ref: file }] } : {}) }, file ? `\u0000${file}\u0000${message}` : message);
                 if (!answer.ok) return refused(reasonOf(answer), job, view);
                 if (file && sentNow.includes(file)) (context.attached!.given ??= new Set()).add(file);
                 // A note can be accepted during a hand-back transition. Only confirmed control

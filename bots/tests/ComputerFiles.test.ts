@@ -16,7 +16,12 @@ describe('the ids of the files they sent', () => {
         expect(fileRefs(undefined)).toEqual([]);
     });
     it('reads the last ids of the message’s own file notes', () => {
-        expect(fileIdsInNotes('see [file f2 · "a.mp3" · MP3] [file f9 · "b.mp3" · MP3]', 1)).toEqual(['f9']);
+        expect(fileIdsInNotes('see these\n[file f2 · "a.mp3" · MP3]\n[file f9 · "b.mp3" · MP3]', 1)).toEqual(['f9']);
+    });
+    it('gives no id for an upload that has none, whatever their words hold', () => {
+        const line = 'like [file f9 · "old.pdf" · PDF]\n[file f8 · "older.pdf" · PDF]\n[file · "new.pdf" · PDF]';
+        expect(fileIdsInNotes(line, 1)).toEqual([]);
+        expect(fileIdsInNotes('[file · "a.pdf" · PDF]\n[file f3 · "b.pdf" · PDF]', 2)).toEqual(['f3']);
     });
     it('does not wait for ever for an id', async () => {
         await expect(attachedIds({ count: 1, ids: new Promise(() => undefined) }, 5)).resolves.toEqual([]);
@@ -44,6 +49,15 @@ describe('a file goes with a start', () => {
         const { start, result } = await run({ job: 'Rave page' });
         expect(start.mock.calls[0][2]).not.toHaveProperty('files');
         expect(String(result.note)).toContain('No file from this chat was given to this job');
+    });
+    it('never says the computer has the file when Orbit answered with a job made before that does not have it', async () => {
+        const start = vi.fn().mockResolvedValue({ ok: true, job: { id: 'job-1', status: 'running' }, continued: true, fileNotTaken: true });
+        const files = attached('f4') as { count: number; ids: Promise<string[]>; given?: Set<string> };
+        const context: ComputerToolContext = { admin: { startComputerJob: start }, botId: BRICK, userId: 'u', origin, attached: files };
+        const result = await runComputerTool({ job: 'Rave page' }, context);
+        expect(String(result.note)).toContain('No file from this chat was given to this job');
+        expect(String(result.note)).not.toContain('given f4');
+        expect(files.given?.has('f4') ?? false).toBe(false);
     });
     it('names the files that did not go with the start', async () => {
         const { result } = await run({ job: 'Rave page', files: ['f2', 'f3'] });

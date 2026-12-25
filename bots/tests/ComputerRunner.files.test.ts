@@ -396,6 +396,37 @@ describe('a file the person gave a job that is already running', () => {
         expect(seen.turns.join('\n').split('Inputs/job-1/song.mp3')).toHaveLength(2);
     });
 
+    it('a file whose one ask with a link did not copy it is not linked again for the next batch, and is named', async () => {
+        const rows = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, name: `${id}.txt`, bytes: 1, store: { bucket: 'chat', fileId: id }, added: true as const }));
+        const left = (ids: string[]): BringAnswer => ({ ok: true, ready: rows.filter((row) => !ids.includes(row.id)).map((row) => ({ name: row.name, path: `Inputs/job-1/${row.name}`, added: true })), pending: rows.filter((row) => ids.includes(row.id)) });
+        const { orbit, seen } = withNote([{ ok: true, ready: [], pending: rows }, left(['a', 'e']), left(['a', 'e']), left(['a'])]);
+        await run(orbit, NOTED, link);
+        expect(seen.brings.filter(Boolean).map((links) => Object.keys(links!))).toEqual([['a', 'b', 'c', 'd'], ['e']]);
+        expect(seen.turns[0]).toContain('could not be put on the computer (a.txt)');
+    });
+
+    it('a worker that did not copy it does not tell the agent again of a file that was left out', async () => {
+        const toldStore = { read: vi.fn(async () => ['out:song.mp3']), add: vi.fn(async () => undefined) };
+        const { orbit, seen } = withNote([{ ok: true, ready: [], pending: [], skipped: ['song.mp3'] }]);
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, toldStore, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0] } });
+        orbit.running = async () => [NOTED];
+        await runner.tick();
+        await runner.idle();
+        expect(toldStore.read).toHaveBeenCalledWith('job-1');
+        expect(seen.turns[0]).toContain('use this song');
+        expect(seen.turns[0]).not.toContain('could not be put on the computer');
+    });
+
+    it('keeps what was told where the next worker reads it', async () => {
+        const toldStore = { read: vi.fn(async () => []), add: vi.fn(async () => undefined) };
+        const { orbit } = withNote([{ ok: true, ready: [], pending: [], skipped: ['song.mp3'] }]);
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, toldStore, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0] } });
+        orbit.running = async () => [NOTED];
+        await runner.tick();
+        await runner.idle();
+        expect(toldStore.add).toHaveBeenCalledWith('job-1', ['out:song.mp3']);
+    });
+
     it('many files are brought a few links at a time', async () => {
         const rows = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, name: `${id}.txt`, bytes: 1, store: { bucket: 'chat', fileId: id }, added: true as const }));
         const copied = (names: typeof rows): BringAnswer => ({ ok: true, ready: names.map((row) => ({ name: row.name, path: `Inputs/job-1/${row.name}`, added: true })), pending: rows.filter((row) => !names.includes(row)) });

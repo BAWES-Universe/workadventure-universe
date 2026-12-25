@@ -88,6 +88,24 @@ describe('a start the check does not find in their words', () => {
         expect(refused.start).toHaveBeenCalledTimes(1);
         expect(String(refused.answer.note)).toContain('already started «Book a taxi»');
     });
+    it.each([
+        ['retires an older unsettled start they did not ask for, so it stops standing in the way', { retired: true }, NOT_ASKED_NOTE],
+        ['says it could not check while Orbit cannot retire it', { retired: false }, undefined],
+    ])('%s', async (_name, gone, note) => {
+        const start = vi.fn().mockResolvedValue({ ok: false, reason: 'unknown' });
+        const retire = vi.fn(async () => gone);
+        const admin = { startComputerJob: start, lookUpComputerStart: vi.fn(async () => 'none' as const), retireComputerStart: retire };
+        const startKeys = new Map<string, StartKeyEntry>();
+        const context: ComputerToolContext = { admin, botId: BRICK, userId: 'u', origin, startKeys };
+        await runComputerTool({ job: 'Rave' }, context);
+        // as a record taken up from the shared store is: nobody is known to have checked its words
+        for (const entry of startKeys.values()) delete entry.payload?.checked;
+        const again = await runComputerTool({ job: 'Rave' }, { ...context, asked: async () => 'no' as const });
+        expect(start).toHaveBeenCalledTimes(1);
+        expect(retire).toHaveBeenCalledTimes(1);
+        if (note) expect(again.note).toBe(note);
+        else expect(again).toMatchObject({ unknown: true });
+    });
     it('does not start without the file they just sent', async () => {
         const { start, result } = await run({ job: 'Rave' }, { attached: { count: 1, ids: Promise.resolve([]) }, asked: async () => 'yes' as const });
         expect(start).not.toHaveBeenCalled();

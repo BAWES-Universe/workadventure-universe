@@ -22,6 +22,7 @@ import type { AdminApiService } from './AdminApiService';
 import type { CloseAttempt, RefusalNotes, Since } from './ComputerRefusals';
 import { readRunnerEvents } from './ComputerTurnStream';
 import { redactSecrets, safeStepLabel } from './redactSecrets';
+import type { ToldFilesStore } from './ComputerToldFiles';
 
 export type RunnerEvent =
     | { type: 'created'; id: string; sessionId: string | null }
@@ -403,6 +404,8 @@ export interface RunnerDeps {
     relayProbe?: (relay: string) => Promise<RelayProbeResult>;
     /** A fresh https link to a kept chat file (see `linkOfStore`), null when none can be made. Without it no file can be brought and a job started with one ends before it starts. */
     fileLink?: (store: FileStoreLike) => Promise<string | null>;
+    /** Keeps what each job's agent was told of its files, past a restart. Without it the worker's memory alone does. */
+    toldStore?: ToldFilesStore;
 }
 
 /** What the relay's address answered: `relay` (it is the relay), `wrong` (something else is there), `unknown` (no answer to read from here). */
@@ -644,6 +647,16 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         for (const key of keys) told.add(key);
         toldFiles.set(jobId, told);
         if (toldFiles.size > NOTES_KEPT) toldFiles.delete(toldFiles.keys().next().value as string);
+        void deps.toldStore?.add(jobId, keys).catch(() => undefined);
+    };
+    /** What was told before this process knew the job (it restarted, or another one worked it), read once. */
+    const toldRead = new Set<string>();
+    const readTold = async (jobId: string): Promise<void> => {
+        if (!deps.toldStore || toldRead.has(jobId)) return;
+        const kept = await deps.toldStore.read(jobId).catch(() => []);
+        toldRead.add(jobId);
+        if (toldRead.size > NOTES_KEPT) toldRead.delete(toldRead.values().next().value as string);
+        if (kept.length > 0) toldFiles.set(jobId, new Set([...(toldFiles.get(jobId) ?? []), ...kept]));
     };
     /**
      * The highest note number the agent of a job has had and Orbit was not told (its answer was lost, or it was never asked): kept with `notesGiven`, by job, so a worker after a pause
@@ -924,12 +937,14 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
      */
     async function brought(job: RunnableJob, epoch: number | undefined, signal: AbortSignal, mode: 'start' | 'check' | 'added' = 'start'): Promise<{ kind: 'ready'; copies: JobCopy[]; notCopied: string[] } | { kind: 'look'; notCopied: string[] } | { kind: 'stopped' | 'superseded' } | { kind: 'failed'; why: string }> {
         const notCopied = new Set<string>();
-        // Files no link could be made for in this look: not tried again for the next batch
-        const unlinkable = new Set<string>();
+        // Added files this look is done with (no link could be made, or the ask with its link did not copy it): not tried again for the next batch, and named whatever ends the look
+        const setAside = new Map<string, string>();
+        await readTold(job.jobId);
         const told = toldFiles.get(job.jobId);
         // Orbit sets an added file that failed aside, so asking again is about what is left. Bounded: the same answer for ever must not keep a job waiting
         for (let round = 0; ; round++) {
-            const got = await bringOnce(job, epoch, signal, mode, unlinkable);
+            const got = await bringOnce(job, epoch, signal, mode, setAside);
+            for (const name of setAside.values()) notCopied.add(name);
             if (got.kind === 'left_out') {
                 notCopied.add(got.file);
                 if (round < BRING_ROUNDS_MAX) continue;
@@ -953,7 +968,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         epoch: number | undefined,
         signal: AbortSignal,
         mode: 'start' | 'check' | 'added',
-        unlinkable: Set<string>,
+        setAside: Map<string, string>,
     ): Promise<{ kind: 'ready' | 'more'; copies: JobCopy[]; notCopied: string[]; skipped: string[] } | { kind: 'left_out'; file: string } | { kind: 'look' | 'stopped' | 'superseded' } | { kind: 'failed'; why: string }> {
         const held = epoch === undefined ? {} : { epoch };
         const named = job.files?.[0] ?? 'the file';
@@ -1018,12 +1033,12 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         const left: string[] = [...stuck.added];
         for (const one of first.pending) {
             if (Object.keys(links).length >= BRING_LINKS_MAX) break;
-            if (unlinkable.has(one.id)) continue;
+            if (setAside.has(one.id)) continue;
             const link = one.store && deps.fileLink ? await deps.fileLink(one.store).catch(() => null) : null;
             if (signal.aborted) return { kind: 'stopped' };
             if (link) links[one.id] = link;
             else if (one.added) {
-                unlinkable.add(one.id);
+                setAside.set(one.id, one.name);
                 left.push(one.name);
             } else return failed(one.name, 'link');
         }
@@ -1048,7 +1063,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         const running = underWay(done);
         const original = unfinished.find((one) => !one.added)?.name ?? running.original;
         if (original !== undefined) return failed(original, 'machine');
-        const more = done.pending.some((one) => !(one.id in links) && !unlinkable.has(one.id));
+        for (const one of unfinished) setAside.set(one.id, one.name);
+        const more = done.pending.some((one) => !(one.id in links) && !setAside.has(one.id));
         const notCopied = [...left, ...unfinished.map((one) => one.name), ...running.added];
         return { kind: more ? 'more' : 'ready', copies: done.ready, notCopied, skipped: done.skipped ?? [] };
     }

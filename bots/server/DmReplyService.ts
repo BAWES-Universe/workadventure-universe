@@ -682,7 +682,14 @@ export class DmReplyService extends BaseBehavior {
             // A message with nothing typed (a file or a forwarded note alone) is kept as empty: an older order is never taken for this one
             if (!hooks.note) {
                 const typed = typedByThem(text);
-                if (!alreadyKept || !turnMemory.dmSaid?.length) turnMemory.dmSaid = [...(turnMemory.dmSaid ?? []), typed].slice(-SAID_KEPT);
+                // A message tried again is kept once. The history can end on a line the system wrote with the same words as this one,
+                // which was never kept here, so the words themselves are compared too
+                if (!alreadyKept || turnMemory.dmSaid?.at(-1) !== typed) {
+                    // After a Forget, what was typed before it is not carried on as context
+                    const earlier = turnMemory.dmSaidSpent ? [] : (turnMemory.dmSaid ?? []);
+                    delete turnMemory.dmSaidSpent;
+                    turnMemory.dmSaid = [...earlier, typed].slice(-SAID_KEPT);
+                }
             }
             // A message tried again after a failed answer kept its files the first time: their ids are in its line
             turnMemory.dmFiles = uploads.length && !hooks.note

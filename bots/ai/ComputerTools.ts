@@ -705,8 +705,9 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
     // One file goes with a start: the one the model names, else the one attached to the message being answered. Only a start from the direct chat carries one
     const sentNow = context.origin ? await attachedIds(context.attached) : [];
     if (context.attached?.count && epochOf(context.startKeys) !== turn) return { started: false, success: false, note: OVERTAKEN_NOTE };
-    // A job never starts without the file they just sent for it: that is how work gets done from the wrong one
-    if (context.origin && (context.attached?.count ?? 0) > sentNow.length) return { started: false, success: false, note: FILE_NOT_ARRIVED_NOTE };
+    // A job never starts without the file they just sent for it: that is how work gets done from the wrong one. Held against a NEW start only (below, before anything is
+    // checked or sent): a start that may already have gone out is looked up first, file or no file
+    const fileMissing = !!context.origin && (context.attached?.count ?? 0) > sentNow.length;
     const wanted = context.origin ? filesInOrder(sentNow, fileRefs(args.files)) : [];
     const asked = askedOf(job, context.origin);
     const scope = `${context.botId}|${context.userId}`;
@@ -863,17 +864,33 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
             // A key whose words nobody holds (a record that had none) cannot be sent: whatever the person asks now is not what that key stands for. It stays open and is looked up on every ask.
             const firstWords = entry.payload;
             if (!firstWords) return { started: false, unknown: true, note: COULD_NOT_CHECK_NOTE };
+            if (fileMissing && !priorSend) {
+                await dropKey();
+                return { started: false, success: false, note: FILE_NOT_ARRIVED_NOTE };
+            }
             // Before any paid send, the model's words are held against theirs, unless these very words were cleared before. A record taken up from the store may never have been (the server that made
             // it stopped while it was checking). (It waits before the guards below, so they cover it)
             if (context.asked && !firstWords.checked) {
                 const also = firstWords.plan ? [firstWords.plan.app, firstWords.plan.appCannot].filter(Boolean).join(': ') : '';
                 const answer = await context.asked({ job: firstWords.title, ...(firstWords.brief ? { details: firstWords.brief } : {}), ...(also ? { also } : {}), files: firstWords.files ?? [], ...(alreadyMade ? { already: alreadyMade } : {}) }).catch(() => 'unchecked' as const);
                 if (answer !== 'yes') {
+                    const notAsked = () => (alreadyMade ? secondRefused() : { started: false, success: false, note: NOT_ASKED_NOTE });
                     // A key that may have gone out before stays and is looked up: only nothing new is sent under it
-                    if (priorSend) return { started: false, unknown: true, note: COULD_NOT_CHECK_NOTE };
+                    if (priorSend) {
+                        // Words they did not ask for never go. Where Orbit, asked now, retires the key (it made no job of it and never will), the next ask is free of it
+                        if (answer === 'no' && context.admin.retireComputerStart) {
+                            const gone = await context.admin.retireComputerStart(context.botId, context.userId, { ...(typeof context.isGuest === 'boolean' ? { isGuest: context.isGuest } : {}), attempt: startKey }).catch(() => undefined);
+                            if (gone?.retired === true) {
+                                await context.startKeyStore?.delete(scope, startKey).catch(() => undefined);
+                                leave();
+                                return notAsked();
+                            }
+                        }
+                        return { started: false, unknown: true, note: COULD_NOT_CHECK_NOTE };
+                    }
                     await dropKey();
                     if (answer === 'unchecked') return { started: false, success: false, note: NOT_CHECKED_NOTE };
-                    return alreadyMade ? secondRefused() : { started: false, success: false, note: NOT_ASKED_NOTE };
+                    return notAsked();
                 }
             }
             if (!firstWords.checked) {
@@ -1021,8 +1038,10 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
         }
         // The model is told which file the job really has, so it never says the computer has one it was not given
         if (!started.ok || looked !== undefined || resentEarlier || !context.origin) return answer;
-        for (const ref of entry.payload?.files ?? []) if (sentNow.includes(ref)) (context.attached!.given ??= new Set()).add(ref);
-        return { ...answer, note: `${String(answer.note ?? '')} ${filesGiven(entry.payload?.files ?? [], wanted, sentNow.length, context.attached?.count ?? 0)}` };
+        // A job made before may not have the file of this ask (Orbit says so): it is then not marked as given, so it is still sent to the job and never said to be there
+        const went = started.fileNotTaken ? [] : (entry.payload?.files ?? []);
+        for (const ref of went) if (sentNow.includes(ref)) (context.attached!.given ??= new Set()).add(ref);
+        return { ...answer, note: `${String(answer.note ?? '')} ${filesGiven(went, wanted, sentNow.length, context.attached?.count ?? 0)}` };
     };
     entry.inflight = go().finally(() => {
         delete entry.inflight;
@@ -1032,7 +1051,7 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
 
 
 /** An answer to a start, as one shape (`reason` and `app` when it is a no, `job` and `restoredFrom` when it is a yes). */
-type StartAnswer = { ok: boolean; reason: string; queued?: true; app?: string; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; earlier?: { id: string | null; status: string | null; attempt: string }; /** Orbit carried it on in the old job's conversation ("try again", piece 8). */ continued?: true; /** Orbit will not carry that job on (finding 6): why, and who or what ended it. Nothing was made. */ cannotContinue?: CannotContinue };
+type StartAnswer = { ok: boolean; reason: string; queued?: true; app?: string; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; earlier?: { id: string | null; status: string | null; attempt: string }; /** Orbit carried it on in the old job's conversation ("try again", piece 8). */ continued?: true; /** Orbit answered with a job made before, which does not have the file of this ask. */ fileNotTaken?: true; /** Orbit will not carry that job on (finding 6): why, and who or what ended it. Nothing was made. */ cannotContinue?: CannotContinue };
 
 /** What a started job was given of the person's files: the one that went, the ones that did not, and one that could not be given an id. */
 function filesGiven(given: string[], wanted: string[], attached: number, expected: number): string {

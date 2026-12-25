@@ -38,6 +38,8 @@ export interface LiveJobNow extends Attempt {
     starting?: boolean;
     /** The chat files the job was given and where each is: empty when none was. Absent from an older Orbit, and nothing is then said about files. */
     brought?: BroughtFile[];
+    /** It was given more files than `brought` keeps: that list is then never said to be all of them. */
+    broughtMore?: true;
     title: string;
     status: 'running' | 'waiting' | 'queued';
     queuedFor: string | null;
@@ -118,7 +120,7 @@ export function computerJobsNowOf(raw: unknown): ComputerJobsNow | null {
             ...attemptOf(job),
             ...(typeof job.screenHeldByPerson === 'boolean' ? { screenHeldByPerson: job.screenHeldByPerson } : {}),
             ...(job.starting === true && job.status === 'running' ? { starting: true } : {}),
-            ...(Array.isArray(job.brought) ? { brought: broughtOf(job.brought) } : {}),
+            ...(Array.isArray(job.brought) ? { brought: broughtOf(job.brought), ...(job.brought.length > FILES_MAX ? { broughtMore: true as const } : {}) } : {}),
             title,
             status: job.status,
             queuedFor: text(job.queuedFor, 20),
@@ -241,7 +243,7 @@ function broughtWords(job: LiveJobNow): string {
         names('copying') ? ` Still being copied to its computer, not there yet: ${names('copying')}.` : '',
         names('failed') ? ` Could not be copied, so its computer does not have: ${names('failed')}.` : '',
     ];
-    return `${parts.join('')} It was given no other file of theirs.`;
+    return `${parts.join('')} ${job.broughtMore ? 'It was given more files of theirs than are listed here.' : 'It was given no other file of theirs.'}`;
 }
 
 /** The same for a job that ended: which of their files it had, and which never reached it. */
