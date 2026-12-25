@@ -159,6 +159,8 @@
     // The page this screen has asked for: its size stays for as long as it is shown (the keyboard never resizes it)
     let pageAsked: { brickId: string; width: number; height: number } | undefined;
     let pageRun = 0;
+    /** The browser may still fill the screen: from the moment the page is asked for until the computer says its own layout is back. */
+    let pageFull = false;
     let pageKeep: ReturnType<typeof setInterval> | undefined;
     // One call at a time, in the order they were made: an "off" is never overtaken by an earlier "on"
     let pageCalls: Promise<unknown> = Promise.resolve();
@@ -167,6 +169,7 @@
         if (pageAsked && (!on || pageAsked.brickId !== brickId)) endPage(inControl);
         if (!on || pageAsked || !measured) return;
         pageAsked = { brickId, width: Math.round(spaceWide), height: Math.round(spaceHigh) };
+        pageFull = true;
         const run = ++pageRun;
         keepPage(run);
         pageKeep = setInterval(() => keepPage(run), PAGE_KEEP_MS);
@@ -195,7 +198,13 @@
         phoneArea = null;
         pageRun += 1;
         if (pageKeep !== undefined) clearInterval(pageKeep);
-        if (asked && tell) pageCalls = pageCalls.then(() => hidePhonePage(asked.brickId));
+        // A hand back puts the layout back by itself. Else it counts as filling the screen until the computer says it does not
+        if (!tell) pageFull = false;
+        const run = pageRun;
+        if (asked && tell)
+            pageCalls = pageCalls.then(async () => {
+                if ((await hidePhonePage(asked.brickId)) && run === pageRun) pageFull = false;
+            });
     }
     onMount(() => {
         const turned = handheld ? window.matchMedia?.("(orientation: landscape) and (max-height: 500px)") : undefined;
@@ -265,21 +274,19 @@
     /** The phone page fills the screen, where the browser has no address bar for keys to reach: Orbit opens the address. */
     function openOnPhonePage() {
         const typed = address.trim();
-        const url = webAddress(typed);
         addressBox?.blur();
         if (!typed) return;
-        if (!url) {
-            warningMessageStore.addWarningMessage($LL.chat.brick.browser.notAnAddress());
-            return;
-        }
-        void openPhoneAddress(brick.id, url).then((opened) => {
+        const brickId = brick.id;
+        // After the calls already on their way: the phone page is on before it is asked to open something in it
+        pageCalls = pageCalls.then(async () => {
+            const opened = await openPhoneAddress(brickId, webAddress(typed));
             if (gone) return;
             if (!opened) warningMessageStore.addWarningMessage($LL.chat.brick.browser.openFailed());
             readPageSoon();
         });
     }
     function goToAddress() {
-        if (pageAsked) return openOnPhonePage();
+        if (pageFull) return openOnPhonePage();
         // Not connected yet, or the connection dropped: what was typed stays for when it is back
         if (!screenLive) return;
         const strokes = keysForAddress(address);

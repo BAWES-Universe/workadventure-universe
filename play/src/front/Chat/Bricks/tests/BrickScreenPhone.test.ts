@@ -329,8 +329,15 @@ describe("a website as a phone page (items 26 and 27)", () => {
         await type("example.com/a");
         expect(game.openBrickAddress).toHaveBeenCalledWith(BRICK, "https://example.com/a");
         await type("how to bake bread");
-        expect(game.openBrickAddress).toHaveBeenCalledTimes(1);
-        expect(get(warningMessageStore)).not.toHaveLength(0);
+        expect(game.openBrickAddress).toHaveBeenLastCalledWith(BRICK, "https://www.google.com/search?q=how%20to%20bake%20bread");
+        // "Whole screen" asked for and not answered: the browser still fills the screen, so still no key
+        game.hideBrickPhonePage.mockReturnValue(Promise.reject(new Error("away")));
+        find("brickScreenMore")?.click();
+        await settle();
+        find("brickScreenWholeScreen")?.click();
+        await settle();
+        await type("example.org");
+        expect(game.openBrickAddress).toHaveBeenLastCalledWith(BRICK, "https://example.org/");
         expect(viewer.key).not.toHaveBeenCalled();
     });
 

@@ -225,11 +225,13 @@ export async function showPhonePage(
 }
 
 /** Back to the computer's own layout. A failure is left to the computer, which puts it back by itself. */
-export async function hidePhonePage(brickId: string): Promise<void> {
+export async function hidePhonePage(brickId: string): Promise<boolean> {
     try {
         await botApiService.hideBrickPhonePage(brickId);
+        return true;
     } catch (error) {
         console.warn("Could not put a Brick's browser back to its own layout", error);
+        return false;
     }
 }
 

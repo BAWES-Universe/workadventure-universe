@@ -50,15 +50,17 @@ export function keysForAddress(address: string): KeyStroke[] {
     ];
 }
 
-/** What was typed as a web address: a site's name or a whole http(s) link. Null for anything else. */
-export function webAddress(typed: string): string | null {
+/** Words that are no address are searched for, with the search the computer's own Home page uses. */
+const SEARCH = "https://www.google.com/search?q=";
+
+/** What was typed as the address to open: a whole http(s) link, a site's name, or else a search for the words. */
+export function webAddress(typed: string): string {
     const said = typed.trim();
-    const whole = /^https?:\/\//i.test(said) ? said : /^[^\s/:?#]+\.[^\s.]/.test(said) && !/\s/.test(said) ? `https://${said}` : null;
-    if (!whole) return null;
+    const whole = /^https?:\/\//i.test(said) ? said : /^[^\s/:?#]+\.[^\s.]/.test(said) && !/\s/.test(said) ? `https://${said}` : "";
     try {
         return new URL(whole).href;
     } catch {
-        return null;
+        return SEARCH + encodeURIComponent(said);
     }
 }
 
