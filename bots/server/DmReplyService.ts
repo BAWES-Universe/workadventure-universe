@@ -16,6 +16,7 @@ import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
+import { heldAsked } from '../ai/BrickSkills';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
@@ -997,6 +998,8 @@ export class DmReplyService extends BaseBehavior {
                 // Inspect only the words actually kept by the delivery callback, after any edits to the outgoing reply.
                 const wasKept = kept;
                 keep(...args);
+                // A question about a held call reached them: a yes they send from now on can answer it
+                if (!wasKept && kept && args[0]) heldAsked(turnMemory?.skillHeld, 'dm');
                 if (!wasKept && kept && args[0] && !hooks.note && turnMemory?.computerConfirmations === confirmations) {
                     // A card that asks “Start a new job?” is answered by a typed yes after it as well as by its tap, but only once the CARD is in the chat (`newJobDelivered`, called by the bridge after
                     // the card was sent): the words alone are no offer

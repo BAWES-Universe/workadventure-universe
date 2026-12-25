@@ -1471,6 +1471,7 @@ export class PersistentMemory extends ConversationMemory {
                 importantEvents: memory.relationship.importantEvents.map(e => ({ ...e })),
             },
             pendingMedia: memory.pendingMedia ? memory.pendingMedia.map(item => ({ ...item })) : [],
+            ...(memory.skillHeld ? { skillHeld: memory.skillHeld.map(one => ({ ...one })) } : {}),
             // The turn being answered belongs to the chat it is in, never to a copy in another one
             pendingArtifacts: undefined,
             pendingBricks: undefined,

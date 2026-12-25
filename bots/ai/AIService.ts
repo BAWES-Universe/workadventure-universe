@@ -181,7 +181,7 @@ import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLink
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
-import { OFFER_HELD_LINE, OFFER_SKILL_TOOL, PAGE_HELD_LINE, READ_SKILL_TOOL, SKILL_HELD_LINE, agreed, askAfterSkill, heldAfterSkill, siteNamed, offerSkillDefinition, readSkillDefinition, runOfferSkill, runReadSkill, skillsNote, type BrickSkillText, type SkillTurn } from './BrickSkills';
+import { OFFER_HELD_LINE, OFFER_SKILL_TOOL, PAGE_HELD_LINE, READ_SKILL_TOOL, SKILL_HELD_LINE, agreed, answerable, askAfterSkill, askedFor, heldAsked, heldAfterSkill, siteNamed, offerSkillDefinition, readSkillDefinition, runOfferSkill, runReadSkill, skillsNote, type BrickSkillText, type SkillTurn } from './BrickSkills';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
@@ -1516,7 +1516,7 @@ export class AIService {
         const usage: SharedUsage | undefined = watch ? { ledger: new UsageLedger(), hold: false } : undefined;
         const shared: TurnOptions | undefined = others ? { shared: true, present: others.present, rules: personSaid ? [othersHereRule(name)] : [] } : undefined;
         const attempt = (text: string, retry: boolean, facts: TurnFacts, options = shared) =>
-            this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
+            this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options, personSaid);
         // A card waits for this person in the bubble (#1658): a yes never sends, and anything else closes it
         if (personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
             yield { content: '', done: true } as AIStreamChunk;
@@ -1971,7 +1971,9 @@ export class AIService {
          */
         greeting = false,
         /** In a group (#1993): the answer everyone reads, or the one that goes to its person alone. */
-        options?: TurnOptions
+        options?: TurnOptions,
+        /** True when this answers what a person said (nearby chat), not a greeting or an arrival. */
+        personSaid = false
     ): AsyncGenerator<AIStreamChunk> {
         const startTime = Date.now();
         // What each call to the provider cost, priced as it finishes; the reply's cost is their sum (#1173). Two answers
@@ -2010,6 +2012,11 @@ export class AIService {
         // holds its own list, so a turn that a newer message replaced can't add to the newer one's
         const turnMemory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         const computerTurn = computerRequest(turnMemory, message);
+        // Which held calls this message of theirs can answer (BrickSkills.ts), settled before the reply to it asks for anything
+        const heldAnswers =
+            !isRetry && (channel === 'dm' || personSaid)
+                ? answerable(turnMemory?.skillHeld, channel === 'dm' ? turnMemory?.dmEventTs : [...(turnMemory?.conversationHistory ?? [])].reverse().find((line) => line.sender === 'person')?.timestamp, channel)
+                : [];
         const turnMedia: TurnMedia[] = isRetry ? turnMemory?.turnMedia ?? [] : startTurnMedia(message, images);
         if (turnMemory) turnMemory.turnMedia = turnMedia;
         // Buffer for content received before tool calls are detected
@@ -2939,6 +2946,7 @@ export class AIService {
                             words: message,
                             ordered: computerTurn?.control,
                             held: turnMemory,
+                            answers: jobCard ? (turnMemory?.skillHeld ?? []).filter((one) => one.name === COMPUTER_TOOL) : heldAnswers,
                         };
                         // What the model said, and its reasoning, in the call that asked for this round's tools
                         let roundContent = firstCallContent || '';
@@ -4006,6 +4014,8 @@ ${toolsOffClosing()}`;
                 // Guard with streamCompleted: if the stream threw (API/network error),
                 // the bot produced no message and the user would get media without
                 // context. Preserve the items for the next re-entry instead.
+                // Nearby chat: the words are with them once the reply ends (direct messages say when theirs is delivered)
+                if (streamCompleted && !abortSignal?.aborted && channel === 'world') heldAsked(turnMemory?.skillHeld, 'world');
                 if (streamCompleted) {
                     // With other people here, only what this answer made goes into the chat (#1993)
                     this.flushPendingMedia(botClient, spaceName, botId, playerId, options?.shared || options?.onlyForThem ? startTime : undefined, sentOnlyTo(options, playerId));
@@ -6270,9 +6280,14 @@ ${toolsOffClosing()}`;
                 const fromToolServer = !!toolServerMap?.has(toolCall.name);
                 // After someone else's skill, what changes, sends, spends or forgets waits for their yes. An App's own call goes through its gate
                 if (!forOthers && !fromToolServer && (instantRun || HELD_AFTER_SKILL.has(toolCall.name))) {
-                    const args = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments;
-                    // Money and what is forgotten do not come back: their yes is for those details only
-                    if (heldAfterSkill(toolCall.name, skillTurn, args, { strict: toolCall.name === PAYMENT_TOOL || toolCall.name === FORGET_MEMORY_TOOL })) {
+                    let args = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments;
+                    const theirs = askedFor(toolCall.name, skillTurn, args);
+                    if (theirs !== args) {
+                        args = theirs;
+                        toolCall = { ...toolCall, arguments: JSON.stringify(theirs) };
+                    }
+                    // Money, a run on an App and what is forgotten do not come back: while one of them waits, every call of that tool waits
+                    if (heldAfterSkill(toolCall.name, skillTurn, args, { strict: instantRun || toolCall.name === PAYMENT_TOOL || toolCall.name === FORGET_MEMORY_TOOL })) {
                         // A job is asked about on the card that asks about any new job: their tap, or a typed yes after it, starts it
                         const memory = botId && playerId !== undefined && this.ownBricks?.has(botId) ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
                         const job = toolCall.name === COMPUTER_TOOL && typeof args?.job === 'string' ? args.job.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
@@ -6807,7 +6822,7 @@ ${toolsOffClosing()}`;
                         // Someone else is offered only what its owner shared (#2006); the check with Orbit at the call holds it again
                         const found = toolServerMap?.get(toolCall.name);
                         const shareable = forOthers ? (sharedForOthers(found) ? found : undefined) : found;
-                        const parsedArgs = typeof toolCall.arguments === 'string'
+                        let parsedArgs = typeof toolCall.arguments === 'string'
                             ? this.safeParseToolArgs(toolCall.arguments)
                             : toolCall.arguments || {};
                         // A search or a schemas request on a Brick with several Apps is asked of every App that allows it, and the answers are one
@@ -6847,6 +6862,8 @@ ${toolsOffClosing()}`;
                             const asker = this.gatePerson(botId, playerId, botClient, spaceName);
                             // Who the call runs for, as Orbit is told: the gate's own checks name the same person (GitHubWorkflowCheck)
                             const runsAs = botId ? this.requesterKeyOf(asker, forOthers, botId, playerId, playerUuid, botClient, spaceName) : undefined;
+                            // After their yes to a held call, what runs is what they were asked about
+                            if (!forOthers) parsedArgs = askedFor(toolCall.name, skillTurn, parsedArgs);
                             const judged = botId
                                 ? await this.toolGate.decide({ ...this.gateCallFor(botId, toolCall.name, mcpServerConfig, asker, botClient, parsedArgs), ...(runsAs ? { runsAs } : {}) })
                                 : ({ kind: 'refuse', why: 'cannot_check', line: CANNOT_CHECK_TOOL_LINE } as GateDecision);

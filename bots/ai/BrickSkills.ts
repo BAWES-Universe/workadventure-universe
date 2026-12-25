@@ -4,6 +4,7 @@
  * else wrote has been read, nothing that changes, sends, spends or forgets is done in that reply without the person's OK.
  * Skills are their owner's: nobody else in a chat is told of them or reads them.
  */
+import { createHash } from 'node:crypto';
 import { domainToUnicode } from 'node:url';
 import { plainWords } from './ComputerTryAgain';
 import { stableJson } from './InstantTools';
@@ -30,8 +31,8 @@ export interface SkillTurn {
     words?: string;
     /** Their yes answered the card about one tool (Start a new job): it lets that one through and nothing else. */
     only?: string;
-    /** What waited when their message came: a yes is for one of these, never for something asked about in this very reply. */
-    before?: HeldCall[];
+    /** What their message can answer (`answerable`): a yes is for one of these, never for something asked about in this very reply. */
+    answers?: HeldCall[];
     /** The control their own words ordered (stop, pause, cancel): that one is theirs, not a skill's, and is not held. */
     ordered?: string;
     /** Tools let through by that yes in this reply: one call each, so a second one asks again. */
@@ -45,8 +46,68 @@ export interface HeldCall {
     name: string;
     args: string;
     until: number;
+    /** When the reply that asked reached them, and in which chat. Without it nothing can answer it. */
+    askedAt?: number;
+    via?: HeldChat;
+    /** Their next message after the question has come: only asking again lets a yes reach it. */
+    closed?: boolean;
 }
+export type HeldChat = 'dm' | 'world';
 const HELD_MS = 30 * 60_000;
+/** The longest details kept as they are; longer ones are kept as their fingerprint and run only when asked for word for word. */
+const HELD_ARGS_MAX = 32_000;
+const REFUSAL = /^(?:no|nope|don ?t|do not|stop|cancel|never|لا|لأ|وقف)(?: |$)/;
+
+function argsKey(args: unknown): string {
+    const text = stableJson(args ?? {});
+    return text.length > HELD_ARGS_MAX ? `sha256:${createHash('sha256').update(text).digest('hex')}` : text;
+}
+
+/**
+ * Called when a message of theirs arrives, before the reply to it: which held calls it can answer. Only the message that follows the
+ * question can, sent after the question reached them, in the chat it was asked in; whatever it says, the chance is then used. A question
+ * that never reached them cannot be answered. Everything stays held.
+ */
+export function answerable(held: HeldCall[] | undefined, sentAt: number | undefined, via: HeldChat, now = Date.now()): HeldCall[] {
+    const answers: HeldCall[] = [];
+    for (const one of held ?? []) {
+        if (one.closed || one.until <= now) continue;
+        if (one.askedAt === undefined) one.closed = true;
+        else if (sentAt !== undefined && sentAt > one.askedAt && one.via === via) {
+            one.closed = true;
+            answers.push(one);
+        }
+        // Else their message was sent before the question reached them: the next one may still answer it
+    }
+    return answers;
+}
+
+/** The reply that asks has reached them: what was held in it can be answered from now on. */
+export function heldAsked(held: HeldCall[] | undefined, via: HeldChat, at = Date.now()): void {
+    for (const one of held ?? []) {
+        if (one.closed || one.askedAt !== undefined) continue;
+        one.askedAt = at;
+        one.via = via;
+    }
+}
+
+/** The held calls of this tool their yes is for now. */
+function answeredNow(name: string, turn: SkillTurn, held: HeldCall[]): HeldCall[] {
+    if (!turn.yes || (turn.only && turn.only !== name)) return [];
+    return (turn.answers ?? []).filter((one) => one.name === name && held.includes(one));
+}
+
+/**
+ * The details to run a call with. After their yes to a held call it is the one they were asked about that runs: a model that words it
+ * differently the second time changes nothing.
+ */
+export function askedFor<T>(name: string, turn: SkillTurn | undefined, args: T): T {
+    if (!turn || turn.ordered === name) return args;
+    const waiting = answeredNow(name, turn, turn.held?.skillHeld ?? []);
+    const given = argsKey(args);
+    if (!waiting.length || waiting.some((one) => one.args === given) || waiting[0].args.startsWith('sha256:')) return args;
+    return JSON.parse(waiting[0].args) as T;
+}
 
 /** A skill the Brick wants to keep, shown to its owner as a card (Save skill, Change, No). */
 export interface SkillOffer {
@@ -83,18 +144,16 @@ export function agreed(words: string): boolean {
 
 /**
  * Whether this call waits for their yes. After someone else's skill it does. What was held keeps waiting, as that very call, so that a
- * later reply cannot run it without a yes while anything else they ask for themselves goes on as always. One yes lets one call through
- * for each that waited when it came. `strict` is for what cannot be taken back (paying, forgetting, a tool nobody reviewed): there the
- * yes is for the same details only, and while one waits, any call of that tool waits.
+ * later reply cannot run it without a yes while anything else they ask for themselves goes on as always. One yes lets through one call,
+ * with the details they were asked about, for each call that yes can answer. `strict` is for what cannot be taken back (paying,
+ * forgetting, a tool nobody reviewed): while one waits, any call of that tool waits.
  */
 export function heldAfterSkill(name: string, turn: SkillTurn | undefined, args: unknown = {}, { strict = false, now = Date.now() } = {}): boolean {
     if (!turn || turn.ordered === name) return false;
-    const asked = stableJson(args ?? {});
+    const asked = argsKey(args);
     let held = (turn.held?.skillHeld ?? []).filter((one) => one.until > now);
-    turn.before ??= held;
     const same = held.find((one) => one.name === name && one.args === asked);
-    const answered = turn.yes && (!turn.only || turn.only === name) ? turn.before.filter((one) => one.name === name && held.includes(one)) : [];
-    const passes = answered.find((one) => one.args === asked) ?? (strict ? undefined : answered[0]);
+    const passes = answeredNow(name, turn, held).find((one) => one.args === asked);
     if (passes) {
         held = held.filter((one) => one !== passes);
         if (turn.held) turn.held.skillHeld = held;
@@ -103,6 +162,13 @@ export function heldAfterSkill(name: string, turn: SkillTurn | undefined, args: 
     }
     const holds = turn.otherRead || !!same || !!turn.released?.has(name) || (strict && held.some((one) => one.name === name));
     if (holds && !same) held = [...held, { name, args: asked, until: now + HELD_MS }];
+    // Tried again, so the reply asks again; unless what they just said was no
+    else if (same && !REFUSAL.test(plainWords(turn.words ?? '').trim())) {
+        same.until = now + HELD_MS;
+        same.closed = false;
+        delete same.askedAt;
+        delete same.via;
+    }
     if (turn.held) turn.held.skillHeld = held;
     return holds;
 }
@@ -118,9 +184,13 @@ export function siteNamed(address: string, words: string): boolean {
     } catch {
         return false;
     }
-    // An email address names a person, not a site
-    const spoken = words.toLowerCase().replace(/[\p{L}\p{M}\p{N}._%+-]+@[\p{L}\p{M}\p{N}.-]+/gu, ' ');
-    const named = spoken.match(/(?:[\p{L}\p{M}\p{N}-]+\.)+(?:xn--[a-z0-9-]+|[\p{L}\p{M}]{2,})/gu) ?? [];
+    // Read a word at a time, and no word longer than an address: a long run of letters and dots would take seconds to search
+    const named = words
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((word) => word.length <= 300)
+        // An email address names a person, not a site
+        .flatMap((word) => word.replace(/[\p{L}\p{M}\p{N}._%+-]+@[\p{L}\p{M}\p{N}.-]+/gu, ' ').match(/(?:[\p{L}\p{M}\p{N}-]+\.)+(?:xn--[a-z0-9-]+|[\p{L}\p{M}]{2,})/gu) ?? []);
     const hosts = [host, domainToUnicode(host)];
     return named.some((site) => {
         const bare = site.replace(/^www\./, '');

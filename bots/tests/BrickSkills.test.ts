@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { agreed, askAfterSkill, heldAfterSkill, runOfferSkill, runReadSkill, siteNamed, skillsNote, SKILLS_PREFACE, type HeldCall, type SkillTurn } from '../ai/BrickSkills';
+import { agreed, answerable, askAfterSkill, askedFor, heldAfterSkill, heldAsked, runOfferSkill, runReadSkill, siteNamed, skillsNote, SKILLS_PREFACE, type HeldCall, type SkillTurn } from '../ai/BrickSkills';
+import { MemoryStorage } from '../memory/MemoryStorage';
 import { ModelTaskRunner } from '../server/BrickTaskModel';
 import { BrickSkillChecks, CHECK_PART_CHARS, checkParts, type SkillCheckDeps, type SkillCheckWork } from '../server/BrickSkillChecks';
 
@@ -79,20 +80,70 @@ describe('what waits for their yes', () => {
         expect(heldAfterSkill('set_goal', later(memory), {})).toBe(false);
     });
 
-    it('lets one call through for one yes, also when the skill is read again on the way', () => {
+    // The reply that asks reaches them, and their next message comes: what that message can answer
+    let clock = 0;
+    const nextMessage = (memory: { skillHeld?: HeldCall[] }) => {
+        heldAsked(memory.skillHeld, 'dm', (clock += 10));
+        return answerable(memory.skillHeld, (clock += 10), 'dm');
+    };
+    const yesTurn = (memory: { skillHeld?: HeldCall[] }, more: Partial<SkillTurn> = {}) => later(memory, { yes: true, words: 'yes', answers: nextMessage(memory), ...more });
+
+    it('lets one call through for one yes, and runs it as they were asked about it', () => {
         const memory: { skillHeld?: HeldCall[] } = {};
         expect(heldAfterSkill('set_goal', { ...read, held: memory }, { what: 'a' })).toBe(true);
-        const yes = later(memory, { otherRead: true, yes: true });
-        expect(heldAfterSkill('set_goal', yes, { what: 'a, reworded' })).toBe(false);
+        const yes = yesTurn(memory, { otherRead: true });
+        const run = askedFor('set_goal', yes, { what: 'a, reworded' });
+        expect(run).toEqual({ what: 'a' });
+        expect(heldAfterSkill('set_goal', yes, run)).toBe(false);
         // A second one on the same yes asks again, whatever it asks for
-        expect(heldAfterSkill('set_goal', yes, { what: 'b' })).toBe(true);
+        expect(heldAfterSkill('set_goal', yes, askedFor('set_goal', yes, { what: 'b' }))).toBe(true);
     });
 
     it('never lets a yes through for what was only asked about in the same reply', () => {
         const memory: { skillHeld?: HeldCall[] } = {};
-        const turn = later(memory, { otherRead: true, yes: true });
+        const turn = later(memory, { otherRead: true, yes: true, answers: [] });
         expect(heldAfterSkill('forget_memory', turn, { what: 'a' })).toBe(true);
-        expect(heldAfterSkill('forget_memory', turn, { what: 'a' })).toBe(true);
+        expect(heldAfterSkill('forget_memory', turn, askedFor('forget_memory', turn, { what: 'a' }))).toBe(true);
+    });
+
+    it('gives the question one message: after a no or another subject, a later yes does not reach it', () => {
+        for (const words of ['no', 'what is on my calendar']) {
+            const memory: { skillHeld?: HeldCall[] } = {};
+            expect(heldAfterSkill('forget_memory', { ...read, held: memory }, { what: 'a' })).toBe(true);
+            nextMessage(memory);
+            const yes = yesTurn(memory);
+            expect(heldAfterSkill('forget_memory', yes, askedFor('forget_memory', yes, { what: 'a' })), words).toBe(true);
+            // Tried again, so that reply asked again: their yes to it runs it
+            const again = yesTurn(memory);
+            expect(heldAfterSkill('forget_memory', again, { what: 'a' }), words).toBe(false);
+        }
+    });
+
+    it('does not ask again in the reply to a no', () => {
+        const memory: { skillHeld?: HeldCall[] } = {};
+        expect(heldAfterSkill('set_goal', { ...read, held: memory }, { what: 'a' })).toBe(true);
+        expect(heldAfterSkill('set_goal', later(memory, { words: "No, don't", answers: nextMessage(memory) }), { what: 'a' })).toBe(true);
+        expect(heldAfterSkill('set_goal', yesTurn(memory), { what: 'a' })).toBe(true);
+    });
+
+    it('takes no yes sent before the question reached them, at an unknown time, or in another chat', () => {
+        const ask = () => {
+            const memory: { skillHeld?: HeldCall[] } = {};
+            expect(heldAfterSkill('make_payment', { ...read, held: memory }, { amount: 5 })).toBe(true);
+            return memory;
+        };
+        const early = ask();
+        heldAsked(early.skillHeld, 'dm', 100);
+        expect(answerable(early.skillHeld, 90, 'dm')).toEqual([]);
+        expect(answerable(early.skillHeld, undefined, 'dm')).toEqual([]);
+        expect(answerable(early.skillHeld, 110, 'world')).toEqual([]);
+        // The first message they send after seeing it still answers
+        expect(answerable(early.skillHeld, 120, 'dm')).toHaveLength(1);
+        // A question that never reached them is answered by nothing
+        const unsent = ask();
+        expect(answerable(unsent.skillHeld, 1_000, 'dm')).toEqual([]);
+        heldAsked(unsent.skillHeld, 'dm', 2_000);
+        expect(answerable(unsent.skillHeld, 3_000, 'dm')).toEqual([]);
     });
 
     it('takes a yes for paying or forgetting as being for those details only, and holds other details too', () => {
@@ -100,8 +151,12 @@ describe('what waits for their yes', () => {
         const strict = { strict: true };
         expect(heldAfterSkill('make_payment', { ...read, held: memory }, { amount: 5 }, strict)).toBe(true);
         expect(heldAfterSkill('make_payment', later(memory), { amount: 6 }, strict)).toBe(true);
-        expect(heldAfterSkill('make_payment', later(memory, { yes: true }), { amount: 7 }, strict)).toBe(true);
-        expect(heldAfterSkill('make_payment', later(memory, { yes: true }), { amount: 5 }, strict)).toBe(false);
+        const yes = yesTurn(memory);
+        // What they were asked about first is what their yes runs, never an amount they were not asked about
+        const run = askedFor('make_payment', yes, { amount: 7 });
+        expect(run).toEqual({ amount: 5 });
+        expect(heldAfterSkill('make_payment', yes, { amount: 7 }, strict)).toBe(true);
+        expect(heldAfterSkill('make_payment', yes, run, strict)).toBe(false);
     });
 
     it('takes a yes to the new-job card as being for the job alone', () => {
@@ -109,9 +164,31 @@ describe('what waits for their yes', () => {
         const first = { ...read, held: memory };
         expect(heldAfterSkill('use_computer', first, {})).toBe(true);
         expect(heldAfterSkill('set_goal', first, {})).toBe(true);
-        const tap = later(memory, { yes: true, only: 'use_computer' });
+        const tap = later(memory, { yes: true, only: 'use_computer', answers: (memory.skillHeld ?? []).filter((one) => one.name === 'use_computer') });
         expect(heldAfterSkill('set_goal', tap, {})).toBe(true);
         expect(heldAfterSkill('use_computer', tap, {})).toBe(false);
+    });
+
+    it('keeps very long details as a fingerprint, run only when asked for word for word', () => {
+        const memory: { skillHeld?: HeldCall[] } = {};
+        const long = { text: 'x'.repeat(40_000) };
+        expect(heldAfterSkill('make_artifact', { ...read, held: memory }, long)).toBe(true);
+        expect(memory.skillHeld?.[0].args.length).toBeLessThan(100);
+        const yes = yesTurn(memory);
+        expect(askedFor('make_artifact', yes, { text: 'short' })).toEqual({ text: 'short' });
+        expect(heldAfterSkill('make_artifact', yes, long)).toBe(false);
+    });
+
+    it('keeps what waits across a restart', () => {
+        const memory: { skillHeld?: HeldCall[] } = {};
+        expect(heldAfterSkill('forget_memory', { ...read, held: memory }, { what: 'a' })).toBe(true);
+        const storage = new MemoryStorage({ saveInterval: 60_000, maxRetries: 1 }) as unknown as {
+            serializeMemory(one: unknown): unknown;
+            deserializeMemory(one: unknown): { skillHeld?: HeldCall[] };
+        };
+        const stored = storage.serializeMemory({ userUuid: 'u', personalInfo: { facts: new Map() }, emotions: {}, conversationHistory: [], relationship: {}, skillHeld: memory.skillHeld });
+        const back = storage.deserializeMemory(JSON.parse(JSON.stringify(stored)));
+        expect(back.skillHeld).toEqual(memory.skillHeld);
     });
 
     it('stops waiting after a while, and never holds the stop they ordered themselves', () => {
@@ -131,6 +208,13 @@ describe('what waits for their yes', () => {
         const turn: SkillTurn = { otherRead: false };
         await runReadSkill({ name: 'check-supplier-invoices' }, { botId: 'b', skills: SKILLS, orbit: (async () => ({ text: 'x', files: [], third: true })) as never, turn });
         expect(turn.otherRead).toBe(true);
+    });
+
+    it('searches a very long message for a site at once', () => {
+        const started = Date.now();
+        expect(siteNamed('https://example.com/a', `${'a.'.repeat(60_000)} see example.com`)).toBe(true);
+        expect(siteNamed('https://example.com/a', 'a-'.repeat(60_000))).toBe(false);
+        expect(Date.now() - started).toBeLessThan(1_000);
     });
 
     it('opens only a site the person named', () => {
