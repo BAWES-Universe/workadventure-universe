@@ -90,6 +90,8 @@ export interface BrickHandsOptions {
     scripts?: { measureSong: string; openPage: string };
     /** A later session: what was said and which files came or were made is read back from the record. */
     remembers?: boolean;
+    /** What was said in this chat before, when this loop begins in the middle of a conversation. */
+    history?: readonly Turn[];
     /** The file facts of earlier jobs for this person: what was put or made on the computer, where from, and what was measured. */
     earlier?: readonly RecordEntry[];
     /** Put before every step id: a server that takes a job up never uses an id an earlier one did. */
@@ -288,6 +290,8 @@ export class BrickHands {
     private holds = 0;
     /** The last message the loop has read, by its entry in the record: what `rest` covers. */
     private readUpTo = 0;
+    /** Why the model was last called: each step it leads to is counted under it. */
+    private doing = 'start';
     /** Words the chat would not take yet. While there are any, the work is not at rest. */
     private readonly unsent: Outgoing[] = [];
     private errors = 0;
@@ -307,6 +311,7 @@ export class BrickHands {
             this.known.push(found);
             this.measured.set(found.sha256, Promise.resolve(found));
         }
+        this.messages.push(...(options.history ?? []).map((turn) => ({ ...turn })));
         // One line a path: a page written thirty times is one file
         const files = new Map<string, string>();
         for (const e of options.earlier ?? []) {
@@ -347,6 +352,14 @@ export class BrickHands {
         this.wake();
         this.start();
         return message.id;
+    }
+
+    /** This server lets the job go: nothing more is said or done here, and nothing is written as finished. */
+    close(): void {
+        this.control = 'gone';
+        this.call.abort();
+        for (const wait of this.waits) wait.abort('gone');
+        this.wake();
     }
 
     /** Nothing more happens here: the job is another server's, it is over, or its record is full. */
@@ -622,7 +635,7 @@ export class BrickHands {
             if (this.halts !== halts || this.control !== 'go') throw new Interrupted();
             if (call?.left) throw new StepRefused('starting');
             try {
-                const step = await this.unlessPressed(this.options.computer.step(id, action));
+                const step = await this.unlessPressed(this.options.computer.step(id, action, this.doing));
                 this.starting = false;
                 // Asked for again while the first request is still on its way: it is not answered yet
                 if (step.state !== 'running' || (action.kind !== 'put' && action.kind !== 'setup') || Date.now() - since > wake) return step;
@@ -1636,6 +1649,7 @@ export class BrickHands {
             if ((this.control as string) !== 'go' && !(this.held && owed)) continue;
             const halts = this.halts;
             const askedHeld = this.held;
+            this.doing = purpose.replace(/ /g, '_');
             const answer = await this.ask(purpose);
             if (answer.cut) continue;
             if (answer.error) {

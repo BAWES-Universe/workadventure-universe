@@ -54,9 +54,9 @@ export class OrbitComputer implements StepComputer {
         this.generation = job.generation;
     }
 
-    async step(stepId: string, action: StepAction): Promise<ComputerStep> {
+    async step(stepId: string, action: StepAction, purpose?: string): Promise<ComputerStep> {
         const { status, data } = await this.orbit.computerHands(this.job.jobId, 'step', {
-            body: { epoch: this.job.epoch, generation: this.generation, stepId, action },
+            body: { epoch: this.job.epoch, generation: this.generation, stepId, action, ...(purpose ? { purpose } : {}) },
         });
         if (status === 200 && data.ok === true && data.step) return data.step as ComputerStep;
         const reason = REFUSALS.find((known) => known === data.reason);

@@ -1,0 +1,140 @@
+/** The host on the bot server: the job made at first need, what the bar's buttons do, finishing, and a restart. */
+import { existsSync } from 'node:fs';
+import { afterEach, describe, expect, it } from 'vitest';
+import { BrickHandsHost, type HandsJobRow, type HandsWhere, type HostOrbit } from '../../server/BrickHandsHost';
+import { model, orbit, sleep, type FakeOrbit } from './orbitHarness';
+
+const where: HandsWhere = { botId: 'b', matrixUserId: '@sara:x', room: '!dm:x', userId: 'u1' };
+const hosts: BrickHandsHost[] = [];
+afterEach(async () => {
+    for (const host of hosts.splice(0)) await host.stop();
+});
+
+/** The fake Orbit of the loop's tests, with the job routes the host uses. */
+function withJobs(fake: FakeOrbit) {
+    const actions: string[] = [];
+    let jobs = 0;
+    const o = Object.assign(fake, {
+        running: [] as HandsJobRow[],
+        startHandsJob: () => Promise.resolve({ ok: true as const, jobId: `job-0000000${++jobs}` }),
+        computerJobAction: (_bot: string, _job: string, body: Record<string, unknown>) => {
+            actions.push(String(body.action));
+            if (body.action === 'claim') {
+                if (body.seen !== 0 && body.seen !== fake.job.ownerEpoch) return Promise.resolve({ ok: false, reason: 'stale' });
+                if (body.seen !== 0) fake.job.ownerEpoch++;
+            }
+            if (body.action === 'finish') fake.job.status = 'done';
+            return Promise.resolve({ ok: true, epoch: fake.job.ownerEpoch });
+        },
+        handsRunningJobs: () => Promise.resolve(o.running),
+    }) satisfies HostOrbit;
+    return { o, actions, jobs: () => jobs };
+}
+
+function host(o: HostOrbit, run = 'r1') {
+    const scripted = model();
+    const sent: string[] = [];
+    const made = new BrickHandsHost({
+        orbit: o,
+        run,
+        brick: () => Promise.resolve({ model: scripted, chat: { say: (text) => void sent.push(text) } }),
+        timing: { watchMs: 1_000_000, restMs: 0, beatMs: 1_000_000, retryMs: 10 },
+    });
+    hosts.push(made);
+    return { host: made, model: scripted, sent };
+}
+
+const until = async (check: () => boolean) => {
+    for (let i = 0; i < 300 && !check(); i++) await sleep(20);
+    expect(check()).toBe(true);
+};
+
+describe('the host of the Brick’s own work', () => {
+    it('makes no job for talk, one at the first step that needs the computer, and finishes it once the work rests', async () => {
+        const { o, actions, jobs } = withJobs(orbit());
+        const h = host(o);
+        h.model.script.push(() => ({ content: 'Hello.' }));
+        await h.host.say(where, 'hi');
+        await until(() => h.sent.length === 1);
+        expect(jobs()).toBe(0);
+        h.model.script.push(
+            () => ({ calls: [['run', { command: 'touch built' }]] }),
+            () => ({ content: 'Built.' }),
+        );
+        await h.host.say(where, 'build it');
+        await until(() => h.sent.includes('Built.'));
+        expect(jobs()).toBe(1);
+        expect(existsSync(o.computer.path('built'))).toBe(true);
+        await sleep(50);
+        // What was said before the job existed is in its record
+        expect([...o.record.values()].filter((e) => e.kind === 'message').map((e) => e.data.text)).toEqual(['hi', 'build it']);
+        await h.host.tick();
+        expect(actions).toContain('finish');
+        expect(h.host.holds('b', '!dm:x')).toBe(false);
+    }, 30_000);
+
+    it('passes on a take over and a hand back pressed in the bar, once each', async () => {
+        const { o } = withJobs(orbit());
+        const h = host(o);
+        h.model.script.push(
+            () => ({ calls: [['run', { command: 'sleep 1; touch one' }]] }),
+            () => ({ calls: [['run', { command: 'touch two' }]] }),
+            () => ({ content: 'Both done.' }),
+        );
+        await h.host.say(where, 'do both');
+        await sleep(300);
+        o.job.control = 'person';
+        o.job.generation++;
+        await h.host.tick();
+        await h.host.tick();
+        await sleep(1200);
+        expect(existsSync(o.computer.path('two'))).toBe(false);
+        o.job.control = 'brick';
+        o.job.generation++;
+        await h.host.tick();
+        h.model.script.unshift(() => ({ calls: [['run', { command: 'touch two' }]] }));
+        await until(() => existsSync(o.computer.path('two')));
+    }, 30_000);
+
+    it('says it stopped when Stop ends the job, and makes a new job for what comes next', async () => {
+        const { o, jobs } = withJobs(orbit());
+        const h = host(o);
+        h.model.script.push(() => ({ calls: [['run', { command: 'sleep 2; touch late' }]] }));
+        await h.host.say(where, 'go');
+        await sleep(300);
+        o.job.status = 'stopped';
+        await h.host.tick();
+        expect(h.sent.join()).toMatch(/Stopped/);
+        expect(h.host.holds('b', '!dm:x')).toBe(false);
+        o.job.status = 'running';
+        h.model.script.push(
+            () => ({ calls: [['run', { command: 'touch next' }]] }),
+            () => ({ content: 'Done.' }),
+        );
+        await h.host.say(where, 'another thing');
+        await until(() => h.sent.includes('Done.'));
+        expect(jobs()).toBe(2);
+    }, 30_000);
+
+    it('takes up a job another server left, and answers in the chat it was asked in', async () => {
+        const fake = orbit();
+        const first = withJobs(fake);
+        const a = host(first.o);
+        a.model.script.push(
+            () => ({ calls: [['run', { command: 'sleep 0.5; touch built', background: true }]] }),
+            () => ({ content: 'On it.' }),
+        );
+        await a.host.say(where, 'build it');
+        await until(() => a.sent.includes('On it.'));
+        await a.host.stop();
+        expect(first.actions.at(-1)).toBe('release');
+        const b = host(first.o, 'r2');
+        first.o.running = [{ jobId: 'job-00000001', botId: 'b', asked: { matrixUserId: '@sara:x', room: '!dm:x', ownerEpoch: fake.job.ownerEpoch } }];
+        b.model.script.push(() => ({ content: 'Picking up.' }));
+        await b.host.tick();
+        expect(b.host.holds('b', '!dm:x')).toBe(true);
+        await b.host.say(where, 'how is it going?');
+        await until(() => b.sent.length > 0);
+        expect(JSON.stringify(b.model.seen[0])).toMatch(/build it/);
+    }, 30_000);
+});
