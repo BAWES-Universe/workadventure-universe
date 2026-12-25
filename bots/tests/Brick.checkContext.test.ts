@@ -128,6 +128,99 @@ it('requires an actual second read of that invoice from that App before announci
     expect(await model.run(run(), async () => true)).toMatchObject({ result: { kind: 'tell', records: { raised: [bill] } } });
 });
 
+it.each([
+    ['unpaid', 'due'],
+    ['failed', 'unpaid'],
+    ['bill', 'unpaid'],
+])('keeps what the model wrote when the App only has another word for owed, and keeps the App’s word: %s, %s', (said, app) => {
+    const row = { invoice_id: news.ref, status: app, date: at };
+    const result = decide({ ...proposed, raised: [{ ...news, state: said }], message: 'Zain, 40 KWD. Pay by Thursday.' }, run(), [JSON.stringify([row])]);
+    expect(result).toMatchObject({ kind: 'tell', message: 'Zain, 40 KWD. Pay by Thursday.', records: { raised: [{ ...news, state: app }] } });
+});
+
+const LATE = ['overdue', 'past_due', 'outstanding', 'declined', 'payment_declined'];
+
+it.each(LATE.flatMap((said) => [[said, 'unpaid'], [said, 'due']]))('still says a bill became %s when the App says %s as before', (said, app) => {
+    const row = { invoice_id: old.ref, status: app, date: at };
+    const told = checkpoint({ ...prior, state: 'unpaid', toldState: 'unpaid' });
+    const finish = { ...proposed, raised: [{ ...old, state: said }], message: `Zain is now ${said}.` };
+    for (const kind of ['watch', 'goal', 'schedule'] as const) {
+        const result = decide(finish, run({ kind, checkpoint: told }), [JSON.stringify([row])]);
+        expect(result).toMatchObject({ kind: 'tell', message: `Zain is now ${said}.`, records: { raised: [{ ...old, state: said }] } });
+    }
+});
+
+it.each(['overdue', 'declined', 'past_due', 'outstanding'])('takes a later receipt over a word for owed: %s', (said) => {
+    const receipt = { invoice_id: news.ref, status: 'paid', date: dueAt };
+    const result = decide({ ...proposed, raised: [{ ...news, state: said }], message: 'This bill is not paid.' }, run(), [JSON.stringify([receipt])]);
+    expect(result).toMatchObject({ message: 'A later receipt shows the payment was settled.', records: { raised: [{ ...news, state: 'paid' }] } });
+});
+
+it.each(['refunded', 'disputed', 'overdue', 'declined'])('never lets an older paid row speak over a newer one that says %s', (newer) => {
+    const rows = [{ invoice_id: old.ref, status: 'paid', date: at }, { invoice_id: old.ref, status: newer, date: dueAt }];
+    const told = run({ checkpoint: checkpoint({ ...prior, state: 'paid', toldState: 'paid' }) });
+    for (const check of [run(), told]) {
+        const result = decide({ ...proposed, raised: [{ ...old, state: newer }], message: 'Zain: ' + newer + '.' }, check, [JSON.stringify(rows)]);
+        expect(result).toMatchObject({ kind: 'tell', message: 'Zain: ' + newer + '.', records: { raised: [{ ...old, state: newer }] } });
+    }
+});
+
+it.each(['sent', 'unread', 'completed'])('keeps the paid row when a newer row of the invoice says %s, which is not about money', (word) => {
+    const rows = [{ invoice_id: old.ref, status: 'paid', date: at }, { invoice_id: old.ref, status: word, date: dueAt }];
+    const unpaid = { ...proposed, raised: [{ ...old, state: 'unpaid' }], message: 'Zain is not paid.' };
+    const told = run({ checkpoint: checkpoint({ ...prior, state: 'paid', toldState: 'paid' }) });
+    expect(decide(unpaid, told, [JSON.stringify(rows)])).toMatchObject({ kind: 'nothing_new' });
+    const fresh = decide(unpaid, run(), [JSON.stringify(rows)]);
+    expect(fresh).toMatchObject({ kind: 'tell', message: 'A later receipt shows the payment was settled.', records: { raised: [{ ...old, state: 'paid' }] } });
+});
+
+it.each(['Paid', 'SETTLED'])('reads a newer row that says %s whatever its capitals', (word) => {
+    for (const earlier of ['paid', 'failed']) {
+        const rows = [{ invoice_id: old.ref, status: earlier, date: at }, { invoice_id: old.ref, status: word, date: dueAt }];
+        const unpaid = { ...proposed, raised: [{ ...old, state: 'unpaid' }], message: 'Zain is not paid.' };
+        const state = word.toLowerCase();
+        const told = run({ checkpoint: checkpoint({ ...prior, state, toldState: state }) });
+        expect(decide(unpaid, told, [JSON.stringify(rows)])).toMatchObject({ kind: 'nothing_new' });
+        expect(decide(unpaid, run(), [JSON.stringify(rows)])).toMatchObject({ message: 'A later receipt shows the payment was settled.', records: { raised: [{ ...old, state }] } });
+    }
+});
+
+// "succeeded" says one action worked (a part payment, a reminder sent), not that the bill is cleared
+it.each(['unpaid', 'overdue'])('never calls an %s bill settled because a later row of it says succeeded', (said) => {
+    const rows = [{ invoice_id: old.ref, status: 'unpaid', date: at }, { invoice_id: old.ref, status: 'succeeded', date: dueAt }];
+    const result = decide({ ...proposed, raised: [{ ...old, state: said }], message: `Zain is ${said}.` }, run(), [JSON.stringify(rows)]);
+    expect(result).toMatchObject({ kind: 'tell', message: `Zain is ${said}.`, records: { raised: [{ ...old, state: said }] } });
+});
+
+it('keeps the paid row when a newer row of the invoice says succeeded', () => {
+    const rows = [{ invoice_id: old.ref, status: 'paid', date: at }, { invoice_id: old.ref, status: 'succeeded', date: dueAt }];
+    const unpaid = { ...proposed, raised: [{ ...old, state: 'unpaid' }], message: 'Zain is not paid.' };
+    const told = run({ checkpoint: checkpoint({ ...prior, state: 'paid', toldState: 'paid' }) });
+    expect(decide(unpaid, told, [JSON.stringify(rows)])).toMatchObject({ kind: 'nothing_new' });
+});
+
+it.each(['Refunded', 'partially refunded', 'charged_back', 'void', 'open', 'pending'])('lets no older paid row speak over a newer one that says %s', (word) => {
+    const rows = [{ invoice_id: old.ref, status: 'paid', date: at }, { invoice_id: old.ref, status: word, date: dueAt }];
+    const result = decide({ ...proposed, raised: [{ ...old, state: 'unpaid' }], message: 'Zain is not paid.' }, run(), [JSON.stringify(rows)]);
+    expect(result).toMatchObject({ kind: 'tell', message: 'Zain is not paid.', records: { raised: [{ ...old, state: 'unpaid' }] } });
+});
+
+it('leaves a word that is not about money alone, even beside a paid row', () => {
+    const order = { invoice_id: news.ref, status: 'paid', date: at };
+    const result = decide({ ...proposed, raised: [{ ...news, state: 'new' }], message: 'A new order came in.' }, run(), [JSON.stringify([order])]);
+    expect(result).toMatchObject({ kind: 'tell', message: 'A new order came in.', records: { raised: [{ ...news, state: 'new' }] } });
+});
+
+it.each([
+    ['failed', 'unpaid'],
+    ['due', 'unpaid'],
+    ['paid', 'settled'],
+])('stays quiet about what was told as %s when the model now says %s and the App has not changed', (told, said) => {
+    const row = { invoice_id: old.ref, status: told, date: at };
+    const check = run({ checkpoint: checkpoint({ ...prior, state: told, toldState: told }) });
+    expect(decide({ ...proposed, raised: [{ ...old, state: said }] }, check, [JSON.stringify([row])])).toMatchObject({ kind: 'nothing_new' });
+});
+
 it('does not take a partial empty receipt search for a lookup that found no later receipt', async () => {
     const bill = { ...news, state: 'failed' };
     const finish = { ...proposed, raised: [bill] };

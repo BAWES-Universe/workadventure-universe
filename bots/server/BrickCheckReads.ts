@@ -4,6 +4,17 @@ import { onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 /** Same scratch-space bound as the original tell-once guard. An overflow makes the read partial. */
 const SEEN_MAX = 600_000;
 type Payment = { at: number; state: string };
+const SETTLED = ['paid', 'settled', 'reversed'];
+/** The words of an App's row that may replace the model's. */
+const KNOWN = [...SETTLED, 'failed', 'unpaid', 'due'];
+/** The model's words that any of those replace. */
+const MATCHED = [...KNOWN, 'bill', 'payment_failed'];
+/** Worse than merely owed, so news of its own: only a settlement replaces these, never "unpaid" or "due". */
+const LATE = ['overdue', 'past_due', 'outstanding', 'declined', 'payment_declined'];
+/** Row words that say where money stands. A newer row with another word ("sent", "unread") says nothing about it. */
+const MONEY = new Set([...MATCHED, ...LATE, 'open', 'pending', 'processing', 'requires_action', 'requires_payment_method',
+    'partially_paid', 'refund_pending', 'refunded', 'partially_refunded', 'disputed', 'in_dispute', 'chargeback', 'charged_back', 'void',
+    'voided', 'canceled', 'cancelled', 'uncollectible', 'written_off']);
 type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; complete: boolean };
 const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|message|resource|order|alert|event|record|item|issue|task|ticket|external)_?(?:id|ids|ref|number))$/i;
 
@@ -41,9 +52,12 @@ function inspect(text: string, { ids, payments }: Read): 'ok' | 'partial' | 'fai
         const ref = row.invoiceId ?? row.invoice_id ?? row.paymentId ?? row.payment_id ?? row.id;
         const date = row.timestamp ?? row.created_at ?? row.date ?? row.at;
         const state = row.payment_status ?? row.status ?? row.state;
-        if (typeof ref !== 'string' || typeof date !== 'string' || typeof state !== 'string' || !['paid', 'settled', 'reversed', 'failed', 'unpaid', 'due'].includes(state)) continue;
+        if (typeof ref !== 'string' || typeof date !== 'string' || typeof state !== 'string') continue;
+        // "Paid" and "paid" are one word
+        const word = state.trim().toLowerCase().replace(/[\s-]+/g, '_');
+        if (!MONEY.has(word)) continue;
         const at = Date.parse(date);
-        if (Number.isFinite(at) && at > (payments.get(ref)?.at ?? -Infinity)) payments.set(ref, { at, state });
+        if (Number.isFinite(at) && at > (payments.get(ref)?.at ?? -Infinity)) payments.set(ref, { at, state: word });
     }
     return partial ? 'partial' : 'ok';
 }
@@ -87,7 +101,9 @@ export class CheckReads {
                 const payment = read.payments.get(actual.ref);
                 if (payment && (!latest || payment.at > latest.at)) latest = payment;
             }
-            if (latest && actual.state && ['bill', 'payment_failed', 'failed', 'unpaid', 'due', 'paid', 'settled', 'reversed'].includes(actual.state)) actual.state = latest.state;
+            // The newest dated row about money decides. A newer money word that may not replace the model's (a refund, a dispute) leaves
+            // it: an older row must never speak over that one
+            if (latest && KNOWN.includes(latest.state) && actual.state && (MATCHED.includes(actual.state) || (LATE.includes(actual.state) && SETTLED.includes(latest.state)))) actual.state = latest.state;
             return [{ original, actual }];
         });
     }

@@ -97,10 +97,14 @@ export class ModelTaskRunner implements BrickTaskModel {
             system: taskPrompt(run, { name: brick.name, instructions: brick.instructions }, (this.deps.now ?? (() => new Date()))(), { apps: !!apps }),
             user: 'Do this check now, then end it with finish_check.',
             tools,
-            maxSteps: TASK_MAX_STEPS,
+            maxSteps: run.maxRounds ?? TASK_MAX_STEPS,
             permit,
             runTool,
             final: FINISH_CHECK_TOOL,
+            // Something it still wanted to read was not: like a read that failed, the check is not complete
+            skipped: () => {
+                reads.incomplete = true;
+            },
             usage: { runId: run.runId, attempt: run.attempt, userId: run.userId },
         });
         switch (ended.ended) {
