@@ -258,6 +258,10 @@ const ASK_ENDED_LINE = 'You can’t use that App here any more, so I can’t pas
 // The check could not be made (Orbit not reached, or Apps paused): nothing is passed on, and nobody is told they lost the App
 const ASK_UNCHECKED_LINE = 'I can’t check that App right now, so I can’t pass anything on about that request.';
 
+/** How an approved request ended, said to the person who asked: no more than that. */
+const ownerSaidYesLine = (state: Outcome['state']): string =>
+    state === 'done' ? 'The owner said yes, and it is done.' : state === 'failed' ? 'The owner said yes, but it did not work.' : 'The owner said yes, but I cannot tell whether it worked.';
+
 /** The same, in a bubble: the line everyone reads is the bot's whole reply, and nothing from the card goes in it. */
 const WAITING_NEARBY_RESULT = {
     status: 'waiting_for_ok',
@@ -988,7 +992,11 @@ export class ToolApprovals {
 
             // The tool runs as the owner, so whoever they said yes to is checked here too, as the very last thing before it
             const ended = await this.askerEndedLine(card);
-            if (ended) return void (await finish('notSent', { result: ended }, 'failed'));
+            if (ended) {
+                // The line about why is for the person who asked; the owner's card says only that nothing was done
+                await finish('notSent', { result: 'Nothing was done.' });
+                return void (await this.tellAsker(card, ended));
+            }
 
             started = true;
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
@@ -1127,12 +1135,14 @@ export class ToolApprovals {
             if (!tell) return;
             // Checked once more before anything of the run goes back: someone who may no longer ask hears only that
             const ended = await this.askerEndedLine(card);
+            // When the check cannot be made they still hear how it ended, and nothing of what came back: otherwise they may ask again and have it done twice
+            if (ended === ASK_UNCHECKED_LINE) return void (await this.tellAsker(card, ownerSaidYesLine(outcome.state)));
             if (ended) return void (await this.tellAsker(card, ended));
             const theirs: Outcome = { ...outcome, roomId, person, byOwner: true };
             if (person.playerId === undefined) return void (await this.deps.followUp?.(theirs).catch(() => undefined));
             // In a bubble the line is private but says no more than how it ended: what came back goes to their own chat, when they have one
             const inChat = (await this.deps.followUpPrivately?.(theirs).catch(() => false)) === true;
-            const line = outcome.state === 'done' ? 'The owner said yes, and it is done.' : outcome.state === 'failed' ? 'The owner said yes, but it did not work.' : 'The owner said yes, but I cannot tell whether it worked.';
+            const line = ownerSaidYesLine(outcome.state);
             return void (await this.tellAsker(card, inChat ? `${line} The details are in our chat.` : line));
         }
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs

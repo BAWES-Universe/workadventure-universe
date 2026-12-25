@@ -233,7 +233,7 @@ describe('an Ask on an App shared on a map Brick', () => {
 
     const UNCHECKED = 'I can’t check that App right now, so I can’t pass anything on about that request.';
 
-    it('gives nothing back when the check cannot be made, without telling the asker they lost the App', async () => {
+    it('says only how it ended when the check cannot be made after the run, never that the asker lost the App', async () => {
         const s = setup();
         await s.propose();
         s.run.mockImplementation(async () => {
@@ -244,8 +244,22 @@ describe('an Ask on an App shared on a map Brick', () => {
         await settle();
         await settle();
         expect(s.followUp).not.toHaveBeenCalled();
-        expect(s.said).toContainEqual({ room: ROOM, text: UNCHECKED });
+        // They hear it is done, so they do not ask again and have it done twice
+        expect(s.said).toContainEqual({ room: ROOM, text: 'The owner said yes, and it is done.' });
         expect(s.said).not.toContainEqual({ room: ROOM, text: ENDED });
+    });
+
+    it('keeps the line about the asker off the owner’s card', async () => {
+        const s = setup();
+        await s.propose();
+        s.appUse.mockRejectedValue(new Error('down'));
+        await s.tap('approve');
+        await settle();
+        await settle();
+        expect(s.run).not.toHaveBeenCalled();
+        expect(s.said).toContainEqual({ room: ROOM, text: UNCHECKED });
+        const owners = JSON.stringify(s.sent.filter((message) => message.room === OWNER_ROOM));
+        expect(owners).not.toContain('that request');
     });
 
     it('runs nothing when the check cannot be made, also for a card Orbit closed', async () => {
