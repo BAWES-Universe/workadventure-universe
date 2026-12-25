@@ -113,7 +113,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         follow: {
             title: "Demander à vous suivre",
-            desc: "Vous pouvez demander à un utilisateur de vous suivre, et si cette demande est acceptée, son Woka vous suivra automatiquement, établissant ainsi une connexion fluide.",
+            desc: "Vous pouvez demander à un utilisateur de vous suivre, et si cette demande est acceptée, son avatar vous suivra automatiquement, établissant ainsi une connexion fluide.",
         },
         lock: {
             title: "Verrouiller la bulle",
@@ -145,7 +145,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         unfollow: {
             title: "Arrêter de suivre",
-            desc: "Vous pouvez choisir de ne plus suivre un utilisateur à tout moment. Votre Woka cessera alors de le suivre, vous redonnant votre liberté de mouvement.",
+            desc: "Vous pouvez choisir de ne plus suivre un utilisateur à tout moment. Votre avatar cessera alors de le suivre, vous redonnant votre liberté de mouvement.",
         },
         apps: {
             title: "Applications tierces",

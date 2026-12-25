@@ -1,6 +1,7 @@
 import type { Unsubscriber } from "svelte/store";
 import { get } from "svelte/store";
 import * as Sentry from "@sentry/svelte";
+import { playerNameStore } from "../../Stores/PlayerNameStore";
 import { connectionManager } from "../../Connection/ConnectionManager";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import type { Room } from "../../Connection/Room";
@@ -129,6 +130,7 @@ export class GameManager {
 
     public setPlayerName(name: string | null): void {
         this.playerName = name;
+        playerNameStore.set(name ?? "");
     }
 
     public setVisitCardUrl(visitCardUrl: string): void {

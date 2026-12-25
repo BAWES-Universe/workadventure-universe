@@ -53,6 +53,8 @@ class AdminCompanionService implements CompanionServiceInterface {
                     roomUrl,
                     uuid: token,
                 },
+                // As for the avatar list: a change of companion waits for this one.
+                timeout: 10_000,
             })
             .then((res) => {
                 return CompanionTextureCollection.array().parse(res.data);

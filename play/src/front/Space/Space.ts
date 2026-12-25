@@ -73,9 +73,11 @@ export interface VideoBox {
  * replaced by a copy of the new one, and `merge` keeps doing the rest.
  */
 function mergeUserChanges(user: Partial<SpaceUser>, changes: Partial<SpaceUser>, updateMask: string[]): void {
-    const { tags, ...others } = changes;
+    const { tags, characterTextures, ...others } = changes;
     merge(user, others);
     if (updateMask.includes("tags")) user.tags = [...(tags ?? [])];
+    // The same for the layers of an avatar: the ones of the avatar worn before would stay.
+    if (updateMask.includes("characterTextures")) user.characterTextures = [...(characterTextures ?? [])];
 }
 
 export class Space implements SpaceInterface {
@@ -752,28 +754,39 @@ export class Space implements SpaceInterface {
                 this.allScreenShareStreamStore.delete(userToUpdate.spaceUserId);
             }
         }
-        // The list is told only about tags: they are read from the list (a Brick says who it is visiting from them), and a change
-        // in place is not an add or a remove. Other changes have their own stores, so every update does not wake every reader.
-        if (updateMask.includes("tags") && this._setUsers) {
+        // The list is told only about tags and names: they are read from the list (a Brick says who it is visiting from its
+        // tags), and a change in place is not an add or a remove. Other changes have their own stores, so every update does
+        // not wake every reader.
+        if ((updateMask.includes("tags") || updateMask.includes("name")) && this._setUsers) {
             this._setUsers(this._users);
         }
     }
 
     private extendSpaceUser(user: SpaceUser): SpaceUserExtended {
+        // The picture is drawn again when the person changes their avatar.
+        const characterTextures = writable(user.characterTextures);
         const extendedUser = {
             ...user,
             // Always present, so the people list hears when it changes (a flag that is not there has no store to update)
             onACall: user.onACall === true,
-            pictureStore: readable<string | undefined>(undefined, (set) => {
-                CharacterLayerManager.wokaBase64(user.characterTextures)
-                    .then((wokaBase64) => {
-                        set(wokaBase64);
-                    })
-                    .catch((e) => {
-                        Sentry.captureException(e);
-                        console.warn("Error while getting woka base64", e);
-                    });
-            }),
+            pictureStore: derived<typeof characterTextures, string | undefined>(
+                characterTextures,
+                ($characterTextures, set) => {
+                    let current = true;
+                    CharacterLayerManager.wokaBase64($characterTextures)
+                        .then((wokaBase64) => {
+                            if (current) set(wokaBase64);
+                        })
+                        .catch((e) => {
+                            Sentry.captureException(e);
+                            console.warn("Error while getting woka base64", e);
+                        });
+                    return () => {
+                        current = false;
+                    };
+                },
+                undefined
+            ),
 
             //emitter,
             emitPrivateEvent: (message: NonNullable<PrivateSpaceEvent["event"]>) => {
@@ -793,6 +806,7 @@ export class Space implements SpaceInterface {
                 spaceUserId: extendedUser.spaceUserId,
                 roomName: extendedUser.roomName,
                 playUri: extendedUser.playUri,
+                characterTextures,
             } as unknown as ReactiveSpaceUser,
             {
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any

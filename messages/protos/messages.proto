@@ -115,6 +115,26 @@ message SetPlayerDetailsMessage {
   SayMessage sayMessage = 9;
   repeated CharacterTextureMessage characterTextures = 10;
   CompanionTextureMessage companionTexture = 11;
+  // A new name, avatar or companion put on without leaving the room. Only the server fills these four fields
+  // (characterTextures, companionTexture, name, removeCompanion), from a ChangeAppearanceQuery: what a browser
+  // sends in them is dropped by the pusher.
+  string name = 12;
+  bool removeCompanion = 13;
+}
+
+// The player changes their name, avatar or companion while in the room. A field left out is not changed.
+message ChangeAppearanceQuery {
+  optional string name = 1;
+  repeated string characterTextureIds = 2;
+  // Empty for no companion.
+  optional string companionTextureId = 3;
+}
+
+// What the player now looks like to the others, as the server applied it.
+message ChangeAppearanceAnswer {
+  string name = 1;
+  repeated CharacterTextureMessage characterTextures = 2;
+  CompanionTextureMessage companionTexture = 3;
 }
 
 message SayMessage {
@@ -589,6 +609,7 @@ message QueryMessage {
     RingReplyQuery ringReplyQuery = 27;
     ChatPersonQuery chatPersonQuery = 28;
     UploadCopiesQuery uploadCopiesQuery = 29;
+    ChangeAppearanceQuery changeAppearanceQuery = 30;
   }
 }
 
@@ -889,6 +910,7 @@ message AnswerMessage {
     RingReplyAnswer ringReplyAnswer = 25;
     ChatPersonAnswer chatPersonAnswer = 26;
     UploadCopiesAnswer uploadCopiesAnswer = 27;
+    ChangeAppearanceAnswer changeAppearanceAnswer = 28;
   }
 }
 

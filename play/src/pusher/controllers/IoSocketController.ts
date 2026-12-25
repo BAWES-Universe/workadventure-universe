@@ -15,12 +15,19 @@ import Debug from "debug";
 import { AxiosError } from "axios";
 import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
 import { permissionsFrom } from "@workadventure/shared-utils/src/Permissions/permissions";
+import { cleanUserName } from "@workadventure/shared-utils/src/String/cleanUserName";
 import type { FetchMemberDataByUuidResponse } from "../services/AdminApi";
 import type { AdminSocketTokenData } from "../services/JWTTokenManager";
 import { jwtTokenManager, tokenInvalidException } from "../services/JWTTokenManager";
 import type { Socket, SocketUpgradeFailed } from "../services/SocketManager";
 import { socketManager } from "../services/SocketManager";
-import { ADMIN_SOCKETS_TOKEN, DISABLE_ANONYMOUS, SOCKET_IDLE_TIMER } from "../enums/EnvironmentVariable";
+import { AppearanceRefusal } from "../services/AppearanceChange";
+import {
+    ADMIN_SOCKETS_TOKEN,
+    DISABLE_ANONYMOUS,
+    FRONT_ENVIRONMENT_VARIABLES,
+    SOCKET_IDLE_TIMER,
+} from "../enums/EnvironmentVariable";
 import type { AdminSocketData } from "../models/Websocket/AdminSocketData";
 import type { AdminMessageInterface } from "../models/Websocket/Admin/AdminMessages";
 import { isAdminMessageInterface } from "../models/Websocket/Admin/AdminMessages";
@@ -297,7 +304,6 @@ export class IoSocketController {
                         bottom,
                         left,
                         right,
-                        name,
                         availabilityStatus,
                         lastCommandId,
                         version,
@@ -306,6 +312,9 @@ export class IoSocketController {
                         cameraState,
                         microphoneState,
                     } = query;
+                    // Invisible and text-direction characters never reach the room. A name of nothing else is "Guest".
+                    const typedName = cleanUserName(query.name, FRONT_ENVIRONMENT_VARIABLES.MAX_USERNAME_LENGTH);
+                    const name = typedName || "Guest";
 
                     // The chat ID the browser claims is not trusted (it could be anyone's). Only a bot may use one
                     // given here, and only its own bot account; see below.
@@ -403,7 +412,7 @@ export class IoSocketController {
                                     botChatID,
                                     // Only a guest's typed name goes to Orbit. A member's name comes from their
                                     // account, and a bot has its own.
-                                    isLogged || botChatID ? undefined : name.trim().slice(0, 100) || undefined
+                                    isLogged || botChatID ? undefined : typedName.slice(0, 100) || undefined
                                 );
 
                                 if (userData.status === "ok" && !userData.isCharacterTexturesValid) {
@@ -880,6 +889,17 @@ export class IoSocketController {
                                         .getUserData()
                                         .queryAbortControllers.set(message.message.queryMessage.id, abortController);
                                     switch (message.message.queryMessage.query?.$case) {
+                                        case "changeAppearanceQuery": {
+                                            answerMessage.answer = {
+                                                $case: "changeAppearanceAnswer",
+                                                changeAppearanceAnswer: await socketManager.handleChangeAppearanceQuery(
+                                                    socket,
+                                                    message.message.queryMessage.query.changeAppearanceQuery
+                                                ),
+                                            };
+                                            this.sendAnswerMessage(socket, answerMessage);
+                                            break;
+                                        }
                                         case "roomTagsQuery": {
                                             await socketManager.handleRoomTagsQuery(
                                                 socket,
@@ -1154,7 +1174,8 @@ export class IoSocketController {
                                 } catch (error) {
                                     const err = asError(error);
                                     // If the error is due to an abort, don't log it as an error
-                                    if (!(err instanceof AbortError)) {
+                                    // A refused change of name or avatar is answered, not reported: the browser causes it.
+                                    if (!(err instanceof AbortError) && !(err instanceof AppearanceRefusal)) {
                                         console.error("Error handling query message: ", error);
                                         Sentry.captureException(err);
                                     }

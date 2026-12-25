@@ -176,7 +176,7 @@ describe("New Brick, in the game's own dialog (#1996)", () => {
         game.catalog.set(WOKAS);
         await settle();
         expect(byId("newBrickTabBricks")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Bricks 12");
-        expect(byId("newBrickTabWokas")?.textContent?.replace(/\s+/g, " ").trim()).toBe("WOKAs 2");
+        expect(byId("newBrickTabWokas")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Avatars 2");
         expect(game.ensure).toHaveBeenCalled();
     });
 

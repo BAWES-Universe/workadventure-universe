@@ -1,5 +1,5 @@
-import type { Unsubscriber, Readable } from "svelte/store";
-import { get, readable } from "svelte/store";
+import type { Unsubscriber, Readable, Writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 import type CancelablePromise from "cancelable-promise";
 import { Deferred } from "ts-deferred";
 import type { AvailabilityStatus as AvailabilityStatusType } from "@workadventure/messages";
@@ -70,7 +70,7 @@ export abstract class Character extends Container implements OutlineableInterfac
     private raisedHandBadge: RaisedHandBadge | undefined;
     /** Centre of the raised hand badge, relative to the player, in game pixels. */
     private raisedHandBadgeY = playerNameY;
-    public readonly playerName: string;
+    public playerName: string;
     /** The small line under the name, when there is one (a Brick that walks beside someone: "Visiting with Khalid"). */
     private caption: string | undefined;
     public sprites: Map<string, Sprite>;
@@ -86,6 +86,11 @@ export abstract class Character extends Container implements OutlineableInterfac
     scene: GameScene;
     private lastRenderedSprite: string | undefined;
     private readonly _pictureStore: Readable<string | undefined>;
+    /** Goes up each time the avatar is changed, so that the picture is taken again. */
+    private readonly pictureVersion: Writable<number> = writable(0);
+    private readonly isCurrentPlayer: boolean;
+    /** The change of avatar under way: only the last one asked for is put on. */
+    private lookChange = 0;
     protected readonly outlineColorStore = createColorStore();
     private outlineColorStoreUnsubscribe: Unsubscriber | undefined;
     private texturePromise: CancelablePromise<string[] | void> | undefined;
@@ -121,29 +126,27 @@ export abstract class Character extends Container implements OutlineableInterfac
         // by the remote player.
         // The sole place where we need the picture store is when you click on a Woka on the map and want to display
         // the Woka sprite in the popup that opens.
-        this._pictureStore = readable<string | undefined>(undefined, (set) => {
-            this.waitAndGetSnapshot()
-                .then((htmlImageElementSrc) => {
-                    set(htmlImageElementSrc);
-                })
-                .catch((e) => {
-                    console.warn(e);
-                    set(defaultWoka);
-                });
-        });
+        this._pictureStore = derived<Writable<number>, string | undefined>(
+            this.pictureVersion,
+            (_version, set) => {
+                let current = true;
+                this.waitAndGetSnapshot()
+                    .then((htmlImageElementSrc) => {
+                        if (current) set(htmlImageElementSrc);
+                    })
+                    .catch((e) => {
+                        console.warn(e);
+                        if (current) set(defaultWoka);
+                    });
+                return () => {
+                    current = false;
+                };
+            },
+            undefined
+        );
 
-        if (userId != undefined) {
-            this.waitAndGetSnapshot()
-                .then((htmlImageElementSrc) => {
-                    // The layers in the snapshot: the chosen woka's, or the fallback's when those failed to load.
-                    currentPlayerWokaLayersStore.set(Array.from(this.sprites.keys()));
-                    currentPlayerWokaStore.set(htmlImageElementSrc);
-                })
-                .catch((e) => {
-                    console.warn(e);
-                    currentPlayerWokaStore.set(defaultWoka);
-                });
-        }
+        this.isCurrentPlayer = userId != undefined;
+        this.publishCurrentPlayerPicture();
 
         //textures are inside a Promise in case they need to be lazyloaded before use.
         this.texturePromise = texturesPromise
@@ -243,6 +246,22 @@ export abstract class Character extends Container implements OutlineableInterfac
         this.setDepth(this.y + 16);
     }
 
+    private publishCurrentPlayerPicture(): void {
+        if (!this.isCurrentPlayer) {
+            return;
+        }
+        this.waitAndGetSnapshot()
+            .then((htmlImageElementSrc) => {
+                // The layers in the snapshot: the chosen woka's, or the fallback's when those failed to load.
+                currentPlayerWokaLayersStore.set(Array.from(this.sprites.keys()));
+                currentPlayerWokaStore.set(htmlImageElementSrc);
+            })
+            .catch((e) => {
+                console.warn(e);
+                currentPlayerWokaStore.set(defaultWoka);
+            });
+    }
+
     private waitAndGetSnapshot(): Promise<string> {
         if (this.lastRenderedSprite) {
             return Promise.resolve(this.lastRenderedSprite);
@@ -253,9 +272,13 @@ export abstract class Character extends Container implements OutlineableInterfac
             this.textureLoadedDeferred.promise
                 .then(() => {
                     setTimeout(() => {
+                        const version = get(this.pictureVersion);
                         this.getSnapshot()
                             .then((htmlImageElementSrc) => {
-                                this.lastRenderedSprite = htmlImageElementSrc;
+                                // A picture taken before the avatar was changed is not kept.
+                                if (version === get(this.pictureVersion)) {
+                                    this.lastRenderedSprite = htmlImageElementSrc;
+                                }
                                 resolve(htmlImageElementSrc);
                             })
                             .catch((e) => {
@@ -410,6 +433,62 @@ export abstract class Character extends Container implements OutlineableInterfac
 
     public addCompanion(texturePromise: CancelablePromise<string>): void {
         this.companion = new Companion(this.scene, this.x, this.y, texturePromise);
+        this.companion.setAlpha(this.alpha);
+    }
+
+    /** Puts another companion beside the character, or none. */
+    public changeCompanion(texturePromise: CancelablePromise<string> | undefined): void {
+        this.companion?.destroy();
+        this.companion = undefined;
+        if (texturePromise) {
+            this.addCompanion(texturePromise);
+        }
+        this.scene.markDirty();
+    }
+
+    /** The name above the character. */
+    public changeName(name: string): void {
+        this.playerName = name;
+        this.usernameDisplay?.setName(name);
+        this.placeAboveName();
+        this.scene.markDirty();
+    }
+
+    /**
+     * Puts on another avatar. The one worn stays until the new pictures are there, and stays for good when they cannot
+     * be loaded.
+     */
+    public async changeTextures(texturesPromise: PromiseLike<string[]>): Promise<void> {
+        const change = ++this.lookChange;
+        const textures = await texturesPromise;
+        if (this.destroyed || change !== this.lookChange) {
+            return;
+        }
+        if (textures.length < 1 || textures.some((texture) => !this.scene.textures.exists(texture))) {
+            throw new CharacterTextureError("The new avatar could not be loaded");
+        }
+        // The avatar the character came in with may still be loading: it must not be put on over the new one.
+        this.texturePromise?.cancel();
+        this.texturePromise = undefined;
+        for (const sprite of this.sprites.values()) {
+            this.scene.sys.updateList.remove(sprite);
+            this.remove(sprite, true);
+        }
+        this.sprites.clear();
+        this.addTextures(textures, 1);
+        // Below what is already shown around the character (a say line, an emote).
+        for (const sprite of Array.from(this.sprites.values()).reverse()) {
+            this.sendToBack(sprite);
+        }
+        this.invisible = false;
+        const velocity = this.getBody().velocity;
+        this.playAnimation(this._lastDirection, velocity.x !== 0 || velocity.y !== 0);
+        this.textureLoadedDeferred.resolve();
+
+        this.lastRenderedSprite = undefined;
+        this.pictureVersion.update((version) => version + 1);
+        this.publishCurrentPlayerPicture();
+        this.scene.markDirty();
     }
 
     private addTextures(textures: string[], frame?: string | number): void {
@@ -418,6 +497,8 @@ export abstract class Character extends Container implements OutlineableInterfac
         }
 
         for (const texture of textures) {
+            // The sprites are kept by texture: a second one of the same would be drawn but never removed.
+            if (this.sprites.has(texture)) continue;
             if (this.scene && !this.scene.textures.exists(texture)) {
                 throw new CharacterTextureError(`Texture "${texture}" not found`);
             }

@@ -342,8 +342,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             custom: "カスタム",
             standing: "立ち位置",
             collision: "接触",
-            wokaAbove: "Woka の上",
-            wokaBelow: "Woka の下",
+            wokaAbove: "アバターの上",
+            wokaBelow: "アバターの下",
         },
         buttons: {
             editEntity: "編集",

@@ -13,10 +13,14 @@
     import { refusedPickerStore, wokaRefusedStore } from "../../Stores/WokaRefusedStore";
     import MyWoka from "../Join/MyWoka.svelte";
     import SheetSprite from "../Join/SheetSprite.svelte";
-    import { getWokaTextureUrl } from "../Woka/WokaData";
+    import { fetchCompanionList, getWokaTextureUrl } from "../Woka/WokaData";
+    import { roomScreenStore } from "../../Stores/RoomScreenStore";
+    import { changeCompanion } from "../You/saveChange";
     import { IconAlertTriangle, IconBan, IconCheck, IconPaw, IconX } from "@wa-icons";
 
     export let game: Game;
+    /** Opened on top of the running room (from the menu): saving or closing goes straight back to it. */
+    export let inRoom = false;
 
     // The scene may not exist yet when the screen opens from the menu: look it up when a button needs it
     function companionScene(): SelectCompanionScene | null {
@@ -25,7 +29,7 @@
     // Opened from the game's menu: the round close leads back into the room with the companion unchanged. Opened from
     // the "can't come here" popup: it leads back to the popup, because there is no room to return to yet.
     const fromRefusal = get(refusedPickerStore) === "companion";
-    const canGoBack = gameManager.canResumeGame || fromRefusal;
+    const canGoBack = inRoom || gameManager.canResumeGame || fromRefusal;
 
     $: collections = $companionCollectionsStore ?? [];
 
@@ -49,7 +53,25 @@
         collectionIndex = current?.collectionIndex ?? 0;
         selected = current?.texture ?? null;
     }
+    // In the room there is no Phaser scene to load the list: it is asked for here
+    let loadFailed = false;
+    function loadList() {
+        loadFailed = false;
+        fetchCompanionList()
+            .then((list) => companionCollectionsStore.set(list))
+            .catch((e) => {
+                console.warn("Could not load the companions", e);
+                loadFailed = true;
+            });
+    }
+    if (inRoom) {
+        // Not the list of an earlier visit: the screen opens on what is allowed here now
+        companionCollectionsStore.set(undefined);
+        loadList();
+    }
+
     let saving = false;
+    let closed = false;
     // Why the last Continue did not save: the companion you have is unchanged
     let error = "";
 
@@ -67,19 +89,33 @@
         selected = texture;
     }
 
-    function confirm() {
+    function save(id: string | undefined) {
+        if (inRoom) return changeCompanion(id ?? null);
         const scene = companionScene();
-        if (saving || !scene) return;
+        if (!scene) return undefined;
+        return id ? scene.selectCompanion(id) : scene.noCompagnion();
+    }
+
+    function confirm() {
+        // Before the list is in, "None" is only a default: saving it would take your companion away
+        if (saving || (inRoom && !initialised)) return;
+        const id = selected?.id;
+        const saved = save(id);
+        if (!saved) return;
         saving = true;
         error = "";
-        const id = selected?.id;
         if (id) analyticsClient.selectCompanion();
-        (id ? scene.selectCompanion(id) : scene.noCompagnion())
+        saved
             .then((result) => {
-                if (result === "saved") return;
+                if (result === "saved") {
+                    // Closed while it was saving: the screen open now, if any, is not this one's to close
+                    if (inRoom && !closed) back();
+                    return;
+                }
                 // The screen stays open and Continue works again, so you can retry
-                error =
-                    result === "notAllowed" ? $LL.companion.select.saveNotAllowed() : $LL.companion.select.saveFailed();
+                if (result === "notShown") error = $LL.you.notShown();
+                else if (result === "notAllowed") error = $LL.companion.select.saveNotAllowed();
+                else error = $LL.companion.select.saveFailed();
                 saving = false;
             })
             .catch((e) => {
@@ -90,6 +126,10 @@
     }
 
     function back() {
+        if (inRoom) {
+            roomScreenStore.set(undefined);
+            return;
+        }
         if (fromRefusal) {
             refusedPickerStore.set(undefined);
             selectCompanionSceneVisibleStore.set(false);
@@ -144,6 +184,7 @@
     });
 
     onDestroy(() => {
+        closed = true;
         document.removeEventListener("keydown", onKeyDown);
         document.removeEventListener("keyup", onKeyUp);
     });
@@ -269,7 +310,13 @@
         </div>
 
         <footer class="companion-footer">
-            {#if error}
+            {#if loadFailed}
+                <p class="companion-error" role="alert">
+                    <IconAlertTriangle font-size="18" />
+                    <span class="flex-1">{$LL.you.companionsDidNotLoad()}</span>
+                    <button type="button" class="font-bold underline" on:click={loadList}>{$LL.you.retry()}</button>
+                </p>
+            {:else if error}
                 <p class="companion-error" role="alert">
                     <IconAlertTriangle font-size="18" />
                     <span>{error}</span>
@@ -285,7 +332,7 @@
             <button
                 type="button"
                 class="u-join-btn u-cta w-full md:w-auto md:min-w-[180px] selectCompanionSceneFormSubmit"
-                disabled={saving}
+                disabled={saving || (inRoom && !initialised)}
                 on:click={confirm}
             >
                 <span class="md:hidden"

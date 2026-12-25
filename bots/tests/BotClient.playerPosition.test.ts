@@ -79,3 +79,18 @@ describe('BotClient.getPlayerPositionByUuid', () => {
         }
     });
 });
+
+describe('a player who changes their name while they are here', () => {
+    const update = (bot: BotClient, userId: number, details: Record<string, unknown>) =>
+        (bot as unknown as { handleSubMessage(m: unknown): Promise<void> }).handleSubMessage({
+            $case: 'playerDetailsUpdatedMessage',
+            playerDetailsUpdatedMessage: { userId, details },
+        });
+
+    it('is known to the bot by the new name, and keeps it through other updates', async () => {
+        const bot = botThatSees([{ userId: 7, uuid: 'uuid-7', x: 320, y: 240 }]);
+        await update(bot, 7, { name: 'Sara B' });
+        await update(bot, 7, { name: '', availabilityStatus: 1 });
+        expect((bot as unknown as { players: Map<number, { name: string }> }).players.get(7)?.name).toBe('Sara B');
+    });
+});

@@ -277,6 +277,17 @@ export class FriendsPresence<S extends FriendsSocket> {
         this.schedulePush(userUuid);
     }
 
+    /** The player put on another avatar in this tab. */
+    setWoka(socket: S, textures: { url: string }[]): void {
+        const userUuid = socket.getUserData().userUuid;
+        const session = this.sessions.get(userUuid)?.get(socket);
+        if (!session) {
+            return;
+        }
+        session.woka = textures.map((texture) => texture.url).filter(Boolean);
+        this.schedulePush(userUuid);
+    }
+
     /** Replaces what the socket watches. */
     watch(socket: S, friends: FriendWatch[]): void {
         this.unwatchAll(socket);

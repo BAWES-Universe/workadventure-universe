@@ -3733,6 +3733,11 @@ export class BotClient {
                     if (player && status) {
                         player.availabilityStatus = status;
                     }
+                    // People can change their name while they are here
+                    const name = message.playerDetailsUpdatedMessage.details?.name;
+                    if (player && name) {
+                        player.name = name;
+                    }
                 }
                 break;
 
@@ -3915,13 +3920,12 @@ export class BotClient {
 
                     // Fallback: if extraction failed, try to find by name (never for a call-only connection: a name is no proof of who it is)
                     if (senderId === 0 && !callOnlySender) {
-                        for (const [userId, player] of this.players.entries()) {
-                            if (player.name === senderName) {
-                                senderId = userId;
-                                if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                                    console.log(`[Bot ${this.config.botId}] Found player ${senderName} with userId ${userId} (fallback by name)`);
-                                }
-                                break;
+                        // Only when one person goes by it: names change, and two can be alike
+                        const named = [...this.players].filter(([, player]) => player.name === senderName);
+                        if (named.length === 1) {
+                            senderId = named[0][0];
+                            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
+                                console.log(`[Bot ${this.config.botId}] Found player ${senderName} with userId ${senderId} (fallback by name)`);
                             }
                         }
                     } else {
