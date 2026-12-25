@@ -505,6 +505,8 @@ describe("a long job", () => {
         await new Promise<void>((resolve) => {
             setTimeout(resolve, 20);
         });
+        // Still down when Orbit asks: the end is not lost with that ask
+        await expect(jobs.ask("a", work)).rejects.toThrow("down");
         records.write = write;
         expect(await jobs.ask("a", work)).toBe("done");
         expect(work).toHaveBeenCalledTimes(1);
