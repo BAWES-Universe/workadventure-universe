@@ -817,6 +817,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 missingCustom: "إضافة App مخصص",
                 addCustomRow: "إضافة App مخصص (MCP)",
                 addCustomRowHint: "الصق موقعه أو رابط MCP",
+                connectHelpFailed: "تعذّر بدء ذلك مع Brick. ارجع إلى صفحة App في Orbit وحاول مرة أخرى.",
                 readyTitle: "{app} جاهز",
                 readyLine: "لقد طلبته. اربطه الآن واختر أي Bricks يمكنها استخدامه.",
                 heroLine: "{group} · {count} {{إجراءات|إجراء|إجراءان|إجراءات|إجراءً|إجراء}}",

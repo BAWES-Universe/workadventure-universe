@@ -2456,6 +2456,8 @@ const chat: BaseTranslation = {
                 missingCustom: "Add custom App",
                 addCustomRow: "Add a custom App (MCP)",
                 addCustomRowHint: "Paste its website or MCP link",
+                connectHelpFailed:
+                    "Couldn't start that with your Brick. Go back to the App's page in Orbit and try again.",
                 readyTitle: "{app:string} is ready",
                 readyLine: "You asked for it. Connect it now and choose which Bricks can use it.",
                 // An App's own page

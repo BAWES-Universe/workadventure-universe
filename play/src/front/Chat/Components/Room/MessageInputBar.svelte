@@ -856,6 +856,12 @@
         checkUploads(textOnly).catch((error) => console.error(error));
     }
 
+    let settleDraft: () => void = () => undefined;
+    /** Done once the saved draft has been put in the box (or there was none to read). */
+    const draftSettled = new Promise<void>((resolve) => {
+        settleDraft = resolve;
+    });
+
     onMount(async () => {
         // A request made before this box existed: the subscription ran before the input did.
         focusOnRequest(get(chatComposerFocusRequestStore));
@@ -903,6 +909,7 @@
             if (kept) message = kept;
         }
         draftLoaded = true;
+        settleDraft();
     });
 
     // Writes an empty draft over the saved one, wherever drafts of this chat are kept
@@ -1137,6 +1144,8 @@
 
     /** Words the person chose to edit (a voice bot's draft, #1664): into the box, after anything already typed, ready to change and send. */
     export async function putText(words: string) {
+        // Not before the saved draft is in the box: the words go after it, and neither is lost
+        await draftSettled;
         message = withWordsAdded(message, words);
         await tick();
         focusMessageInputAtEnd();
