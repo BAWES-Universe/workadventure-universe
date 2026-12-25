@@ -483,6 +483,17 @@ export class SocketManager implements ZoneEventListener {
     }
 
     /**
+     * The name a signed-in person is playing under right now, or undefined when they have no tab in the game. Being in
+     * the game means the room let them in (Orbit checked them when they connected).
+     */
+    public playerNameOf(userIdentifier: string): string | undefined {
+        return this.socketsByIdentifier
+            .of(userIdentifier)
+            .map((socket) => socket.getUserData())
+            .find((socketData) => !socketData.disconnecting)?.name;
+    }
+
+    /**
      * Before someone joins a call space: a new socket of an account already in the call replaces its old one (a dropped
      * connection must not lock the person out of their own call), and what is left is counted as accounts besides the
      * one joining, including the sockets this pusher has just taken in because the back's list of users lags a join by a

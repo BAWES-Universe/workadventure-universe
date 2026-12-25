@@ -17,6 +17,7 @@ export interface FrontConfigurationInterface {
     PUBLIC_MAP_STORAGE_PREFIX: string | undefined;
     MAX_USERNAME_LENGTH: number;
     MAX_PER_GROUP: number;
+    MEET_NOW_AVAILABLE?: boolean;
     MAX_DISPLAYED_VIDEOS: number;
     NODE_ENV: string;
     CONTACT_URL: string | undefined;

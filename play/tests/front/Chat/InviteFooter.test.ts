@@ -8,6 +8,8 @@ const scene = vi.hoisted(() => ({
     room: { roomName: "Welcome room", isChatOnlineListEnabled: false },
 }));
 
+// The Meet now choice is its own test (InviteFooterMeet.test.ts)
+vi.mock("../../../src/front/Meet/hostMeetApi", () => ({ MEET_NOW_AVAILABLE: false, hostMeetApi: {} }));
 vi.mock("../../../src/front/Phaser/Game/GameManager", () => ({
     gameManager: {
         tryGetCurrentGameScene: () => scene,
