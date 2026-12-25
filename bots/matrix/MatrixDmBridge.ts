@@ -980,11 +980,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (!offer || offer.state === 'watching') return;
             const state = await this.deps.startWake!(botId, access.user!.uuid, offer, start);
             if ((await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) !== true) return;
-            const content = { msgtype: 'm.text', body: offer.when, [WAKE_OFFER_FIELD]: { ...offer, state } };
+            const content = { msgtype: 'm.notice', body: offer.when, [WAKE_OFFER_FIELD]: { ...offer, state } };
             try {
                 await this.say(botId, () =>
                     this.client.sendMessage(botUserId, event.room_id, {
-                        msgtype: 'm.text',
+                        msgtype: 'm.notice',
                         body: `* ${offer.when}`,
                         'm.new_content': content,
                         'm.relates_to': { rel_type: 'm.replace', event_id: start.cardEventId },
@@ -3227,7 +3227,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const wakeOffer = reply.text && alone() ? reply.bricks?.find((note) => note.kind === 'wake') : undefined;
             if (wakeOffer && wakeOffer.kind === 'wake') {
                 const txnId = randomUUID();
-                const content = { msgtype: 'm.text', body: wakeOffer.offer.when, [WAKE_OFFER_FIELD]: wakeOffer.offer, [NOTICE_TXN_KEY]: txnId };
+                const content = { msgtype: 'm.notice', body: wakeOffer.offer.when, [WAKE_OFFER_FIELD]: wakeOffer.offer, [NOTICE_TXN_KEY]: txnId };
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
                     .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))

@@ -1050,6 +1050,7 @@
                         open={openGroup === "goals"}
                         onToggle={toggleGroup}
                         onOpenDid={brick?.openDid}
+                        onOpenWakes={brick?.openWakes}
                     />
                     <BrickMemoryGroup
                         botId={currentBot.id}

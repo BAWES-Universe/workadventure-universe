@@ -53,6 +53,8 @@
      * own Brick; the quiet link under the buttons shows while the card waits.
      */
     export let onOpenApp: ((app: BotAskApp) => void) | undefined = undefined;
+    /** Edit on a draft a woken Brick would send: only where there is a message box to put it in. */
+    export let onEditDraft: ((ask: BotAsk) => void) | undefined = undefined;
 
     // A new card, or the same card after the bot server changed it, starts folded and ready for a tap
     let showAll = false;
@@ -80,9 +82,15 @@
     $: answer = shown.answer;
     $: open = !answer;
     $: soon = open && closesSoon(shown, now);
+    const BODY_LABEL = /body|message|text|comment|content/i;
     // The order a person reads them in: the action first, then allow more, then "don't"
     const ORDER: BotAskDecision[] = ["approve", "approveAndRemember", "decline"];
-    $: options = [...shown.options].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+    // A draft reads Send, Edit, Skip, as approved; every other card keeps the order it always had
+    $: options = [...shown.options].sort((a, b) =>
+        shown.draft
+            ? Number(b.id === "approve") - Number(a.id === "approve")
+            : ORDER.indexOf(a.id) - ORDER.indexOf(b.id)
+    );
     $: picked = answer?.option ? shown.options.find((option) => option.id === answer?.option) : undefined;
     // Folded, each line keeps to two lines; there is more to show when there are more than three lines or a long one
     $: expandable = shown.lines.length > 3 || shown.lines.some((line) => line.text.length > 90);
@@ -90,6 +98,13 @@
     $: app = shown.checkAt?.label ?? $LL.chat.botAsk.theApp();
     // A question card (#1661): choices instead of options, and what the person types or says counts as the answer
     $: question = shown.question;
+    // A message a woken Brick would send is drawn as the draft: who and about what above it, its words, then Send, Edit, Skip
+    $: draft = shown.draft === true && !question && open;
+    $: draftBody = draft
+        ? [...shown.lines]
+              .sort((a, b) => b.text.length - a.text.length)
+              .find((line) => BODY_LABEL.test(line.label ?? "")) ?? shown.lines[shown.lines.length - 1]
+        : undefined;
     $: pickedNames =
         question && answer?.picked
             ? question.choices.filter((choice) => answer?.picked?.includes(choice.id)).map((choice) => choice.label)
@@ -158,59 +173,99 @@
         class:mt-2={!docked}
         class:answered={!open}
         class:docked
+        class:draft
         data-testid="botAskCard"
     >
-        <div class="ask-head">
-            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-                {#if docked}
-                    <span class="ask-from" dir="auto">{headLine ?? $LL.chat.botAsk.needsAnswer({ name: botName })}</span
+        {#if draft}
+            {#if shown.actsAs || (docked && position && position.total > 1)}
+                <div class="ask-row">
+                    <span class="ask-acts" dir="auto"
+                        >{#if shown.actsAs}{$LL.chat.botAsk.usesAccount({ account: shown.actsAs })}{/if}</span
                     >
-                {/if}
-                <b class="ask-title" dir="auto">{shown.title}</b>
-                {#if shown.actsAs || shown.everyTime}
-                    <span class="ask-acts" dir="auto" data-testid="botAskActs">
-                        {#if shown.actsAs}{$LL.chat.botAsk.usesAccount({ account: shown.actsAs })}{/if}
-                        {#if shown.actsAs && shown.everyTime}
-                            ·
-                        {/if}
-                        {#if shown.everyTime}{$LL.chat.botAsk.asksEveryTime()}{/if}
-                    </span>
-                {/if}
-            </div>
-            {#if docked && open && position && position.total > 1}
-                <div class="ask-pager">
-                    <button
-                        type="button"
-                        class="ask-icon"
-                        aria-label={$LL.chat.botAsk.previousCard()}
-                        disabled={position.at === 1}
-                        data-testid="botAskPrevious"
-                        on:click={onPrevious}><IconChevronLeft /></button
-                    >
-                    <span>{$LL.chat.botAsk.pager({ at: position.at, total: position.total })}</span>
-                    <button
-                        type="button"
-                        class="ask-icon"
-                        aria-label={$LL.chat.botAsk.nextCard()}
-                        disabled={position.at === position.total}
-                        data-testid="botAskNext"
-                        on:click={onNext}><IconChevronRight /></button
-                    >
+                    {#if docked && position && position.total > 1}
+                        <div class="ask-pager">
+                            <button
+                                type="button"
+                                class="ask-icon"
+                                aria-label={$LL.chat.botAsk.previousCard()}
+                                disabled={position.at === 1}
+                                on:click={onPrevious}><IconChevronLeft /></button
+                            >
+                            <span>{$LL.chat.botAsk.pager({ at: position.at, total: position.total })}</span>
+                            <button
+                                type="button"
+                                class="ask-icon"
+                                aria-label={$LL.chat.botAsk.nextCard()}
+                                disabled={position.at === position.total}
+                                on:click={onNext}><IconChevronRight /></button
+                            >
+                        </div>
+                    {/if}
                 </div>
             {/if}
-            {#if docked && open}
-                <button
-                    type="button"
-                    class="ask-icon"
-                    aria-label={headLine ? $LL.chat.brick.closeCard() : $LL.chat.botAsk.closeCard()}
-                    disabled={sending}
-                    data-testid="botAskClose"
-                    on:click={() => tap({ action: "close" })}><IconX /></button
-                >
-            {/if}
-        </div>
+            <!-- Every line of what would be sent, exactly as it would go -->
+            <div class="ask-draft" data-testid="botAskDraft">
+                {#each shown.lines as line, i (i)}
+                    {#if line !== draftBody}
+                        <span class="ask-draft-to" dir="auto">{line.label ? `${line.label}: ` : ""}{line.text}</span>
+                    {/if}
+                {/each}
+                {#if draftBody}<p class="ask-draft-body" dir="auto">{draftBody.text}</p>{/if}
+            </div>
+        {:else}
+            <div class="ask-head">
+                <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                    {#if docked}
+                        <span class="ask-from" dir="auto"
+                            >{headLine ?? $LL.chat.botAsk.needsAnswer({ name: botName })}</span
+                        >
+                    {/if}
+                    <b class="ask-title" dir="auto">{shown.title}</b>
+                    {#if shown.actsAs || shown.everyTime}
+                        <span class="ask-acts" dir="auto" data-testid="botAskActs">
+                            {#if shown.actsAs}{$LL.chat.botAsk.usesAccount({ account: shown.actsAs })}{/if}
+                            {#if shown.actsAs && shown.everyTime}
+                                ·
+                            {/if}
+                            {#if shown.everyTime}{$LL.chat.botAsk.asksEveryTime()}{/if}
+                        </span>
+                    {/if}
+                </div>
+                {#if docked && open && position && position.total > 1}
+                    <div class="ask-pager">
+                        <button
+                            type="button"
+                            class="ask-icon"
+                            aria-label={$LL.chat.botAsk.previousCard()}
+                            disabled={position.at === 1}
+                            data-testid="botAskPrevious"
+                            on:click={onPrevious}><IconChevronLeft /></button
+                        >
+                        <span>{$LL.chat.botAsk.pager({ at: position.at, total: position.total })}</span>
+                        <button
+                            type="button"
+                            class="ask-icon"
+                            aria-label={$LL.chat.botAsk.nextCard()}
+                            disabled={position.at === position.total}
+                            data-testid="botAskNext"
+                            on:click={onNext}><IconChevronRight /></button
+                        >
+                    </div>
+                {/if}
+                {#if docked && open}
+                    <button
+                        type="button"
+                        class="ask-icon"
+                        aria-label={headLine ? $LL.chat.brick.closeCard() : $LL.chat.botAsk.closeCard()}
+                        disabled={sending}
+                        data-testid="botAskClose"
+                        on:click={() => tap({ action: "close" })}><IconX /></button
+                    >
+                {/if}
+            </div>
+        {/if}
 
-        {#if shown.lines.length > 0 && open}
+        {#if shown.lines.length > 0 && open && !draft}
             {#if expandable}
                 <!-- The whole details box is the tap area: tap anywhere on it to show or hide the rest -->
                 <button
@@ -284,8 +339,19 @@
                     {/if}
                 </div>
             {:else}
-                <div class="ask-options" role="group" aria-label={shown.title}>
+                <div class="ask-options" class:ask-draft-actions={draft} role="group" aria-label={shown.title}>
                     {#each options as option (option.id)}
+                        {#if draft && option.id === "decline" && onEditDraft}
+                            <button
+                                type="button"
+                                class="ask-option"
+                                disabled={sending}
+                                data-testid="botAskEdit"
+                                on:click={() => onEditDraft?.(ask)}
+                            >
+                                {$LL.chat.botAsk.edit()}
+                            </button>
+                        {/if}
                         <button
                             type="button"
                             class="ask-option"
@@ -300,7 +366,7 @@
                     {/each}
                 </div>
             {/if}
-            {#if !question && shown.app && onOpenApp}
+            {#if !question && !draft && shown.app && onOpenApp}
                 {@const cardApp = shown.app}
                 <button
                     type="button"
@@ -656,6 +722,31 @@
         border: 0;
         background: linear-gradient(90deg, #8629fc, #4156f6);
         box-shadow: 0 8px 24px -10px rgba(134, 41, 252, 0.7);
+    }
+    .ask-draft {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        max-height: 40vh;
+        overflow-y: auto;
+        overflow-wrap: anywhere;
+    }
+    .ask-draft-to {
+        font-size: 13px;
+        color: rgba(255, 255, 255, 0.6);
+    }
+    .ask-draft-body {
+        margin: 6px 0 0;
+        font-size: 15px;
+        line-height: 1.5;
+        white-space: pre-wrap;
+    }
+    .ask-draft-actions {
+        flex-direction: row;
+        gap: 8px;
+    }
+    .ask-draft-actions .ask-option.main {
+        flex: 1;
     }
     .ask-option:disabled {
         opacity: 0.45;

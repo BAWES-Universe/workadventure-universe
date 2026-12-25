@@ -1,6 +1,5 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import { openModal } from "svelte-modals";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import type { TranslationFunctions } from "../../../i18n/i18n-types";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
@@ -8,7 +7,7 @@
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { openBrickChat } from "./BrickChat";
     import WakeControls from "./WakeControls.svelte";
-    import WakeSheet from "./WakeSheet.svelte";
+    import { wakesChanged } from "./BrickWake";
     import {
         brickGoalsList,
         groupGoalItems,
@@ -45,6 +44,8 @@
     export let onToggle: (id: string) => void;
     /** Opens "Everything Brick did"; without it the row is not shown. */
     export let onOpenDid: (() => void) | undefined = undefined;
+    /** Opens "What wakes <Brick>"; without it the button is not shown. */
+    export let onOpenWakes: (() => void) | undefined = undefined;
 
     /** The first Done rows before "See all": a person who has finished many does not scroll past them. */
     const FIRST_DONE = 5;
@@ -90,8 +91,11 @@
         list.load().catch((error) => console.error(error));
     };
 
-    function wakeWhen() {
-        openModal(WakeSheet, { botId, name, onKept: reload });
+    // A switch thrown on "What wakes <Brick>" changes a row here too
+    let wakesSeen = $wakesChanged;
+    $: if ($wakesChanged !== wakesSeen) {
+        wakesSeen = $wakesChanged;
+        reload();
     }
 
     function openChat() {
@@ -168,12 +172,13 @@
             <p class="bkg-note">
                 <IconSparkles font-size="14" /><span>{$LL.chat.brick.goals.giveNote({ name })}</span>
             </p>
-            <div class="bkg-off">
-                <PageButton tall testId="goalsWake" on:click={wakeWhen}
-                    >{$LL.chat.brick.wake.entry({ name })}</PageButton
-                >
-                <span class="bkg-cn">{$LL.chat.brick.wake.entryNote()}</span>
-            </div>
+            {#if onOpenWakes}
+                <div class="bkg-off">
+                    <PageButton tall testId="goalsWake" on:click={onOpenWakes}
+                        >{$LL.chat.brick.wake.listTitle({ name })}</PageButton
+                    >
+                </div>
+            {/if}
         {:else if $state === "ready"}
             {#if parts.progress.length > 0}
                 <div class="bkg-cap">{$LL.chat.brick.goals.inProgress()}</div>
@@ -338,10 +343,11 @@
                     >{$LL.chat.brick.goals.giveMore({ name })}</PageButton
                 >
                 <span class="bkg-cn">{$LL.chat.brick.goals.giveMoreNote()}</span>
-                <PageButton tall testId="goalsWake" on:click={wakeWhen}
-                    >{$LL.chat.brick.wake.entry({ name })}</PageButton
-                >
-                <span class="bkg-cn">{$LL.chat.brick.wake.entryNote()}</span>
+                {#if onOpenWakes}
+                    <PageButton tall testId="goalsWake" on:click={onOpenWakes}
+                        >{$LL.chat.brick.wake.listTitle({ name })}</PageButton
+                    >
+                {/if}
             </div>
         {/if}
     </div>

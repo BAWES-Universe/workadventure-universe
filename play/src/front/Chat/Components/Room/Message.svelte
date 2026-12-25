@@ -16,6 +16,7 @@
     import { firstLinkIsInACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
+    import AppLogo from "../../Bricks/Apps/AppLogo.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
@@ -262,8 +263,10 @@
 <!-- Said because an App woke the Brick: which App, and when what woke it arrived -->
 {#if message.wake && replyDepth === 0 && !$isDeleted}
     <p class="wake-caption" data-testid="wakeCaption">
-        <bdi>{message.wake.app}</bdi> ·
-        <time datetime={message.wake.at.toISOString()}>{chatTime(message.wake.at, $locale)}</time>
+        <AppLogo name={message.wake.app} logo={message.wake.logo ?? null} size={16} />
+        <time datetime={message.wake.at.toISOString()}
+            >{$LL.chat.brick.wake.arrived({ app: message.wake.app, time: chatTime(message.wake.at, $locale) })}</time
+        >
     </p>
 {/if}
 
@@ -523,6 +526,10 @@
 
 <style>
     .wake-caption {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 7px;
         width: 100%;
         margin: 6px 0 2px;
         text-align: center;

@@ -3,6 +3,7 @@ import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import type { WakeOffer, WakeStart } from "@workadventure/shared-utils/src/WakeOffer";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { WakeCaption } from "../Bots/BotWake";
@@ -127,6 +128,8 @@ export interface ChatRoom {
     readonly sendMessageTracked?: (message: string, onNotSent?: () => void) => Promise<void>;
     /** Taps on a bot's card (#1657): sends only the card's id and revision and what was tapped. Direct messages with bots. */
     readonly answerBotAsk?: (ask: Pick<BotAsk, "id" | "revision">, tap: BotAskTap) => Promise<void>;
+    /** "Start watching" on the card of what would wake a Brick. */
+    readonly startWake?: (start: WakeStart) => Promise<void>;
     readonly setTimelineAsRead: () => void;
     readonly hasPreviousMessage: Readable<boolean>;
     readonly loadMorePreviousMessages: () => Promise<void>;
@@ -296,6 +299,8 @@ export interface ChatMessage {
     /** Set when a bot's direct message is a card that waits for one answer (#1657): pinned above the message box while
      * it waits, then drawn in the chat as it ended. The bot server edits the same notice. */
     ask?: Readable<BotAsk | undefined>;
+    /** The card of what would wake a Brick ("Start watching"), as the bot server last left it. */
+    wakeOffer?: Readable<WakeOffer | undefined>;
     /** Set when a bot's notice is the steps line of its reply (#1545): drawn as a quiet line that updates in place. */
     steps?: Readable<BotSteps | undefined>;
     /** Set when a bot's notice only carries what it heard in a voice note: never drawn, its words show in the note's bubble. */

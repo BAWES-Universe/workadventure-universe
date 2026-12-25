@@ -53,7 +53,7 @@ const message = (body: string): MatrixEvent => ({ type: 'm.room.message', room_i
 
 const offer: WakeOffer = { v: 1, serverId: 's1', event: 'mail.new', app: 'Gmail', logo: null, words: 'Refund emails: draft a reply', title: 'Refund emails', does: 'Writes a reply', when: 'A refund email lands in your Gmail', then: 'Nora reads it and writes a reply', state: 'offered' };
 const tap = (sender = ALICE, id = `$t${Math.random()}`): MatrixEvent => ({ type: WAKE_START_EVENT, room_id: ROOM, sender, event_id: id, content: wakeStartContent({ cardEventId: '$card', timeZone: 'Asia/Kuwait', maxPerDay: 3 }) as never });
-const card = (extra: Partial<MatrixEvent> = {}): MatrixEvent => ({ type: 'm.room.message', room_id: ROOM, sender: BOT_USER, event_id: '$card', content: { msgtype: 'm.text', body: offer.when, [WAKE_OFFER_FIELD]: offer }, ...extra });
+const card = (extra: Partial<MatrixEvent> = {}): MatrixEvent => ({ type: 'm.room.message', room_id: ROOM, sender: BOT_USER, event_id: '$card', content: { msgtype: 'm.notice', body: offer.when, [WAKE_OFFER_FIELD]: offer }, ...extra });
 
 describe('the card of what would wake a Brick', () => {
     let client: any;
@@ -77,7 +77,7 @@ describe('the card of what would wake a Brick', () => {
         stores.deps.reply.mockResolvedValue({ text: 'I can watch your Gmail for that.', media: [], bricks: [{ kind: 'wake', offer }] });
         await bridge.onEvent(message('when a refund email comes, draft a reply'));
         expect(sent()).toHaveLength(1);
-        expect(sent()[0]).toMatchObject({ msgtype: 'm.text', body: offer.when, [WAKE_OFFER_FIELD]: offer });
+        expect(sent()[0]).toMatchObject({ msgtype: 'm.notice', body: offer.when, [WAKE_OFFER_FIELD]: offer });
         expect(stores.deps.startWake).not.toHaveBeenCalled();
     });
 

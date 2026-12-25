@@ -1,8 +1,9 @@
+import { writable } from "svelte/store";
 import { botApiService } from "../../external-modules/bots/services/BotApiService";
 
 /**
- * "Wake <Brick> when something arrives" (approved item 44): the Brick's Apps as Orbit reports what each can honestly do,
- * and what is sent to keep watch. Orbit decides; this reads the answer and keeps the form's rules in one place.
+ * What wakes a Brick (approved item 44): its Apps as Orbit reports what each can honestly do. Watching is asked for in
+ * chat and Orbit decides; this reads the answer for the "What wakes <Brick>" page.
  */
 
 export type WakeDelivery = "direct" | "scheduled" | "unavailable";
@@ -15,6 +16,8 @@ export interface WakeApp {
     delivery: WakeDelivery;
     event: string | null;
     eventName: string | null;
+    /** The path Orbit serves the App's picture at, or null */
+    logo: string | null;
     may: { heading: WakeHeading; setting: WakeSetting; stricter: boolean }[];
 }
 
@@ -52,7 +55,18 @@ export function parseWakeChoices(value: unknown): WakeChoices {
                       : [];
               })
             : [];
-        return [{ serverId, name, delivery, event: line(app.event), eventName: line(app.eventName), may }];
+        const logo = line(app.logo);
+        return [
+            {
+                serverId,
+                name,
+                delivery,
+                event: line(app.event),
+                eventName: line(app.eventName),
+                logo: logo?.startsWith("/api/me/apps/logo/") ? logo : null,
+                may,
+            },
+        ];
     });
     const shortest = answer.shortestRepeat;
     return { apps, shortestRepeat: typeof shortest === "number" && shortest > 0 ? shortest : 1 };
@@ -61,62 +75,31 @@ export function parseWakeChoices(value: unknown): WakeChoices {
 /** One pickable row is an App and, for one that tells at once, one thing it reports. */
 export const wakeKey = (app: WakeApp): string => `${app.serverId}:${app.event ?? ""}`;
 
-export interface WakeForm {
-    words: string;
-    /** As typed; an App that tells at once needs it. */
-    maxPerDay: string;
-    often: "daily" | "every";
-    /** "HH:MM" */
-    time: string;
-    /** As typed. */
-    hours: string;
-}
-
-export const emptyWakeForm = (): WakeForm => ({ words: "", maxPerDay: "", often: "daily", time: "", hours: "" });
-
 /** A whole number of one or more, or null. */
 export const wholeNumber = (typed: string): number | null => {
     const value = Number(typed.trim());
     return typed.trim() !== "" && Number.isInteger(value) && value >= 1 ? value : null;
 };
 
-/** What "Keep watch" sends, or null while something it needs is missing. Nothing is filled in for the person. */
-export function wakeRequest(
-    app: WakeApp,
-    form: WakeForm,
-    timeZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone
-): Record<string, unknown> | null {
-    const words = form.words.trim();
-    if (words === "" || app.delivery === "unavailable") return null;
-    const base = { serverId: app.serverId, event: app.event, words, timeZone };
-    if (app.delivery === "direct") {
-        const maxPerDay = wholeNumber(form.maxPerDay);
-        return maxPerDay === null ? null : { ...base, maxPerDay };
-    }
-    if (form.often === "daily") {
-        return /^\d{2}:\d{2}$/.test(form.time)
-            ? { ...base, cadence: { type: "daily", time: form.time, days: [0, 1, 2, 3, 4, 5, 6] } }
-            : null;
-    }
-    const hours = wholeNumber(form.hours);
-    return hours === null ? null : { ...base, cadence: { type: "every", minutes: hours * 60 } };
-}
-
 export async function readWakeChoices(brickId: string): Promise<WakeChoices> {
     return parseWakeChoices(await botApiService.getBrickWake(brickId));
 }
 
-export type WakeKept = "kept" | "off" | "too_many" | "too_often" | "unavailable" | "no_room" | "failed";
+/** What an App says it can report, as words for a row; null for one that is only looked at from time to time. */
+export const wakeWhat = (app: WakeApp): string | null =>
+    app.eventName?.replace(/\s+(trigger|event)$/i, "").trim() || null;
 
-/** "Keep watch": how it ended, in the words the sheet can say. */
-export async function keepWatch(brickId: string, request: Record<string, unknown>): Promise<WakeKept> {
-    try {
-        await botApiService.makeBrickWake(brickId, request);
-        return "kept";
-    } catch (error) {
-        console.warn("Could not keep watch", error);
-        const code = (error as { code?: unknown } | null)?.code;
-        if (code === "off" || code === "too_many" || code === "too_often" || code === "no_room") return code;
-        return code === "unavailable" || code === "not_at_once" ? "unavailable" : "failed";
-    }
+/** "You could also ask for": one thing from each App nothing watches yet. Orbit sends the Apps that tell at once first. */
+export function wakeSuggestions(apps: WakeApp[], watched: (string | undefined)[], most = 3): WakeApp[] {
+    const taken = new Set(watched);
+    return apps
+        .filter((app) => {
+            if (app.delivery === "unavailable" || taken.has(app.serverId)) return false;
+            taken.add(app.serverId);
+            return true;
+        })
+        .slice(0, most);
 }
+
+/** Counts the switches thrown on "What wakes <Brick>", so the goals on the page under it are read again. */
+export const wakesChanged = writable(0);

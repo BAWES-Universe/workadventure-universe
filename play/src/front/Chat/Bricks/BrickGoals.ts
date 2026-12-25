@@ -33,6 +33,12 @@ export interface ItemWake {
     restingUntil: number | null;
     /** Nothing that arrives in the App reaches it just now. */
     cantHear: boolean;
+    /** Which of the Brick's Apps, so it is not suggested again. */
+    serverId?: string;
+    /** The watch's short name and what the Brick does then, as agreed on its card. */
+    title?: string;
+    does?: string;
+    logo?: string;
 }
 
 export interface GoalItem {
@@ -64,6 +70,8 @@ export interface GoalItem {
     doneAt: number | null;
     /** Since when it waits because the person's usage for goals and tasks is used up. */
     heldSince: number | null;
+    /** For a watch on an App: when it was last woken. */
+    lastRunAt?: number;
     /** The one question this goal has open for its person. */
     asking: GoalAsk | null;
     /** The clock a daily time is read on (the zone it was set in), when Orbit says one the runtime knows. */
@@ -127,7 +135,15 @@ function parseWake(value: unknown): ItemWake | undefined {
     const wake = (value ?? {}) as Record<string, unknown>;
     const app = line(wake.app);
     if (app === null) return undefined;
+    const serverId = line(wake.serverId);
+    const title = line(wake.title);
+    const does = line(wake.does);
+    const logo = line(wake.logo);
     return {
+        ...(serverId ? { serverId } : {}),
+        ...(title ? { title } : {}),
+        ...(does ? { does } : {}),
+        ...(logo?.startsWith("/api/me/apps/logo/") ? { logo } : {}),
         app,
         eventName: line(wake.eventName),
         atOnce: wake.atOnce === true,
@@ -162,8 +178,10 @@ function readItem(one: unknown, goalId: string | null, of: BrickOf): GoalItem | 
           })
         : [];
     const wake = parseWake(row.wake);
+    const lastRunAt = wake ? time(row.lastRunAt) : null;
     return {
         ...(wake ? { wake } : {}),
+        ...(lastRunAt !== null ? { lastRunAt } : {}),
         id,
         brickId,
         brickName: line(row.brickName) ?? of.brickName,

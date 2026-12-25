@@ -82,6 +82,8 @@ export interface BotAsk {
     notReviewed?: boolean;
     /** Drawn open, not folded to its first lines: its lines are what the person decides on (a file going to the Brick's computer). */
     unfolded?: boolean;
+    /** A message a Brick woken by an App would send: drawn as the draft itself, with Send, Edit and Skip. */
+    draft?: boolean;
     /** Where to look when the outcome could not be confirmed. */
     checkAt?: { label: string; url: string };
     /** Only the person who asked sees this card: it came to them alone in nearby chat (#1658), not in a direct message. */
@@ -263,6 +265,7 @@ function parseAskField(field: unknown, receivedAt: number): BotAsk | undefined {
         everyTime: everyTime || undefined,
         notReviewed: o.notReviewed === true || undefined,
         unfolded: o.unfolded === true || undefined,
+        draft: o.draft === true || undefined,
         checkAt: parseCheckAt(o.checkAt),
         app: isQuestion ? undefined : parseApp(o.app),
         expiresAt: receivedAt + (o.expiresAt - o.now),
