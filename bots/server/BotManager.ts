@@ -1949,11 +1949,8 @@ export class BotManager {
         }
     }
 
-    /**
-     * Shutdown all bots gracefully
-     */
     /** Waiting and in-flight saves of memory, within what is left of the container's stop time. */
-    private async saveMemoryBeforeStopping(): Promise<void> {
+    async saveMemoryBeforeStopping(): Promise<void> {
         if (!(this.conversationMemory instanceof PersistentMemory)) return;
         let limit: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<boolean>((resolve) => {
@@ -1964,6 +1961,9 @@ export class BotManager {
         if (!saved) console.warn('[BotManager] Some memory was still being saved at shutdown');
     }
 
+    /**
+     * Shutdown all bots gracefully
+     */
     async shutdown(): Promise<void> {
         console.log('[BotManager] Shutting down all bots...');
 

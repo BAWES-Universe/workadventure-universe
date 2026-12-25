@@ -499,6 +499,8 @@ async function shutdown(signal: string) {
             matrixRouter ? matrixRouter.settle(DM_SHUTDOWN_GRACE_MS) : true,
             matrixBridge ? matrixBridge.stop(DM_SHUTDOWN_GRACE_MS) : true,
             chatPurges?.stop(DM_SHUTDOWN_GRACE_MS),
+            // What is waiting now goes in the same time, so only the last lines are left for shutdown() below
+            botManager.saveMemoryBeforeStopping(),
         ]);
         if (!settled || !drained) {
             console.warn('[BotServer] Some direct messages were still being answered at shutdown');
