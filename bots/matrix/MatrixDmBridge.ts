@@ -1,3 +1,4 @@
+import type { BrickVisitNote } from '../server/BrickGuides';
 import { createHash } from 'crypto';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
@@ -73,6 +74,8 @@ export const ANSWERED_NEARBY_KEY = 'universe.answered_nearby';
 export const STARTER_KEY = 'universe.starter';
 /** On a Brick's reply: these are its fixed "what I can do" words, and the game shows its ideas to tap with them (game #1995). */
 export const BRICK_IDEAS_KEY = 'universe.brick_ideas';
+/** A reply or a note of a visiting Brick that left (`did: 'left'`) or is being brought along (`did: 'come'`), game #2406. */
+export const BRICK_VISIT_KEY = 'universe.brick_visit';
 /**
  * On a Brick's reply: the Bricks it made in that reply (game #1996), `[{ id, name, line, look, made }]`. The game shows a
  * line for each, one tap from its chat.
@@ -1430,6 +1433,18 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
         }
         return { attached, missed };
+    }
+
+    /** A visiting Brick a host sent home says so in its owner's chat (#2406). False when there is no chat to say it in. */
+    async sayItLeft(botId: string, matrixUserId: string, words: string, visit: BrickVisitNote): Promise<boolean> {
+        const room = await this.roomToSpeakIn(botId, matrixUserId);
+        if (!room.ok) return false;
+        try {
+            return !!(await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: words, [BRICK_VISIT_KEY]: visit })));
+        } catch (error: any) {
+            console.warn(`[MatrixDmBridge] Could not say bot ${botId} left in ${room.roomId}:`, error?.message ?? error);
+            return false;
+        }
     }
 
     /**
@@ -3071,7 +3086,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them. The pictures event that follows
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
-            const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
+            // Home or on the way here by talking: the line under the words, and what the owner's game does about it (#2406)
+            const visitField = reply.brickVisit ? { [BRICK_VISIT_KEY]: reply.brickVisit } : {};
+            const reportField = { ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...visitField };
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {
@@ -3088,7 +3105,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
                 const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField });
-            } else if (reply.text && (reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD])) {
+            } else if (reply.text && (reportsHere.length > 0 || reply.brickVisit || cardsField[REPLY_BLOCKS_FIELD])) {
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField });
             } else if (reply.text) {
                 wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);

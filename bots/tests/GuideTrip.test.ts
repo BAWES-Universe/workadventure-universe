@@ -9,7 +9,7 @@ import { BotClient } from '../client/BotClient';
 import { VisitingBrickBehavior } from '../behaviors/VisitingBrickBehavior';
 import { HomedBrickBehavior } from '../behaviors/HomedBrickBehavior';
 
-const OWNER = 'uuid-friend';
+const OWNER = 'uuid-owner';
 const W = 60;
 const H = 30;
 const BOT_ID = 99;
@@ -49,8 +49,9 @@ async function room(kind: 'visiting' | 'homed', options: { wall?: boolean; lag?:
     inside.joined = true;
     inside.userId = BOT_ID;
 
-    const asker = { userId: 1, name: 'Khalid', uuid: 'uuid-khalid', position: { x: 280, y: 480 } };
-    const friend = { userId: 2, name: 'Friend', uuid: OWNER, position: { x: 200, y: 480 } };
+    // A visiting Brick walks only with its owner, so there the one asking is the owner, and the friend is beside them
+    const asker = { userId: 1, name: 'Khalid', uuid: kind === 'visiting' ? OWNER : 'uuid-khalid', position: { x: 280, y: 480 } };
+    const friend = { userId: 2, name: 'Friend', uuid: 'uuid-friend', position: { x: 200, y: 480 } };
     inside.players.set(1, asker);
     if (kind === 'visiting') inside.players.set(2, friend);
     bot.initializePathfinding(grid, { width: 32, height: 32 });
@@ -110,10 +111,10 @@ async function room(kind: 'visiting' | 'homed', options: { wall?: boolean; lag?:
         },
         async lead(
             position: Point,
-            extra: { arabic?: boolean; type?: 'area' | 'person'; userId?: number; by?: number } = {}
+            extra: { arabic?: boolean; type?: 'area' | 'person'; userId?: number; by?: number; tripId?: string } = {}
         ) {
             const done = bot.leadPersonToTarget(
-                { userId: extra.by ?? 1, arabic: extra.arabic ?? false },
+                { userId: extra.by ?? 1, arabic: extra.arabic ?? false, tripId: extra.tripId },
                 { type: extra.type ?? 'area', name: 'Stage', position: { ...position }, userId: extra.userId }
             );
             // Caught at once: a refusal comes while the clock is moved, before anyone awaits it
@@ -186,9 +187,9 @@ describe('a Brick guiding someone', () => {
         const world = await room('visiting');
         await world.lead(STAGE);
 
-        // Only the others are asked: the owner, who did not ask, stays put
+        // Only the owner is asked: whoever else is around stays put, and there is nobody to say goodbye to
         expect(world.requests()).toEqual([expect.objectContaining({ forceFollow: true, people: [1] })]);
-        expect(world.words()).toEqual(['Back soon, Friend!']);
+        expect(world.words()).toEqual([]);
 
         await world.run(15);
 
@@ -210,9 +211,7 @@ describe('a Brick guiding someone', () => {
         world.asker.position = { x: 1000, y: 800 };
         await world.run(70);
 
-        expect(Math.hypot(world.at().x - world.friend.position.x, world.at().y - world.friend.position.y)).toBeLessThan(
-            120
-        );
+        expect(world.gap()).toBeLessThan(120);
         expect(world.arrivals).toEqual(['Stage']);
     });
 
@@ -221,7 +220,7 @@ describe('a Brick guiding someone', () => {
         await world.lead(STAGE, { arabic: true });
         await world.run(15);
 
-        expect(world.words()).toEqual(['سأعود قريبًا يا Friend!', 'وصلنا: Stage']);
+        expect(world.words()).toEqual(['وصلنا: Stage']);
     });
 
     it('waits when they stop following, and goes on once they are back and still', async () => {
@@ -273,13 +272,20 @@ describe('a Brick guiding someone', () => {
         expect(Math.hypot(world.at().x - 240, world.at().y - 480)).toBeLessThan(60);
     });
 
+    /** A Brick that lives here, whose owner (the friend) is in the room. */
+    const homeOfFriend = (world: Awaited<ReturnType<typeof room>>) => {
+        (world.bot as any).fullConfig = { brick: { home: { ownerUuid: world.friend.uuid, ownerName: 'Friend' } } };
+        (world.bot as any).players.set(2, world.friend);
+    };
+
     it('goes to its owner when called, saying why', async () => {
-        const world = await room('visiting');
+        const world = await room('homed');
+        homeOfFriend(world);
         await world.lead(STAGE);
         await world.run(2);
 
         await expect(world.bot.summonToPlayer('uuid-khalid', world.asker.position)).rejects.toThrow();
-        const summon = world.bot.summonToPlayer(OWNER, world.friend.position);
+        const summon = world.bot.summonToPlayer(world.friend.uuid, world.friend.position);
         await vi.advanceTimersByTimeAsync(5);
         await summon;
         world.following = false;
@@ -339,6 +345,89 @@ describe('a Brick guiding someone', () => {
         });
     });
 
+    it('walks a visiting Brick for nobody but its owner', async () => {
+        const world = await room('visiting');
+
+        await expect(world.lead(STAGE, { by: 2 })).rejects.toThrow('You stay with');
+
+        expect(world.trips()).toEqual([]);
+        expect(world.requests()).toEqual([]);
+        expect((world.behavior as any).getGuide()).toBeNull();
+    });
+
+    describe('invited from across the room', () => {
+        /** The asker stands far off, in no bubble with it. */
+        const far = async (position: Point) => {
+            const world = await room('homed');
+            world.asker.position = { ...position };
+            (world.behavior as any).engagedWithUsers.clear();
+            return world;
+        };
+
+        it('comes to them first, then walks there with them as ever', async () => {
+            const world = await far({ x: 800, y: 480 });
+            await world.lead(STAGE);
+            expect(world.states()).toEqual([GuideTripState.GUIDE_COMING]);
+            expect(world.requests()).toEqual([]);
+
+            await world.run(5);
+            expect(world.states().slice(0, 2)).toEqual([GuideTripState.GUIDE_COMING, GuideTripState.GUIDE_GOING]);
+            await world.run(20);
+            expect(world.states().at(-1)).toBe(GuideTripState.GUIDE_ARRIVED);
+            expect(toStage(world.at())).toBeLessThan(60);
+        });
+
+        it('goes by the offer they accepted, and after them as they move', async () => {
+            const world = await far({ x: 800, y: 480 });
+            await world.lead(STAGE, { tripId: 'offer-1' });
+            await world.run(1);
+            world.asker.position = { x: 800, y: 800 };
+            await world.run(8);
+
+            expect(world.trips()[0]).toMatchObject({ tripId: 'offer-1', state: GuideTripState.GUIDE_COMING });
+            expect(world.states()).toContain(GuideTripState.GUIDE_GOING);
+        });
+
+        it('stops on Stop while still on its way to them', async () => {
+            const world = await far({ x: 1500, y: 800 });
+            await world.lead(STAGE);
+            await world.run(1);
+            const { tripId } = world.trips()[0];
+            await world.deliver({
+                $case: 'guideAnswerMessage',
+                guideAnswerMessage: { guide: BOT_ID, tripId, answer: GuideAnswer.GUIDE_STOP },
+            });
+            await world.run(10);
+
+            expect(world.states()).toEqual([GuideTripState.GUIDE_COMING, GuideTripState.GUIDE_ENDED]);
+            expect(world.requests()).toEqual([]);
+        });
+
+        it('gives up once it has not got any nearer for the waiting time', async () => {
+            const world = await far({ x: 1616, y: 720 });
+            // Shut in a box it cannot get to
+            for (let x = 48; x <= 52; x++) {
+                for (let y = 20; y <= 24; y++) if (x !== 50 || y !== 22) world.grid[y][x] = 1;
+            }
+            world.bot.initializePathfinding(world.grid, { width: 32, height: 32 });
+            await world.lead(STAGE);
+            await world.run(60);
+
+            expect(world.trips().at(-1)).toMatchObject({
+                state: GuideTripState.GUIDE_LEFT,
+                reason: GuideTripReason.GUIDE_BLOCKED,
+            });
+            expect((world.behavior as any).getGuide()).toBeNull();
+        });
+
+        it('sets off at once when they are beside it already', async () => {
+            const world = await far({ x: 280, y: 480 });
+            await world.lead(STAGE);
+
+            expect(world.states()).toEqual([GuideTripState.GUIDE_GOING]);
+        });
+    });
+
     it('ends the trip when they press Stop', async () => {
         const world = await room('homed');
         await world.lead(STAGE);
@@ -357,8 +446,6 @@ describe('a Brick guiding someone', () => {
         expect(world.arrivals).toEqual([]);
     });
 
-    const toFriend = (world: Awaited<ReturnType<typeof room>>) =>
-        Math.hypot(world.at().x - world.friend.position.x, world.at().y - world.friend.position.y);
     const toHome = (at: Point) => Math.hypot(at.x - 240, at.y - 480);
     const callFrom = async (world: Awaited<ReturnType<typeof room>>, uuid: string, position: Point) => {
         const summon = world.bot.summonToPlayer(uuid, position);
@@ -368,8 +455,6 @@ describe('a Brick guiding someone', () => {
 
     it('just goes to its owner when the owner it was guiding calls it', async () => {
         const world = await room('visiting');
-        // The one asking is the owner this time
-        world.asker.uuid = OWNER;
         (world.bot as any).players.delete(2);
         await world.lead(STAGE);
         await world.run(2);
@@ -590,14 +675,14 @@ describe('a Brick guiding someone', () => {
         world.following = false;
         world.obeys = false;
         world.asker.position = { x: 1000, y: 800 };
-        const from = toFriend(world);
+        const from = world.gap();
         await world.run(1);
 
         expect((world.behavior as any).isReturning).toBe(true);
-        expect(from - toFriend(world)).toBeGreaterThan(35);
+        expect(from - world.gap()).toBeGreaterThan(35);
 
         await world.run(40);
-        expect(toFriend(world)).toBeLessThan(120);
+        expect(world.gap()).toBeLessThan(120);
         expect((world.behavior as any).isReturning).toBe(false);
     });
 
@@ -613,8 +698,8 @@ describe('a Brick guiding someone', () => {
             await world.run(2);
             expect((world.behavior as any).isReturning).toBe(true);
 
-            if (what === 'its owner leaves') (world.bot as any).players.delete(2);
-            if (what === 'it is called') await callFrom(world, OWNER, world.friend.position);
+            if (what === 'its owner leaves') (world.bot as any).players.delete(1);
+            if (what === 'it is called') await callFrom(world, OWNER, world.asker.position);
             if (what === 'it starts a new trip') await world.lead(STAGE);
             await world.run(1);
 
@@ -751,10 +836,13 @@ describe('a Brick guiding someone', () => {
     });
 
     it('lets its owner take it elsewhere mid-trip, telling the first person why', async () => {
-        const world = await room('visiting');
+        const world = await room('homed');
+        homeOfFriend(world);
         await world.lead(STAGE);
         await world.run(2);
 
+        // They ask it in the chat, so they are in its bubble
+        (world.behavior as any).engagedWithUsers.set(2, { spaceName: 's#1' });
         await world.lead({ x: 1200, y: 800 }, { by: 2 });
 
         expect(world.words()).toContain('Friend needs me, sorry!');

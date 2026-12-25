@@ -29,11 +29,14 @@ import {
     SayMessageType,
     GuideAnswer,
     GuideTripMessage,
+    SpaceMessage,
+    SpaceMessageGuideOffer,
 } from '@workadventure/messages';
 import type { PositionInterface, ViewportInterface } from '../../play/src/front/Connection/ConnexionModels';
 import { BotState } from './BotState';
 import type { BaseBehavior } from '../behaviors/BaseBehavior';
 import type { GuideAsker, GuideTarget } from '../behaviors/GuideTrip';
+import type { BrickPort } from '../server/BrickGuides';
 import { BotPathfindingManager } from '../utils/BotPathfindingManager';
 import { PathSmoother } from '../utils/PathSmoother';
 import { movementLogger } from '../utils/MovementLogger';
@@ -135,6 +138,10 @@ export class BotClient {
     private uploaderBases: string[] = [];
     /** Asks Orbit whether someone may chat with this bot, before their words reach the AI. Null: nobody is asked. */
     private accessGate: BotAccessGate | null = null;
+    /** Guiding and going home with the other bots of this server (game #2406). */
+    private bricks: BrickPort | null = null;
+    /** Guide offers that go under the reply being written, by space and person. */
+    private readonly guideOffers = new Map<string, SpaceMessageGuideOffer>();
     /** When each person was told that the bot's owner limits who can chat with it: once per visit (see mayChat). */
     private readonly toldNoChat = new Map<number, number>();
     /** How long a first message waits for the game to say who sent it, and how often it looks again (see mayChat) */
@@ -517,6 +524,64 @@ export class BotClient {
         }
         this.sendChatMessage(spaceName, verdict.line);
         return false;
+    }
+
+    setBrickPort(port: BrickPort | null): void {
+        this.bricks = port;
+    }
+
+    brickPort(): BrickPort | null {
+        return this.bricks;
+    }
+
+    /** The same answer as for a nearby message, without a word to anyone. */
+    async mayChatWith(person: Parameters<BotAccessGate['check']>[2]): Promise<boolean> {
+        return !this.accessGate || (await this.chatVerdict(this.accessGate, person)).allowed;
+    }
+
+    /** Who a player is: their uuid as this bot was told it. */
+    personUuid(playerId: number): string | undefined {
+        return this.players.get(playerId)?.uuid || this.behavior?.getPersonForAccess(playerId).identifier || undefined;
+    }
+
+    /** A card under the reply being written to this person, offering another guide: sent once the reply is out. */
+    queueGuideOffer(spaceName: string, playerId: number, offer: SpaceMessageGuideOffer): void {
+        this.guideOffers.set(`${spaceName}|${playerId}`, offer);
+    }
+
+    /** The reply is out (or was dropped): the card follows it, to the one who asked and nobody else. */
+    flushGuideOffer(spaceName: string, playerId: number, drop = false): void {
+        const key = `${spaceName}|${playerId}`;
+        const offer = this.guideOffers.get(key);
+        this.guideOffers.delete(key);
+        const onlyFor = this.spaceUserIdOf(spaceName, playerId);
+        if (!offer || drop || !onlyFor) return;
+        this.send({
+            message: {
+                $case: 'publicEvent',
+                publicEvent: {
+                    spaceName,
+                    spaceEvent: {
+                        event: {
+                            $case: 'spaceMessage',
+                            spaceMessage: SpaceMessage.fromPartial({ message: '', name: this.config.name, onlyFor, guideOffer: offer }),
+                        },
+                    },
+                },
+            },
+        });
+    }
+
+    /** Whether there is a way on the map from one spot to another. */
+    async canReach(from: PositionInterface, to: PositionInterface): Promise<boolean> {
+        if (!this.pathfindingManager) return false;
+        if (Math.hypot(to.x - from.x, to.y - from.y) < 50) return true;
+        try {
+            return (await this.pathfindingManager.findPath(from, to, true)).length > 0;
+        } catch (error) {
+            console.warn('[Guide] Could not look for a way:', error);
+            return false;
+        }
     }
 
     /** Orbit's answer to "may this person chat with the bot?". A failed check never lets anyone through. */
@@ -3689,6 +3754,11 @@ export class BotClient {
             case 'guideAnswerMessage':
                 if (message.guideAnswerMessage.answer === GuideAnswer.GUIDE_STOP) {
                     this.behavior?.getGuide?.()?.stop(message.guideAnswerMessage.tripId);
+                } else if (message.guideAnswerMessage.answer === GuideAnswer.GUIDE_COME) {
+                    const { person, tripId } = message.guideAnswerMessage;
+                    this.bricks?.guideCome(this, person, tripId).catch((error) => {
+                        console.warn('[Guide] Could not come to the person:', error instanceof Error ? error.message : error);
+                    });
                 }
                 break;
 

@@ -52,6 +52,7 @@ import type {
     AbortQueryMessage,
 } from "@workadventure/messages";
 import {
+    GuideAnswer,
     GuideTripState,
     AnswerMessage,
     RoomJoinedMessage,
@@ -81,6 +82,7 @@ import type { Admin } from "../Model/Admin";
 import { Space } from "../Model/Space";
 import type { SpacesWatcher } from "../Model/SpacesWatcher";
 import { eventProcessor } from "../Model/EventProcessorInit";
+import { isBot } from "./AreaSpaceRights";
 import { gaugeManager } from "./GaugeManager";
 import { clientEventsEmitter } from "./ClientEventsEmitter";
 import { getMapStorageClient } from "./MapStorageClient";
@@ -1292,22 +1294,45 @@ export class SocketManager {
         }
         const sameTrip = user.guideTrip?.person === person.id && user.guideTrip.tripId === message.tripId;
         const together = user.group !== undefined && person.group === user.group;
-        if (!sameTrip && !together) {
+        if (!sameTrip && !together && !user.guideInvitedBy.has(person.id)) {
             return;
         }
         const trip: GuideTripMessage = { ...message, guide: user.id, place: message.place.slice(0, 100) };
-        const underWay = message.state === GuideTripState.GUIDE_GOING || message.state === GuideTripState.GUIDE_WAITING;
-        user.guideTrip = underWay ? trip : undefined;
+        const underWay =
+            message.state === GuideTripState.GUIDE_COMING ||
+            message.state === GuideTripState.GUIDE_GOING ||
+            message.state === GuideTripState.GUIDE_WAITING;
+        if (underWay) {
+            user.guideTrip = trip;
+        } else {
+            // A "no" to someone else's tap ends their invitation, not the trip the guide is on
+            if (user.guideTrip?.tripId === message.tripId) user.guideTrip = undefined;
+            user.guideInvitedBy.delete(person.id);
+        }
         person.socket.write({ message: { $case: "guideTripMessage", guideTripMessage: trip } });
     }
 
-    /** The guided person's answer. Only theirs counts, and only for the trip that is under way. */
+    /**
+     * The guided person's answer: theirs counts only for the trip that is under way. "Go with" comes before there is one,
+     * and only a Brick in the room can be invited.
+     */
     handleGuideAnswerMessage(room: GameRoom, user: User, message: GuideAnswerMessage) {
         const guide = room.getUserById(message.guide);
-        if (!guide || guide.guideTrip?.person !== user.id || guide.guideTrip.tripId !== message.tripId) {
+        if (!guide || guide === user) {
             return;
         }
-        guide.socket.write({ message: { $case: "guideAnswerMessage", guideAnswerMessage: message } });
+        if (message.answer === GuideAnswer.GUIDE_COME) {
+            if (!isBot(guide)) {
+                return;
+            }
+            guide.guideInvitedBy.add(user.id);
+        } else if (guide.guideTrip?.person !== user.id || guide.guideTrip.tripId !== message.tripId) {
+            return;
+        }
+        // Who tapped is what the server knows, never what their screen says
+        guide.socket.write({
+            message: { $case: "guideAnswerMessage", guideAnswerMessage: { ...message, person: user.id } },
+        });
     }
 
     handleFollowConfirmationMessage(room: GameRoom, user: User, message: FollowConfirmationMessage) {

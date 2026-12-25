@@ -592,6 +592,7 @@ export class GameRoom implements BrothersFinder {
             });
         }
         for (const other of this.users.values()) {
+            other.guideInvitedBy.delete(user.id);
             if (other.guideTrip?.person === user.id) {
                 other.guideTrip = undefined;
             }

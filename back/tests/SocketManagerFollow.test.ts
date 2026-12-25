@@ -228,7 +228,7 @@ describe("SocketManager guide trips", () => {
         x: 500,
         y: 500,
     });
-    const stop = (guide: User) => ({ guide: guide.id, tripId: "trip", answer: GuideAnswer.GUIDE_STOP });
+    const stop = (guide: User) => ({ guide: guide.id, tripId: "trip", answer: GuideAnswer.GUIDE_STOP, person: 0 });
 
     async function createTrip() {
         const bubble = await createBubble();
@@ -291,5 +291,70 @@ describe("SocketManager guide trips", () => {
         room.leave(first);
 
         expect(leader.guideTrip).toBeUndefined();
+    });
+
+    describe('"Go with" on a Brick\'s card', () => {
+        const come = (guide: User) => ({
+            guide: guide.id,
+            tripId: "offer",
+            answer: GuideAnswer.GUIDE_COME,
+            person: 9999,
+        });
+        const coming = (person: User, state = GuideTripState.GUIDE_COMING) => ({
+            ...trip(person, state),
+            tripId: "offer",
+        });
+
+        async function createInvite() {
+            const bubble = await createBubble();
+            const { room } = bubble;
+            const brick = await room.join(createMockUserSocket(), createJoinRoomMessage("bot-nora", 900, 900));
+            const visitor = await room.join(createMockUserSocket(), createJoinRoomMessage("visitor", 400, 900));
+            return { ...bubble, brick, visitor };
+        }
+
+        it("reaches the Brick with who the server says tapped, and lets its trip reach them from afar", async () => {
+            const { room, brick, visitor } = await createInvite();
+            socketManager.handleGuideTripMessage(room, brick, coming(visitor));
+            expect(sent(visitor, "guideTripMessage")).toHaveLength(0);
+
+            socketManager.handleGuideAnswerMessage(room, visitor, come(brick));
+            expect(sent(brick, "guideAnswerMessage")).toEqual([
+                { $case: "guideAnswerMessage", guideAnswerMessage: { ...come(brick), person: visitor.id } },
+            ]);
+            socketManager.handleGuideTripMessage(room, brick, coming(visitor));
+            socketManager.handleGuideAnswerMessage(room, visitor, {
+                guide: brick.id,
+                tripId: "offer",
+                answer: GuideAnswer.GUIDE_STOP,
+                person: 0,
+            });
+
+            expect(sent(visitor, "guideTripMessage")).toHaveLength(1);
+            expect(sent(brick, "guideAnswerMessage")).toHaveLength(2);
+        });
+
+        it("cannot invite a person, only a Brick", async () => {
+            const { room, leader, visitor } = await createInvite();
+
+            socketManager.handleGuideAnswerMessage(room, visitor, come(leader));
+            socketManager.handleGuideTripMessage(room, leader, coming(visitor));
+
+            expect(sent(leader, "guideAnswerMessage")).toHaveLength(0);
+            expect(sent(visitor, "guideTripMessage")).toHaveLength(0);
+        });
+
+        it("keeps the trip the Brick is on when it says no to someone else", async () => {
+            const { room, brick, visitor, first } = await createInvite();
+            socketManager.handleGuideAnswerMessage(room, first, come(brick));
+            socketManager.handleGuideTripMessage(room, brick, trip(first));
+            socketManager.handleGuideAnswerMessage(room, visitor, come(brick));
+
+            socketManager.handleGuideTripMessage(room, brick, coming(visitor, GuideTripState.GUIDE_LEFT));
+
+            expect(sent(visitor, "guideTripMessage")).toHaveLength(1);
+            expect(brick.guideTrip?.person).toBe(first.id);
+            expect(brick.guideInvitedBy.has(visitor.id)).toBe(false);
+        });
     });
 });

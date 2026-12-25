@@ -1093,9 +1093,14 @@ export abstract class BaseBehavior {
     startLeading(asker: GuideAsker, target: GuideTarget): GuideTrip | null {
         if (!this.bot) return null;
 
-        // While it is on the way for someone, only they or its owner can send it elsewhere
         const current = this.guide;
         const uuid = this.bot.getPlayerInfo(asker.userId)?.uuid ?? '';
+        // A visiting Brick walks only with its owner, whatever it was asked
+        const owner = this.guideOwner();
+        if (owner?.visiting && owner.uuid !== uuid) {
+            throw new Error(`You stay with ${owner.name || 'your owner'}, so you cannot walk anyone else anywhere.`);
+        }
+        // While it is on the way for someone, only they or its owner can send it elsewhere
         const takesOver = !!current?.isUnderWay() && !current.isAsker(uuid, asker.userId);
         if (current && takesOver && this.guideOwner()?.uuid !== uuid) {
             throw new Error(
@@ -1203,6 +1208,18 @@ export abstract class BaseBehavior {
         const brick = this.bot?.getFullConfig?.()?.brick;
         const company = brick?.visiting ?? brick?.home;
         return company ? { uuid: company.ownerUuid, name: company.ownerName, visiting: !!brick?.visiting } : undefined;
+    }
+
+    /** Its owner, when it is a Brick walking beside them. */
+    visitingOwner(): GuideOwner | undefined {
+        const owner = this.guideOwner();
+        return owner?.visiting ? owner : undefined;
+    }
+
+    /** Whether it has something better to do than take this person somewhere: a trip, a summon, or someone else talking with it. */
+    isTaken(userId: number): boolean {
+        if (this.guide?.isUnderWay() || this.isSummoned) return true;
+        return [...this.engagedWithUsers.keys()].some((other) => other !== userId && !this.bot?.isOtherBot(other));
     }
 
     /** Whether it stands away from where it goes back to after a trip. */

@@ -818,6 +818,28 @@ describe("A Brick in its owner's chat", () => {
         expect(keep).toHaveBeenCalledTimes(1);
     });
 
+    it('marks a reply that ended a visit, for the line the game draws under it (game #2406)', async () => {
+        const { bridge, client, deps } = makeBridge();
+        const brickVisit = { did: 'left', brickId: BRICK, place: 'Lantern Souk' };
+        deps.reply.mockResolvedValue({ text: 'Heading home.', media: [], brickVisit });
+        await bridge.onEvent(invite());
+
+        await bridge.onEvent(message('go home'));
+
+        expect(client.sendMessage.mock.calls).toEqual([[BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Heading home.', 'universe.brick_visit': brickVisit }]]);
+    });
+
+    it('says in the Brick\'s own chat that a host sent it home, and says so when there is no chat (game #2406)', async () => {
+        const { bridge, client } = makeBridge();
+        const visit = { did: 'left' as const, brickId: BRICK, place: 'Lantern Souk' };
+        expect(await bridge.sayItLeft(BRICK, ALICE, 'I went home.', visit)).toBe(false);
+        expect(client.sendMessage).not.toHaveBeenCalled();
+
+        vi.spyOn(bridge, 'roomToSpeakIn').mockResolvedValue({ ok: true, roomId: ROOM });
+        expect(await bridge.sayItLeft(BRICK, ALICE, 'I went home.', visit)).toBe(true);
+        expect(client.sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'I went home.', 'universe.brick_visit': visit });
+    });
+
     it('hands typed words on with no starter, whatever other marker they carry, and sends the answer as plain text', async () => {
         const { bridge, client, deps } = makeBridge();
         await bridge.onEvent(invite());

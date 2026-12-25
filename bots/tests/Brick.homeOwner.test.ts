@@ -16,6 +16,7 @@ vi.mock('../client/BotClient', () => ({
         isConnected: () => true,
         setAsks: () => undefined,
         setAccessGate: () => undefined,
+        setBrickPort: () => undefined,
         setFullConfig: () => undefined,
         setBehavior: vi.fn(),
         onDisconnect: undefined,

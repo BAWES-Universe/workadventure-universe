@@ -1,8 +1,9 @@
 /**
  * One trip with a guide: one Brick takes one person (the asker) to one place (an area or a person).
  *
- * GOING while they come along, WAITING when they stop, ARRIVED once it got there (it stays with them until they leave),
- * and LEFT or ENDED when the trip is over early. The asker's screen is told each change with a GuideTripMessage.
+ * COMING while it walks up to an asker who is not beside it (one who invited it from across the room), GOING while they
+ * come along, WAITING when they stop, ARRIVED once it got there (it stays with them until they leave), and LEFT or ENDED
+ * when the trip is over early. The asker's screen is told each change with a GuideTripMessage.
  */
 import { GuideTripReason, GuideTripState } from '@workadventure/messages';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
@@ -12,6 +13,10 @@ export interface GuideAsker {
     userId: number;
     /** They wrote in Arabic: the Brick's words over its head are Arabic too. */
     arabic: boolean;
+    /** Where they stand, for a guide that may not see them yet. */
+    at?: PositionInterface;
+    /** The id of the offer they accepted: the trip goes by it, so their screen knows it is the one they asked for. */
+    tripId?: string;
 }
 
 export interface GuideTarget {
@@ -22,7 +27,7 @@ export interface GuideTarget {
     userId?: number;
 }
 
-/** Whose Brick this is: their call always wins. A visiting Brick's owner also stays put unless they asked. */
+/** Whose Brick this is: their call always wins. A visiting Brick guides nobody else. */
 export interface GuideOwner {
     uuid: string;
     name?: string;
@@ -82,7 +87,6 @@ export const GUIDE_RETRY_MS = 1_000;
 const PLACE_MAX = 100;
 
 const WORDS = {
-    backSoon: (owner: string) => ({ en: `Back soon, ${owner}!`, ar: `سأعود قريبًا يا ${owner}!` }),
     waiting: () => ({ en: "Take your time, I'm here", ar: 'على راحتك، أنا هنا' }),
     arrived: (place: string) => ({ en: `Here we are: ${place}`, ar: `وصلنا: ${place}` }),
     calledBack: (owner: string | undefined) =>
@@ -93,13 +97,17 @@ const WORDS = {
     blocked: () => ({ en: "I can't find a way there", ar: 'لا أجد طريقًا إلى هناك' }),
 };
 
-type Phase = 'starting' | 'going' | 'waiting' | 'arrived' | 'over';
+type Phase = 'starting' | 'coming' | 'going' | 'waiting' | 'arrived' | 'over';
 
 const distance = (a: PositionInterface, b: PositionInterface): number => Math.hypot(a.x - b.x, a.y - b.y);
 
 export class GuideTrip {
     private phase: Phase = 'starting';
-    private readonly tripId = crypto.randomUUID();
+    private readonly tripId: string;
+    /** While it comes to the asker: the closest it has been, and since when. */
+    private approach: { gap: number; since: number } | null = null;
+    /** Whether the asker was ever seen while coming: one seen and then gone has left. */
+    private seenAsker = false;
     private readonly askerUuid: string | undefined;
     /** Whether the asker's Woka is walking behind, as the server said. */
     private following = false;
@@ -125,12 +133,13 @@ export class GuideTrip {
     private emptySince: number | null = null;
 
     constructor(private host: GuideHost, private readonly asker: GuideAsker, private readonly target: GuideTarget) {
+        this.tripId = asker.tripId ?? crypto.randomUUID();
         this.askerUuid = host.bot.getPlayerInfo(asker.userId)?.uuid;
     }
 
     /** Still walking or waiting: not there yet, and not over. */
     isUnderWay(): boolean {
-        return this.phase === 'starting' || this.phase === 'going' || this.phase === 'waiting';
+        return this.phase === 'starting' || this.phase === 'coming' || this.phase === 'going' || this.phase === 'waiting';
     }
 
     isAsker(uuid: string, userId: number | undefined): boolean {
@@ -151,21 +160,85 @@ export class GuideTrip {
     }
 
     /**
-     * Sets off: finds the way, tells the asker's screen and asks them to follow. False when there is no way at all, and
-     * nothing has been said or sent then.
+     * Sets off: walks up to an asker who is not beside it, then finds the way, tells the asker's screen and asks them to
+     * follow. False when there is no way at all, and nothing has been said or sent then.
      */
     async begin(): Promise<boolean> {
         const bot = this.host.bot;
+        const asker = bot.getPlayerInfo(this.asker.userId)?.position ?? this.asker.at;
+        if (asker && !this.isBeside(asker)) {
+            this.phase = 'coming';
+            this.approach = { gap: distance(bot.getState().getPosition(), asker), since: Date.now() };
+            this.send(GuideTripState.GUIDE_COMING);
+            // They may be further than it sees
+            bot.lookAcrossTheRoom?.();
+            await this.search(asker);
+            return true;
+        }
+        return this.setOff();
+    }
+
+    private async setOff(): Promise<boolean> {
+        const bot = this.host.bot;
+        const from = this.phase;
         const near = distance(bot.getState().getPosition(), this.target.position) < ARRIVE_DISTANCE;
         if (!near && !(await this.search())) return false;
         // Over before it started (called back, or another trip) while the way was being found
-        if (this.phase !== 'starting') return true;
+        if (this.phase !== from) return true;
         this.phase = 'going';
+        this.joinedBubble = false;
+        this.outOfBubbleSince = null;
+        this.stoppedAt = null;
+        this.tries = 0;
         if (near) return true;
-        this.sayBackSoon();
         this.send(GuideTripState.GUIDE_GOING);
         this.askToFollow(this.followers());
         return true;
+    }
+
+    private isBeside(asker: PositionInterface): boolean {
+        return (
+            this.host.inBubble(this.asker.userId) ||
+            distance(this.host.bot.getState().getPosition(), asker) <= GUIDE_ARRIVE_WITH_DISTANCE
+        );
+    }
+
+    /** One tick of coming: after them as they move, until it is beside them or has long stopped getting nearer. */
+    private come(now: number): void {
+        const bot = this.host.bot;
+        const seen = bot.getPlayerInfo(this.asker.userId)?.position;
+        if (seen) this.seenAsker = true;
+        else if (this.seenAsker) {
+            this.finish('asker_gone', true);
+            return;
+        }
+        const asker = seen ?? this.asker.at!;
+        if (this.isBeside(asker)) {
+            if (!this.searching) void this.setOffFromAsker();
+            return;
+        }
+        const gap = distance(bot.getState().getPosition(), asker);
+        if (!this.approach || gap <= this.approach.gap - CLOSER_STEP) this.approach = { gap, since: now };
+        else if (now - this.approach.since >= this.host.waitMs()) {
+            this.leave(GuideTripReason.GUIDE_BLOCKED);
+            return;
+        }
+        if (this.searching) return;
+        const moved = this.pathGoal && distance(this.pathGoal, asker) > REPATH_DISTANCE;
+        if (bot.getIsFollowingPath() && !moved) {
+            this.stoppedAt = null;
+            return;
+        }
+        // A path that ended short is looked for again after a moment
+        this.stoppedAt ??= now;
+        if (!moved && now - this.stoppedAt < GUIDE_RETRY_MS) return;
+        this.stoppedAt = null;
+        void this.search(asker);
+    }
+
+    private async setOffFromAsker(): Promise<void> {
+        this.standStill();
+        if (!(await this.setOff())) this.leave(GuideTripReason.GUIDE_BLOCKED);
     }
 
     /** Every tick of the behavior. */
@@ -173,6 +246,10 @@ export class GuideTrip {
         if (this.phase === 'starting' || this.phase === 'over') return;
         const now = Date.now();
         const bot = this.host.bot;
+        if (this.phase === 'coming') {
+            this.come(now);
+            return;
+        }
         const asker = bot.getPlayerInfo(this.asker.userId);
         if (!asker) {
             // Once there, it stays while someone else is still talking with it
@@ -418,10 +495,10 @@ export class GuideTrip {
         void this.search();
     }
 
-    private async search(): Promise<boolean> {
+    private async search(to: PositionInterface = this.target.position): Promise<boolean> {
         const bot = this.host.bot;
         this.searching = true;
-        this.pathGoal = { ...this.target.position };
+        this.pathGoal = { ...to };
         // A path still being walked would be kept for a goal this close to it
         bot.cancelPathfinding();
         try {
@@ -500,28 +577,13 @@ export class GuideTrip {
         if (this.phase !== 'over') console.log(`[Guide] Trip ended: ${reason}`);
     }
 
-    /** Who is asked to follow: everyone in the bubble (an empty list), but never a visiting Brick's owner who did not ask. */
+    /** Who is asked to follow: everyone in the bubble (an empty list), but for a visiting Brick only its owner. */
     private followers(): number[] {
-        const owner = this.host.owner();
-        if (!owner?.visiting || owner.uuid === this.askerUuid) return [];
-        const others = this.host.bot
-            .getAllPeople()
-            .filter((person) => person.uuid !== owner.uuid && !this.host.bot.isOtherBot(person.userId))
-            .map((person) => person.userId);
-        return [...new Set([this.asker.userId, ...others])];
+        return this.host.owner()?.visiting ? [this.asker.userId] : [];
     }
 
     private askToFollow(people: number[]): void {
         this.host.bot.sendFollowRequest(true, people);
-    }
-
-    private sayBackSoon(): void {
-        const owner = this.host.owner();
-        if (!owner?.visiting || owner.uuid === this.askerUuid) return;
-        const person = this.host.bot.getAllPeople().find((candidate) => candidate.uuid === owner.uuid);
-        if (!person || distance(person.position, this.host.bot.getState().getPosition()) > GUIDE_WAIT_DISTANCE) return;
-        const name = person.name && person.name !== 'Unknown' ? person.name : owner.name;
-        if (name) this.say(WORDS.backSoon(name));
     }
 
     private say(words: { en: string; ar: string }): void {
