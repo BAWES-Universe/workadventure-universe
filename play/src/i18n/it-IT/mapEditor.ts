@@ -438,6 +438,31 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         searchLabel: "Cerca una stanza",
         searchPlaceholder: "Scrivi...",
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "Chiave rifiutata",
+                    keyRefusedAt: "Chiave rifiutata alle {time}",
+                    keyRefusedSince: "Chiave rifiutata · dalle {time}",
+                    keyWorking: "Funziona · può fare {count} cos{{a|e}}",
+                    keyWorkingNoList: "Funziona",
+                    keyNotChecked: "Chiave non verificata · può fare {count} cos{{a|e}}",
+                    keyPressTest: "Tocca «Test server» per verificare la chiave.",
+                    keyCantTell:
+                        "{server} mostra il suo elenco a chiunque, quindi non si sa ancora se la chiave è giusta. Si saprà quando {bot} la userà.",
+                    untilKeyReplaced:
+                        "Finché la chiave non viene sostituita, {bot} risponde senza {server} e lo dice a chi lo chiede.",
+                    keyDidntWork:
+                        "{server} non l’ha accettata. Copia di nuovo la chiave e riprova. La chiave precedente è ancora salvata.",
+                    keyOnAppPage: "Sostituiscila nella pagina dell’app, in Apps.",
+                    replaceKey: "Sostituisci chiave",
+                    headersForNewAddress:
+                        "L'indirizzo è cambiato: inserisci di nuovo le intestazioni aggiuntive, oppure rimuovile.",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;

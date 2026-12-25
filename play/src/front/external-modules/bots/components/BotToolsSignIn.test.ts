@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
     getBotMcpServers: vi.fn(),
     getMcpServerTools: vi.fn(),
     updateBotMcpServer: vi.fn(),
+    replaceBotMcpServerKey: vi.fn(),
     testBotMcpServer: vi.fn(),
     refreshMcpServerTools: vi.fn(),
     moveMcpTool: vi.fn(),
@@ -144,7 +145,7 @@ describe("a tool server the bot server found with a lost sign-in (#1819)", () =>
 
     it("asks for a new key or token on the page for a key server, and saves only the key", async () => {
         mocks.getBotMcpServers.mockResolvedValue([server({ authType: "api-key", signInLostAt: LOST_AT })]);
-        mocks.updateBotMcpServer.mockResolvedValue(server({ authType: "api-key" }));
+        mocks.replaceBotMcpServerKey.mockResolvedValue({ saved: true, success: true, check: "accepted" });
         await mountServer();
         expect(head()).toContain("New API key from Tavily");
         expect(byTestId("bot-reconnect")).toBeNull();
@@ -157,11 +158,48 @@ describe("a tool server the bot server found with a lost sign-in (#1819)", () =>
         mocks.getBotMcpServers.mockResolvedValue([server({ authType: "api-key" })]);
         save.click();
         await settle();
-        expect(mocks.updateBotMcpServer).toHaveBeenCalledWith("b1", "s1", { authConfig: "tvly-new" });
+        expect(mocks.replaceBotMcpServerKey).toHaveBeenCalledWith("b1", "s1", "tvly-new");
         expect(mocks.testBotMcpServer).toHaveBeenCalledWith("b1", "s1");
         expect(mocks.refreshMcpServerTools).toHaveBeenCalledWith("b1", "s1");
         expect(byTestId("bot-test-problem")).toBeNull();
         expect(byTestId("bot-save-key")).toBeNull();
+    });
+
+    it("says the key was refused, never that a sign-in expired, and keeps the old key when the new one is refused too", async () => {
+        mocks.getBotMcpServers.mockResolvedValue([server({ authType: "api-key", signInLostAt: LOST_AT })]);
+        mocks.replaceBotMcpServerKey.mockResolvedValue({ saved: false, success: false, check: "refused" });
+        await mountServer();
+        expect(head()).toMatch(/Key refused at \d{1,2}:\d{2}/);
+        expect(head()).not.toContain("Sign-in");
+        expect(head()).not.toContain("Connected");
+        const field = target.querySelector<HTMLInputElement>("#mcp-newkey")!;
+        field.value = "wrong";
+        field.dispatchEvent(new Event("input"));
+        await settle();
+        (byTestId("bot-save-key") as HTMLButtonElement).click();
+        await settle();
+        expect(head()).toContain("Tavily didn't accept it.");
+        expect(head()).toContain("The key you had is still saved.");
+        expect(byTestId("bot-save-key")).not.toBeNull();
+        expect(mocks.testBotMcpServer).not.toHaveBeenCalled();
+    });
+
+    it("does not call a key app working from its list alone, and lets the key be replaced without removing it", async () => {
+        const result = { success: true, toolCount: 4, toolNames: [], error: null, check: "unchecked" };
+        mocks.getBotMcpServers.mockResolvedValue([server({ authType: "api-key", lastTestResult: result })]);
+        await mountServer();
+        expect(head()).toContain("Key not checked · it can do 4 things");
+        expect(head()).toContain("shows its list to anyone");
+        expect(byTestId("bot-save-key")).toBeNull();
+        byTestId("bot-replace-key")?.click();
+        await settle();
+        expect(byTestId("bot-save-key")).not.toBeNull();
+    });
+
+    it("calls a key app working once a real call was accepted", async () => {
+        mocks.getBotMcpServers.mockResolvedValue([server({ authType: "api-key", lastWorkedAt: LOST_AT })]);
+        await mountServer();
+        expect(head()).toContain("Working · it can do 4 things");
     });
 
     it("says a server that did not answer is not a sign-in: no Reconnect", async () => {

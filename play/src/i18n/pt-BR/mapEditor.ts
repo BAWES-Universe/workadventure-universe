@@ -392,6 +392,29 @@ const mapEditor: BaseTranslation = {
         searchLabel: "Pesquisar uma sala",
         searchPlaceholder: "Digite palavras-chave...",
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "Chave recusada",
+                    keyRefusedAt: "Chave recusada às {time}",
+                    keyRefusedSince: "Chave recusada · desde {time}",
+                    keyWorking: "Funcionando · pode fazer {count} coisa{{s}}",
+                    keyWorkingNoList: "Funcionando",
+                    keyNotChecked: "Chave não verificada · pode fazer {count} coisa{{s}}",
+                    keyPressTest: "Toque em “Test server” para verificar a chave.",
+                    keyCantTell:
+                        "{server} mostra a lista a qualquer um, então ainda não se sabe se a chave está certa. Saberemos quando {bot} a usar.",
+                    untilKeyReplaced: "Até a chave ser trocada, {bot} responde sem {server} e avisa quem pedir.",
+                    keyDidntWork:
+                        "{server} não a aceitou. Copie a chave de novo e tente outra vez. A chave anterior continua salva.",
+                    keyOnAppPage: "Troque-a na página do próprio app, em Apps.",
+                    replaceKey: "Trocar chave",
+                    headersForNewAddress: "O endereço mudou: digite os cabeçalhos extras novamente ou remova-os.",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;

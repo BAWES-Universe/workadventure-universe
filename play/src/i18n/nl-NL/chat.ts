@@ -710,6 +710,15 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "Alleen jij ziet deze kaart. {bot} is van jou.",
         close: "Sluiten",
     },
+    toolSignIn: {
+        titleKeyOne: "{name} heeft de sleutel geweigerd",
+        titleKeyMany: "{count} apps hebben hun sleutel geweigerd",
+        titleMixedMany: "{count} apps hebben je aandacht nodig",
+        lineKeyOne: "Sinds {time}. {bot} antwoordt zonder {name} tot de sleutel is vervangen.",
+        lineKeyMany: "{bot} antwoordt zonder ze tot de sleutels zijn vervangen.",
+        lineMixedMany: "{bot} antwoordt zonder ze tot ze zijn hersteld.",
+        rowKeyBack: "{name} werkt weer",
+    },
 };
 
 export default chat;

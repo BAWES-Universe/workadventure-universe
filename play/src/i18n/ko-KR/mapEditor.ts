@@ -429,6 +429,30 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         searchLabel: "방 검색",
         searchPlaceholder: "검색어를 입력하세요...",
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "키가 거부됨",
+                    keyRefusedAt: "{time}에 키가 거부됨",
+                    keyRefusedSince: "키가 거부됨 · {time}부터",
+                    keyWorking: "작동 중 · 할 수 있는 일 {count}개",
+                    keyWorkingNoList: "작동 중",
+                    keyNotChecked: "키 확인 안 됨 · 할 수 있는 일 {count}개",
+                    keyPressTest: "‘Test server’를 눌러 키를 확인하세요.",
+                    keyCantTell:
+                        "{server}은(는) 누구에게나 목록을 보여 주므로 키가 맞는지 아직 알 수 없습니다. {bot}이(가) 사용하면 알 수 있습니다.",
+                    untilKeyReplaced:
+                        "키를 교체할 때까지 {bot}은(는) {server} 없이 답하고, 필요한 사람에게 그렇게 알립니다.",
+                    keyDidntWork:
+                        "{server}이(가) 이 키를 받지 않았습니다. 키를 다시 복사해 시도하세요. 이전 키는 그대로 저장되어 있습니다.",
+                    keyOnAppPage: "Apps의 해당 앱 페이지에서 교체하세요.",
+                    replaceKey: "키 교체",
+                    headersForNewAddress: "주소가 바뀌었으니 추가 헤더를 다시 입력하거나 삭제하세요.",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;

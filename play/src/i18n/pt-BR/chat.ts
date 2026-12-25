@@ -929,6 +929,15 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "Só você vê este cartão. {bot} é seu.",
         close: "Fechar",
     },
+    toolSignIn: {
+        titleKeyOne: "{name} recusou a chave",
+        titleKeyMany: "{count} apps recusaram a chave",
+        titleMixedMany: "{count} apps precisam da sua atenção",
+        lineKeyOne: "Desde {time}. {bot} responde sem {name} até a chave ser trocada.",
+        lineKeyMany: "{bot} responde sem eles até as chaves serem trocadas.",
+        lineMixedMany: "{bot} responde sem eles até serem corrigidos.",
+        rowKeyBack: "{name} voltou a funcionar",
+    },
 };
 
 export default chat;

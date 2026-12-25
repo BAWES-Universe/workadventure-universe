@@ -46,6 +46,8 @@
     let modalOauthClientSecret = "";
     let modalOauthScopes = "";
     let modalHeaders: { key: string; value: string }[] = [];
+    // The saved header values were emptied because the address changed, to be typed again for the new one
+    let headersAskedAgain = false;
     let modalLoading = false;
     let modalError: string | null = null;
 
@@ -145,6 +147,7 @@
         modalOauthClientSecret = "";
         modalOauthScopes = "";
         modalHeaders = [];
+        headersAskedAgain = false;
         modalError = null;
         showModal = true;
     }
@@ -163,6 +166,7 @@
         modalOauthClientSecret = "";
         modalOauthScopes = "";
         modalHeaders = server.headers ? Object.entries(server.headers).map(([key, value]) => ({ key, value })) : [];
+        headersAskedAgain = false;
         modalError = null;
         showModal = true;
 
@@ -214,6 +218,43 @@
         _prevOauthServerUrl = null;
     }
 
+    const addressOf = (url: string): string => {
+        try {
+            return new URL(url).href;
+        } catch {
+            return url;
+        }
+    };
+
+    /**
+     * Extra headers were given for one address, so a new one does not get them unasked: their saved values are emptied for the
+     * person to type again (or remove the row). Going back to the old address brings them back. True = ask before saving.
+     */
+    function headersMustBeGivenAgain(): boolean {
+        const saved: Record<string, string> = editingServer?.headers ?? {};
+        const moved = !!editingServer && addressOf(modalServerUrl.trim()) !== addressOf(editingServer.serverUrl);
+        const isSaved = (key: string) => Object.prototype.hasOwnProperty.call(saved, key);
+        if (!moved) {
+            if (headersAskedAgain) {
+                modalHeaders = modalHeaders.map((h) =>
+                    isSaved(h.key) && !h.value ? { key: h.key, value: saved[h.key] } : h
+                );
+                headersAskedAgain = false;
+            }
+            return false;
+        }
+        const waiting = modalHeaders.some(
+            (h) => isSaved(h.key) && (headersAskedAgain ? !h.value.trim() : h.value === saved[h.key])
+        );
+        if (waiting && !headersAskedAgain) {
+            modalHeaders = modalHeaders.map((h) =>
+                isSaved(h.key) && h.value === saved[h.key] ? { key: h.key, value: "" } : h
+            );
+            headersAskedAgain = true;
+        }
+        return waiting;
+    }
+
     async function handleSaveServer() {
         // Validate
         if (!modalName.trim()) {
@@ -222,6 +263,10 @@
         }
         if (!modalServerUrl.trim()) {
             modalError = "Server URL is required";
+            return;
+        }
+        if (headersMustBeGivenAgain()) {
+            modalError = $LL.mapEditor.edit.bots.page.tools.headersForNewAddress();
             return;
         }
 
@@ -655,12 +700,48 @@
         return toolSignInSince(iso, $locale);
     }
 
+    // ─── An App with a pasted key: what is known of the key itself ───────────────────────
+
+    const pastedKey = (server: McpServer) => server.authType === "api-key" || server.authType === "bearer";
+
+    /**
+     * What is known of a pasted key, from the strongest and latest evidence: a real call beats a list that opens, as some
+     * apps show their list to anyone. Null when nothing is known of the key itself.
+     */
+    function keyState(server: McpServer): "refused" | "working" | "unchecked" | null {
+        if (server.signInLostAt) return "refused";
+        // A test from before the key was last replaced says nothing about this one
+        const tested = Date.parse(server.lastTestedAt ?? "") || 0;
+        const result = (Date.parse(server.reconnectedAt ?? "") || 0) > tested ? null : server.lastTestResult;
+        if (result && !result.success && tested >= (Date.parse(server.lastWorkedAt ?? "") || 0)) {
+            return result.check === "refused" || result.status === 401 || result.status === 403 ? "refused" : null;
+        }
+        if (server.lastWorkedAt || result?.check === "accepted" || result?.check === "not-needed") return "working";
+        return result?.success ? "unchecked" : null;
+    }
+
+    /** The line for a pasted key, or null when the server's other lines say it. */
+    function keyLine(server: McpServer): string | null {
+        if (!pastedKey(server)) return null;
+        const text = $LL.mapEditor.edit.bots.page.tools;
+        const state = keyState(server);
+        const count = server.lastTestResult?.toolCount ?? 0;
+        if (state === "refused") return text.keyRefused();
+        if (state === "working") return count ? text.keyWorking({ count }) : text.keyWorkingNoList();
+        return state === "unchecked" ? text.keyNotChecked({ count }) : null;
+    }
+
     /**
      * What the bot server last saw when it really used the server, not only the last Test. Null when it saw nothing wrong.
      * `head` is the longer line on the server's own page.
      */
     function liveLine(server: McpServer, head: boolean): string | null {
         const text = $LL.mapEditor.edit.bots.page.tools;
+        if (server.signInLostAt && pastedKey(server)) {
+            return head
+                ? text.keyRefusedAt({ time: clock(server.signInLostAt) })
+                : text.keyRefusedSince({ time: clock(server.signInLostAt) });
+        }
         if (server.signInLostAt) {
             return head
                 ? text.signInExpiredAt({ time: clock(server.signInLostAt) })
@@ -671,7 +752,7 @@
                 ? text.noAnswerAt({ time: clock(server.noAnswerAt) })
                 : text.noAnswerShort({ time: clock(server.noAnswerAt) });
         }
-        if (server.reconnectedAt && head && getStatusDot(server) === "ok") {
+        if (server.reconnectedAt && head && !pastedKey(server) && getStatusDot(server) === "ok") {
             return text.reconnectedAt({
                 count: server.lastTestResult?.toolCount ?? 0,
                 time: clock(server.reconnectedAt),
@@ -686,6 +767,14 @@
     let newKey = "";
     let savingKey = false;
     let keyError = "";
+    // Replace key, opened by hand on an App that is not marked as refused
+    let replacingKeyId: string | null = null;
+
+    function openReplaceKey(serverId: string) {
+        newKey = "";
+        keyError = "";
+        replacingKeyId = serverId;
+    }
 
     async function handleReconnect(server: McpServer) {
         if (reconnectingServerId !== null) return;
@@ -709,10 +798,17 @@
         savingKey = true;
         keyError = "";
         try {
-            // Only the key is sent: the rest of the server stays as it is
-            await botApiService.updateBotMcpServer(botId, server.id, { authConfig: key });
+            // Orbit tries the key before it saves it: a refused one leaves the old key in place
+            const answer = await botApiService.replaceBotMcpServerKey(botId, server.id, key);
+            if (!answer.saved) {
+                const text = get(LL).mapEditor.edit.bots.page.tools;
+                keyError =
+                    answer.check === "refused" ? text.keyDidntWork({ server: server.name }) : text.couldntSaveKey();
+                return;
+            }
             // eslint-disable-next-line require-atomic-updates
             newKey = "";
+            replacingKeyId = null;
             await loadServers();
             void handleTestConnection(server.id);
         } catch (error) {
@@ -728,6 +824,8 @@
     function statusLine(server: McpServer): string {
         const live = liveLine(server, false);
         if (live) return live;
+        const key = keyLine(server);
+        if (key) return key;
         const result = server.lastTestResult;
         if (server.authType === "oauth" && !server.oauthConnected) return `Needs you to connect ${server.name}`;
         if (!result) return "Not tested yet";
@@ -740,6 +838,8 @@
     function headLine(server: McpServer): string {
         const live = liveLine(server, true);
         if (live) return live;
+        const key = keyLine(server);
+        if (key) return key;
         const result = server.lastTestResult;
         if (server.authType === "oauth" && !server.oauthConnected) return `Needs you to connect ${server.name}`;
         if (!result) return "Not tested yet";
@@ -750,6 +850,8 @@
 
     function getStatusDot(server: McpServer): string {
         if (server.signInLostAt || server.noAnswerAt) return "failed";
+        const key = pastedKey(server) ? keyState(server) : null;
+        if (key) return key === "refused" ? "failed" : key === "working" ? "ok" : "untested";
         const result = server.lastTestResult;
         if (!result) return "untested";
         return result.success ? "ok" : "failed";
@@ -779,7 +881,7 @@
                     >
                 </div>
                 <div class="mcp-url" title={server.serverUrl}>{server.serverUrl}</div>
-                {#if server.signInLostAt}
+                {#if server.signInLostAt && !pastedKey(server)}
                     <!-- The bot server found the sign-in refused while answering -->
                     <p class="mcp-why">
                         {$LL.mapEditor.edit.bots.page.tools.untilReconnected({ bot: botName, server: server.name })}
@@ -807,37 +909,58 @@
                                       bot: botName,
                                   })}</span
                         >
-                    {:else if server.authType === "bearer" || server.authType === "api-key"}
-                        <label class="mcp-keylab" for="mcp-newkey"
-                            >{server.authType === "bearer"
-                                ? $LL.mapEditor.edit.bots.page.tools.newToken({ server: server.name })
-                                : $LL.mapEditor.edit.bots.page.tools.newApiKey({ server: server.name })}</label
-                        >
-                        <input
-                            id="mcp-newkey"
-                            class="mcp-input mcp-key"
-                            type="password"
-                            autocomplete="off"
-                            placeholder={$LL.mapEditor.edit.bots.page.tools.pasteItHere()}
-                            bind:value={newKey}
-                        />
-                        <PageButton
-                            go
-                            tall
-                            testId="bot-save-key"
-                            disabled={savingKey || !newKey.trim()}
-                            on:click={() => handleSaveKey(server)}
-                            >{savingKey
-                                ? $LL.mapEditor.edit.bots.page.tools.saving()
-                                : $LL.mapEditor.edit.bots.page.tools.saveAndCheck()}</PageButton
-                        >
-                        <span class="mcp-hint"
-                            >{keyError || $LL.mapEditor.edit.bots.page.tools.replacesOldKey({ bot: botName })}</span
-                        >
                     {:else}
                         <span class="mcp-hint"
                             >{$LL.mapEditor.edit.bots.page.tools.asksForSignIn({ server: server.name })}</span
                         >
+                    {/if}
+                {/if}
+                {#if pastedKey(server)}
+                    {#if keyState(server) === "refused"}
+                        <p class="mcp-why">
+                            {$LL.mapEditor.edit.bots.page.tools.untilKeyReplaced({
+                                bot: botName,
+                                server: server.name,
+                            })}
+                        </p>
+                    {:else if keyState(server) === "unchecked"}
+                        <p class="mcp-why">
+                            {server.lastTestResult?.check === "unchecked"
+                                ? $LL.mapEditor.edit.bots.page.tools.keyCantTell({ bot: botName, server: server.name })
+                                : $LL.mapEditor.edit.bots.page.tools.keyPressTest()}
+                        </p>
+                    {/if}
+                    {#if keyState(server) === "refused" || replacingKeyId === server.id}
+                        {#if server.connectionId}
+                            <span class="mcp-hint">{$LL.mapEditor.edit.bots.page.tools.keyOnAppPage()}</span>
+                        {:else}
+                            <label class="mcp-keylab" for="mcp-newkey"
+                                >{server.authType === "bearer"
+                                    ? $LL.mapEditor.edit.bots.page.tools.newToken({ server: server.name })
+                                    : $LL.mapEditor.edit.bots.page.tools.newApiKey({ server: server.name })}</label
+                            >
+                            <input
+                                id="mcp-newkey"
+                                class="mcp-input mcp-key"
+                                type="password"
+                                autocomplete="off"
+                                placeholder={$LL.mapEditor.edit.bots.page.tools.pasteItHere()}
+                                bind:value={newKey}
+                            />
+                            <PageButton
+                                go
+                                tall
+                                testId="bot-save-key"
+                                disabled={savingKey || !newKey.trim()}
+                                on:click={() => handleSaveKey(server)}
+                                >{savingKey
+                                    ? $LL.mapEditor.edit.bots.page.tools.saving()
+                                    : $LL.mapEditor.edit.bots.page.tools.saveAndCheck()}</PageButton
+                            >
+                            <span class="mcp-hint" role={keyError ? "alert" : undefined}
+                                >{keyError || $LL.mapEditor.edit.bots.page.tools.replacesOldKey({ bot: botName })}</span
+                            >
+                        {/if}
                     {/if}
                 {/if}
                 {#if testProblem[server.id]}
@@ -865,6 +988,16 @@
                             disabled={oauthConnectingServerId !== null}
                         >
                             {oauthConnectingServerId === server.id ? "Connecting..." : "Connect"}
+                        </button>
+                    {/if}
+                    {#if pastedKey(server) && !server.connectionId && keyState(server) !== "refused" && replacingKeyId !== server.id}
+                        <button
+                            type="button"
+                            class="mcp-chip"
+                            data-testid="bot-replace-key"
+                            on:click={() => openReplaceKey(server.id)}
+                        >
+                            {$LL.mapEditor.edit.bots.page.tools.replaceKey()}
                         </button>
                     {/if}
                     <button type="button" class="mcp-chip" on:click={() => openEditModal(server)}>Edit server</button>

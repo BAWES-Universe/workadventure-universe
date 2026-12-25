@@ -18,6 +18,7 @@ import video from "./video";
 import form from "./form";
 import say from "./say";
 import locate from "./locate";
+import mapEditor from "./mapEditor";
 
 const zh_CN = merge(en_US, {
     audio,
@@ -38,6 +39,7 @@ const zh_CN = merge(en_US, {
     form,
     say,
     locate,
+    mapEditor,
 });
 
 export default zh_CN;

@@ -442,6 +442,15 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "只有你能看到这张卡片。{bot} 是你的。",
         close: "关闭",
     },
+    toolSignIn: {
+        titleKeyOne: "{name} 拒绝了密钥",
+        titleKeyMany: "{count} 个应用拒绝了密钥",
+        titleMixedMany: "{count} 个应用需要处理",
+        lineKeyOne: "自 {time} 起。更换密钥之前，{bot} 回答时不使用 {name}。",
+        lineKeyMany: "更换密钥之前，{bot} 回答时不使用它们。",
+        lineMixedMany: "修复之前，{bot} 回答时不使用它们。",
+        rowKeyBack: "{name} 已恢复正常",
+    },
 };
 
 export default chat;
