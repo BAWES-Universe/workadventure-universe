@@ -1,8 +1,10 @@
 <script lang="ts">
     import { getContext, hasContext, onDestroy } from "svelte";
+    import { merge } from "rxjs";
     import LL from "../../i18n/i18n-svelte";
     import { IconApps, IconFileText, IconPhoto, IconWorld } from "../Components/Icons";
     import { coWebsites } from "../Stores/CoWebsiteStore";
+    import { blackListManager } from "../WebRtc/BlackListManager";
     import { ArtifactCoWebsite } from "../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat } from "./ArtifactApi";
     import { artifactKindName } from "./artifactBadge";
@@ -21,6 +23,8 @@
     export let fromLink = false;
     /** On the sender's own (blue) bubble the card is darker, as a link's card is. */
     export let mine = false;
+    /** Who sent the message: nothing is drawn for someone who is blocked. */
+    export let senderUuid: string | undefined = undefined;
 
     const chatOf: ArtifactChatOf | undefined = hasContext(ARTIFACT_CHAT_CONTEXT)
         ? getContext(ARTIFACT_CHAT_CONTEXT)
@@ -36,6 +40,16 @@
     let tapped: ArtifactCard | undefined;
     $: shownCard = tapped?.id === card.id ? tapped : card;
     $: isOpen = openWindow !== undefined && $shownVersion === shownCard.version;
+
+    let blockChanges = 0;
+    const blocks = merge(blackListManager.onBlockStream, blackListManager.onUnBlockStream).subscribe(
+        () => blockChanges++
+    );
+    onDestroy(() => blocks.unsubscribe());
+    $: blocked = isBlocked(senderUuid, blockChanges);
+    function isBlocked(uuid: string | undefined, _changes: number): boolean {
+        return uuid !== undefined && blackListManager.isBlackListed(uuid);
+    }
 
     /* The page is drawn only while its card is on screen or near it. */
     let near = false;
@@ -59,23 +73,23 @@
 
     async function ask(id: string, version: number) {
         const mine = ++turn;
-        const answer = await cardPreview(id, version, chatOf?.());
+        const answer = await cardPreview(id, version, shownCard.kind, chatOf?.());
         if (mine !== turn) return;
         preview = answer;
         asked = true;
     }
 
-    $: if (near) {
+    $: if (near && !blocked) {
         ask(card.id, shownCard.version).catch((error) => console.error(error));
     }
     onDestroy(() => turn++);
 
-    $: kind = shownCard.kind ?? preview?.kind;
+    $: kind = shownCard.kind;
     $: kindName = artifactKindName(kind, $LL);
     $: KindIcon =
         kind === "markdown" ? IconFileText : kind === "svg" ? IconPhoto : kind === "app" ? IconApps : IconWorld;
     /* The picture's place is held from the start, so the chat doesn't jump when the page arrives. */
-    $: hasPicture = asked ? preview?.holder !== undefined : isDrawnKind(shownCard.kind);
+    $: hasPicture = !blocked && (asked ? preview?.still !== undefined : isDrawnKind(shownCard.kind));
     $: linkMaker = shownCard.maker ?? makerName;
     $: sub = line(kindName, fromLink ? linkMaker : undefined, preview?.updatedAt, shownCard.version, $LL);
 
@@ -118,24 +132,22 @@
 <div class="artifact-card" class:open={isOpen} class:mine use:watch>
     {#if hasPicture}
         <div class="picture" style:aspect-ratio="{PAGE_WIDTH} / {PAGE_HEIGHT}" bind:clientWidth={width} inert={true}>
-            {#if near && preview?.holder && scale}
-                {#key preview.holder}
-                    <!-- The page is shut in: see previewDocument -->
-                    <iframe
-                        title={shownCard.title}
-                        srcdoc={preview.holder}
-                        sandbox="allow-scripts"
-                        referrerpolicy="no-referrer"
-                        allow=""
-                        tabindex="-1"
-                        aria-hidden="true"
-                        scrolling="no"
-                        data-testid="artifactCardPicture"
-                        style:width="{PAGE_WIDTH}px"
-                        style:height="{PAGE_HEIGHT}px"
-                        style:transform="scale({scale})"
-                    />
-                {/key}
+            {#if near && preview?.still && scale}
+                <!-- A still: the frame runs nothing (see stillDocument) -->
+                <iframe
+                    title={shownCard.title}
+                    srcdoc={preview.still}
+                    sandbox=""
+                    referrerpolicy="no-referrer"
+                    allow=""
+                    tabindex="-1"
+                    aria-hidden="true"
+                    scrolling="no"
+                    data-testid="artifactCardPicture"
+                    style:width="{PAGE_WIDTH}px"
+                    style:height="{PAGE_HEIGHT}px"
+                    style:transform="scale({scale})"
+                />
             {/if}
         </div>
     {/if}
