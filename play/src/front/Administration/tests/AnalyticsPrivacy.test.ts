@@ -374,13 +374,15 @@ describe("App measurement", () => {
         `/_/global/orbit.test/a/${id}`,
         `/_/global/orbit.test/af/${id}/1/index.html`,
         `/_/global/orbit.test/af/${id}/1/data.json`,
+        `/@/af/${"p".repeat(43)}/1`,
+        `/@/w/af/${"p".repeat(43)}`,
     ])("omits an App address that only sits where a room's path would (%s)", (path) => {
         const address = `https://play.test${path}`;
         expect(maskedReplayAddress({ url: address }).url).toBe("[app]");
         expect(maskedNetworkRequest({ name: address }).name).toBe("[app]");
-        expect(JSON.stringify(keepPrivate({ properties: { roomId: path.slice(1), source: address } }))).not.toContain(
-            id
-        );
+        const sent = JSON.stringify(keepPrivate({ properties: { roomId: path.slice(1), source: address } }));
+        expect(sent).not.toContain(id);
+        expect(sent).not.toContain("p".repeat(43));
     });
 
     it("still omits an App address carried after a room's path", () => {
