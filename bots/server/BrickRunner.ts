@@ -625,7 +625,7 @@ export class BrickRunner {
 
     /**
      * A goal that cannot tell if it reached its outcome, or whose date passed. Reported first: Orbit says whether this run is the one that
-     * asks (one question is open at a time, and "keep going" is never asked again), and only then is it said, so a goal never asks twice.
+     * asks (one question is open at a time, and after "keep going" only a found outcome asks again), and only then is it said, so a goal never asks twice.
      * Confirmed to Orbit only after it went out; one that did not is asked for again by the next run that asks the same thing.
      */
     private async askPerson(run: DueRun, result: Extract<TaskResult, { kind: 'ask' }>): Promise<void> {

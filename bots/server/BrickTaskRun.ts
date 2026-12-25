@@ -29,7 +29,7 @@ export type TaskResult =
     /** `more`: not all of a watch's news fitted the message, so it is not over yet. */
     | { kind: 'tell'; message: string; needsYou: boolean; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[]; more?: boolean }
     | { kind: 'reached'; message: string; evidence: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
-    /** `askAgain`: about something its person was never told of, so an earlier "keep going" does not answer it. */
+    /** `askAgain`: the goal found its outcome reached, so an earlier "keep going" does not answer it. */
     | { kind: 'ask'; ask: GoalAsk; message: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[]; askAgain?: boolean }
     | { kind: 'cannot'; reason: string };
 
