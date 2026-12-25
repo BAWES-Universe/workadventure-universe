@@ -109,6 +109,24 @@ describe("the warning card", () => {
         expect(get(warningMessageStore)).toHaveLength(0);
     });
 
+    it("puts the list away on a tap outside it, and on going into the room editor", async () => {
+        warningMessageStore.addWarningMessage("camera off", { stays: true });
+        warningMessageStore.addWarningMessage("change not saved", { stays: true });
+        mount();
+
+        part("warning-toast-more")?.click();
+        await tick();
+        document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        await tick();
+        expect(lines()).toEqual(["change not saved"]);
+
+        part("warning-toast-more")?.click();
+        await tick();
+        (layout.editing as Writable<boolean>).set(true);
+        await tick();
+        expect(lines()).toEqual(["change not saved"]);
+    });
+
     it("does what the card's button says and takes the warning away, without opening the others", async () => {
         const run = vi.fn();
         warningMessageStore.addWarningMessage("older", { stays: true });

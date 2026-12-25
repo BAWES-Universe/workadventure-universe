@@ -27,12 +27,15 @@
 
     let front: HTMLDivElement | undefined;
     let height = 0;
+    let card: HTMLDivElement | undefined;
     /** All of them are on show, each with its own X, until one is left. */
     let open = false;
 
     // The newest is in front; "all" reads from it down
     $: all = [...$warningMessageStore].reverse();
     $: if (all.length < 2) open = false;
+    // The list is a passing look: going into the room editor or "Look around" puts it away, as a tap outside does
+    $: closeList($mapEditorToolbarInUseStore, $mapExplorationModeStore);
     $: shown = open ? all : all.slice(0, 1);
     $: stacked = !open && all.length > 1;
     // The list lies over what is under it; only the single card moves anything out of its way
@@ -44,6 +47,14 @@
         $chatVisibilityStore && !$chatSheetLayoutStore && $chatFloatInsetStore > 0
             ? $chatSidebarWidthStore + $chatFloatInsetStore
             : 0;
+
+    function closeList(..._changes: unknown[]) {
+        open = false;
+    }
+
+    function tapOutside(event: Event) {
+        if (open && event.target instanceof Node && !card?.contains(event.target)) open = false;
+    }
 
     function isCovered(): boolean {
         if (!front) return false;
@@ -71,8 +82,11 @@
     onDestroy(() => document.body.style.removeProperty(HEIGHT_PROPERTY));
 </script>
 
+<svelte:window on:pointerdown|capture={tapOutside} />
+
 {#if all.length > 0}
     <div
+        bind:this={card}
         bind:offsetHeight={height}
         class="warning-toast"
         class:warning-toast-open={open}
