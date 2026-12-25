@@ -128,7 +128,7 @@ export interface VoiceSettings {
      * server named, the model and the name. Null when this bot may not use that provider (it is not lent to the bot's universe) or its
      * key can't be read.
      */
-    ownSpeech?(providerId: string, model: string, voiceId: string): Promise<SessionSettings['speech'] | null>;
+    ownSpeech?(providerId: string, model: string, voiceId: string): Promise<(SessionSettings['speech'] & { keyVersion?: string }) | null>;
 }
 
 const EXPRESSIONS: readonly VoiceExpression[] = ['restrained', 'natural', 'expressive'];
@@ -248,10 +248,13 @@ export class BotVoiceSettings implements VoiceSettings {
         const forEars = found.get(recognition.providerId);
         const forVoice = found.get(speech.providerId);
         if (!forEars || !forVoice || forEars.recognition === false || forVoice.speech === false) return null;
-        // Which keys these are goes with the providers, not with what the worker is sent
+        // Which keys these are goes with the providers, not with what the worker is sent. The settings are kept for a while, so the
+        // version an earlier answer named is dropped before this one's is added
+        const { keyVersion: _ears, ...ears } = recognition;
+        const { keyVersion: _voice, ...voice } = speech;
         active.providers = {
-            recognition: { ...recognition, ...(forEars.keyVersion ? { keyVersion: forEars.keyVersion } : {}) },
-            speech: { ...speech, ...(forVoice.keyVersion ? { keyVersion: forVoice.keyVersion } : {}) },
+            recognition: { ...ears, ...(forEars.keyVersion ? { keyVersion: forEars.keyVersion } : {}) },
+            speech: { ...voice, ...(forVoice.keyVersion ? { keyVersion: forVoice.keyVersion } : {}) },
         };
         const { profile } = active;
         return {
@@ -263,10 +266,11 @@ export class BotVoiceSettings implements VoiceSettings {
     }
 
     /** See `VoiceSettings.ownSpeech`: Orbit serves the key of a speech server lent to the bot's universe for a hello even before voice is on. */
-    async ownSpeech(providerId: string, model: string, voiceId: string): Promise<SessionSettings['speech'] | null> {
+    async ownSpeech(providerId: string, model: string, voiceId: string): Promise<(SessionSettings['speech'] & { keyVersion?: string }) | null> {
         const forVoice = await this.credentialsOf(providerId, { hello: true });
         if (!forVoice || forVoice.speech === false) return null;
-        return { adapter: forVoice.adapter, model, voiceId, ...withKey(forVoice), ...connection(forVoice) };
+        // The version is not part of what the worker is sent: the caller takes it off and names it with its report
+        return { adapter: forVoice.adapter, model, voiceId, ...withKey(forVoice), ...connection(forVoice), ...(forVoice.keyVersion ? { keyVersion: forVoice.keyVersion } : {}) };
     }
 
     private async credentialsOf(providerId: string, options: { hello?: boolean } = {}): Promise<Credentials | null> {

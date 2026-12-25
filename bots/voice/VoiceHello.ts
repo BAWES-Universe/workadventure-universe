@@ -243,7 +243,9 @@ export class VoiceHello {
                 const own = await settings.ownSpeech(input.source.providerId, input.source.model, input.voiceId);
                 if (!own) return fail({ status: 503, error: 'unavailable' });
                 if (own.adapter !== OWN_SERVER_ADAPTER) return fail({ status: 409, error: 'voice_name_not_typed' });
-                speech = own;
+                const { keyVersion: version, ...config } = own;
+                if (version) keyVersion = [version];
+                speech = config;
                 expression = 'natural';
                 speechProviderId = input.source.providerId;
                 // A key someone lent pays for it (a speech server of their own pays nobody), never Universe AI

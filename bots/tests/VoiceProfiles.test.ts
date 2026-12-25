@@ -807,6 +807,26 @@ describe('settings for talking to Orbit', () => {
     });
 });
 
+describe('the version of a key a reused answer names', () => {
+    it('is the latest one served, and none once it is served without one', async () => {
+        const o = orbit();
+        o.state.active.alice = speaking({ parts: { recognition: 'owner', speech: 'owner' } });
+        o.state.providers.ears = provider('ears', 'soniox', KEYS.ears);
+        o.state.providers['voice-a'] = provider('voice-a', 'elevenlabs', KEYS.voiceA);
+        o.state.providers.ears = { ...provider('ears', 'soniox', KEYS.ears), keyVersion: 'v1' };
+        o.state.providers['voice-a'] = { ...provider('voice-a', 'elevenlabs', KEYS.voiceA), keyVersion: 'v1' };
+        const settings = new BotVoiceSettings('alice', o.fake, { timeoutMs: 1000, activeCacheMs: 3000, limitsCacheMs: 1000 }, () => undefined);
+        const active = await settings.active();
+        if (!('providers' in active)) throw new Error('voice is off');
+        await settings.sessionSettings(active);
+        expect([active.providers.recognition.keyVersion, active.providers.speech.keyVersion]).toEqual(['v1', 'v1']);
+        o.state.providers.ears = provider('ears', 'soniox', KEYS.ears);
+        o.state.providers['voice-a'] = provider('voice-a', 'elevenlabs', KEYS.voiceA);
+        await settings.sessionSettings(active);
+        expect([active.providers.recognition.keyVersion, active.providers.speech.keyVersion]).toEqual([undefined, undefined]);
+    });
+});
+
 describe('the hearing is told the names to expect (#1864)', () => {
     const setup = () => {
         const o = orbit();
