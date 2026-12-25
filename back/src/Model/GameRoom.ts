@@ -3,6 +3,7 @@ import path from "path";
 import { isDeepStrictEqual } from "util";
 import { Metadata } from "@grpc/grpc-js";
 import * as Sentry from "@sentry/node";
+import { isAxiosError } from "axios";
 import type { AreaData, WAMFileFormat } from "@workadventure/map-editor";
 import { AREA_LOCK_KEY, GameMapProperties, WAMSettingsUtils } from "@workadventure/map-editor";
 import { LocalUrlError } from "@workadventure/map-editor/src/LocalUrlError";
@@ -94,15 +95,23 @@ function canHaveWam(roomUrl: string): boolean {
     }
 }
 
-// The base map Orbit can fall back to is served while map-storage is down: only its own answer shows that it is up.
-async function mapStorageAnswers(): Promise<boolean> {
+// The base map Orbit can fall back to is also served while map-storage, or the store behind it, is failing. There is no
+// WAM to wait for only if map-storage is up and says itself that it holds no file at this room's address. The ping
+// comes first: a proxy also answers 404 for a service that is down.
+async function storageHasNoWam(roomUrl: string): Promise<boolean> {
     const storage = INTERNAL_MAP_STORAGE_URL || PUBLIC_MAP_STORAGE_URL;
-    if (!storage) return false;
+    if (!storage || !PUBLIC_MAP_STORAGE_URL) return false;
     try {
-        const response = await fetch(`${storage.replace(/\/+$/, "")}/ping`, { signal: AbortSignal.timeout(3000) });
-        return response.ok && (await response.text()).trim() === "pong";
-    } catch {
+        const { hostname, pathname } = new URL(roomUrl);
+        const [at, universe, world, room] = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+        if (at !== "@" || !room) return false;
+        const ping = await fetch(`${storage.replace(/\/+$/, "")}/ping`, { signal: AbortSignal.timeout(3000) });
+        if (!ping.ok || (await ping.text()).trim() !== "pong") return false;
+        const wamUrl = `${PUBLIC_MAP_STORAGE_URL.replace(/\/+$/, "")}/${hostname}/${universe}/${world}/${room}/map.wam`;
+        await mapFetcher.fetchFile(wamUrl, true, true, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
         return false;
+    } catch (error) {
+        return isAxiosError(error) && error.response?.status === 404;
     }
 }
 
@@ -249,7 +258,7 @@ export class GameRoom implements BrothersFinder {
         );
     }
 
-    // Set once Orbit has answered without a WAM while map-storage was up: the room is a plain TMJ map.
+    // Set once Orbit has answered without a WAM and map-storage holds none either: the room is a plain TMJ map.
     private bareByDesign = false;
 
     private selectTmj(mapUrl: string): void {
@@ -308,9 +317,9 @@ export class GameRoom implements BrothersFinder {
         if (this.selectingMap) return;
         const selection = this.mapSelection;
         let details = await GameRoom.getMapDetails(this._roomUrl, AbortSignal.timeout(10000));
-        // An answer without a WAM can be the storage restart itself, or a room that has none. It is the second only
-        // if Orbit still says so once map-storage is known to be up.
-        if (!details.wamUrl && (await mapStorageAnswers())) {
+        // An answer without a WAM can be a storage failure, or a room that has none. It is the second only if
+        // map-storage holds no file for it and Orbit still gives none when asked again.
+        if (!details.wamUrl && (await storageHasNoWam(this._roomUrl))) {
             details = await GameRoom.getMapDetails(this._roomUrl, AbortSignal.timeout(10000));
             if (selection === this.mapSelection && !details.wamUrl && details.group === this._roomGroup) {
                 this.bareByDesign = true;

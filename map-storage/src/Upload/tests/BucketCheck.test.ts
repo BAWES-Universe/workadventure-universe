@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { Server } from "node:http";
 import { S3, S3ServiceException } from "@aws-sdk/client-s3";
-import express from "express";
+import express, { type Response } from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fileSystem } from "../../fileSystem";
 import { mapsManager } from "../../MapsManager";
@@ -374,6 +374,35 @@ describe("the startup bucket check", () => {
         await expect(files.writeStringAsFileIfAbsent("rooms/a/map.wam", "{}")).resolves.toBe(true);
         await expect(files.isFile("rooms/a/absent.wam")).resolves.toBe(false);
         expect([...objects.keys()]).toEqual(["rooms/a/map.wam"]);
+    });
+
+    async function served(files: S3FileSystem, key: string) {
+        const next = vi.fn();
+        files.serveStaticFile(key, {} as Response, next);
+        await vi.waitFor(() => expect(next).toHaveBeenCalled());
+        return next.mock.calls[0] as unknown[];
+    }
+
+    it.each(["none", "403 if missing"] as const)("serves an absent room file as not found (%s)", async (flaw) => {
+        const files = await bucket(flaw);
+        await files.checkBucket();
+        await expect(served(files, "rooms/a/map.wam")).resolves.toEqual([]);
+    });
+
+    it.each([
+        ["NoSuchBucket", 404],
+        ["AccessDenied", 403],
+    ])("does not serve %s as an absent room file", async (name, httpStatusCode) => {
+        const files = await bucket("403 if missing");
+        await files.checkBucket();
+        s3.middlewareStack.add(
+            () => () =>
+                Promise.reject(new S3ServiceException({ name, $fault: "client", $metadata: { httpStatusCode } })),
+            { step: "initialize" }
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const error = (await served(files, "rooms/a/map.wam"))[0];
+        expect(error).toMatchObject({ name });
     });
 
     it("takes a 404 as proof that a file is missing", async () => {

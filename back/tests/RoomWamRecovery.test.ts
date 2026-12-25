@@ -12,7 +12,7 @@ import type {
 } from "@workadventure/messages";
 import { JoinRoomMessage } from "@workadventure/messages";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
-import axios from "axios";
+import axios, { AxiosError, type AxiosResponse } from "axios";
 import * as EnvironmentVariable from "../src/Enum/EnvironmentVariable";
 import type { UserSocket } from "../src/Model/User";
 import { roomManager } from "../src/RoomManager";
@@ -1152,26 +1152,63 @@ describe("GameRoom after a map-storage restart", () => {
         expect(room.wamUrl).toBe(restored.wamUrl);
     });
 
-    it("opens a plain map's meeting areas once Orbit still gives no WAM while map-storage is up", async () => {
+    const plainVisitor = { uuid: "visitor", tags: [], canEdit: false };
+    const storageAnswers = (status: number) => {
+        vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("pong", { status: 200 })));
+        const response = { status } as AxiosResponse;
+        return vi
+            .spyOn(mapFetcher, "fetchFile")
+            .mockRejectedValue(new AxiosError("no file", undefined, undefined, undefined, response));
+    };
+
+    it("opens a plain map's meeting areas once map-storage holds no WAM and Orbit still gives none", async () => {
         vi.useFakeTimers();
-        const ping = vi
-            .spyOn(globalThis, "fetch")
-            .mockImplementation(() => Promise.resolve(new Response("pong", { status: 200 })));
+        const file = storageAnswers(404);
         const manager = new SocketManager();
         const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
         const room = await manager.getOrCreateRoom(roomId);
-        const visitor = { uuid: "visitor", tags: [], canEdit: false };
-        expect((await room.getAreaSpacePolicyFor(visitor)).areaSpacesUnknown).toBe(true);
+        expect((await room.getAreaSpacePolicyFor(plainVisitor)).areaSpacesUnknown).toBe(true);
         await manager.getOrCreateRoom(roomId);
-        expect(ping).toHaveBeenCalledWith("http://storage:3000/ping", expect.anything());
-        expect((await room.getAreaSpacePolicyFor(visitor)).areaSpacesUnknown).toBe(false);
+        expect(file).toHaveBeenCalledWith(
+            "https://maps.example.test/play.example.test/acme/main/lobby/map.wam",
+            true,
+            true,
+            "http://storage:3000",
+            "/files"
+        );
+        expect((await room.getAreaSpacePolicyFor(plainVisitor)).areaSpacesUnknown).toBe(false);
         await manager.getOrCreateRoom(roomId);
         await vi.advanceTimersByTimeAsync(600_000);
         expect(details).toHaveBeenCalledTimes(3);
     });
 
+    it("keeps areas closed while map-storage answers its ping but cannot read the room's file", async () => {
+        storageAnswers(500);
+        const manager = new SocketManager();
+        const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+        const room = await manager.getOrCreateRoom(roomId);
+        await manager.getOrCreateRoom(roomId);
+        await manager.getOrCreateRoom(roomId);
+        expect((await room.getAreaSpacePolicyFor(plainVisitor)).areaSpacesUnknown).toBe(true);
+
+        // The store is back: the next visit restores the room's WAM and its rules.
+        details.mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        await manager.getOrCreateRoom(roomId);
+        expect(room.wamUrl).toBe(restored.wamUrl);
+    });
+
+    it("keeps areas closed while map-storage still has the room's file", async () => {
+        storageAnswers(404).mockResolvedValue({ status: 200, data: wam } as AxiosResponse);
+        const manager = new SocketManager();
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+        const room = await manager.getOrCreateRoom(roomId);
+        await manager.getOrCreateRoom(roomId);
+        expect((await room.getAreaSpacePolicyFor(plainVisitor)).areaSpacesUnknown).toBe(true);
+    });
+
     it("recovers the WAM Orbit gives when asked again, once map-storage answers", async () => {
-        vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("pong", { status: 200 })));
+        storageAnswers(404);
         const manager = new SocketManager();
         vi.spyOn(adminApi, "fetchMapDetails")
             .mockResolvedValueOnce(bare)

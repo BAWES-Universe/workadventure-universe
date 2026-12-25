@@ -481,13 +481,23 @@ export class S3FileSystem implements FileSystemInterface {
                 //@ts-ignore
                 (result.Body as IncomingMessage).pipe(res);
             })
-            .catch((err) => {
-                if ((err instanceof Error && err.constructor.name === "NoSuchKey") || this.isMissing(err)) {
+            .catch(async (err) => {
+                if (await this.isNotFound(err, virtualPath)) {
                     next();
                 } else {
                     next(err);
                 }
             });
+    }
+
+    // The game server takes "not found" for a room's file to mean there are no room rules to wait for, so a missing
+    // bucket or refused credentials must not answer it.
+    private async isNotFound(error: unknown, key: string): Promise<boolean> {
+        const name = error instanceof Error ? error.constructor.name : "";
+        if (name === "NoSuchKey") return true;
+        if (!key.endsWith(".wam")) return this.isMissing(error);
+        if (name === "NoSuchBucket" || (error as Error | undefined)?.name === "NoSuchBucket") return false;
+        return this.confirmsMissing(error, key).catch(() => false);
     }
 
     async readFileAsString(virtualPath: string, version?: FileVersion, readOnly?: boolean): Promise<string> {
