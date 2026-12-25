@@ -42,10 +42,19 @@ export interface BrickPort {
     guideCome(guide: BotClient, userId: number, offerId: string): Promise<void>;
     /** This bot walking beside its owner, when it is on a map now. */
     visitOf(botId: string): { ownerUuid: string; roomUrl: string; client: BotClient } | undefined;
+    /** A wait this Brick is under because a host asked it to leave. */
+    waitOf(botId: string): BrickWait | undefined;
     /** Ends a visit for this asker (Orbit decides). `afterReplyTo`: it leaves the map once that player has been answered. */
     leave(botId: string, askerUuid: string, roomUrl: string, afterReplyTo?: number): Promise<BrickLeaveAnswer>;
     /** A reply to this player is out. */
     replied(botId: string, playerId: number): void;
+}
+
+export interface BrickWait {
+    place: string;
+    backAt: string;
+    timeZone?: string | null;
+    language: string | null;
 }
 
 export const GUIDE_OFFER_MS = 5 * 60_000;

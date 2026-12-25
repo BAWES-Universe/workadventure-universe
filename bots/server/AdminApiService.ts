@@ -1040,8 +1040,12 @@ export type BrickLeaveAnswer =
           left: true;
           by: 'owner' | 'host';
           place: string;
-          owner: { uuid: string; name: string | null; matrixUserId: string | null; language: string | null };
+          owner: { uuid: string; name: string | null; matrixUserId: string | null; language: string | null; timeZone?: string | null };
           host: { name: string | null };
+          /** A host sent it away: when it can come back. Null or missing: at once. */
+          backAt?: string | null;
+          /** Orbit told its person already. */
+          told?: boolean;
       }
     | { left: false; reason: 'not_visiting' | 'not_allowed' };
 export class AdminApiService {

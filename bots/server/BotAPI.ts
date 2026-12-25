@@ -1345,7 +1345,7 @@ export class BotAPI {
             }
             try {
                 const answer = await this.botManager.leaveVisit(botId, req.sessionUuid, roomId);
-                res.json(answer.left ? { left: true } : { left: false, reason: 'reason' in answer ? answer.reason : undefined });
+                res.json(answer.left ? { left: true, backAt: answer.backAt ?? null } : { left: false, reason: 'reason' in answer ? answer.reason : undefined });
             } catch (error) {
                 console.error('[BotAPI] Error sending a visiting Brick home:', error instanceof Error ? error.message : error);
                 res.status(500).json({ error: 'Could not send the Brick home' });

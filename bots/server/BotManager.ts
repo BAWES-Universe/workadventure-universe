@@ -32,7 +32,7 @@ import { VisitingBrickBehavior } from '../behaviors/VisitingBrickBehavior';
 import { HomedBrickBehavior } from '../behaviors/HomedBrickBehavior';
 import { GuideTripReason, GuideTripState } from '@workadventure/messages';
 import type { GuideTarget } from '../behaviors/GuideTrip';
-import { GuideOffers, type BrickPort, type BrickVisitNote, type GuideSeeker, type RoomGuide } from './BrickGuides';
+import { GuideOffers, type BrickPort, type BrickWait, type BrickVisitNote, type GuideSeeker, type RoomGuide } from './BrickGuides';
 import { brickLeftWords } from './BrickLeftWords';
 import type { BrickLeaveAnswer } from './AdminApiService';
 import { hasPlayersInRoom } from './roomOccupancy';
@@ -1227,6 +1227,8 @@ export class BotManager {
     }
 
     private readonly guideOffers = new GuideOffers();
+    /** Where a host asked a Brick to leave and it cannot come back yet, so it can say until when. A restart forgets it; Orbit holds the wait. */
+    private readonly waits = new Map<string, BrickWait>();
     /** Bricks sent home by talking that leave once the person has their answer. */
     private readonly leaving = new Map<string, { ownerUuid: string; playerId: number; client: BotClient | undefined; timer: NodeJS.Timeout }>();
 
@@ -1237,6 +1239,11 @@ export class BotManager {
             this.guideOffers.add({ botId: guide.botId, roomUrl: asking.getRoomUrl(), userId: seeker.userId, uuid: seeker.uuid, at: seeker.position, target, arabic }),
         guideCome: (guide, userId, offerId) => this.guideCome(guide, userId, offerId),
         visitOf: (botId) => this.visitOf(botId),
+        waitOf: (botId) => {
+            const wait = this.waits.get(botId);
+            if (wait && Date.parse(wait.backAt) <= Date.now()) this.waits.delete(botId);
+            return this.waits.get(botId);
+        },
         leave: (botId, askerUuid, roomUrl, afterReplyTo) => this.leaveVisit(botId, askerUuid, roomUrl, afterReplyTo),
         replied: (botId, playerId) => {
             if (this.leaving.get(botId)?.playerId === playerId) void this.leaveNow(botId);
@@ -1332,7 +1339,11 @@ export class BotManager {
         };
         // In the owner's line, so a sync on its way cannot put the Brick back after it was taken off
         await (visit ? this.inVisitLine(visit.ownerUuid, end) : end());
-        if (answer?.left && answer.by === 'host') {
+        if (answer?.left && answer.by === 'host' && answer.backAt) {
+            const { backAt, place, owner } = answer;
+            this.waits.set(botId, { place, backAt, timeZone: owner.timeZone, language: owner.language });
+        }
+        if (answer?.left && answer.by === 'host' && !answer.told) {
             const name = this.bots.get(botId)?.config.name ?? visit?.client.getFullConfig()?.name;
             void this.tellOwnerItLeft(botId, name ?? 'Brick', answer);
         }
@@ -1354,7 +1365,7 @@ export class BotManager {
     /** In the Brick's own chat, or as a notice on Orbit where there is none. No AI call. Never throws. */
     private async tellOwnerItLeft(botId: string, name: string, answer: Extract<BrickLeaveAnswer, { left: true }>): Promise<void> {
         const { owner, host, place } = answer;
-        const words = brickLeftWords(owner.language, name, host.name || 'The host', place);
+        const words = brickLeftWords(owner.language, name, host.name || 'The host', place, { backAt: answer.backAt, timeZone: owner.timeZone });
         try {
             const told = !!owner.matrixUserId && !!(await this.leftTeller?.(botId, owner.matrixUserId, words.said, { did: 'left', brickId: botId, place }));
             if (!told) await this.adminApiService.noticeBrickLeft(botId, owner.uuid, words.line, words.why);

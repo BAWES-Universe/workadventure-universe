@@ -145,7 +145,7 @@ describe('POST /api/bricks/visit/sync', () => {
         const answer = await leave({ roomId: ROOM, botId: 'brick-1', uuid: 'uuid-someone-else' });
         expect(answer.status).toBe(200);
         // Nothing about the owner goes back to the host's screen
-        expect(await answer.json()).toEqual({ left: true });
+        expect(await answer.json()).toEqual({ left: true, backAt: null });
         expect(botManager.leaveVisit).toHaveBeenCalledWith('brick-1', 'uuid-alice', ROOM);
 
         botManager.leaveVisit.mockResolvedValue({ left: false, reason: 'not_allowed' });
