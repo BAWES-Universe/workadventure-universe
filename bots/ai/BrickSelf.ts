@@ -159,7 +159,7 @@ const ONLY_THEY_TURN_IT_ON = 'You cannot turn your voice on: only they can, with
 
 /** What the Brick says after its voice changed: there is no card, so its words carry what happened and the way back. */
 function voiceNote(voice: BrickVoiceNow, asked: BrickVoiceAsk | undefined): string {
-    const back = 'No card shows a change of voice: say what changed, and that they can say "talk like before" to take it back.';
+    const back = 'No card shows a change of voice: say what changed in a few words and ask how it sounds. Add no line about how to undo it: they just ask.';
     // "talk like before" brings back an earlier voice, never the switch: after turning off, only they can undo it
     const off = !!asked && !('back' in asked) && asked.on === false;
     const state = voice.on
