@@ -11,6 +11,7 @@ import type { RememberScope, SavedAction } from './OrbitActions';
 import type { ToolHeading } from './ToolCatalog';
 import { fitAppAnswer, RUN_ANSWER_MAX } from '../server/BrickAppAnswer';
 import { fileCardWords, isBuiltInFileAction } from './ComputerFileCard';
+import { isConfirmedKeyAppAnswer } from './KeyApps';
 import { batchCalls, batchExtras, describeBatch, plainLabel, plainList, plainWords, readsAsWords, withoutProvider } from './AppBatch';
 
 export const ASK_KEY = 'universe.ask';
@@ -310,6 +311,7 @@ export function askEdit(eventId: string, ask: AskField): Record<string, unknown>
 
 /** How an MCP tool's answer ended, for Orbit: a result is success, and an error carries what the connector proved. */
 export function outcomeOf(result: unknown): 'succeeded' | 'failed' | 'notSent' | 'uncertain' {
+    if (isConfirmedKeyAppAnswer(result)) return 'succeeded';
     if (isPlain(result) && typeof result.error === 'string') {
         if (result.outcome === 'not_sent') return 'notSent';
         if (result.outcome === 'failed') return 'failed';
@@ -353,7 +355,8 @@ export function looksLikeData(text: string): boolean {
  * instruction. Nothing when the tool gave back no text and no data.
  */
 export function resultText(result: unknown, mail = false, max: number = RUN_ANSWER_MAX): string | undefined {
-    const items = Array.isArray(result) ? result : [result];
+    const keyApp = isConfirmedKeyAppAnswer(result);
+    const items = keyApp ? [] : Array.isArray(result) ? result : [result];
     const texts: string[] = [];
     for (const item of items) {
         const text = typeof item === 'string' ? item : isPlain(item) && item.type === 'text' && typeof item.text === 'string' ? item.text : undefined;
@@ -363,7 +366,7 @@ export function resultText(result: unknown, mail = false, max: number = RUN_ANSW
     try {
         if (texts.length > 0) return fitAppAnswer(texts.length === 1 ? texts[0] : texts, max, mail);
         // An answer that is data and not a list of content blocks (a block has a `type`: an image or a file is not read as words)
-        if (isPlain(result) && typeof result.type !== 'string') return fitAppAnswer(result, max, mail);
+        if (keyApp || (isPlain(result) && typeof result.type !== 'string')) return fitAppAnswer(result, max, mail);
     } catch {
         // An answer that cannot be written as text: the bot is told nothing came back in words
     }
@@ -376,6 +379,7 @@ export function resultText(result: unknown, mail = false, max: number = RUN_ANSW
  * came back, see `resultText`).
  */
 export function resultLine(result: unknown): string | undefined {
+    if (isConfirmedKeyAppAnswer(result)) return undefined;
     const items = Array.isArray(result) ? result : [result];
     for (const item of items) {
         const text = typeof item === 'string' ? item : isPlain(item) && item.type === 'text' && typeof item.text === 'string' ? item.text : undefined;

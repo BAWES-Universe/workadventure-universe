@@ -8,6 +8,7 @@
 import { createClient, type RedisClientType, commandOptions } from 'redis';
 import type { ForgetQueueRedis } from '../memory/ForgetQueue';
 import type { EvidenceRedis } from './ComputerEvidenceStore';
+import type { AppReceiptRedis } from './AppUseOutbox';
 import { sendGroupOf } from '../matrix/SendGroup';
 
 /** How long a stop waits for Redis to answer before it cuts the connection off. */
@@ -71,6 +72,9 @@ export interface BotAssignment {
 
 export class BotRegistry {
     private redis: RedisClientType | null = null;
+    // Each ready event belongs to a new socket. A late SELECT from a previous
+    // socket must never authorize receipt commands on the current one.
+    private receiptSession?: { selected: boolean };
     /**
      * Whether Redis was ever ready on this server: from then on other bot servers may be sharing it, and a connection
      * that drops is an outage, not a server on its own.
@@ -102,7 +106,7 @@ export class BotRegistry {
         const host = redisConfig?.host || process.env.REDIS_HOST || 'redis';
         const port = redisConfig?.port || parseInt(process.env.REDIS_PORT || '6379');
         const password = redisConfig?.password || process.env.REDIS_PASSWORD;
-        const db = redisConfig?.db || parseInt(process.env.REDIS_DB_NUMBER || '1'); // Default to DB 1 for bots
+        const db = redisConfig?.db ?? Number(process.env.REDIS_DB_NUMBER || '1'); // Default to DB 1 for bots
 
         if (host) {
             const config: any = {
@@ -125,18 +129,27 @@ export class BotRegistry {
                 console.error('[BotRegistry] Redis error:', err);
             });
 
+            const invalidateReceipts = () => { this.receiptSession = undefined; };
+            this.redis.on('reconnecting', invalidateReceipts);
+            this.redis.on('end', invalidateReceipts);
             this.redis.on('connect', () => {
+                invalidateReceipts();
                 console.log('[BotRegistry] Connected to Redis');
             });
 
             this.redis.on('ready', async () => {
                 this.sharedStoreSeen = true;
-                // Select database
+                const session = { selected: false };
+                this.receiptSession = session;
                 try {
+                    if (!Number.isSafeInteger(db) || db < 0) throw new Error('Invalid Redis database number');
                     await this.redis!.select(db);
+                    if (this.receiptSession !== session) return;
+                    session.selected = true;
                     console.log(`[BotRegistry] Selected Redis database ${db}`);
-                } catch (err) {
-                    console.error(`[BotRegistry] Failed to select database ${db}:`, err);
+                } catch {
+                    if (this.receiptSession !== session) return;
+                    console.error(`[BotRegistry] Failed to select Redis database ${db}. App receipts are paused.`);
                 }
                 
                 // Start heartbeat
@@ -155,6 +168,7 @@ export class BotRegistry {
     }
 
     async disconnect(): Promise<void> {
+        this.receiptSession = undefined;
         if (this.heartbeatInterval) {
             clearInterval(this.heartbeatInterval);
             this.heartbeatInterval = null;
@@ -442,6 +456,37 @@ export class BotRegistry {
     /** The shared store's client while it is connected (and ready), null while it is not: where the evidence of failed computer jobs waits for Orbit (it survives a restart). */
     evidenceClient(): EvidenceRedis | null {
         return isUp(this.redis) ? (this.redis as unknown as EvidenceRedis) : null;
+    }
+
+    appReceiptClient(): AppReceiptRedis | null {
+        const redis = this.redis;
+        const session = this.receiptSession;
+        if (!session?.selected || !redis?.isOpen || !redis.isReady) return null;
+        // A replay can keep this handle across a reconnect. Check every command
+        // and every scan page, including empty pages that have another cursor.
+        const check = () => {
+            if (this.receiptSession !== session || !redis.isOpen || !redis.isReady) throw new Error('App receipt store unavailable');
+        };
+        return {
+            async eval(script, options) {
+                check();
+                const result = await redis.eval(script, options);
+                check();
+                return result;
+            },
+            async *hScanIterator(key, options) {
+                let cursor = 0;
+                do {
+                    check();
+                    const page = await redis.hScan(key, cursor, options);
+                    cursor = page.cursor;
+                    for (const tuple of page.tuples) {
+                        check();
+                        yield tuple;
+                    }
+                } while (cursor !== 0);
+            },
+        };
     }
 
     /** Whether Redis is up, so messages waiting for a resting bot survive a restart and reach every bot server. */

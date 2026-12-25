@@ -11,7 +11,10 @@
 
 import { keyAppTools, loadKeyApps, type KeyApp } from './KeyApps';
 import { GITHUB_ACCESS_META, GITHUB_FORK_TOOL, readGitHubAccess } from './GitHubAccessCard';
+import { batchParts, isBatchTool, type PartOutcome } from './AppActions';
 import { withStructured } from './AppUse';
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { decryptApiKey } from '../ai/encryption';
@@ -279,40 +282,45 @@ function buildAuthHeaders(
  * replies to `requestId`; failing that, the first message with a result or an error; failing that, the first one.
  */
 function parseMcpResponse(response: any, requestId?: string): any {
-    const contentType = response.headers?.['content-type'] || '';
+    const contentType = String(response.headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase();
     const data = response.data;
 
     if (
-        contentType.includes('text/event-stream') ||
+        contentType === 'text/event-stream' ||
         (typeof data === 'string' && (data.trimStart().startsWith('event:') || data.trimStart().startsWith('data:')))
     ) {
         // Streams may end their lines with \r\n; a blank line separates messages either way
         const text = (typeof data === 'string' ? data : String(data)).replace(/\r\n?/g, '\n');
         const parsedMessages: any[] = [];
-        for (const msg of text.split('\n\n')) {
-            const dataLines: string[] = [];
-            for (const line of msg.trim().split('\n')) {
-                if (line.startsWith('data:')) {
-                    dataLines.push(line.slice(5).replace(/^ /, ''));
-                }
-            }
-            if (dataLines.length > 0) {
+        // Even syntactically valid JSON cannot confirm a call until the event's terminating blank line arrives.
+        const frames = text.split('\n\n');
+        const isData = (line: string) => line === 'data' || line.startsWith('data:');
+        let incomplete = frames[frames.length - 1].split('\n').some(isData);
+        for (const msg of frames) {
+            const dataLines = msg.split('\n').filter(isData).map((line) => line.slice(5).replace(/^ /, ''));
+            const frame = dataLines.join('\n');
+            if (dataLines.length) {
                 try {
-                    parsedMessages.push(JSON.parse(dataLines.join('\n')));
+                    const message = JSON.parse(frame);
+                    if (!validRpcEnvelope(message)) incomplete = true;
+                    parsedMessages.push(message);
                 } catch {
-                    continue;
+                    incomplete = true;
                 }
             }
         }
         const isAnswer = (m: any) => m && typeof m === 'object' && ('result' in m || 'error' in m);
         const answer =
+            (requestId !== undefined ? parsedMessages.find((m) => isAnswer(m) && m.id === requestId) : undefined) ??
             (requestId !== undefined ? parsedMessages.find((m) => isAnswer(m) && String(m.id) === requestId) : undefined) ??
             parsedMessages.find(isAnswer) ??
             parsedMessages[0];
         if (answer !== undefined) {
             // The server may say, along the way, that its tools changed (#1654)
             const listChanged = parsedMessages.some((m) => m && typeof m === 'object' && m.method === 'notifications/tools/list_changed');
-            return { data: answer, headers: response.headers, status: response.status, ...(listChanged ? { listChanged } : {}) };
+            // A server request can have the same ID as the client request.
+            const ambiguous = incomplete || contentType !== 'text/event-stream' || parsedMessages.filter((m) => isAnswer(m) && m.id === requestId).length !== 1;
+            return { data: answer, headers: response.headers, status: response.status, ...(listChanged ? { listChanged } : {}), ambiguous };
         }
         return response; // fallback to raw
     }
@@ -320,19 +328,159 @@ function parseMcpResponse(response: any, requestId?: string): any {
     return response;
 }
 
+function isRpcObject(value: unknown): value is Record<string, unknown> {
+    return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** A stream can mix notifications and responses. Every data event must be
+ * a complete MCP message before a matching response can confirm a call. */
+function validRpcEnvelope(value: unknown): value is Record<string, unknown> {
+    if (!isRpcObject(value) || value.jsonrpc !== '2.0') return false;
+    const validId = typeof value.id === 'string' || Number.isSafeInteger(value.id);
+    if ('method' in value) {
+        return typeof value.method === 'string' && !!value.method.trim() && !('result' in value) && !('error' in value) &&
+            (!('params' in value) || isRpcObject(value.params)) &&
+            (!('id' in value) || (validId && !value.method.startsWith('notifications/')));
+    }
+    if (!validId || 'params' in value || ('error' in value) === ('result' in value)) return false;
+    if ('result' in value) return isRpcObject(value.result);
+    return isRpcObject(value.error) && Number.isSafeInteger(value.error.code) && typeof value.error.message === 'string';
+}
+
+/** Keep these evidence checks in step with Orbit's lib/app-adapter/link-json.ts. */
+function validToolContent(part: unknown): boolean {
+    if (!isRpcObject(part)) return false;
+    switch (part.type) {
+        case 'text':
+            return typeof part.text === 'string';
+        case 'image':
+        case 'audio':
+            return typeof part.data === 'string' && typeof part.mimeType === 'string';
+        case 'resource_link':
+            return typeof part.uri === 'string' && typeof part.name === 'string';
+        case 'resource':
+            return isRpcObject(part.resource) && typeof part.resource.uri === 'string' &&
+                (typeof part.resource.text === 'string' || typeof part.resource.blob === 'string');
+        default:
+            return false;
+    }
+}
+
+/** The normal MCP reader accepts bare data and falls back to a stream's first answer. Neither proves how this particular call ended. */
+function confirmsToolCall(message: unknown, requestId: string): boolean {
+    if (!validRpcEnvelope(message) || message.id !== requestId || 'method' in message) return false;
+    if ('error' in message) {
+        const error = message.error;
+        if ('result' in message || !isRpcObject(error) || typeof error.message !== 'string') return false;
+        // Invalid request, unknown method and invalid parameters are refusals. An internal fault could follow execution.
+        return error.code === -32600 || error.code === -32601 || error.code === -32602;
+    }
+    const result = message.result;
+    return isRpcObject(result) && Array.isArray(result.content) && result.content.every(validToolContent) &&
+        (!('isError' in result) || typeof result.isError === 'boolean') &&
+        (!('structuredContent' in result) || isRpcObject(result.structuredContent));
+}
+
+// Keep evidence of completed actions separate from App-controlled fields. Only
+// the original answer to this ordered list can identify a partial success.
+const partialBatches = new WeakMap<object, { slugs: string[]; outcomes: PartOutcome[] }>();
+
+type BatchReply = { content: unknown[]; structuredContent?: unknown; isError?: boolean };
+
+/** An MCP result can carry the same envelope as JSON text and as structuredContent. */
+function batchEnvelope(result: BatchReply): Record<string, unknown> | undefined {
+    let text: unknown;
+    for (const part of result.content) {
+        if (!isRpcObject(part) || part.type !== 'text' || typeof part.text !== 'string' || !part.text.trimStart().startsWith('{')) continue;
+        if (text !== undefined) return undefined;
+        try {
+            text = JSON.parse(part.text);
+        } catch {
+            return undefined;
+        }
+    }
+    if (text !== undefined && result.structuredContent !== undefined && !isDeepStrictEqual(text, result.structuredContent)) return undefined;
+    const envelope = result.structuredContent ?? text;
+    return isRpcObject(envelope) ? envelope : undefined;
+}
+
+function noBatchError(row: Record<string, unknown>): boolean {
+    return (row.error == null || row.error === '') && (row.successful === undefined || row.successful === true) &&
+        (row.success === undefined || row.success === true) && (row.ok === undefined || row.ok === true) &&
+        (row.isError === undefined || row.isError === false);
+}
+
+function actionSucceeded(item: Record<string, unknown>): boolean {
+    if (!noBatchError(item)) return false;
+    const response = item.response;
+    if (response === undefined) return item.successful === true || item.success === true;
+    if (!isRpcObject(response) || !noBatchError(response)) return false;
+    // An empty response or just an action name supplies no evidence. The
+    // contents of the App's own data field are never read as status flags.
+    return response.successful === true || response.success === true || response.data != null;
+}
+
+/** Only a complete set of matching successes settles a metered batch. An
+ * outer success can include a failed action, and an error can follow a write. */
+function checkBatchReply(args: unknown, result: BatchReply) {
+    // Shared callers receive only these fixed words through narrowToReturns.
+    // Owners also keep the actual tool output, including any successful steps.
+    const uncertain = {
+        error: 'Some actions may have run.',
+        outcome: 'uncertain' satisfies ToolCallOutcome,
+        hint: 'Do not call this tool again. Check which actions finished before asking again.',
+        content: result.content,
+        ...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
+    };
+    const parts = batchParts(args);
+    const envelope = batchEnvelope(result);
+    if (!parts || !envelope || ('results' in envelope && isRpcObject(envelope.data) && 'results' in envelope.data)) return uncertain;
+    const data = isRpcObject(envelope.data) ? envelope.data : envelope;
+    if (!Array.isArray(data.results)) return uncertain;
+    // batchParts trims names for display. Receipts must match the exact
+    // strings sent, including punctuation, case and surrounding whitespace.
+    const slugs = parts.map((part) => part.raw.tool_slug as string);
+    const outcomes: PartOutcome[] = slugs.map(() => 'uncertain');
+    const seen = new Set<number>();
+    for (const item of data.results) {
+        if (!isRpcObject(item) || typeof item.tool_slug !== 'string') return uncertain;
+        const slug = item.tool_slug;
+        // A repeated action needs its index. A conflicting index is never
+        // repaired by looking for the same name elsewhere in the batch.
+        const index = item.index === undefined ? slugs.indexOf(slug) : item.index;
+        if (typeof index !== 'number' || !Number.isInteger(index) || slugs[index] !== slug || seen.has(index)) return uncertain;
+        if (item.index === undefined && slugs.lastIndexOf(slug) !== index) return uncertain;
+        seen.add(index);
+        if (actionSucceeded(item)) outcomes[index] = 'succeeded';
+    }
+    const completed = outcomes.filter((outcome) => outcome === 'succeeded').length;
+    // An inconsistent count makes even a partial attribution unreliable.
+    const countsMatch = (row: Record<string, unknown>) =>
+        (row.total_count === undefined || row.total_count === slugs.length) &&
+        (row.success_count === undefined || row.success_count === completed) &&
+        (row.error_count === undefined || row.error_count === slugs.length - completed);
+    if (!countsMatch(envelope) || !countsMatch(data)) return uncertain;
+    if (completed === slugs.length) {
+        if (!noBatchError(envelope) || !noBatchError(data)) return uncertain;
+        if (!result.isError) return undefined;
+        // The wrapper can fail after every action ran. Keep those individual
+        // successes while the outcome of the batch as a whole stays open.
+    }
+    partialBatches.set(uncertain, { slugs, outcomes });
+    return uncertain;
+}
+
 // Connection errors raised before a single byte of the request went out
 const NEVER_CONNECTED_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH']);
 
 /**
- * Whether a failed request provably never ran on the server, so sending it
- * again cannot run it twice: the connection was never made, or the server
- * answered 404 to our session id, which the MCP spec reserves for "session
- * not found" (the request was not processed). Anything else, a 5xx, a reset
- * connection or a timeout, may have run.
+ * A metered request may be sent again only if the connection was never made.
+ * A 404 can refer to the requested resource even on a session. Keep legacy
+ * session recovery for calls that do not need a receipt.
  */
-function requestNeverRan(error: any, sentSessionId: boolean): boolean {
+function requestNeverRan(error: any, sentSessionId: boolean, requireReceipt: boolean): boolean {
     const status = error?.response?.status;
-    if (status !== undefined) return status === 404 && sentSessionId;
+    if (status !== undefined) return !requireReceipt && status === 404 && sentSessionId;
     return NEVER_CONNECTED_CODES.has(error?.code);
 }
 
@@ -345,6 +493,8 @@ interface JsonRpcOutcome {
     retryable: boolean;
     /** The server said, in its answer, that its list of tools changed */
     listChanged?: boolean;
+    /** A matching tool answer. An HTTP status alone cannot establish an action's outcome. */
+    confirmed?: boolean;
     /** The HTTP status of a refusal or failure, when the server gave one (#1819) */
     status?: number;
 }
@@ -379,6 +529,10 @@ export type ToolCallOutcome = 'not_sent' | 'failed' | 'uncertain';
  * result, so nothing a tool server sends back (a field of its own) can pass for a refusal (#1819).
  */
 const signInRefusals = new WeakMap<object, 401 | 403>();
+
+// A matching tool failure can follow a side effect. Keep this separate from
+// both the accounting outcome and any fields supplied by the App.
+const possiblyExecutedFailures = new WeakSet<object>();
 
 /** The status a tool server refused the sign-in with, when this result is the connector's own answer to that refusal */
 export function signInRefusalOf(result: unknown): 401 | 403 | undefined {
@@ -430,6 +584,13 @@ export interface OrbitLink {
 
 /** Orbit's own wait is a little longer than the link's, so the answer comes back. */
 const LINK_TIMEOUT_MS = 60_000;
+
+// A reused session can carry replies for other calls. Keep the wire ID independent
+// of the stable attempt ID that only the bot service and Orbit need to know.
+function rpcRequestId(method: string, requireReceipt: boolean): string {
+    if (method === 'tools/call' && requireReceipt) return randomUUID();
+    return method === 'tools/list' ? '1' : '2';
+}
 
 /**
  * A kept session this idle is checked before a call goes out on it. A link drops an idle session, and a call that finds it
@@ -504,17 +665,15 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
             used = { sessionId, initializedAt: Date.now(), usedAt: Date.now() };
             mcpSessionInitCache.set(key, used);
         }
-        const requestId = method === 'tools/list' ? '1' : '2';
+        const requestId = rpcRequestId(method, true);
         // Opening or checking the session may have used up the time left: a call is never submitted once Patience has run out
         if (method === 'tools/call' && deadline !== undefined && remaining() <= 0) return NOT_SENT;
         if (method === 'tools/call') callSubmitted = true;
         const answer = await send({ jsonrpc: '2.0', id: requestId, method, ...(params !== undefined ? { params } : {}) }, sessionId, method === 'tools/call' ? link.callId : undefined);
         if (typeof answer.status === 'number' && answer.status >= 400) {
-            // The link refused or lost the session: it did not run, and the next call opens a fresh session
+            // The link may have lost the session. Its status alone cannot prove a submitted action never ran.
             forgetUsed();
-            // Not tried again: Orbit already counted this call id, and a second send would be refused as already made.
-            // A session that went idle is caught before the call (see LINK_SESSION_IDLE_CHECK_MS), so this is only a race.
-            return { data: null, neverRan: answer.status === 404 && sessionId !== undefined, retryable: false, status: answer.status };
+            return { ...NOT_ANSWERED, status: answer.status };
         }
         const kept = mcpSessionInitCache.get(key);
         if (kept && kept === used) kept.usedAt = Date.now();
@@ -530,6 +689,7 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
             }
         }
         const parsed = parseMcpResponse({ headers: { 'content-type': answer.contentType || '' }, data, status: answer.status }, requestId);
+        if (method === 'tools/call' && (parsed.ambiguous || !validRpcEnvelope(parsed.data) || 'method' in parsed.data || parsed.data.id !== requestId)) return NOT_ANSWERED;
         return { data: parsed.data, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
     } catch (error: any) {
         forgetUsed();
@@ -541,9 +701,10 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
         }
         const status = axios.isAxiosError(error) ? error.response?.status : undefined;
         console.warn(`[MCPConnector] Orbit could not send ${method} to a ready-made App${status ? ` (HTTP ${status})` : ''}`);
-        // Orbit said no (not allowed, not found, a message it does not pass): nothing reached the link. Anything else, and a
-        // call Orbit already counted (409), may have run.
-        return status !== undefined && [400, 403, 404].includes(status) ? NOT_SENT : NOT_ANSWERED;
+        // Only Orbit's explicit missing-grant refusal distinguishes a 404 from a lost answer.
+        const gone = status === 404 && error.response?.data?.allowed === false && error.response?.data?.reason === 'gone';
+        const refused = status === 403 && error.response?.data?.allowed === false;
+        return status === 400 || refused || gone ? NOT_SENT : NOT_ANSWERED;
     }
 }
 
@@ -559,7 +720,8 @@ async function sendJsonRpc(
     signal?: AbortSignal,
     timeoutMs?: number,
     /** A ready-made App: the message goes through Orbit, not to `serverUrl` (#2001). */
-    link?: OrbitLink
+    link?: OrbitLink,
+    requireReceipt = false
 ): Promise<JsonRpcOutcome> {
     if (link) return sendViaOrbit(link, method, params, signal, timeoutMs);
     const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
@@ -723,7 +885,7 @@ async function sendJsonRpc(
     const unlinkExternalAbort = linkExternalAbort(signal, controller);
 
     try {
-        const requestId = method === 'tools/list' ? '1' : '2';
+        const requestId = rpcRequestId(method, requireReceipt);
         const body: Record<string, any> = {
             jsonrpc: '2.0',
             id: requestId,
@@ -741,7 +903,10 @@ async function sendJsonRpc(
         });
 
         const parsed = parseMcpResponse(response, requestId);
-        return { data: parsed.data, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
+        const type = String(response.headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+        const supported = !type || type === 'application/json' || (type === 'text/event-stream' && parsed.ambiguous === false);
+        const confirmed = method === 'tools/call' && response.status === 200 && supported && !parsed.ambiguous && confirmsToolCall(parsed.data, requestId);
+        return { data: parsed.data, confirmed, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
     } catch (error: any) {
         if (axios.isCancel(error)) {
             if (signal?.aborted) {
@@ -777,7 +942,7 @@ async function sendJsonRpc(
             if (method !== 'initialize') {
                 mcpSessionInitCache.delete(sessionCacheKey(serverUrl, authType, authConfig, playerUuid));
             }
-            const neverRan = requestNeverRan(error, sessionId !== undefined);
+            const neverRan = requestNeverRan(error, sessionId !== undefined, requireReceipt);
             return { data: null, neverRan, retryable: neverRan, ...(typeof status === 'number' ? { status } : {}) };
         } else {
             // The error's words can quote what was asked of the tool: only the method and the kind of error are kept
@@ -797,6 +962,17 @@ async function sendJsonRpc(
 // ---------------------------------------------------------------------------
 
 export class MCPConnector {
+    /** A failed receipt that cannot be treated as proof that the action never ran. */
+    static mayHaveExecuted(result: unknown): boolean {
+        return isRpcObject(result) && possiblyExecutedFailures.has(result);
+    }
+
+    static batchActionOutcomesOf(answer: unknown, slugs: readonly string[]): PartOutcome[] | undefined {
+        const batch = isRpcObject(answer) ? partialBatches.get(answer) : undefined;
+        if (!batch || batch.slugs.length !== slugs.length || slugs.some((slug, index) => slug !== batch.slugs[index])) return undefined;
+        return [...batch.outcomes];
+    }
+
     /**
      * Discover MCP tools for a given bot from all enabled MCP servers.
      *
@@ -1293,7 +1469,9 @@ export class MCPConnector {
         signal?: AbortSignal,
         timeoutMs?: number,
         /** A ready-made App: who is asking and which call this is, for Orbit's link route (#2001). */
-        link?: OrbitLink
+        link?: OrbitLink,
+        /** Orbit needs a confirmed outcome for an own connection or a shared job. */
+        requireReceipt = false
     ): Promise<any> {
         // Patience covers the whole call, the retry below included
         const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
@@ -1307,42 +1485,45 @@ export class MCPConnector {
             playerUuid,
             signal,
             timeoutMs,
-            link
+            link,
+            requireReceipt
         );
         let response = attempt.data;
         if (attempt.listChanged) MCPConnector.forgetServerList(serverId);
 
         if (!response) {
-            // Send the call again only when it provably never ran (never
-            // connected, or the server dropped our stale session): a server
-            // that answered 5xx, reset the connection or timed out may have
-            // done the work already, and a second send would do it twice.
+            // Metered calls retry only before a connection was established.
+            // A timeout, reset or HTTP error may follow a completed action.
             // The failed call dropped the cached session, so the retry
             // initializes a fresh one. A cancelled turn never retries.
             // With a Patience, the retry only gets the time that is left of it.
             const retryTimeoutMs = deadline !== undefined ? deadline - Date.now() : undefined;
             if (attempt.retryable && !signal?.aborted && (retryTimeoutMs === undefined || retryTimeoutMs > 0)) {
                 attempt = await sendJsonRpc(
-                serverUrl,
-                'tools/call',
-                { name: toolName, arguments: args },
-                authType,
-                authConfig,
-                extraHeaders,
-                playerUuid,
-                signal,
-                retryTimeoutMs,
-                link
+                    serverUrl,
+                    'tools/call',
+                    { name: toolName, arguments: args },
+                    authType,
+                    authConfig,
+                    extraHeaders,
+                    playerUuid,
+                    signal,
+                    retryTimeoutMs,
+                    link,
+                    requireReceipt
                 );
                 response = attempt.data;
             }
         }
 
-        // The tool server turned the sign-in away (401 or 403): nothing ran, and trying again is no use (#1819)
-        if (!response && isSignInRefusal(attempt.status)) {
-            const refusal = { error: SIGN_IN_EXPIRED_ERROR, outcome: 'failed' satisfies ToolCallOutcome, hint: SIGN_IN_EXPIRED_HINT };
-            // Only a 401 says the whole sign-in is gone. A 403 on one call can be a permission for that one thing or a firewall:
-            // the call is told it did not run, but the server is not marked or kept from its other tools because of it.
+        // A sign-in diagnostic can arrive after dispatch. It says nothing about
+        // completed work. A hosted session refused before the call is distinct.
+        if (!response && isSignInRefusal(attempt.status) && (!requireReceipt || !attempt.neverRan)) {
+            const refusal = (requireReceipt || link) && !attempt.neverRan
+                ? { error: 'Access refused. May have run.', outcome: 'uncertain' satisfies ToolCallOutcome,
+                    hint: 'The App refused access. Do not call this tool again. Check whether it finished before asking again.' }
+                : { error: SIGN_IN_EXPIRED_ERROR, outcome: 'failed' satisfies ToolCallOutcome, hint: SIGN_IN_EXPIRED_HINT };
+            // Only a 401 marks the whole sign-in as expired. A 403 may apply to just this action.
             if (attempt.status === 401) signInRefusals.set(refusal, 401);
             return refusal;
         }
@@ -1356,9 +1537,16 @@ export class MCPConnector {
                 // from a genuinely unreachable server.
                 return { error: `Tool call cancelled: ${toolName}`, outcome, cancelled: true };
             }
-            return outcome === 'not_sent'
+            const failure = outcome === 'not_sent'
                 ? { error: NOT_SENT_ERROR, outcome, hint: NOT_SENT_HINT }
                 : { error: NO_ANSWER_ERROR, outcome, hint: MAY_HAVE_RUN_HINT };
+            // An initialize 401 diagnoses the sign-in separately from the action's uncertain outcome.
+            if (attempt.status === 401) signInRefusals.set(failure, 401);
+            return failure;
+        }
+
+        if (requireReceipt && !attempt.confirmed) {
+            return { error: EMPTY_ANSWER_ERROR, outcome: 'uncertain' satisfies ToolCallOutcome, hint: MAY_HAVE_RUN_HINT };
         }
 
         if (response.error) {
@@ -1368,6 +1556,11 @@ export class MCPConnector {
             // The server's words can quote what the tool was given (an email, a file): the log keeps the outcome only
             console.warn(`[MCPConnector] Tool ${toolName} returned an error`);
             return { error: `Tool error: ${errMsg}`, outcome: 'failed' satisfies ToolCallOutcome };
+        }
+
+        if (requireReceipt && isBatchTool(toolName)) {
+            const uncertain = checkBatchReply(args, response.result);
+            if (uncertain) return uncertain;
         }
 
         // A tool that ran but failed answers with isError and its reason as content: an error like the ones above
@@ -1389,7 +1582,9 @@ export class MCPConnector {
             // Make my own copy runs on the person's sign-in only, so a key for one repository is no way in for it: the card says so, and the
             // game offers none. Decided here from the tool that was refused
             const forFork = access !== null && toolName === GITHUB_FORK_TOOL;
-            return { error: `Tool error: ${reason || `${toolName} failed`}`, outcome: 'failed' satisfies ToolCallOutcome, ...(access ? { githubAccess: forFork ? { ...access, forFork: true } : access } : {}) };
+            const failure = { error: `Tool error: ${reason || `${toolName} failed`}`, outcome: 'failed' satisfies ToolCallOutcome, ...(access ? { githubAccess: forFork ? { ...access, forFork: true } : access } : {}) };
+            if (requireReceipt) possiblyExecutedFailures.add(failure);
+            return failure;
         }
 
         if (response.result && Array.isArray(response.result.content)) {

@@ -1491,6 +1491,7 @@ export class PersistentMemory extends ConversationMemory {
             computerControls: undefined,
             computerRetry: undefined,
             sharedUncertain: undefined,
+            completedBatchWrites: undefined,
             sharedInFlight: undefined,
             instantTurn: undefined,
             turnMedia: undefined,

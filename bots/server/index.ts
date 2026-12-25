@@ -28,6 +28,7 @@ import { readWebPageForTool } from '../ai/AIService';
 import { botMatrixId, matrixIntentionallyOff, readMatrixConfig } from '../matrix/MatrixConfig';
 import { OrbitActions } from '../mcp/OrbitActions';
 import { askOrbitAboutAppUse, sayOwnerNote, settleWithOrbit } from '../mcp/AppUse';
+import { AppUseOutbox } from './AppUseOutbox';
 import { ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
 import { NearbyAsks } from '../mcp/NearbyAsks';
 import { QuestionCards } from '../mcp/QuestionCards';
@@ -161,12 +162,17 @@ aiService.useAppUse(
         return ADMIN_API_URL && serviceToken ? { adminApiUrl: ADMIN_API_URL, serviceToken } : null;
     })
 );
-// What a try at a shared job came to is told to Orbit (#2006); the owner is told once, in their own chat with the Brick, that the day's uses ran out
-aiService.useAppSettle(
+const appReceipts = new AppUseOutbox(
+    () => botRegistry.appReceiptClient(),
     settleWithOrbit(() => {
         const serviceToken = process.env.BOT_SERVICE_TOKEN;
         return ADMIN_API_URL && serviceToken ? { adminApiUrl: ADMIN_API_URL, serviceToken } : null;
-    }),
+    })
+);
+let appReceiptReplay: NodeJS.Timeout | undefined;
+// Shared jobs keep their quota protocol and owner notification. Own results survive a restart.
+aiService.useAppSettle(
+    appReceipts.settle,
     async (botId, note) => {
         if (matrixBridge) await sayOwnerNote((matrixUserId, text, transactionId) => matrixBridge.speakInDirectChat(botId, matrixUserId, text, transactionId), botId, note);
     }
@@ -477,6 +483,7 @@ async function shutdown(signal: string) {
         stopGameLoop();
         // No more tries at hearing Brick changes, even when the game loop never started
         stopBrickListening?.();
+        clearInterval(appReceiptReplay);
         brickRunner?.stop();
         computerReports?.stop();
         
@@ -530,6 +537,9 @@ async function start() {
 
         // Initialize bot manager
         await botManager.initialize();
+        void appReceipts.resume();
+        appReceiptReplay = setInterval(() => void appReceipts.resume(), EVIDENCE_REPLAY_EVERY_MS);
+        appReceiptReplay.unref?.();
         // Only now, with the shared store connected: a purge writes the rooms it leaves down there, and has no store to write to before this.
         // A Brick purged for good keeps nothing in chat: its rooms are cleared from Orbit's list. With no chat server on purpose (none of its settings set)
         // there is none to clear; with settings half set, or a chat server this process could not verify at start, the purge waits (a verified one needs a restart to be reached).
