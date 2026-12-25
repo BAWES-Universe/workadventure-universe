@@ -60,7 +60,7 @@
 <div class="offer" data-testid="guideOfferCard" data-state={ended ? "ended" : state}>
     <BrickFace userId={offer.guideUserId} name={offer.guideName} />
     <div class="words">
-        <b dir="auto">{offer.guideName}</b>
+        <b><bdi>{offer.guideName}</bdi></b>
         <span role="status">{line}</span>
     </div>
     {#if state === "open" && !ended}
