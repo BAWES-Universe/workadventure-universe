@@ -64,6 +64,7 @@
     import WarningBanner from "./WarningContainer/WarningBanner.svelte";
     import BanMessageContainer from "./TypeMessage/BanMessageContainer.svelte";
     import BroadcastInbox from "./Broadcast/BroadcastInbox.svelte";
+    import WalkThroughBar from "./WalkThrough/WalkThroughBar.svelte";
     import BroadcastLivePill from "./Broadcast/BroadcastLivePill.svelte";
     import LimitRoomModal from "./Modal/LimitRoomModal.svelte";
     import ActionsMenu from "./ActionsMenu/ActionsMenu.svelte";
@@ -230,6 +231,7 @@
             {/if}
             <BroadcastLivePill />
             <BroadcastInbox />
+            <WalkThroughBar />
             {#if $notificationPlayingStore}
                 <div class="flex flex-col absolute w-auto end-0 mobile:portrait:top-[env(safe-area-inset-top)]">
                     {#each [...$notificationPlayingStore.values()] as notification, index (`${index}-${notification.id}`)}

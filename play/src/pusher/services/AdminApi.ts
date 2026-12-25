@@ -265,7 +265,8 @@ class AdminApi implements AdminInterface {
     async fetchMapDetails(
         playUri: string,
         authToken?: string,
-        locale?: string
+        locale?: string,
+        forGameServer?: boolean
     ): Promise<MapDetailsData | RoomRedirect | ErrorApiData> {
         try {
             let userId: string | undefined = undefined;
@@ -286,10 +287,11 @@ class AdminApi implements AdminInterface {
                 }
             }
 
-            const params: { playUri: string; userId?: string; accessToken?: string } = {
+            const params: { playUri: string; userId?: string; accessToken?: string; forGameServer?: "1" } = {
                 playUri,
                 userId,
                 accessToken,
+                ...(forGameServer && { forGameServer: "1" }),
             };
 
             /**

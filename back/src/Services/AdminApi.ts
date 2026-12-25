@@ -33,8 +33,11 @@ class AdminApi {
             return Promise.reject(new Error("No admin backoffice set!"));
         }
 
-        const params: { playUri: string } = {
+        // This is the game server asking, not a visitor: a room's map and file are needed to save what people build in
+        // it, also in a members-only room, where a visitor who has not signed in is told only to sign in.
+        const params: { playUri: string; forGameServer: "1" } = {
             playUri,
+            forGameServer: "1",
         };
 
         try {
