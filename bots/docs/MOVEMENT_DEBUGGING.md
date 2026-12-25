@@ -37,20 +37,20 @@ docker compose -f docker-compose.yaml -f docker-compose.bots.yaml logs bot-serve
 # Real-time logs
 docker compose -f docker-compose.yaml -f docker-compose.bots.yaml logs bot-server -f | grep MovementLogger
 
-# Or via API
-curl http://localhost:3001/api/movement/logs?count=50 | jq
+# Or via API (set BOT_TEST_TOKEN to the bot server's test token first; the header goes in on stdin)
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/logs?count=50" | jq
 ```
 
 #### 4. Analyze Movement
 
 ```bash
 # Get summary
-curl http://localhost:3001/api/movement/summary | jq
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/summary" | jq
 
 # Analyze specific bot
-curl http://localhost:3001/api/movement/analyze/<bot-id>?timeWindow=30000 | jq
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/analyze/<bot-id>?timeWindow=30000" | jq
 
-# Use the analysis script
+# Use the analysis script (set BOT_TEST_TOKEN to the bot server's test token first)
 ./bots/scripts/analyze-movement.sh
 ```
 

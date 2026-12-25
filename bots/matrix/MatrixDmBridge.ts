@@ -4506,8 +4506,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 joined?.release();
             }
         };
-        // A timer can fire a millisecond before the clock says the budget is spent: the job's own deadline signal counts as the end too
-        const budgetEnded = () => timeLeft() <= 0 || job.signal.aborted;
+        // A timer can fire a millisecond before the clock says the budget is spent: the job's own deadline signal counts as the end too, and so does the timer
+        // of a last look that was given everything left (it can fire first, with the signal still unfired)
+        let lookTimedOut = false;
+        const budgetEnded = () => lookTimedOut || timeLeft() <= 0 || job.signal.aborted;
         const aloneWithin = async (ms: number): Promise<boolean> => {
             if (ms <= 0) return false;
             let timer: NodeJS.Timeout | undefined;
@@ -4515,7 +4517,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 return await Promise.race([
                     aloneNow(),
                     new Promise<boolean>((resolve) => {
-                        timer = setTimeout(() => resolve(false), ms);
+                        timer = setTimeout(() => {
+                            lookTimedOut = true;
+                            // The deadline's own timer is cleared once this method returns, so end the job here or the slow read is never cancelled
+                            job.abort();
+                            resolve(false);
+                        }, ms);
                     }),
                 ]);
             } finally {

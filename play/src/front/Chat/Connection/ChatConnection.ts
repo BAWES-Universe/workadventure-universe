@@ -118,7 +118,8 @@ export interface ChatRoom {
         mimeType?: string,
         galleryUrls?: string[]
     ) => void;
-    readonly sendFiles: (files: FileList) => Promise<void>;
+    /** Where some files went and others did not upload, answers the places (in the list given) of those that did not. */
+    readonly sendFiles: (files: FileList) => Promise<number[] | void>;
     /**
      * Words sent from a Brick's card, answered once the chat server has them (`onNotSent` when they wait on the chat's own Retry).
      * Chats on the chat server have it; a bubble's refuses the words when no bubble is joined (nobody would hear them).

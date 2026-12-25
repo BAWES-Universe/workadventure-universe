@@ -57,6 +57,8 @@
         switch (keyRefused.reason) {
             case "key_turned_down":
                 return $LL.chat.keyRefused.keyTurnedDown();
+            case "request_blocked":
+                return $LL.chat.keyRefused.requestBlocked({ providerFirst });
             case "out_of_credit":
                 return $LL.chat.keyRefused.outOfCredit({ provider });
             case "model_not_found":
