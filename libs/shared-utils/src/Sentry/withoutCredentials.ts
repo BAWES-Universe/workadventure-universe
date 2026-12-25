@@ -12,9 +12,15 @@ const SECRET_NAME = /authorization|cookie|password|secret|token|api[-_]?key|sec[
 /** A number is kept under such a name only when it counts tokens (`input_tokens`): a password can be all digits. */
 const TOKEN_COUNT = /tokens|token[-_.]?count/i;
 
-/** `token=…` in an address, its query string or its fragment, encoded or not; `code` is the one-time value of a sign-in. */
+/**
+ * `token=…` in an address, its query string or its fragment, encoded or not; `code` is the one-time value of a sign-in. A
+ * `%26` is part of the value, except where the pair was itself written in codes (`token%3D…`) and another such pair
+ * follows it (`%26page%3D2`).
+ */
 const SECRET_PARAM =
-    /((?:^|[?&;#]|%3F|%26|%23)(?:[\w.[\]-]{0,64}(?:token|secret|password|api[-_]?key)[\w.[\]-]{0,64}|code)(?:=|%3D))(?:(?!%26|\\{1,8}["'])[^&#;\s"'])+/gi;
+    /((?:^|[?&;#]|%3F|%26|%23)(?:[\w.[\]-]{0,64}(?:token|secret|password|api[-_]?key)[\w.[\]-]{0,64}|code)=)(?:(?!\\{1,8}["'])[^&#;\s"'])+/gi;
+const ENCODED_SECRET_PARAM =
+    /((?:^|[?&;#]|%3F|%26|%23)(?:[\w.[\]-]{0,64}(?:token|secret|password|api[-_]?key)[\w.[\]-]{0,64}|code)%3D)(?:(?!%26(?:[\w.[\]-]|%(?!3[DF]|2[36])[0-9a-f]{2}){1,64}%3D|\\{1,8}["'])[^&#;\s"'])+/gi;
 
 /** A sign-in's `session_uri` is an address of its own: its encoded `&`s belong to it, so it is read on to a plain one. */
 const SESSION_PARAM = /((?:^|[?&;#]|%3F|%26|%23)session_uri(?:=|%3D))[^&#\s"']+/gi;
@@ -36,7 +42,9 @@ const MAX_DEPTH = 12;
 const ENCODED_NAME =
     /(?:^|[?&;#]|%3F|%26|%23)([\w.[\]-]{0,64}%(?!3[DF]|2[36])[0-9a-f]{2}(?:[\w.[\]-]|%(?!3[DF]|2[36])[0-9a-f]{2}){0,64})(?:=|%3D)/gi;
 const NAMES_A_SECRET = /token|secret|password|api[-_]?key|^code$/i;
-const PARAM_VALUE = /(?:(?!%26|\\{1,8}["'])[^&#;\s"'])+/y;
+/** A value, from where its name ends: the same two ways as above, by how its `=` was written. */
+const PARAM_VALUE = /(?:(?!\\{1,8}["'])[^&#;\s"'])+/y;
+const ENCODED_PARAM_VALUE = /(?:(?!%26(?:[\w.[\]-]|%(?!3[DF]|2[36])[0-9a-f]{2}){1,64}%3D|\\{1,8}["'])[^&#;\s"'])+/y;
 const SESSION_VALUE = /[^&#\s"']+/y;
 
 function withoutEncodedSecrets(text: string): string {
@@ -47,7 +55,7 @@ function withoutEncodedSecrets(text: string): string {
         const start = (found.index ?? 0) + found[0].length;
         const name = found[1].replace(/%([0-9a-f]{2})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
         const session = name.toLowerCase() === "session_uri";
-        const secret = session ? SESSION_VALUE : PARAM_VALUE;
+        const secret = session ? SESSION_VALUE : found[0].endsWith("=") ? PARAM_VALUE : ENCODED_PARAM_VALUE;
         secret.lastIndex = start;
         if (start < from || !(session || NAMES_A_SECRET.test(name)) || !secret.test(text)) continue;
         out += text.slice(from, start) + FILTERED;
@@ -60,6 +68,7 @@ function cleanText(value: string): string {
     return withoutEncodedSecrets(value)
         .replace(SESSION_PARAM, `$1${FILTERED}`)
         .replace(SECRET_PARAM, `$1${FILTERED}`)
+        .replace(ENCODED_SECRET_PARAM, `$1${FILTERED}`)
         .replace(SECRET_JSON_FIELD, `$1${FILTERED}`)
         .replace(SECRET_QUOTED, `$1${FILTERED}`)
         .replace(BEARER, `$1${FILTERED}`);

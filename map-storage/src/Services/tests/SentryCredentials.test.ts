@@ -144,6 +144,9 @@ describe("what Sentry is sent", () => {
     it.each([
         ["/x?session%5Furi=https%3A%2F%2Fh%2Fs%3Fa%3D1%26sig%3DENCSECRET&b=2", "/x?session%5Furi=[Filtered]&b=2"],
         ["/x?user[access%5Ftoken]=ENCSECRET", "/x?user[access%5Ftoken]=[Filtered]"],
+        ["/x?password=ONE%26TWOSECRET&b=2", "/x?password=[Filtered]&b=2"],
+        ["/x?access%5Ftoken=ONE%26a%3DTWOSECRET", "/x?access%5Ftoken=[Filtered]"],
+        ["n=%2Fx%3Ftoken%3DONE%26TWOSECRET%26page%3D2", "n=%2Fx%3Ftoken%3D[Filtered]%26page%3D2"],
         ["/x?user[access_token]=ENCSECRET", "/x?user[access_token]=[Filtered]"],
         [String.raw`{"password":"a?x%5Ftoken=b\"ENCSECRET"}`, '{"password":"[Filtered]"}'],
         [String.raw`{"password":"a?token=b\"ENCSECRET"}`, '{"password":"[Filtered]"}'],
