@@ -761,6 +761,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "このカードはあなたにだけ表示されます。{bot} はあなたのものです。",
         close: "閉じる",
     },
+    emojiPicker: {
+        title: "絵文字ピッカー",
+        search: "絵文字を検索",
+        results: "検索結果",
+        noResults: "絵文字が見つかりません",
+        frequentlyUsed: "よく使う絵文字",
+        skinTone: "肌の色",
+        loading: "読み込み中…",
+        loadError: "絵文字を読み込めませんでした",
+        retry: "再試行",
+        skinTones: {
+            default: "デフォルト",
+            light: "明るい",
+            mediumLight: "やや明るい",
+            medium: "中間",
+            mediumDark: "やや暗い",
+            dark: "暗い",
+        },
+        groups: {
+            smileysPeople: "顔と人",
+            animalsNature: "動物と自然",
+            foodDrink: "食べ物と飲み物",
+            travelPlaces: "旅行と場所",
+            activities: "活動",
+            objects: "物",
+            symbols: "記号",
+            flags: "旗",
+        },
+    },
 };
 
 export default chat;

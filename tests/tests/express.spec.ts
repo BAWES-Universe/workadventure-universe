@@ -105,9 +105,9 @@ test.describe("Express button @nowebkit", () => {
 
         // Tapping an emote in edit mode picks a replacement instead of playing it.
         await page.getByTestId("express-emote-1").click();
-        await expect(page.locator("emoji-picker")).toBeVisible();
+        await expect(page.getByTestId("emojiPicker")).toBeVisible();
         await page.keyboard.press("Escape");
-        await expect(page.locator("emoji-picker")).toBeHidden();
+        await expect(page.getByTestId("emojiPicker")).toBeHidden();
         await expect(page.getByTestId("express-edit-title")).toBeVisible();
 
         await page.keyboard.press("Escape");

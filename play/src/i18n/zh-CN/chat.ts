@@ -442,6 +442,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "只有你能看到这张卡片。{bot} 是你的。",
         close: "关闭",
     },
+    emojiPicker: {
+        title: "表情符号选择器",
+        search: "搜索表情",
+        results: "搜索结果",
+        noResults: "未找到表情",
+        frequentlyUsed: "常用",
+        skinTone: "肤色",
+        loading: "正在加载…",
+        loadError: "无法加载表情",
+        retry: "重试",
+        skinTones: {
+            default: "默认",
+            light: "浅色",
+            mediumLight: "中浅色",
+            medium: "中等",
+            mediumDark: "中深色",
+            dark: "深色",
+        },
+        groups: {
+            smileysPeople: "笑脸与人物",
+            animalsNature: "动物与自然",
+            foodDrink: "食物与饮料",
+            travelPlaces: "旅行与地点",
+            activities: "活动",
+            objects: "物品",
+            symbols: "符号",
+            flags: "旗帜",
+        },
+    },
 };
 
 export default chat;
