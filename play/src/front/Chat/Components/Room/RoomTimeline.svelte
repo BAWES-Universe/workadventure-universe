@@ -167,6 +167,7 @@
         stillPinnedToBottom,
     } from "./TimelinePin";
     import MessageInputBar from "./MessageInputBar.svelte";
+    import DropPickedReply from "./DropPickedReply.svelte";
     import MessageSystem from "./MessageSystem.svelte";
     import CopiedPill from "./MessageActions/CopiedPill.svelte";
     import SessionDivider from "./Thread/SessionDivider.svelte";
@@ -1898,6 +1899,7 @@
 
         {#if isEnded && shownSession}
             <!-- An ended proximity chat can't receive anything: a way back to the people replaces the composer. -->
+            <DropPickedReply />
             <ProximityEndedFooter
                 session={shownSession}
                 live={liveSession}
@@ -1909,6 +1911,7 @@
                  Keyed by id: re-selecting the same room must not remount it (files, focus and uploads are kept). -->
             {#if botClosed}
                 <!-- The bot was deleted: nothing can reach it, so the message box gives way to a plain closed bar. -->
+                <DropPickedReply />
                 <div
                     class="mx-2.5 mb-2.5 mt-1.5 flex min-h-12 items-center justify-center rounded-full border border-dashed border-white/12 bg-white/[0.03] px-3.5 text-sm text-white/50"
                     data-testid="botChatClosed"
