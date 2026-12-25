@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keepTyping } from "../../../src/front/FileViewer/keepTyping";
-import { isPageHeld, settlePage } from "../../../src/front/FileViewer/pageRuns";
+import { isPageHeld, releasePage, settlePage } from "../../../src/front/FileViewer/pageRuns";
 
 describe("a game that froze and was started again at once", () => {
     beforeEach(() => {
@@ -22,6 +22,11 @@ describe("a game that froze and was started again at once", () => {
         expect(isPageHeld("$frozen")).toBe(true);
         expect(isPageHeld("$other", "sara")).toBe(true);
         expect(isPageHeld("$other", "omar")).toBe(false);
+
+        // Running one of theirs lets the others run again; the one that froze still waits.
+        releasePage("$other", "sara");
+        expect(isPageHeld("$third", "sara")).toBe(false);
+        expect(isPageHeld("$frozen", "sara")).toBe(true);
     });
 
     it("leaves alone what a live window runs", async () => {

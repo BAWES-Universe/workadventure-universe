@@ -265,4 +265,41 @@ describe("when a web page file in the chat waits instead", () => {
         find("pageCardStop")?.click();
         await vi.waitFor(() => expect(frames()).toBe(2));
     });
+
+    it("keeps a blocked person's page stopped when it comes back into view after giving up its place", async () => {
+        const see: ((seen: boolean) => void)[] = [];
+        vi.stubGlobal(
+            "IntersectionObserver",
+            class {
+                constructor(report: (entries: { isIntersecting: boolean }[]) => void) {
+                    see.push((seen) => report([{ isIntersecting: seen }]));
+                }
+                observe() {}
+                disconnect() {}
+            }
+        );
+        vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+        answer("<p>hi</p>");
+        mount({ uuid: "sara", messageId: "$one" });
+        mount({ messageId: "$two" });
+        see[0](true);
+        see[1](true);
+        await vi.waitFor(() => expect(frames()).toBe(2));
+        see[0](false);
+        const first = () => document.querySelector(".page-card")?.querySelector("iframe") ?? null;
+        mount({ messageId: "$three" });
+        see[2](true);
+        await vi.waitFor(() => expect(first()).toBeNull());
+        await vi.waitFor(() => expect(frames()).toBe(2));
+
+        blackListManager.blackList("sara");
+        await tick();
+        // A place is there to take: another card has left the view.
+        see[1](false);
+        see[0](true);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(first()).toBeNull();
+        expect(frames()).toBe(2);
+    });
 });
