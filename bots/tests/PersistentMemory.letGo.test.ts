@@ -171,6 +171,85 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['look [file 12: plan]']);
     });
 
+    it('saves the name of a file sent in one tab when another tab was saved since', async () => {
+        const times: number[] = [];
+        vi.mocked(memory.getMemoryStorage().saveMemory).mockImplementation(async (_bot, one) => {
+            // Orbit keeps the newest copy and skips an older one
+            if (one.lastUpdated >= (times.at(-1) ?? 0)) {
+                times.push(one.lastUpdated);
+                saved.push({ userUuid: one.userUuid, lines: one.conversationHistory.map((m) => m.message) });
+            }
+            return true;
+        });
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        memory.addMessage(BOT, NUMBER, 'look [file: plan]', 'person', 'bubble');
+        const name = memory.fileNoteNamer(BOT, NUMBER);
+        await vi.advanceTimersByTimeAsync(10);
+        memory.addMessage(BOT, NUMBER + 1, 'said in the second tab', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+
+        name('[file: plan]', '[file 12: plan]');
+        await vi.advanceTimersByTimeAsync(40_000);
+
+        expect(saved.at(-1)?.lines).toEqual(['look [file 12: plan]', 'said in the second tab']);
+    });
+
+    describe('what two tabs of one person each learned', () => {
+        let info: Array<BotPlayerMemory['personalInfo']>;
+        beforeEach(() => {
+            info = [];
+            vi.mocked(memory.getMemoryStorage().saveMemory).mockImplementation(async (_bot, one) => {
+                info.push(structuredClone(one.personalInfo));
+                return true;
+            });
+            memory.setUserUuid(BOT, NUMBER, 'anna', true);
+            memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        });
+        const say = async (number: number, line: string) => {
+            memory.addMessage(BOT, number, line, 'person', 'bubble');
+            await vi.advanceTimersByTimeAsync(1_000);
+        };
+
+        it('is saved together, whichever tab saves last, and kept together when both end', async () => {
+            await say(NUMBER, 'My name is Anna. I like green tea');
+            await say(NUMBER + 1, 'I like jazz');
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(info.at(-1)?.name).toBe('Anna');
+            expect(info.at(-1)?.preferences).toEqual(expect.arrayContaining(['green tea', 'jazz']));
+
+            memory.release(BOT, NUMBER);
+            memory.release(BOT, NUMBER + 1);
+            memory.setUserUuid(BOT, NUMBER + 2, 'anna', true);
+            memory.addMessage(BOT, NUMBER + 2, 'hello again', 'person', 'bubble');
+            expect(memory.getMemory(BOT, NUMBER + 2)?.personalInfo.preferences).toEqual(
+                expect.arrayContaining(['green tea', 'jazz']),
+            );
+        });
+
+        it('takes what was said last where the two disagree', async () => {
+            await say(NUMBER, 'My name is Anna. I like green tea');
+            await say(NUMBER + 1, "My name is Annie. I don't like green tea");
+            // The first tab saves again, without having heard either
+            await say(NUMBER, 'what is the weather');
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(info.at(-1)?.name).toBe('Annie');
+            expect(info.at(-1)?.preferences ?? []).not.toContain('green tea');
+            expect([...(info.at(-1)?.facts.values() ?? [])]).toContain('green tea');
+        });
+
+        it('does not bring back a thing that was forgotten', async () => {
+            await say(NUMBER, 'I like green tea');
+            await say(NUMBER + 1, 'I like jazz');
+            await vi.advanceTimersByTimeAsync(60_000);
+            const like = memoryItemKey('pref', null, 'green tea');
+            await memory.forgetThings(BOT, NUMBER + 1, new Set([like]), new Map([[like, 'pref']]));
+            await say(NUMBER + 1, 'thanks');
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(info.at(-1)?.preferences).toEqual(['jazz']);
+        });
+    });
+
     it('names a file whose line was only written after the connection ended', async () => {
         annaSpeaks();
         const annasTurn = memory.turnOf(BOT, NUMBER);

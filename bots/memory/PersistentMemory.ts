@@ -9,7 +9,7 @@
  */
 
 import { withoutFileNotes } from '../services/ChatFiles';
-import { ConversationMemory, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo, type FeltChange } from './ConversationMemory';
+import { ConversationMemory, MAX_DISLIKES, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo, type FeltChange } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
 import { DISLIKE_LABEL, dislikeLabel, plainThing } from './PersonalInfoRules';
@@ -31,6 +31,63 @@ export interface PersistentMemoryConfig {
      * be given later with `setForgetQueue`. Without one they are kept in this process only.
      */
     forgetQueue?: ForgetQueueStore;
+}
+
+/**
+ * What two chats of one person each learned, as one: each thing from the side where it was said last (the newer copy where
+ * neither says when), with that side's own place and time. A like and a dislike of one thing do not stand together.
+ */
+function joinPersonalInfo(newer: PersonalInfo, older: PersonalInfo): PersonalInfo {
+    type Said = { value: string; side: PersonalInfo; key: string };
+    const when = (said: Said) => said.side.drawnFrom?.[said.key] ?? 0;
+    // The one said later; the newer copy's where they tie
+    const later = (a: Said | undefined, b: Said): Said => (!a || when(b) > when(a) || (when(b) === when(a) && b.side === newer) ? b : a);
+    const specific = (said: Said) => plainThing(said.value) !== said.value;
+
+    let name: Said | undefined;
+    let birthday: Said | undefined;
+    const likes = new Map<string, Said>();
+    const facts = new Map<string, Said>();
+    for (const side of [older, newer]) {
+        if (side.name) name = later(name, { value: side.name, side, key: 'name' });
+        if (side.birthday) birthday = later(birthday, { value: side.birthday, side, key: 'birthday' });
+        for (const value of side.preferences ?? []) {
+            const thing = plainThing(value).toLowerCase();
+            const one = { value, side, key: `pref:${value}` };
+            const other = likes.get(thing);
+            // "pizza (favorite food)" says more than "pizza"
+            likes.set(thing, other && specific(other) !== specific(one) ? (specific(one) ? one : other) : later(other, one));
+        }
+        for (const [label, value] of side.facts) facts.set(label, later(facts.get(label), { value, side, key: `fact:${label}` }));
+    }
+    for (const [thing, like] of likes) {
+        const label = dislikeLabel(plainThing(like.value));
+        const dislike = facts.get(label);
+        if (!dislike) continue;
+        if (later(like, dislike) === dislike) likes.delete(thing);
+        else facts.delete(label);
+    }
+    const dislikes = [...facts].filter(([label]) => label.startsWith(DISLIKE_LABEL)).sort(([, a], [, b]) => when(a) - when(b));
+    for (const [label] of dislikes.slice(0, Math.max(0, dislikes.length - MAX_DISLIKES))) facts.delete(label);
+
+    const heard: Record<string, Heard> = {};
+    const drawnFrom: Record<string, number> = {};
+    for (const said of [name, birthday, ...likes.values(), ...facts.values()]) {
+        if (!said) continue;
+        const place = copyHeard(said.side.heard?.[said.key]);
+        if (place) heard[said.key] = place;
+        const at = said.side.drawnFrom?.[said.key];
+        if (at !== undefined) drawnFrom[said.key] = at;
+    }
+    return {
+        ...(name ? { name: name.value } : {}),
+        ...(birthday ? { birthday: birthday.value } : {}),
+        ...(likes.size > 0 || newer.preferences ? { preferences: [...likes.values()].map((one) => one.value) } : {}),
+        facts: new Map([...facts].map(([label, one]) => [label, one.value])),
+        lastInfoUpdate: Math.max(newer.lastInfoUpdate || 0, older.lastInfoUpdate || 0),
+        ...(Object.keys(heard).length > 0 ? { heard } : {}),
+        ...(Object.keys(drawnFrom).length > 0 ? { drawnFrom } : {}),
+    };
 }
 
 /**
@@ -1108,7 +1165,10 @@ export class PersistentMemory extends ConversationMemory {
         // Two chats of one person (two tabs) end one after the other: the newer copy stands, with the lines of both
         const [newer, older] = kept && kept.lastUpdated > memory.lastUpdated ? [kept, memory] : [memory, kept];
         const copy = { ...this.cloneMemory(newer), userUuid: owner };
-        if (older) copy.conversationHistory = PersistentMemory.mergeHistories(copy.conversationHistory, older.conversationHistory, Math.max(this.historyLimit(botId), copy.maxHistorySize || 0));
+        if (older) {
+            copy.conversationHistory = PersistentMemory.mergeHistories(copy.conversationHistory, older.conversationHistory, Math.max(this.historyLimit(botId), copy.maxHistorySize || 0));
+            copy.personalInfo = joinPersonalInfo(copy.personalInfo, older.personalInfo);
+        }
         // A thing forgotten since one of the two was written does not come back with its lines
         this.dropRecordedForgets(botId, copy, owner);
         this.loadedMemoriesByUuid.set(key, copy);
@@ -1190,7 +1250,8 @@ export class PersistentMemory extends ConversationMemory {
         const inSnapshot = !!snapshot && holds(snapshot);
         const active = [...this.getAllMemories()].filter(([name, copy]) => name.startsWith(`${botId}_`) && samePerson(this.personOf(name, copy), owner)).map(([, copy]) => copy);
         const holding = active.filter(holds);
-        for (const copy of holding) this.scheduleDebouncedSave(botId, copy.playerId);
+        // From their freshest copy, with the line of the others put in as it is sent: Orbit does not take an older one over a newer
+        if (holding.length > 0) this.scheduleDebouncedSave(botId, active.reduce((a, b) => (b.lastUpdated > a.lastUpdated ? b : a)).playerId);
         // Nobody of theirs is on a number: what is kept of them is all there is to save
         if (active.length === 0 && inSnapshot) this.sendKept(botId, owner, snapshot!);
     }
@@ -1213,7 +1274,7 @@ export class PersistentMemory extends ConversationMemory {
     /** One save to Orbit, held to every Forget: the copy stays within a Forget's reach until it has gone. */
     private send(botId: string, userUuid: string, memory: BotPlayerMemory, saveType: 'periodic' | 'immediate'): Promise<boolean> {
         // A save is the memory's own work, not the turn's that led to it: its answer may carry a Forget for anybody
-        const sending = ConversationMemory.outsideTurns(() => this.sendNow(botId, userUuid, this.withEveryLine(botId, userUuid, memory), saveType));
+        const sending = ConversationMemory.outsideTurns(() => this.sendNow(botId, userUuid, this.withEveryChat(botId, userUuid, memory), saveType));
         this.sends.add(sending);
         const over = () => void this.sends.delete(sending);
         void sending.then(over, over);
@@ -1221,21 +1282,27 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /**
-     * Orbit keeps one history of a person and a save replaces it: what one tab saves carries the lines of their other chats
-     * too, or the last tab to save would take the lines of the others out.
+     * Orbit keeps one memory of a person and a save replaces it: what one tab saves carries the lines of their other chats
+     * and what was learned about them there, or the last tab to save would take that of the others out.
      */
-    private withEveryLine(botId: string, userUuid: string, memory: BotPlayerMemory): BotPlayerMemory {
+    private withEveryChat(botId: string, userUuid: string, memory: BotPlayerMemory): BotPlayerMemory {
         const snapshot = this.loadedMemoriesByUuid.get(savedKey(botId, userUuid));
         const active = [...this.getAllMemories()].filter(([name, other]) => name.startsWith(`${botId}_`) && samePerson(this.personOf(name, other), userUuid)).map(([, other]) => other);
+        const others = [...active, ...(snapshot ? [snapshot] : [])].filter((other) => other !== memory);
+        if (others.length === 0) return memory;
         const max = Math.max(this.historyLimit(botId), memory.maxHistorySize || 0);
         let lines = memory.conversationHistory;
-        for (const other of [...active, ...(snapshot ? [snapshot] : [])]) {
-            if (other !== memory) lines = PersistentMemory.mergeHistories(lines, other.conversationHistory, max);
+        let info = memory.personalInfo;
+        for (const other of others) {
+            lines = PersistentMemory.mergeHistories(lines, other.conversationHistory, max);
+            info = other.lastUpdated > memory.lastUpdated ? joinPersonalInfo(other.personalInfo, info) : joinPersonalInfo(info, other.personalInfo);
         }
-        return lines === memory.conversationHistory ? memory : { ...this.cloneMemory(memory), conversationHistory: lines.map((line) => ({ ...line })) };
+        const all = { ...this.cloneMemory(memory), conversationHistory: lines.map((line) => ({ ...line })), personalInfo: info };
+        // A thing forgotten since one of them was written does not come back with it
+        this.dropRecordedForgets(botId, all, userUuid);
+        return all;
     }
 
-    /** False only when Orbit was asked and did not take it. */
     private async sendNow(botId: string, userUuid: string, memory: BotPlayerMemory, saveType: 'periodic' | 'immediate'): Promise<boolean> {
         // Begun without what Orbit holds, this would replace it: the save waits until that has been read
         if (this.unread.has(botId)) {

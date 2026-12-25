@@ -36,7 +36,7 @@ export interface MemoryTurn {
 const turns = new AsyncLocalStorage<MemoryTurn>();
 
 /** How many things they do not like are kept. */
-const MAX_DISLIKES = 10;
+export const MAX_DISLIKES = 10;
 import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, type MemoryView } from './Heard';
 
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
