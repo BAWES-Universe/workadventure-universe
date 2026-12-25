@@ -242,7 +242,8 @@ export class BotApiService {
         if (!this.stopAnsweringSignIns && this.adminUrl && this.accessToken) {
             this.stopAnsweringSignIns = answerSignInReturns(
                 (back) => this.finishAppSignIn(back),
-                () => !!(this.adminUrl && this.accessToken)
+                () => !!(this.adminUrl && this.accessToken),
+                () => this.signInAccount()
             );
         }
         this.initializeListeners.forEach((listener) => listener());
@@ -463,6 +464,16 @@ export class BotApiService {
      * Extract OIDC access token from JWT (same pattern as admin-api module)
      */
     private getAccessTokenFromJwt(jwtToken: string | null): string | null {
+        return (this.getJwtClaims(jwtToken)?.accessToken as string) || null;
+    }
+
+    /** Which account this page is signed in as: what an app's sign-in it starts is for. */
+    private signInAccount(): string {
+        const identifier = this.getJwtClaims(this.gameToken?.userAccessToken ?? null)?.identifier;
+        return typeof identifier === "string" ? identifier : "";
+    }
+
+    private getJwtClaims(jwtToken: string | null): Record<string, unknown> | null {
         if (!jwtToken) {
             return null;
         }
@@ -475,8 +486,7 @@ export class BotApiService {
                     .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
                     .join("")
             );
-            const payload = JSON.parse(jsonPayload);
-            return payload.accessToken || null;
+            return JSON.parse(jsonPayload) as Record<string, unknown>;
         } catch (e) {
             if (process.env.NODE_ENV === "development" || process.env.ENABLE_BOT_DEBUG === "true") {
                 console.error("[BotApiService] Error parsing JWT:", e);
@@ -1935,7 +1945,7 @@ export class BotApiService {
         if (typeof answer?.authorizeUrl !== "string" || !answer.authorizeUrl) {
             throw new Error("The app's sign-in did not start");
         }
-        noteSignInStarted(answer.authorizeUrl);
+        noteSignInStarted(answer.authorizeUrl, this.signInAccount());
         return answer.authorizeUrl;
     }
 
@@ -1974,7 +1984,7 @@ export class BotApiService {
 
     /** "Connect" on a ready-made app: the person's connection and the address of the app's own sign-in page, unless already signed in. */
     async connectReadyMadeApp(key: string, returnUrl: string): Promise<unknown> {
-        noteSignInStarted();
+        noteSignInStarted(undefined, this.signInAccount());
         return await this.appsCall("/api/me/apps/ready-made", {
             method: "POST",
             body: JSON.stringify({ key, returnUrl }),
@@ -3298,7 +3308,7 @@ export class BotApiService {
         if (!data.authorizeUrl) {
             throw new Error("OAuth start failed: server did not return an authorization URL");
         }
-        noteSignInStarted(data.authorizeUrl);
+        noteSignInStarted(data.authorizeUrl, this.signInAccount());
         return data.authorizeUrl;
     }
 

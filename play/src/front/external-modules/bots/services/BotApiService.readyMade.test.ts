@@ -170,4 +170,34 @@ describe("finishing a sign-in a window came back with, through the game's own re
         expect(await handOver({ state: "started", code: "c" }, session)).toMatchObject({ ok: true });
         expect(send).toHaveBeenCalledTimes(1);
     });
+
+    it("sends a ready-made app's sign-in only while signed in as the account that started it", async () => {
+        localStorage.clear();
+        const jwt = (identifier: string) => `header.${btoa(JSON.stringify({ identifier, accessToken: identifier }))}.x`;
+        const send = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(answer(200, {})));
+        const api = new BotApiService();
+        const signIn = (identifier: string) => {
+            api.initialize(jwt(identifier), "https://orbit.test", "room-1", "https://bots.test");
+            vi.spyOn(
+                api as unknown as { getAdminApiSessionToken: () => Promise<string> },
+                "getAdminApiSessionToken"
+            ).mockResolvedValue(SESSION);
+        };
+        signIn("anna@example.test");
+        await api.connectReadyMadeApp("mail", "https://play.test/oauth-popup-callback.html");
+        send.mockClear();
+        const channel = Channel.all.at(-1) as Channel;
+        const handed = (id: string) => {
+            channel.hear({ type: "universe-sign-in-waiting", id });
+            const { page } = channel.postMessage.mock.calls.at(-1)?.[0] as { page: string };
+            channel.hear({ type: "universe-sign-in-return", id, page, sessionUri: "urn:1" });
+        };
+        // The browser was moved to another account before the sign-in came back
+        signIn("someone-else@example.test");
+        handed("first");
+        expect(send).not.toHaveBeenCalled();
+        signIn("anna@example.test");
+        handed("second");
+        await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    });
 });

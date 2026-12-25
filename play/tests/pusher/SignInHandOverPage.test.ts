@@ -12,6 +12,7 @@ function run(html: string, opener: unknown) {
     const location = { origin: "https://play.test", pathname: "/oauth-popup-callback.html", replace: vi.fn() };
     const history = { replaceState: vi.fn() };
     const line = { textContent: "" };
+    const close = vi.fn();
     const later: { ms: number; fn: () => void }[] = [];
     const timer = (fn: () => void, ms: number) => later.push({ fn, ms });
     let heard: (event: unknown) => void = () => {};
@@ -29,7 +30,7 @@ function run(html: string, opener: unknown) {
         "clearInterval",
         script
     )(
-        { opener },
+        { opener, close },
         history,
         location,
         { getElementById: () => line },
@@ -47,6 +48,7 @@ function run(html: string, opener: unknown) {
         location,
         history,
         line,
+        close,
         hear: (event: unknown) => heard(event),
         say: (data: object) => channel.onmessage({ data: { id, ...data } }),
         after: (ms: number) => {
@@ -141,6 +143,22 @@ describe("an app's sign-in return page", () => {
         expect(ran.posted.at(-1)).toEqual(given("starter"));
         ran.say({ type: "universe-sign-in-finished", page: "starter", ok: true });
         expect(ran.location.replace).toHaveBeenCalledWith("/oauth-popup-callback.html?oauth=success");
+    });
+
+    it("never sends a return again once a page that took it went silent", () => {
+        const ran = run(signInHandOverPage({ sessionUri: "urn:session:1" }), null);
+        ran.say({ type: "universe-sign-in-here", page: "one" });
+        ran.after(1000);
+        const sent = ran.posted.length;
+        ran.after(60000);
+        expect(ran.close).toHaveBeenCalled();
+        ran.say({ type: "universe-sign-in-here", page: "two" });
+        ran.after(1000);
+        ran.after(2000);
+        expect(ran.posted).toHaveLength(sent);
+        // Where the browser would not close the window
+        ran.after(500);
+        expect(ran.line.textContent).toBe("Close this window.");
     });
 
     it("keeps asking, says to reload, asks again when a page opens, and gives up after ten minutes", () => {

@@ -15,9 +15,12 @@ const STARTED = "universe-sign-in-started";
 const STARTED_FOR_MS = 10 * 60_000;
 let startedAt = 0;
 
-/** What this browser started, shared by its pages: nothing else is finished here. A ready-made app's has no state. */
+/**
+ * What this browser started and for which account, shared by its pages: nothing else is finished here. A ready-made app's
+ * has no state, so the account is what ties it to the person who started it.
+ */
 const BEGUN = "universe-sign-ins-begun";
-type Begun = { at: number; state?: string };
+type Begun = { at: number; state?: string; by: string };
 let begunByThisPage: Begun[] = [];
 
 function begun(): Begun[] {
@@ -32,16 +35,19 @@ function begun(): Begun[] {
     );
 }
 
-/** Whether this browser started the sign-in that came back. */
-function begunHere(back: SignInReturn): boolean {
-    return begun().some((one) => ("state" in back ? one.state === back.state : one.state === undefined));
+/** Who this browser started the sign-in that came back for: nobody when it did not start it. */
+function startedFor(back: SignInReturn): string[] {
+    return begun()
+        .filter((one) => ("state" in back ? one.state === back.state : one.state === undefined))
+        .map((one) => one.by);
 }
 
 /**
  * A page calls this as it starts an app's sign-in: with the app's sign-in address for an app's own, with nothing for a
- * ready-made one. Only a sign-in noted here is finished by this browser, and by this page before any other.
+ * ready-made one; and with the account it is for. Only a sign-in noted here is finished by this browser, only as that
+ * account, and by this page before any other.
  */
-export function noteSignInStarted(authorizeUrl?: string): void {
+export function noteSignInStarted(authorizeUrl?: string, account = ""): void {
     startedAt = Date.now();
     let state: string | undefined;
     if (authorizeUrl !== undefined) {
@@ -51,7 +57,7 @@ export function noteSignInStarted(authorizeUrl?: string): void {
             state = "";
         }
     }
-    const one: Begun = { at: startedAt, state };
+    const one: Begun = { at: startedAt, state, by: account };
     begunByThisPage = [...begunByThisPage, one].slice(-10);
     try {
         const others = begun().filter((other) => other.at !== one.at || other.state !== one.state);
@@ -112,7 +118,8 @@ function returnedBy({ state, code, sessionUri }: FromWindow): SignInReturn | und
 /** Starts answering sign-in windows of this site; the returned function stops. */
 export function answerSignInReturns(
     finish: (back: SignInReturn) => Promise<unknown>,
-    signedIn: () => boolean
+    signedIn: () => boolean,
+    account: () => string = () => ""
 ): () => void {
     const page = Math.random().toString(36).slice(2);
     const taken = new Set<string>();
@@ -130,8 +137,15 @@ export function answerSignInReturns(
         if (!back) return;
         taken.add(id);
         // Another browser's sign-in, opened here: it is never finished as whoever is signed in to this one
-        if (!begunHere(back)) {
+        const startedBy = startedFor(back);
+        if (!startedBy.length) {
             reply({ type: "universe-sign-in-finished", id, page, ok: false, again: false });
+            return;
+        }
+        // Started here for another account than this page's: nothing is sent, and a page of that account may still finish it
+        if (!startedBy.includes(account())) {
+            taken.delete(id);
+            reply({ type: "universe-sign-in-finished", id, page, ok: false, again: true });
             return;
         }
         finish(back).then(

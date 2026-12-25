@@ -24,7 +24,10 @@ describe("finishing a sign-in a window came back with", () => {
         // What this browser started: an app's own sign-in with state "s", and a ready-made one
         localStorage.setItem(
             "universe-sign-ins-begun",
-            JSON.stringify([{ at: Date.now(), state: "s" }, { at: Date.now() }])
+            JSON.stringify([
+                { at: Date.now(), state: "s", by: "" },
+                { at: Date.now(), by: "" },
+            ])
         );
     });
 
@@ -161,10 +164,10 @@ describe("finishing a sign-in a window came back with", () => {
         expect(await handed({ state: "someone-elses", code: "c" })).toEqual(refusedFinal);
         localStorage.setItem(
             "universe-sign-ins-begun",
-            JSON.stringify([{ at: Date.now() - 11 * 60_000, state: "old" }])
+            JSON.stringify([{ at: Date.now() - 11 * 60_000, state: "old", by: "" }])
         );
         expect(await handed({ state: "old", code: "c" })).toEqual(refusedFinal);
-        localStorage.setItem("universe-sign-ins-begun", JSON.stringify([{ at: Date.now(), state: "mine" }]));
+        localStorage.setItem("universe-sign-ins-begun", JSON.stringify([{ at: Date.now(), state: "mine", by: "" }]));
         // A ready-made app's return needs a ready-made app's start: an app's own start does not count
         vi.resetModules();
         const fresh = await import("./signInReturn");
@@ -211,6 +214,30 @@ describe("finishing a sign-in a window came back with", () => {
         channel.hear(back);
         await ended(true);
         expect(finish).toHaveBeenCalledTimes(2);
+        stop();
+    });
+
+    it("finishes a ready-made app's sign-in only as the account that started it", async () => {
+        localStorage.clear();
+        noteSignInStarted(undefined, "anna@example.test");
+        let account = "someone-else@example.test";
+        const finish = vi.fn(() => Promise.resolve());
+        const stop = answerSignInReturns(
+            finish,
+            () => true,
+            () => account
+        );
+        const channel = channels[0];
+        const page = answerTo(channel, "w");
+        const back = { type: "universe-sign-in-return", id: "w", page, sessionUri: "urn:1" };
+        channel.hear(back);
+        expect(finish).not.toHaveBeenCalled();
+        // Nothing was used: a page of the right account, or this one once it is, can still finish it
+        expect(channel.postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ ok: false, again: true });
+        account = "anna@example.test";
+        channel.hear(back);
+        await vi.waitFor(() => expect(channel.postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ ok: true }));
+        expect(finish).toHaveBeenCalledTimes(1);
         stop();
     });
 });

@@ -62,8 +62,13 @@ export function signInHandOverPage(back: { state: string; code: string } | { ses
         best.reply(sessionUri
           ? { type: "universe-sign-in-return", id: id, page: chosen, sessionUri: sessionUri }
           : { type: "universe-sign-in-return", id: id, page: chosen, state: state, code: code });
-        // A page closed before it could finish: ask again
-        giveUp = setTimeout(function () { chosen = null; }, 60000);
+        // A page that went silent may have used what came back, so it is not sent again: the app's page shows how it ended
+        giveUp = setTimeout(function () {
+          done = true;
+          clearInterval(asking);
+          window.close();
+          setTimeout(function () { line.textContent = "Close this window."; }, 500);
+        }, 60000);
       }
       function hear(answer, reply, fromOpener) {
         if (done || !answer) return;
