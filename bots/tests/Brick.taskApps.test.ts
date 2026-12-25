@@ -350,6 +350,7 @@ describe('the model of a check with Apps', () => {
         expect(namedInWords('https://bücher.de/x', 'Check bücher.de')).toBe(true);
         expect(namedInWords('https://gmail.com/x', 'Watch mail from bob@gmail.com')).toBe(false);
         expect(namedInWords('https://status.shop.com/x', 'Mail bob@gmail.com when shop.com is down.')).toBe(true);
+        expect(namedInWords('https://medium.com/@bob', 'Watch medium.com/@bob for me')).toBe(true);
     });
 
     it('speaks as usual when no card waits', async () => {

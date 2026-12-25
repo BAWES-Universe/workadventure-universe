@@ -43,7 +43,7 @@ export function namedInWords(address: string, words: string): boolean {
         return false;
     }
     // An email address names a person, not a site
-    const spoken = words.toLowerCase().replace(/[^\s<>()]+@[^\s<>()]+/gu, ' ');
+    const spoken = words.toLowerCase().replace(/[\p{L}\p{M}\p{N}._%+-]+@[\p{L}\p{M}\p{N}.-]+/gu, ' ');
     const named = spoken.match(/(?:[\p{L}\p{M}\p{N}-]+\.)+(?:xn--[a-z0-9-]+|[\p{L}\p{M}]{2,})/gu) ?? [];
     // A site in other letters is written one way by people and another in an address
     const hosts = [host, domainToUnicode(host)];
