@@ -252,6 +252,10 @@ describe("who a person is", () => {
         "a@a.co",
         "%2B",
         "a%40a.co",
+        "\\",
+        "\\/",
+        "\\x2f",
+        "\\/\\/a",
     ])("reads a long run of %s quickly", (part) => {
         const text = part.repeat(Math.ceil(100_000 / part.length));
         const started = performance.now();
@@ -347,6 +351,19 @@ describe("stack frames, trace names and numbers", () => {
             "[email]:index.ts",
         ]);
     });
+
+    it.each(["\\/\\/", "\\\\/\\\\/", "\\u002f\\u002F", "\\x2f\\x2f"])(
+        "takes a name and password out of an address written with %s",
+        (slashes) => {
+            const context_line = `const url = "https:${slashes}user:SECRET@host.example.test/a";`;
+            const event = cleanSentryRequest({
+                exception: { values: [{ stacktrace: { frames: [{ context_line }] } }] },
+            });
+            expect(event.exception.values[0].stacktrace.frames[0].context_line).toBe(
+                `const url = "https:${slashes}host.example.test/a";`
+            );
+        }
+    );
 
     it.each([
         ["@sara_example.test:chat.test", "[chat id]"],
