@@ -26,6 +26,10 @@ export interface SaidFacts {
     usesCredit?: boolean;
     /** Money that could not be said as one sentence: the action is named as the App names it, never as "I'll send". */
     money?: boolean;
+    /** It asks them for the money: whoever it is addressed to is who is asked, nothing "goes to" them. */
+    asks?: boolean;
+    /** Money paid to them. Without it (a refund, a request) a merchant is only named, never said as paid. */
+    paysThem?: boolean;
 }
 
 const trimmed = (text: string): string => text.replace(/[.،]+$/, '');
@@ -49,19 +53,26 @@ const changesNothing = (line: SaidLine, toolName: string): boolean =>
     (/^is html$/i.test(line.label) && /^(true|false)$/i.test(line.text)) ||
     ((OWN_LABEL.test(line.label) || (/^user$/i.test(line.label) && /^(gmail|outlook)_/i.test(toolName))) && OWN_VALUE.test(trimmed(line.text)));
 
+/** Who the other side of a payment is, in Arabic. */
+const ARABIC_SELLERS: Readonly<Record<string, string>> = { merchant: 'التاجر', payee: 'المستلم', vendor: 'البائع', seller: 'البائع' };
+
 /** One input as a sentence. */
-function input(line: SaidLine, arabic: boolean): string {
+function input(line: SaidLine, arabic: boolean, facts: Pick<SaidFacts, 'asks' | 'paysThem'>): string {
     const label = line.label.toLowerCase();
     const plain = trimmed(line.text);
     const text = quoted(line.text, arabic);
     if (!label) return stop(plain);
     if (SUBJECT.test(label)) return stop(arabic ? `الموضوع ${text}` : `The subject is ${text}`);
     if (BODY.test(label)) return stop(arabic ? `النص ${text}` : `It says ${text}`);
+    if (TO.test(label) && facts.asks) return stop(arabic ? `المبلغ مطلوب من ${plain}` : `The money is asked from ${plain}`);
     if (TO.test(label)) return stop(arabic ? `يوصل إلى ${plain}` : `It goes to ${plain}`);
     if (label === 'cc') return stop(arabic ? `ونسخة إلى ${plain}` : `A copy goes to ${plain}`);
     if (label === 'bcc') return stop(arabic ? `ونسخة مخفية إلى ${plain}` : `A hidden copy goes to ${plain}`);
     if (/^(title|name|summary)$/.test(label)) return stop(arabic ? `اسمه ${text}` : `It's called ${text}`);
-    if (/^(merchant|payee|vendor|seller)$/.test(label)) return stop(arabic ? `الدفع إلى ${plain}` : `It's paid to ${plain}`);
+    if (label in ARABIC_SELLERS) {
+        if (facts.paysThem) return stop(arabic ? `الدفع إلى ${plain}` : `It's paid to ${plain}`);
+        return stop(arabic ? `${ARABIC_SELLERS[label]} هو ${plain}` : `The ${label} is ${plain}`);
+    }
     if (/^from account$/.test(label)) return stop(arabic ? `من ${plain}` : `It comes from ${plain}`);
     if (/^(note|notes|memo)$/.test(label)) return stop(arabic ? `الملاحظة ${text}` : `The note says ${text}`);
     if (/^(prompt|query|q|search query)$/.test(label)) return stop(arabic ? `المطلوب ${text}` : `It's for ${text}`);
@@ -130,6 +141,9 @@ const ARABIC_VERBS: Readonly<Record<string, string>> = { delete: 'سأحذف', r
 /** The opening sentence, and the lines it already says. */
 type Opening = { sentence: string; said: ReadonlySet<SaidLine> };
 
+/** A search and nothing more: "search", or "search" and what is looked through. */
+const SEARCH_ONLY = /^search( (web|news|images?|photos?|videos?|people|places|pages?|files?|documents?|messages|emails|companies|products|flights|hotels|jobs|papers|results))?$/;
+
 /** An Instant App: what it makes, with which App. */
 function withCredit(facts: SaidFacts, words: string[], arabic: boolean): Opening {
     const { app } = facts;
@@ -138,10 +152,11 @@ function withCredit(facts: SaidFacts, words: string[], arabic: boolean): Opening
     const [main] = asked.length === 1 ? asked : [];
     const text = main ? quoted(main.text, arabic) : '';
     const said = new Set<SaidLine>(main ? [main] : []);
-    const makes = /^(generate|create|make)\b/.test(action);
+    // The short lines say no more than "make" or "search": a name that goes on to do something else is said whole
+    const makes = /^(generate|create|make)\b/.test(action) && !/\b(and|then|or)\b/.test(action);
     const made = makes && /\b(image|picture|photo)\b/.test(action) ? ['an image', 'صورة'] : makes && /\bvideo\b/.test(action) ? ['a video', 'فيديو'] : null;
     if (app && made) return { sentence: stop(arabic ? `سأصنع ${made[1]} باستخدام ${app}${text ? `: ${text}` : ''}` : `I'll make ${made[0]} with ${app}${text ? `: ${text}` : ''}`), said };
-    if (app && /^search\b/.test(action)) return { sentence: stop(arabic ? `سأبحث باستخدام ${app}${text ? ` عن ${text}` : ''}` : `I'll search with ${app}${text ? ` for ${text}` : ''}`), said };
+    if (app && SEARCH_ONLY.test(action)) return { sentence: stop(arabic ? `سأبحث باستخدام ${app}${text ? ` عن ${text}` : ''}` : `I'll search with ${app}${text ? ` for ${text}` : ''}`), said };
     const phrase = app ? verbPhrase(words) : null;
     const name = words.join(' ');
     const sentence = arabic ? `سأنفّذ ${quoted(name, true)}${app ? ` باستخدام ${app}` : ''}.` : phrase ? `I'll ${phrase} with ${app}.` : `I'll do ${quoted(name, false)}${app ? ` with ${app}` : ''}.`;
@@ -213,7 +228,7 @@ export function saidSentences(facts: SaidFacts, arabic: boolean): string[] {
     return [
         opening.sentence,
         ...facts.ids.filter((line) => !opening.said.has(line)).map((line) => namedSentence(line, arabic)),
-        ...lines.filter((line) => !opening.said.has(line)).map((line) => input(line, arabic)),
+        ...lines.filter((line) => !opening.said.has(line)).map((line) => input(line, arabic, facts)),
     ];
 }
 

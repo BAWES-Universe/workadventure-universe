@@ -751,17 +751,43 @@ describe('a payment is one plain sentence', () => {
     it.each([
         ['an action that says more', 'SCHEDULE_PAYMENT', 'Schedule payment', noor],
         ['a refund', 'CREATE_REFUND', 'Create refund', noor],
-        ['a request for money', 'REQUEST_PAYMENT', 'Request payment', noor],
-        ['an input that may change what it is', 'SEND_PAYMENT', 'Send payment', { ...noor, type: 'request' }],
         ['two people paid', 'SEND_PAYMENT', 'Send payment', { to: 'Ali', recipient: 'Omar', amount: 45, currency: 'KWD' }],
         ['two names in one', 'SEND_PAYMENT', 'Send payment', { to: 'Ali, Omar', amount: 45, currency: 'KWD' }],
     ])('keeps the list, with the price once, for %s', (_what, toolName, title, args) => {
         const question = composeQuestion(pay(toolName, title, args), false)!;
         // Named as the action is, never as the one plain sentence; "send" is not claimed where an input may turn it into something else
-        expect(question).toMatch(title === 'Send payment' ? /^I'll do “Send payment” in Example Pay\./ : /^I'll (schedule a payment|create a refund|request a payment) in Example Pay\./);
+        expect(question).toMatch(title === 'Send payment' ? /^I'll do “Send payment” in Example Pay\./ : /^I'll (schedule a payment|create a refund) in Example Pay\./);
         expect(question.match(/45/g)).toHaveLength(1);
         expect(question).toContain("It's 45 KWD.");
         expect(question).not.toContain('Currency');
+    });
+
+    it.each([
+        ['REQUEST_PAYMENT', 'Request payment', noor],
+        ['SEND_PAYMENT', 'Send payment', { ...noor, type: 'request' }],
+        ['EXAMPLEPAY_REQUEST_MONEY', 'Request money', { to: 'Noor Flowers', amount: 45, currency: 'KWD' }],
+    ])('says a request for money as asking them for it: %s', (toolName, title, args) => {
+        expect(composeQuestion(pay(toolName, title, args), false)).toBe("I'll ask Noor Flowers for 45 KWD with Example Pay. OK?");
+        expect(composeQuestion(pay(toolName, title, args), true)).toBe('سأطلب 45 KWD من Noor Flowers عبر Example Pay. تمام؟');
+    });
+
+    it('names the action of a request that says more, and still sends nothing to them', () => {
+        for (const arabic of [false, true]) {
+            const question = composeQuestion(pay('XERO_CREATE_INVOICE', 'Create invoice', noor, 'Xero'), arabic)!;
+            expect(question).toContain(arabic ? 'سأطلب 45 KWD من Noor Flowers.' : "I'll ask Noor Flowers for 45 KWD.");
+            expect(question).not.toMatch(/goes to|paid to|يوصل إلى|الدفع إلى/);
+            expect(question.match(/45/g)).toHaveLength(1);
+        }
+    });
+
+    it('names a merchant on a refund, never says they are paid', () => {
+        const args = { merchant: 'Noor Flowers', amount: 45, currency: 'KWD' };
+        const refund = pay('SHOP_CREATE_REFUND', 'Create refund', args, 'Shop');
+        expect(composeQuestion(refund, false)).toContain('The merchant is Noor Flowers.');
+        expect(composeQuestion(refund, false)).not.toContain('paid to');
+        expect(composeQuestion(refund, true)).toContain('التاجر هو Noor Flowers.');
+        expect(composeQuestion(refund, true)).not.toContain('الدفع إلى');
+        expect(composeQuestion(pay('BANK_PAY_BILL', 'Pay bill', args, 'Bank'), false)).toContain("It's paid to Noor Flowers.");
     });
 
     it('keeps a line that already is the price, and says no second one', () => {

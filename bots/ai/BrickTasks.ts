@@ -242,6 +242,8 @@ export function forgetTaskSettings(botId?: string, userId?: string): void {
     owners.clear();
     runKeys.clear();
     cancelled.clear();
+    newestCancel.clear();
+    putBacks.clear();
 }
 
 /**
@@ -426,12 +428,27 @@ const RUN_KEY_MS = 120_000;
  * process alone: a restart forgets it. The newest last, per Brick and person.
  */
 const cancelled = new Map<string, BrickItemView[]>();
-const CANCELLED_PER_PERSON = 10;
 const CANCELLED_PEOPLE = 500;
+/** The one cancelled last, typed or said, held or not: a "put it back" that names none can only mean this one. */
+const newestCancel = new Map<string, string>();
+/** What was just put back, by the id it had: asked again within a minute, it answers the same and sets nothing. */
+const putBacks = new Map<string, Map<string, { at: number; result: Promise<Record<string, unknown>> }>>();
+
+/** Something of theirs was cancelled. No id: something a put_back can't restore (a computer job). */
+export function noteCancel(botId: string, userId: string, id = ''): void {
+    const key = keyOf(botId, userId);
+    newestCancel.delete(key);
+    newestCancel.set(key, id);
+    putBacks.delete(key);
+    if (newestCancel.size > CANCELLED_PEOPLE) newestCancel.delete(newestCancel.keys().next().value!);
+}
 
 export function keepCancelled(botId: string, userId: string, item: BrickItemView): void {
     const key = keyOf(botId, userId);
-    const list = [...(cancelled.get(key) ?? []).filter((one) => one.id !== item.id), item].slice(-CANCELLED_PER_PERSON);
+    let list = [...(cancelled.get(key) ?? []).filter((one) => one.id !== item.id), item];
+    // As many as they can have going at once: that many goals and tasks, and that many checks under each goal
+    const most = kept.get(key)?.settings?.limits.itemsPerPerson;
+    if (most) list = list.slice(-most * (most + 1));
     cancelled.delete(key);
     cancelled.set(key, list);
     if (cancelled.size > CANCELLED_PEOPLE) cancelled.delete(cancelled.keys().next().value!);
@@ -440,13 +457,35 @@ export function keepCancelled(botId: string, userId: string, item: BrickItemView
 /** Sets one cancelled by voice again, through the same call that made it: Orbit's owner checks and limits are the usual ones. */
 async function putBack(args: Record<string, unknown>, settings: TaskSettings, context: TaskToolContext, now: number): Promise<Record<string, unknown>> {
     const key = keyOf(context.botId, context.userId);
+    // With no id it is the one cancelled last, or nothing: an earlier one is never picked in its place
+    const id = text(args.id, 64) || (newestCancel.get(key) ?? '');
+    const before = putBacks.get(key)?.get(id);
+    if (before && now - before.at < JUST_SET_MS) return before.result;
     const list = cancelled.get(key) ?? [];
-    const id = text(args.id, 64);
-    const item = id ? list.find((one) => one.id === id) : list[list.length - 1];
-    if (!item) return { error: 'There is nothing cancelled that I still hold to put back. Say so, and offer to set it again if they say what it was.' };
+    const item = list.find((one) => one.id === id);
+    if (!item) {
+        return !text(args.id, 64) && list.length
+            ? { error: 'The one cancelled last is not one I can put back. Say so; if they mean an earlier one, call again with its id, or offer to set it again if they say what it was.' }
+            : { error: 'There is nothing cancelled that I still hold to put back. Say so, and offer to set it again if they say what it was.' };
+    }
     // Taken out before the call, so the same one asked twice is set once
     cancelled.set(key, list.filter((one) => one !== item));
-    const hold = () => keepCancelled(context.botId, context.userId, item);
+    const result = setAgain(item, settings, context, now);
+    const done = putBacks.get(key) ?? new Map<string, { at: number; result: Promise<Record<string, unknown>> }>();
+    done.set(id, { at: now, result });
+    putBacks.set(key, done);
+    if (putBacks.size > CANCELLED_PEOPLE) putBacks.delete(putBacks.keys().next().value!);
+    const answered = await result;
+    // Orbit would not take it: it stays held, and may be asked for again
+    if (answered.put_back === false) {
+        done.delete(id);
+        keepCancelled(context.botId, context.userId, item);
+    }
+    return answered;
+}
+
+/** The call that sets a held one again. Never throws. */
+async function setAgain(item: BrickItemView, settings: TaskSettings, context: TaskToolContext, now: number): Promise<Record<string, unknown>> {
     let answer: Awaited<ReturnType<AdminApiService['setBrickItem']>>;
     try {
         answer = await context.admin.setBrickItem(context.botId, {
@@ -466,7 +505,6 @@ async function putBack(args: Record<string, unknown>, settings: TaskSettings, co
     }
     if (refused(answer)) {
         if (answer.code === 'past') return { error: 'Its time has passed, so it was not put back. Say so, and ask what time they want.' };
-        hold();
         return { ...refusal(answer), put_back: false };
     }
     let made = answer.item;
@@ -476,11 +514,11 @@ async function putBack(args: Record<string, unknown>, settings: TaskSettings, co
         if (paused && !refused(paused)) made = paused.item;
         else on = true;
     }
-    return {
-        put_back: true,
-        ...view(made, now, settings.workdays),
-        note: on ? 'It is back, but it was paused before and could not be paused again, so it is on. Say that plainly.' : 'Tell them in a few words that it is back.',
-    };
+    const back = view(made, now, settings.workdays);
+    // One that repeats starts its clock again as it is set, so when it comes next is said
+    const next = (made.cadence.type === 'every' || made.cadence.type === 'daily') && typeof back.next === 'string' ? back.next : '';
+    const note = on ? 'It is back, but it was paused before and could not be paused again, so it is on. Say that plainly.' : 'Tell them in a few words that it is back.';
+    return { put_back: true, ...back, note: next ? `${note} It repeats: also say when it comes next, ${next}.` : note };
 }
 
 /** Runs one of the four tools. Never throws: the model is told in plain words what happened. */
@@ -746,11 +784,19 @@ async function changeTask(args: Record<string, unknown>, settings: TaskSettings,
         }
         body = { ...body, key };
     }
-    const answer = await context.admin.changeBrickItem(context.botId, id, body);
+    let answer: Awaited<ReturnType<AdminApiService['changeBrickItem']>>;
+    try {
+        answer = await context.admin.changeBrickItem(context.botId, id, body);
+    } catch (error) {
+        // A cancel nobody confirmed may have happened: "put it back" can no longer tell which was last
+        if (action === 'cancel') noteCancel(context.botId, context.userId);
+        throw error;
+    }
     // Orbit answered (whatever it said): this ask is over. A call that threw never gets here, so its key is kept for the retry.
     if (askedRun) runKeys.delete(askedRun);
     if (refused(answer)) return refusal(answer);
     const item = answer.item;
+    if (action === 'cancel') noteCancel(context.botId, context.userId, id);
     // Whatever was just set under this id is no longer what a repeat of the same ask would find. An extra run leaves the item exactly as it was,
     // so what was just set is still what a repeat would find: a repeated "set it" is still answered with that one, never a second item.
     if (action !== 'run_now') for (const [key, kept] of justSet) if (kept.result.id === item.id) justSet.delete(key);

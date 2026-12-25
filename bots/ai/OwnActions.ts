@@ -11,8 +11,7 @@ import { isInstantTool } from './InstantTools';
 import { checkPayment, PAYMENT_TOOL } from './KeyTools';
 import type { KeyApp } from '../mcp/KeyApps';
 import { FORGET_MEMORY_TOOL, runMemoryTool, type MemoryToolContext } from './MemoryTools';
-import { TELL_JOB_TOOL } from './ComputerControlTools';
-import { plainWords } from './ComputerTryAgain';
+import { JOB_FIRST_TOOL, RESUME_JOB_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { memoryItemsOf, type MemoryItem } from '../memory/MemoryItems';
 import { cardWords, type AskLine } from '../mcp/ApprovalCard';
 import type { OwnArgs, OwnKind } from '../mcp/OwnActionCard';
@@ -46,7 +45,7 @@ export interface OwnDeps {
 export type Prepared = { hold: Omit<OwnArgs, 'playerId'>; unsaved?: { lines: AskLine[]; say: OwnArgs['say'] } } | { result: Record<string, unknown> } | { asTyped: true };
 
 export function isOwnActionCall(tool: string, args: Record<string, unknown>): boolean {
-    return tool === FORGET_MEMORY_TOOL || tool === PAYMENT_TOOL || isInstantTool(tool) || (tool === CHANGE_TASK_TOOL && args.action === 'cancel') || tool === TELL_JOB_TOOL;
+    return tool === FORGET_MEMORY_TOOL || tool === PAYMENT_TOOL || isInstantTool(tool) || (tool === CHANGE_TASK_TOOL && args.action === 'cancel') || tool === TELL_JOB_TOOL || tool === RESUME_JOB_TOOL || tool === JOB_FIRST_TOOL;
 }
 
 const nothing = (error: string): Record<string, unknown> => ({ success: false, outcome: 'not_sent', error });
@@ -255,18 +254,18 @@ export async function prepareOwnAction(tool: string, args: Record<string, unknow
         );
     }
 
+    if (tool === RESUME_JOB_TOOL || tool === JOB_FIRST_TOOL) return prepareCarryOn(tool, args, deps);
+
     const message = typeof args.message === 'string' ? args.message.trim() : '';
     // With nothing to pass on, the typed path says so
     if (!message) return { asTyped: true };
     const jobs = await deps.jobs();
-    if (!jobs) return { result: nothing("Their jobs could not be read just now. Say so in one plain sentence.") };
+    if (!jobs) return { result: nothing(JOBS_UNREAD) };
     const found = deps.findJob(str(args.job), jobs);
-    // Where it is not sure which job the words go to, any of them may be the one
-    const targets = 'job' in found && (args.pick === undefined || args.pick === null) ? [found.job] : jobs;
-    if (!needsYes(message, targets)) return { asTyped: true };
     if (!('job' in found)) {
         return { result: { ...nothing('It is not clear which job they mean.'), jobs: ('which' in found ? found.which : jobs).map((job) => job.title), note: 'Nothing was done. Ask which one, by name.' } };
     }
+    // Words for a job are always asked about: whatever they are, the job may act on them
     const { id, title } = found.job;
     return held(
         'job', tool, { job: id, title, message }, 'Tell the job', [line('job', title), line('message', message)], 'Tell it',
@@ -275,24 +274,46 @@ export async function prepareOwnAction(tool: string, args: Record<string, unknow
     );
 }
 
-/** Words that tell a job to send, spend or delete something, or to go ahead with it. When in doubt it is here: a match only means a question. */
-const ACTS = new RegExp(
-    ' (?:(?:send|sends|sending|resend|email|e mail|mail|message|reply|forward|post|publish|share|invite|submit|apply|pay|pays|paying|payment|buy|buying|purchase|order|book|booking|reserve|checkout|check out|subscribe|unsubscribe|donate|tip|transfer|charge|spend|upgrade|renew|delete|remove|erase|cancel|wipe|trash|drop|close|deactivate|confirm|confirmed|approve|approved|accept|agree|sign|finali[sz]e|place|go ahead|proceed)' +
-        '|[وف]?(?:ارسل|ابعث|دز|ادفع|دفع|اشتر|شتر|احجز|حجز|اطلب|امسح|احذف|الغ|وافق|اكد|اشترك|انشر|شارك|قدم|سجل)\\p{L}*)(?= )',
-    'u'
-);
-const MONEY = /[$€£¥]|(?<![a-z])(kwd|kd|usd|sar|aed|qar|bhd|omr|eur|gbp|dinars?|dollars?|riyals?|dirhams?|euros?|pounds?)(?![a-z])|دينار|دنانير|دولار|ريال|درهم|فلوس/i;
+const JOBS_UNREAD = 'Their jobs could not be read just now. Say so in one plain sentence.';
 
-/** A yes in any form: to a job that waits, it may be the go-ahead for what it asked. */
-const ASSENT = / (?:yes|yeah|yep|sure|ok|okay|do it|go for it|sounds good|fine|نعم|اي|ايه|ايوه|ايوا|تمام|اوكي|موافق|موافقه|اكيد|يلا|سوها|سويها)(?= )/;
+/** What a waiting job waits on where a "carry on" may be the go-ahead for it, as it is asked. */
+const WAITS_ON: Record<string, { en: string; ar: string }> = {
+    answer: { en: 'is waiting for your answer', ar: 'تنتظر إجابتك' },
+    pay: { en: 'is waiting to pay', ar: 'تنتظر الدفع' },
+    submit: { en: 'is waiting to send something off', ar: 'تنتظر الإرسال' },
+};
 
 /**
- * Whether words said out loud for a job wait for a yes: they speak of sending, spending or deleting, or the job they go to is
- * waiting to pay or to send something off, or they say yes to a job that waits (whatever it asked).
+ * "Carry on" and "do this first", said out loud. They pass no words to a job, so they run as typed ones do, except on a job that
+ * waits for an answer, to pay or to send something off: there it is asked, and the yes tells that job to carry on.
  */
-function needsYes(message: string, jobs: readonly ComputerControlJob[]): boolean {
-    if (ACTS.test(plainWords(message)) || MONEY.test(message)) return true;
-    return jobs.some((job) => job.status === 'waiting' && (job.waitingFor === 'pay' || job.waitingFor === 'submit' || ASSENT.test(plainWords(message))));
+async function prepareCarryOn(tool: string, args: Record<string, unknown>, deps: OwnDeps): Promise<Prepared> {
+    const jobs = await deps.jobs();
+    if (!jobs) return { result: nothing(JOBS_UNREAD) };
+    const waits = (job: ComputerControlJob) => job.status === 'waiting' && Object.prototype.hasOwnProperty.call(WAITS_ON, job.waitingFor ?? '');
+    const waiting = jobs.filter(waits);
+    if (!waiting.length) return { asTyped: true };
+    const words = str(args.job);
+    let job: ComputerControlJob;
+    if (words) {
+        const found = deps.findJob(words, jobs);
+        // Where it is not sure which one they mean, the typed path asks
+        if (!('job' in found) || !waits(found.job)) return { asTyped: true };
+        job = found.job;
+    } else {
+        // With no job named: a paused one is what is carried on, and one in line is what is done first
+        const other = tool === RESUME_JOB_TOOL ? jobs.some((one) => one.status === 'queued' && one.queuedFor === 'paused') : jobs.some((one) => one.status === 'queued');
+        if (other) return { asTyped: true };
+        job = waiting[0];
+    }
+    const { id, title } = job;
+    const on = WAITS_ON[job.waitingFor as string];
+    const message = 'Carry on.';
+    return held(
+        'job', TELL_JOB_TOOL, { job: id, title, message, waitingFor: job.waitingFor }, 'Tell the job', [line('job', title), line('message', message)], 'Tell it',
+        `The job “${title}” ${on.en}. I'll tell it to carry on. OK?`,
+        `المهمة «${title}» ${on.ar}. سأخبرها أن تكمل. تمام؟`
+    );
 }
 
 /** Does what the card holds, after reading it all again. The result is what the card and the model are told. */
@@ -333,8 +354,10 @@ export async function runOwnAction(own: OwnArgs, deps: OwnDeps, callId: string):
         }
         case 'job': {
             const job = (await deps.jobs())?.find((one) => one.id === input.job);
-            if (!job || job.title !== input.title) return nothing('That job is not as it was when I asked, so nothing was done.');
-            const { title, ...args } = input;
+            // A "carry on" asked about a job that waited for one thing is no yes to another it waits for by now
+            const moved = 'waitingFor' in input && job?.waitingFor !== input.waitingFor;
+            if (!job || job.title !== input.title || moved) return nothing('That job is not as it was when I asked, so nothing was done.');
+            const { title, waitingFor, ...args } = input;
             const result = await deps.control(own.tool, args, callId);
             // Anything but done is not claimed either way: the line in `note` says how it went
             return result.done === true ? result : { ...result, error: "I can't tell that it was done." };

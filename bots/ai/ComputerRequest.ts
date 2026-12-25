@@ -141,8 +141,8 @@ export const SPOKEN_CONSENT_NOTE =
     'Nothing was started or passed on: what is said out loud in a call does not start computer work or try it again. Say that they can type it in the chat, or tap the card when there is one.';
 /**
  * The controls that words said out loud do not run by themselves: passing words to a job, which may tell it to send, spend or
- * delete (OwnActions decides, and lets the rest through). Carrying a job on and doing one first ask nothing when typed, so
- * they run when said too.
+ * delete, is always asked about (OwnActions). Carrying a job on and doing one first pass no words, so they run when said, as
+ * when typed, except on a job that waits (OwnActions asks then).
  */
 export const TYPED_ONLY_CONTROLS: readonly string[] = [TELL_JOB_TOOL];
 

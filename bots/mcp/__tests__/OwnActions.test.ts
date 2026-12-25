@@ -207,9 +207,11 @@ describe('cancelling what can be put back', () => {
         expect(s.changeBrickItem.mock.calls.map((call) => call[2].action)).toEqual(['delete']);
         expect(s.sent).toHaveLength(0);
         expect(s.memory.askedAloud).toBeUndefined();
-        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ put_back: true, id: 'i2', says: 'Call Ali' });
+        const back = await s.call('change_task', { action: 'put_back' });
+        expect(back).toMatchObject({ put_back: true, id: 'i2', says: 'Call Ali' });
         expect(s.setBrickItem.mock.calls).toEqual([['b1', { userId: SARA.uuid, kind: 'reminder', words: 'Call Ali', cadence: { type: 'once', at: LATER }, timeZone: 'Asia/Kuwait' }]]);
-        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ error: expect.stringContaining('nothing cancelled') });
+        expect(await s.call('change_task', { action: 'put_back' })).toEqual(back);
+        expect(await s.call('change_task', { id: 'i1', action: 'put_back' })).toEqual(back);
         expect(s.setBrickItem).toHaveBeenCalledTimes(1);
     });
 
@@ -223,6 +225,73 @@ describe('cancelling what can be put back', () => {
         expect(await s.call(...CANCEL)).toMatchObject({ cancelled: true });
         await s.call('change_task', { id: 'i1', action: 'put_back' });
         expect(s.setBrickItem.mock.calls[0][1]).toMatchObject(made);
+    });
+
+    const other = { ...reminder, id: 'i3', words: 'Water the plants' };
+    const twoCancelled = async () => {
+        const s = keeping(reminder, [other]);
+        await s.call('change_task', { id: 'i3', action: 'cancel' });
+        await s.call(...CANCEL);
+        return s;
+    };
+    const made = (s: Awaited<ReturnType<typeof twoCancelled>>) => s.setBrickItem.mock.calls.map((call) => call[1].words);
+
+    it('restores only the last one when asked twice at once, or again later, with no id', async () => {
+        const s = await twoCancelled();
+        const [one, two] = await Promise.all([s.call('change_task', { action: 'put_back' }), s.call('change_task', { action: 'put_back' })]);
+        expect(two).toEqual(one);
+        const now = Date.now();
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 120_000);
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ error: expect.any(String) });
+        clock.mockRestore();
+        expect(made(s)).toEqual(['Call Ali']);
+    });
+
+    it('takes no id for an earlier one once something else was cancelled by typing', async () => {
+        const s = await twoCancelled();
+        s.setItems([{ ...reminder, id: 'i4', words: 'Pay rent' }]);
+        s.memory.dmSpoken = false;
+        await s.call('change_task', { id: 'i4', action: 'cancel' });
+        s.memory.dmSpoken = true;
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ error: expect.stringContaining('cancelled last is not one I can put back') });
+        expect(s.setBrickItem).not.toHaveBeenCalled();
+        // Named by its id it still comes back
+        expect(await s.call('change_task', { id: 'i1', action: 'put_back' })).toMatchObject({ put_back: true });
+        expect(made(s)).toEqual(['Call Ali']);
+    });
+
+    it('takes no id for a reminder once a computer job was cancelled', async () => {
+        const s = await twoCancelled();
+        s.memory.dmSpoken = false;
+        s.admin.controlComputerJobs.mockImplementation(async (_bot, _user, ask) => ({
+            ok: true,
+            view: ask.action === 'list' ? { job: null, queued: [{ id: 'j1', title: 'Book the hotel', status: 'queued', queuedFor: 'turn' }] } : { job: null, queued: [] },
+        }) as never);
+        expect(await s.service['runComputerControlCall']('cancel_computer_job', {}, { botId: 'b1', playerId: 7 })).toMatchObject({ done: true });
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ error: expect.any(String) });
+        expect(s.setBrickItem).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['goals and tasks', 20, 20],
+        ['goals and tasks and the checks under them', 3, 12],
+    ])('holds as many as they can have of %s', async (_what, itemsPerPerson, count) => {
+        const all = Array.from({ length: count }, (_one, at) => ({ ...reminder, id: `r${at}`, words: `Thing ${at}` }));
+        const s = keeping(all[0], all.slice(1));
+        Object.assign(s.admin, { brickItemSettings: async () => ({ ok: true, timeZone: 'Asia/Kuwait', workdays: null, limits: { itemsPerPerson } }) });
+        for (const one of all) await s.call('change_task', { id: one.id, action: 'cancel' });
+        expect(await s.call('change_task', { id: 'r0', action: 'put_back' })).toMatchObject({ put_back: true });
+    });
+
+    it.each([
+        ['watch', { ...reminder, kind: 'watch', condition: 'it is free', cadence: { type: 'every', minutes: 180 } }],
+        ['briefing', { ...reminder, kind: 'schedule', cadence: { type: 'daily', time: '09:00', days: [0, 1] } }],
+    ])('says when a repeating %s comes next once it is back', async (_what, item) => {
+        const s = keeping(item);
+        await s.call(...CANCEL);
+        const back = await s.call('change_task', { action: 'put_back' });
+        expect(back.next).toEqual(expect.any(String));
+        expect(back.note).toContain(`when it comes next, ${String(back.next)}`);
     });
 
     it('pauses it again when it was paused', async () => {
@@ -535,14 +604,8 @@ describe('a computer job, said out loud', () => {
         expect(s.sent).toHaveLength(0);
     });
 
-    it.each(['Use 12 March instead', 'Skip the hotel breakfast', 'خلها يوم ١٢ مارس'])('passes "%s" on at once', async (message) => {
-        const s = setup();
-        await s.call('tell_computer_job', { job: 'hotel', message });
-        expect(acted(s)).toEqual([expect.objectContaining({ action: 'note', jobId: 'j1' })]);
-        expect(s.sent).toHaveLength(0);
-    });
-
-    it.each(['Book the 12 March one', 'Pay for it', 'Send Ali the list', 'Delete the old draft', 'Go up to 80 KWD', 'Go ahead and submit it', 'احجز الفندق', 'ادفعها', 'امسح الملف', 'ارسلها لعلي'])(
+    // No word list can tell what words will do once a job has them: every "tell" is asked about
+    it.each(['Use 12 March instead', 'Skip the hotel breakfast', 'خلها يوم ١٢ مارس', 'Get the tickets', 'Wire Ali the money', 'Book the 12 March one', 'Pay for it', 'احجز الفندق', 'ادفعها'])(
         'asks before passing "%s" on',
         async (message) => {
             const s = setup();
@@ -555,17 +618,52 @@ describe('a computer job, said out loud', () => {
         }
     );
 
-    it.each([
-        ['is waiting to pay', 'pay', 'Use the second card'],
-        ['is waiting to send something off', 'submit', 'The blue one'],
-        ['asked something, and gets a yes', 'answer', 'Yes'],
-        ['asked something, and is told to do it', 'answer', "Let's do it"],
-    ])('asks before passing words to a job that %s', async (_what, waitingFor, message) => {
+    const paused = { id: 'j2', title: 'Visa form', status: 'queued', queuedFor: 'paused' };
+    /** The hotel job has the computer and waits for them. */
+    function waiting(waitingFor: string, queued: Array<Record<string, unknown>> = []) {
         const s = setup();
-        s.admin.controlComputerJobs.mockImplementation(async () => ({ ok: true, view: { job: { id: 'j1', title: 'Book the hotel', status: 'waiting', waitingFor }, queued: [] } }) as never);
-        await s.call('tell_computer_job', { message });
+        const job = { id: 'j1', title: 'Book the hotel', status: 'waiting', waitingFor };
+        s.admin.controlComputerJobs.mockImplementation(async () => ({ ok: true, view: { job: { ...job }, queued } }) as never);
+        return { ...s, job };
+    }
+
+    it.each([
+        ['resume_computer_job', {}, 'pay', 'is waiting to pay'],
+        ['resume_computer_job', { job: 'hotel' }, 'submit', 'is waiting to send something off'],
+        ['resume_computer_job', {}, 'answer', 'is waiting for your answer'],
+        ['computer_job_first', {}, 'pay', 'is waiting to pay'],
+    ])('%s %o on a job that %s is asked, and the yes tells it to carry on', async (tool, args, waitingFor, said) => {
+        const s = waiting(waitingFor);
+        await s.call(tool, args);
         expect(acted(s)).toEqual([]);
-        expect(s.memory.askedAloud).toContain('I\'ll tell the job “Book the hotel”');
+        expect(s.memory.askedAloud).toBe(`The job “Book the hotel” ${said}. I'll tell it to carry on. OK?`);
+        s.heard();
+        await s.say('yes');
+        expect(acted(s)).toEqual([expect.objectContaining({ action: 'note', jobId: 'j1', text: 'Carry on.' })]);
+    });
+
+    it('does not carry on a job that by the yes waits for something else', async () => {
+        const s = waiting('answer');
+        await s.call('resume_computer_job', {});
+        s.heard();
+        s.job.waitingFor = 'pay';
+        await s.say('yes');
+        expect(acted(s)).toEqual([]);
+        expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'notSent' }]);
+    });
+
+    it('carries on the paused job at once while another waits', async () => {
+        const s = waiting('pay', [paused]);
+        await s.call('resume_computer_job', {});
+        expect(acted(s)).toEqual([expect.objectContaining({ action: 'resume', jobId: 'j2' })]);
+        expect(s.sent).toHaveLength(0);
+    });
+
+    it('does not ask about a job that waits for a sign-in', async () => {
+        const s = waiting('signin');
+        await s.call('resume_computer_job', {});
+        expect(acted(s)).toEqual([]);
+        expect(s.sent).toHaveLength(0);
     });
 
     it('asks "start a new job" out loud, and the yes goes to the turn that starts it', async () => {
@@ -724,6 +822,22 @@ describe('an Instant App, said out loud', () => {
             expect(own.arguments.say.en.startsWith(`${en} `)).toBe(true);
             expect(own.arguments.say.ar.startsWith(`${ar} `)).toBe(true);
         }
+    });
+
+    it.each([
+        ['EXA_SEARCH_AND_DELETE', 'search and delete'],
+        ['EXA_SEARCH_REPLACE', 'search replace'],
+        ['EXA_GENERATE_IMAGE_AND_DELETE', 'generate image and delete'],
+    ])('says the whole of %s', async (name, whole) => {
+        const s = instant({ ...TOOL, name });
+        await s.call(`instant_app_${name.toLowerCase()}`, { query: 'hotels' });
+        expect(String(s.memory.askedAloud).toLowerCase()).toContain(whole);
+    });
+
+    it('keeps the short line for a search of something', async () => {
+        const s = instant({ ...TOOL, name: 'EXA_SEARCH_NEWS' });
+        await s.call('instant_app_exa_search_news', { query: 'hotels' });
+        expect(s.memory.askedAloud).toContain("I'll search with Exa for “hotels”.");
     });
 
     it('still is not asked out loud for one that reads as moving money', async () => {

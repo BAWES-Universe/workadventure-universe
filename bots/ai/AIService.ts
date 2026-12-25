@@ -218,7 +218,7 @@ import {
 import { brickFollowUpRules } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
-import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, keepCancelled, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
+import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, keepCancelled, noteCancel, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
 import { keepSongs, makesSongs, songTitle } from './MusicArtifacts';
@@ -5302,6 +5302,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         });
         // What the bar says has changed: read it fresh next time
         this.computerOnCache.delete(`${where.botId}|${userId}`);
+        // A job cancelled or stopped is the last thing cancelled: a "put it back" after it brings back no reminder
+        if ((name === CANCEL_JOB_TOOL || name === STOP_COMPUTER_TOOL) && (result as { done?: unknown }).done === true) noteCancel(where.botId, userId);
         // In a call, a question this control asked ("Cancel …?") is asked out loud. One at a time: a yes could not say which of two it answers
         const waiting = [...(memory.computerControls?.asks.values() ?? [])].filter((ask) => !ask.told && !ask.answerable);
         if (waiting.length === 1 && waiting[0].line) {
@@ -6393,8 +6395,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     // A typed yes, or a tap on the card (its title is `newJobAsked`), starts the task the card showed and nothing else: the model's own `job` and `details` never reach the start
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     let asTyped = false;
+                    // Said out loud, "carry on" and "do first" are asked about on a job that waits for an answer, to pay or to send
+                    if (!note && request.spoken && memory && (toolCall.name === RESUME_JOB_TOOL || toolCall.name === JOB_FIRST_TOOL)) {
+                        if (replyCutOff) return { id: toolCall.id, name: toolCall.name, result: cutOffRequest(), endedAt: Date.now() };
+                        const held = await this.holdOwnAction(botId, toolCall.name, args ?? {}, playerId, adminApiService);
+                        // Where it could not be asked about, nothing is done
+                        if (held !== AS_TYPED) return { id: toolCall.id, name: toolCall.name, result: held ?? { success: false, outcome: 'not_sent', note: SPOKEN_CONSENT_NOTE }, endedAt: Date.now() };
+                    }
                     if (note === SPOKEN_CONSENT_NOTE && memory) {
-                        // Words for a job that could send, spend or delete are asked about on a card that names the job
+                        // Words for a job are asked about on a card that names the job and shows them
                         if (TYPED_ONLY_CONTROLS.includes(toolCall.name)) {
                             if (replyCutOff) return { id: toolCall.id, name: toolCall.name, result: cutOffRequest(), endedAt: Date.now() };
                             const held = await this.holdOwnAction(botId, toolCall.name, args ?? {}, playerId, adminApiService);
