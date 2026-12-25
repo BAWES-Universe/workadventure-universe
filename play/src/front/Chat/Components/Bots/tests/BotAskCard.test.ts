@@ -1914,6 +1914,48 @@ describe("the account's address on a waiting card", () => {
         later.mockRestore();
     });
 
+    it("takes no tap for a moment when the address arrives on the full card, or changes there", async () => {
+        let answer: (value: unknown) => void = () => undefined;
+        getMyApps.mockReturnValueOnce(
+            new Promise((resolve) => {
+                answer = resolve;
+            })
+        );
+        const onTap = vi.fn(() => Promise.resolve(true));
+        const approve = () => target.querySelector<HTMLElement>('[data-option="approve"]')?.click();
+        await draw(send(), { compact: false, onTap });
+        const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5_000);
+        answer({ apps: [gmail()], bricks: [] });
+        await read();
+        await tick();
+        expect(line()?.textContent).toContain(ADDRESS);
+        approve();
+        expect(onTap).not.toHaveBeenCalled();
+        // A moment on, it takes taps again; then another read (another card's) names another account
+        later.mockReturnValue(Date.now() + 1_000);
+        orbit(gmail({ account: "new@noor.co" }));
+        await loadMyApps(true);
+        await tick();
+        expect(line()?.textContent).toContain("new@noor.co");
+        approve();
+        expect(onTap).not.toHaveBeenCalled();
+        later.mockRestore();
+    });
+
+    it.each([
+        ["the full card", false],
+        ["the small card", true],
+    ])("says on %s that it closed because the App was signed in again, and offers it again", async (_what, compact) => {
+        const onTap = vi.fn(() => Promise.resolve(true));
+        await draw(send({ answer: { closed: true, signedInAgain: true } }), { docked: false, compact, onTap });
+        expect(target.textContent).toContain("The App was signed in again, so nothing was done");
+        expect(target.textContent).not.toContain("You closed this card");
+        target.querySelector<HTMLElement>('[data-testid="botAskReviewAgain"]')?.click();
+        expect(onTap).toHaveBeenCalledWith(expect.anything(), { action: "reviewAgain" });
+        loadLocale("ar-SA");
+        expect(i18nObject("ar-SA").chat.botAsk.signedInAgain()).toMatch(/[\u0600-\u06FF]/);
+    });
+
     it("has both names in the Arabic line, each in its own direction", () => {
         loadLocale("ar-SA");
         const text = i18nObject("ar-SA").chat.botAsk.accountFrom({ account: "⁨sara@noor.co⁩", app: "⁨Gmail⁩" });

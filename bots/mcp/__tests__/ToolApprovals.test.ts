@@ -119,6 +119,13 @@ class FakeOrbit {
         this.revoked.push(input.reason);
         this.grants = [];
     }
+    /** What Orbit does when the App is signed in again: every card not started closes, and every "allow more" ends. */
+    signInAgain() {
+        for (const action of this.actions.values()) {
+            if (action.status === 'waiting' || action.status === 'approved') this.put(action, { status: 'closed', closedReason: 'signed_in_again' });
+        }
+        this.grants = [];
+    }
 }
 
 interface Setup {
@@ -439,6 +446,68 @@ describe('Create (approve)', () => {
         await Promise.all([first, second]);
         await settle();
         expect(s.run).toHaveBeenCalledTimes(1);
+    });
+
+    describe('the App is signed in again while a card waits', () => {
+        const drawn = (id: string) => s.sent.map((c) => field(c.content)).filter((ask) => ask.id === id).at(-1)!;
+
+        it.each([
+            ['a tap on the action', { action: 'decide', option: 'approve' }],
+            ['allow more', { action: 'decide', option: 'approveAndRemember' }],
+            ['more time', { action: 'moreTime' }],
+        ])('runs nothing on %s, shows the old card closed and asks again', async (_name, tapped) => {
+            await s.approvals.propose(input());
+            s.orbit.signInAgain();
+            await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, tapped));
+            await settle();
+            expect(s.run).not.toHaveBeenCalled();
+            expect(drawn('act_1').answer).toEqual({ closed: true, signedInAgain: true });
+            expect(drawn('act_2')).toMatchObject({ revision: 1 });
+            expect(drawn('act_2').answer).toBeUndefined();
+            // The new card is the new sign-in's and runs on its own tap
+            await s.approvals.handleTap('b1', ROOM, SARA, tap('act_2', 1, { action: 'decide', option: 'approve' }));
+            await settle();
+            expect(s.run).toHaveBeenCalledTimes(1);
+        });
+
+        it('asks again when the sign-in lands between the tap and the run', async () => {
+            await s.approvals.propose(input());
+            const claim = s.orbit.claim.bind(s.orbit);
+            s.orbit.claim = async (bot, id) => {
+                s.orbit.claim = claim;
+                s.orbit.signInAgain();
+                return claim(bot, id);
+            };
+            await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+            await settle();
+            expect(s.run).not.toHaveBeenCalled();
+            expect(drawn('act_1').answer).toEqual({ closed: true, signedInAgain: true });
+            expect(drawn('act_2').answer).toBeUndefined();
+        });
+
+        it('asks nothing again after a no', async () => {
+            await s.approvals.propose(input());
+            s.orbit.signInAgain();
+            await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+            await settle();
+            expect(drawn('act_1').answer).toEqual({ closed: true, signedInAgain: true });
+            expect(s.orbit.log.filter((entry) => entry === 'create')).toHaveLength(1);
+        });
+
+        it('says aloud why nothing was done after a spoken yes', async () => {
+            await s.approvals.propose(input());
+            s.orbit.signInAgain();
+            await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }), true);
+            expect(s.said).toContain('The App was signed in again, so nothing was done.');
+        });
+
+        it('puts up a new card when the same call comes again, never waiting on the closed one', async () => {
+            await s.approvals.propose(input());
+            s.orbit.signInAgain();
+            await s.approvals.propose(input());
+            expect(drawn('act_1').answer).toEqual({ closed: true, signedInAgain: true });
+            expect(drawn('act_2').answer).toBeUndefined();
+        });
     });
 
     it('checks the tool, the person and the settings again right before the call', async () => {

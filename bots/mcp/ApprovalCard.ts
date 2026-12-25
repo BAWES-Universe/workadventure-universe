@@ -35,7 +35,11 @@ export interface AskAnswer {
     typed?: boolean;
     closed?: boolean;
     expired?: boolean;
+    /** Beside `closed`: the App was signed in again since the card was asked, so it could be another account. */
+    signedInAgain?: boolean;
 }
+
+export const SIGNED_IN_AGAIN_LINE = 'The App was signed in again, so nothing was done.';
 
 export interface AskField {
     v: 1;
@@ -329,6 +333,7 @@ export function askBody(ask: AskField): string {
 
 function endingLine(answer: AskAnswer, options: AskField['options']): string {
     if (answer.typed) return 'You typed something else, so nothing was done.';
+    if (answer.signedInAgain) return SIGNED_IN_AGAIN_LINE;
     if (answer.closed) return 'You closed this card, so nothing was done.';
     if (answer.expired) return 'No answer in time, so nothing was done.';
     const picked = options.find((option) => option.id === answer.option)?.label;

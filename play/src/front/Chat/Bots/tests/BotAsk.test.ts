@@ -154,6 +154,12 @@ describe("when a card waits and when it closes", () => {
         expect(isWaiting({ ...ask, answer: { closed: true } }, 1000)).toBe(false);
     });
 
+    it("keeps that a card closed because the App was signed in again", () => {
+        const read = (answer: unknown) => readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, answer }), 0);
+        expect(read({ closed: true, signedInAgain: true })?.answer).toEqual({ closed: true, signedInAgain: true });
+        expect(read({ closed: true, signedInAgain: "yes" })?.answer).toEqual({ closed: true });
+    });
+
     it("warns a minute before it closes, once it still waits", () => {
         expect(closesSoon(ask, ask.expiresAt - 61_000)).toBe(false);
         expect(closesSoon(ask, ask.expiresAt - 60_000)).toBe(true);

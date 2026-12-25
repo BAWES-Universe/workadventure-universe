@@ -1362,6 +1362,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         picked: "اخترت {label}",
         typed: "كتبت شيئًا آخر، فلم يُنفَّذ شيء",
         closed: "أغلقت هذه البطاقة، فلم يُنفَّذ شيء",
+        signedInAgain: "جرى تسجيل الدخول إلى التطبيق من جديد، فلم يُنفَّذ شيء",
         expired: "لم تصل إجابة خلال {minutes} د، فلم يُنفَّذ شيء",
         reviewAgain: "مراجعة مرة أخرى",
         askAgain: "اسألني مرة أخرى",

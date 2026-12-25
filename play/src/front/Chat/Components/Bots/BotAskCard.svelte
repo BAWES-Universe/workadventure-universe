@@ -280,9 +280,12 @@
     let lineWas: { id: string; one: boolean; account: string | undefined } | undefined;
     $: {
         if (lineWas?.id !== ask.id) lineCame = false;
-        else if (lineWas.one !== oneAccount || (!oneAccount && lineWas.account !== account)) {
-            lineCame = !oneAccount;
-            if (drawn === "small") deafUntil = Date.now() + CHANGED_WAIT_MS;
+        else {
+            const moved = lineWas.one !== oneAccount || (!oneAccount && lineWas.account !== account);
+            if (moved) lineCame = !oneAccount;
+            // The full card always has the line, so there any other account named is a change
+            if (drawn === "small" ? moved : drawn === "full" && lineWas.account !== account)
+                deafUntil = Date.now() + CHANGED_WAIT_MS;
         }
         lineWas = { id: ask.id, one: oneAccount, account };
     }
@@ -905,7 +908,9 @@
             <span class="ask-who">{shown.private ? $LL.chat.botAsk.saidSomethingElse() : $LL.chat.botAsk.typed()}</span>
         {:else if answer?.closed}
             <div class="ask-row">
-                <span class="ask-who"><IconX />{$LL.chat.botAsk.closed()}</span>
+                <span class="ask-who"
+                    ><IconX />{answer.signedInAgain ? $LL.chat.botAsk.signedInAgain() : $LL.chat.botAsk.closed()}</span
+                >
                 <button
                     type="button"
                     class="ask-small"

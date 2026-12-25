@@ -10,7 +10,7 @@ import axios from 'axios';
 import type { ToolHeading } from './ToolCatalog';
 
 export type ActionStatus = 'waiting' | 'approved' | 'running' | 'done' | 'failed' | 'couldntConfirm' | 'closed';
-export type ClosedReason = 'declined' | 'superseded' | 'expired' | 'stale' | 'cancelled' | 'revoked';
+export type ClosedReason = 'declined' | 'superseded' | 'expired' | 'stale' | 'cancelled' | 'revoked' | 'signed_in_again';
 export type Decision = 'approve' | 'approveAndRemember' | 'decline';
 export type FinishOutcome = 'succeeded' | 'failed' | 'notSent' | 'uncertain';
 

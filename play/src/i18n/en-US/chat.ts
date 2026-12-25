@@ -1101,6 +1101,7 @@ const chat: BaseTranslation = {
         picked: "You picked {label}",
         typed: "You typed something else, so nothing was done",
         closed: "You closed this card, so nothing was done",
+        signedInAgain: "The App was signed in again, so nothing was done",
         expired: "No answer in {minutes} min, so nothing was done",
         reviewAgain: "Review again",
         askAgain: "Ask me again",

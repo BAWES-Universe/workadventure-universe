@@ -58,6 +58,8 @@ export interface BotAskAnswer {
     spoken?: boolean;
     /** The person closed the card with X, so nothing was done. */
     closed?: boolean;
+    /** Beside `closed`: nobody closed it, the App was signed in again since it was asked. */
+    signedInAgain?: boolean;
     /** Nobody answered in time, so nothing was done. */
     expired?: boolean;
 }
@@ -206,6 +208,7 @@ function parseAnswer(value: unknown): BotAskAnswer | undefined {
     if (o.unknown === true) answer.unknown = true;
     if (o.typed === true) answer.typed = true;
     if (o.closed === true) answer.closed = true;
+    if (o.signedInAgain === true) answer.signedInAgain = true;
     if (o.expired === true) answer.expired = true;
     // An answer that says nothing still ends the card: the bot server wrote it
     return answer;

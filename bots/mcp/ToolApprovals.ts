@@ -19,7 +19,7 @@
  */
 import { heldTurn, inTurn, privateTurn, type PrivateTurn } from '../client/PrivateTurn';
 import { isMailTool } from '../server/BrickAppAnswer';
-import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
+import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap, SIGNED_IN_AGAIN_LINE } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
 import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
@@ -495,7 +495,13 @@ export class ToolApprovals {
         try {
             // The same call asked for again while its card still waits (a turn asked again, or the model repeating itself)
             // is that card: no second card, so one tap can never run it twice
-            const sameCard = this.findWaiting(botId, roomId, person.uuid, entry.serverId, toolName, args, decision, base.conversationKey);
+            let sameCard = this.findWaiting(botId, roomId, person.uuid, entry.serverId, toolName, args, decision, base.conversationKey);
+            // Unless the App was signed in again since: that card can no longer be answered, so it is shown closed and a new one is asked
+            const kept = sameCard ? await this.deps.orbit.read(botId, sameCard.facts.action.id).catch(() => null) : null;
+            if (sameCard && kept && endedBySignIn(kept)) {
+                await this.redrawFor(sameCard.facts.action.id, sameCard, kept);
+                sameCard = undefined;
+            }
             if (sameCard) {
                 if (input.unsaved) sameCard.unsavedSay = input.unsaved.say;
                 if (input.askAloud) sameCard.arabic = input.askAloud.arabic;
@@ -1147,7 +1153,11 @@ export class ToolApprovals {
                     void this.dispatch(id, card, answer.action, 'approve');
                     return;
                 }
-                if (answer.outcome !== 'decided') return void (await this.redrawFor(id, card, answer.action));
+                if (answer.outcome !== 'decided') {
+                    await this.redrawFor(id, card, answer.action);
+                    if (option !== 'decline') await this.askAfterSignIn(id, card, answer.action, spoken);
+                    return;
+                }
                 card.waiting = false;
                 if (option === 'decline') {
                     await this.redraw(id, card, answer.action, { option: 'decline' });
@@ -1175,7 +1185,10 @@ export class ToolApprovals {
                     await this.redraw(id, card, answer.action);
                     this.scheduleExpiry(id, card);
                 } else if (answer.outcome === 'no_more_time') await this.tell(botId, roomId, person, 'This card cannot wait any longer. Tap Review again, or ask me again.');
-                else if (answer.action) await this.redrawFor(id, card, answer.action);
+                else if (answer.action) {
+                    await this.redrawFor(id, card, answer.action);
+                    await this.askAfterSignIn(id, card, answer.action, spoken);
+                }
                 return;
             }
             case 'reviewAgain':
@@ -1194,6 +1207,19 @@ export class ToolApprovals {
     private async redrawFor(id: string, card: Card, action: SavedAction): Promise<void> {
         card.waiting = action.status === 'waiting';
         await this.redraw(id, card, action, action.status === 'waiting' ? undefined : answerFor(action));
+    }
+
+    /** A card that was answered after the App was signed in again did nothing: the same call is put to the person again. Never throws. */
+    private async askAfterSignIn(id: string, card: Card, action: SavedAction, spoken = false): Promise<void> {
+        if (!endedBySignIn(action)) return;
+        try {
+            // A yes said out loud is answered out loud, never with silence
+            if (spoken) await this.tell(card.botId, card.roomId, card.person, SIGNED_IN_AGAIN_LINE);
+            await this.reviewAgain(id, card);
+        } catch (error) {
+            // The old card says what happened and offers "Review again"
+            console.warn(`[ToolApprovals] Could not ask again about ${id}:`, errorText(error));
+        }
     }
 
     /** "Review again": a fresh card from the saved call, once the checks pass again. */
@@ -1269,7 +1295,10 @@ export class ToolApprovals {
             const claim = await this.deps.orbit.claim(botId, id);
             if (!claim.claimed) {
                 // Nobody started it in time (or another dispatcher did): the card shows what it is now
-                if (claim.action) await this.redrawFor(id, card, claim.action);
+                if (claim.action) {
+                    await this.redrawFor(id, card, claim.action);
+                    await this.askAfterSignIn(id, card, claim.action, card.saidYes === true);
+                }
                 return;
             }
             const action = claim.action;
@@ -1818,6 +1847,8 @@ export function allowedMoreLine(times: { idleMinutes: number; absoluteMinutes: n
     return `Lasts until you stop writing for ${hours(idleMinutes)}, or ${hours(absoluteMinutes)} at most. Ask me again ends it.`;
 }
 
+const endedBySignIn = (action: SavedAction): boolean => action.status === 'closed' && action.closedReason === 'signed_in_again';
+
 /** What a card shows for an action that is already past waiting, from Orbit's own record of it. */
 export function answerFor(action: SavedAction): AskAnswer {
     switch (action.status) {
@@ -1829,6 +1860,8 @@ export function answerFor(action: SavedAction): AskAnswer {
                     return { closed: true };
                 case 'superseded':
                     return { typed: true };
+                case 'signed_in_again':
+                    return { closed: true, signedInAgain: true };
                 default:
                     return { expired: true };
             }

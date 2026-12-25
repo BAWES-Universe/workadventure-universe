@@ -14,6 +14,7 @@ import { Subject } from "rxjs";
 import { asError } from "catch-unknown";
 import { analyticsClient } from "../Administration/AnalyticsClient";
 import { userIsConnected, warningBannerStore } from "../Stores/MenuStore";
+import { forgetMyApps } from "../Chat/Bricks/Apps/AppsStore";
 import { loginSceneVisibleIframeStore } from "../Stores/LoginSceneStore";
 import { _ServiceWorker } from "../Network/ServiceWorker";
 import { INSTALL_ROOM_PARAMETER, installRoomPath } from "../Install/InstallRoom";
@@ -225,11 +226,20 @@ class ConnectionManager {
         window.location.assign(this.openIdScreenUrl(this._currentRoom, true).toString());
     }
 
+    /** Whose Apps may be in memory: the person signed in last. */
+    private appsReadBy: string | undefined;
+
+    private forgetAppsRead(): void {
+        forgetMyApps();
+        this.appsReadBy = undefined;
+    }
+
     /**
      * Logout
      */
     public logout() {
         analyticsClient.forgetPerson();
+        this.forgetAppsRead();
         // save the current token to use it in the redirect logout url
         const tokenTmp = localUserStore.getAuthToken();
         localUserStore.dropGuestTokenAside();
@@ -567,6 +577,7 @@ class ConnectionManager {
         // linked to whoever used this browser before.
         this.analyticsUserId = null;
         analyticsClient.forgetPerson();
+        this.forgetAppsRead();
         if (!isBenchmark) {
             // In benchmark, we don't have a local storage.
             localUserStore.saveUser(this.localUser);
@@ -936,6 +947,9 @@ class ConnectionManager {
 
         localUserStore.setAuthToken(authToken);
         this.analyticsUserId = response.userId ?? null;
+        // Another person than the one signed in before: what was read of their Apps goes (their account addresses with it)
+        if (this.appsReadBy !== userUuid) this.forgetAppsRead();
+        this.appsReadBy = userUuid;
         this.localUser = new LocalUser(userUuid, email, matrixUserId /*, isMatrixRegistered*/);
         localUserStore.saveUser(this.localUser);
         this.authToken = authToken;
