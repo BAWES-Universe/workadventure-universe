@@ -60,6 +60,7 @@ jest.mock("../src/Service/StorageProviderService", () => ({
 }));
 
 import { FileController } from "../src/Controller/FileController";
+import { uploadTiming } from "../src/Service/UploadMemory";
 import { ageChatFileLimits, chatFileLimits, limitsSettled, resetChatFileLimits } from "../src/Service/ChatFileLimits";
 
 function sessionToken(payload: Record<string, unknown>, secret = SECRET, options = {}) {
@@ -158,25 +159,64 @@ describe("chat file uploads, who may upload and delete", () => {
     expect((await post(exact, { "x-bot-service-token": BOT_TOKEN })).status).toBe(200);
   });
 
-  it("holds only so much in memory: for one request, and for everyone at once", async () => {
-    const token = sessionToken({ identifier: "guest" });
-    const file = (mb: number) => ({ name: "big.txt", contents: "x".repeat(mb * 1048576) });
-    const tooMuch = await post([file(11), file(11)], { Authorization: token });
+  const big = (mb: number) => ({ name: "big.txt", contents: "x".repeat(mb * 1048576) });
+  const as = (identifier: string) => ({ Authorization: sessionToken({ identifier }) });
+
+  it("holds only so much in memory: for one request, one player, and everyone", async () => {
+    // Files of up to 20 MB: one player may have 61 MB on the way, all players 122 MB.
+    const tooMuch = await post([big(20), big(20), big(20), big(3)], as("a"));
     expect(tooMuch.status).toBe(413);
     expect(uploadFile).not.toHaveBeenCalled();
 
     let finish: () => void = () => undefined;
     const stored = new Promise<string>((resolve) => (finish = () => resolve("stored.txt")));
     uploadFile.mockImplementation(() => stored);
-    const two = [post([file(20)], { Authorization: token }), post([file(20)], { Authorization: token })];
-    while (uploadFile.mock.calls.length < 2) await new Promise((resolve) => setTimeout(resolve, 10));
-    const busy = await post([file(3)], { Authorization: token });
+    const sent = ["a", "a", "a"].map((who) => post([big(20)], as(who)));
+    while (uploadFile.mock.calls.length < 3) await new Promise((resolve) => setTimeout(resolve, 10));
+    // One player's own limit, while others still get in
+    expect((await post([big(3)], as("a"))).status).toBe(503);
+    sent.push(...["b", "b", "b"].map((who) => post([big(20)], as(who))));
+    while (uploadFile.mock.calls.length < 6) await new Promise((resolve) => setTimeout(resolve, 10));
+    const busy = await post([big(3)], as("c"));
     expect(busy.status).toBe(503);
     expect(busy.data).toEqual({ message: "busy" });
 
     finish();
-    expect((await Promise.all(two)).map((response) => response.status)).toEqual([200, 200]);
-    expect((await post([file(3)], { Authorization: token })).status).toBe(200);
+    expect((await Promise.all(sent)).map((response) => response.status)).toEqual([200, 200, 200, 200, 200, 200]);
+    expect((await post([big(3)], as("a"))).status).toBe(200);
+  }, 60_000);
+
+  /** Starts an upload of `mb` and then says nothing more. */
+  function stall(identifier: string, mb: number): Promise<number> {
+    const form = body([big(mb)]);
+    const bytes = form.getBuffer();
+    return new Promise((resolve) => {
+      const request = http.request(`${url}/upload-file`, {
+        method: "POST",
+        headers: { ...form.getHeaders(), ...as(identifier), "content-length": String(bytes.length) },
+      });
+      let status = 0;
+      request.on("response", (response) => {
+        status = response.statusCode ?? 0;
+        response.resume();
+      });
+      request.on("error", () => undefined);
+      request.on("close", () => resolve(status));
+      request.write(bytes.subarray(0, bytes.length - 100));
+    });
+  }
+
+  it("cuts off a sender that goes quiet, and gives the room back", async () => {
+    uploadTiming.idleMs = 500;
+    uploadTiming.refusalMs = 100;
+    try {
+      const statuses = await Promise.all([stall("a", 20), stall("a", 20), stall("a", 20)]);
+      expect(statuses).toEqual([408, 408, 408]);
+      expect((await post([big(20), big(20), big(20)], as("a"))).status).toBe(200);
+    } finally {
+      uploadTiming.idleMs = 60_000;
+      uploadTiming.refusalMs = 2_000;
+    }
   }, 30_000);
 
   it.each([

@@ -8,6 +8,7 @@ import * as Sentry from "@sentry/node";
 import { chatFileLimits, serviceFileLimits, type UploadLimits } from "../Service/ChatFileLimits";
 import { uploaderService, CdnNotConfiguredError } from "../Service/UploaderService";
 import { getCdnProvider, isCdnConfigured } from "../Service/StorageProviderService";
+import { uploadMemory } from "../Service/UploadMemory";
 import { ByteLenghtBufferException } from "../Exception/ByteLenghtBufferException";
 import {
   ENABLE_CHAT_UPLOAD,
@@ -44,9 +45,6 @@ import { HttpResponseDevice } from "./HttpResponseDevice";
 
 // What the uploader names a stored file: a UUID, with the file's extension (up to 16 characters, as MimeType.ts keeps) kept.
 const CHAT_FILE_ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.[a-z0-9]{1,16})?$/i;
-
-/** What a form adds around its files (names, boundaries). */
-const FORM_ROOM = 1024 * 1024;
 
 /** True when the request carries the bot server's service token (our own services). */
 function isFromBotService(request: Request): boolean {
@@ -303,8 +301,7 @@ export class FileController {
   }
 
   uploadFile() {
-    // Bytes of players' and services' uploads held in memory until they are stored.
-    let held = 0;
+    const hold = uploadMemory();
 
     // Checked before multer so that a body from somebody who never opened the game is never buffered.
     const requireGameSession = (
@@ -349,8 +346,9 @@ export class FileController {
         // Busboy signals at equality, so one more byte lets a file of exactly the limit through.
         limits: { files: limits.files, fileSize: upper + 1 },
       }).any();
+      let memory: ReturnType<typeof hold> | undefined;
       upload(request, response, (err: unknown) => {
-        // Already answered, for holding too much (below).
+        // Already answered, for holding too much or going quiet.
         if (response.headersSent) return;
         if (err instanceof multer.MulterError) {
           if (err.code === "LIMIT_FILE_SIZE") {
@@ -370,31 +368,29 @@ export class FileController {
           next(err);
           return;
         }
+        memory?.storing();
+        response.locals.releaseMemory = memory?.release;
         next();
       });
-      // One request may hold what ten files could before the owner's limits, and players' requests together twice that.
-      const requestMax = Math.max(limits.files * Number(UPLOAD_MAX_FILESIZE), upper);
-      let own = 0;
-      const release = () => {
-        held -= own;
-        own = 0;
-      };
-      response.once("close", release);
-      request.on("data", (chunk: Buffer) => {
-        if (response.headersSent) return;
-        own += chunk.length;
-        held += chunk.length;
-        const tooBig = own > requestMax + FORM_ROOM;
-        if (!tooBig && (service || held <= 2 * (requestMax + FORM_ROOM))) return;
-        request.unpipe();
-        release();
-        if (tooBig) response.status(413).json({ message: "file-too-big", maxFileSize: upper });
-        else response.status(503).json({ message: "busy" });
-        request.resume();
+      memory = hold(request, response, {
+        player: service ? undefined : (response.locals.gameIdentifier as string),
+        deployedMax: 10 * Number(UPLOAD_MAX_FILESIZE),
+        fileMax: upper,
       });
     };
 
-    this.App.post("/upload-file", requireGameSession, readFiles, async (request, response) => {
+    /** Lets go of an upload's memory once its handler is done with it, however it ends. */
+    const thenRelease =
+      (handle: (request: Request, response: Response) => Promise<unknown>) =>
+      async (request: Request, response: Response) => {
+        try {
+          await handle(request, response);
+        } finally {
+          (response.locals.releaseMemory as (() => void) | undefined)?.();
+        }
+      };
+
+    this.App.post("/upload-file", requireGameSession, readFiles, thenRelease(async (request, response) => {
       if (!request.files) {
         return response.status(400).send("No files were uploaded.");
       }
@@ -549,7 +545,7 @@ export class FileController {
           return response.json({ message: "Internal server error" });
         }
       }
-    });
+    }));
   }
 
   /**

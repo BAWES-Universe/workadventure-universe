@@ -98,6 +98,7 @@
     import { captureSendDestination, isSendDestinationOpen, spaceGenerationOf } from "./SendDestination";
     import { mainUploadFailure, UploadFailure } from "./UploadFailure";
     import { uploadToUploader } from "./UploadToUploader";
+    import { fewAtATime } from "./fewAtATime";
     import { TypingSignal } from "./TypingSignal";
     import TypingUsers from "./TypingUsers.svelte";
     import VoiceNoteComposer from "./VoiceNote/VoiceNoteComposer.svelte";
@@ -455,8 +456,8 @@
                     clearUploadError();
                     isUploading = true;
                     // Upload all files, tracking success/failure per file
-                    const uploadResults = await Promise.allSettled(
-                        pendingFiles.map(({ file }) => uploadToUploader(file, userToken))
+                    const uploadResults = await fewAtATime(pendingFiles, ({ file }) =>
+                        uploadToUploader(file, userToken)
                     );
                     if (!isSendDestinationOpen(destination)) {
                         // The conversation ended while uploading: nothing goes to the next bubble.
