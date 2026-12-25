@@ -868,3 +868,29 @@ describe('the hearing is told the names to expect (#1864)', () => {
         expect(hearingTerms('', [])).toEqual([]);
     });
 });
+
+describe('whether a bot checks who it is talked to', () => {
+    const answer = { speaks: false, reason: 'off', sideTalkCheck: true } as VoiceActiveAnswer;
+
+    it('is remembered from any answer, so an Orbit that goes away does not turn the check off', async () => {
+        const o = orbit();
+        o.state.active.alice = answer;
+        const settings = new BotVoiceSettings('alice', o.fake, { timeoutMs: 1000, activeCacheMs: 0, limitsCacheMs: 0 });
+        await settings.active();
+        o.state.active.alice = new Error('down');
+        expect(await settings.sideTalkCheck()).toBeUndefined();
+        expect(settings.lastSideTalkCheck()).toBe(true);
+    });
+
+    it('is asked for without using up the try a failed key is given', async () => {
+        const o = orbit();
+        o.state.active.alice = answer;
+        const settings = new BotVoiceSettings('alice', o.fake, { timeoutMs: 1000, activeCacheMs: 3000, limitsCacheMs: 0 });
+        expect(await settings.sideTalkCheck()).toBe(true);
+        expect(o.fake.getVoiceActive).toHaveBeenCalledWith('alice', 1000, { recheck: false });
+        // A moment later the same answer holds
+        expect(await settings.sideTalkCheck()).toBe(true);
+        expect(o.fake.getVoiceActive).toHaveBeenCalledTimes(1);
+    });
+});
+

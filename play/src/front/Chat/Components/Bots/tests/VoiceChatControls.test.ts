@@ -34,6 +34,13 @@ const { cues } = vi.hoisted(() => ({ cues: [] as string[] }));
 vi.mock("../../../Bots/VoiceCues", () => ({ playVoiceCue: (cue: string) => cues.push(cue) }));
 vi.mock("../../../../WebRtc/AudioContextManager", () => ({ audioContextManager: { resumeAll: () => resumeAll() } }));
 vi.mock("../../../../Stores/MediaStore", () => ({
+    localStreamStore: {
+        subscribe(run: (value: unknown) => void) {
+            const track = Object.assign(new EventTarget(), { enabled: true, muted: false, readyState: "live" });
+            run({ type: "success", stream: { getAudioTracks: () => [track] } });
+            return () => undefined;
+        },
+    },
     requestedMicrophoneState: { subscribe: (run: (value: boolean) => void) => microphone.subscribe(run) },
 }));
 // The real English wording: {name} and {name:type} are filled in from what the call gives.
@@ -166,7 +173,7 @@ describe("voice in nearby chat (round 8)", () => {
             expect(control()?.textContent?.replace(/\s+/g, " ").trim()).toBe("Speaking Stop speaking");
             target.querySelector<HTMLButtonElement>("[data-testid=spokenReplyStop]")!.click();
             await settle();
-            expect(t.sent().pop()).toEqual({ mode: "talk", listen: "", stopSpeaking: "r1" });
+            expect(t.sent().pop()).toEqual({ mode: "talk", listen: "", stopSpeaking: "r1", languages: [] });
             expect(control()).toBeNull();
         });
 
@@ -227,14 +234,31 @@ describe("voice in nearby chat (round 8)", () => {
         const row = () => target.querySelector<HTMLElement>("[data-testid=voiceListeningRow]");
         const text = () => row()?.textContent?.replace(/\s+/g, " ").trim();
 
-        it("shows nothing alone, nor while the bot doesn't listen", async () => {
+        it("offers the consent path when someone joins, without starting it", async () => {
             mount();
             t.say();
             await settle();
             expect(row()).toBeNull();
             t.say({ listening: "off", listeningReason: "others_joined" });
             await settle();
-            expect(row()).toBeNull();
+            expect(text()).toContain("Keep talking");
+            expect(t.sent().some((m) => m.listen === "keep")).toBe(false);
+        });
+
+        it("explains an ignored turn, a muted mic and a limit without losing Stop", async () => {
+            mount();
+            t.say({ listening: "on", listeningReason: "not_addressed" });
+            await settle();
+            expect(text()).toContain("Say the name first");
+            expect(text()).not.toContain("Listening to you");
+            microphone.set(false);
+            await settle();
+            expect(text()).toContain("Your mic is off");
+            expect(text()).toContain("Stop listening");
+            microphone.set(true);
+            t.say({ listening: "on", listeningReason: "limit" });
+            await settle();
+            expect(text()).toContain("limit reached");
         });
 
         it("says it listens, with Stop listening, and Cancel while it turns on", async () => {

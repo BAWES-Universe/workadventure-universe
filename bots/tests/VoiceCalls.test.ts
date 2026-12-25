@@ -4,9 +4,10 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { PrivateEventPusherToFront } from '@workadventure/messages';
-import { RECONNECT_DELAYS_MS, VoiceCalls, parseSignal, type GameSide, type LinkHandlers } from '../voice/VoiceCalls';
+import { RECONNECT_DELAYS_MS, REVIEW_TTL_MS, VoiceCalls, parseSignal, type GameSide, type LinkHandlers } from '../voice/VoiceCalls';
 import type { FromWorker, ToWorker, VoiceDraft, VoiceStatus } from '../voice/protocol';
 import type { VoiceLink } from '../voice/VoiceLink';
+import { BotAttention } from '../client/BotAttention';
 
 const SPACE = 'proximity-1';
 const BOT = 'room_9';
@@ -36,6 +37,9 @@ function setup(options: { up?: boolean } = {}) {
         sendStatus: (_space, to, status) => game.statuses.push([to, status]),
     };
     const calls = new VoiceCalls('bot-1', gameSide, (h) => ((handlers = h), link));
+    calls.canPostSpeech = () => true;
+    calls.checkAddressed = () => ({ outcome: 'send', reason: 'addressed' });
+    calls.sideTalkCheck = () => true;
     const livekit = (kind: 'invite' | 'leave', extra: { sender?: string; receiver?: string; token?: string; serverUrl?: string; space?: string } = {}): PrivateEventPusherToFront => {
         const inner =
             kind === 'invite'
@@ -48,12 +52,12 @@ function setup(options: { up?: boolean } = {}) {
             spaceEvent: { event: inner },
         } as unknown as PrivateEventPusherToFront;
     };
-    const mode = (mode: string, sender = 'room_7', extra: { sender?: object; receiver?: string; space?: string } = {}): PrivateEventPusherToFront =>
+    const mode = (mode: string, sender = 'room_7', extra: { languages?: string[]; sender?: object; receiver?: string; space?: string } = {}): PrivateEventPusherToFront =>
         ({
             spaceName: extra.space ?? SPACE,
             receiverUserId: extra.receiver ?? BOT,
             sender: { spaceUserId: sender, uuid: `uuid-${sender}`, tags: [], name: 'p', ...extra.sender },
-            spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: { mode } } },
+            spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: { mode, languages: extra.languages } } },
         } as unknown as PrivateEventPusherToFront);
     const person = (id: string, extra: object = {}) => ({ spaceUserId: id, uuid: `uuid-${id}`, tags: [], name: id, ...extra } as never);
     const event = (kind: 'start' | 'signal' | 'disconnect', sender = 'room_7', extra: { signal?: string; sender?: object; receiver?: string; space?: string; startUserId?: string } = {}): PrivateEventPusherToFront => {
@@ -80,6 +84,58 @@ function setup(options: { up?: boolean } = {}) {
 }
 
 const lanes = (sent: ToWorker[]) => sent.filter((m) => m.type === 'lane.open') as Extract<ToWorker, { type: 'lane.open' }>[];
+
+describe('recognition language hints', () => {
+    it('learns both languages in a mixed typed line without adding an assumed pair to other speakers', () => {
+        const t = setup();
+        t.calls.spaceUsers(SPACE, [t.person('room_7'), t.person('room_8')]);
+        t.calls.typedLineFor(SPACE, 'room_7')!('مرحبا hello there');
+        t.calls.typedLineFor(SPACE, 'room_8')!('مرحبا');
+        t.calls.handlePrivateEvent(t.event('start', 'room_7'));
+        t.calls.handlePrivateEvent(t.event('start', 'room_8'));
+        expect(lanes(t.sent).map((lane) => lane.languages)).toEqual([['ar', 'en'], ['ar']]);
+    });
+
+    it('drops hints and late typed inferences when the roster replaces a speaker', () => {
+        const t = setup();
+        t.calls.spaceUsers(SPACE, [t.person('room_7')]);
+        const learn = t.calls.typedLineFor(SPACE, 'room_7')!;
+        learn('Bonjour merci');
+        t.calls.handlePrivateEvent(t.event('start'));
+        expect(lanes(t.sent)[0].languages).toEqual(['fr']);
+        t.calls.spaceUsers(SPACE, [t.person('room_7', { uuid: 'new' })]);
+        learn('Bitte danke');
+        expect(lanes(t.sent).at(-1)).not.toHaveProperty('languages');
+        expect(t.sent.filter((m) => m.type === 'recognition.languages')).toEqual([]);
+        t.calls.handlePrivateEvent(t.mode('talk', 'room_7', { languages: ['it'] }));
+        expect(t.sent.filter((m) => m.type === 'recognition.languages')).toEqual([]);
+    });
+
+    it('sends only this person’s game, browser and typed languages on both paths, and forgets them on departure', () => {
+        const t = setup();
+        t.calls.spaceUsers(SPACE, [t.person('room_7'), t.person('room_8')]);
+        t.calls.handlePrivateEvent(t.mode('talk', 'room_7', { languages: ['ar-SA', 'AR', 'en_US', '???'] }));
+        t.calls.typedLineFor(SPACE, 'room_7')!('Bonjour merci');
+        t.calls.typedLineFor(SPACE, 'room_8')!('Bitte danke');
+        t.calls.typedLineFor(SPACE, 'room_8')!('12345');
+        t.calls.typedLineFor(SPACE, 'room_8')!('https://example.org/hello');
+        t.calls.typedLineFor(SPACE, 'room_8')!('Zorb');
+        t.calls.handlePrivateEvent(t.event('start'));
+        expect(lanes(t.sent)[0].languages).toEqual(['ar', 'en', 'fr']);
+        t.calls.typedLineFor(SPACE, 'room_7')!('Gracias por favor');
+        expect(t.sent.at(-1)).toMatchObject({ type: 'recognition.languages', participantId: 'room_7', epoch: 1, languages: ['ar', 'en', 'es', 'fr'] });
+        t.calls.handlePrivateEvent(t.livekit('invite'));
+        const roster = () => t.sent.filter((m) => m.type === 'room.people').at(-1);
+        expect(roster()).toMatchObject({ people: [
+            { participantId: 'room_7', languages: ['ar', 'en', 'es', 'fr'] },
+            { participantId: 'room_8', languages: ['de'] },
+        ] });
+        expect(JSON.stringify(t.sent)).not.toContain('Bonjour');
+        t.calls.spaceUserLeft(SPACE, 'room_7');
+        t.calls.spaceUserJoined(SPACE, t.person('room_7'));
+        expect(roster()?.people.find((person) => person.participantId === 'room_7')).not.toHaveProperty('languages');
+    });
+});
 
 describe('VoiceCalls: who may open a connection', () => {
     it('opens a bubble and a connection for a person who starts one', () => {
@@ -472,6 +528,441 @@ describe('VoiceCalls: what a person says to the bot', () => {
         return { ...t, sessionId, epoch, say };
     }
 
+    const final = { type: 'user.turn', outcome: 'final', text: 'Nora has a new bag', audioMs: 1000 };
+    const yes = { outcome: 'send', reason: 'addressed' } as const;
+    const no = { outcome: 'clear', reason: 'not_addressed' } as const;
+    const uncertain = { outcome: 'review', reason: 'uncertain' } as const;
+
+    it.each(['stop', 'Okay, please wait!', 'hold on', 'لو سمحت وقف', 'لحظة واحدة'])('skips the model only for eligible standalone %s', (text) => {
+        const t = talking();
+        t.calls.checkAddressed = vi.fn(() => no);
+        t.calls.canPostSpeech = vi.fn(() => true);
+        t.say({ ...final, text });
+        expect(t.calls.canPostSpeech).toHaveBeenCalledTimes(1);
+        expect(t.calls.checkAddressed).not.toHaveBeenCalled();
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', text)).toBe('new');
+    });
+
+    it.each(['wait for my brother', 'وقف السيارة', 'stop 3', 'Nora stop', 'Nora has a new bag', 'please um hey stop'])('still checks %s', (text) => {
+        const t = talking();
+        t.calls.checkAddressed = vi.fn(() => no);
+        t.say({ ...final, text });
+        expect(t.calls.checkAddressed).toHaveBeenCalledTimes(1);
+        expect(t.game.drafts.at(-1)?.[1]).toEqual({ turnId: '1-1', state: 'cleared', text: '' });
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', text)).toBe('unknown');
+    });
+
+    it.each(['uncertain', 'invalid_result', 'route_changed'] as const)('offers %s privately with no receipt', (reason) => {
+        const t = talking();
+        t.calls.checkAddressed = () => ({ outcome: 'review', reason });
+        t.say(final);
+        t.say(final);
+        expect(t.game.drafts).toEqual([['room_7', {
+            turnId: '1-1', state: 'review', text: final.text, reason: reason === 'uncertain' ? 'uncertain' : 'unavailable',
+        }]]);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+    });
+
+    it.each(['no_live_route', 'uncalibrated'] as const)('sends the line as before when there is no check in use (%s), and still reports why', (reason) => {
+        const t = talking();
+        t.calls.onAddressDecision = vi.fn();
+        t.calls.checkAddressed = () => ({ outcome: 'review', reason });
+        t.say(final);
+        expect(t.game.drafts).toEqual([['room_7', { turnId: '1-1', state: 'final', text: final.text }]]);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('new');
+        expect(t.calls.onAddressDecision).toHaveBeenCalledWith(reason);
+    });
+
+    it.each(['timeout', 'unavailable'] as const)('asks the speaker when the check is late or down (%s), and never sends by itself', (reason) => {
+        const t = talking();
+        t.calls.checkAddressed = () => ({ outcome: 'review', reason });
+        t.say(final);
+        expect(t.game.drafts).toEqual([['room_7', { turnId: '1-1', state: 'review', text: final.text, reason: 'unavailable' }]]);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+    });
+
+    it('a bot that does not check who a line is for sends it as before, and the words go to nobody', () => {
+        const t = talking();
+        t.calls.sideTalkCheck = () => false;
+        t.calls.checkAddressed = vi.fn(() => no);
+        t.calls.onAddressDecision = vi.fn();
+        t.say(final);
+        expect(t.calls.checkAddressed).not.toHaveBeenCalled();
+        expect(t.game.drafts).toEqual([['room_7', { turnId: '1-1', state: 'final', text: final.text }]]);
+        expect(t.calls.onAddressDecision).toHaveBeenCalledWith('not_checked');
+    });
+
+    it('waits for Orbit to say whether this bot checks, without claiming it is checking', async () => {
+        const t = talking();
+        let answer!: (on: boolean) => void;
+        t.calls.sideTalkCheck = () => new Promise<boolean>((resolve) => { answer = resolve; });
+        t.calls.checkAddressed = vi.fn(() => no);
+        t.say(final);
+        expect(t.game.drafts.map(([, draft]) => (draft as { state: string }).state)).not.toContain('checking');
+        answer(false);
+        await vi.waitFor(() => expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('new'));
+        expect(t.calls.checkAddressed).not.toHaveBeenCalled();
+    });
+
+    it('does not drop a line that is only waiting to hear whether to check when the speaker starts another', async () => {
+        const t = talking();
+        let answer!: (on: boolean) => void;
+        t.calls.sideTalkCheck = () => new Promise<boolean>((resolve) => { answer = resolve; });
+        t.say(final);
+        t.say({ type: 'user.speech_started', turnId: '1-2' });
+        answer(false);
+        await vi.waitFor(() => expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('new'));
+    });
+
+    // M2: nobody else is here, so there is no side talk to tell apart and nothing leaves for the decision
+    it('sends a line from someone alone with the bot without asking for any decision', () => {
+        const t = setup();
+        t.calls.spaceUsers(SPACE, [t.person('room_7')]);
+        t.calls.handlePrivateEvent(t.event('start', 'room_7'));
+        const sessionId = (t.sent[0] as { sessionId: string }).sessionId;
+        t.calls.onAddressDecision = vi.fn();
+        t.calls.checkAddressed = vi.fn(() => no);
+        t.calls.replyFacts = vi.fn();
+        t.fromWorker({ sessionId, participantId: 'room_7', epoch: 1, turnId: '1-1', ...final });
+        expect(t.calls.checkAddressed).not.toHaveBeenCalled();
+        expect(t.calls.replyFacts).not.toHaveBeenCalled();
+        expect(t.game.drafts.at(-1)).toEqual(['room_7', { turnId: '1-1', state: 'final', text: final.text }]);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('new');
+        expect(t.calls.onAddressDecision).toHaveBeenCalledWith('alone');
+    });
+
+    // M3: the preview stays in front of the person while the decision waits, and no words leave early
+    it('keeps a shown preview as a checking card while the decision waits, then sends it', async () => {
+        const t = talking();
+        let answer!: (value: typeof yes) => void;
+        t.calls.checkAddressed = () => new Promise<typeof yes>((resolve) => { answer = resolve; });
+        t.say({ type: 'user.partial', text: final.text });
+        t.say(final);
+        expect(t.game.drafts).toEqual([
+            ['room_7', { turnId: '1-1', state: 'live', text: final.text }],
+            ['room_7', { turnId: '1-1', state: 'checking', text: '' }],
+        ]);
+        answer(yes);
+        await vi.waitFor(() => expect(t.game.drafts.at(-1)?.[1]).toEqual({ turnId: '1-1', state: 'final', text: final.text }));
+    });
+
+    it('only holds the turn open (no words) when no preview was shown before the decision', () => {
+        const t = talking();
+        t.calls.checkAddressed = () => new Promise<typeof yes>(() => undefined);
+        t.say(final);
+        expect(t.game.drafts).toEqual([['room_7', { turnId: '1-1', state: 'retracted', text: '' }]]);
+    });
+
+    // L1: an unanswered private review does not keep the person's words in memory for the whole visit
+    it('takes an unanswered review out of memory after a while, clears the card, and then ignores a late Send', () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            const t = talking();
+            t.calls.checkAddressed = () => uncertain;
+            t.say(final);
+            expect(t.game.drafts.at(-1)?.[1]).toMatchObject({ state: 'review' });
+            vi.advanceTimersByTime(REVIEW_TTL_MS - 1);
+            expect(t.game.drafts.at(-1)?.[1]).toMatchObject({ state: 'review' });
+            vi.advanceTimersByTime(1);
+            expect(t.game.drafts.at(-1)?.[1]).toEqual({ turnId: '1-1', state: 'cleared', text: '' });
+            const before = t.game.drafts.length;
+            t.calls.handlePrivateEvent({
+                spaceName: SPACE, receiverUserId: BOT, sender: t.person('room_7'),
+                spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: { confirmVoiceTurn: '1-1' } } },
+            } as never);
+            expect(t.game.drafts.slice(before).map(([, d]) => d.state)).toEqual(['cleared']);
+            expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('reports fixed codes on an exception that quotes the spoken text', async () => {
+        const t = talking();
+        const marker = 'NEVER_LOG_THIS_165';
+        t.calls.onAddressDecision = vi.fn();
+        t.calls.checkAddressed = async () => { throw new Error(marker); };
+        t.say({ ...final, text: marker });
+        await Promise.resolve();
+        expect(t.calls.onAddressDecision).toHaveBeenCalledWith('unavailable');
+        // The check failed, so the line does not send by itself: the speaker is asked
+        expect(t.game.drafts.at(-1)?.[1]).toMatchObject({ state: 'review', reason: 'unavailable' });
+    });
+
+    it('checks access before building any input, even on stop, and again before sending', async () => {
+        const t = talking();
+        t.calls.replyFacts = vi.fn();
+        t.calls.canPostSpeech = () => false;
+        t.calls.checkAddressed = vi.fn(async () => yes);
+        t.say(final);
+        t.say({ ...final, turnId: '1-2', text: 'stop' });
+        expect(t.calls.replyFacts).not.toHaveBeenCalled();
+        expect(t.calls.checkAddressed).not.toHaveBeenCalled();
+        t.calls.canPostSpeech = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+        t.say({ ...final, turnId: '1-3' });
+        await Promise.resolve();
+        expect(t.calls.checkAddressed).toHaveBeenCalledTimes(1);
+        expect(t.game.drafts.map(([, draft]) => draft.state)).toEqual(['cleared', 'cleared', 'retracted', 'cleared']);
+    });
+
+    it.each(['stop', 'leave', 'epoch', 'worker down'])('aborts on %s and ignores the late result and duplicate', async (cause) => {
+        const t = talking();
+        let finish!: (decision: typeof yes) => void;
+        let signal!: AbortSignal;
+        t.calls.checkAddressed = vi.fn((_input, abort) => {
+            signal = abort;
+            return new Promise<typeof yes>((resolve) => { finish = resolve; });
+        });
+        t.say(final);
+        t.say(final);
+        expect(t.calls.checkAddressed).toHaveBeenCalledTimes(1);
+        if (cause === 'stop') t.calls.handlePrivateEvent(t.mode('off'));
+        if (cause === 'leave') t.calls.spaceUserLeft(SPACE, 'room_7');
+        if (cause === 'epoch') t.calls.handlePrivateEvent(t.event('start'));
+        if (cause === 'worker down') t.workerDown();
+        expect(signal.aborted).toBe(true);
+        finish(yes);
+        await Promise.resolve();
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+        const sends = t.game.drafts.filter(([, d]) => d.state === 'final').map(([, d]) => d.text);
+        expect(sends).toEqual([]);
+    });
+
+    const finals = (t: ReturnType<typeof talking>) => t.game.drafts.filter(([, d]) => d.state === 'final').map(([, d]) => d.text);
+
+    it.each(['a group that checks', 'a group that does not check', 'alone'])('keeps both lines, in the order said, when someone goes on talking (%s)', async (who) => {
+        const t = talking();
+        if (who === 'alone') t.calls.spaceUsers(SPACE, [t.person('room_7')]);
+        let allow!: (value: boolean) => void;
+        const answers: ((decision: typeof yes) => void)[] = [];
+        t.calls.canPostSpeech = vi.fn(() => true).mockImplementationOnce(() => new Promise<boolean>((resolve) => { allow = resolve; }) as never);
+        t.calls.sideTalkCheck = () => who === 'a group that checks';
+        t.calls.checkAddressed = () => new Promise<typeof yes>((resolve) => { answers.push(resolve); });
+        t.say(final);
+        t.say({ type: 'user.speech_started', turnId: '1-2' });
+        t.say({ ...final, turnId: '1-2', text: 'second' });
+        // The second is decided first and still waits for the first
+        answers.shift()?.(yes);
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(finals(t)).toEqual([]);
+        allow(true);
+        await new Promise((resolve) => setImmediate(resolve));
+        answers.shift()?.(yes);
+        await vi.waitFor(() => expect(finals(t)).toEqual([final.text, 'second']));
+    });
+
+    it('sends a later line when the earlier one is cancelled, refused or left to the speaker', async () => {
+        const t = talking();
+        let answer!: (decision: typeof uncertain) => void;
+        t.calls.checkAddressed = vi.fn()
+            .mockImplementationOnce(() => new Promise<typeof uncertain>((resolve) => { answer = resolve; }))
+            .mockImplementation(() => yes);
+        t.say(final);
+        t.say({ ...final, turnId: '1-2', text: 'second' });
+        expect(finals(t)).toEqual([]);
+        answer(uncertain);
+        await vi.waitFor(() => expect(finals(t)).toEqual(['second']));
+        expect(t.game.drafts.map(([, d]) => d.state)).toContain('review');
+    });
+
+    it('sends an earlier turn that finishes after the next one has only begun', () => {
+        const t = talking();
+        t.calls.checkAddressed = vi.fn(() => yes);
+        t.say({ type: 'user.speech_started' });
+        t.say({ type: 'user.speech_started', turnId: '1-2' });
+        t.say({ type: 'user.partial', turnId: '1-2', text: 'Nora and then' });
+        t.say({ type: 'user.partial', text: 'late words of the first' });
+        t.say(final);
+        t.say({ ...final, turnId: '1-2', text: 'second' });
+        expect(finals(t)).toEqual([final.text, 'second']);
+        expect(t.game.drafts.map(([, d]) => d.text)).not.toContain('late words of the first');
+    });
+
+    function replaceOccupant(t: ReturnType<typeof talking>, source: string) {
+        const replacement = t.person('room_7', { uuid: 'new-occupant' });
+        if (source === 'roster') t.calls.spaceUsers(SPACE, [replacement, t.person('room_8')]);
+        else if (source === 'join') t.calls.spaceUserJoined(SPACE, replacement);
+        else {
+            t.calls.spaceUserLeft(SPACE, 'room_7');
+            t.calls.spaceUserJoined(SPACE, replacement);
+        }
+    }
+
+    it('keeps other room streams intact while fencing stale results from a returning speaker', () => {
+        const t = talking({ room: true });
+        t.calls.spaceUserLeft(SPACE, 'room_7');
+        t.calls.spaceUserJoined(SPACE, t.person('room_7'));
+        expect(t.sent.filter((m) => m.type === 'room.join')).toHaveLength(1);
+        const request = t.sent.find((m) => m.type === 'mode.set' && m.participantId === 'room_7' && m.requestId) as Extract<ToWorker, { type: 'mode.set' }>;
+        expect(request.requestId).toBeTruthy();
+        const ack = {
+            type: 'mode.ack', participantId: 'room_7', requestId: request.requestId, mode: request.mode,
+            sessionId: t.sessionId, path: 'room', epoch: t.epoch,
+        };
+        t.fromWorker({ ...ack, path: 'lane' });
+        t.fromWorker({ ...ack, epoch: t.epoch + 1 });
+        t.fromWorker({ ...ack, requestId: 'unrelated' });
+        t.say(final);
+        t.say({ ...final, participantId: 'room_8', text: 'still here' });
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+        expect(t.calls.acceptSpoken(SPACE, 'room_8', '1-1', 'still here')).toBe('new');
+        t.fromWorker(ack);
+        t.say({ ...final, turnId: '1-2', text: 'back again' });
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-2', 'back again')).toBe('new');
+    });
+
+    it.each(['roster', 'join', 'leave and return'])('never offers an earlier occupant’s live words after %s', (source) => {
+        const t = talking();
+        t.say({ type: 'user.partial', text: 'private preview' });
+        replaceOccupant(t, source);
+        t.workerDown();
+        expect(t.game.drafts.slice(1).every(([, d]) => d.state === 'cleared' && !d.text)).toBe(true);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', 'private preview')).toBe('unknown');
+    });
+
+    it.each(['roster', 'join'])('retires the old speaker and ignores stale private choices after %s', (source) => {
+        const t = talking();
+        t.calls.onSpeakerRetired = vi.fn();
+        t.say(final);
+        t.calls.checkAddressed = () => uncertain;
+        t.say({ ...final, turnId: '1-2', text: 'private review' });
+        replaceOccupant(t, source);
+        expect(t.calls.onSpeakerRetired).toHaveBeenCalledWith(SPACE, 'room_7');
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+        const starts = lanes(t.sent).length;
+        t.calls.handlePrivateEvent(t.event('start'));
+        expect(lanes(t.sent)).toHaveLength(starts);
+        for (const uuid of ['uuid-room_7', 'new-occupant']) {
+            t.calls.handlePrivateEvent({
+                spaceName: SPACE, receiverUserId: BOT, sender: t.person('room_7', { uuid }),
+                spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: { confirmVoiceTurn: '1-2' } } },
+            } as never);
+        }
+        expect(t.game.drafts.some(([, d]) => d.state === 'confirmed')).toBe(false);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-2', 'private review')).toBe('unknown');
+    });
+
+    it.each([
+        { source: 'join', room: true }, { source: 'roster', room: true },
+        { source: 'join', room: false }, { source: 'roster', room: false },
+    ])('requires a fresh epoch after reassignment via $source (shared room = $room)', async ({ source, room }) => {
+        const t = talking({ room });
+        let signal!: AbortSignal;
+        t.calls.checkAddressed = vi.fn(async (_input, abort) => {
+            signal = abort;
+            return yes;
+        });
+        t.say(final);
+        replaceOccupant(t, source);
+        await Promise.resolve();
+        expect(signal.aborted).toBe(true);
+        const after = t.game.drafts.length;
+        t.say({ type: 'user.partial', turnId: '1-2', text: 'old words' });
+        t.say({ ...final, turnId: '1-2', text: 'old words' });
+        t.say({ ...final, turnId: '1-3', text: 'old preview', outcome: 'lost', reason: 'path' });
+        expect(t.calls.checkAddressed).toHaveBeenCalledTimes(1);
+        expect(t.game.drafts).toHaveLength(after);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-2', 'old words')).toBe('unknown');
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-3', 'old preview')).toBe('unknown');
+        const path = t.sent.filter((m) => m.type === 'room.join' || m.type === 'lane.open').at(-1)!;
+        expect(path.epoch).toBeGreaterThan(t.epoch);
+        t.calls.checkAddressed = () => yes;
+        t.say({ ...final, epoch: path.epoch, turnId: '2-1', text: 'new input' });
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '2-1', 'new input')).toBe('new');
+    });
+
+    it('offers back, and never sends by itself, a turn that ends after a later one already ended', () => {
+        const t = talking();
+        t.calls.checkAddressed = vi.fn(() => yes);
+        t.say({ type: 'user.speech_started' });
+        t.say({ ...final, turnId: '1-2', text: 'second' });
+        t.say(final);
+        expect(t.calls.checkAddressed).toHaveBeenCalledTimes(1);
+        expect(t.game.drafts.at(-1)?.[1]).toEqual({ turnId: '1-1', state: 'lost', text: final.text, reason: 'path' });
+        expect(finals(t)).toEqual(['second']);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-2', 'second')).toBe('new');
+    });
+
+    it('does not recover a stopped preview on disconnection or accept its delayed final', () => {
+        const t = talking();
+        t.say({ type: 'user.partial', text: final.text });
+        t.calls.handlePrivateEvent(t.mode('off'));
+        t.calls.handlePrivateEvent(t.mode('talk'));
+        t.say(final);
+        t.workerDown();
+        expect(t.game.drafts.map(([, draft]) => draft.state)).toEqual(['live', 'cleared']);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+    });
+
+    it('purges rejected partials before a worker disconnect can recover them', () => {
+        const t = talking();
+        t.say({ type: 'user.partial', text: 'Nora' });
+        t.say({ type: 'user.retracted' });
+        t.workerDown();
+        expect(t.game.drafts.at(-1)?.[1]).toEqual({ turnId: '1-1', state: 'retracted', text: '' });
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', 'Nora')).toBe('unknown');
+    });
+
+    it('does not send if attention expires during the decision', async () => {
+        const t = talking();
+        t.calls.hears = () => true;
+        t.calls.checkAddressed = async () => yes;
+        t.say(final);
+        t.calls.hears = () => false;
+        await Promise.resolve();
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+        expect(t.game.drafts.at(-1)?.[1].state).toBe('cleared');
+    });
+
+    it.each([false, true])('sends a follow-up without the name although someone else starts speaking while it waits, checked=%s', async (checks) => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            const t = talking();
+            const attention = new BotAttention('Nora', 30);
+            attention.personJoined(SPACE, 7);
+            attention.personJoined(SPACE, 8);
+            attention.answered(SPACE, 7);
+            vi.advanceTimersByTime(1000);
+            t.calls.hears = (space, _person, text, asOf) => attention.attention(space, 7, text, true, asOf) !== 'ignored';
+            let allow!: (value: boolean) => void;
+            t.calls.canPostSpeech = vi.fn(() => true).mockImplementationOnce(() => new Promise<boolean>((resolve) => { allow = resolve; }) as never);
+            t.calls.sideTalkCheck = () => checks;
+            t.calls.checkAddressed = async () => yes;
+            t.say({ ...final, text: 'and what about tomorrow' });
+            vi.advanceTimersByTime(10);
+            attention.spoke(SPACE, 8);
+            const arrived = Date.now() - 10;
+            allow(true);
+            await vi.waitFor(() => expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', 'and what about tomorrow')).toBe('new'));
+            // The second check of the posted line, in the bot's chat handling, is judged as of then too
+            expect(t.calls.spokenHeardAt(SPACE, 'room_7', '1-1')).toBe(arrived);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it.each(['confirm', 'discard', 'denied'])('binds a review to the same person and text on %s', async (choice) => {
+        const t = talking();
+        const respond = (who: string, discard = false) => t.calls.handlePrivateEvent({
+            spaceName: SPACE, receiverUserId: BOT, sender: t.person(who),
+            spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: discard ? { discardVoiceTurn: '1-1' } : { confirmVoiceTurn: '1-1' } } },
+        } as never);
+        t.calls.checkAddressed = () => uncertain;
+        t.say(final);
+        t.calls.hears = () => false;
+        t.calls.canPostSpeech = vi.fn(async () => choice !== 'denied');
+        respond('room_8');
+        expect(t.calls.canPostSpeech).not.toHaveBeenCalled();
+        respond('room_7');
+        respond('room_7', choice === 'discard');
+        await Promise.resolve();
+        expect(t.calls.canPostSpeech).toHaveBeenCalledTimes(1);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', 'different')).toBe('unknown');
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe(choice === 'confirm' ? 'reviewed' : 'unknown');
+        expect(t.game.drafts.filter(([, d]) => d.state === 'confirmed')).toHaveLength(choice === 'confirm' ? 1 : 0);
+    });
+
     it('shows each person their own words as they come, to them only', () => {
         const t = talking();
         t.say({ type: 'user.speech_started' });
@@ -580,11 +1071,118 @@ describe('VoiceCalls: what a person says to the bot', () => {
         expect(t.game.drafts).toEqual([]);
     });
 
+    it('keeps the room for a known returning speaker and waits for their own ordered acknowledgement', () => {
+        const t = talking({ room: true });
+        t.calls.typedLineFor(SPACE, 'room_7')!('bonjour merci');
+        t.say({ type: 'user.partial', text: 'old words' });
+        t.calls.spaceUserLeft(SPACE, 'room_7');
+        t.calls.spaceUserJoined(SPACE, t.person('room_7'));
+        expect(t.sent.filter((m) => m.type === 'room.join')).toHaveLength(1);
+        const people = t.sent.filter((m) => m.type === 'room.people').at(-1)?.people;
+        expect(people?.find((p) => p.participantId === 'room_7')).not.toHaveProperty('languages');
+        const request = t.sent.filter((m) => m.type === 'mode.set').filter((m) => m.participantId === 'room_7').at(-1)!;
+        expect(request.requestId).toBeTruthy();
+        const ack = { ...request, type: 'mode.ack', path: 'room', epoch: t.epoch };
+        t.game.drafts.length = 0;
+        t.fromWorker({ ...ack, requestId: 'other' });
+        t.fromWorker({ ...ack, epoch: t.epoch + 1 });
+        t.say({ type: 'user.turn', outcome: 'final', text: 'old words', audioMs: 400 });
+        expect(t.game.drafts).toEqual([]);
+        t.say({ type: 'user.partial', participantId: 'room_8', turnId: '1-2', text: 'uninterrupted' });
+        t.fromWorker(ack);
+        t.say({ type: 'user.turn', outcome: 'final', turnId: '1-3', text: 'fresh words', audioMs: 400 });
+        expect(t.game.drafts.map(([id, d]) => [id, d.text])).toEqual([['room_8', 'uninterrupted'], ['room_7', 'fresh words']]);
+    });
+
+    it('ignores an acknowledgement from an earlier return to the same room', () => {
+        const t = talking({ room: true });
+        const rejoin = () => {
+            t.calls.spaceUsers(SPACE, [t.person('room_8')]);
+            t.calls.spaceUsers(SPACE, [t.person('room_8'), t.person('room_7')]);
+            const request = t.sent.filter((m) => m.type === 'mode.set').at(-1)!;
+            return { ...request, type: 'mode.ack', path: 'room', epoch: t.epoch };
+        };
+        const before = rejoin();
+        const now = rejoin();
+        t.fromWorker(before);
+        t.say({ type: 'user.partial', text: 'too early' });
+        t.fromWorker(now);
+        t.say({ type: 'user.partial', turnId: '1-2', text: 'current' });
+        expect(t.game.drafts.map(([, d]) => d.text)).toEqual(['current']);
+    });
+
+    it('renews the room when a returning id has no known UUID', () => {
+        const t = setup();
+        const guest = t.person('room_7', { uuid: '' });
+        t.calls.spaceUsers(SPACE, [guest, t.person('room_8')]);
+        t.calls.handlePrivateEvent(t.livekit('invite'));
+        t.calls.spaceUserLeft(SPACE, 'room_7');
+        t.calls.spaceUserJoined(SPACE, guest);
+        expect(t.sent.filter((m) => m.type === 'room.join')).toHaveLength(2);
+    });
+
     it('shows words heard through the LiveKit room the same way', () => {
         const t = talking({ room: true });
         t.say({ type: 'user.partial', text: 'in the meeting' });
         t.say({ type: 'user.turn', outcome: 'final', text: 'in the meeting room', audioMs: 900 });
         expect(t.game.drafts.map(([to, d]) => [to, d.state])).toEqual([['room_7', 'live'], ['room_7', 'final']]);
+    });
+
+    it.each([false, true])('never offers retracted words on worker disconnect, room=%s', (room) => {
+        const t = talking({ room });
+        t.say({ type: 'user.partial', text: 'mistake' });
+        t.say({ type: 'user.retracted' });
+        t.workerDown();
+        expect(t.game.drafts.at(-1)).toEqual(['room_7', { turnId: '1-1', state: 'retracted', text: '' }]);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', 'mistake')).toBe('unknown');
+    });
+
+    it('withdraws an earlier preview if the revised partial no longer addresses the bot', () => {
+        const t = talking();
+        t.calls.hears = (_space, _person, text) => text.startsWith('Nora');
+        t.say({ type: 'user.partial', text: 'Nora' });
+        t.say({ type: 'user.partial', text: 'Laura' });
+        t.workerDown();
+        expect(t.game.drafts.at(-1)).toEqual(['room_7', { turnId: '1-1', state: 'retracted', text: '' }]);
+    });
+
+    it('lets a corrected final through after a retraction', () => {
+        const t = talking();
+        t.say({ type: 'user.retracted' });
+        t.say({ type: 'user.turn', outcome: 'final', text: 'corrected', audioMs: 400 });
+        expect(t.game.drafts.at(-1)).toEqual(['room_7', { turnId: '1-1', state: 'final', text: 'corrected' }]);
+    });
+
+    it.each([
+        { change: 'roster', room: false },
+        { change: 'join', room: false },
+        { change: 'return', room: false },
+        { change: 'roster', room: true },
+        { change: 'join', room: true },
+        { change: 'return', room: true },
+    ])('keeps speech separate when a participant id is reused through $change, room=$room', ({ change, room }) => {
+        const t = talking({ room });
+        t.calls.typedLineFor(SPACE, 'room_7')!('bonjour merci');
+        t.say({ type: 'user.turn', outcome: 'final', text: 'private receipt', audioMs: 400 });
+        t.say({ type: 'user.partial', turnId: '1-2', text: 'private preview' });
+        const next = t.person('room_7', { uuid: 'another-person' });
+        if (change === 'roster') t.calls.spaceUsers(SPACE, [next, t.person('room_8')]);
+        else {
+            if (change === 'return') t.calls.spaceUserLeft(SPACE, 'room_7');
+            t.calls.spaceUserJoined(SPACE, next);
+            if (change === 'return' && !room) t.calls.handlePrivateEvent(t.event('start', 'room_7', { sender: { uuid: 'another-person' } }));
+        }
+
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', 'private receipt')).toBe('unknown');
+        const path = (room ? t.sent.filter((m) => m.type === 'room.join') : lanes(t.sent)).at(-1)!;
+        expect(path.epoch).toBeGreaterThan(t.epoch);
+        expect(path).not.toHaveProperty('languages');
+        t.game.drafts.length = 0;
+        t.say({ type: 'user.turn', turnId: '1-2', outcome: 'final', text: 'old final', audioMs: 400 });
+        t.say({ type: 'user.turn', turnId: '1-3', outcome: 'lost', text: 'old lost', audioMs: 400 });
+        t.say({ type: 'user.turn', epoch: path.epoch, turnId: '2-1', outcome: 'final', text: 'new speech', audioMs: 400 });
+        t.workerDown();
+        expect(t.game.drafts.map(([, draft]) => draft.text)).toEqual(['new speech']);
     });
 
     it('gives words back to whoever was mid-sentence when the worker goes away', () => {

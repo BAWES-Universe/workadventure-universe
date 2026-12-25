@@ -4,17 +4,24 @@
 // connector its bubble names (connectors.ts); FakeEars stands in for one, with a script, so tests need no keys, no
 // network and no spend.
 
+/** Provider evidence for exactly this revision. Omitted attributes are unknown. */
+export interface RecognitionToken {
+    text: string;
+    language?: string;
+    confidence?: number;
+}
+
 /** What a recognizer says back. Words only: audio is never kept, here or by anything that gets it. */
 export interface RecognizerEvents {
     /** All the words heard so far in this stretch of speech. Each replaces the one before it. */
-    partial(text: string): void;
+    partial(text: string, tokens?: readonly RecognitionToken[]): void;
     /** Every word of the stretch, after `finish()`. */
-    final(text: string): void;
+    final(text: string, tokens?: readonly RecognitionToken[]): void;
     /**
      * The recognizer gave up part-way (dropped stream, refused, timed out) with the words it had. `status` is the
      * provider's HTTP status when it answered with one; leave it out for a timeout or a dropped connection.
      */
-    failed(text: string, failure?: { status?: number }): void;
+    failed(text: string, failure?: { status?: number }, tokens?: readonly RecognitionToken[]): void;
     /**
      * The provider's own end-of-speech detection says the person finished what they were saying (from the words and how
      * they were said, not only from quiet). The stretch ends now, as if they had paused.
@@ -37,7 +44,7 @@ export interface Recognizer {
 }
 
 /** One recognizer per stretch of speech. */
-export type RecognizerFactory = (events: RecognizerEvents) => Recognizer;
+export type RecognizerFactory = (events: RecognizerEvents, languages?: readonly string[]) => Recognizer;
 
 export interface FakeUtterance {
     /** What the person is heard to say. */

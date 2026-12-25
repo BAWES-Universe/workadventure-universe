@@ -11,6 +11,8 @@ import type { Latency } from './latency.ts';
 import type { Expression, LeaveReason, Mode, ProviderPart, RecognitionConfig, Signal, SpeechConfig, WorkerToBot } from './protocol.ts';
 import { modeListens } from './protocol.ts';
 import { Recognition } from './recognition.ts';
+import { baseLanguage } from './kit/signIn.ts';
+import { measuredRules } from './transcript.ts';
 import type { Recognizer, RecognizerEvents, RecognizerFactory } from './recognizer.ts';
 import { RoomTransport } from './roomTransport.ts';
 import { Speaker } from './speaker.ts';
@@ -108,6 +110,7 @@ export class Session {
     /** Where a person's permitted audio goes: through recognition when there is a recognizer, else straight to the tap. */
     private readonly input: InputSink;
     private readonly recognition?: Recognition;
+    private readonly languages = new Map<string, readonly string[]>();
     /** Only when the worker was started with the speech observer. */
     private readonly observer?: SessionObserver;
     /** Only for a bot in the owner rollout, with the speech observer on. */
@@ -157,6 +160,8 @@ export class Session {
         this.recognition = hearing
             ? new Recognition({
                   factory: hearing.factory,
+                  languagesFor: (id) => settings.recognition?.language ? [baseLanguage(settings.recognition.language)] : this.languages.get(id) ?? [],
+                  calibration: settings.recognition ? measuredRules.get(settings.recognition.adapter) : undefined,
                   provider: hearing.provider,
                   maxUtteranceMs: settings.turnSeconds !== undefined ? settings.turnSeconds * 1000 : host.maxUtteranceMs,
                   counters: host.counters,
@@ -219,7 +224,6 @@ export class Session {
     /** Hearing for this bubble: the provider it names, else the worker's own engine. An adapter the worker does not have hears nothing and says so. */
     private hearingFor(config?: RecognitionConfig): { factory: RecognizerFactory; provider?: ProviderReporter } | undefined {
         if (!config) return this.host.recognizer ? { factory: this.host.recognizer } : undefined;
-        const names = () => this.terms;
         const settings: RecognitionSettings = {
             adapter: config.adapter,
             model: config.model,
@@ -227,16 +231,12 @@ export class Session {
             endpoint: config.endpoint,
             region: config.region,
             language: config.language,
-            // Read when a stretch of speech opens, so a bot that joins the bubble is expected from the next one
-            get terms() {
-                return names();
-            },
         };
         const connector = this.host.connectors.recognition(config.adapter);
-        const factory: RecognizerFactory = (events) => {
+        const factory: RecognizerFactory = (events, languages) => {
             if (!connector) return failingRecognizer(events);
             try {
-                return guardedRecognizer(connector.listen(settings, events), events);
+                return guardedRecognizer(connector.listen({ ...settings, terms: this.terms, languages }, events), events);
             } catch (error) {
                 return failingRecognizer(events, error);
             }
@@ -279,7 +279,7 @@ export class Session {
     }
 
     /** Starts a connection with a person. A newer epoch replaces the one before it; an older or equal one is refused. */
-    async openLane(participantId: string, epoch: number, mode: Mode = this.defaultMode): Promise<void> {
+    async openLane(participantId: string, epoch: number, mode: Mode = this.defaultMode, languages: string[] = []): Promise<void> {
         const c = this.host.counters;
         if (epoch <= Math.max(this.newest.get(participantId) ?? 0, this.newestRoom)) {
             c.inc('stale_dropped');
@@ -317,6 +317,7 @@ export class Session {
             },
             () => this.voice === 'active'
         );
+        this.languages.set(participantId, languages);
         this.lanes.set(participantId, lane);
         c.inc('lanes_opened');
         c.max('peak_lanes', this.host.laneCount());
@@ -360,7 +361,10 @@ export class Session {
         this.clearTimer(lane);
         // gone is set first: from here on nothing more is heard from or sent to this path
         lane.gone = true;
-        if (current) this.lanes.delete(lane.participantId);
+        if (current) {
+            this.languages.delete(lane.participantId);
+            this.lanes.delete(lane.participantId);
+        }
         // What they were saying is offered back to them (they left on purpose: dropped)
         this.recognition?.interrupt(lane.participantId, lane.epoch, reason === 'left' ? 'cleared' : 'lost');
         this.observer?.drop((participantId, epoch) => participantId === lane.participantId && epoch === lane.epoch);
@@ -416,12 +420,20 @@ export class Session {
         await this.dropRoom(this.room, 'closed', true);
     }
 
-    setRoomPeople(epoch: number, people: { participantId: string; mode: Mode }[]): void {
+    setLanguages(participantId: string, epoch: number, languages: string[]): void {
+        const current = this.lanes.get(participantId)?.epoch === epoch || (this.room?.epoch === epoch && this.room.names(participantId));
+        if (current) this.languages.set(participantId, languages);
+        else this.host.counters.inc('stale_dropped');
+    }
+
+    setRoomPeople(epoch: number, people: { participantId: string; mode: Mode; languages?: string[] }[]): void {
         if (!this.room || this.room.epoch !== epoch) {
             this.host.counters.inc('stale_dropped');
             this.host.send({ type: 'error', code: 'stale_epoch', message: 'no current room for that epoch', epoch });
             return;
         }
+        this.languages.clear();
+        for (const person of people) this.languages.set(person.participantId, person.languages ?? []);
         this.room.setPeople(people);
         // Someone no longer named, or not in a mode that listens, is no longer heard: their unfinished words go nowhere
         const heard = new Set(people.filter((person) => modeListens(person.mode)).map((person) => person.participantId));
@@ -433,7 +445,10 @@ export class Session {
         if (room.gone) return;
         const current = this.room === room;
         room.gone = true;
-        if (current) this.room = undefined;
+        if (current) {
+            this.languages.clear();
+            this.room = undefined;
+        }
         this.recognition?.interruptEpoch(room.epoch, 'lost');
         this.observer?.drop((_, epoch) => epoch === room.epoch);
         this.host.counters.inc('rooms_closed');
@@ -559,6 +574,7 @@ export class Session {
         if (room) room.gone = true;
         const lanes = [...this.lanes.values()];
         this.lanes.clear();
+        this.languages.clear();
         for (const lane of lanes) this.clearTimer(lane);
         await Promise.allSettled([...lanes.map((lane) => ((lane.gone = true), lane.stop())), ...(room ? [room.stop()] : [])]);
     }

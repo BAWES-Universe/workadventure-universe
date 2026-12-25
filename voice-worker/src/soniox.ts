@@ -3,7 +3,8 @@
 // the next answer, so what the person said so far is the final tokens followed by the latest non-final ones.
 import WebSocket from 'ws';
 import { ProviderError, type RecognitionConnector, type RecognitionSettings } from './connectors.ts';
-import type { Recognizer, RecognizerEvents } from './recognizer.ts';
+import { baseLanguage } from './kit/signIn.ts';
+import type { RecognitionToken, Recognizer, RecognizerEvents } from './recognizer.ts';
 import { termsWithin } from './terms.ts';
 
 export const SONIOX_ADAPTER = 'soniox';
@@ -43,7 +44,12 @@ export interface SonioxOptions {
     finalTimeoutMs?: number;
 }
 
+// Do not let an unsupported browser locale fail recognition. https://docs.soniox.com/stt/concepts/supported-languages
+const SUPPORTED = new Set('af sq ar az eu be bn bs bg ca zh hr cs da nl en et fi fr gl de el gu he hi hu is id it ja kn kk ko lv lt mk ms ml mr no fa pl pt pa ro ru sr sk sl es su sw sv tl ta te th tr uk ur uz vi cy'.split(' '));
+
 interface SonioxToken {
+    confidence?: unknown;
+    language?: unknown;
     text?: unknown;
     is_final?: unknown;
 }
@@ -69,9 +75,8 @@ class SonioxStream implements Recognizer {
     private readonly ws: WebSocket;
     private pending: Buffer[] = [];
     private pendingMs = 0;
-    private finalText = '';
-    private liveText = '';
-    private lastShown = '';
+    private readonly committed: RecognitionToken[] = [];
+    private current: RecognitionToken[] = [];
     private finishing = false;
     private done = false;
     private timer?: NodeJS.Timeout;
@@ -90,13 +95,15 @@ class SonioxStream implements Recognizer {
                 sample_rate: 16000,
                 num_channels: 1,
                 enable_endpoint_detection: true,
+                enable_language_identification: true,
                 max_endpoint_delay_ms: MAX_ENDPOINT_DELAY_MS,
                 ...(takesEndpointTuning(model) ? ENDPOINT_TUNING : {}),
             };
             // Names to expect, spelled as listed: "Nora" said in Arabic is written "Nora", not "نورا" (https://docs.soniox.com/stt/concepts/context)
             if (terms.length) config.context = { terms };
             // Soniox takes plain language codes ("ar"), not regional ones ("ar-KW")
-            if (settings.language) config.language_hints = [settings.language.split(/[-_]/)[0].toLowerCase()];
+            const hints = settings.language ? [baseLanguage(settings.language)] : settings.languages?.filter((code) => SUPPORTED.has(code));
+            if (hints?.length) config.language_hints = hints;
             this.ws.send(JSON.stringify(config));
             for (const chunk of this.pending) this.ws.send(chunk);
             this.pending = [];
@@ -165,7 +172,7 @@ class SonioxStream implements Recognizer {
             this.fail(new ProviderError('soniox answered with an error', message.error_code));
             return;
         }
-        let live = '';
+        const live: RecognitionToken[] = [];
         let ended = false;
         const tokens: unknown[] = Array.isArray(message.tokens) ? message.tokens : [];
         for (const item of tokens) {
@@ -174,21 +181,25 @@ class SonioxStream implements Recognizer {
             if (typeof token.text !== 'string') continue;
             if (token.text.trim() === '<end>') ended = true;
             if (!isWord(token.text)) continue;
-            if (token.is_final === true) this.finalText += token.text;
-            else live += token.text;
+            const word: RecognitionToken = { text: token.text };
+            if (typeof token.confidence === 'number' && token.confidence >= 0 && token.confidence <= 1) word.confidence = token.confidence;
+            if (typeof token.language === 'string' && /^[a-z]{2,3}$/i.test(token.language) && token.language.toLowerCase() !== 'und') word.language = baseLanguage(token.language);
+            if (token.is_final === true) this.committed.push(word);
+            else live.push(word);
         }
-        this.liveText = live;
+        const previous = this.current;
+        if (Array.isArray(message.tokens)) this.current = [...this.committed, ...live];
         if (message.finished === true) {
             this.done = true;
             this.stop();
-            this.events.final(this.heard());
+            this.events.final(this.heard(), this.current);
             return;
         }
-        const heard = this.heard();
-        if (heard && heard !== this.lastShown) {
-            this.lastShown = heard;
-            this.events.partial(heard);
-        }
+        // A revision can change confidence or language without changing the words.
+        if (previous.length !== this.current.length || previous.some((old, i) => {
+            const next = this.current[i];
+            return old.text !== next.text || old.language !== next.language || old.confidence !== next.confidence;
+        })) this.events.partial(this.heard(), this.current);
         // Soniox heard the person finish: every word before it is final. Said once; the stretch then ends with finish()
         if (ended && !this.endpointed && !this.finishing) {
             this.endpointed = true;
@@ -197,14 +208,14 @@ class SonioxStream implements Recognizer {
     }
 
     private heard(): string {
-        return (this.finalText + this.liveText).replace(/\s+/g, ' ').trim();
+        return this.current.map((token) => token.text).join('').replace(/\s+/g, ' ').trim();
     }
 
     private fail(error: ProviderError): void {
         if (this.done) return;
         this.done = true;
         this.stop();
-        this.events.failed(this.heard(), error.status === undefined ? undefined : { status: error.status });
+        this.events.failed(this.heard(), error.status === undefined ? undefined : { status: error.status }, this.current);
     }
 
     private stop(): void {

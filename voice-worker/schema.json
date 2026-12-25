@@ -6,6 +6,7 @@
   "$defs": {
     "id": { "type": "string", "minLength": 1, "maxLength": 128 },
     "ts": { "type": "number" },
+    "languages": { "type": "array", "maxItems": 5, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z]{2,3}$" } },
     "epoch": { "type": "integer", "minimum": 1, "description": "Set by the bot server each time it starts a connection with a person. Everything about that connection carries it; anything with an older epoch is stale and dropped." },
     "mode": { "enum": ["off", "listen_only", "talk", "type_and_listen", "speak_and_read"] },
     "adapter": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$", "description": "The lowercase adapter name Orbit stores, such as soniox, elevenlabs, deepgram or cartesia. A name the worker has no connector for ends that bubble's voice calls in text." },
@@ -62,7 +63,7 @@
     "lane.open": {
       "title": "bot server -> worker: a person's browser started a connection with the bot",
       "allOf": [{ "$ref": "#/$defs/base" }, { "type": "object", "required": ["type", "participantId", "epoch"],
-        "properties": { "type": { "const": "lane.open" }, "participantId": { "$ref": "#/$defs/id" }, "epoch": { "$ref": "#/$defs/epoch" }, "mode": { "$ref": "#/$defs/mode" } } }]
+        "properties": { "type": { "const": "lane.open" }, "participantId": { "$ref": "#/$defs/id" }, "epoch": { "$ref": "#/$defs/epoch" }, "mode": { "$ref": "#/$defs/mode" }, "languages": { "$ref": "#/$defs/languages" } } }]
     },
     "lane.signal": {
       "title": "either direction: setup data for one connection (offer, answer or ICE candidate)",
@@ -150,7 +151,12 @@
       "allOf": [{ "$ref": "#/$defs/base" }, { "type": "object", "required": ["type", "epoch", "people"],
         "properties": { "type": { "const": "room.people" }, "epoch": { "$ref": "#/$defs/epoch" },
           "people": { "type": "array", "maxItems": 500, "items": { "type": "object", "required": ["participantId", "mode"],
-            "properties": { "participantId": { "$ref": "#/$defs/id" }, "mode": { "$ref": "#/$defs/mode" } } } } } }]
+            "properties": { "participantId": { "$ref": "#/$defs/id" }, "mode": { "$ref": "#/$defs/mode" }, "languages": { "$ref": "#/$defs/languages" } } } } } }]
+    },
+    "recognition.languages": {
+      "title": "bot server -> worker: this person's updated language hints for subsequent turns on this path.",
+      "allOf": [{ "$ref": "#/$defs/base" }, { "type": "object", "required": ["type", "epoch", "participantId", "languages"],
+        "properties": { "type": { "const": "recognition.languages" }, "epoch": { "$ref": "#/$defs/epoch" }, "participantId": { "$ref": "#/$defs/id" }, "languages": { "$ref": "#/$defs/languages" } } }]
     },
     "recognition.terms": {
       "title": "bot server -> worker: the names the hearing should expect from now on (another voice bot came or went). Replaces the earlier list; read when the next stretch of speech opens.",
@@ -167,6 +173,11 @@
       "allOf": [{ "$ref": "#/$defs/base" }, { "type": "object", "required": ["type", "participantId", "epoch", "turnId"],
         "properties": { "type": { "const": "user.speech_started" }, "participantId": { "$ref": "#/$defs/id" }, "epoch": { "$ref": "#/$defs/epoch" }, "turnId": { "$ref": "#/$defs/id" } } }]
     },
+    "user.retracted": {
+      "title": "worker -> bot server: withdraw the private preview and any cached words. This turn can still finish.",
+      "allOf": [{ "$ref": "#/$defs/base" }, { "type": "object", "required": ["type", "participantId", "epoch", "turnId"], "not": { "required": ["text"] },
+        "properties": { "type": { "const": "user.retracted" }, "participantId": { "$ref": "#/$defs/id" }, "epoch": { "$ref": "#/$defs/epoch" }, "turnId": { "$ref": "#/$defs/id" } } }]
+    },
     "user.partial": {
       "title": "worker -> bot server: all the words heard so far in a stretch of speech, replacing the last. For that person's eyes only.",
       "allOf": [{ "$ref": "#/$defs/base" }, { "type": "object", "required": ["type", "participantId", "epoch", "turnId", "text"],
@@ -175,6 +186,7 @@
     "user.turn": {
       "title": "worker -> bot server: how a stretch of speech ended. Only `final` ever becomes a message; `lost` is offered back to the person, never sent.",
       "allOf": [{ "$ref": "#/$defs/base" }, { "type": "object", "required": ["type", "participantId", "epoch", "turnId", "outcome", "audioMs"],
+        "if": { "properties": { "outcome": { "const": "cleared" } } }, "then": { "not": { "required": ["text"] } },
         "properties": { "type": { "const": "user.turn" }, "participantId": { "$ref": "#/$defs/id" }, "epoch": { "$ref": "#/$defs/epoch" }, "turnId": { "$ref": "#/$defs/id" },
           "outcome": { "enum": ["final", "lost", "cleared"] }, "text": { "type": "string", "maxLength": 8000 },
           "reason": { "enum": ["cap", "gap", "path", "stopped", "provider"] }, "audioMs": { "type": "number", "minimum": 0 } } }]

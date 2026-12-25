@@ -559,6 +559,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     payerSplitTitle: "{listens} يستمع. {speaks} يتكلم.",
                     payerTwoKeysLine: "شركتان، وأنت تدفع للاثنتين. من يتحدث مع {bot} لا يدفع شيئًا.",
                     payerTwoKeysLineTheirs: "شركتان، و{owner} يدفع للاثنتين. من يتحدث مع {bot} لا يدفع شيئًا.",
+                    groupCheck:
+                        "في المجموعة، يتجاهل الأحاديث الجانبية ويسأل المتحدّث عند الشك. تُرسَل الكلمات إلى {company}.",
                     bothCaption: "شركة واحدة للمهمتين",
                     bothKeyCard: "يستمع ويتكلم · أنت تدفع",
                     bothKeyCardTheirs: "يستمع ويتكلم · {owner} يدفع",
