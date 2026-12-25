@@ -476,15 +476,16 @@ describe("startRequestBlockSync", () => {
         localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
         const tabs = [setup(), setup()];
         let lifted = 0;
-        for (const { state, blocks } of tabs) {
+        const watching = tabs.map(({ state, blocks }) => {
             state.set(ready([]));
-            blocks.onUnBlockStream.subscribe(() => (lifted += 1));
-        }
+            return blocks.onUnBlockStream.subscribe(() => (lifted += 1));
+        });
         for (const { blocks } of tabs) blocks.blackList("omar");
         await settle();
         await settle();
         expect(lifted).toBe(0);
         expect(tabs.map(({ blocks }) => blocks.isBlackListed("omar"))).toEqual([true, true]);
+        for (const subscription of watching) subscription.unsubscribe();
         for (const { sync } of tabs) sync.stop();
     });
 
