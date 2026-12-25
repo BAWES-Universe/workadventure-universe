@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount } from "svelte";
+    import { onDestroy, onMount } from "svelte";
     import { fly } from "svelte/transition";
     import LL from "../../../i18n/i18n-svelte";
     import { chatSheetLayoutStore } from "../../Chat/ChatSheetStore";
@@ -10,7 +10,7 @@
     import { mapEditorToolbarInUseStore, mapExplorationModeStore } from "../../Stores/MapEditorStore";
     import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
     import { mapEditorSideBarWidthStore } from "../MapEditor/MapEditorSideBarWidthStore";
-    import { IconX } from "@wa-icons";
+    import WarningCard from "./WarningCard.svelte";
 
     // Much of the app can lie over the card on a higher layer (a window, the chat sheet, a ring, a broadcast), so the
     // page is asked what is in front at the middle of the card and near its corners.
@@ -22,11 +22,23 @@
         [0.9, 0.75],
     ];
     const LOOK_EVERY_MS = 400;
+    /** How tall the card is, for what starts under it (the room editor's panel on a phone). */
+    const HEIGHT_PROPERTY = "--warning-card-height";
 
-    let card: HTMLDivElement | undefined;
+    let front: HTMLDivElement | undefined;
+    let height = 0;
+    /** All of them are on show, each with its own X, until one is left. */
+    let open = false;
 
-    $: shown = $warningMessageStore[$warningMessageStore.length - 1];
-    $: waiting = $warningMessageStore.length - 1;
+    // The newest is in front; "all" reads from it down
+    $: all = [...$warningMessageStore].reverse();
+    $: if (all.length < 2) open = false;
+    $: shown = open ? all : all.slice(0, 1);
+    $: stacked = !open && all.length > 1;
+    // The list lies over what is under it; only the single card moves anything out of its way
+    $: if (!open && height > 0) document.body.style.setProperty(HEIGHT_PROPERTY, `${height}px`);
+    // Reading the list: nothing in it clears meanwhile
+    $: warningMessageStore.hold(open);
     // On a desktop the chat floats over the start side of the game: how far in it reaches.
     $: chatEdge =
         $chatVisibilityStore && !$chatSheetLayoutStore && $chatFloatInsetStore > 0
@@ -34,27 +46,37 @@
             : 0;
 
     function isCovered(): boolean {
-        if (!card) return false;
-        const { left, top, width, height } = card.getBoundingClientRect();
+        if (!front) return false;
+        const { left, top, width, height } = front.getBoundingClientRect();
         return PLACES_TO_LOOK.some(
-            ([x, y]) => !card?.contains(document.elementFromPoint(left + width * x, top + height * y))
+            ([x, y]) => !front?.contains(document.elementFromPoint(left + width * x, top + height * y))
         );
     }
 
+    function showAll(event: Event) {
+        // A tap on the card's own buttons does what they say and nothing more
+        if (event.target instanceof Element && event.target.closest("button:not(.warning-stack-more)")) return;
+        if (all.length > 1) open = true;
+    }
+
     onMount(() => {
-        const look = () => warningMessageStore.hold(isCovered());
+        const look = () => warningMessageStore.hold(open || isCovered());
         const timer = setInterval(look, LOOK_EVERY_MS);
         return () => {
             clearInterval(timer);
             warningMessageStore.hold(false);
         };
     });
+
+    onDestroy(() => document.body.style.removeProperty(HEIGHT_PROPERTY));
 </script>
 
-{#if shown}
+{#if all.length > 0}
     <div
-        bind:this={card}
+        bind:offsetHeight={height}
         class="warning-toast"
+        class:warning-toast-open={open}
+        class:warning-toast-stacked={stacked}
         class:warning-toast-phone={$mobileLayoutStore}
         class:warning-toast-editing={$mapEditorToolbarInUseStore}
         class:warning-toast-looking={$mapExplorationModeStore}
@@ -66,19 +88,32 @@
         transition:fly={{ y: -80, duration: 300 }}
         data-testid="warning-toast"
     >
-        <span class="warning-toast-icon" aria-hidden="true">⚠️</span>
-        <div class="warning-toast-message" role="alert" data-testid="warning-toast-message">{shown.message}</div>
-        {#if waiting > 0}
-            <span class="warning-toast-count" dir="ltr" data-testid="warning-toast-count">+{waiting}</span>
+        {#each shown as warning, index (warning.id)}
+            {#if index === 0}
+                <!-- The keyboard's way to the others is the button peeking out under the card -->
+                <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+                <div class="warning-front" class:warning-front-tappable={stacked} bind:this={front} on:click={showAll}>
+                    <WarningCard {warning} alert />
+                </div>
+            {:else}
+                <WarningCard {warning} />
+            {/if}
+        {/each}
+        {#if stacked}
+            <button
+                type="button"
+                class="warning-stack-more"
+                aria-label={$LL.warning.card.showAll({ count: all.length })}
+                data-testid="warning-toast-more"
+                on:click={showAll}
+            />
+        {:else if open}
+            <button
+                type="button"
+                class="warning-stack-clear"
+                data-testid="warning-toast-clear"
+                on:click={() => warningMessageStore.clearAll()}>{$LL.warning.card.clearAll()}</button
+            >
         {/if}
-        <button
-            type="button"
-            class="warning-toast-close"
-            aria-label={$LL.actionbar.close()}
-            data-testid="warning-toast-close"
-            on:click={() => shown && warningMessageStore.close(shown.id)}
-        >
-            <IconX font-size="18" aria-hidden="true" />
-        </button>
     </div>
 {/if}

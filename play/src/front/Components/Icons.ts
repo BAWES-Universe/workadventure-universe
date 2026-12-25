@@ -241,3 +241,5 @@ export { default as IconBolt } from "~icons/tabler/bolt";
 export { default as IconTargetArrow } from "~icons/tabler/target-arrow";
 export { default as IconCalendarRepeat } from "~icons/tabler/calendar-repeat";
 export { default as IconRadar } from "~icons/tabler/radar";
+export { default as IconPencilOff } from "~icons/tabler/pencil-off";
+export { default as IconFileOff } from "~icons/tabler/file-off";

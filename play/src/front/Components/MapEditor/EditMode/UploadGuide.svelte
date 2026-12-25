@@ -304,7 +304,11 @@
             .catch((e) => {
                 console.error(e);
                 if (closed) return;
-                warningMessageStore.addWarningMessage($LL.mapEditor.editNotSaved(), { stays: true });
+                warningMessageStore.addWarningMessage($LL.warning.card.notSavedDetail(), {
+                    title: $LL.warning.card.notSaved(),
+                    icon: "edit",
+                    stays: true,
+                });
             })
             .finally(() => {
                 checking = false;

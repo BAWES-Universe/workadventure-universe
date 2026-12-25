@@ -146,7 +146,13 @@ export function watchCameraForStalls(rawLocalStreamStore: Readable<LocalStreamSt
         } else if (action === "give_up") {
             console.warn("The camera still delivers no frame after a restart: turning it off");
             requestedCameraState.disableWebcam();
-            warningMessageStore.addWarningMessage(get(LL).warning.cameraStalled(), { stays: true });
+            const words = get(LL).warning.card;
+            warningMessageStore.addWarningMessage(words.cameraStoppedDetail(), {
+                title: words.cameraStopped(),
+                icon: "camera",
+                action: { label: words.turnOn(), run: () => requestedCameraState.enableWebcam() },
+                stays: true,
+            });
         }
     };
 

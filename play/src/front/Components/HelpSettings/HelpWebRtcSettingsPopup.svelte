@@ -32,9 +32,12 @@
         if (notAskAgainValue === "true") {
             // Close this popup but show warning message
             // Only a relay that failed stays on the card: one that is just slow to answer may still do so
+            const failed = $helpWebRtcSettingsVisibleStore === "error";
             warningMessageStore.addWarningMessage($LL.camera.webrtc.content(), {
                 id: VIDEO_RELAY_WARNING_ID,
-                stays: $helpWebRtcSettingsVisibleStore === "error",
+                title: failed ? $LL.warning.card.callsMayFail() : undefined,
+                icon: "call",
+                stays: failed,
             });
             close();
         }

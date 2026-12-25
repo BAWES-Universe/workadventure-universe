@@ -74,26 +74,51 @@ describe("the warning card", () => {
 
     const part = (name: string) => document.querySelector<HTMLElement>(`[data-testid="${name}"]`);
 
-    it("shows one warning with how many more wait, and the X moves on to the next", async () => {
+    const lines = () =>
+        [...document.querySelectorAll('[data-testid="warning-toast-message"]')].map((line) => line.textContent?.trim());
+
+    it("shows the newest with the others stacked under it, and the X moves on to the next", async () => {
         warningMessageStore.addWarningMessage("camera off", { stays: true });
         mount();
-        warningMessageStore.addWarningMessage("change not saved", { stays: true });
-        warningMessageStore.addWarningMessage("voice note not sent", { stays: true });
+        warningMessageStore.addWarningMessage("change not saved", { title: "Not saved", stays: true });
         await tick();
 
         expect(document.querySelectorAll('[data-testid="warning-toast"]')).toHaveLength(1);
-        expect(part("warning-toast-message")?.textContent).toBe("voice note not sent");
-        expect(part("warning-toast-count")?.textContent).toBe("+2");
+        expect(lines()).toEqual(["change not saved"]);
+        expect(part("warning-toast-title")?.textContent).toBe("Not saved");
+        expect(part("warning-toast-more")).not.toBeNull();
 
         part("warning-toast-close")?.click();
         await tick();
-        expect(part("warning-toast-message")?.textContent).toBe("change not saved");
-        expect(part("warning-toast-count")?.textContent).toBe("+1");
+        expect(lines()).toEqual(["camera off"]);
+        expect(part("warning-toast-title")).toBeNull();
+        expect(part("warning-toast-more")).toBeNull();
+    });
 
-        part("warning-toast-close")?.click();
+    it("shows them all on a tap, newest first, and clears them all", async () => {
+        warningMessageStore.addWarningMessage("camera off", { stays: true });
+        warningMessageStore.addWarningMessage("change not saved", { stays: true });
+        mount();
+
+        part("warning-toast-more")?.click();
         await tick();
-        expect(part("warning-toast-message")?.textContent).toBe("camera off");
-        expect(part("warning-toast-count")).toBeNull();
+        expect(lines()).toEqual(["change not saved", "camera off"]);
+
+        part("warning-toast-clear")?.click();
+        await tick();
+        expect(get(warningMessageStore)).toHaveLength(0);
+    });
+
+    it("does what the card's button says and takes the warning away, without opening the others", async () => {
+        const run = vi.fn();
+        warningMessageStore.addWarningMessage("older", { stays: true });
+        warningMessageStore.addWarningMessage("no pictures", { action: { label: "Turn on", run }, stays: true });
+        mount();
+
+        part("warning-toast-action")?.click();
+        await tick();
+        expect(run).toHaveBeenCalledOnce();
+        expect(lines()).toEqual(["older"]);
     });
 
     it("moves under the room editor's top bar, over its layer, while editing on a phone", async () => {

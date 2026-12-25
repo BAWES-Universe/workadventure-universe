@@ -290,7 +290,9 @@
     /* A warning card takes that place on a phone (not one held sideways: see warning-toast.scss). */
     @media (min-height: 501px), (max-width: 559px) {
         :global(body:has(.warning-toast-editing)) .em-phone .em-hint-top {
-            top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 150px);
+            top: calc(
+                max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 84px + var(--warning-card-height, 68px)
+            );
         }
     }
     /* Delete: the "Tap again" / "Click to remove" hint and the Undo toast share the middle of the bottom edge. */

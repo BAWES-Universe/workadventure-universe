@@ -529,6 +529,14 @@
     $: firstFillPending = !proximityRoom && !initialLoadDone;
     $: showLoading = !proximityRoom && (!initialLoadDone || ($isLoadingMessages && $messages.length === 0));
 
+    function saySignInBlocked() {
+        warningMessageStore.addWarningMessage($LL.warning.card.signInBlockedDetail(), {
+            title: $LL.warning.card.signInBlocked(),
+            icon: "signIn",
+            stays: true,
+        });
+    }
+
     // A direct chat with a bot shows the bot's state under its name and in the message box. The state comes from the bot
     // server. The bot's account being out of the room does not mean it was deleted: it also leaves when it declines an
     // invite (resting, not ready, no access). So the chat closes only when the state, or the bot's own goodbye note, says
@@ -887,22 +895,32 @@
                 if (result === "connected") closeBrickCard(tappedKey);
                 // Connected and let use it, but the Brick could not be told to carry on: said, and only that is left to ask
                 else if (result === "not_resumed") {
-                    warningMessageStore.addWarningMessage(text.couldNotResume({ name: offer.name }), { stays: true });
+                    warningMessageStore.addWarningMessage($LL.warning.card.appResumeDetail(), {
+                        title: $LL.warning.card.appConnected({ name: offer.name }),
+                        icon: "app",
+                        stays: true,
+                    });
                     closeBrickCard(tappedKey);
                 } else if (result === "stopped")
                     warningMessageStore.addWarningMessage(text.signInStopped({ name: offer.name }));
                 else if (result === "unchecked")
                     warningMessageStore.addWarningMessage(text.signInUnchecked({ name: offer.name }));
-                else if (result === "blocked")
-                    warningMessageStore.addWarningMessage(text.signInBlocked(), { stays: true });
-                else warningMessageStore.addWarningMessage(text.couldNotLet({ name: offer.name }), { stays: true });
+                else if (result === "blocked") saySignInBlocked();
+                else {
+                    warningMessageStore.addWarningMessage($LL.warning.card.appNotLetDetail(), {
+                        title: $LL.warning.card.appConnected({ name: offer.name }),
+                        icon: "app",
+                        action: { label: $LL.warning.card.openApps(), run: () => openAppsPage() },
+                        stays: true,
+                    });
+                }
                 // Connected but not let: the card goes, the Apps page is where to finish
                 if (result === "not_let") closeBrickCard(tappedKey);
                 return true;
             })
             .catch((error: unknown) => {
                 console.error("Could not connect an App from a card", error);
-                warningMessageStore.addWarningMessage(text.signInBlocked(), { stays: true });
+                saySignInBlocked();
                 return true;
             })
             .finally(() => {

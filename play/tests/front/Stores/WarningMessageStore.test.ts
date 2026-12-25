@@ -90,4 +90,13 @@ describe("the warnings waiting on the card", () => {
         vi.advanceTimersByTime(ROUTINE_WARNING_MS * 3);
         expect(messages()).toEqual(["no access"]);
     });
+
+    it("keeps two that share a line under different titles", () => {
+        warningMessageStore.addWarningMessage("Ask it again.", { title: "Linear is connected" });
+        warningMessageStore.addWarningMessage("Ask it again.", { title: "Gmail is connected" });
+        expect(get(warningMessageStore).map((warning) => warning.title)).toEqual([
+            "Linear is connected",
+            "Gmail is connected",
+        ]);
+    });
 });
