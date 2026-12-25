@@ -331,8 +331,9 @@ describe("a long job", () => {
             },
         };
         const clock = { now: 1_000 };
-        const server = () => new ChatAccountJobs(records, { beatMs: 5, staleMs: 100, now: () => clock.now });
-        return { notes, server, clock };
+        const server = (settleMs = 0) =>
+            new ChatAccountJobs(records, { beatMs: 5, staleMs: 100, settleMs, now: () => clock.now });
+        return { notes, records, server, clock };
     }
 
     function held() {
@@ -375,6 +376,51 @@ describe("a long job", () => {
         const work = held().work;
         await Promise.all([server().ask("a", work), server().ask("a", work)]);
         expect(work).toHaveBeenCalledTimes(1);
+    });
+
+    it("is started once when the second server looked before the first had noted it, and noted its own after", async () => {
+        const { server, records, notes } = shared();
+        const { work, finish } = held();
+        let late = () => {};
+        await server(30).ask("a", work);
+        // The second one read "nobody" before that, and its note takes longer
+        let looked = false;
+        records.read = (key) => {
+            const found = looked ? notes.get(key) : undefined;
+            looked = true;
+            return Promise.resolve(found);
+        };
+        records.write = (key, note) =>
+            new Promise<void>((resolve) => {
+                late = () => {
+                    if (note) notes.set(key, note);
+                    resolve();
+                };
+            });
+        const second = server(30).ask("a", work);
+        await tick();
+        late();
+        expect(await second).toBe("working");
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 80);
+        });
+        expect(work).toHaveBeenCalledTimes(1);
+        finish();
+        await tick();
+    });
+
+    it("leaves the note alone once another server has taken the job over", async () => {
+        const { server, notes, clock } = shared();
+        const { work, finish } = held();
+        await server().ask("a", work);
+        const theirs: JobRecord = { state: "working", owner: "other", beat: clock.now };
+        notes.set("a", theirs);
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 20);
+        });
+        finish();
+        await tick();
+        expect(notes.get("a")).toEqual(theirs);
     });
 
     it("is taken over once the server doing it has gone quiet, and not before", async () => {

@@ -674,6 +674,13 @@ export function chatJobRecords(call: ChatServerCall): JobRecords {
 /** How often a running job says so, and after how long of silence another server takes it over. */
 const BEAT_MS = 30_000;
 const STALE_MS = 4 * BEAT_MS;
+/** The chat server has no "only if nobody has": a claim made at the same moment shows by then, and the last one noted stands. */
+const SETTLE_MS = 3_000;
+
+const pause = (ms: number) =>
+    new Promise<void>((resolve) => {
+        setTimeout(resolve, ms);
+    });
 
 /**
  * Closing an account can take minutes, longer than a request should wait: it runs here, and Orbit asks again until it is
@@ -687,9 +694,10 @@ export class ChatAccountJobs {
 
     constructor(
         private readonly records: JobRecords,
-        private readonly options: { beatMs: number; staleMs: number; now: () => number } = {
+        private readonly options: { beatMs: number; staleMs: number; settleMs: number; now: () => number } = {
             beatMs: BEAT_MS,
             staleMs: STALE_MS,
+            settleMs: SETTLE_MS,
             now: () => Date.now(),
         }
     ) {}
@@ -710,7 +718,7 @@ export class ChatAccountJobs {
         try {
             await this.records.write(key, this.note("working"));
             // Another server claimed it at the same moment, and noted it last: it is theirs
-            if ((await this.records.read(key))?.owner !== this.owner) {
+            if (!(await this.isMine(key))) {
                 this.running.delete(key);
                 return "working";
             }
@@ -725,6 +733,10 @@ export class ChatAccountJobs {
         return "working";
     }
 
+    private async isMine(key: string): Promise<boolean> {
+        return (await this.records.read(key))?.owner === this.owner;
+    }
+
     private note(state: JobRecord["state"], error?: unknown): JobRecord {
         return {
             state,
@@ -736,9 +748,25 @@ export class ChatAccountJobs {
     }
 
     private async run(key: string, work: () => Promise<void>): Promise<void> {
+        try {
+            if (this.options.settleMs > 0) {
+                await pause(this.options.settleMs);
+                if (!(await this.isMine(key))) return;
+            }
+            await this.doAndNote(key, work);
+        } finally {
+            this.running.delete(key);
+        }
+    }
+
+    private async doAndNote(key: string, work: () => Promise<void>): Promise<void> {
+        // One after another, so an earlier one never lands on a later one. Taken over by another server, it is theirs to note
         let beating: Promise<void> = Promise.resolve();
+        const noteIfMine = async (job: JobRecord) => {
+            if (await this.isMine(key)) await this.records.write(key, job);
+        };
         const beat = setInterval(() => {
-            beating = this.records.write(key, this.note("working")).catch(() => {});
+            beating = beating.then(() => noteIfMine(this.note("working"))).catch(() => {});
         }, this.options.beatMs);
         let ended: JobRecord;
         try {
@@ -749,12 +777,8 @@ export class ChatAccountJobs {
         } finally {
             clearInterval(beat);
         }
-        try {
-            // A beat on its way must not land on top of the end
-            await beating;
-            await this.records.write(key, ended);
-        } finally {
-            this.running.delete(key);
-        }
+        // A beat on its way must not land on top of the end
+        await beating;
+        await noteIfMine(ended);
     }
 }
