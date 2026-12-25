@@ -148,6 +148,8 @@ export interface DmReplyHooks {
     pointedArtifactIds?: string[];
     /** A line from the system about something the person did (a card they tapped), not words they typed: nothing is learned about them from it. */
     note?: boolean;
+    /** Set by this service: several messages that waited are answered as one, so none of them alone can be a request to another Brick (game #2277). */
+    joined?: boolean;
     /** The line is about the person's own file (a file card's result names it): the reply, and the history that keeps it, are held to the same room check as one made from a file review's notes. */
     namesFile?: boolean;
     /** The App the person just connected from a Brick's card (game #2001): the reply's steps line starts with "Connected {name}". */
@@ -190,6 +192,8 @@ export interface DmReply {
     cards?: ReplyCardsToSend;
     /** The person reached a reply limit (#1159): no AI was called, and the game shows the fixed card instead. */
     replyLimit?: ReplyLimitReached;
+    /** The request to another of their Bricks this reply made (game #2277): the message carries it, so the game draws the job card. */
+    work?: string;
     /** The text is a Brick's fixed "what I can do" (#1995): the game shows its ideas to tap with it. */
     ideas?: boolean;
     /** What this turn did about Bricks (#1996): Bricks it made go with the text, a suggestion goes out as a card after it. */
@@ -247,6 +251,32 @@ const RESTING_PROMPT =
 
 /** Chats whose last files are remembered for telling a message tried again from a new one. */
 const MAX_LAST_FILES = 500;
+
+/**
+ * The owner's own words in the one message being answered and the text of the files sent with it (game #2277). Nothing for a
+ * guest, for a line the system wrote or a card that was tapped, or for several messages answered as one. Words somebody else
+ * wrote (a forwarded message) are never part of the request.
+ */
+function workRequestOf(
+    text: string,
+    attachments: DmAttachment[],
+    read: Map<string, ParsedFile | null>,
+    person: DmPerson,
+    hooks: DmReplyHooks
+): { instruction: string; files: { id: string; name: string; text: string }[] } | undefined {
+    if (person.isGuest || !hooks.roomId || !hooks.eventId) return undefined;
+    if (hooks.note || hooks.joined || hooks.namesFile || hooks.starter || hooks.makeOffered || hooks.connectedApp || hooks.newJobAsked) return undefined;
+    // A voice note's words are the owner's own: the mark in front of them is ours
+    const instruction = withoutForwardedMaterial(text).replace(/^\[Voice note\] /, '').trim();
+    if (!instruction) return undefined;
+    const files = attachments.flatMap((file, index) => {
+        const parsed = read.get(file.url);
+        if (!parsed?.text || (parsed.type !== 'text' && parsed.type !== 'document')) return [];
+        const note = parsed.truncated ? '\n[Only the start of this file is here.]' : '';
+        return [{ id: `file-${index + 1}`, name: file.name || `file-${index + 1}`, text: `${parsed.text}${note}` }];
+    });
+    return { instruction, files };
+}
 
 export class DmReplyService extends BaseBehavior {
     private queues = new Map<string, Promise<unknown>>();
@@ -387,7 +417,8 @@ export class DmReplyService extends BaseBehavior {
             .then(() => {
                 if (this.waiting.get(key) === batch) this.waiting.delete(key);
                 const pointedArtifactIds = [...new Set(batch.pointed)];
-                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, pointedArtifactIds.length ? { ...hooks, pointedArtifactIds } : hooks);
+                const asked = { ...hooks, ...(pointedArtifactIds.length ? { pointedArtifactIds } : {}), ...(batch.texts.length > 1 ? { joined: true } : {}) };
+                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, asked);
             });
         batch.answer = next.catch(() => null);
         // Words that come after a file wait behind the file, never in a batch from before it
@@ -659,6 +690,10 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
+            // What a request to another Brick may be made from: this message alone. Whatever the last reply made is not this one's
+            turnMemory.workRequest = workRequestOf(text, attachments, read, person, hooks);
+            delete turnMemory.workTurn;
+            delete turnMemory.pendingWork;
             // Only this turn's reply: a card pointed at earlier is not pointed at again by the next message
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
@@ -931,6 +966,8 @@ export class DmReplyService extends BaseBehavior {
         const pendingCards = playerMemory?.pendingCards;
         if (playerMemory) delete playerMemory.pendingCards;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
+        const work = playerMemory?.pendingWork;
+        if (playerMemory) delete playerMemory.pendingWork;
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
         // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
         // take it from the one value, so what the person sees, what a yes starts and what a tap starts are the same words (CodeRabbit on c28ac7de)
@@ -1004,6 +1041,7 @@ export class DmReplyService extends BaseBehavior {
             ...(replyText.trim() ? {} : silent),
             ...(roomLink ? { roomLink } : {}),
             ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
+            ...(work ? { work } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
@@ -1016,6 +1054,19 @@ export class DmReplyService extends BaseBehavior {
             ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
             ...(githubAccess ? { githubAccess } : {}),
         };
+    }
+
+    /** What a Brick said by itself about a request it passed to another Brick (game #2277): kept like any answer of this chat. */
+    async keepSaid(botId: string, matrixUserId: string, userId: string, words: string): Promise<void> {
+        const memory = this.conversationMemory;
+        if (!memory) return;
+        const playerId = this.playerIdFor(matrixUserId);
+        await this.ensureMemoriesLoaded(botId);
+        const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
+        withUuid.setUserUuid?.(botId, playerId, userId, true);
+        memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
+        // A first message creates the memory after the uuid was set, so it is named again
+        if (memory.getMemory(botId, playerId)?.userUuid !== userId) withUuid.setUserUuid?.(botId, playerId, userId, true);
     }
 
     /** Why the reply that just failed did, when it ran on the person's own key; nothing otherwise (read once). */
