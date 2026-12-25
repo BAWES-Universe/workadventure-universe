@@ -47,7 +47,7 @@ export interface NoteHearingService {
      * to the provider ("Listening…"), never for a note refused before that. A `reply-limit` failure means the person's replies are
      * used up: nothing was heard, and the usual limit card is for the reply path to show.
      */
-    hear(botId: string, messageId: string, clip: Clip, sender?: { userId?: string; isGuest?: boolean }, onStart?: () => void): Promise<TurnHeard>;
+    hear(botId: string, messageId: string, clip: Clip, sender?: { userId?: string; isGuest?: boolean; roomUrl?: string }, onStart?: () => void): Promise<TurnHeard>;
     /**
      * Whether this bot hears voice notes now. With an Orbit that has voice notes for every bot: whenever Orbit's hearing answer has a
      * provider this server can send a file to, whatever the bot's Voice switch says. With an Orbit from before: only while the bot's
@@ -173,7 +173,7 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
             } catch {
                 source = undefined;
             }
-            const who: NoteSender = { userId: sender.userId, ...(sender.isGuest !== undefined ? { isGuest: sender.isGuest } : {}), ...(source ? { source } : {}) };
+            const who: NoteSender = { userId: sender.userId, ...(sender.isGuest !== undefined ? { isGuest: sender.isGuest } : {}), ...(source ? { source } : {}), ...(sender.roomUrl ? { roomUrl: sender.roomUrl } : {}) };
             return turns.hear(botId, messageId, clip, who, onStart);
         },
         canHear: async (botId) => {

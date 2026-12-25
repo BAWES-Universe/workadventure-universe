@@ -2534,7 +2534,7 @@ export class BotClient {
      * Show one person, and only them, the fixed card for a reply limit they reached (#1159). Sent as a private event
      * to that person in the bot's nearby chat; the pusher passes it on only when a bot sends it.
      */
-    sendReplyLimitCard(spaceName: string, playerId: number, card: { limit: string; resetsAt: string; who: string }): void {
+    sendReplyLimitCard(spaceName: string, playerId: number, card: { limit: string; resetsAt: string; who: string; team?: boolean; ownKey?: boolean }): void {
         // The person's own id in this space (in a call, the caller's, not the bot's call-only one)
         const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
         if (!receiverUserId) return;
@@ -2547,7 +2547,7 @@ export class BotClient {
                     spaceEvent: {
                         event: {
                             $case: 'botReplyLimit',
-                            botReplyLimit: { ...card, botId: this.config.botId, botName: this.config.name },
+                            botReplyLimit: { ...card, team: card.team === true, ownKey: card.ownKey === true, botId: this.config.botId, botName: this.config.name },
                         },
                     },
                 },
@@ -2943,7 +2943,7 @@ export class BotClient {
                 filename: spaceMessage.fileName ?? 'Voice message',
                 ...(spaceMessage.voiceDurationMs ? { seconds: spaceMessage.voiceDurationMs / 1000 } : {}),
             },
-            sender,
+            { ...sender, roomUrl: this.config.roomUrl },
             // "Listening…" once the note is on its way to be heard; never for a note refused before that
             () => this.sendTranscript(spaceName, note, 'listening')
         );

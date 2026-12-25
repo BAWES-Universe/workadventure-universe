@@ -235,7 +235,7 @@ export function replyLimitContent(limit: ReplyLimitReached, botName: string): Re
     return {
         msgtype: 'm.notice',
         body: `${title} ${botName} answers you again at ${time}.`,
-        [REPLY_LIMIT_KEY]: { limit: limit.limit, resetsAt: limit.resetsAt, who: limit.who },
+        [REPLY_LIMIT_KEY]: { limit: limit.limit, resetsAt: limit.resetsAt, who: limit.who, ...(limit.team ? { team: true } : {}), ...(limit.ownKey ? { ownKey: true } : {}) },
     };
 }
 

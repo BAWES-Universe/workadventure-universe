@@ -98,11 +98,25 @@ export function readAsJoined(text: string): string {
     return fold(text.normalize('NFKC').replace(HIDDEN, ''));
 }
 
-const plain = (value: unknown, max: number, oneLine = true): string | null => {
+export const plain = (value: unknown, max: number, oneLine = true): string | null => {
     if (typeof value !== 'string') return null;
     // A name, a job or a place is one line of the card: a line break in it is a space
     const cleaned = (oneLine ? value.replace(/\s+/g, ' ') : value).replace(UNSAFE, ' ');
     const text = (oneLine ? cleaned.replace(/ {2,}/g, ' ') : cleaned).trim();
+    return text && text.length <= max ? text : null;
+};
+
+// What ordinary writing carries and `plain` would space out: the joiners inside an emoji or a word, and the direction marks of
+// Arabic and Hebrew. Overrides and isolates, which can turn a line's order around, still come out
+const UNSAFE_IN_WRITING = new RegExp(
+    '[' + '\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f' + [0x200b, 0x2028, 0x2029, 0xfeff].map((code) => String.fromCharCode(code)).join('') + String.fromCharCode(0x202a) + '-' + String.fromCharCode(0x202e) + String.fromCharCode(0x2066) + '-' + String.fromCharCode(0x2069) + ']',
+    'g'
+);
+
+/** A text of several lines that is saved as the person wrote it: `plain`, keeping what their own writing needs. */
+export const written = (value: unknown, max: number): string | null => {
+    if (typeof value !== 'string') return null;
+    const text = value.replace(UNSAFE_IN_WRITING, ' ').trim();
     return text && text.length <= max ? text : null;
 };
 

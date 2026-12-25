@@ -339,19 +339,21 @@ describe('a Brick card reply on Matrix', () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
         client.sendMessage.mockResolvedValue('$words');
         await bridge.onEvent(invite());
-        (bridge as any).cardPicturesBudgetMs = 2_000;
+        // Roomy on purpose: the uploads before the last look get what is left of it, and on a busy runner a stall of a second or two
+        // used to leave them nothing, so no picture was stored and the last look was never reached
+        (bridge as any).cardPicturesBudgetMs = 6_000;
         const real = (bridge as any).isOnlyTheTwoOf.bind(bridge);
         let calls = 0;
         (bridge as any).isOnlyTheTwoOf = async (...args: unknown[]) => {
             // the first look, and the one before each upload, are quick; the last one, right before the event, is not
             if (++calls <= 3) return real(...args);
-            await new Promise((resolve) => setTimeout(resolve, 3_500));
+            await new Promise((resolve) => setTimeout(resolve, 7_500));
             return real(...args);
         };
         const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
         try {
             await bridge.onEvent(message('lamps?'));
-            await vi.waitFor(() => expect(log.mock.calls.some((call) => String(call[0]) === '[ReplyCards] picture_refused:budget')).toBe(true), { timeout: 4_000 });
+            await vi.waitFor(() => expect(log.mock.calls.some((call) => String(call[0]) === '[ReplyCards] picture_refused:budget')).toBe(true), { timeout: 8_000 });
             await new Promise((resolve) => setTimeout(resolve, 2_000));
         } finally {
             log.mockRestore();
@@ -359,7 +361,7 @@ describe('a Brick card reply on Matrix', () => {
         expect(calls).toBe(4);
         expect(client.uploadMedia).toHaveBeenCalledTimes(2);
         expect(pictureEvents()).toHaveLength(0);
-    }, 15_000);
+    }, 20_000);
 
     it('sends no event when someone joined after the pictures were stored and before the event went out', async () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];

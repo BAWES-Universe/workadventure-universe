@@ -42,6 +42,14 @@ vi.mock("../../../src/front/Chat/Bricks/GuestBrickStore", () => ({ guestBrickEnt
 vi.mock("../../../src/front/Chat/Bricks/GuestBrickSignIn.svelte", async () => ({
     default: (await import("./stubs/Empty.svelte")).default,
 }));
+// The invitations to shared Bricks that wait for the person
+const team = vi.hoisted(() => ({ set: undefined as unknown as (invites: unknown[]) => void }));
+vi.mock("../../../src/front/Chat/Bricks/MyBricksStore", async () => {
+    const { writable: w } = await import("svelte/store");
+    const store = w<{ invites: unknown[] }>({ invites: [] });
+    team.set = (invites) => store.set({ invites });
+    return { myTeamBricksStore: store };
+});
 // Every text is "": the test reads the buttons by their test ids.
 vi.mock("../../../src/i18n/i18n-svelte", () => {
     const deep = (): unknown => new Proxy(() => "", { get: () => deep() });
@@ -79,6 +87,16 @@ describe("InviteFooter link (#1066)", () => {
     afterEach(() => {
         component.$destroy();
         document.body.innerHTML = "";
+        team.set([]);
+    });
+
+    it("counts the invitations to shared Bricks on the Bricks button", async () => {
+        component = new InviteFooter({ target: document.body });
+        await tick();
+        expect(document.querySelector('[data-testid="chatBricksInvites"]')).toBeNull();
+        team.set([{}, {}]);
+        await tick();
+        expect(byTestId("chatBricksInvites").textContent).toBe("2");
     });
 
     it("shows where the player stands when the panel opens", async () => {

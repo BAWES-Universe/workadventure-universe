@@ -107,6 +107,24 @@ describe('PersistentMemory: memory follows the person across the map and direct 
         expect(lines.at(-1)).toBe('on the map');
     });
 
+    it('cuts nothing from someone whose own limits read more than the bot does, when they open another chat', () => {
+        memory.setUserUuid(BOT, MAP_PLAYER, UUID, true);
+        memory.addMessage(BOT, MAP_PLAYER, 'line 0', 'person', 'bubble-space');
+        memory.getMemory(BOT, MAP_PLAYER)!.replyLimits = { messages: 200 } as never;
+        for (let i = 1; i < 80; i++) {
+            vi.advanceTimersByTime(1000);
+            memory.addMessage(BOT, MAP_PLAYER, `line ${i}`, 'person', 'bubble-space');
+        }
+
+        vi.advanceTimersByTime(60_000);
+        memory.setUserUuid(BOT, DM_PLAYER, UUID, true);
+
+        expect(history(memory, DM_PLAYER)).toHaveLength(80);
+        expect(memory.windowFor(BOT, DM_PLAYER)).toBe(200);
+        expect(memory.getMemory(BOT, DM_PLAYER)!.hadReplyLimits).toBe(true);
+        expect(memory.windowFor(BOT)).toBe(20);
+    });
+
     it('brings in every other chat of the person, not only the newest', () => {
         const OTHER_TAB = 8;
         // Two tabs open at once, each with its own chat

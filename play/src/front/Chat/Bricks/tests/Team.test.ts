@@ -1,0 +1,264 @@
+// @vitest-environment jsdom
+import { tick } from "svelte";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({
+    getBrickPeople: vi.fn(),
+    getBrickCandidates: vi.fn(),
+    addBrickPeople: vi.fn(),
+    changeBrickPart: vi.fn(),
+    removeBrickPerson: vi.fn(),
+    removeBrickUniverse: vi.fn(),
+    leaveBrick: vi.fn(),
+    keepBrick: vi.fn(),
+    setMyBrickKey: vi.fn(),
+    reload: vi.fn(),
+    canOpenOrbit: vi.fn(() => true),
+    openOrbitPage: vi.fn(),
+}));
+vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: api }));
+vi.mock("../MyBricksStore", () => ({ reloadAfterTeamChange: api.reload }));
+vi.mock("../../../external-modules/admin-api/index", () => ({
+    canOpenOrbit: api.canOpenOrbit,
+    openOrbitPage: api.openOrbitPage,
+}));
+// The test build of Svelte leaves onMount out: the internal one runs it, as the game does
+// eslint-disable-next-line svelte/no-svelte-internal
+vi.mock("svelte", async () => await import("svelte/internal"));
+// A WOKA is drawn on a canvas, which this test environment has none of
+vi.mock(
+    "../../../Components/Input/MemberWoka.svelte",
+    async () => await import("../../../external-modules/bots/components/testStub.svelte")
+);
+vi.mock("../../../Stores/MobileLayoutStore", async () => {
+    const store = await import("svelte/store");
+    return { mobileLayoutStore: store.writable(true) };
+});
+vi.mock("../../../Stores/MapEditorStore", async () => {
+    const store = await import("svelte/store");
+    return { mapEditorVisibilityStore: store.writable(false) };
+});
+
+import { loadLocale } from "../../../../i18n/i18n-util.sync";
+import { setLocale } from "../../../../i18n/i18n-svelte";
+import PeoplePage from "../Team/PeoplePage.svelte";
+import { parseTeamLists } from "../Team/Team";
+
+const BRICK = "0b7c1d2e-1111-4222-8333-944455556666";
+const person = (name: string, over: Record<string, unknown> = {}) => ({
+    uuid: `u-${name.toLowerCase()}`,
+    name,
+    characterTextures: [],
+    part: "uses",
+    holder: false,
+    you: false,
+    invited: false,
+    askedToHold: false,
+    ...over,
+});
+const view = (you: string, people: unknown[], over: Record<string, unknown> = {}) => ({
+    brick: { id: BRICK, name: "Social Brick", characterTextureId: null },
+    you,
+    people,
+    teams: [],
+    needsSuccessor: false,
+    ...over,
+});
+
+async function settle(): Promise<void> {
+    for (let i = 0; i < 3; i++) {
+        // eslint-disable-next-line no-await-in-loop
+        await tick();
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 0);
+        });
+    }
+    await tick();
+}
+
+describe("a Brick a team shares: the lists", () => {
+    it("reads them strictly: a row with no id or name is left out, and anything unknown only uses it", () => {
+        const lists = parseTeamLists({
+            shared: [{ id: "a", name: "Social Brick", part: "owns", people: 0 }, { name: "no id" }],
+            invites: "nothing",
+            former: [{ id: "b" }],
+            ownShared: { a: 3, b: -1, c: "4" },
+        });
+        expect(lists.shared).toEqual([expect.objectContaining({ id: "a", part: "uses", people: 2 })]);
+        expect(lists.invites).toEqual([]);
+        expect(lists.former).toEqual([]);
+        expect([...lists.ownShared]).toEqual([["a", 3]]);
+    });
+});
+
+describe("a Brick a team shares: its people", () => {
+    let target: HTMLElement;
+    let page: { $destroy: () => void } | undefined;
+    const onLeft = vi.fn();
+
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        api.reload.mockResolvedValue(undefined);
+        api.getBrickCandidates.mockResolvedValue({
+            people: [{ uuid: "u-sara", name: "Sara", friend: true, universe: null, characterTextures: [] }],
+            universes: [{ universeId: "uni-1", name: "Sunset Studio" }],
+        });
+    });
+
+    afterEach(() => {
+        page?.$destroy();
+        page = undefined;
+        document.body.innerHTML = "";
+    });
+
+    async function open(answer: unknown) {
+        api.getBrickPeople.mockResolvedValue(answer);
+        target = document.body.appendChild(document.createElement("div"));
+        page = new PeoplePage({
+            target,
+            props: { brickId: BRICK, brickName: "Social Brick", onBack: vi.fn(), onLeft },
+        });
+        await settle();
+    }
+
+    const all = (testId: string) => [...target.querySelectorAll<HTMLButtonElement>(`[data-testid="${testId}"]`)];
+    const byId = (testId: string) => all(testId)[0];
+    async function click(testId: string) {
+        byId(testId)?.click();
+        await settle();
+    }
+
+    it("opens straight on Share when only its holder is in it, and adds nobody before Share is tapped", async () => {
+        await open(view("holder", [person("Omar", { holder: true, you: true, part: "runs" })]));
+        expect(byId("brickShare")).toBeDefined();
+        expect(byId("brickShareDone").disabled).toBe(true);
+        await click("brickShareAdd");
+        expect(api.addBrickPeople).not.toHaveBeenCalled();
+        api.addBrickPeople.mockResolvedValue(
+            view("holder", [person("Omar", { holder: true, you: true }), person("Sara", { invited: true })])
+        );
+        await click("brickShareDone");
+        expect(api.addBrickPeople).toHaveBeenCalledWith(BRICK, { people: [{ uuid: "u-sara", part: "uses" }] });
+    });
+
+    it("asks before it removes someone, and removes only on the yes", async () => {
+        await open(
+            view("runs", [
+                person("Adam", { holder: true }),
+                person("Omar", { you: true, part: "runs" }),
+                person("Lina"),
+            ])
+        );
+        // The holder cannot be changed here, and nobody changes themselves
+        expect(all("brickPersonChange")).toHaveLength(1);
+        await click("brickPersonChange");
+        expect(byId("brickPartAsk").textContent).toContain("Make Lina run it?");
+        byId("brickPartAsk").querySelector<HTMLButtonElement>(".bkt-link.bad")?.click();
+        await settle();
+        expect(api.removeBrickPerson).not.toHaveBeenCalled();
+        api.removeBrickPerson.mockResolvedValue(view("runs", [person("Omar", { you: true, part: "runs" })]));
+        await click("brickRemoveAskYes");
+        expect(api.removeBrickPerson).toHaveBeenCalledWith(BRICK, "u-lina");
+    });
+
+    it("gives someone who only uses it no way to change anyone or add to it", async () => {
+        await open(view("uses", [person("Adam", { holder: true }), person("Omar", { you: true })]));
+        expect(byId("brickPersonChange")).toBeUndefined();
+        expect(byId("brickAddPeople")).toBeUndefined();
+        api.leaveBrick.mockResolvedValue({ ok: true });
+        await click("brickLeave");
+        await click("brickLeaveAskYes");
+        expect(api.leaveBrick).toHaveBeenCalledWith(BRICK, { holder: false });
+        expect(onLeft).toHaveBeenCalled();
+    });
+
+    it("has a holder ask someone who only uses it, stays until they say yes, and can take that back", async () => {
+        const holder = person("Omar", { holder: true, you: true, part: "runs" });
+        await open(view("holder", [holder, person("Lina")]));
+        await click("brickLeave");
+        expect(byId("brickLeaveAskYes").disabled).toBe(true);
+        await click("brickLeaveNext");
+        expect(byId("brickLeaveAskYes").textContent).toContain("Ask Lina");
+        api.leaveBrick.mockResolvedValue({ ok: true, asked: "Lina" });
+        api.getBrickPeople.mockResolvedValue(view("holder", [holder, person("Lina", { askedToHold: true })]));
+        await click("brickLeaveAskYes");
+        expect(api.leaveBrick).toHaveBeenCalledWith(BRICK, { holder: true, handTo: "u-lina", ask: true });
+        expect(onLeft).not.toHaveBeenCalled();
+        expect(byId("brickHandOverWaiting").textContent).toContain("Waiting for Lina");
+        api.keepBrick.mockResolvedValue({ ok: true });
+        api.getBrickPeople.mockResolvedValue(view("holder", [holder, person("Lina")]));
+        await click("brickKeep");
+        expect(api.keepBrick).toHaveBeenCalledWith(BRICK);
+        expect(byId("brickHandOverWaiting")).toBeUndefined();
+    });
+
+    it("names who keeps running it and hands it to that person, and shows how it is now when that has changed", async () => {
+        await open(view("holder", [person("Omar", { holder: true, you: true }), person("Sara", { part: "runs" })]));
+        await click("brickLeave");
+        expect(byId("brickLeaveAsk").textContent).toContain("Sara keeps running it");
+        api.leaveBrick.mockRejectedValue(Object.assign(new Error("refused"), { code: "changed" }));
+        await click("brickLeaveAskYes");
+        expect(api.leaveBrick).toHaveBeenCalledWith(BRICK, { holder: true, handTo: "u-sara", ask: false });
+        expect(byId("brickLeaveAsk")).toBeUndefined();
+        expect(target.textContent).toContain("This changed since you looked");
+        expect(onLeft).not.toHaveBeenCalled();
+    });
+
+    it("says why a Brick with a computer cannot be handed on, and keeps the person on the page", async () => {
+        await open(view("holder", [person("Omar", { holder: true, you: true }), person("Sara", { part: "runs" })]));
+        await click("brickLeave");
+        api.leaveBrick.mockRejectedValue(Object.assign(new Error("refused"), { code: "has_computer" }));
+        await click("brickLeaveAskYes");
+        expect(target.textContent).toContain("has a computer");
+        expect(onLeft).not.toHaveBeenCalled();
+    });
+
+    it("lets someone it is shared with pick which AI key their own chats use", async () => {
+        const people = [person("Sara", { holder: true, part: "runs" }), person("Omar", { you: true })];
+        const keys = [{ id: "k-deep", name: "My DeepSeek" }];
+        const mine = (chosen: string | null) =>
+            view("uses", people, { keyLent: true, myKey: { chosen, gone: false, options: keys } });
+        await open(mine(null));
+        expect(target.textContent).toContain("Your replies use");
+        expect(target.textContent).toContain("Your allowance, or Sara's AI key where Sara lent it.");
+        const rows = () => all("brickMyKeyRow");
+        expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+        expect(rows()[1].textContent).toContain("Your key · My DeepSeek");
+        expect(rows()[1].textContent).toContain("its own setting decides what happens");
+        // What is in use already is not sent again
+        rows()[0].click();
+        await settle();
+        expect(api.setMyBrickKey).not.toHaveBeenCalled();
+        api.setMyBrickKey.mockResolvedValue(mine("k-deep"));
+        rows()[1].click();
+        await settle();
+        expect(api.setMyBrickKey).toHaveBeenCalledWith(BRICK, "k-deep");
+        expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+        expect(byId("brickMyKeyAdd")).toBeUndefined();
+    });
+
+    it("offers to add a key to someone with none, and says when the chosen one is gone", async () => {
+        const people = [person("Sara", { holder: true, part: "runs" }), person("Omar", { you: true })];
+        await open(view("uses", people, { myKey: { chosen: null, gone: false, options: [] } }));
+        expect(target.textContent).toContain("Your allowance.");
+        expect(target.textContent).not.toContain("lent");
+        await click("brickMyKeyAdd");
+        expect(api.openOrbitPage).toHaveBeenCalledWith("/admin/you/ai-keys");
+        page?.$destroy();
+        document.body.innerHTML = "";
+        await open(view("uses", people, { myKey: { chosen: "k-old", gone: true, options: [] } }));
+        expect(byId("brickMyKeyGone")).toBeDefined();
+        expect(all("brickMyKeyRow").map((row) => row.getAttribute("aria-checked"))).toEqual(["false"]);
+    });
+
+    it("shows no key choice on a Brick they hold", async () => {
+        await open(view("holder", [person("Omar", { holder: true, you: true }), person("Sara")], { myKey: null }));
+        expect(byId("brickMyKey")).toBeUndefined();
+    });
+});

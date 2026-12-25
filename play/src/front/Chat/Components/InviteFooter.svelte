@@ -17,6 +17,7 @@
     import { analyticsClient } from "../../Administration/AnalyticsClient";
     import { guestBrickEntries } from "../Bricks/GuestBrickStore";
     import GuestBrickSignIn from "../Bricks/GuestBrickSignIn.svelte";
+    import { myTeamBricksStore } from "../Bricks/MyBricksStore";
     import ChatHeader from "./ChatHeader.svelte";
     import ChatHeaderNewMenu from "./Header/ChatHeaderNewMenu.svelte";
     import { focusChatSearchRequest, getNewChatOptions } from "./Header/ChatHeaderNewMenu";
@@ -80,6 +81,8 @@
     // it opens the sign-in card: Bricks are a signed-in person's own (mock v10, Part 1, picture 1).
     $: hasGuestBrick = $guestBrickEntries.length > 0;
     $: showBricks = $navChat.key === "chat" && ($userIsConnected || hasGuestBrick);
+
+    $: invites = $userIsConnected ? $myTeamBricksStore.invites.length : 0;
 
     function openBricks() {
         if ($userIsConnected) bricksPageOpenStore.set(true);
@@ -261,6 +264,13 @@
                     >
                         <span class="bricks-eyes" aria-hidden="true"><i /><i /></span>
                         <span class="min-w-0 truncate">{$LL.chat.brick.bricks()}</span>
+                        {#if invites > 0}
+                            <!-- Someone shared a Brick with them: it waits on the Bricks page for their answer -->
+                            <span
+                                class="shrink-0 min-w-5 h-5 px-1.5 rounded-full u-badge text-white text-[11px] font-bold flex items-center justify-center"
+                                data-testid="chatBricksInvites">{invites}</span
+                            >
+                        {/if}
                     </button>
                 {/if}
                 {#if $inviteUserActivated}

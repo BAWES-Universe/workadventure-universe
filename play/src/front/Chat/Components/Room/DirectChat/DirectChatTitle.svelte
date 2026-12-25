@@ -35,6 +35,8 @@
     export let botState: BotAvailability | undefined = undefined;
     /** The bot's state for the dot. It differs from the words only where the header stays quiet (someone with no access). */
     export let botDotState: BotAvailability | undefined = botState;
+    /** A line said in place of the status: a shared Brick's own chat says who can see it. */
+    export let note: string | undefined = undefined;
 
     const dispatch = createEventDispatcher<{ openProfile: void }>();
     const roomName = room.name;
@@ -100,7 +102,9 @@
                 </span>
             {/if}
         </span>
-        {#if bot}
+        {#if note}
+            <span class="truncate text-xs text-white/60" data-testid="partnerNote">{note}</span>
+        {:else if bot}
             {#if botState}
                 <BotStatusLine state={botState} />
             {/if}

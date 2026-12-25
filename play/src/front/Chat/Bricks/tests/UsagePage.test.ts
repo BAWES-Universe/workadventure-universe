@@ -115,6 +115,35 @@ describe("the Usage page (#1999)", () => {
         expect(byId("usageAskForMore")).toBeNull();
     });
 
+    it("shows their own replies on each shared Brick, by what paid for them", async () => {
+        game.getMyUsage.mockResolvedValue(
+            usage({
+                shared: [
+                    { id: "a", name: "Social Brick", replies: { allowance: 8, lent: 3, own: 1 } },
+                    { id: "b", name: "Studio Brick", replies: { allowance: 4, lent: 0, own: 0 } },
+                    { id: "c", name: "Quiet Brick", replies: { allowance: 0, lent: 0, own: 0 } },
+                    { id: "d", name: "Once Brick", replies: { allowance: 0, lent: 1, own: 0 } },
+                    { name: "no id", replies: { allowance: 1 } },
+                ],
+            })
+        );
+        await open();
+        const rows = [...target.querySelectorAll('[data-testid="usageSharedRow"]')].map((row) =>
+            row.textContent?.replace(/\s+/g, " ").trim()
+        );
+        expect(rows).toEqual([
+            "Social Brick 12 replies in the last 30 days: 8 from your allowance, 3 on a lent key, 1 on your key",
+            "Studio Brick 4 replies in the last 30 days, all from your allowance",
+            "Quiet Brick No replies in the last 30 days",
+            "Once Brick 1 reply in the last 30 days: 1 on a lent key",
+        ]);
+    });
+
+    it("has no shared section for someone in no shared Brick", async () => {
+        await open();
+        expect(byId("usageSecShared")).toBeNull();
+    });
+
     it("says when the bar is full again, and shows it as low", async () => {
         game.getMyUsage.mockResolvedValue(
             usage({ chat: { left: 0.1, words: "low", fullAgainAt: new Date(Date.now() + 3_600_000).toISOString() } })

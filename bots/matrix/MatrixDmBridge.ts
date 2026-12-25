@@ -195,6 +195,10 @@ export interface DmAccessResult {
     allowed: boolean;
     reason: string | null;
     user: { uuid: string; name: string | null; isGuest: boolean } | null;
+    /** Allowed as someone a Brick is shared with: never remembered, their place can end at any moment. */
+    member?: boolean;
+    /** For them, a line to say once: someone changed what the Brick is told to do. */
+    note?: { line: string; at: string };
 }
 
 /** Orbit could not be asked (down, erroring or not set up), as opposed to saying the person may not chat. */
@@ -226,6 +230,8 @@ export interface MatrixDmBridgeDeps {
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
     getBotConfig(botId: string, fresh?: boolean): Promise<BotConfiguration | null>;
     checkAccess(botId: string, chatId: string): Promise<DmAccessResult>;
+    /** The line about changed instructions was said (`DmAccessResult.note`). Never throws. */
+    noteSaid?(botId: string, userUuid: string, at: string): Promise<void>;
     /**
      * Whether this person really has this App connected for this Brick (game #2001), asked before the Brick carries on as if they had.
      * Without it, or when Orbit cannot say, the continuation is not carried on.
@@ -686,6 +692,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private accessCache = new Map<string, { result: DmAccessResult; at: number }>();
     /** When each kind of note last went to a chat, keyed `room|state`; and the resting bot's own line, keyed by room. */
     private lastNote = new Map<string, number>();
+    /** The changed-instructions lines this process has said, so one is never said twice at once. */
+    private saidChanges = new Map<string, Promise<boolean>>();
     private lastRestingLine = new Map<string, number>();
     /** Messages waiting for a resting bot when there is no shared store: bot, then room, then the message. */
     private localWaiting = new Map<string, Map<string, { message: string; at: number }>>();
@@ -2250,6 +2258,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (accessCheckFailed(result)) return result;
         // Re-insert so the map stays ordered oldest first, then drop the oldest once it is full.
         this.accessCache.delete(key);
+        if (result.member) return result;
         this.accessCache.set(key, { result, at: Date.now() });
         if (this.accessCache.size > ACCESS_CACHE_MAX) {
             this.accessCache.delete(this.accessCache.keys().next().value!);
@@ -2755,6 +2764,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (!catchUp) await this.sayResting(botId, event, config, language, user.uuid);
             return;
         }
+        // Someone in a shared Brick hears once, before the answer, that another person changed what it is told to do
+        if (!catchUp && access.note) await this.sayChanged(botId, event.room_id, user.uuid, access.note);
         if (!config.aiProviderRef) {
             if (!catchUp) await this.sendNoteNowAndThen(botId, event.room_id, 'unready', language, config);
             return;
@@ -3342,6 +3353,37 @@ export class MatrixDmBridge implements MatrixEventHandler {
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not close the chat ${roomId} of a deleted Brick (it is tried again):`, error?.message ?? error);
         }
+    }
+
+    /** Says the line about changed instructions and tells Orbit it was said; one that could not be sent comes with the next message. */
+    private async sayChanged(botId: string, roomId: string, userUuid: string, note: { line: string; at: string }): Promise<void> {
+        const key = `${botId}|${userUuid}|${note.at}`;
+        // Two messages sent at once both carry it: the first says it, and nothing is reported until that send has worked
+        let sent = this.saidChanges.get(key);
+        if (!sent) {
+            // `say` sends nothing while a chat of this Brick is being cleared: that is not said either
+            let ran = false;
+            sent = this.say(botId, () => {
+                ran = true;
+                return this.client.sendMessage(this.botUserId(botId), roomId, { msgtype: 'm.notice', body: note.line });
+            }).then(
+                () => {
+                    if (!ran) this.saidChanges.delete(key);
+                    return ran;
+                },
+                (error: any) => {
+                    this.saidChanges.delete(key);
+                    console.warn(`[MatrixDmBridge] Could not send a line in ${roomId}:`, error?.message ?? error);
+                    return false;
+                }
+            );
+            this.saidChanges.set(key, sent);
+            // Only the newest are needed: Orbit stops giving a line once it has heard it was said
+            if (this.saidChanges.size > 1000) this.saidChanges.delete(this.saidChanges.keys().next().value as string);
+        }
+        if (!(await sent)) return;
+        // Still being given means Orbit has not heard: a report that failed is made again with the next message
+        await this.deps.noteSaid?.(botId, userUuid, note.at);
     }
 
     /** A resting bot says "not now" in its own voice now and then, and the plain note says why. */

@@ -19,7 +19,7 @@
     import WokaFromUserId from "../../Components/Woka/WokaFromUserId.svelte";
     import { readHadProximityChat, shouldShowSayHiCard } from "../Stores/SayHiCardStore";
     import { bricksWithoutChat } from "../Bricks/BrickChat";
-    import { loadMyBricks, myBricksByChatId, myBricksSettled, refreshMyChatId } from "../Bricks/MyBricksStore";
+    import { loadMyBricks, myAndSharedBricksByChatId, myBricksSettled, refreshMyChatId } from "../Bricks/MyBricksStore";
     import { guestBrickEntries } from "../Bricks/GuestBrickStore";
     import BricksPage from "../Bricks/BricksPage.svelte";
     import RoomTimeline from "./Room/RoomTimeline.svelte";
@@ -113,7 +113,7 @@
     // The chat signs in after the list can show: the Bricks' chat addresses are made from the person's own, known then.
     $: if ($chatConnectionStatus === "ONLINE") refreshMyChatId();
     const brickEntries: Readable<OneListEntry[]> = derived(
-        [bricksWithoutChat(chat, myBricksByChatId), chatSearchBarValue],
+        [bricksWithoutChat(chat, myAndSharedBricksByChatId), chatSearchBarValue],
         ([$bricks, $search]) => $bricks.map((brick) => brickEntry(brick, $search))
     );
     // A Brick's chat is a saved chat: its row shows only while the saved chat is connected. The Brick for guests (#1997)

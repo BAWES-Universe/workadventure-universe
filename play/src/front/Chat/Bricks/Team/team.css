@@ -1,0 +1,131 @@
+/* The pages of a shared Brick (people, adding them, its page for someone it is shared with). Class names start with bkt-. */
+.bkt {
+    gap: 10px;
+    padding: 12px 14px 14px;
+    color: #fff;
+}
+.bkt-scroll {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 2px 8px;
+}
+.bkt-pill {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    margin: 0;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #fff;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.bkt-pill:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+.bkt-x {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 32px;
+    height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: rgba(244, 242, 250, 0.64);
+    cursor: pointer;
+}
+.bkt-main {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 48px;
+    margin: 8px 0 0;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #8629fc, #4156f6);
+    box-shadow: 0 8px 24px -10px rgba(134, 41, 252, 0.8);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    color: #fff;
+    cursor: pointer;
+}
+.bkt-main:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+.bkt-link {
+    align-self: flex-start;
+    min-height: 44px;
+    margin: 0;
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #c4b5fd;
+    text-align: start;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+.bkt-link.bad {
+    color: #ff8a7a;
+}
+.bkt-cap {
+    margin: 14px 4px 4px;
+    font-size: 12px;
+    font-weight: 700;
+    color: rgba(244, 242, 250, 0.64);
+}
+.bkt-note {
+    margin: 0;
+    padding: 0 4px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: rgba(244, 242, 250, 0.82);
+}
+.bkt-bad {
+    color: #ff8a7a;
+}
+.bkt-field {
+    box-sizing: border-box;
+    width: 100%;
+    flex: none;
+    margin: 0 0 6px;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.25);
+    box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.35);
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.4;
+    color: #fff;
+    outline: none;
+    resize: vertical;
+}
+.bkt-field:focus-visible {
+    box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.8);
+}
+.bkt button:focus-visible {
+    outline: 2px solid #a78bfa;
+    outline-offset: 2px;
+}

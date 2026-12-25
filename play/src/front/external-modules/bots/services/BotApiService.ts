@@ -1510,6 +1510,104 @@ export class BotApiService {
         return response.json();
     }
 
+    /** Who is in a shared Brick (`{ brick, you, people, teams, needsSuccessor }`), for someone in it or asked to join. */
+    async getBrickPeople(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people`, {});
+    }
+
+    /** Who someone who runs the Brick could add: friends and people in their universes (`{ people, universes }`). */
+    async getBrickCandidates(brickId: string, query = ""): Promise<unknown> {
+        const search = query ? `&q=${encodeURIComponent(query)}` : "";
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people?add=1${search}`, {});
+    }
+
+    /** Adds people to a Brick, or everyone in a universe. Answers with who is in it now. */
+    async addBrickPeople(
+        brickId: string,
+        add: { people: { uuid: string; part: "runs" | "uses" }[]; universeId?: string }
+    ): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people`, {
+            method: "POST",
+            body: JSON.stringify(add),
+        });
+    }
+
+    async changeBrickPart(brickId: string, personUuid: string, part: "runs" | "uses"): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/people/${encodeURIComponent(personUuid)}`,
+            { method: "PATCH", body: JSON.stringify({ part }) }
+        );
+    }
+
+    /** The AI key of the person's own that their chats with a shared Brick use; null goes back to as usual. */
+    async setMyBrickKey(brickId: string, keyId: string | null): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/my-key`, {
+            method: "POST",
+            body: JSON.stringify({ keyId }),
+        });
+    }
+
+    async removeBrickPerson(brickId: string, personUuid: string): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/people/${encodeURIComponent(personUuid)}`,
+            { method: "DELETE" }
+        );
+    }
+
+    async removeBrickUniverse(brickId: string, universeId: string): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/team/${encodeURIComponent(universeId)}`,
+            { method: "DELETE" }
+        );
+    }
+
+    /**
+     * Join or Not now, for a Brick the person is asked to join. `part` is the one the invitation showed, so a Join is
+     * refused when it has changed since; `handOver` answers its holder asking them to take it over.
+     */
+    async answerBrickInvite(
+        brickId: string,
+        join: boolean,
+        shown: { part: "runs" | "uses"; handOver: boolean }
+    ): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/invite`, {
+            method: "POST",
+            body: JSON.stringify(shown.handOver ? { join, handOver: true } : { join, part: shown.part }),
+        });
+    }
+
+    /**
+     * Leaves a shared Brick. Its holder's leaving hands it on; `handTo` says to whom, and someone who only uses it is
+     * asked first (`{ asked }`). `holder` is what the person was told they are, so a leave that would now mean something
+     * else is refused.
+     */
+    async leaveBrick(brickId: string, leave: { holder: boolean; handTo?: string; ask?: boolean }): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, {
+            method: "POST",
+            body: JSON.stringify(leave),
+        });
+    }
+
+    /** The holder stays after asking someone to take the Brick over. */
+    async keepBrick(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, { method: "DELETE" });
+    }
+
+    /** What someone who runs a shared Brick can change about it (`{ brick }`). */
+    async getSharedBrick(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {});
+    }
+
+    async changeSharedBrick(
+        brickId: string,
+        change: { name?: string; description?: string; chatInstructions?: string; characterTextureId?: string }
+    ): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {
+            method: "PATCH",
+            body: JSON.stringify(change),
+        });
+    }
+
     /** Turns one of the person's own Bricks on or off. Answers with the Brick as it is now. */
     async setBrickEnabled(brickId: string, enabled: boolean): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {
