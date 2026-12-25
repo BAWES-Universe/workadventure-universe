@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { PersistentMemory } from '../memory/PersistentMemory';
 import { ConversationMemory, type BotPlayerMemory } from '../memory/ConversationMemory';
-import { memoryItemKey } from '../memory/MemoryItems';
+import { memoryItemKey, memoryItemsOf } from '../memory/MemoryItems';
 
 const BOT = 'bot-1';
 const NUMBER = 7;
@@ -236,6 +236,40 @@ describe('PersistentMemory: a player number that was let go', () => {
             expect(info.at(-1)?.name).toBe('Annie');
             expect(info.at(-1)?.preferences ?? []).not.toContain('green tea');
             expect([...(info.at(-1)?.facts.values() ?? [])]).toContain('green tea');
+        });
+
+        it.each([
+            ['a name', 'My name is Anna', 'My name is Sara', 'Anna'],
+            ['a like they took back', 'I like tea', "I don't like tea", 'tea'],
+            ['a dislike they took back', "I don't like tea", 'I like tea', 'tea'],
+            ['a plain like that became the favorite', 'I like pizza', 'My favorite food is pizza', 'pizza'],
+        ])('does not put the older one back when the newer is forgotten: %s', async (_what, before, after, older) => {
+            await say(NUMBER, before);
+            memory.release(BOT, NUMBER);
+            memory.release(BOT, NUMBER + 1);
+            await vi.advanceTimersByTimeAsync(60_000);
+            memory.setUserUuid(BOT, NUMBER, 'anna', true);
+            await say(NUMBER, after);
+            const items = memoryItemsOf(memory.getMemory(BOT, NUMBER)!);
+            expect(items).toHaveLength(1);
+            await memory.forgetThings(BOT, NUMBER, new Set([items[0].id]), new Map([[items[0].id, items[0].kind]]));
+            await say(NUMBER, 'thanks');
+            await vi.advanceTimersByTimeAsync(60_000);
+            const left = [info.at(-1)?.name, ...(info.at(-1)?.preferences ?? []), ...(info.at(-1)?.facts.values() ?? [])];
+            expect(left).not.toContain(older);
+            memory.release(BOT, NUMBER);
+            memory.setUserUuid(BOT, NUMBER + 2, 'anna', true);
+            expect(memoryItemsOf(memory.getMemory(BOT, NUMBER + 2)!)).toEqual([]);
+        });
+
+        it('keeps what was known of them when they speak before the game says who they are', async () => {
+            await say(NUMBER, 'My name is Anna. I like green tea');
+            memory.addMessage(BOT, NUMBER + 5, 'I like jazz', 'person', 'bubble');
+            memory.setUserUuid(BOT, NUMBER + 5, 'anna', true);
+            await say(NUMBER, 'what is the weather');
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(info.at(-1)?.name).toBe('Anna');
+            expect(info.at(-1)?.preferences).toEqual(expect.arrayContaining(['green tea', 'jazz']));
         });
 
         it('does not bring back a thing that was forgotten', async () => {
