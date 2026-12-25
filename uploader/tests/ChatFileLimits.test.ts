@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { uploadLimits } from "../src/Service/ChatFileLimits";
+import { serviceFileLimits, uploadLimits } from "../src/Service/ChatFileLimits";
 
 const MB = 1024 * 1024;
 describe("public chat limits", () => {
@@ -12,5 +12,10 @@ describe("public chat limits", () => {
     const fallback = { person: 3 * MB, brick: 10 * MB, files: 2, audio: 10 * MB };
     expect(uploadLimits(undefined, before)).toEqual(fallback);
     expect(uploadLimits({ values: { personFileMb: "unavailable", brickFileMb: 0, filesPerSend: 44 } }, before)).toEqual(fallback);
+  });
+  it("lets the bot server pass on a bigger attachment only when the owner raised the Brick's limit", () => {
+    const deployed = serviceFileLimits(uploadLimits(undefined)).brick;
+    expect(serviceFileLimits(uploadLimits({ values: { brickFileMb: 30 } })).brick).toBe(30 * MB);
+    expect(serviceFileLimits(uploadLimits({ values: { brickFileMb: 5, personFileMb: 40 } })).brick).toBe(deployed);
   });
 });

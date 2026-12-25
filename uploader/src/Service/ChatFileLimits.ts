@@ -86,8 +86,12 @@ export async function resetChatFileLimits(): Promise<void> {
   readAt = -Infinity;
 }
 
-/** Existing server-to-server uploads keep their deployment limit. */
-export function serviceFileLimits(): UploadLimits {
-  const max = Number(UPLOAD_MAX_FILESIZE);
+/**
+ * Server-to-server uploads keep their deployment limit, except that a Brick's own limit set higher by the
+ * owner is honoured: the bot server sends a person's attachment on through here.
+ */
+export function serviceFileLimits(owner: UploadLimits): UploadLimits {
+  const env = Number(UPLOAD_MAX_FILESIZE);
+  const max = owner.brick > defaults.brick ? Math.max(env, owner.brick) : env;
   return { person: max, brick: max, files: GROUP, audio: AUDIO_MESSAGE_MAX_FILE_SIZE };
 }

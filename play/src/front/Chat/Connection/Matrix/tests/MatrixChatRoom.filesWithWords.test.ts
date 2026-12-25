@@ -113,6 +113,15 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         expect(uploadContent).toHaveBeenCalledOnce();
     });
 
+    it("checks a send without words the same way", async () => {
+        const chat = build();
+        vi.spyOn(chat, "includesBrick").mockReturnValue(true);
+        const file = new File(["sample"], "sample.bin");
+        Object.defineProperty(file, "size", { value: 20 * 1024 * 1024 });
+        await expect(chat.sendFiles(listOf(file))).rejects.toMatchObject({ reason: "tooBig" });
+        expect(uploadContent).not.toHaveBeenCalled();
+    });
+
     it("checks the Brick destination again when sending", async () => {
         const chat = build();
         vi.spyOn(chat, "includesBrick").mockReturnValue(true);

@@ -333,11 +333,13 @@ export class FileController {
       next: NextFunction
     ) => {
       const service = isFromBotService(request);
-      const limits = service ? serviceFileLimits() : await chatFileLimits();
+      const owner = await chatFileLimits();
+      const limits = service ? serviceFileLimits(owner) : owner;
       response.locals.uploadLimits = limits;
       // The multipart purpose may come after its file. Check the whole batch against its
       // destination before writing any object. Busboy signals LIMIT_FILE_SIZE at equality.
-      const upper = Math.max(limits.person, limits.brick);
+      // Recorded notes and other audio are never held below what was accepted before the owner's limits.
+      const upper = Math.max(limits.person, limits.brick, service ? 0 : Number(UPLOAD_MAX_FILESIZE));
       const upload = multer({
         storage: multer.memoryStorage(),
         limits: { files: limits.files, fileSize: service ? upper : upper + 1 },
@@ -347,7 +349,7 @@ export class FileController {
           if (err.code === "LIMIT_FILE_SIZE") {
             response
               .status(413)
-              .json({ message: "file-too-big", maxFileSize: service ? UPLOAD_MAX_FILESIZE : upper });
+              .json({ message: "file-too-big", maxFileSize: service && upper === Number(UPLOAD_MAX_FILESIZE) ? UPLOAD_MAX_FILESIZE : upper });
             return;
           }
           if (err.code === "LIMIT_FILE_COUNT") {
@@ -403,7 +405,9 @@ export class FileController {
           throw new NotLoggedUser();
         }
 
-        if (files.some((file) => file.buffer.byteLength > maxFileSize)) {
+        const capFor = (file: Express.Multer.File) =>
+          file.mimetype.startsWith("audio/") ? Math.max(maxFileSize, Number(UPLOAD_MAX_FILESIZE)) : maxFileSize;
+        if (files.some((file) => file.buffer.byteLength > capFor(file))) {
           throw new ByteLenghtBufferException("file-too-big");
         }
         for (const file of files) {
@@ -486,7 +490,8 @@ export class FileController {
           response.status(413);
           return response.json({
             message: err.message,
-            maxFileSize: isBotUpload ? UPLOAD_MAX_FILESIZE : maxFileSize,
+            maxFileSize:
+              isBotUpload && maxFileSize === Number(UPLOAD_MAX_FILESIZE) ? UPLOAD_MAX_FILESIZE : maxFileSize,
           });
         } else if (err instanceof AxiosError) {
           const status = err.response?.status;
