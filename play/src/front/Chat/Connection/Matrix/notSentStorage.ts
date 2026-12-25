@@ -5,6 +5,11 @@
  * the outbox itself so that signing out can clear it without loading the chat.
  */
 const PREFIX = "universe-chat-not-sent:";
+/**
+ * Where the SDK itself saves the messages still on their way in a chat, by room (`pendingEventsKey` in its IndexedDB
+ * store: check on any SDK upgrade).
+ */
+const SDK_PREFIX = "mx_pending_events_";
 /** Changes at each sign-out, for every tab. */
 const SIGNED_OUT_KEY = "universe-chat-not-sent-signed-out";
 
@@ -87,6 +92,15 @@ export function removeNotSent(userId: string, roomId: string, txnId: string): vo
     }
 }
 
+/** Takes away what the SDK saved of a chat's messages still on their way. */
+export function removeSavedBySdk(roomId: string): void {
+    try {
+        localStorage.removeItem(SDK_PREFIX + roomId);
+    } catch {
+        // Blocked storage holds nothing of ours
+    }
+}
+
 export function hasNotSent(userId: string, roomId: string, txnId: string): boolean {
     try {
         return localStorage.getItem(chatPrefix(userId, roomId) + txnId) !== null;
@@ -105,14 +119,14 @@ export function onNotSentElsewhere(userId: string, roomId: string, changed: () =
     return () => window.removeEventListener("storage", onStorage);
 }
 
-/** Signing out: nothing that was not sent stays on the device for whoever uses it next. */
+/** Signing out: nothing that was not sent, or is still on its way, stays on the device for whoever uses it next. */
 export function forgetNotSentMessages(): void {
     signOuts++;
     // Said before the clearing, so that a tab writing at this moment finds out (see `writeNotSent`)
     const said = saySignedOut();
     try {
         for (const key of Object.keys(localStorage)) {
-            if (key.startsWith(PREFIX)) localStorage.removeItem(key);
+            if (key.startsWith(PREFIX) || key.startsWith(SDK_PREFIX)) localStorage.removeItem(key);
         }
     } catch {
         // Blocked storage holds nothing of ours

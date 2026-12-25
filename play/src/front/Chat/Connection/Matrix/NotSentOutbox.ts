@@ -25,6 +25,7 @@ import {
     onNotSentElsewhere,
     readNotSent,
     removeNotSent,
+    removeSavedBySdk,
     writeNotSent,
 } from "./notSentStorage";
 
@@ -46,6 +47,18 @@ export const SLOW_SEND_MS = 2_000;
 
 const outboxes = new WeakMap<Room, NotSentOutbox>();
 
+const signedInSince = new WeakMap<MatrixClient, string>();
+
+/**
+ * The sign-in a client belongs to, as of the first time this is asked (when it connects): a chat it opens after a sign-out in another
+ * tab is not taken for one of a new sign-in.
+ */
+export function signInOf(client: MatrixClient): string {
+    const generation = signedInSince.get(client) ?? notSentGeneration();
+    signedInSince.set(client, generation);
+    return generation;
+}
+
 export class NotSentOutbox {
     static of(room: Room): NotSentOutbox {
         let outbox = outboxes.get(room);
@@ -57,7 +70,7 @@ export class NotSentOutbox {
     }
 
     private readonly client: MatrixClient;
-    private readonly generation = notSentGeneration();
+    private readonly generation: string;
     /** By transaction id, in the order they were first kept. */
     private readonly records = new Map<string, MatrixEvent>();
     private readonly owned = new Map<string, OwnedSend>();
@@ -73,6 +86,7 @@ export class NotSentOutbox {
 
     private constructor(private readonly room: Room) {
         this.client = room.client;
+        this.generation = signInOf(this.client);
         keepQueueAfterRefusal(this.client);
         room.on(RoomEvent.LocalEchoUpdated, this.onLocalEcho);
         this.ready = this.restore().catch((error) => console.warn("Unable to read back the unsent messages", error));
@@ -122,10 +136,11 @@ export class NotSentOutbox {
         );
     }
 
-    /** Signed out in another tab: what this one wrote at that very moment goes too. */
+    /** Signed out here or in another tab: what this one, or the SDK in it, wrote at that very moment or since goes too. */
     private clearAfterSignOut(): void {
         if (this.generation === notSentGeneration()) return;
         for (const txnId of this.stored) removeNotSent(this.userId, this.room.roomId, txnId);
+        removeSavedBySdk(this.room.roomId);
     }
 
     /** Lets a kept message go, on this device only: nothing is asked of the server. */
@@ -138,6 +153,13 @@ export class NotSentOutbox {
             console.warn("Unable to cancel an unsent message", error);
         }
         this.forget(txnId);
+    }
+
+    /** Lets go what the SDK read back that is not mine: it saves what is on its way by chat, not by person. */
+    dropIfNotMine(event: MatrixEvent): boolean {
+        if (event.getSender() === this.userId) return false;
+        this.client.cancelPendingEvent(event);
+        return true;
     }
 
     /** A message the page was closed on before it went (the SDK read it back): sent again, and kept here if that fails. */
@@ -186,6 +208,9 @@ export class NotSentOutbox {
             }
         } catch (error) {
             console.warn("Unable to look after an unsent message", error);
+        } finally {
+            // The SDK saves again at each of these
+            this.clearAfterSignOut();
         }
     };
 
@@ -221,7 +246,7 @@ export class NotSentOutbox {
         } else if (owned === "drop") {
             this.client.cancelPendingEvent(event);
         } else if (readBack) {
-            if (!this.recover(event)) this.onLeftover?.();
+            if (!this.dropIfNotMine(event) && !this.recover(event)) this.onLeftover?.();
         } else if (isMessage(event)) {
             this.keep(txnId, event);
         } else {

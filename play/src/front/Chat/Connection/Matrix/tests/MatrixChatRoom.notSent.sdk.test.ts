@@ -3,7 +3,15 @@
  * network is faked), with pending events detached as the chat runs it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ClientEvent, EventType, MatrixEvent, PendingEventOrdering, Room, createClient } from "matrix-js-sdk";
+import {
+    ClientEvent,
+    EventType,
+    IndexedDBStore,
+    MatrixEvent,
+    PendingEventOrdering,
+    Room,
+    createClient,
+} from "matrix-js-sdk";
 import type { MatrixClient } from "matrix-js-sdk";
 import { get } from "svelte/store";
 
@@ -79,11 +87,23 @@ const refuseWords = (words: string) => (content: Record<string, unknown>) => con
 
 const chats: MatrixChatRoom[] = [];
 
+interface Page {
+    encrypted?: boolean;
+    savedBySdk?: object[];
+    prepare?: (client: MatrixClient) => void;
+    /** Who is signed in: me when left out. */
+    user?: string;
+    /** With the store the app uses, which saves what is on its way in the browser. */
+    browserStore?: boolean;
+}
+
 /** A page: a new client and room, as after a load. `prepare` runs before the SDK reads back what it had saved. */
-function open(options: { encrypted?: boolean; savedBySdk?: object[]; prepare?: (client: MatrixClient) => void } = {}) {
+function open(options: Page = {}) {
+    const user = options.user ?? USER_ID;
     const client = createClient({
         baseUrl: "https://hs.test",
-        userId: USER_ID,
+        userId: user,
+        store: options.browserStore ? new IndexedDBStore({ indexedDB: {} as IDBFactory, localStorage }) : undefined,
         accessToken: "token",
         fetchFn: fakeFetch as unknown as typeof fetch,
     });
@@ -104,7 +124,7 @@ function open(options: { encrypted?: boolean; savedBySdk?: object[]; prepare?: (
         (client as unknown as { cryptoBackend: unknown }).cryptoBackend = crypto;
     }
     if (options.savedBySdk) void client.store.setPendingEvents(ROOM_ID, options.savedBySdk);
-    const room = new Room(ROOM_ID, client, USER_ID, { pendingEventOrdering: PendingEventOrdering.Detached });
+    const room = new Room(ROOM_ID, client, user, { pendingEventOrdering: PendingEventOrdering.Detached });
     if (options.encrypted) {
         room.currentState.setStateEvents([
             new MatrixEvent({
@@ -562,6 +582,80 @@ describe("a message the chat server does not take", () => {
         expect(onDevice()).not.toContain("late");
         // It stays on screen until the page goes
         expect(words(chat)).toEqual(["late"]);
+    });
+
+    describe("on a browser two people share", () => {
+        const OTHER = "@other:hs.test";
+        const saved = (sender: string, more: object = {}) => ({
+            type: "m.room.message",
+            content: { msgtype: "m.text", body: `from ${sender}` },
+            sender,
+            room_id: ROOM_ID,
+            event_id: `~${ROOM_ID}:${sender}`,
+            origin_server_ts: Date.now(),
+            txn_id: `t-${sender}`,
+            ...more,
+        });
+
+        it("is neither sent, shown nor kept for the next person when it was still on its way at sign-out", async () => {
+            answer = () => "trouble";
+            const first = open({ browserStore: true });
+            first.chat.sendMessage("private");
+            await settle();
+            expect(onDevice()).toContain("private");
+            forgetNotSentMessages();
+            expect(onDevice()).not.toContain("private");
+            // The page goes on for a moment, and the SDK saves again
+            first.chat.sendMessage("private too");
+            await settle();
+            expect(onDevice()).not.toContain("private");
+            const before = requests.length;
+
+            const second = open({ browserStore: true, user: OTHER });
+            await settle();
+            expect(requests).toHaveLength(before);
+            expect(rows(second.chat)).toEqual([]);
+            expect(onDevice()).not.toContain("private");
+            first.client.stopClient();
+        });
+
+        it("drops what the SDK still had of the first person, and sends the second's own", async () => {
+            answer = () => "refuse";
+            const deletion = saved(USER_ID, {
+                type: "m.room.redaction",
+                content: {},
+                redacts: "$theirs",
+                event_id: `~${ROOM_ID}:deletion`,
+                txn_id: "t-deletion",
+            });
+            localStorage.setItem(
+                `mx_pending_events_${ROOM_ID}`,
+                JSON.stringify([saved(USER_ID), deletion, saved(OTHER)])
+            );
+            const { chat, room } = open({ browserStore: true, user: OTHER });
+            await settle();
+            expect(requests.map((request) => request.txnId)).toEqual([`t-${OTHER}`]);
+            expect(words(chat)).toEqual([`from ${OTHER}`]);
+            expect(room.getPendingEvents()).toHaveLength(0);
+            expect(onDevice()).not.toContain(USER_ID);
+        });
+
+        it("is not kept by a chat opened after signing out in another tab", async () => {
+            const { client } = open();
+            signOutElsewhere();
+            answer = () => "refuse";
+            const room = new Room("!new:hs.test", client, USER_ID, {
+                pendingEventOrdering: PendingEventOrdering.Detached,
+            });
+            client.store.storeRoom(room);
+            client.emit(ClientEvent.Room, room);
+            const chat = new MatrixChatRoom(room, vi.fn() as never);
+            chats.push(chat);
+            chat.sendMessage("late");
+            await settle();
+            expect(words(chat)).toEqual(["late"]);
+            expect(onDevice()).not.toContain("late");
+        });
     });
 
     it("keeps chatting when the device's storage is full", async () => {

@@ -57,6 +57,7 @@ import { ChatsStillLoadingError } from "../ChatsStillLoadingError";
 import type { ChatPusher } from "../../../Notification/Push/PushChat";
 import { MatrixChatRoom } from "./MatrixChatRoom";
 import type { MatrixSecurity } from "./MatrixSecurity";
+import { signInOf } from "./NotSentOutbox";
 import { matrixSecurity as defaultMatrixSecurity } from "./MatrixSecurity";
 import { MatrixRoomFolder } from "./MatrixRoomFolder";
 import { clearMatrixMedia } from "./MatrixMedia";
@@ -267,6 +268,8 @@ export class MatrixChatConnection implements ChatConnectionInterface {
     async init(): Promise<void> {
         try {
             this.client = await this.clientPromise;
+            // Before any chat of it is built
+            signInOf(this.client);
             this.matrixSecurity.updateMatrixClientStore(this.client);
             await this.startMatrixClient();
             this.isGuest.set(this.client.isGuest());
