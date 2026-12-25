@@ -292,16 +292,44 @@ export class UploadController {
                         return;
                     }
 
+                    // Create-only write: "If-None-Match: *" means "write only if the file does not exist yet" (HTTP, RFC 9110).
+                    // Any other value is refused: this service does not keep entity tags, and silently doing a plain
+                    // overwrite for a caller that asked for a condition would be the dangerous reading.
+                    const ifNoneMatch = req.header("if-none-match")?.trim();
+                    if (ifNoneMatch !== undefined && ifNoneMatch !== "*") {
+                        this.discardUploadedFile(file);
+                        res.status(400).send('Only "If-None-Match: *" (create only) is supported.');
+                        return;
+                    }
+                    const createOnly = ifNoneMatch === "*";
+
                     // Let's explicitly forbid 2 uploads from running at the same time using a p-limit of 1.
                     // Uploads will be serialized.
                     const virtualPath = mapPath(filePath, req);
-                    let limiter = this.uploadLimiter.get(filePath);
+                    // The limiter is looked up and stored under the SAME key, and "a//b.wam" and "a/b.wam" (one file on
+                    // disk) share it. It used to be looked up under the request path and stored under the storage path,
+                    // which never matched, so uploads were not serialized.
+                    const limiterKey = path.posix.normalize(virtualPath);
+                    let limiter = this.uploadLimiter.get(limiterKey);
                     if (limiter === undefined) {
                         limiter = pLimit(1);
-                        this.uploadLimiter.set(virtualPath, limiter);
+                        this.uploadLimiter.set(limiterKey, limiter);
                     }
 
                     await limiter(async () => {
+                        // Scope of the create-only guarantee: the check below and the write run under this file's
+                        // limiter, so two PUT/PATCH requests to this map-storage process cannot both create it. The
+                        // write itself is also conditional in the store (a new file on disk, or an S3 conditional put),
+                        // so a second instance or another writer to the same disk/bucket cannot slip in between either,
+                        // as far as the store supports it. Other paths (move, copy, delete, zip upload, editor saves)
+                        // do not go through this limiter and are not covered.
+                        if (createOnly && (await this.fileSystem.fileExists(virtualPath))) {
+                            this.discardUploadedFile(file);
+                            await this.repairWamCache(req, filePath, virtualPath);
+                            res.status(412).send("File already exists.");
+                            return;
+                        }
+
                         if (file && file.size > MAX_UNCOMPRESSED_SIZE) {
                             res.status(413).send(
                                 `File too large. Files should be less than ${MAX_UNCOMPRESSED_SIZE} bytes.`
@@ -368,7 +396,16 @@ export class UploadController {
                         }
 
                         // TODO: create a "stream" version of this method to avoid loading the whole file in memory
-                        await this.fileSystem.writeStringAsFile(virtualPath, content);
+                        if (createOnly) {
+                            if (!(await this.fileSystem.writeStringAsFileIfAbsent(virtualPath, content))) {
+                                this.discardUploadedFile(file);
+                                await this.repairWamCache(req, filePath, virtualPath);
+                                res.status(412).send("File already exists.");
+                                return;
+                            }
+                        } else {
+                            await this.fileSystem.writeStringAsFile(virtualPath, content);
+                        }
 
                         // Delete the uploaded file from the disk
                         if (file) {
@@ -392,7 +429,7 @@ export class UploadController {
                     });
 
                     if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-                        this.uploadLimiter.delete(virtualPath);
+                        this.uploadLimiter.delete(limiterKey);
                     }
                 })().catch((e) => {
                     console.error(`[${new Date().toISOString()}]`, e);
@@ -401,6 +438,40 @@ export class UploadController {
                 });
             }
         );
+    }
+
+    /**
+     * A create-only write is refused because the file exists. If an earlier create-only try wrote the file but failed
+     * before the maps list (the cache behind /maps) was updated, the retry would never get to update it, because it is
+     * refused first. So the refusal also brings the list up to date from the file that is stored, never touching the
+     * file itself. Best effort: a failure here is logged and the answer stays 412.
+     */
+    private async repairWamCache(req: Request, filePath: string, virtualPath: string): Promise<void> {
+        if (path.extname(filePath) !== ".wam") return;
+        try {
+            const stored = await this.fileSystem.readFileAsString(virtualPath);
+            const result = new MapValidator("error", new HttpFileFetcher(req.url)).validateWAMFile(stored);
+            if (!result.ok) return;
+            // The same two steps a normal upload does after writing a .wam file.
+            uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
+                console.error(`[${new Date().toISOString()}]`, err);
+                Sentry.captureException(err);
+            });
+            await this.mapListService.updateWAMFileInCache(req.hostname, filePath, result.value);
+        } catch (e) {
+            console.error(`[${new Date().toISOString()}]`, e);
+            Sentry.captureException(e);
+        }
+    }
+
+    /** Removes the temporary file multer wrote for a request that is refused. */
+    private discardUploadedFile(file: Express.Multer.File | undefined): void {
+        if (!file) return;
+        fs.unlink(file.path, (err) => {
+            if (err) {
+                console.error(`[${new Date().toISOString()}] Error deleting file:`, err);
+            }
+        });
     }
 
     private patch() {
@@ -420,10 +491,11 @@ export class UploadController {
                 // Let's explicitly forbid 2 patches from running at the same time using a p-limit of 1.
                 // Uploads will be serialized.
                 const virtualPath = mapPath(filePath, req);
-                let limiter = this.uploadLimiter.get(filePath);
+                const limiterKey = path.posix.normalize(virtualPath);
+                let limiter = this.uploadLimiter.get(limiterKey);
                 if (limiter === undefined) {
                     limiter = pLimit(1);
-                    this.uploadLimiter.set(virtualPath, limiter);
+                    this.uploadLimiter.set(limiterKey, limiter);
                 }
 
                 await limiter(async () => {
@@ -479,7 +551,7 @@ export class UploadController {
                 });
 
                 if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-                    this.uploadLimiter.delete(virtualPath);
+                    this.uploadLimiter.delete(limiterKey);
                 }
             })().catch((e) => {
                 console.error(`[${new Date().toISOString()}]`, e);
