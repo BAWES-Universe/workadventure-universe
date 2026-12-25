@@ -74,6 +74,7 @@ describe('PersistentMemory: saved memories that could not be read', () => {
             expect(one.personalInfo.facts.get('cat')).toBe('Miso');
             expect(one.personalInfo.preferences).toContain('tea');
             expect(one.relationship.totalConversations).toBe(9);
+            expect(one.relationship.totalMessages).toBe(91);
             expect(one.emotions.botEmotion.familiarity).toBe(80);
         }
     };
@@ -87,6 +88,17 @@ describe('PersistentMemory: saved memories that could not be read', () => {
         await vi.advanceTimersByTimeAsync(31_000);
 
         bothHeld();
+    });
+
+    it('adds what was counted while waiting to what Orbit had counted', async () => {
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.startConversation(BOT, NUMBER);
+        annaSays('hi');
+        annaSays('are you there');
+        away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+
+        expect(saved.at(-1)!.relationship).toMatchObject({ totalConversations: 10, totalMessages: 92 });
     });
 
     it('keeps both for a person who left before the read worked', async () => {

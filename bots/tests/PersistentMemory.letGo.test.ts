@@ -100,6 +100,72 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['my door code is 4711', 'and here is the plan']);
     });
 
+    it('keeps the lines of both chats when two tabs of one person end one after the other', async () => {
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        memory.addMessage(BOT, NUMBER, 'said in the first tab', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(10);
+        memory.addMessage(BOT, NUMBER + 1, 'said in the second tab', 'person', 'bubble');
+
+        memory.release(BOT, NUMBER);
+        memory.release(BOT, NUMBER + 1);
+        memory.setUserUuid(BOT, NUMBER + 2, 'anna', true);
+
+        expect(memory.getMemory(BOT, NUMBER + 2)?.conversationHistory.map((m) => m.message)).toEqual(['said in the first tab', 'said in the second tab']);
+    });
+
+    it('names a file in every copy of its line when the id comes after the connection ended', async () => {
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        const name = annasTurn(() => {
+            memory.addMessage(BOT, NUMBER, 'look [file: plan]', 'person', 'bubble');
+            return memory.fileNoteNamer(BOT, NUMBER);
+        });
+        memory.release(BOT, NUMBER);
+        benArrives();
+
+        name('[file: plan]', '[file 12: plan]');
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved.filter((one) => one.userUuid === 'anna').at(-1)?.lines).toEqual(['look [file 12: plan]']);
+        expect(lines()).toEqual(['hello']);
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['look [file 12: plan]']);
+    });
+
+    it('names a file whose line was only written after the connection ended', async () => {
+        annaSpeaks();
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        benArrives();
+
+        const name = annasTurn(() => {
+            const own = ConversationMemory.ofTurn(BOT, NUMBER)!;
+            own.addMessage(BOT, NUMBER, 'look [file: plan]', 'person', 'bubble');
+            return own.fileNoteNamer(BOT, NUMBER);
+        });
+        name('[file: plan]', '[file 12: plan]');
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved.filter((one) => one.userUuid === 'anna').at(-1)?.lines).toEqual(['my door code is 4711', 'look [file 12: plan]']);
+        expect(lines()).toEqual(['hello']);
+    });
+
+    it('saves nothing of a forgotten person when a file of theirs gets its id', async () => {
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.addMessage(BOT, NUMBER, 'look [file: plan]', 'person', 'bubble');
+        const name = memory.fileNoteNamer(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        await vi.advanceTimersByTimeAsync(0);
+        memory.forget(BOT, { everyone: false, userUuids: ['anna'], rows: [{ id: 'r1', userUuid: 'anna' }] });
+        saved.length = 0;
+
+        name('[file: plan]', '[file 12: plan]');
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved).toEqual([]);
+    });
+
     it('starts the next holder with nothing, also for a line that arrives before the game says who they are', () => {
         annaSpeaks();
         memory.release(BOT, NUMBER);

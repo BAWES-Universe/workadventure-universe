@@ -1097,9 +1097,15 @@ export class PersistentMemory extends ConversationMemory {
     private keepForReturn(botId: string, owner: string, memory: BotPlayerMemory): void {
         const key = savedKey(botId, owner);
         const kept = this.loadedMemoriesByUuid.get(key);
-        // Never over a newer copy, nor an empty one over what they had
-        if (kept && (kept.lastUpdated > memory.lastUpdated || memory.conversationHistory.length === 0)) return;
-        this.loadedMemoriesByUuid.set(key, { ...this.cloneMemory(memory), userUuid: owner });
+        // Never an empty one over what they had
+        if (kept && memory.conversationHistory.length === 0) return;
+        // Two chats of one person (two tabs) end one after the other: the newer copy stands, with the lines of both
+        const [newer, older] = kept && kept.lastUpdated > memory.lastUpdated ? [kept, memory] : [memory, kept];
+        const copy = { ...this.cloneMemory(newer), userUuid: owner };
+        if (older) copy.conversationHistory = PersistentMemory.mergeHistories(copy.conversationHistory, older.conversationHistory, Math.max(this.historyLimit(botId), copy.maxHistorySize || 0));
+        // A thing forgotten since one of the two was written does not come back with its lines
+        this.dropRecordedForgets(botId, copy, owner);
+        this.loadedMemoriesByUuid.set(key, copy);
     }
 
     /**
@@ -1140,6 +1146,43 @@ export class PersistentMemory extends ConversationMemory {
         if (!snapshot) this.keepForReturn(botId, owner, held);
         const kept = this.loadedMemoriesByUuid.get(key);
         if (kept) void this.send(botId, owner, { ...this.cloneMemory(kept), userUuid: owner }, 'periodic').catch(() => undefined);
+    }
+
+    /**
+     * A file's short id can arrive after the chat that sent it has ended, when the line has been copied: every copy of its
+     * person that holds the line takes the id, and what is kept of them is saved again.
+     */
+    override fileNoteNamer(botId: string, playerId: number): (note: string, named: string) => void {
+        const nameLine = super.fileNoteNamer(botId, playerId);
+        const line = this.lastPersonLine(botId, playerId);
+        const memory = this.getMemory(botId, playerId);
+        const past = this.pastTurn(`${botId}_${playerId}`);
+        const owner = past ? past.holder.owner : memory && this.personOf(`${botId}_${playerId}`, memory);
+        return (note, named) => {
+            nameLine(note, named);
+            if (!line || !owner || owner.startsWith('temp-')) return;
+            // This is the memory's own work, not the turn's that sent the file
+            ConversationMemory.outsideTurns(() => this.nameCopies(botId, owner, line, note, named));
+        };
+    }
+
+    private nameCopies(botId: string, owner: string, line: ConversationMessage, note: string, named: string): void {
+        const holds = (copy: BotPlayerMemory) => {
+            let held = false;
+            for (const other of copy.conversationHistory) {
+                if (other.sender !== 'person' || other.timestamp !== line.timestamp) continue;
+                PersistentMemory.nameNote(other, note, named);
+                if (other.message.includes(named)) held = true;
+            }
+            return held;
+        };
+        const snapshot = this.loadedMemoriesByUuid.get(savedKey(botId, owner));
+        const inSnapshot = !!snapshot && holds(snapshot);
+        const active = [...this.getAllMemories()].filter(([name, copy]) => name.startsWith(`${botId}_`) && samePerson(this.personOf(name, copy), owner)).map(([, copy]) => copy);
+        const holding = active.filter(holds);
+        for (const copy of holding) this.scheduleDebouncedSave(botId, copy.playerId);
+        // Nobody of theirs is on a number: what is kept of them is all there is to save
+        if (active.length === 0 && inSnapshot) void this.send(botId, owner, { ...this.cloneMemory(snapshot), userUuid: owner }, 'periodic').catch(() => undefined);
     }
 
     /** One save to Orbit, held to every Forget: the copy stays within a Forget's reach until it has gone. */
@@ -1734,8 +1777,9 @@ export class PersistentMemory extends ConversationMemory {
         const events = [...saved.relationship.importantEvents, ...memory.relationship.importantEvents];
         memory.relationship = {
             ...saved.relationship,
-            totalConversations: Math.max(memory.relationship.totalConversations, saved.relationship.totalConversations),
-            totalMessages: Math.max(memory.relationship.totalMessages, saved.relationship.totalMessages),
+            // It began blank, so what it counted is new and comes on top
+            totalConversations: saved.relationship.totalConversations + memory.relationship.totalConversations,
+            totalMessages: saved.relationship.totalMessages + memory.relationship.totalMessages,
             firstMet: Math.min(memory.relationship.firstMet, saved.relationship.firstMet),
             lastMet: Math.max(memory.relationship.lastMet, saved.relationship.lastMet),
             importantEvents: [...new Map(events.map((event) => [JSON.stringify(event), { ...event }])).values()],

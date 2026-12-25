@@ -2611,8 +2611,10 @@ export abstract class BaseBehavior {
         const keep = () => {
             const admin = this.adminApiService;
             if (!where.call || !admin || files.length === 0) return;
-            // The line as it is in the history now: the ids go into its notes as Orbit gives them
-            const entry = this.conversationMemory?.lastPersonLine?.(where.botId, where.playerId);
+            // The line as it is in the history now, in the memory it was written to (the connection may have ended since):
+            // the ids go into its notes as Orbit gives them
+            const memory = ConversationMemory.ofTurn(where.botId, where.playerId) ?? this.conversationMemory;
+            const nameNote = memory?.fileNoteNamer?.(where.botId, where.playerId);
             const maxTextChars = this.aiService?.botLimitsFor(where.botId).fileTextChars ?? 0;
             const readChars = this.aiService?.readCharsFor(where.botId) ?? 0;
             const jobs: FileJob[] = files.map((file) => {
@@ -2630,11 +2632,7 @@ export abstract class BaseBehavior {
                     maxTextChars,
                     ...(where.others?.length ? { others: where.others } : {}),
                     ...(!textual ? {} : readAgain ? { readAgain: { mimeType: file.parsed!.mimeType } } : { text: keptTextOf(file.parsed) }),
-                    onRef: (ref) => {
-                        if (entry?.message.includes(file.note)) {
-                            entry.message = entry.message.replace(file.note, () => fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds }));
-                        }
-                    },
+                    onRef: (ref) => nameNote?.(file.note, fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds })),
                 };
             });
             void chatFileKeeper.keepAll(admin, jobs);
