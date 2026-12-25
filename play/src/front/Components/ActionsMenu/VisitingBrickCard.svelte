@@ -212,6 +212,10 @@
         padding-top: 0;
         padding-bottom: calc(22px + env(safe-area-inset-bottom, 0px));
     }
+    /* A walk under way, and the card sliding in, give the stack a layer of its own: it goes over the bottom bar (301) */
+    :global(.person-card-stack:has(.brick-card.sheet)) {
+        z-index: 302;
+    }
     .grab {
         display: block;
         width: 40px;
