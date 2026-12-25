@@ -337,6 +337,12 @@ describe("what a phone's small card shows of a card", () => {
         expect(glance).toMatchObject({ more: true, essential: true });
     });
 
+    it("counts an account line among what can't go unseen", () => {
+        const lines = [{ label: "Note", text: "June" }];
+        expect(askGlance(card({ lines })).essential).toBe(false);
+        expect(askGlance(card({ lines, actsAs: "Linear" })).essential).toBe(true);
+    });
+
     it("starts other cards with their first three lines", () => {
         const lines = ["Team", "Title", "Description", "Priority"].map((label) => ({ label, text: "x" }));
         const glance = askGlance(card({ lines }));

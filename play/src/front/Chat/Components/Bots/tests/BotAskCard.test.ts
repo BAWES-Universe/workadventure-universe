@@ -29,7 +29,8 @@ vi.mock("../../../../../i18n/i18n-svelte", async () => {
 import type { BotAsk } from "../../../Bots/BotAsk";
 import { i18nObject } from "../../../../../i18n/i18n-util";
 import { loadLocale } from "../../../../../i18n/i18n-util.sync";
-import { brickIdeasCard, brickStartersCard } from "../../../Bricks/BrickHello";
+import { brickIdeasCard, brickNewJobCard, brickOfferCard, brickStartersCard } from "../../../Bricks/BrickHello";
+import { guestKeepCard, guestStartersCard } from "../../../Bricks/GuestBrick";
 import BotAskCard from "../BotAskCard.svelte";
 
 const NOW = 1_000_000;
@@ -387,6 +388,23 @@ describe("the card a bot shows before it changes something", () => {
         expect(onTap.mock.calls[0][1]).toEqual({ action: "decide", option: "approve" });
     });
 
+    it("says on the small card whose account it uses, and nothing where the card names none", async () => {
+        await show(ask(), { docked: true, compact: true });
+        expect(byId("botAskMini")?.querySelector('[data-testid="botAskActs"]')?.textContent).toContain(
+            "Uses Sara's Linear account"
+        );
+        // A payment on a page is the Brick's own card: it names its App on its "through" line and has no account line
+        const lines = [
+            { label: "page", text: "Pottery classes" },
+            { label: "price", text: "45 KWD" },
+            { label: "through", text: "Stripe" },
+        ];
+        shown?.$set({ ask: ask({ actsAs: undefined, title: "Take payments on a page", lines }) });
+        await tick();
+        expect(byId("botAskActs")).toBeNull();
+        expect(byId("botAskGlance")?.textContent).toContain("Stripe");
+    });
+
     it("closes with X from the small card", async () => {
         await show(ask(), { docked: true, compact: true });
         await click(byId("botAskClose"));
@@ -589,13 +607,22 @@ describe("the card a bot shows before it changes something", () => {
             expect(onOpen).toHaveBeenCalledTimes(1);
         });
 
-        it("only offers Open where the card says neither who nor how much", async () => {
+        it("only offers Open where the card says neither who, how much nor whose account", async () => {
+            const onOpen = vi.fn();
+            await show(ask({ actsAs: undefined }), { docked: true, compact: true, onOpen });
+            await settle();
+            expect(byId("botAskBar")).not.toBeNull();
+            expect(byId("botAskOption")).toBeNull();
+            expect(onOpen).not.toHaveBeenCalled();
+        });
+
+        it("opens the full card by itself where the account line can't show whole", async () => {
             const onOpen = vi.fn();
             await show(ask(), { docked: true, compact: true, onOpen });
             await settle();
             expect(byId("botAskBar")).not.toBeNull();
             expect(byId("botAskOption")).toBeNull();
-            expect(onOpen).not.toHaveBeenCalled();
+            expect(onOpen).toHaveBeenCalledTimes(1);
         });
 
         it("brings the buttons back when there is room again, taking no tap for a moment", async () => {
@@ -1058,12 +1085,59 @@ describe("the card a bot shows before it changes something", () => {
             expect(onTap.mock.calls[0][1]).toEqual({ action: "close" });
         });
 
-        it("is a small card on a short chat, in the Brick's name, with its choices", async () => {
-            await show(brickStartersCard(LL), { compact: true });
-            expect(byId("botAskMini")?.textContent).toContain("Where shall we start?");
+        it.each([
+            ["the ways to start", brickStartersCard(LL), "Where shall we start?"],
+            ["the ideas", brickIdeasCard(LL), "What shall I take on?"],
+            ["a guest's ways to start", guestStartersCard(LL), "Where shall we start?"],
+        ])("is only the slim bar with Open on a short chat for %s", async (_what, card, title) => {
+            const onOpen = vi.fn();
+            await show(card, { compact: true, onOpen });
+            expect(byId("botAskBar")?.textContent).toContain(title);
             expect(text()).toContain("Brick suggests");
-            expect(text()).not.toContain("needs your answer");
-            expect(choices()).toHaveLength(4);
+            expect(byId("botAskMini")).toBeNull();
+            expect(byId("botAskClose")).toBeNull();
+            expect(choices()).toHaveLength(0);
+            expect(onOpen).not.toHaveBeenCalled();
+            await click(byId("botAskOpen"));
+            expect(onOpen).toHaveBeenCalledTimes(1);
+        });
+
+        it("takes a tap on a choice as soon as Open raised a menu", async () => {
+            vi.useFakeTimers({ toFake: ["Date"] });
+            try {
+                await show(brickStartersCard(LL), { compact: true });
+                vi.setSystemTime(Date.now() + 2_000);
+                (shown as unknown as { $set: (props: object) => void }).$set({ compact: false });
+                await tick();
+                await click(choices()[0]);
+                expect(onTap).toHaveBeenCalledTimes(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it.each([
+            [
+                "an offer to make a Brick",
+                brickOfferCard(
+                    {
+                        ask: "Make a recipes Brick?",
+                        name: "Recipes",
+                        line: "One job",
+                        topic: "recipes",
+                        instructions: "Keep recipes.",
+                    },
+                    LL
+                ),
+            ],
+            ["the question before a new job", brickNewJobCard({ title: "Visa form", ask: true }, LL)],
+            ["a new job to start", brickNewJobCard({ title: "Visa form" }, LL)],
+            ["a guest asked to keep the Brick", guestKeepCard(LL)],
+        ])("keeps its buttons on a short chat for %s", async (_what, card) => {
+            await show(card, { compact: true });
+            expect(byId("botAskMini")).not.toBeNull();
+            expect(byId("botAskBar")).toBeNull();
+            expect(choices().length).toBeGreaterThan(0);
         });
     });
 });

@@ -66,7 +66,7 @@ export interface BotAsk {
     revision: number;
     /** The tool's own title: "Create a Linear issue". */
     title: string;
-    /** Whose account the bot uses when it is not the person's own: "Sara's Linear". */
+    /** Whose account the bot uses, as the card says it ("Uses {actsAs} account"): the bot sends the App's name. */
     actsAs?: string;
     /** The exact content: team, title, description... */
     lines: BotAskLine[];
@@ -82,6 +82,11 @@ export interface BotAsk {
     notReviewed?: boolean;
     /** Drawn open, not folded to its first lines: its lines are what the person decides on (a file going to the Brick's computer). */
     unfolded?: boolean;
+    /**
+     * A list of things the person could do, made by the game itself (a Brick's ways to start and its ideas): nothing waits
+     * for an answer. A short chat keeps it to the slim bar with Open. Never read from a message.
+     */
+    menu?: true;
     /** Its question is being asked out loud: a spoken yes answers it as a tap would, and the card says so. */
     sayYes?: boolean;
     /** When this device got the words the card shows now. */
@@ -430,7 +435,7 @@ export interface BotAskGlance {
     lines: Array<BotAskLine & { whole: boolean }>;
     /** Some of the card's lines are not among these. */
     more: boolean;
-    /** It says who gets it or how much: where that can't show whole, the full card opens by itself. */
+    /** It says who gets it, how much or whose account: where that can't show whole, the full card opens by itself. */
     essential: boolean;
 }
 
@@ -464,7 +469,9 @@ export function askGlance(ask: BotAsk): BotAskGlance {
     const whole = rest.map((line) => WHO_OR_HOW_MUCH.test(line.label ?? ""));
     let room = GLANCE_LINES - whole.filter(Boolean).length;
     const lines = rest.flatMap((line, i) => (whole[i] || room-- > 0 ? [{ ...line, whole: whole[i] }] : []));
-    return { pay, lines, more: lines.length < rest.length, essential: !!pay || whole.includes(true) };
+    // The account line shows wherever the card names one: the bot can't tell how many such accounts the person has
+    const essential = !!pay || !!ask.actsAs || whole.includes(true);
+    return { pay, lines, more: lines.length < rest.length, essential };
 }
 
 /** What a tap sends: only which card and which revision it saw, and what was tapped. */

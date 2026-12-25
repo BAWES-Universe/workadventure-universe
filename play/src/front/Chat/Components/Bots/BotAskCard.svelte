@@ -46,7 +46,7 @@
     /**
      * A short chat (a phone's half-height sheet): a small card with the card's own buttons. "See all" raises the sheet to
      * the full card. Where the small card can't show whole, a slim bar with Open takes its place, and a card that says who
-     * gets something or how much opens the full one by itself.
+     * gets something, how much or whose account opens the full one by itself. A menu (`ask.menu`) is only ever the bar.
      */
     export let compact = false;
     /** Sends a tap. Resolves false when it could not be sent. */
@@ -90,7 +90,7 @@
     }
 
     // The small card on a phone, and whether it can't show whole there (then the slim bar with Open is drawn)
-    $: small = compact && docked && open;
+    $: small = compact && docked && open && !ask.menu;
     let tight = false;
     // One of the lines kept to one row does not fit it, so "See all" is offered
     let cut = false;
@@ -179,8 +179,9 @@
         onOpen();
     }
 
-    // The buttons move as the small card, the slim bar and the full card take each other's place: no tap for a moment
-    $: drawn = !docked || !open ? "" : !compact ? "full" : tight ? "bar" : "small";
+    // The buttons move as the small card, the slim bar and the full card take each other's place: no tap for a moment. A
+    // menu has no button that acts on the small screen, and takes its taps as soon as Open raised it
+    $: drawn = !docked || !open || ask.menu ? "" : !compact ? "full" : tight ? "bar" : "small";
     $: if (drawn === "full") sawFull(ask, glance.pay);
     let wasDrawn = "";
     $: if (drawn !== wasDrawn) {
@@ -280,7 +281,7 @@
     }
 </script>
 
-{#if small && tight}
+{#if (small && tight) || (compact && docked && open && ask.menu)}
     <div class="ask ask-bar mx-4 flex items-center" data-testid="botAskBar" use:fits={holds}>
         <div class="flex min-w-0 flex-1 flex-col">
             <span class="ask-from"
@@ -299,7 +300,7 @@
             {#if shown.sayYes}
                 <span class="ask-say truncate" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
             {/if}
-            {#if failed}
+            {#if failed && !ask.menu}
                 <span class="ask-warn" role="status" data-testid="botAskSendFailed"
                     ><IconAlertTriangle />{$LL.chat.botAsk.sendFailed()}</span
                 >
@@ -321,6 +322,11 @@
                     ><BotAskWords text={headLine ?? $LL.chat.botAsk.needsAnswer({ name: isolate(botName) })} /></span
                 >
                 <b class="ask-title"><bdi>{shown.title}</bdi></b>
+                {#if shown.actsAs}
+                    <span class="ask-acts" data-testid="botAskActs"
+                        ><BotAskWords text={$LL.chat.botAsk.usesAccount({ account: isolate(shown.actsAs) })} /></span
+                    >
+                {/if}
             </div>
             {#if position && position.total > 1}
                 <div class="ask-pager">

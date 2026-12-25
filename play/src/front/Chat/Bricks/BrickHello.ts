@@ -47,9 +47,17 @@ export const STARTER_APPS = "apps";
 export const STARTER_GOAL = "goal";
 export const BRICK_IDEAS_CARD = "brick.ideas";
 
+/**
+ * A card that only lists things the person could do (`BotAsk.menu`). The Brick's other cards ask something and offer "Not
+ * now" or the one thing to start.
+ */
+export function menuCard(id: string, title: string, choices: { id: string; label: string; line: string }[]): BotAsk {
+    return { ...ownCard(id, title, choices), menu: true };
+}
+
 /** The ways to start under the hello, on the question card. Only starters that work today. */
 export function brickStartersCard(ll: TranslationFunctions): BotAsk {
-    return ownCard(BRICK_STARTERS_CARD, ll.chat.brick.startTitle(), [
+    return menuCard(BRICK_STARTERS_CARD, ll.chat.brick.startTitle(), [
         { id: STARTER_IDEAS, label: ll.chat.brick.seeWhatICanDo(), line: ll.chat.brick.seeWhatICanDoLine() },
         { id: STARTER_APPS, label: ll.chat.brick.connectMyApps(), line: ll.chat.brick.connectMyAppsLine() },
         { id: STARTER_GOAL, label: ll.chat.brick.giveGoal(), line: ll.chat.brick.giveGoalLine() },
@@ -153,7 +161,7 @@ export type BrickIdea = (typeof BRICK_IDEAS)[number];
 /** The ideas under the Brick's "what I can do" answer, in its own voice. */
 export function brickIdeasCard(ll: TranslationFunctions): BotAsk {
     const ideas = ll.chat.brick.ideas;
-    return ownCard(BRICK_IDEAS_CARD, ll.chat.brick.ideasTitle(), [
+    return menuCard(BRICK_IDEAS_CARD, ll.chat.brick.ideasTitle(), [
         { id: "brief", label: ideas.brief(), line: ideas.briefLine() },
         { id: "watch", label: ideas.watch(), line: ideas.watchLine() },
         { id: "goal", label: ideas.goal(), line: ideas.goalLine() },
