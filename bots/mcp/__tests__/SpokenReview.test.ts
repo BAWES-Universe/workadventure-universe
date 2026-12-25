@@ -33,12 +33,12 @@ describe('money is asked with who gets it', () => {
     });
 
     it.each([
-        ['BANK_CREATE_TRANSFER', { to: 'Omar', amount: 5, currency: 'KWD' }, 'It goes to Omar.'],
+        ['BANK_CREATE_TRANSFER', { to: 'Omar', amount: 5, currency: 'KWD' }, '5 KWD to Omar, with Bank.'],
         ['PAYPAL_CREATE_PAYOUT', { recipient_email: 'ali@x.co', amount: 5, currency: 'USD' }, 'ali@x.co'],
-        ['BANK_PAY_BILL', { merchant: 'Zain', amount: 5, currency: 'KWD' }, "It's paid to Zain."],
+        ['BANK_PAY_BILL', { merchant: 'Zain', amount: 5, currency: 'KWD' }, 'The merchant is Zain.'],
         ['SHOP_PLACE_ORDER', { total: 4.5, currency: 'KWD' }, "It's 4.5 KWD."],
     ])('%s %o is said', (name, args, part) => {
-        expect(question(name, args, 'Shop')).toContain(part);
+        expect(question(name, args, name.startsWith('BANK') ? 'Bank' : 'Shop')).toContain(part);
     });
 });
 

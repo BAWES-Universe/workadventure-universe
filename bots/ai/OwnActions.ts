@@ -16,6 +16,7 @@ import { memoryItemsOf, type MemoryItem } from '../memory/MemoryItems';
 import { cardWords, type AskLine } from '../mcp/ApprovalCard';
 import type { OwnArgs, OwnKind } from '../mcp/OwnActionCard';
 import { composeQuestion, sayable } from '../mcp/SpokenAsk';
+import { saidMoney } from '../mcp/SpokenLines';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { createHash } from 'node:crypto';
 import type { InstantRunResult } from './InstantTools';
@@ -128,7 +129,7 @@ function paymentQuestion(page: string, price: string, through: string, descripti
     const en = !plain ? `your page “${page}”` : /\bpage$/i.test(page) ? `your ${page}` : `your ${page} page`;
     return {
         en: `People will pay ${price} on ${en}${through ? `, through ${through}` : ''}.${description ? ` It's for “${description}”.` : ''} OK?`,
-        ar: `سيدفع الناس ${price} في صفحتك «${page}»${through ? ` عبر ${through}` : ''}.${description ? ` وهو مقابل «${description}».` : ''} تمام؟`,
+        ar: `سيدفع الناس ${saidMoney(price, true)} في صفحتك «${page}»${through ? ` عبر ${through}` : ''}.${description ? ` وهو مقابل «${description}».` : ''} تمام؟`,
     };
 }
 
@@ -267,16 +268,21 @@ export async function prepareOwnAction(tool: string, args: Record<string, unknow
     }
     // Words for a job are always asked about: whatever they are, the job may act on them
     const { id, title } = found.job;
-    const step = stepSaid(found.job);
     return held(
         'job', tool, { job: id, title, message, ...standing(found.job) }, 'Tell the job', [line('job', title), line('message', message)], 'Tell it',
-        `I'll tell the job “${title}”${step ? `, at “${step}”` : ''}: “${message}”. OK?`,
-        `سأخبر المهمة «${title}»${step ? `، وهي عند «${step}»` : ''}: «${message}». تمام؟`
+        `Tell “${title}”: “${message}”. OK?`,
+        `أخبر «${title}»: «${message}». تمام؟`
     );
 }
 
-/** Where a job stands: a yes counts only while it stands there, so it never answers a later question of the same job. */
-const standing = (job: ComputerControlJob) => ({ waitingFor: job.waitingFor ?? null, stepLabel: job.stepLabel ?? null, stepDone: job.stepDone ?? null });
+/**
+ * Where a job stands: a yes counts only while it stands there, so it never answers a later question of the same job. A job
+ * that waits is held to what it waits for and its step. A running one moves on by itself: it only has to be still not waiting.
+ */
+const standing = (job: ComputerControlJob) =>
+    job.status === 'waiting'
+        ? { waiting: true, waitingFor: job.waitingFor ?? null, stepLabel: job.stepLabel ?? null, stepDone: job.stepDone ?? null }
+        : { waiting: false };
 
 /** As much of a step's name as is said in a question. */
 const STEP_SAID_CHARS = 60;
@@ -372,7 +378,7 @@ export async function runOwnAction(own: OwnArgs, deps: OwnDeps, callId: string):
             // A yes asked about a job at one step, or waiting for one thing, is no yes to where it stands by now
             const moved = !job || Object.entries(standing(job)).some(([key, value]) => input[key] !== value);
             if (!job || job.title !== input.title || moved) return nothing('That job is not as it was when I asked, so nothing was done.');
-            const { title, waitingFor, stepLabel, stepDone, ...args } = input;
+            const { title, waiting, waitingFor, stepLabel, stepDone, ...args } = input;
             const result = await deps.control(own.tool, args, callId);
             // Anything but done is not claimed either way: the line in `note` says how it went
             return result.done === true ? result : { ...result, error: "I can't tell that it was done." };

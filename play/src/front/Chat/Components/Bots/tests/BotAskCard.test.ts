@@ -415,6 +415,22 @@ describe("the card a bot shows before it changes something", () => {
         });
     });
 
+    // The card follows the interface's direction: with dir="auto", an Arabic line that starts with a Latin name turned around
+    it("follows the interface's direction, keeping each name and value in its own", async () => {
+        const isolated = () => [...target.querySelectorAll("bdi")].map((bdi) => bdi.textContent);
+        await show(ask({ lines: [{ label: "Amount", text: "45 KWD" }] }), { docked: true });
+        expect(target.querySelector("[dir]")).toBeNull();
+        expect(isolated()).toEqual(
+            expect.arrayContaining(["Linear SH", "Create a Linear issue", "Sara's Linear", "Amount", "45 KWD"])
+        );
+        expect(text()).toContain("Linear SH needs your answer");
+        expect(text()).not.toMatch(/[\u2068\u2069]/);
+        shown?.$set({ compact: true });
+        await tick();
+        expect(target.querySelector("[dir]")).toBeNull();
+        expect(isolated()).toEqual(expect.arrayContaining(["Linear SH", "Create a Linear issue"]));
+    });
+
     it("says only the person who asked sees a card that came to them alone in nearby chat, while it waits (#1658)", async () => {
         await show(ask({ private: true }), { docked: true });
         expect(byId("botAskPrivate")?.textContent).toContain("Only you see this card");

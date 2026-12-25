@@ -314,11 +314,27 @@ describe('cancelling what can be put back', () => {
             { heading: heading as never, callId: 'c9' }
         );
 
+    it.each(['typed', 'said out loud'])('takes no id for a reminder after a forget, %s', async (how) => {
+        const s = keeping(reminder);
+        await s.call(...CANCEL);
+        if (how === 'typed') s.memory.dmSpoken = false;
+        await s.call('forget_memory', { about: 'tea' });
+        if (how !== 'typed') {
+            s.heard();
+            await s.say('yes');
+        }
+        expect(s.forget).toHaveBeenCalledTimes(1);
+        expect(await s.call('change_task', { action: 'put_back' })).toMatchObject({ error: expect.stringContaining('cancelled last is not one I can put back') });
+        expect(s.setBrickItem).not.toHaveBeenCalled();
+    });
+
     it.each([
         ['a delete', 'GOOGLECALENDAR_DELETE_EVENT', { event_id: 'e1' }, 'deletesOrSends', false, false],
         ['a delete in a batch', 'GOOGLECALENDAR_DELETE_EVENT', { event_id: 'e1' }, 'deletesOrSends', true, false],
         ['a delete that got no answer', 'GOOGLECALENDAR_DELETE_EVENT', { event_id: 'e1' }, 'deletesOrSends', false, true],
         ['a trashed flag', 'DRIVE_UPDATE_FILE', { trashed: true }, 'changes', false, false],
+        // Filed under "Looks things up" and named as one, yet the statement deletes
+        ['a DELETE statement through a look-up tool', 'CRM_RUN_QUERY', { query: 'DELETE FROM contacts WHERE id = 4' }, 'looksUp', false, false],
     ])('takes no id for a reminder after %s through an App', async (_what, slug, args, heading, batched, broke) => {
         const s = await twoCancelled();
         const run = vi.spyOn(MCPConnector, 'executeToolCall');
@@ -681,7 +697,7 @@ describe('a computer job, said out loud', () => {
             const s = setup();
             await s.call('tell_computer_job', { job: 'hotel', message });
             expect(acted(s)).toEqual([]);
-            expect(s.memory.askedAloud).toBe(`I'll tell the job “Book the hotel”: “${message}”. OK?`);
+            expect(s.memory.askedAloud).toBe(`Tell “Book the hotel”: “${message}”. OK?`);
             s.heard();
             await s.say('yes');
             expect(acted(s)).toEqual([expect.objectContaining({ action: 'note', jobId: 'j1' })]);
@@ -754,7 +770,37 @@ describe('a computer job, said out loud', () => {
         });
     });
 
-    it('says the step in the question, and cuts a long one short', async () => {
+    /** The hotel job runs: it moves from step to step on its own. */
+    function running() {
+        const s = waiting('answer');
+        Object.assign(s.job, { status: 'running', waitingFor: undefined, stepLabel: 'Choose a room', stepDone: 2 });
+        return s;
+    }
+    const TELL = { job: 'hotel', message: 'The cheaper one' };
+
+    it('asks about a running job without its step, and the yes counts though it has moved on', async () => {
+        const s = running();
+        await s.call('tell_computer_job', TELL);
+        expect(s.memory.askedAloud).toBe('Tell “Book the hotel”: “The cheaper one”. OK?');
+        expect(JSON.stringify((s.sent[0][ASK_KEY] as AskField).lines)).not.toContain('Choose a room');
+        s.heard();
+        Object.assign(s.job, { stepLabel: 'Card details', stepDone: 3 });
+        await s.say('yes');
+        expect(acted(s)).toEqual([expect.objectContaining({ action: 'note', jobId: 'j1' })]);
+        expect(Object.keys(acted(s)[0]!)).not.toEqual(expect.arrayContaining(['waiting']));
+    });
+
+    it('does not pass words to a running job that by the yes waits for them', async () => {
+        const s = running();
+        await s.call('tell_computer_job', TELL);
+        s.heard();
+        Object.assign(s.job, { status: 'waiting', waitingFor: 'pay' });
+        await s.say('yes');
+        expect(acted(s)).toEqual([]);
+        expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'notSent' }]);
+    });
+
+    it('says the step when it carries a waiting job on, and cuts a long one short', async () => {
         const carry = waiting('pay');
         Object.assign(carry.job, { stepLabel: 'Card details' });
         await carry.call('resume_computer_job', {});
@@ -763,7 +809,7 @@ describe('a computer job, said out loud', () => {
         const tell = waiting('answer');
         Object.assign(tell.job, { stepLabel: 'Choose a room.' });
         await tell.call('tell_computer_job', { job: 'hotel', message: 'The cheaper one' });
-        expect(tell.memory.askedAloud).toBe('I\'ll tell the job “Book the hotel”, at “Choose a room”: “The cheaper one”. OK?');
+        expect(tell.memory.askedAloud).toBe('Tell “Book the hotel”: “The cheaper one”. OK?');
 
         const long = waiting('pay');
         Object.assign(long.job, { stepLabel: 'Filling in the guest names and the passport numbers for everyone who travels' });

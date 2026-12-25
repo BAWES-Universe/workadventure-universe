@@ -12,6 +12,7 @@ import type { ToolHeading } from './ToolCatalog';
 import { fitAppAnswer, RUN_ANSWER_MAX } from '../server/BrickAppAnswer';
 import { fileCardWords, isBuiltInFileAction } from './ComputerFileCard';
 import { isOwnAction, ownCardWords } from './OwnActionCard';
+import { priceOf, saysThePrice } from './SaidBack';
 import { batchCalls, batchExtras, describeBatch, plainLabel, plainList, plainWords, readsAsWords, withoutProvider } from './AppBatch';
 
 export const ASK_KEY = 'universe.ask';
@@ -263,6 +264,26 @@ export interface CardFacts {
     endedLines?: AskLine[];
 }
 
+/** A payment's amount and currency as one line ("45 KWD"), where the call holds one price that reads true. Else as they are. */
+function withOnePrice(facts: CardFacts): AskLine[] {
+    const calls = batchCalls(facts.action.arguments);
+    if (calls && calls.length !== 1) return facts.lines;
+    const name = calls ? calls[0].slug : facts.action.toolName;
+    const args: Record<string, unknown> = (calls ? calls[0].args : facts.action.arguments) ?? {};
+    const price = priceOf(name, args, facts.actsAs);
+    if (!price) return facts.lines;
+    const lineOf = (currency: boolean) => {
+        const found = Object.entries(args)
+            .filter(([key, value]) => /currency/i.test(key) === currency && saysThePrice(key, value, price))
+            .flatMap(([key, value]) => argumentLines({ [key]: value }));
+        return found.length === 1 ? facts.lines.find((line) => line.label === found[0].label && line.text === found[0].text) : undefined;
+    };
+    const amount = lineOf(false);
+    const currency = lineOf(true);
+    if (!amount || !currency) return facts.lines;
+    return facts.lines.filter((line) => line !== currency).map((line) => (line === amount ? { ...line, text: price } : line));
+}
+
 /** The `universe.ask` field for an action as it stands. `answer` is set once the card has ended. */
 export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): AskField {
     const everyTime = facts.action.heading === 'deletesOrSends' || facts.notReviewed;
@@ -273,7 +294,7 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
         revision: facts.action.revision,
         title: facts.title,
         ...(facts.actsAs ? { actsAs: clip(facts.actsAs, 120) } : {}),
-        lines: facts.endedLines && (answer || facts.action.status !== 'waiting') ? facts.endedLines : facts.lines,
+        lines: facts.endedLines ? (answer || facts.action.status !== 'waiting' ? facts.endedLines : facts.lines) : withOnePrice(facts),
         options: cardOptions(facts.title, everyTime ? null : facts.offer, facts.buttons),
         ...(facts.endedLines ? { private: true } : {}),
         ...(everyTime ? { everyTime: true } : {}),

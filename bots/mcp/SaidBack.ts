@@ -445,36 +445,35 @@ export function withoutApp(name: string, app: string): string[] {
     return own.length && words[0] === own.join('') ? words.slice(1) : words;
 }
 
-/**
- * Whether anything says a call may have to do with asking for money. Which way the money goes is then only said where
- * `asksForMoney` is sure of it.
- */
-export function mayAskForMoney(name: string, args: unknown, title = ''): boolean {
-    if (has([...wordsOf(name), ...wordsOf(title)], set('REQUEST REQUESTS INVOICE INVOICES'))) return true;
-    return inputsOf(args).some(([key, value]) => isRequestFlag(key, value) || (REQUEST_INPUTS.test(key) && typeof value === 'string' && /request|collect|receive|pull/i.test(value)));
-}
-
 /** The only words a name or title may hold for the call to be said as asking them for money. */
 const ASKING_WORDS = set('REQUEST REQUESTS INVOICE INVOICES MONEY PAYMENT PAYMENTS FUNDS CREATE NEW MAKE SUBMIT SEND SENDS A AN THE');
 /** A word, in a name or in any input, that says it may be something else: paying a request, answering one, moving money. */
 const NOT_ASKING = /^(PAY|PAYS|PAID|PAYING|SETTL.*|FULFIL.*|CONFIRM.*|COMPLET.*|APPROV.*|ACCEPT.*|TRANSFER.*|PAYOUT.*|WITHDR.*|REFUND.*)$/;
-/** The same run together, or answering one, in an input that says what is done ("payrequest", "cancel"). */
-const NOT_ASKING_INSIDE = /pay(?!ment|able)|settl|fulfil|confirm|complet|approv|accept|transfer|payout|withdr|refund|declin|reject|cancel|void/i;
+/** An input that may say which way the money goes, by the end of its name: a type, kind, direction, action or mode. */
+const SAYS_WHICH_WAY = /(type|kind|direction|action|mode)s?$/;
+const YES_OR_NO = /^\s*(true|false|yes|no)\s*$/i;
+
+/**
+ * Whether an input leaves a request a request. One that says which way, and any yes-or-no input, must be empty or say "request"
+ * and nothing more: a type of "bill", a direction of "outgoing" or a request flag that is off all leave the direction unsaid.
+ */
+function leavesItARequest(key: string, value: unknown, written: string): boolean {
+    const flag = typeof value === 'boolean' || (typeof value === 'string' && YES_OR_NO.test(value)) || wordsOf(written)[0] === 'IS';
+    if (!flag && !REQUEST_INPUTS.test(key) && !SAYS_WHICH_WAY.test(key)) return true;
+    return saysNothing(value) || isRequestFlag(key, value) || (typeof value === 'string' && REQUEST_WORD.test(value.toLowerCase().replace(/[^a-z]+/g, ' ').trim()));
+}
 
 /**
  * Whether a call surely asks someone for money, so it may be said as "I'll ask": a request with money or a payment, or an
- * invoice that is made or sent, and no word anywhere that could turn it round. An input naming who pays or whom it is from
- * is enough to leave the direction unsaid. `app`: the App it goes through, whose own name says nothing.
+ * invoice that is made or sent, no input that says otherwise (`leavesItARequest`) and no word anywhere that could turn it
+ * round. An input naming who pays or whom it is from is enough to leave the direction unsaid. `app`: the App it goes through,
+ * whose own name says nothing.
  */
 export function asksForMoney(name: string, args: unknown, title = '', app = ''): boolean {
     const own = [...withoutApp(name, app), ...withoutApp(title, app)];
     if (!own.every((word) => ASKING_WORDS.has(word))) return false;
     const inputs = inputsOf(args);
-    const turned = inputs.some(
-        ([key, value, written]) =>
-            (!saysNothing(value) && (/^from|payer|(?<!request|requested)from$/.test(key) || (value === true && wordsOf(written).some((word) => NOT_ASKING.test(word))))) ||
-            (REQUEST_INPUTS.test(key) && typeof value === 'string' && NOT_ASKING_INSIDE.test(value))
-    );
+    const turned = inputs.some(([key, value, written]) => (!saysNothing(value) && /^from|payer|(?<!request|requested)from$/.test(key)) || !leavesItARequest(key, value, written));
     const values = textsOf(args).flatMap(wordsOf);
     if (turned || values.some((word) => NOT_ASKING.test(word))) return false;
     const invoice = set('INVOICE INVOICES');
@@ -483,6 +482,12 @@ export function asksForMoney(name: string, args: unknown, title = '', app = ''):
     const requested = has(own, set('REQUEST REQUESTS')) || inputs.some(([key, value]) => isRequestFlag(key, value));
     return requested && has(own, set('MONEY PAYMENT PAYMENTS'));
 }
+
+/** Words in an input's name or value that say money may come in, or be asked for, taken or given back. */
+const MAY_COME_IN = /request|collect|charg|receiv|incoming|inbound|debit|pull|invoic|bill|payer|refund|revers/i;
+
+/** Whether any input, however deep, says by its name or value that the money may not be going out. */
+export const mayComeIn = (args: unknown): boolean => inputsOf(args).some(([key]) => MAY_COME_IN.test(key)) || textsOf(args).some((text) => MAY_COME_IN.test(text));
 
 /** Inputs that hold what is paid. A total wins over what one item costs. */
 const TOTAL_INPUTS = set('total totalamount totalprice totalcost grandtotal amounttotal');

@@ -58,6 +58,27 @@ const changesNothing = (line: SaidLine, toolName: string): boolean =>
 /** Who the other side of a payment is, in Arabic. */
 const ARABIC_SELLERS: Readonly<Record<string, string>> = { merchant: 'التاجر', payee: 'المستلم', vendor: 'البائع', seller: 'البائع' };
 
+/** The currencies said by name in Arabic. Any other code is said as written. */
+const ARABIC_CURRENCIES: Readonly<Record<string, string>> = {
+    KWD: 'دينار كويتي',
+    SAR: 'ريال سعودي',
+    AED: 'درهم',
+    BHD: 'دينار بحريني',
+    QAR: 'ريال قطري',
+    OMR: 'ريال عماني',
+    USD: 'دولار',
+    EUR: 'يورو',
+};
+
+/** An amount with its currency ("45 KWD"), or a currency alone, as it is said. Any other words stay as they are. */
+export function saidMoney(text: string, arabic: boolean): string {
+    const money = arabic ? /^(\d+(?:[.,]\d+)*\s+)?([A-Z]{3})$/.exec(text) : null;
+    const name = money ? ARABIC_CURRENCIES[money[2]] : undefined;
+    return money && name ? `${money[1] ?? ''}${name}` : text;
+}
+
+const MONEY_LABEL = /amount|total|price|cost|currency|budget|fee|bid/;
+
 /** One input as a sentence. */
 function input(line: SaidLine, arabic: boolean, facts: Pick<SaidFacts, 'asks' | 'unsure' | 'paysThem'>): string {
     const label = line.label.toLowerCase();
@@ -80,6 +101,8 @@ function input(line: SaidLine, arabic: boolean, facts: Pick<SaidFacts, 'asks' | 
     if (/^(note|notes|memo)$/.test(label)) return stop(arabic ? `الملاحظة ${text}` : `The note says ${text}`);
     if (/^(prompt|query|q|search query)$/.test(label)) return stop(arabic ? `المطلوب ${text}` : `It's for ${text}`);
     const name = arabic ? (ARABIC_NAMES[label] ?? line.label) : label.replace(/^num /, 'number of ');
+    const money = MONEY_LABEL.test(label) ? saidMoney(plain, arabic) : plain;
+    if (money !== plain) return stop(`${name} ${name.endsWith('ة') ? 'هي' : 'هو'} ${money}`);
     if (/^(true|false)$/i.test(plain)) {
         const on = plain.toLowerCase() === 'true';
         return arabic ? `${name} ${on ? 'مفعّل' : 'غير مفعّل'}.` : `${line.label} is ${on ? 'on' : 'off'}.`;
@@ -168,6 +191,8 @@ function withCredit(facts: SaidFacts, words: string[], arabic: boolean): Opening
 
 /** Something sent to someone or posted: the words first, then who gets them. Null when it is not that. */
 function sending(facts: SaidFacts, words: string[], arabic: boolean): Opening | null {
+    // Money whose direction is not sure is never said as sent to anyone
+    if (facts.unsure) return null;
     const lower = words.map((word) => word.toLowerCase());
     const bodies = facts.lines.filter((line) => BODY.test(line.label));
     const [body] = bodies.length === 1 ? bodies : [];

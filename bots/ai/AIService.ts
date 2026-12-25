@@ -216,7 +216,7 @@ import {
     stableJson,
 } from './InstantTools';
 import { brickFollowUpRules } from './brickRules';
-import { lookUpActs, takesAway } from '../mcp/SaidBack';
+import { knownLookUp, takesAway } from '../mcp/SaidBack';
 import { brickAbilitiesNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, keepCancelled, noteCancel, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
@@ -702,7 +702,7 @@ export class AIService {
      */
     private noteAppDelete(toolName: string, args: Record<string, unknown>, playerUuid: string | undefined, use: (AppUseRequest & { botId: string }) | undefined): void {
         if (!use?.botId || !playerUuid || !takesAway(toolName, args)) return;
-        if (use.heading !== 'looksUp' || lookUpActs(toolName, args)) noteCancel(use.botId, playerUuid);
+        if (use.heading !== 'looksUp' || !knownLookUp(toolName, args)) noteCancel(use.botId, playerUuid);
     }
 
     /** One call to a tool server's tool, and what comes back made ready for the bot: blobs uploaded, errors as results. */
@@ -5378,7 +5378,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const where = { adminApiService: admin, botId, playerId };
         return {
             memory,
-            forget: (keys, kinds) => (this.conversationMemory.forgetThingsReported ?? this.conversationMemory.forgetThings!).call(this.conversationMemory, botId, playerId, keys, kinds),
+            forget: this.forgetFor(botId, playerId),
             keyApps: async () => (this.appToolsOn(botId, undefined, admin) ? (await loadKeyAppList(botId, this.adminApiUrl, process.env.BOT_SERVICE_TOKEN || '')).apps : []),
             keyTool: (args) => this.runKeyToolCall(PAYMENT_TOOL, args, where),
             pageTitle: async (artifactId) => {
@@ -5703,13 +5703,25 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         return !botClient && !!botId && typeof this.conversationMemory?.forgetThings === 'function';
     }
 
+    /**
+     * A forget, typed or said. Something forgotten, or maybe so (noted as it goes), is the last thing cancelled: a "put it
+     * back" after it restores no earlier reminder.
+     */
+    private forgetFor(botId: string, playerId: number): OwnDeps['forget'] {
+        return (keys, kinds) => {
+            const userId = this.conversationMemory.getMemory(botId, playerId)?.userUuid;
+            if (userId) noteCancel(botId, userId);
+            return (this.conversationMemory.forgetThingsReported ?? this.conversationMemory.forgetThings!).call(this.conversationMemory, botId, playerId, keys, kinds);
+        };
+    }
+
     /** Runs what_i_remember or forget_memory for the person in this direct message. */
     private async runMemoryToolCall(name: string, args: Record<string, unknown>, where: { botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
         const { botId, playerId } = where;
         if (!botId || playerId === undefined) return { error: "That can't be done in this chat right now." };
         return runMemoryTool(name, args, {
             memory: this.conversationMemory.getMemory(botId, playerId),
-            forget: (keys, kinds) => (this.conversationMemory.forgetThingsReported ?? this.conversationMemory.forgetThings!).call(this.conversationMemory, botId, playerId, keys, kinds),
+            forget: this.forgetFor(botId, playerId),
         });
     }
 

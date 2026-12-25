@@ -14,9 +14,9 @@ import { plainWords } from '../ai/ComputerTryAgain';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { spokenVersion } from '../voice/SpokenText';
 import { argumentLines, type AskLine } from './ApprovalCard';
-import { asksForMoney, buysAtAShop, isRequestFlag, mayAskForMoney, priceOf, saysThePrice, spendKind, textsOf, tooBigToRead, withoutApp, wordsOf } from './SaidBack';
+import { asksForMoney, buysAtAShop, isRequestFlag, mayComeIn, priceOf, saysThePrice, spendKind, spendsMoney, textsOf, tooBigToRead, withoutApp } from './SaidBack';
 import { isIdInput, kindLabel, kindOfInput, saidItem, type KnownItem } from './KnownItems';
-import { okAsked, saidSentences, type NamedLine } from './SpokenLines';
+import { okAsked, saidMoney, saidSentences, type NamedLine } from './SpokenLines';
 
 /* -------------------------------------- the question -------------------------------------- */
 
@@ -191,8 +191,9 @@ const SEND_BESIDE = new Set('CREATE NEW MAKE SUBMIT A AN THE MONEY FUNDS'.split(
 const BUY_BESIDE = new Set('CREATE NEW MAKE SUBMIT PLACE A AN THE'.split(' '));
 /** The words a request for money may hold and still be said in one sentence: an invoice is named too. */
 const ASK_WORDS = new Set([...SEND_WORDS, 'REQUEST', 'REQUESTS']);
-/** Words of paying: only with one of them, and no refund anywhere, is a merchant said to be paid. */
-const PAYING_WORDS = new Set([...SEND_WORDS, ...BUY_WORDS, 'BILL', 'SETTLE', 'DONATE']);
+/** The only words a name and title may hold for the money to be surely going out. */
+const OUT_WORDS = new Set([...SEND_WORDS, ...BUY_WORDS]);
+const OUT_BESIDE = new Set([...SEND_BESIDE, ...BUY_BESIDE]);
 /** Who is asked for money. */
 const ASKED_LABEL = /^(to|to (name|e-?mail|phone)|request(ed)? from|(recipient|customer|requestee|debtor)( (name|e-?mail|phone))?)$/i;
 
@@ -201,6 +202,13 @@ function saysOnly(name: string, app: string, verbs: ReadonlySet<string>, beside:
     const words = withoutApp(name, app);
     return words.some((word) => verbs.has(word)) && words.every((word) => verbs.has(word) || beside.has(word));
 }
+
+/**
+ * Whether the money surely goes out to them: only then does a question say it goes to them or is paid to them. An allow-list:
+ * the name and title say no more than send, pay, transfer or buy, and no input says it may be coming in.
+ */
+const surelyOutgoing = (facts: Pick<QuestionFacts, 'toolName' | 'title' | 'args'>, app: string): boolean =>
+    saysOnly(facts.toolName, app, OUT_WORDS, OUT_BESIDE) && saysOnly(facts.title, app, OUT_WORDS, OUT_BESIDE) && !mayComeIn(facts.args);
 
 /** The one line that names who is paid. None when there are several, several names in it, or it is nothing a person knows by ear. */
 function payeeOf<T extends { label: string; text: string }>(others: readonly T[], label: RegExp): T | undefined {
@@ -277,14 +285,10 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
     let rest = lines.filter((line) => line === whole || !holdsPrice(line));
     // A request for money sends nothing to them and pays them nothing
     const asks = spend === 'money' && asksForMoney(facts.toolName, facts.args, facts.title, app);
-    // It may be a request, or paying or answering one: which way the money goes is then not said
-    const unsure = spend === 'money' && !asks && mayAskForMoney(facts.toolName, facts.args, facts.title);
-    const paysThem =
-        spend === 'money' &&
-        !asks &&
-        !unsure &&
-        [facts.toolName, facts.title].some((name) => wordsOf(name).some((word) => PAYING_WORDS.has(word))) &&
-        !/refund|revers|chargeback/i.test(`${facts.toolName} ${facts.title} ${JSON.stringify(facts.args ?? {})}`);
+    // Unless it is surely a request or surely going out, which way the money goes is not said: who is only named
+    const outgoing = !asks && surelyOutgoing(facts, app);
+    const unsure = !asks && !outgoing && (spend === 'money' || (!credit && spendsMoney(facts.toolName, facts.args, facts.title)));
+    const paysThem = spend === 'money' && outgoing;
     const [verbs, beside] = atAShop ? [BUY_WORDS, BUY_BESIDE] : [SEND_WORDS, SEND_BESIDE];
     // Where who and how much are known, and the action says no more than "send" or "buy", that is one plain sentence
     const payee =
@@ -307,13 +311,15 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
                 onlyDescribes(key) || saysThePrice(key, value, price) || value === '' || value === null || argumentLines({ [key]: value }).every((line) => isPayee({ label: oneLine(line.label ?? ''), text: oneLine(line.text) }))
         ) &&
         rest.every((line) => line === whole || isPayee(line) || onlyDescribes(line.label));
+    // The price as the voice says it: in Arabic a currency goes by its name
+    const cost = price ? saidMoney(price, arabic) : '';
     let sentence: string | undefined;
     if (plain && payee && price) {
         rest = rest.filter((line) => line !== payee && !holdsPrice(line));
         const who = payee.text.replace(/[.!؟?]+$/, '');
         const through = app && app.toLowerCase() !== who.toLowerCase() ? app : '';
-        if (arabic) sentence = atAShop ? `سأشتري من ${who} بمبلغ ${price}${through ? ` عبر ${through}` : ''}.` : `${price} إلى ${who}${through ? `، عبر ${through}` : ''}.`;
-        else sentence = atAShop ? `I'll buy from ${who} for ${price}${through ? ` with ${through}` : ''}.` : `${price} to ${who}${through ? `, with ${through}` : ''}.`;
+        if (arabic) sentence = atAShop ? `سأشتري من ${who} بمبلغ ${cost}${through ? ` عبر ${through}` : ''}.` : `${cost} إلى ${who}${through ? `، عبر ${through}` : ''}.`;
+        else sentence = atAShop ? `I'll buy from ${who} for ${cost}${through ? ` with ${through}` : ''}.` : `${cost} to ${who}${through ? `, with ${through}` : ''}.`;
     }
     const asked = asks && price ? payeeOf(others, ASKED_LABEL) : undefined;
     if (asked && price) {
@@ -333,7 +339,7 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
                     onlyDescribes(key) || saysThePrice(key, value, price) || value === '' || value === null || flags.some(([flag]) => flag === key) || argumentLines({ [key]: value }).every((line) => isAsked({ label: oneLine(line.label ?? ''), text: oneLine(line.text) }))
             ) &&
             rest.every((line) => line === whole || isAsked(line) || isFlag(line) || onlyDescribes(line.label));
-        const inTurn = arabic ? `سأطلب ${price} من ${who}` : `I'll ask ${who} for ${price}`;
+        const inTurn = arabic ? `سأطلب ${cost} من ${who}` : `I'll ask ${who} for ${cost}`;
         if (alone) {
             sentence = `${inTurn}${through ? (arabic ? ` عبر ${through}` : ` with ${through}`) : ''}.`;
             rest = rest.filter((line) => !isAsked(line) && !isFlag(line) && !holdsPrice(line));
@@ -343,7 +349,7 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
         }
     }
     const { action, app: place } = facts.said ?? { action: title, app };
-    const price1 = whole && !asked ? { label: '', text: arabic ? `المبلغ ${price}` : `It's ${price}` } : null;
+    const price1 = whole && !asked ? { label: '', text: arabic ? `المبلغ ${cost}` : `It's ${cost}` } : null;
     const said = saidSentences(
         // With the payment sentence no action is named here, so none of the other lines is taken into it
         { toolName: facts.toolName, action: sentence ? '' : action, app: place, ids: ids.lines, lines: rest.map((line) => (price1 && line === whole ? price1 : line)), post, usesCredit: credit, money: spend === 'money', asks, unsure, paysThem },
@@ -353,7 +359,7 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
     const parts = sentence ? [sentence, ...said.slice(1)] : said;
     if (credit) parts.push(arabic ? 'تستهلك من رصيدك، ولا أعرف السعر إلا بعد التنفيذ.' : "It uses your credit, and I won't know the price until it's done.");
     else if (spend && !price) parts.push(arabic ? 'ولا أعرف السعر إلا بعد التنفيذ.' : "I won't know the price until it's done.");
-    else if (price && !whole && !sentence && !asked) parts.push(arabic ? `المبلغ ${price}.` : `It's ${price}.`);
+    else if (price && !whole && !sentence && !asked) parts.push(arabic ? `المبلغ ${cost}.` : `It's ${cost}.`);
     return sayable([...parts, okAsked(arabic)].join(' '));
 }
 

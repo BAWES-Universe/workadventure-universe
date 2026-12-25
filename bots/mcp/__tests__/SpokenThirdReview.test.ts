@@ -255,17 +255,16 @@ describe('only what is surely a request is said as asking them for money', () =>
         const ar = composeQuestion(call, true)!;
         expect(en).not.toMatch(/I'll ask|asked from|goes to|paid to|^5 KWD/);
         expect(ar).not.toMatch(/سأطلب|مطلوب من|يوصل إلى|الدفع إلى|^5 KWD/);
-        for (const question of [en, ar]) {
-            expect(question).toContain('Ali');
-            expect(question).toContain('5 KWD');
-        }
+        for (const question of [en, ar]) expect(question).toContain('Ali');
+        expect(en).toContain('5 KWD');
+        expect(ar).toContain('5 دينار كويتي');
         expect(payKey(call)).not.toHaveProperty('request');
     });
 
     it('names the action, the person and the amount', () => {
         const call = facts('SETTLE_PAYMENT_REQUEST', 'Settle payment request', TO);
         expect(composeQuestion(call, false)).toBe("I'll do “Settle payment request” in Bank. It names Ali. It's 5 KWD. OK?");
-        expect(composeQuestion(call, true)).toBe('سأنفّذ «Settle payment request» في Bank. الاسم المذكور Ali. المبلغ 5 KWD. تمام؟');
+        expect(composeQuestion(call, true)).toBe('سأنفّذ «Settle payment request» في Bank. الاسم المذكور Ali. المبلغ 5 دينار كويتي. تمام؟');
     });
 
     it.each([
@@ -279,8 +278,10 @@ describe('only what is surely a request is said as asking them for money', () =>
         expect(payKey(call)).toEqual({ who: 'Ali', amount: '5 KWD', request: true });
     });
 
-    it('leaves a plain send as it was, whatever its note says', () => {
-        expect(composeQuestion(facts('SEND_PAYMENT', 'Send payment', { ...TO, note: 'Invoice request' }), false)).toBe('5 KWD to Ali, with Bank. The note says “Invoice request”. OK?');
+    it('only names them where a note speaks of an invoice or a request', () => {
+        expect(composeQuestion(facts('SEND_PAYMENT', 'Send payment', { ...TO, note: 'Invoice request' }), false)).toBe(
+            "I'll do “Send payment” in Bank. It names Ali. The note says “Invoice request”. It's 5 KWD. OK?"
+        );
     });
 });
 

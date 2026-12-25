@@ -686,7 +686,7 @@ describe('a spend is asked with its price', () => {
         expect(composeQuestion(facts('SHOP_PLACE_ORDER', { total: '4.5', currency: 'KWD' }), false)).toBe("I'll place an order in Shop. It's 4.5 KWD. OK?");
         expect(composeQuestion(facts('SHOP_PLACE_ORDER', { amount: '$20' }), false)).toContain("It's 20 $.");
         expect(composeQuestion(facts('SHOP_PLACE_ORDER', { total_price: { amount: 5, currency: 'USD' } }), true)).toBeNull();
-        expect(composeQuestion(facts('BANK_CREATE_TRANSFER', { amount: 7, currency: 'KWD' }, { actsAs: 'Shop', lines: [{ label: 'To', text: 'Omar' }] }), true)).toContain('المبلغ 7 KWD.');
+        expect(composeQuestion(facts('BANK_CREATE_TRANSFER', { amount: 7, currency: 'KWD' }, { actsAs: 'Shop', lines: [{ label: 'To', text: 'Omar' }] }), true)).toContain('المبلغ 7 دينار كويتي.');
     });
 
     it.each([
@@ -732,13 +732,13 @@ describe('a payment is one plain sentence', () => {
     it('says who and how much once, in English and Arabic', () => {
         const facts = pay('EXAMPLEPAY_SEND_PAYMENT', 'Send payment', noor);
         expect(composeQuestion(facts, false)).toBe("45 KWD to Noor Flowers, with Example Pay. OK?");
-        expect(composeQuestion(facts, true)).toBe('45 KWD إلى Noor Flowers، عبر Example Pay. تمام؟');
+        expect(composeQuestion(facts, true)).toBe('45 دينار كويتي إلى Noor Flowers، عبر Example Pay. تمام؟');
     });
 
     it('has its own form for a purchase', () => {
         const facts = pay('SHOP_PLACE_ORDER', 'Place order', { merchant: 'Noor Flowers', total: '45', currency: 'KWD', item: 'Roses' }, 'Shop');
         expect(composeQuestion(facts, false)).toBe("I'll buy from Noor Flowers for 45 KWD with Shop. The item is Roses. OK?");
-        expect(composeQuestion(facts, true)).toBe('سأشتري من Noor Flowers بمبلغ 45 KWD عبر Shop. الصنف هو Roses. تمام؟');
+        expect(composeQuestion(facts, true)).toBe('سأشتري من Noor Flowers بمبلغ 45 دينار كويتي عبر Shop. الصنف هو Roses. تمام؟');
     });
 
     it('still says every other input', () => {
@@ -768,13 +768,13 @@ describe('a payment is one plain sentence', () => {
         ['EXAMPLEPAY_REQUEST_MONEY', 'Request money', { to: 'Noor Flowers', amount: 45, currency: 'KWD' }],
     ])('says a request for money as asking them for it: %s', (toolName, title, args) => {
         expect(composeQuestion(pay(toolName, title, args), false)).toBe("I'll ask Noor Flowers for 45 KWD with Example Pay. OK?");
-        expect(composeQuestion(pay(toolName, title, args), true)).toBe('سأطلب 45 KWD من Noor Flowers عبر Example Pay. تمام؟');
+        expect(composeQuestion(pay(toolName, title, args), true)).toBe('سأطلب 45 دينار كويتي من Noor Flowers عبر Example Pay. تمام؟');
     });
 
     it('names the action of a request that says more, and still sends nothing to them', () => {
         for (const arabic of [false, true]) {
             const question = composeQuestion(pay('XERO_CREATE_INVOICE', 'Create invoice', noor, 'Xero'), arabic)!;
-            expect(question).toContain(arabic ? 'سأطلب 45 KWD من Noor Flowers.' : "I'll ask Noor Flowers for 45 KWD.");
+            expect(question).toContain(arabic ? 'سأطلب 45 دينار كويتي من Noor Flowers.' : "I'll ask Noor Flowers for 45 KWD.");
             expect(question).not.toMatch(/goes to|paid to|يوصل إلى|الدفع إلى/);
             expect(question.match(/45/g)).toHaveLength(1);
         }
@@ -787,7 +787,7 @@ describe('a payment is one plain sentence', () => {
         expect(composeQuestion(refund, false)).not.toContain('paid to');
         expect(composeQuestion(refund, true)).toContain('التاجر هو Noor Flowers.');
         expect(composeQuestion(refund, true)).not.toContain('الدفع إلى');
-        expect(composeQuestion(pay('BANK_PAY_BILL', 'Pay bill', args, 'Bank'), false)).toContain("It's paid to Noor Flowers.");
+        expect(composeQuestion(pay('BANK_CREATE_PAYOUT', 'Create payout', args, 'Bank'), false)).toBe("45 KWD to Noor Flowers, with Bank. OK?");
     });
 
     it('keeps a line that already is the price, and says no second one', () => {

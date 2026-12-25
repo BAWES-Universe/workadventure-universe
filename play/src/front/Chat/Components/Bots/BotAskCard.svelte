@@ -3,6 +3,7 @@
     import {
         endedAsk,
         closesSoon,
+        isolate,
         looksLikeData,
         type BotAsk,
         type BotAskApp,
@@ -10,6 +11,7 @@
         type BotAskTap,
     } from "../../Bots/BotAsk";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
+    import BotAskWords from "./BotAskWords.svelte";
     import {
         IconAlertTriangle,
         IconCheck,
@@ -148,8 +150,11 @@
 {#if compact && docked && open}
     <div class="ask ask-bar mx-4 flex items-center" data-testid="botAskBar">
         <div class="flex min-w-0 flex-1 flex-col">
-            <span class="ask-from" dir="auto">{headLine ?? $LL.chat.botAsk.needsAnswer({ name: botName })}</span>
-            <b class="ask-title truncate" dir="auto">{shown.title}</b>
+            <span class="ask-from"
+                ><BotAskWords text={headLine ?? $LL.chat.botAsk.needsAnswer({ name: isolate(botName) })} /></span
+            >
+            <!-- As wide as its words, at the card's start: a long title is then cut at its own end, whatever its language -->
+            <b class="ask-title max-w-full self-start"><bdi class="block truncate">{shown.title}</bdi></b>
             {#if shown.sayYes && shown.pay}
                 <!-- Who and how much: a long name is cut, the amount never is -->
                 <span class="ask-key" data-testid="botAskPay">
@@ -182,13 +187,18 @@
         <div class="ask-head">
             <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                 {#if docked}
-                    <span class="ask-from" dir="auto">{headLine ?? $LL.chat.botAsk.needsAnswer({ name: botName })}</span
+                    <span class="ask-from"
+                        ><BotAskWords
+                            text={headLine ?? $LL.chat.botAsk.needsAnswer({ name: isolate(botName) })}
+                        /></span
                     >
                 {/if}
-                <b class="ask-title" dir="auto">{shown.title}</b>
+                <b class="ask-title"><bdi>{shown.title}</bdi></b>
                 {#if shown.actsAs || shown.everyTime}
-                    <span class="ask-acts" dir="auto" data-testid="botAskActs">
-                        {#if shown.actsAs}{$LL.chat.botAsk.usesAccount({ account: shown.actsAs })}{/if}
+                    <span class="ask-acts" data-testid="botAskActs">
+                        {#if shown.actsAs}<BotAskWords
+                                text={$LL.chat.botAsk.usesAccount({ account: isolate(shown.actsAs) })}
+                            />{/if}
                         {#if shown.actsAs && shown.everyTime}
                             ·
                         {/if}
@@ -241,8 +251,8 @@
                     on:click={() => (showAll = !showAll)}
                 >
                     {#each shownLines as line, i (i)}
-                        <span class="ask-line" dir="auto"
-                            >{#if line.label}<span class="ask-label">{line.label}</span> {/if}{line.text}</span
+                        <span class="ask-line"
+                            >{#if line.label}<bdi class="ask-label">{line.label}</bdi> {/if}<bdi>{line.text}</bdi></span
                         >
                     {/each}
                     <span class="ask-more">
@@ -255,8 +265,8 @@
             {:else}
                 <div class="ask-lines" data-testid="botAskDetails">
                     {#each shownLines as line, i (i)}
-                        <span class="ask-line" dir="auto"
-                            >{#if line.label}<span class="ask-label">{line.label}</span> {/if}{line.text}</span
+                        <span class="ask-line"
+                            >{#if line.label}<bdi class="ask-label">{line.label}</bdi> {/if}<bdi>{line.text}</bdi></span
                         >
                     {/each}
                 </div>
@@ -288,8 +298,8 @@
                                 >
                             {/if}
                             <span class="ask-choice-text">
-                                <b class="ask-choice-name" dir="auto">{choice.label}</b>
-                                {#if choice.line}<span class="ask-choice-line" dir="auto">{choice.line}</span>{/if}
+                                <b class="ask-choice-name"><bdi>{choice.label}</bdi></b>
+                                {#if choice.line}<span class="ask-choice-line"><bdi>{choice.line}</bdi></span>{/if}
                             </span>
                         </button>
                     {/each}
@@ -320,7 +330,7 @@
                                 data-option={option.id}
                                 on:click={() => tap({ action: "decide", option: option.id })}
                             >
-                                {option.label}
+                                <bdi>{option.label}</bdi>
                             </button>
                         {/each}
                     </div>
@@ -340,20 +350,20 @@
                             data-option={option.id}
                             on:click={() => tap({ action: "decide", option: option.id })}
                         >
-                            {option.label}
+                            <bdi>{option.label}</bdi>
                         </button>
                     {/each}
                 </div>
             {/if}
             {#if !question && shown.app && onOpenApp}
                 {@const cardApp = shown.app}
-                <button
-                    type="button"
-                    class="ask-app"
-                    dir="auto"
-                    data-testid="botAskAppLink"
-                    on:click={() => onOpenApp?.(cardApp)}
-                    >{$LL.chat.brick.apps.control.cardLink({ brick: botName, app: cardApp.name })}</button
+                <button type="button" class="ask-app" data-testid="botAskAppLink" on:click={() => onOpenApp?.(cardApp)}
+                    ><BotAskWords
+                        text={$LL.chat.brick.apps.control.cardLink({
+                            brick: isolate(botName),
+                            app: isolate(cardApp.name),
+                        })}
+                    /></button
                 >
             {/if}
             {#if queuedClosingSoon}
@@ -382,18 +392,20 @@
                 </div>
             {/if}
         {:else if question && pickedNames.length > 0}
-            <span class="ask-done" dir="auto" data-testid="botAskPicked"
-                ><IconCheck />{$LL.chat.botAsk.picked({ label: pickedText })}</span
+            <span class="ask-done" data-testid="botAskPicked"
+                ><IconCheck /><BotAskWords text={$LL.chat.botAsk.picked({ label: isolate(pickedText) })} /></span
             >
         {:else if question && answer?.typed}
-            <span class="ask-who" dir="auto" data-testid="botAskAnswered">{$LL.chat.botAsk.answeredByTyping()}</span>
+            <span class="ask-who" data-testid="botAskAnswered">{$LL.chat.botAsk.answeredByTyping()}</span>
         {:else if question && answer?.spoken}
-            <span class="ask-who" dir="auto" data-testid="botAskAnswered">{$LL.chat.botAsk.answeredOutLoud()}</span>
+            <span class="ask-who" data-testid="botAskAnswered">{$LL.chat.botAsk.answeredOutLoud()}</span>
         {:else if picked}
-            <span class="ask-done" dir="auto"><IconCheck />{$LL.chat.botAsk.picked({ label: picked.label })}</span>
+            <span class="ask-done"
+                ><IconCheck /><BotAskWords text={$LL.chat.botAsk.picked({ label: isolate(picked.label) })} /></span
+            >
             {#if answer?.allowedMore}
                 <div class="ask-row">
-                    <span class="ask-who" dir="auto">{answer.allowedMore}</span>
+                    <span class="ask-who"><bdi>{answer.allowedMore}</bdi></span>
                     <button
                         type="button"
                         class="ask-small"
@@ -404,26 +416,26 @@
                 </div>
             {/if}
             {#if answer?.unknown}
-                <span class="ask-warn" dir="auto"
-                    ><IconAlertTriangle />{$LL.chat.botAsk.unknownOutcome({
-                        app,
-                        name: botName,
-                        title: shown.title,
-                    })}</span
+                <span class="ask-warn"
+                    ><IconAlertTriangle /><BotAskWords
+                        text={$LL.chat.botAsk.unknownOutcome({
+                            app: isolate(app),
+                            name: isolate(botName),
+                            title: isolate(shown.title),
+                        })}
+                    /></span
                 >
                 {#if shown.checkAt}
                     <a class="ask-small" href={shown.checkAt.url} target="_blank" rel="noreferrer noopener">
-                        {$LL.chat.botAsk.openApp({ app })}
+                        <BotAskWords text={$LL.chat.botAsk.openApp({ app: isolate(app) })} />
                     </a>
                 {/if}
             {:else if answer?.result && !looksLikeData(answer.result)}
-                <span class="ask-result" dir="auto">{answer.result}</span>
+                <span class="ask-result"><bdi>{answer.result}</bdi></span>
             {/if}
         {:else if answer?.typed}
             <!-- In nearby chat what the person said may have been spoken, so the line doesn't say "typed" -->
-            <span class="ask-who" dir="auto"
-                >{shown.private ? $LL.chat.botAsk.saidSomethingElse() : $LL.chat.botAsk.typed()}</span
-            >
+            <span class="ask-who">{shown.private ? $LL.chat.botAsk.saidSomethingElse() : $LL.chat.botAsk.typed()}</span>
         {:else if answer?.closed}
             <div class="ask-row">
                 <span class="ask-who"><IconX />{$LL.chat.botAsk.closed()}</span>
@@ -458,8 +470,10 @@
             >
         {/if}
         {#if shown.notReviewed && open}
-            <span class="ask-who" dir="auto" data-testid="botAskNotReviewed"
-                ><IconAlertTriangle />{$LL.chat.botAsk.notReviewed({ name: botName })}</span
+            <span class="ask-who" data-testid="botAskNotReviewed"
+                ><IconAlertTriangle /><BotAskWords
+                    text={$LL.chat.botAsk.notReviewed({ name: isolate(botName) })}
+                /></span
             >
         {/if}
     </div>

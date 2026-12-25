@@ -489,3 +489,6 @@ export function looksLikeData(text: string): boolean {
         return /^\[\s*(?:[[{"\]]|-?\d+(?:\.\d+)?\s*,|(?:true|false|null)\s*,)/.test(body);
     }
 }
+
+/** A name inside a line of the interface's language, marked to keep its own direction (BotAskWords.svelte). */
+export const isolate = (name: string): string => `\u2068${name}\u2069`;
