@@ -126,6 +126,15 @@ describe('the line under a found goal’s question', () => {
     );
 });
 
+describe('money given back, under a found goal’s question', () => {
+    it.each([['refunded', 'The payment was refunded.'], ['disputed', 'The payment is disputed.']])('says a payment was %s in those words', async (flag, line) => {
+        const page = { receipts: [{ id: 'inv_00042', status: 'paid', [flag]: true, date: '2026-12-22' }] };
+        const finish = { result: 'reached', message: 'Your invoice is paid.', evidence: 'The receipt', raised: [thing('inv_00042', 'paid')], complete: true };
+        const { outcome } = await ends(page, [finish, finish], { kind: 'goal' });
+        expect(outcome).toEqual(asked(`Your invoice is paid.\n${line}`));
+    });
+});
+
 describe('what a watch already told', () => {
     const receipt = (status: string, date: string, id = 'inv_00042') => ({ id, status, date });
     const told = (state: string) => ({ lastCompleteAt: null, told: [{ source: thing('inv_00042').source, ref: 'inv_00042', state, toldState: state, toldAt: '2026-12-20T00:00:00.000Z', settlement: 'open' as const, remindAt: null }] });

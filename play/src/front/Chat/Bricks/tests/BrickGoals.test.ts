@@ -262,6 +262,9 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             expect(sayStatus(item({ kind: "goal", waitingFor: "your passport" }), ll())).toBe(
                 "Waiting for your passport"
             );
+            expect(sayStatus(item({ kind: "goal", asking: "unsure", statusLine: "Form sent" }), ll())).toBe(
+                "Waiting for your answer"
+            );
             expect(sayStatus(item({ kind: "goal", state: "paused", statusLine: "x" }), ll())).toBe("Paused");
             expect(sayStatus(item({ kind: "goal", heldSince: "2026-11-14T00:00:00.000Z" }), ll())).toBe(
                 "Waiting until your usage for goals and tasks comes back"

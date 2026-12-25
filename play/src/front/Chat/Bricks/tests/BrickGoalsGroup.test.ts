@@ -344,7 +344,7 @@ describe("Goals and tasks group on a Brick's page (#2002)", () => {
 
     it("asks the question a goal has open, and Keep going answers it", async () => {
         await show([goal({ asking: "unsure" })]);
-        expect(text(byId("goalAsk"))).toBe("Brick isn't sure it got there. Is this done?");
+        expect(text(byId("goalAsk"))).toBe("Brick thinks this may be done. Is it?");
         game.getBrickItems.mockResolvedValue({ items: [goal()] });
         await press("goalKeep");
         expect(game.tapBrickItem).toHaveBeenLastCalledWith(BOT, "g1", "keep");

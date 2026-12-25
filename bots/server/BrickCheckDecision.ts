@@ -56,6 +56,8 @@ function displayFor(args: Record<string, unknown>) {
 function changeLine(one: RaisedRef): string {
     if (one.state === 'paid' || one.state === 'settled') return 'A later receipt shows the payment was settled.';
     if (one.state === 'reversed') return 'The payment was reversed.';
+    if (one.state === 'refunded') return 'The payment was refunded.';
+    if (one.state === 'disputed') return 'The payment is disputed.';
     return 'The payment status changed.';
 }
 

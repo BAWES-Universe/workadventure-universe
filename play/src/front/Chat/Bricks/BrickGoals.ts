@@ -324,6 +324,8 @@ export function sayStatus(item: GoalItem, ll: TranslationFunctions): string {
     const g = ll.chat.brick.goals;
     if (item.state === "paused") return g.statusPaused();
     if (item.heldSince !== null) return item.noUsage ? g.statusNoUsage() : g.statusHeld();
+    // A question is open: they are the one being waited on
+    if (item.asking) return g.statusAsking();
     if (item.statusLine) return item.statusLine;
     if (item.waitingFor) return g.statusWaiting({ what: item.waitingFor });
     return g.statusOnTrack();
