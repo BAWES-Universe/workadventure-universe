@@ -899,7 +899,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot}이(가) 작업을 이어갈 수 있어요.",
         lineSent: "{bot}에게 이어서 하라고 알렸어요.",
         lineRetryInChat:
-            '{bot}에게 보낸 메시지가 아직 전송되지 않았어요. 채팅 목록에서 "채팅 새로고침"을 눌러 보내세요.',
+            '{bot}에게 보낸 메시지가 아직 전송되지 않았어요. 채팅에서 메시지 아래의 "다시 시도"를 눌러 보내세요.',
         lineNotSent: "{bot}에게 보낸 메시지가 전송되지 않았어요. 계속하기를 눌러 다시 보내세요.",
         sending: "보내는 중…",
         lineUnknown: "지금은 GitHub에 확인할 수 없어요. 그래도 Universe를 들일 수 있어요.",

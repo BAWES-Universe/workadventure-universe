@@ -450,15 +450,29 @@ describe("a message the chat server does not take", () => {
             expect(await afterReload()).toEqual([]);
         });
 
-        it("leaves only a mark without words, which goes after a week", async () => {
-            const { one } = await inTwoTabs();
+        it("leaves nothing on the device once deleted, and a tab left open since does not bring it back", async () => {
+            const { one, two } = await inTwoTabs();
+            const row = rows(two.chat)[0];
             rows(one.chat)[0].unsent!.discard();
-            expect(onDevice()).not.toContain("hello");
-            expect(Object.keys(localStorage)).toHaveLength(1);
-            vi.spyOn(Date, "now").mockReturnValue(Date.now() + 8 * 24 * 60 * 60 * 1000);
-            await afterReload();
             expect(Object.keys(localStorage)).toHaveLength(0);
-            vi.restoreAllMocks();
+            vi.spyOn(Date, "now").mockReturnValue(Date.now() + 30 * 24 * 60 * 60 * 1000);
+            row.unsent!.retry();
+            await settle();
+            vi.mocked(Date.now).mockRestore();
+            expect(requests).toHaveLength(1);
+            expect(await afterReload()).toEqual([]);
+        });
+
+        it("is not written again when it is refused again, so nothing can undo a deletion in the other", async () => {
+            const { two } = await inTwoTabs();
+            const write = vi.spyOn(Storage.prototype, "setItem");
+            rows(two.chat)[0].unsent!.retry();
+            await settle();
+            expect(requests).toHaveLength(2);
+            expect(write.mock.calls.filter(([, value]) => value.includes("hello"))).toEqual([]);
+            write.mockRestore();
+            expect(words(two.chat)).toEqual(["hello"]);
+            expect(await afterReload()).toEqual(["hello"]);
         });
     });
 
@@ -513,6 +527,41 @@ describe("a message the chat server does not take", () => {
         await settle();
         expect(words(chat)).toEqual(["late"]);
         expect(onDevice()).not.toContain("late");
+    });
+
+    /** What another tab's sign-out does to the storage the tabs share. */
+    function signOutElsewhere() {
+        for (const key of Object.keys(localStorage)) localStorage.removeItem(key);
+        localStorage.setItem("universe-chat-not-sent-signed-out", "elsewhere");
+    }
+
+    it("leaves nothing on the device when another tab signs out just as this one writes", async () => {
+        const { chat } = open();
+        answer = () => "refuse";
+        const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce((key, value) => {
+            // Between the look at who is signed in and the write
+            signOutElsewhere();
+            localStorage.setItem(key, value);
+        });
+        chat.sendMessage("late");
+        await settle();
+        spy.mockRestore();
+        expect(words(chat)).toEqual(["late"]);
+        expect(onDevice()).not.toContain("late");
+    });
+
+    it("clears what it wrote when another tab says it signed out", async () => {
+        const { chat } = open();
+        answer = () => "refuse";
+        chat.sendMessage("late");
+        await settle();
+        expect(onDevice()).toContain("late");
+        // The other tab cleared the device before this one's words were there
+        localStorage.setItem("universe-chat-not-sent-signed-out", "elsewhere");
+        window.dispatchEvent(new StorageEvent("storage", { key: "universe-chat-not-sent-signed-out" }));
+        expect(onDevice()).not.toContain("late");
+        // It stays on screen until the page goes
+        expect(words(chat)).toEqual(["late"]);
     });
 
     it("keeps chatting when the device's storage is full", async () => {

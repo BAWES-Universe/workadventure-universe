@@ -582,7 +582,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} móžo ze źěłom dalej cyniś.",
         lineSent: "{bot} jo se groniło, až móžo dalej cyniś.",
         lineRetryInChat:
-            "Twója powěsć {bot} hyšći njejo wótesłana. Tłocz w swójich chatach na „Refresh Chat“, aby ju wótpósłał.",
+            "Twója powěsć {bot} hyšći njejo wótesłana. Tłocz w chaśe pód powěsću na „Hyšći raz wopytaś“, aby ju wótpósłał.",
         lineNotSent: "Twója powěsć {bot} njejo wótesłana. Tłocz na Dalej, aby ju znowego pósłał.",
         sending: "Sćelo se…",
         lineUnknown: "GitHub njedajo se rowno pšašaś. Móžoš Universe weto pśistup daś.",

@@ -725,7 +725,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} は作業を続けられます。",
         lineSent: "{bot} に続けるよう伝えました。",
         lineRetryInChat:
-            "{bot} へのメッセージはまだ送信されていません。チャット一覧の「Refresh Chat」をタップして送信してください。",
+            "{bot} へのメッセージはまだ送信されていません。チャットのメッセージの下にある「もう一度試す」をタップして送信してください。",
         lineNotSent: "{bot} へのメッセージは送信されませんでした。「続ける」をタップしてもう一度送信してください。",
         sending: "送信中…",
         lineUnknown: "今は GitHub に確認できませんでした。それでも Universe を入れることはできます。",

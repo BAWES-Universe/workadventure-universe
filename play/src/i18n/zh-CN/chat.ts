@@ -409,7 +409,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         removeFailed: "暂时无法删除密钥。请重试。",
         lineIn: "{bot} 可以继续工作了。",
         lineSent: "已告诉 {bot} 继续。",
-        lineRetryInChat: "你发给 {bot} 的消息还没有发出。在聊天列表中点按“Refresh Chat”来发送。",
+        lineRetryInChat: "你发给 {bot} 的消息还没有发出。在聊天中点按该消息下方的“重试”来发送。",
         lineNotSent: "你发给 {bot} 的消息没有发出。点按“继续”再发送一次。",
         sending: "正在发送…",
         lineUnknown: "暂时无法询问 GitHub。你仍然可以让 Universe 进入。",

@@ -1038,7 +1038,7 @@ const chat: BaseTranslation = {
         removeFailed: "Couldn't remove the key just now. Try again.",
         lineIn: "{bot} can carry on with the work.",
         lineSent: "Told {bot} to carry on.",
-        lineRetryInChat: "Your message to {bot} didn't go yet. Tap Refresh Chat in your chats to send it.",
+        lineRetryInChat: "Your message to {bot} didn't go yet. Tap Try again under it in the chat to send it.",
         lineNotSent: "Your message to {bot} didn't go. Tap Carry on to send it again.",
         sending: "Sending…",
         lineUnknown: "GitHub couldn't be asked just now. You can still let Universe in.",

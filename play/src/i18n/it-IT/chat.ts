@@ -751,7 +751,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} può continuare il lavoro.",
         lineSent: "Detto a {bot} di continuare.",
         lineRetryInChat:
-            "Il tuo messaggio a {bot} non è ancora partito. Tocca «Refresh Chat» nelle tue chat per inviarlo.",
+            "Il tuo messaggio a {bot} non è ancora partito. Tocca «Riprova» sotto il messaggio nella chat per inviarlo.",
         lineNotSent: "Il tuo messaggio a {bot} non è partito. Tocca Continua per inviarlo di nuovo.",
         sending: "Invio…",
         lineUnknown: "Impossibile interrogare GitHub ora. Puoi comunque dare accesso a Universe.",

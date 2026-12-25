@@ -20,11 +20,11 @@ import type { IEvent, MatrixClient, MatrixEvent, Room } from "matrix-js-sdk";
 import type { Readable } from "svelte/store";
 import { writable } from "svelte/store";
 import {
-    endNotSent,
-    isNotSentOver,
+    hasNotSent,
     notSentGeneration,
     onNotSentElsewhere,
     readNotSent,
+    removeNotSent,
     writeNotSent,
 } from "./notSentStorage";
 
@@ -62,6 +62,8 @@ export class NotSentOutbox {
     private readonly records = new Map<string, MatrixEvent>();
     private readonly owned = new Map<string, OwnedSend>();
     private readonly restoring = new Set<string>();
+    /** Which of them this page wrote to the device or read back from it. */
+    private readonly stored = new Set<string>();
     private readonly list = writable<readonly NotSentEntry[]>([]);
     readonly entries: Readable<readonly NotSentEntry[]> = { subscribe: this.list.subscribe };
     /** Settled once what the device kept from before is back. */
@@ -103,6 +105,7 @@ export class NotSentOutbox {
     /** Lets go what another tab deleted or saw go, now and whenever one does. Returns how to stop. */
     followOtherTabs(): () => void {
         const letGo = () => {
+            this.clearAfterSignOut();
             // One on its way is left to its outcome
             for (const txnId of Array.from(this.records.keys())) if (this.isOver(txnId)) this.discard(txnId);
         };
@@ -110,8 +113,19 @@ export class NotSentOutbox {
         return onNotSentElsewhere(this.userId, this.room.roomId, letGo);
     }
 
+    /** Kept on the device before and gone from there: another tab deleted it or saw it go. A sign-out empties the device too. */
     private isOver(txnId: string): boolean {
-        return isNotSentOver(this.userId, this.room.roomId, txnId);
+        return (
+            this.stored.has(txnId) &&
+            this.generation === notSentGeneration() &&
+            !hasNotSent(this.userId, this.room.roomId, txnId)
+        );
+    }
+
+    /** Signed out in another tab: what this one wrote at that very moment goes too. */
+    private clearAfterSignOut(): void {
+        if (this.generation === notSentGeneration()) return;
+        for (const txnId of this.stored) removeNotSent(this.userId, this.room.roomId, txnId);
     }
 
     /** Lets a kept message go, on this device only: nothing is asked of the server. */
@@ -130,11 +144,6 @@ export class NotSentOutbox {
     recover(event: MatrixEvent): boolean {
         const txnId = event.getTxnId();
         if (!txnId || !isMessage(event)) return false;
-        // Another tab let it go since
-        if (this.isOver(txnId)) {
-            this.client.cancelPendingEvent(event);
-            return true;
-        }
         this.keep(txnId, event);
         this.resend(event);
         return true;
@@ -169,7 +178,7 @@ export class NotSentOutbox {
                 if (event.status === null || event.status === EventStatus.CANCELLED) this.forget(txnId);
                 else {
                     // Taken, only waiting for its copy to come back: nothing to bring back after a reload
-                    if (event.status === EventStatus.SENT) endNotSent(this.userId, this.room.roomId, txnId);
+                    if (event.status === EventStatus.SENT) removeNotSent(this.userId, this.room.roomId, txnId);
                     this.changed();
                 }
             } else if (oldStatus === undefined && isMessage(event) && !this.owned.has(txnId)) {
@@ -234,7 +243,7 @@ export class NotSentOutbox {
     }
 
     private forget(txnId: string): void {
-        endNotSent(this.userId, this.room.roomId, txnId);
+        removeNotSent(this.userId, this.room.roomId, txnId);
         if (this.records.delete(txnId)) this.changed();
     }
 
@@ -242,11 +251,15 @@ export class NotSentOutbox {
         this.list.set(Array.from(this.records, ([txnId, event]) => ({ txnId, event, status: event.status })));
     }
 
-    /** Written once, when it is kept. The same rule as the SDK's own saved copy: in an encrypted chat only the encrypted form. */
+    /**
+     * Written once, however often it is refused: writing it again could bring back what another tab has just deleted.
+     * The same rule as the SDK's own saved copy: in an encrypted chat only the encrypted form.
+     */
     private save(txnId: string, event: MatrixEvent): void {
-        if (this.generation !== notSentGeneration()) return;
+        if (this.stored.has(txnId)) return;
         if (this.room.hasEncryptionStateEvent() && event.event.type !== EventType.RoomMessageEncrypted) return;
-        writeNotSent(this.userId, this.room.roomId, txnId, { ...event.event, txn_id: txnId });
+        const saved = { ...event.event, txn_id: txnId };
+        if (writeNotSent(this.userId, this.room.roomId, txnId, saved, this.generation)) this.stored.add(txnId);
     }
 
     private async restore(): Promise<void> {
@@ -263,10 +276,11 @@ export class NotSentOutbox {
             try {
                 // The server had it after all, and the chat shows it already
                 if (arrived.has(txnId)) {
-                    endNotSent(this.userId, this.room.roomId, txnId);
+                    removeNotSent(this.userId, this.room.roomId, txnId);
                     continue;
                 }
                 if (this.room.getEventForTxnId(txnId)) continue;
+                this.stored.add(txnId);
                 const event = mapper(saved as Partial<IEvent>);
                 // One at a time, so they keep the order they were sent in
                 // eslint-disable-next-line no-await-in-loop

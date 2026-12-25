@@ -1,7 +1,7 @@
 import type { ChatMessage } from "../../Connection/ChatConnection";
 
 /** When a message was sent on this device's clock, the one a message that was not sent is stamped with. */
-function sentAt(message: ChatMessage): number {
+export function sentAt(message: ChatMessage): number {
     return message.sentHereAt ?? message.date?.getTime() ?? Number.NEGATIVE_INFINITY;
 }
 
