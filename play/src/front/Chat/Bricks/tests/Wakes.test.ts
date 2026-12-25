@@ -1,0 +1,403 @@
+/**
+ * What wakes a Brick (approved item 44): the "What wakes <Brick>" page lists each watch with its own switch and offers
+ * what else could be asked for, a watch's row on the goals disconnects in one tap, and the line above what a woken Brick
+ * says.
+ */
+import { tick } from "svelte";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const game = vi.hoisted(() => ({
+    getBrickWake: vi.fn<(brickId: string) => Promise<unknown>>(),
+    setBrickWakeMax: vi.fn<(brickId: string, itemId: string, max: number) => Promise<unknown>>(),
+    getBrickItems: vi.fn<(brickId: string) => Promise<unknown>>(),
+    tapBrickItem: vi.fn<(brickId: string, itemId: string, action: string) => Promise<unknown>>(),
+    open: vi.fn<(brickId: string) => Promise<unknown>>(),
+    send: vi.fn<(words: string) => void>(),
+    warn: vi.fn<(message: string) => void>(),
+}));
+// The tests run Svelte's server build, where onMount does nothing; the page reads on mount.
+// eslint-disable-next-line svelte/no-svelte-internal
+vi.mock("svelte", async () => await import("svelte/internal"));
+vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
+    botApiService: {
+        getBrickWake: game.getBrickWake,
+        setBrickWakeMax: game.setBrickWakeMax,
+        getBrickItems: game.getBrickItems,
+        getAllBrickItems: () => Promise.resolve({ items: [] }),
+        onIdentityChange: () => undefined,
+        tapBrickItem: game.tapBrickItem,
+    },
+}));
+vi.mock("../BrickChat", () => ({ openBrickChat: game.open }));
+vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
+
+import { writable } from "svelte/store";
+import type { WakeOffer } from "@workadventure/shared-utils/src/WakeOffer";
+import { loadLocale } from "../../../../i18n/i18n-util.sync";
+import { setLocale } from "../../../../i18n/i18n-svelte";
+import { readBotAsk } from "../../Bots/BotAsk";
+import { readWakeCaption, readWakeOffer } from "../../Bots/BotWake";
+import BotWakeOfferCard from "../../Bots/BotWakeOfferCard.svelte";
+import BotAskCard from "../../Components/Bots/BotAskCard.svelte";
+import { parseWakeChoices, wakeSuggestions, wakeWhat } from "../BrickWake";
+import BrickGoalsGroup from "../BrickGoalsGroup.svelte";
+import BrickWakesPage from "../BrickWakesPage.svelte";
+
+const BOT = "0b7c1d2e-1111-4222-8333-944455556666";
+const may = [
+    { heading: "lookUp", setting: "rightAway", stricter: false },
+    { heading: "make", setting: "asksFirst", stricter: true },
+    { heading: "change", setting: "asksFirst", stricter: false },
+    { heading: "deleteSend", setting: "off", stricter: false },
+];
+const apps = [
+    { serverId: "s1", name: "Shop Inbox", delivery: "direct", event: "NEW_MESSAGE", eventName: "New message", may },
+    { serverId: "s2", name: "Team Inbox", delivery: "scheduled", event: null, eventName: null, may },
+    { serverId: "s3", name: "Photo Box", delivery: "unavailable", event: null, eventName: null, may },
+];
+
+async function settle(): Promise<void> {
+    for (let i = 0; i < 3; i++) {
+        // eslint-disable-next-line no-await-in-loop
+        await tick();
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 0);
+        });
+    }
+    await tick();
+}
+
+describe("what else could be asked for", () => {
+    const parsed = parseWakeChoices({
+        apps: [
+            ...apps,
+            { ...apps[0], event: "SECOND", eventName: "Second Trigger", logo: "https://elsewhere.test/a.png" },
+            { ...apps[1], logo: "/api/me/apps/logo/team" },
+        ],
+        shortestRepeat: 30,
+    }).apps;
+
+    it("is one thing from each App nothing watches yet, and never an App with nothing to watch", () => {
+        expect(wakeSuggestions(parsed, []).map((app) => app.serverId)).toEqual(["s1", "s2"]);
+        expect(wakeSuggestions(parsed, ["s1", undefined]).map((app) => app.serverId)).toEqual(["s2"]);
+    });
+
+    it("says what an App reports in plain words, and takes a picture only from Orbit's own route", () => {
+        expect(wakeWhat(parsed[3])).toBe("Second");
+        expect(wakeWhat(parsed[1])).toBeNull();
+        expect(parsed[3].logo).toBeNull();
+        expect(parsed[4].logo).toBe("/api/me/apps/logo/team");
+    });
+});
+
+describe("the caption above what a woken Brick says", () => {
+    const content = { "universe.wake": { v: 1, app: "Shop Inbox", at: "2026-12-23T06:05:00.000Z" } };
+
+    it("is read only from a bot’s own message with a whole field", () => {
+        expect(readWakeCaption(`@bot_${BOT}:matrix.test`, content)).toEqual({
+            app: "Shop Inbox",
+            at: new Date("2026-12-23T06:05:00.000Z"),
+        });
+        expect(readWakeCaption("@sara:matrix.test", content)).toBeUndefined();
+        expect(readWakeCaption(`@bot_${BOT}:matrix.test`, {})).toBeUndefined();
+        expect(
+            readWakeCaption(`@bot_${BOT}:matrix.test`, { "universe.wake": { v: 1, app: "A", at: "soon" } })
+        ).toBeUndefined();
+    });
+});
+
+describe("the page and the row", () => {
+    let target: HTMLElement;
+    let part: { $destroy: () => void } | undefined;
+
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+    beforeEach(() => {
+        vi.clearAllMocks();
+        game.getBrickWake.mockResolvedValue({ apps, shortestRepeat: 30 });
+        game.open.mockResolvedValue({ sendMessage: game.send });
+        game.tapBrickItem.mockResolvedValue({});
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+    afterEach(() => {
+        part?.$destroy();
+        part = undefined;
+        target.remove();
+    });
+
+    const all = (id: string) => [...target.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
+    const text = (el: Element | null = target) => el?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    async function press(id: string, nth = 0) {
+        all(id)[nth].click();
+        await settle();
+    }
+    async function type(id: string, value: string) {
+        const field = all(id)[0] as HTMLInputElement;
+        field.value = value;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        await settle();
+    }
+
+    const watch = (id: string, state: string, more: Record<string, unknown> = {}) => ({
+        id,
+        brickId: BOT,
+        kind: "watch",
+        words: "Draft a reply to a customer",
+        cadence: { type: "none" },
+        state,
+        setBy: "you",
+        lastRunAt: state === "on" ? new Date().toISOString() : null,
+        wake: {
+            app: "Shop Inbox",
+            serverId: "s1",
+            eventName: "New message",
+            atOnce: true,
+            maxPerDay: 20,
+            restingUntil: null,
+            title: "Refund emails",
+            does: "Writes a reply.",
+        },
+        ...more,
+    });
+    const openPage = async () => {
+        part = new BrickWakesPage({ target, props: { botId: BOT, name: "Atlas", onBack: () => undefined } });
+        await settle();
+    };
+
+    it("lists each watch with what it does, when it last woke and its own switch", async () => {
+        game.getBrickItems.mockResolvedValue({ items: [watch("w1", "on"), watch("w2", "paused")] });
+        await openPage();
+        expect(text()).toContain("What wakes Atlas");
+        const rows = all("wakeRow");
+        expect(text(rows[0])).toContain("Refund emails");
+        expect(text(all("wakeRowLine")[0])).toMatch(/^Writes a reply\. Last woke today, /);
+        expect(text(all("wakeRowLine")[1])).toBe("Writes a reply. Turned off");
+        const [first, second] = all("wakeSwitch") as HTMLInputElement[];
+        expect([first.checked, second.checked]).toEqual([true, false]);
+        first.click();
+        await settle();
+        expect(game.tapBrickItem).toHaveBeenCalledWith(BOT, "w1", "pause");
+        (all("wakeSwitch")[1] as HTMLInputElement).click();
+        await settle();
+        expect(game.tapBrickItem).toHaveBeenCalledWith(BOT, "w2", "resume");
+    });
+
+    it("shows the switch as it really is when the change is refused", async () => {
+        game.getBrickItems.mockResolvedValue({ items: [watch("w1", "on")] });
+        game.tapBrickItem.mockRejectedValue(new Error("no"));
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await openPage();
+        (all("wakeSwitch")[0] as HTMLInputElement).click();
+        await settle();
+        expect(game.warn).toHaveBeenCalled();
+        expect((all("wakeSwitch")[0] as HTMLInputElement).checked).toBe(true);
+    });
+
+    it("offers what else to ask for, and asks for it in the Brick's chat", async () => {
+        game.getBrickItems.mockResolvedValue({ items: [watch("w1", "on")] });
+        await openPage();
+        expect(all("wakeSuggestion").map((row) => text(row))).toEqual([
+            expect.stringContaining("Something new in Team Inbox"),
+        ]);
+        await press("wakeAdd");
+        expect(game.send).toHaveBeenCalledWith("Watch Team Inbox for this: Something new in Team Inbox");
+        game.send.mockClear();
+        await press("wakesTell");
+        expect(game.open).toHaveBeenLastCalledWith(BOT);
+        expect(game.send).not.toHaveBeenCalled();
+    });
+
+    it("still lists what is watched when the Apps cannot be read", async () => {
+        game.getBrickItems.mockResolvedValue({ items: [watch("w1", "on")] });
+        game.getBrickWake.mockRejectedValue(new Error("no"));
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await openPage();
+        expect(all("wakeRow")).toHaveLength(1);
+        expect(all("wakeSuggestion")).toHaveLength(0);
+    });
+
+    it("shows a wake in the list with its most a day, changes it, and disconnects it in one tap", async () => {
+        game.getBrickItems.mockResolvedValue({
+            items: [
+                {
+                    id: "w1",
+                    brickId: BOT,
+                    kind: "watch",
+                    words: "Draft a reply",
+                    cadence: { type: "none" },
+                    state: "on",
+                    setBy: "you",
+                    steps: [],
+                    wake: {
+                        app: "Shop Inbox",
+                        eventName: "New message",
+                        atOnce: true,
+                        maxPerDay: 20,
+                        restingUntil: null,
+                    },
+                },
+            ],
+        });
+        game.setBrickWakeMax.mockResolvedValue({ item: {} });
+        const opened = vi.fn();
+        part = new BrickGoalsGroup({
+            target,
+            props: { botId: BOT, name: "Atlas", open: true, onToggle: () => undefined, onOpenWakes: opened },
+        });
+        await settle();
+        expect(text()).toContain("When it arrives in Shop Inbox · up to 20 a day · by you");
+        expect(all("goalPause")).toHaveLength(0);
+        expect(text(all("goalsWake")[0])).toBe("What wakes Atlas");
+        await press("goalsWake");
+        expect(opened).toHaveBeenCalled();
+        await press("wakeChangeMax");
+        await type("wakeNewMax", "5");
+        await press("wakeSaveMax");
+        expect(game.setBrickWakeMax).toHaveBeenCalledWith(BOT, "w1", 5);
+        await press("wakeDisconnect");
+        expect(game.tapBrickItem).toHaveBeenCalledWith(BOT, "w1", "delete");
+    });
+
+    it("says on the row when nothing from the App can reach it", async () => {
+        const row = (id: string, state: string, wake: Record<string, unknown>) => ({
+            id,
+            brickId: BOT,
+            kind: "watch",
+            words: "Draft a reply",
+            cadence: { type: "none" },
+            state,
+            setBy: "you",
+            wake: { app: "Shop Inbox", eventName: null, atOnce: true, maxPerDay: 20, restingUntil: null, ...wake },
+        });
+        game.getBrickItems.mockResolvedValue({
+            items: [row("w1", "on", { cantHear: true }), row("w2", "on", { cantHear: false })],
+        });
+        part = new BrickGoalsGroup({
+            target,
+            props: { botId: BOT, name: "Atlas", open: true, onToggle: () => undefined },
+        });
+        await settle();
+        expect(text().split("can't hear it right now")).toHaveLength(2);
+        expect(text()).toContain("up to 20 a day · can't hear it right now");
+    });
+});
+
+describe("the card in chat and the draft card", () => {
+    let target: HTMLElement;
+    let part: { $destroy: () => void } | undefined;
+    const bot = `@bot_${BOT}:matrix.test`;
+    const offered: WakeOffer = {
+        v: 1,
+        serverId: "s1",
+        event: "NEW_MESSAGE",
+        app: "Shop Inbox",
+        logo: null,
+        words: "Get a reply ready",
+        title: "Refund emails",
+        does: "Writes a reply",
+        when: "A refund email lands",
+        then: "Atlas reads it and writes a reply",
+        state: "offered",
+    };
+
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+    beforeEach(() => {
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+    afterEach(() => {
+        part?.$destroy();
+        part = undefined;
+        target.remove();
+    });
+
+    const one = (id: string) => target.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+    it("reads the card only from a bot's own notice", () => {
+        const content = { msgtype: "m.notice", "universe.wake_offer": offered };
+        expect(readWakeOffer(bot, content)?.title).toBe("Refund emails");
+        expect(readWakeOffer("@sara:matrix.test", content)).toBeUndefined();
+        expect(readWakeOffer(bot, { ...content, msgtype: "m.text" })).toBeUndefined();
+    });
+
+    it("starts only once the person has said how often, with nothing filled in for them", async () => {
+        const onStart = vi.fn(() => Promise.resolve());
+        part = new BotWakeOfferCard({
+            target,
+            props: { offerStore: writable(offered), cardEventId: "$card", botName: "Atlas", onStart },
+        });
+        await settle();
+        expect(one("wakeOfferMax")).toBeNull();
+        one("wakeOfferStart")?.click();
+        await settle();
+        expect(onStart).not.toHaveBeenCalled();
+        const field = one("wakeOfferMax") as HTMLInputElement;
+        expect(field.value).toBe("");
+        expect((one("wakeOfferStart") as HTMLButtonElement).disabled).toBe(true);
+        field.value = "5";
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        await settle();
+        one("wakeOfferStart")?.click();
+        await settle();
+        expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ cardEventId: "$card", maxPerDay: 5 }));
+    });
+
+    it("offers nothing to start on a card a newer one replaced", async () => {
+        part = new BotWakeOfferCard({
+            target,
+            props: {
+                offerStore: writable({ ...offered, state: "replaced" as const }),
+                cardEventId: "$card",
+                botName: "Atlas",
+                onStart: vi.fn(),
+            },
+        });
+        await settle();
+        expect(one("wakeOfferStart")).toBeNull();
+        expect(one("wakeOfferProblem")?.textContent).toContain("A newer card below takes its place.");
+    });
+
+    it("draws a message a woken Brick would send as the draft, with Send, Edit and Skip", async () => {
+        const ask = readBotAsk(
+            bot,
+            {
+                msgtype: "m.notice",
+                "universe.ask": {
+                    v: 1,
+                    kind: "approval",
+                    id: "a1",
+                    revision: 1,
+                    title: "Reply to an email",
+                    draft: true,
+                    lines: [
+                        { label: "To", text: "lina@example.com" },
+                        { label: "Body", text: "Hi Lina, of course.", body: true },
+                    ],
+                    options: [
+                        { id: "decline", label: "Skip" },
+                        { id: "approve", label: "Send" },
+                    ],
+                    now: 0,
+                    expiresAt: 600_000,
+                },
+            },
+            Date.now()
+        );
+        expect(ask?.draft).toBe(true);
+        if (!ask) return;
+        const edit = vi.fn();
+        part = new BotAskCard({ target, props: { ask, botName: "Atlas", onEditDraft: edit } });
+        await settle();
+        const buttons = [...target.querySelectorAll("button")].map((button) => button.textContent?.trim());
+        expect(buttons).toEqual(["Send", "Edit", "Skip"]);
+        one("botAskEdit")?.click();
+        expect(edit).toHaveBeenCalledWith(ask);
+    });
+});

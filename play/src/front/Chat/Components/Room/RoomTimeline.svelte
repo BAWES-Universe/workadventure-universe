@@ -42,6 +42,7 @@
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
     import BotAskCard from "../Bots/BotAskCard.svelte";
+    import BotWakeOfferCard from "../../Bots/BotWakeOfferCard.svelte";
     import BotToolSignInCard from "../Bots/BotToolSignInCard.svelte";
     import { closeToolSignIn, isToolSignInClosed } from "../../Bots/BotToolSignIn";
     import BotGitHubAccessCard from "../Bots/BotGitHubAccessCard.svelte";
@@ -652,6 +653,12 @@
     function appLinkOf(ask: BotAsk, own: Set<string>): ((app: BotAskApp) => void) | undefined {
         if (!ask.app || !own.has(ask.app.botId)) return undefined;
         return (app) => openAppsPage({ brick: { botId: app.botId, serverId: app.serverId } });
+    }
+    /** Edit on a draft a woken Brick would send: that card is set aside and its words go to the box, to change and send. */
+    async function editDraft(ask: BotAsk) {
+        if (!(await tapAsk(ask, { action: "decide", option: "decline" }))) return;
+        const lines = ask.lines.map((line) => (line.label ? `${line.label}: ${line.text}` : line.text));
+        await messageInputBarRef?.putText([$LL.chat.botAsk.editDraft(), ...lines].join("\n"));
     }
     async function tapAsk(ask: BotAsk, tap: BotAskTap): Promise<boolean> {
         if (!room.answerBotAsk) return false;
@@ -1816,6 +1823,16 @@
                                     onOpenApp={appLinkOf(asked, ownBrickIds)}
                                 />
                             {/if}
+                        {:else if matrixRoom && entry.message.wakeOffer && get(entry.message.wakeOffer)}
+                            <!-- What the Brick would do when something arrives: it starts from its own card -->
+                            <BotWakeOfferCard
+                                offerStore={entry.message.wakeOffer}
+                                cardEventId={entry.message.id}
+                                botName={entry.message.sender?.username ?? $roomName}
+                                botPicture={entry.message.sender?.pictureStore}
+                                onStart={(start) =>
+                                    matrixRoom?.startWake(start) ?? Promise.reject(new Error("No chat"))}
+                            />
                         {:else if (shownOffer?.id === entry.message.id || shownApp?.id === entry.message.id) && brickCard}
                             <!-- A Brick's suggestion (#1996) is the card above the message box while it waits there,
                                  so the chat does not say it twice. -->
@@ -1921,6 +1938,7 @@
                             : undefined}
                         compact={askCompact}
                         onTap={tapAsk}
+                        onEditDraft={editDraft}
                         onPrevious={() => (pagedToAskId = waitingAsks[Math.max(shownAskIndex - 1, 0)]?.message.id)}
                         onNext={() =>
                             (pagedToAskId =

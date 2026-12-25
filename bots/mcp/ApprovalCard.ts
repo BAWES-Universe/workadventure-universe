@@ -22,6 +22,8 @@ export type AskDecision = 'approve' | 'approveAndRemember' | 'decline';
 export interface AskLine {
     label?: string;
     text: string;
+    /** On a draft: the words of the message itself. */
+    body?: true;
 }
 
 /** How a card ended, as the game reads it. A card still waiting has none. */
@@ -48,6 +50,8 @@ export interface AskField {
     notReviewed?: boolean;
     /** Drawn open, not folded to its first lines. */
     unfolded?: boolean;
+    /** A message a woken Brick would send: drawn as the draft itself, with Send, Edit and Skip. */
+    draft?: boolean;
     checkAt?: { label: string; url: string };
     /**
      * A ready-made App's action on the person's own Brick (game "Ask, Do, Ignore" for Bricks): the card links to what the Brick may do
@@ -95,7 +99,7 @@ function valueText(key: string, value: unknown): string {
 }
 
 /** The arguments in the order the tool names its inputs, then any others, each as a labelled line, exactly as they will run. */
-function allArgumentLines(args: Record<string, unknown>, inputSchema?: unknown): AskLine[] {
+function allArgumentLines(args: Record<string, unknown>, inputSchema?: unknown, max: number = TEXT_MAX): AskLine[] {
     const declared = isPlain(inputSchema) && isPlain(inputSchema.properties) ? Object.keys(inputSchema.properties) : [];
     const keys = [...declared.filter((key) => key in args), ...Object.keys(args).filter((key) => !declared.includes(key))];
     const lines: AskLine[] = [];
@@ -104,9 +108,31 @@ function allArgumentLines(args: Record<string, unknown>, inputSchema?: unknown):
         if (value === undefined || value === null) continue;
         const text = valueText(key, value).trim();
         if (!text) continue;
-        lines.push({ label: clip(plainLabel(tidyName(key)), LABEL_MAX), text: clip(text, TEXT_MAX) });
+        lines.push({ label: clip(plainLabel(tidyName(key)), LABEL_MAX), text: clip(text, max) });
     }
     return lines;
+}
+
+/** The most words of a message shown whole as its draft (a chat event holds about 65 KB). */
+export const DRAFT_BODY_MAX = 16_000;
+/** The inputs that hold a message's words, the surest first. */
+const BODY_INPUTS = ['body', 'message_body', 'markdown_text', 'message', 'text', 'comment', 'content', 'reply', 'reply_text', 'message_text', 'html_body', 'email_body'];
+
+/**
+ * The lines of a message a woken Brick would send, its words marked, for the card that shows it as a draft with Send, Edit and
+ * Skip. Null when the action is not plainly a message, or not all of it can be shown: Edit puts these words in the message box,
+ * so none may be cut. Any other action keeps the ordinary card.
+ */
+export function draftLines(title: string, args: Record<string, unknown>, inputSchema?: unknown): AskLine[] | null {
+    if (!/^reply\b|^send\b.*\b(e-?mail|mail|message|reply|dm)\b/i.test(title) || /invoice|payment|money|invit/i.test(title)) return null;
+    const bodyKey = BODY_INPUTS.find((key) => typeof args[key] === 'string' && (args[key] as string).trim());
+    if (!bodyKey) return null;
+    const body = (args[bodyKey] as string).trim();
+    const rest = { ...args };
+    delete rest[bodyKey];
+    const others = allArgumentLines(rest, inputSchema, Number.MAX_SAFE_INTEGER);
+    if (body.length > DRAFT_BODY_MAX || others.length >= LINES_MAX || others.some((line) => line.text.length > TEXT_MAX)) return null;
+    return [...others, { label: clip(plainLabel(tidyName(bodyKey)), LABEL_MAX), text: body, body: true }];
 }
 
 /** The arguments as lines, at most what the game shows. */
@@ -245,6 +271,8 @@ export interface CardFacts {
     app?: { botId: string; serverId: string; name: string };
     /** Drawn open, not folded to its first lines. */
     unfolded?: boolean;
+    /** A message a woken Brick would send, shown as a draft. */
+    draft?: boolean;
 }
 
 /** The `universe.ask` field for an action as it stands. `answer` is set once the card has ended. */
@@ -262,6 +290,7 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
         ...(everyTime ? { everyTime: true } : {}),
         ...(facts.notReviewed ? { notReviewed: true } : {}),
         ...(facts.unfolded ? { unfolded: true } : {}),
+        ...(facts.draft ? { draft: true } : {}),
         ...(facts.checkAt ? { checkAt: facts.checkAt } : {}),
         ...(facts.app ? { app: { botId: facts.app.botId, serverId: facts.app.serverId, name: clip(facts.app.name, 120) } } : {}),
         // A number the game can count from, whatever Orbit sent: a card without a usable end would be dropped there

@@ -35,12 +35,14 @@ import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
 import { tidyTranscript } from '../voice/NoteHearing';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
+import { WAKE_OFFER_FIELD, WAKE_START_EVENT, parseWakeOffer, parseWakeStart, type WakeOffer, type WakeOfferState, type WakeStart } from '../../libs/shared-utils/src/WakeOffer';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
 import { pictureSettlePolicy } from '../services/pictureSettlePolicy';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
 import type { AttachedFile, ComputerSpoke, FilesAnswer } from '../server/ComputerReports';
+import { WAKE_KEY, type WakeCaption } from '../server/BrickWake';
 
 /** Marks what a Brick says on its own (a reminder, a goal's news), never an answer in a chat. Orbit reads it to show the news as the title on a locked phone; it counts only from our own bot. */
 export const OWN_INITIATIVE_KEY = 'net.bawes.universe.alone';
@@ -233,6 +235,8 @@ export interface MatrixDmBridgeDeps {
     appConnected?(botId: string, userUuid: string, app: string): Promise<boolean>;
     /** The name Orbit gives an App this person has connected, or null (game #2209: a name is never taken from the person's own event, which can hold any words). */
     appName?(botId: string, userUuid: string, app: string): Promise<string | null>;
+    /** "Start watching" on the card in a chat: asks Orbit to start the watch and says how it ended (never throws). */
+    startWake?(botId: string, userUuid: string, offer: WakeOffer, start: WakeStart): Promise<WakeOfferState>;
     /**
      * The Apps this person asked for that are ready and not yet told. Orbit holds each one it answers with for a while (so two Bricks do not
      * both say it); `confirm` marks the ones whose note really went out as told, and `release` gives back the ones that did not. A claim
@@ -677,6 +681,10 @@ function ownEventToRedact(event: MatrixEvent, userId: string): boolean {
 /** What a Brick says instead of a file review's notes when someone else joined the chat while it wrote */
 export const SOMEONE_JOINED_REVIEW_LINE = "Someone else has joined this chat, so I won't read a file review out here. Ask me again when it's just us.";
 
+/** The card as plain words, for a place that shows only those: asked as a question, so it never reads as something that happened. */
+const wakeCardBody = (offer: WakeOffer): string => `${offer.title}?`;
+const WAKE_CARDS_KEPT = 500;
+
 export class MatrixDmBridge implements MatrixEventHandler {
     private roomBots = new Map<string, string>();
     /** Settable for tests: how long a non-strict room lookup waits for the store to come back. */
@@ -869,6 +877,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         if (event.type === APP_CONNECTED_EVENT) {
             await this.onAppConnected(event, hooks);
+            return;
+        }
+        if (event.type === WAKE_START_EVENT) {
+            await this.onWakeStart(event, hooks);
         }
     }
 
@@ -880,6 +892,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     /** The App a continuation line from the system is about. Only this bridge sets it, never the content of a message. */
     private connectedNotes = new WeakMap<MatrixEvent, { app: string; name: string }>();
+    /** Watches being set up from a tap, and each chat's newest card of one. */
+    readonly wakeStarts = new Set<Promise<void>>();
+    private readonly lastWakeCards = new Map<string, { eventId: string; serverId: string; event: string | null }>();
     /** When each person's asked-for Apps were last looked up (a ready App is said at a reply, never on every one) */
     private readonly readyChecks = new ReadyAppChecks();
 
@@ -945,6 +960,72 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 console.warn(`[MatrixDmBridge] Could not carry on after an App was connected in ${event.room_id}:`, error?.message ?? error);
             }
         });
+    }
+
+    /**
+     * "Start watching" on the card of something an App can do to wake the Brick (approved 25 Dec 2026). The tap carries the card's
+     * event and the person's own limit; what is watched is read from the bot's own card, never from the tap. It counts only from a
+     * person Orbit says may chat with this bot, alone with it, and Orbit starts it only for the Brick's owner. The card then says
+     * how it ended. A second tap starts nothing new (Orbit keeps one watch of the same job).
+     */
+    private async onWakeStart(event: MatrixEvent, hooks?: EventHooks): Promise<void> {
+        const start = parseWakeStart(event.content);
+        if (!this.deps.startWake || !start || botIdFromMatrixId(this.config.domain, event.sender)) return;
+        await this.handledOnce(event.event_id, hooks, async () => {
+            const botId = await this.botForRoom(event.room_id);
+            if (!botId) return;
+            const botUserId = this.botUserId(botId);
+            const access = await this.access(botId, event.sender);
+            if (!mayChat(access)) return;
+            // Asked of the chat server, not of memory: a card can be tapped long after a restart
+            if ((await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) !== true) return;
+            const offer = await this.wakeCardNow(botUserId, event.room_id, start.cardEventId);
+            // One already watching, or one a newer card replaced, is left alone
+            if (!offer || offer.state === 'watching' || offer.state === 'replaced') return;
+            // Setting it up can take a while at the App's provider: what they write meanwhile is not held behind it
+            const starting = (async () => {
+                const state = await this.deps.startWake!(botId, access.user!.uuid, offer, start);
+                if ((await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) !== true) return;
+                await this.redrawWakeCard(botId, event.room_id, start.cardEventId, offer, state);
+            })().catch((error) => console.warn(`[MatrixDmBridge] Could not start watching for bot ${botId}:`, error?.message ?? error));
+            this.wakeStarts.add(starting);
+            void starting.finally(() => this.wakeStarts.delete(starting));
+        });
+    }
+
+    /** What a card of this bot says now: its newest words when the server sends them with it. */
+    private async wakeCardNow(botUserId: string, roomId: string, eventId: string): Promise<WakeOffer | undefined> {
+        const card = await this.client.getEvent(botUserId, roomId, eventId);
+        if (card?.sender !== botUserId) return undefined;
+        const latest = (card.unsigned as { 'm.relations'?: { 'm.replace'?: { content?: Record<string, unknown> } } } | undefined)?.['m.relations']?.['m.replace']?.content?.['m.new_content'] as Record<string, unknown> | undefined;
+        return parseWakeOffer((latest ?? card.content)?.[WAKE_OFFER_FIELD]);
+    }
+
+    private async redrawWakeCard(botId: string, roomId: string, eventId: string, offer: WakeOffer, state: WakeOfferState): Promise<void> {
+        const body = wakeCardBody(offer);
+        const content = { msgtype: 'm.notice', body, [WAKE_OFFER_FIELD]: { ...offer, state } };
+        try {
+            await this.say(botId, () =>
+                this.client.sendMessage(this.botUserId(botId), roomId, { msgtype: 'm.notice', body: `* ${body}`, 'm.new_content': content, 'm.relates_to': { rel_type: 'm.replace', event_id: eventId } })
+            );
+        } catch (error: any) {
+            console.warn(`[MatrixDmBridge] Could not change the card of what bot ${botId} would watch:`, error?.message ?? error);
+        }
+    }
+
+    /**
+     * A card was just put up: an earlier one in this chat for the same thing, not started, stops offering to start (they asked
+     * for it to be changed). Remembered by this process only.
+     */
+    private async replaceWakeCard(botId: string, roomId: string, eventId: string, offer: WakeOffer): Promise<void> {
+        const key = `${botId} ${roomId}`;
+        const earlier = this.lastWakeCards.get(key);
+        this.lastWakeCards.delete(key);
+        this.lastWakeCards.set(key, { eventId, serverId: offer.serverId, event: offer.event });
+        if (this.lastWakeCards.size > WAKE_CARDS_KEPT) this.lastWakeCards.delete(this.lastWakeCards.keys().next().value!);
+        if (!earlier || earlier.serverId !== offer.serverId || earlier.event !== offer.event) return;
+        const old = await this.wakeCardNow(this.botUserId(botId), roomId, earlier.eventId).catch(() => undefined);
+        if (old && old.state !== 'watching' && old.state !== 'replaced') await this.redrawWakeCard(botId, roomId, earlier.eventId, old, 'replaced');
     }
 
     /**
@@ -1350,7 +1431,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; wake?: WakeCaption }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1368,7 +1449,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Asked again right before the message: someone may have joined while the line above was on its way, and then nothing goes there (the work's own chat is
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
-            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true }, transactionId));
+            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.wake ? { [WAKE_KEY]: extra.wake } : {}) }, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
@@ -3173,6 +3254,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         // The card never reached the person, so Orbit takes the claim back
                         await reply.releaseApp?.().catch(() => undefined);
                     });
+            }
+            // The card of something an App can do to wake this Brick, after the answer: nothing is watched until "Start watching" on it
+            const wakeOffer = reply.text && alone() ? reply.bricks?.find((note) => note.kind === 'wake') : undefined;
+            if (wakeOffer && wakeOffer.kind === 'wake') {
+                const txnId = randomUUID();
+                const content = { msgtype: 'm.notice', body: wakeCardBody(wakeOffer.offer), [WAKE_OFFER_FIELD]: wakeOffer.offer, [NOTICE_TXN_KEY]: txnId };
+                const cardId = await out
+                    .sendMessage(botUserId, event.room_id, content, txnId)
+                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not send the card of what bot ${botId} would watch:`, error?.message ?? error));
+                if (typeof cardId === 'string') await this.replaceWakeCard(botId, event.room_id, cardId, wakeOffer.offer);
             }
             // Once the Brick carried on after an App was connected, what it may do with it (fixed words)
             const justConnected = reply.text ? connectedApp : null;

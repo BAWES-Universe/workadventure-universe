@@ -483,3 +483,49 @@ describe('a goal’s card that could not be shown, remembered for every bot serv
         expect(sent).toHaveLength(1);
     });
 });
+
+describe('the card a Brick woken by an App puts up', () => {
+    const SEND = { toolName: 'gmail_send_email', toolTitle: 'Send email', args: { to: 'lina@example.com', body: 'Hi Lina, of course.' }, decision: { ...ASK, heading: 'deletesOrSends' as const } };
+
+    it('shows a message it would send as a draft, with Send and Skip, drawn open', async () => {
+        const approvals = make(orbit, sent);
+        await approvals.propose(input({ ...SEND, draft: true }));
+        expect(field(sent[0].content)).toMatchObject({ draft: true, unfolded: true, options: [{ id: 'approve', label: 'Send' }, { id: 'decline', label: 'Skip' }] });
+    });
+
+    it('keeps its usual words for anything that is not a send, and for a goal nothing woke', async () => {
+        const approvals = make(orbit, sent);
+        await approvals.propose(input({ ...SEND, toolName: 'gmail_delete_email', toolTitle: 'Delete email', draft: true }));
+        await approvals.propose(input(SEND));
+        for (const { content } of sent) expect(field(content).draft).toBeUndefined();
+        expect(field(sent[1].content).options[0].label).toBe('Send email');
+    });
+
+    it('keeps the ordinary card for what is not plainly a message, or cannot all be shown', async () => {
+        const approvals = make(orbit, sent);
+        await approvals.propose(input({ ...SEND, toolTitle: 'Send payment', args: { to: 'x', message: 'For May' }, draft: true }));
+        await approvals.propose(input({ ...SEND, args: { to: 'x', message_id: 'a-very-long-message-id-0000000000' }, draft: true }));
+        await approvals.propose(input({ ...SEND, args: { to: 'x', body: 'a'.repeat(20_000) }, draft: true }));
+        expect(sent).toHaveLength(3);
+        for (const { content } of sent) expect(field(content).draft).toBeUndefined();
+    });
+
+    it('marks the words of the message and keeps every one of them', async () => {
+        const approvals = make(orbit, sent);
+        const body = `Hi.${' And more.'.repeat(500)}`;
+        await approvals.propose(input({ ...SEND, args: { message_id: 'a-very-long-message-id-0000000000', body }, draft: true }));
+        expect(field(sent[0].content).lines.filter((line: { body?: boolean }) => line.body)).toEqual([{ label: 'Body', text: body, body: true }]);
+    });
+
+
+    it('is still the draft after a restart, when Orbit says an App woke it', async () => {
+        await make(orbit, sent).propose(input({ ...SEND, draft: true }));
+        const wokenByApp = vi.fn(async () => true);
+        const after: typeof sent = [];
+        await make(orbit, after, undefined, RUN, undefined, { wokenByApp, tools: { find: async () => ({ ...ENTRY, title: 'Send email' }), run: vi.fn() } }).handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'decline' } as never });
+        await settle();
+        expect(wokenByApp).toHaveBeenCalledWith('b1', 'uuid-sara', ITEM);
+        expect(field(after[0].content)).toMatchObject({ draft: true, options: [{ id: 'approve', label: 'Send' }, { id: 'decline', label: 'Skip' }] });
+    });
+
+});

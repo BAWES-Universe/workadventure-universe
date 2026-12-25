@@ -3,6 +3,7 @@
  * told, gives it the two tools a check has (read a web page, and end the check), and reads what it ended with. A run is a system job: it
  * never touches the person's chat or memory, and each model call is its own usage row under the run's id.
  */
+import { domainToUnicode } from 'node:url';
 import type { AIService } from '../ai/AIService';
 import type { BrickTaskModel, DueRun, TaskOutcome } from './BrickRunner';
 import type { TaskApps, TaskAppsSession } from './BrickTaskApps';
@@ -33,6 +34,25 @@ export interface TaskModelDeps {
 
 const KEY_TURNED_DOWN = 'The AI this Brick thinks with would not let it in, so the check could not run';
 const ASK_TURNED_DOWN = 'The AI this Brick thinks with turned this check down';
+/** Whether an address is on a site the words name ("example.com", or a link to it): the site itself or a part of it. */
+export function namedInWords(address: string, words: string): boolean {
+    let host: string;
+    try {
+        host = new URL(address).hostname.toLowerCase().replace(/^www\./, '');
+    } catch {
+        return false;
+    }
+    // An email address names a person, not a site
+    const spoken = words.toLowerCase().replace(/[\p{L}\p{M}\p{N}._%+-]+@[\p{L}\p{M}\p{N}.-]+/gu, ' ');
+    const named = spoken.match(/(?:[\p{L}\p{M}\p{N}-]+\.)+(?:xn--[a-z0-9-]+|[\p{L}\p{M}]{2,})/gu) ?? [];
+    // A site in other letters is written one way by people and another in an address
+    const hosts = [host, domainToUnicode(host)];
+    return named.some((site) => {
+        const bare = site.replace(/^www\./, '');
+        return hosts.some((one) => one === bare || one.endsWith(`.${bare}`));
+    });
+}
+
 export class ModelTaskRunner implements BrickTaskModel {
     constructor(private readonly deps: TaskModelDeps) {}
 
@@ -57,8 +77,14 @@ export class ModelTaskRunner implements BrickTaskModel {
         let result: TaskResult | null = null;
         const reads = new CheckReads();
         let finish: Record<string, unknown> = {};
+        // A run woken by an App reads text a stranger may have written: after that it opens only pages on a site the owner's own words name,
+        // so what it read cannot be carried out in an address. The quoted last message may carry such text from the run's first step
+        let readApp = !!run.history?.lastMessage;
         const runTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
             if (name === READ_PAGE_TOOL) {
+                if (run.wake && readApp && !namedInWords(typeof args.url === 'string' ? args.url : '', run.words)) {
+                    return reads.add(JSON.stringify({ error: 'After reading an App in this check, only a page on a site named in their words can be opened.' }));
+                }
                 try {
                     const page = await this.deps.readPage(run.brickId, typeof args.url === 'string' ? args.url : '');
                     return reads.add(cutWithNote(JSON.stringify(page)));
@@ -77,6 +103,7 @@ export class ModelTaskRunner implements BrickTaskModel {
                 return JSON.stringify({ ok: true });
             }
             if (apps?.has(name)) {
+                readApp = true;
                 let source: string | undefined;
                 try {
                     const text = await apps.call(name, args, (id) => { source = id; });

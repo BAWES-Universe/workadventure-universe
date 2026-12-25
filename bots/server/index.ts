@@ -219,6 +219,10 @@ const approvals = new ToolApprovals({
     roomStillTheirs: (botId, roomId, matrixUserId) => matrixBridge?.roomStillTheirs(botId, roomId, matrixUserId) ?? false,
     roomIsOnlyTheirs: (botId, roomId, personUuid) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId, personUuid) ?? false,
     directRoomIs: async (botId, roomId, matrixUserId) => (await matrixBridge?.isDirectRoomOf(botId, roomId, matrixUserId)) ?? false,
+    wokenByApp: async (botId, userId, itemId) => {
+        const answer = await adminApiService.listBrickItems(botId, userId);
+        return answer.ok && answer.items.some((item) => item.id === itemId && !!item.wake);
+    },
     unshownCards: {
         mark: (actionId) => botRegistry.markTaskCardUnshown(actionId),
         marked: (actionId) => botRegistry.taskCardUnshown(actionId),
@@ -328,6 +332,7 @@ async function setupMatrix(): Promise<void> {
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
+        startWake: (botId, userUuid, offer, start) => adminApiService.startBrickWake(botId, userUuid, offer, start),
         appName: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).find((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected)?.name ?? null,
         readyApps: (botId, userUuid) => adminApiService.claimReadyAppAsks(botId, userUuid),
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
@@ -397,8 +402,9 @@ async function setupMatrix(): Promise<void> {
         },
         {
             // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
-            say: async (brickId, matrixUserId, text, transactionId) => {
-                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId);
+            say: async (brickId, matrixUserId, text, transactionId, extra) => {
+                // Only the wake caption is carried into the chat from here
+                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra?.wake ? { wake: extra.wake } : undefined);
                 return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
             },
         },

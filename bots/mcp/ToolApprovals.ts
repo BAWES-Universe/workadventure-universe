@@ -17,7 +17,7 @@
  * is shown again as a new notice instead of being edited.
  */
 import { isMailTool } from '../server/BrickAppAnswer';
-import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
+import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap, draftLines } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
 import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
@@ -113,6 +113,8 @@ export interface ApprovalDeps {
      * has the card, with the arguments the step was saved with, drawn there.
      */
     directRoomIs?: (botId: string, roomId: string, matrixUserId: string) => Promise<boolean>;
+    /** Whether that goal or task is a watch an App wakes: its card of a message to send is drawn as the draft. */
+    wokenByApp?: (botId: string, userId: string, itemId: string) => Promise<boolean>;
     /**
      * Remembers, for every bot server and across restarts, a goal's saved step whose card could not be shown and whose saved step could not
      * be closed: any server asked for that step shows the card instead of joining a card nobody has. Without it only this process knows.
@@ -147,6 +149,8 @@ export interface ProposeInput {
      * asked again on a later check joins the card that waits: no second card, and so no second message.
      */
     task?: { itemId: string };
+    /** A Brick woken by an App puts up this card (approved 25 Dec 2026): a message it would send is shown as a draft to Send, Edit or Skip. */
+    draft?: boolean;
     /**
      * The Brick's owner asked, for themselves: a GitHub card (permission card, 7 Dec 2026) that comes back from the approved call may be
      * shown to them, as it would be from a direct call. Left out (anyone else asked, or the card was rebuilt after a restart), none is.
@@ -250,6 +254,8 @@ export function withWorkflowLine(lines: AskLine[], coversWorkflows: boolean, unc
     const kept = lines.length < CARD_LINES_MAX ? lines : [...lines.slice(0, CARD_LINES_MAX - 2), { text: `…and ${lines.length - (CARD_LINES_MAX - 2)} more details` }];
     return [...kept, { text: line }];
 }
+
+const DRAFT_BUTTONS = { approve: 'Send', decline: 'Skip' };
 
 export class ToolApprovals {
     private readonly cards = new Map<string, Card>();
@@ -379,16 +385,19 @@ export class ToolApprovals {
             // A batch call of the App link ("run these tools") is named by what its tools do. The card before making more than the
             // limit keeps its own title and buttons.
             const said = cardWords(toolName, words ? words.title : input.toolTitle, args, entry.inputSchema, entry.serverName, entry.serverId);
+            const title = words ? cardTitle(toolName, words.title) : said.title;
+            const draft = input.draft && !words && !said.buttons && decision.heading === 'deletesOrSends' ? draftLines(title, args, entry.inputSchema) : null;
             const facts: CardFacts = {
                 action,
-                title: words ? cardTitle(toolName, words.title) : said.title,
+                title,
                 ...(entry.serverName ? { actsAs: entry.serverName } : {}),
-                lines: withWorkflowLine([...(words?.lines ?? []), ...said.lines], decision.coversWorkflows === true, decision.workflowUnchecked === true),
+                lines: withWorkflowLine(draft ?? [...(words?.lines ?? []), ...said.lines], decision.coversWorkflows === true, decision.workflowUnchecked === true),
                 offer,
                 notReviewed: decision.notReviewed,
                 waitMinutes: wait,
-                ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : {}),
-                ...(said.unfolded ? { unfolded: true } : {}),
+                ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : draft ? { buttons: DRAFT_BUTTONS } : {}),
+                ...(draft ? { draft: true } : {}),
+                ...(said.unfolded || draft ? { unfolded: true } : {}),
                 ...appOf(entry, botId),
             };
             const card: Card = {
@@ -609,13 +618,20 @@ export class ToolApprovals {
                 : { notReviewed: false, unchecked: false };
         const notReviewed = again.notReviewed;
         const said = cardWords(action.toolName, entry?.title, action.arguments, entry?.inputSchema, entry?.serverName, entry?.serverId ?? action.connectionRef);
+        // A message a woken Brick would send stays its draft after a restart: asked of Orbit, which knows what the watch is
+        const item = taskItemOf(action.conversationKey);
+        const draft =
+            item && !said.buttons && action.heading === 'deletesOrSends' && (await this.deps.wokenByApp?.(botId, person.uuid, item).catch(() => false))
+                ? draftLines(said.title, action.arguments, entry?.inputSchema)
+                : null;
         const facts: CardFacts = {
             action,
             title: said.title,
             ...(entry?.serverName ? { actsAs: entry.serverName } : {}),
-            lines: withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
-            ...(said.buttons ? { buttons: said.buttons } : {}),
-            ...(said.unfolded ? { unfolded: true } : {}),
+            lines: withWorkflowLine(draft ?? said.lines, action.coversWorkflows === true, again.unchecked),
+            ...(said.buttons ? { buttons: said.buttons } : draft ? { buttons: DRAFT_BUTTONS } : {}),
+            ...(draft ? { draft: true } : {}),
+            ...(said.unfolded || draft ? { unfolded: true } : {}),
             offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
             notReviewed,
             waitMinutes: wait,

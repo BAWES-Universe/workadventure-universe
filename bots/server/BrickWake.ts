@@ -1,0 +1,91 @@
+/**
+ * An App wakes a Brick (approved item 44), the bot server's part: what a run is told woke it, and the two fixed lines the Brick
+ * says about it (the App was away; that was the day's most). Orbit hands all of it with the run. Nothing the App sent is here:
+ * the Brick reads the App with its own tools, under the choices its owner already made.
+ */
+
+export interface RunWake {
+    app: string;
+    eventName: string | null;
+    /** When what woke it arrived; null for a look at a set time, a Run now or a look after being away. */
+    arrivedAt: string | null;
+    away: { from: string; to: string } | null;
+    /** This was the last wake of the owner's most a day: when it can be woken again. */
+    restsUntil: string | null;
+    maxPerDay: number | null;
+    /** Orbit's own address of the App's picture, when it has one. */
+    logo?: string | null;
+}
+
+/** The chat field of a message said by a woken run: the caption above it ("Shop Inbox · 9:05 AM"). */
+export const WAKE_KEY = 'universe.wake';
+
+export interface WakeCaption {
+    v: 1;
+    app: string;
+    at: string;
+    logo?: string;
+}
+
+const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
+const time = (value: unknown): string | null => (typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null);
+
+export function wakeOf(raw: unknown): RunWake | null {
+    if (typeof raw !== 'object' || raw === null) return null;
+    const wake = raw as Record<string, unknown>;
+    const app = text(wake.app);
+    if (!app) return null;
+    const away = typeof wake.away === 'object' && wake.away !== null ? (wake.away as Record<string, unknown>) : null;
+    const from = time(away?.from);
+    const to = time(away?.to);
+    return {
+        app,
+        eventName: text(wake.eventName),
+        arrivedAt: time(wake.arrivedAt),
+        away: from && to ? { from, to } : null,
+        restsUntil: time(wake.restsUntil),
+        maxPerDay: typeof wake.maxPerDay === 'number' ? wake.maxPerDay : null,
+        ...(text(wake.logo) ? { logo: text(wake.logo) } : {}),
+    };
+}
+
+export const captionOf = (wake: RunWake, now: Date = new Date()): WakeCaption => ({ v: 1, app: wake.app, at: wake.arrivedAt ?? now.toISOString(), ...(wake.logo ? { logo: wake.logo } : {}) });
+
+/** A time on the owner's clock, with its day when that is not the day of `beside`. */
+function onClock(iso: string, beside: string, timeZone: string): string {
+    const zone = (() => {
+        try {
+            new Intl.DateTimeFormat('en-US', { timeZone });
+            return timeZone;
+        } catch {
+            return 'UTC';
+        }
+    })();
+    const day = (value: string) => new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(value));
+    const clock = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+    return day(iso) === day(beside) ? clock : `${clock} on ${day(iso)}`;
+}
+
+/** "It also says when it may have missed something": after the look that followed, with whether that look found anything. */
+export function awayText(app: string, away: { from: string; to: string }, found: boolean, timeZone: string): string {
+    const when = `${app} was away from ${onClock(away.from, away.to, timeZone)} to ${onClock(away.to, away.to, timeZone)}.`;
+    return found ? `${when} I checked again after, and what I found is above.` : `${when} I checked again after and found nothing missed.`;
+}
+
+export function restText(app: string, max: number, restsUntil: string, timeZone: string, now: Date = new Date()): string {
+    const times = max === 1 ? 'once' : `${max} times`;
+    return `${app} has woken me ${times} in a day, the most you set. I'll wait until ${onClock(restsUntil, now.toISOString(), timeZone)}; if something arrives before then, I'll look then.`;
+}
+
+/** App use is used up: which Apps can't wake the Brick meanwhile, and the day it is back. Said once for all of them. */
+export function appsWaitText(apps: string[], resumesAt: string, timeZone: string): string {
+    const names = apps.length > 1 ? `${apps.slice(0, -1).join(', ')} and ${apps[apps.length - 1]}` : apps[0];
+    let zone = timeZone;
+    try {
+        new Intl.DateTimeFormat('en-US', { timeZone });
+    } catch {
+        zone = 'UTC';
+    }
+    const day = new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(resumesAt));
+    return `${names} can't wake me for now: App use for this month is used up. I'll watch again from ${day}. You can still chat with me as usual.`;
+}

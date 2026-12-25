@@ -26,6 +26,8 @@ export interface BotAskOption {
 }
 
 export interface BotAskLine {
+    /** On a draft: the words of the message itself, whole. */
+    body?: boolean;
     label?: string;
     text: string;
 }
@@ -82,6 +84,8 @@ export interface BotAsk {
     notReviewed?: boolean;
     /** Drawn open, not folded to its first lines: its lines are what the person decides on (a file going to the Brick's computer). */
     unfolded?: boolean;
+    /** A message a Brick woken by an App would send: drawn as the draft itself, with Send, Edit and Skip. */
+    draft?: boolean;
     /** Where to look when the outcome could not be confirmed. */
     checkAt?: { label: string; url: string };
     /** Only the person who asked sees this card: it came to them alone in nearby chat (#1658), not in a direct message. */
@@ -106,6 +110,7 @@ export interface BotAskApp {
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 2000;
+const DRAFT_BODY_MAX = 16_000;
 const LABEL_MAX = 80;
 const LINES_MAX = 20;
 const ACTS_AS_MAX = 120;
@@ -118,10 +123,11 @@ function parseLines(value: unknown): BotAskLine[] {
     const lines: BotAskLine[] = [];
     for (const raw of value.slice(0, LINES_MAX)) {
         if (!raw || typeof raw !== "object") continue;
-        const text = clip((raw as Record<string, unknown>).text, TEXT_MAX);
+        const body = (raw as Record<string, unknown>).body === true;
+        const text = clip((raw as Record<string, unknown>).text, body ? DRAFT_BODY_MAX : TEXT_MAX);
         if (!text) continue;
         const label = clip((raw as Record<string, unknown>).label, LABEL_MAX);
-        lines.push(label ? { label, text } : { text });
+        lines.push({ ...(label ? { label } : {}), text, ...(body ? { body } : {}) });
     }
     return lines;
 }
@@ -263,6 +269,7 @@ function parseAskField(field: unknown, receivedAt: number): BotAsk | undefined {
         everyTime: everyTime || undefined,
         notReviewed: o.notReviewed === true || undefined,
         unfolded: o.unfolded === true || undefined,
+        draft: o.draft === true || undefined,
         checkAt: parseCheckAt(o.checkAt),
         app: isQuestion ? undefined : parseApp(o.app),
         expiresAt: receivedAt + (o.expiresAt - o.now),

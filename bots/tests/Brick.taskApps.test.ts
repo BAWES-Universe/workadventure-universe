@@ -10,7 +10,7 @@ import type { ToolHeading } from '../mcp/ToolCatalog';
 import type { PolicyTool, ServerPolicy, ToolSetting } from '../mcp/ToolPolicy';
 import type { DueRun } from '../server/BrickRunner';
 import { TaskApps, type TaskAppsDeps } from '../server/BrickTaskApps';
-import { ModelTaskRunner } from '../server/BrickTaskModel';
+import { ModelTaskRunner, namedInWords } from '../server/BrickTaskModel';
 import type { AIService } from '../ai/AIService';
 import { FINISH_CHECK_TOOL, READ_PAGE_TOOL, taskPrompt, type ToolDefinition } from '../server/BrickTaskRun';
 
@@ -315,6 +315,42 @@ describe('the model of a check with Apps', () => {
         expect(propose).toHaveBeenCalledTimes(2);
         // A briefing is always delivered
         expect(await runner.run(run({ kind: 'schedule' }), async () => true)).toMatchObject({ kind: 'result', result: { kind: 'tell' } });
+    });
+
+    it('after reading an App in a woken run, opens only pages on a site the owner named', async () => {
+        const { apps } = setUp({ search: RUN('looksUp') });
+        const readPage = vi.fn(async () => ({ text: 'page' }));
+        const opened: string[] = [];
+        const ai = {
+            runBrickTask: vi.fn(async (opts: any) => {
+                const open = async (url: string) => opened.push(await opts.runTool(READ_PAGE_TOOL, { url }));
+                await open('https://anywhere.example/first');
+                await opts.runTool('search', {});
+                await open('https://evil.example/?secret=abc');
+                await open('https://status.shop.com/order/1');
+                await open('https://notshop.com/x');
+                await opts.runTool(FINISH_CHECK_TOOL, { result: 'nothing_new' });
+                return { ended: 'final' };
+            }),
+        };
+        const runner = new ModelTaskRunner({ ai: ai as never, brick: async () => brick, readPage, apps });
+        const wake = { app: 'Gmail', eventName: null, arrivedAt: null, away: null, restsUntil: null, maxPerDay: null };
+        await runner.run(run({ kind: 'watch', words: 'When a refund email lands, look the order up on www.shop.com.', wake }), async () => true);
+        expect(readPage.mock.calls.map((call: unknown[]) => call[1])).toEqual(['https://anywhere.example/first', 'https://status.shop.com/order/1']);
+        expect(opened[1]).toContain('only a page on a site named in their words');
+
+        // A check that no App woke reads the web as before
+        readPage.mockClear();
+        await runner.run(run({ kind: 'watch', words: 'Watch the news.' }), async () => true);
+        expect(readPage).toHaveBeenCalledTimes(4);
+    });
+
+    it('takes a site in other letters as named, and never the site of an email address', () => {
+        expect(namedInWords('https://متجر.السعودية/order', 'Look it up on متجر.السعودية please')).toBe(true);
+        expect(namedInWords('https://bücher.de/x', 'Check bücher.de')).toBe(true);
+        expect(namedInWords('https://gmail.com/x', 'Watch mail from bob@gmail.com')).toBe(false);
+        expect(namedInWords('https://status.shop.com/x', 'Mail bob@gmail.com when shop.com is down.')).toBe(true);
+        expect(namedInWords('https://medium.com/@bob', 'Watch medium.com/@bob for me')).toBe(true);
     });
 
     it('speaks as usual when no card waits', async () => {

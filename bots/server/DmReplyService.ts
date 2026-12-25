@@ -663,6 +663,8 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
+            // Words from outside that are already in this turn (a file or picture, a forwarded message, a line the system wrote); a voice note is the person speaking
+            turnMemory.outsideRead = attachments.some((file) => file.mediaType !== 'audio') || withoutForwardedMaterial(text) !== text || !!hooks.note || hooks.namesFile === true;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
             // Cards of a turn that failed are never sent with a later reply

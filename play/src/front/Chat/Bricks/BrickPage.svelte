@@ -11,6 +11,7 @@
     import { openAppsPage } from "./Apps/OpenApps";
     import { brickPageBot, shortDay, type BrickCard } from "./Brick";
     import BrickDidPage from "./BrickDidPage.svelte";
+    import BrickWakesPage from "./BrickWakesPage.svelte";
     import BrickPicture from "./BrickPicture.svelte";
     import BrickVisitCard from "./BrickVisitCard.svelte";
     import { brickUndoDays, changeMyBrick, deleteMyBrick } from "./MyBricksStore";
@@ -38,10 +39,13 @@
     let loadedFor: string | undefined;
     // "Everything Brick did" (#2002), open over the page: the page stays under it, so Back finds it as it was
     let didOpen = false;
+    // "What wakes <Brick>", open over the page the same way
+    let wakesOpen = false;
     // The Brick's Apps screen (the apps it can use and what it may do with each), open over the page the same way
     let appsOpen = false;
     $: if (brick.id !== loadedFor) {
         didOpen = false;
+        wakesOpen = false;
         appsOpen = false;
     }
 
@@ -71,6 +75,9 @@
         openDid: () => {
             didOpen = true;
         },
+        openWakes: () => {
+            wakesOpen = true;
+        },
         openBrickApps: () => {
             appsOpen = true;
         },
@@ -97,10 +104,13 @@
 {#if didOpen}
     <BrickDidPage botId={brick.id} name={brick.name} onBack={() => (didOpen = false)} />
 {/if}
+{#if wakesOpen}
+    <BrickWakesPage botId={brick.id} name={brick.name} onBack={() => (wakesOpen = false)} />
+{/if}
 {#if appsOpen}
     <BrickAppsPage botId={brick.id} botName={brick.name} onBack={() => (appsOpen = false)} />
 {/if}
-<div class="bkp flex h-full min-h-0 flex-col" class:hidden={didOpen || appsOpen} data-testid="brickPage">
+<div class="bkp flex h-full min-h-0 flex-col" class:hidden={didOpen || wakesOpen || appsOpen} data-testid="brickPage">
     <PanelHeader
         title={backTitle ?? $LL.chat.brick.bricks()}
         {onBack}
