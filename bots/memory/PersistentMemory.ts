@@ -901,6 +901,11 @@ export class PersistentMemory extends ConversationMemory {
                 this.loadedMemoriesByUuid.delete(key);
             }
         }
+        for (const known of [this.inOrbit, this.heldOfKnown]) {
+            for (const key of [...known]) if (key.startsWith(prefix) && isForgotten(key.slice(prefix.length))) known.delete(key);
+        }
+        // It is not sent any more (whileAsking), nor left for the next bot server
+        for (const saving of [...this.beingSaved]) if (saving.botId === botId && isForgotten(saving.userUuid)) this.beingSaved.delete(saving);
     }
 
     /**
@@ -1270,6 +1275,10 @@ export class PersistentMemory extends ConversationMemory {
 
     /** Copies the last bot server held for a bot it had read: they are compared with Orbit's by age, not put on top of it. */
     private readonly heldFromRead = new Set<string>();
+    /** The same of people Orbit had then: when it no longer has them, somebody forgot them while these copies waited. */
+    private readonly heldOfKnown = new Set<string>();
+    /** The people Orbit has a memory of, as far as this server knows. */
+    private readonly inOrbit = new Set<string>();
 
     /** The saves on their way to Orbit: shutting down waits for them. */
     private readonly sends = new Set<Promise<unknown>>();
@@ -1331,6 +1340,8 @@ export class PersistentMemory extends ConversationMemory {
                     taken = !stands() || !newest();
                     return;
                 }
+                // Its answer may have been that they were forgotten
+                if (stands()) this.inOrbit.add(key);
 
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                     console.log(`[PersistentMemory] Saved memory (${saveType}) for bot ${botId}, player ${memory.playerId}`);
@@ -1720,7 +1731,7 @@ export class PersistentMemory extends ConversationMemory {
             if (all.length === 0) continue;
             const freshest = all.reduce((a, b) => (b.lastUpdated > a.lastUpdated ? b : a));
             const memory = { ...this.withEveryLine(botId, userUuid, freshest), userUuid };
-            saves.push({ botId, userUuid, late: this.unread.has(botId) && !this.readOnce.has(botId), memory });
+            saves.push({ botId, userUuid, late: this.unread.has(botId) && !this.readOnce.has(botId), known: this.inOrbit.has(key) || this.heldOfKnown.has(key), memory });
         }
         await store.keep(saves);
     }
@@ -1731,11 +1742,12 @@ export class PersistentMemory extends ConversationMemory {
      */
     async takeFromLastServer(store: HeldSaves): Promise<void> {
         await this.forgetQueueReady;
-        for (const { botId, userUuid, late, memory } of await store.take()) {
+        for (const { botId, userUuid, late, known, memory } of await store.take()) {
             const key = savedKey(botId, userUuid);
             this.dropRecordedForgets(botId, memory, userUuid);
             this.loadedMemoriesByUuid.set(key, memory);
             if (!late) this.heldFromRead.add(key);
+            if (known) this.heldOfKnown.add(key);
             this.waitingForRead.set(key, { botId, userUuid });
             this.unread.add(botId);
         }
@@ -1826,9 +1838,15 @@ export class PersistentMemory extends ConversationMemory {
             // Store memories temporarily by userUuid (not playerId)
             // They will be restored when setUserUuid is called (when user joins)
             let storedCount = 0;
+            const prefix = `${botId}_`;
+            const has = new Set(memories.map((memory) => savedKey(botId, memory.userUuid)));
+            const gone = [...this.heldOfKnown].filter((key) => key.startsWith(prefix) && !has.has(key));
+            for (const key of [...this.heldOfKnown]) if (key.startsWith(prefix)) this.heldOfKnown.delete(key);
+            if (gone.length > 0) this.dropForgotten(botId, { everyone: false, userUuids: gone.map((key) => key.slice(prefix.length)) });
             for (const memory of memories) {
                 if (memory.userUuid) {
                     const loadedMemoryKey = savedKey(botId, memory.userUuid);
+                    this.inOrbit.add(loadedMemoryKey);
                     const startedBlank = late && !this.heldFromRead.delete(loadedMemoryKey);
                     // A connection that just ended may have left a newer copy than Orbit has taken: that one stays
                     if (!startedBlank && (this.loadedMemoriesByUuid.get(loadedMemoryKey)?.lastUpdated ?? 0) > memory.lastUpdated) continue;

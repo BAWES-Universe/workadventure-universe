@@ -15,6 +15,8 @@ export interface HeldSave {
     userUuid: string;
     /** Begun before what Orbit holds of them had been read: that goes under it, not over it. */
     late: boolean;
+    /** Orbit had them when this was kept: if it has not when this is read back, they were forgotten in between. */
+    known: boolean;
     memory: BotPlayerMemory;
 }
 
@@ -29,6 +31,9 @@ export interface HeldSavesRedis {
 }
 
 export class HeldSaves {
+    /** What this server left, by its place in the store: a stop writes twice, and what is no longer held by then is taken out again. */
+    private left = new Set<string>();
+
     /** `redis` answers the client while it is connected and null while it is not. */
     constructor(
         private readonly redis: () => HeldSavesRedis | null,
@@ -36,16 +41,22 @@ export class HeldSaves {
     ) {}
 
     async keep(saves: HeldSave[]): Promise<void> {
-        if (saves.length === 0) return;
+        if (saves.length === 0 && this.left.size === 0) return;
         const client = this.client();
         const write = client.multi();
+        const place = (save: HeldSave) => `${save.botId}:${playerIdOf(save.userUuid)}`;
+        const now = new Set(saves.map(place));
+        for (const field of this.left) if (!now.has(field)) write.hDel(KEY, field);
+        // Also when the store does not answer in time: it may have written them
+        this.left = new Set([...this.left, ...now]);
         for (const save of saves) {
             const { personalInfo } = save.memory;
             const memory = { ...save.memory, personalInfo: { ...personalInfo, facts: [...personalInfo.facts] } };
-            write.hSet(KEY, `${save.botId}:${playerIdOf(save.userUuid)}`, JSON.stringify({ ...save, memory }));
+            write.hSet(KEY, place(save), JSON.stringify({ ...save, memory }));
         }
         write.expire(KEY, KEPT_SECONDS);
         await this.within(write.exec());
+        this.left = now;
     }
 
     async take(): Promise<HeldSave[]> {

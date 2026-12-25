@@ -1952,14 +1952,12 @@ export class BotManager {
     }
 
     /** Where memory Orbit has not taken waits between two bot servers. */
-    private heldSaves(): HeldSaves {
-        return new HeldSaves(() => this.botRegistry.forgetQueueClient() as unknown as HeldSavesRedis | null);
-    }
+    private readonly heldSaves = new HeldSaves(() => this.botRegistry.forgetQueueClient() as unknown as HeldSavesRedis | null);
 
     private async takeUnsentMemory(): Promise<void> {
         if (!(this.conversationMemory instanceof PersistentMemory)) return;
         try {
-            await this.conversationMemory.takeFromLastServer(this.heldSaves());
+            await this.conversationMemory.takeFromLastServer(this.heldSaves);
         } catch (error) {
             console.warn(`[BotManager] Could not fetch the memory the last bot server left: ${error instanceof Error ? error.message : 'unknown error'}`);
         }
@@ -1976,7 +1974,7 @@ export class BotManager {
         clearTimeout(limit);
         if (!saved) console.warn('[BotManager] Some memory was still being saved at shutdown');
         try {
-            await this.conversationMemory.keepForNextServer(this.heldSaves());
+            await this.conversationMemory.keepForNextServer(this.heldSaves);
         } catch (error) {
             console.error(`[BotManager] Memory Orbit has not taken is lost with this process: ${error instanceof Error ? error.message : 'unknown error'}`);
         }
