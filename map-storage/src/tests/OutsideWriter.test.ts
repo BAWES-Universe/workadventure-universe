@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mapsManager } from "../MapsManager";
@@ -295,5 +296,19 @@ describe("a map file written by another writer", () => {
         // The held read, then one shared comparison: a look without the lock and the read under it.
         expect(read).toHaveBeenCalledTimes(3);
         expect(inMemory()).toEqual({ peer: chair(1) });
+    });
+
+    it("compares a room with its file at most once a second, however many ask", async () => {
+        await mapsManager.getOrLoadGameMap(key);
+        const read = vi.spyOn(fileSystem, "readFileAsString");
+        await mapsManager.confirmWithStore(key);
+        read.mockClear();
+        const asks = Promise.all([1, 2, 3].map(() => mapsManager.confirmWithStore(key)));
+        // The pause is a real one.
+        await delay(300);
+        expect(read).not.toHaveBeenCalled();
+        await asks;
+        // One shared look for all three.
+        expect(read).toHaveBeenCalledTimes(1);
     });
 });

@@ -241,6 +241,50 @@ describe("WAM writes", () => {
         }
     });
 
+    it("only creates a room that a ZIP supplies for the first time", async () => {
+        const archive = archiver("zip");
+        const chunks: Buffer[] = [];
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        archive.append(JSON.stringify(blank), { name: "map.wam" });
+        await archive.finalize();
+        const body = new FormData();
+        body.append("directory", "/rooms/a");
+        body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+        // Another writer creates the room after it was looked for.
+        const theirs = JSON.stringify({ ...blank, mapUrl: "./theirs.tmj" });
+        const create = disk.writeStringAsFileIfAbsent.bind(disk);
+        vi.spyOn(disk, "writeStringAsFileIfAbsent").mockImplementationOnce(async (file, content) => {
+            await disk.writeStringAsFile(file, theirs);
+            return create(file, content);
+        });
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        try {
+            expect((await fetch(new URL("/upload", url), { method: "POST", body })).status).toBe(500);
+            expect(await disk.readFileAsString(key)).toBe(theirs);
+        } finally {
+            quiet.mockRestore();
+        }
+    });
+
+    it("takes a create whose reply was lost as done when the file is there", async () => {
+        const archive = archiver("zip");
+        const chunks: Buffer[] = [];
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        archive.append(JSON.stringify(blank), { name: "map.wam" });
+        await archive.finalize();
+        const body = new FormData();
+        body.append("directory", "/rooms/a");
+        body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+        const create = disk.writeStringAsFileIfAbsent.bind(disk);
+        vi.spyOn(disk, "writeStringAsFileIfAbsent").mockImplementationOnce(async (file, content) => {
+            await create(file, content);
+            throw new Error("reply lost");
+        });
+
+        expect((await fetch(new URL("/upload", url), { method: "POST", body })).status).toBe(200);
+        expect(refresh).toHaveBeenCalledOnce();
+    });
+
     it("refuses to replace a loaded map even if its file is currently absent", async () => {
         getGameMap.mockReturnValueOnce({ getWam: () => blank });
         expect((await put("./blank.tmj")).status).toBe(412);

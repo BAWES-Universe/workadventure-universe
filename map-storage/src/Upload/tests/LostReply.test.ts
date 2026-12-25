@@ -166,6 +166,26 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
     });
 
+    it("watches a switch whose read-back failed too, and forgets the watch once it has looked", async () => {
+        UploadController.lateWriteChecksMs = [50];
+        vi.mocked(fileSystem.writeStringAsFile).mockImplementationOnce(() => {
+            unreadable = true;
+            return Promise.reject(new Error("reply lost"));
+        });
+        const response = await fetch(url, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json-patch+json" },
+            body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "new.tmj" }]),
+        });
+        expect(response.status).toBe(500);
+        expect(refresh).toHaveBeenCalledOnce();
+        unreadable = false;
+        stored = JSON.stringify({ ...JSON.parse(initial), mapUrl: "new.tmj" });
+        await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+        await delay(150);
+        expect(refresh).toHaveBeenCalledTimes(2);
+    });
+
     it("stops watching for a lost switch once a retry succeeds", async () => {
         UploadController.lateWriteChecksMs = [50];
         const patch = () =>

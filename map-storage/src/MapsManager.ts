@@ -113,6 +113,10 @@ class MapsManager {
      */
     private readonly NO_CHANGE_DETECTED_MS: number = 1 * 20 * 1000; // 20 seconds
 
+    /** The least time between two comparisons of one room with its file (see confirmWithStore). */
+    private readonly COMPARE_SPACING_MS: number = 1000;
+    private readonly comparedAt = new WeakMap<GameMap, number>();
+
     constructor() {
         this.loadedMaps = new Map<string, GameMap>();
         this.loadedMapsCommandsQueue = new Map<string, EditMapCommandMessage[]>();
@@ -335,7 +339,14 @@ class MapsManager {
         if (waiting) return waiting;
         const next = (this.confirmations.get(key) ?? Promise.resolve())
             .catch(() => undefined)
-            .then(() => {
+            .then(async () => {
+                // Anyone can ask, so a room is compared at most once a second. Late askers share this one.
+                const map = this.getGameMap(key);
+                if (map) {
+                    const wait = (this.comparedAt.get(map) ?? -Infinity) + this.COMPARE_SPACING_MS - Date.now();
+                    if (wait > 0) await delay(Math.min(wait, this.COMPARE_SPACING_MS));
+                    this.comparedAt.set(map, Date.now());
+                }
                 this.waitingConfirmations.delete(key);
                 return this.compareWithStore(key);
             });
@@ -467,7 +478,7 @@ class MapsManager {
         await Promise.all(this.getLoadedMaps().map((key) => this.flushMap(key)));
     }
 
-    private async flushMap(key: string, since = Date.now()): Promise<void> {
+    private async flushMap(key: string): Promise<void> {
         this.clearSaveMapInterval(key);
         try {
             await editionLocks.waitForLock(key, async () => {
@@ -477,11 +488,8 @@ class MapsManager {
         } catch (error) {
             console.error(`Failed to flush ${key} on shutdown. Retrying.`, error);
             Sentry.captureException(error);
-            // With nothing unsaved, this was only a second look at the file: do not hold the shutdown for it.
-            // Shutdown flushes twice, so this is half of what one room can cost it.
-            if (Date.now() - since >= 15_000 && !this.getUnsavedWam(key)) return;
             await delay(500);
-            return this.flushMap(key, since);
+            return this.flushMap(key);
         }
     }
 

@@ -78,6 +78,30 @@ describe("a disk write that stops partway", () => {
         expect((await fs.stat(file)).mode & 0o777).toBe(0o666);
     });
 
+    it("creates the target of a link that points nowhere, and keeps the link", async () => {
+        const link = path.join(directory, "linked.wam");
+        await fs.symlink(path.join(directory, "room/absent.wam"), link);
+        await disk.writeStringAsFile("linked.wam", "later");
+        expect((await fs.lstat(link)).isSymbolicLink()).toBe(true);
+        expect(await disk.readFileAsString("room/absent.wam")).toBe("later");
+    });
+
+    it("creates through a link that points nowhere, and never over a file", async () => {
+        const link = path.join(directory, "linked.wam");
+        await fs.symlink(path.join(directory, "room/absent.wam"), link);
+        await expect(disk.writeStringAsFileIfAbsent("linked.wam", "new")).resolves.toBe(true);
+        expect((await fs.lstat(link)).isSymbolicLink()).toBe(true);
+        expect(await disk.readFileAsString("room/absent.wam")).toBe("new");
+        await expect(disk.writeStringAsFileIfAbsent("linked.wam", "other")).resolves.toBe(false);
+    });
+
+    it("says before anything is changed that a disk without hard links cannot create", async () => {
+        await expect(disk.assertCanCreate()).resolves.toBeUndefined();
+        vi.spyOn(fs.promises, "link").mockRejectedValueOnce(Object.assign(new Error("EPERM"), { code: "EPERM" }));
+        await expect(disk.assertCanCreate()).rejects.toThrow("hard links");
+        expect(await fs.readdir(directory)).toEqual(["room"]);
+    });
+
     it("does not copy a file that is still being written", async () => {
         await fs.writeFile(path.join(directory, "room/.wam-create-00000000-0000-0000-0000-000000000000.tmp"), "half");
         await disk.copy("room", "copy");

@@ -595,14 +595,15 @@ const roomManager = {
                 if (err) {
                     console.error(err);
                     Sentry.captureException(err);
-                    return;
                 }
                 Promise.all(socketManager.getWorlds().values())
                     .then((gameRooms) => {
                         for (const gameRoom of gameRooms) {
                             if (gameRoom.wamUrl === call.request.wamUrl) {
+                                // The file is replaced either way: its earlier rules must not stay in force.
                                 void gameRoom.reloadWamRules();
-                                gameRoom.sendRefreshRoomMessageToUsers();
+                                // Nobody is asked to reload while map-storage may still hold the old copy.
+                                if (!err) gameRoom.sendRefreshRoomMessageToUsers();
                             }
                         }
                     })

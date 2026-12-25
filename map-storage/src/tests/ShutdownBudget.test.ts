@@ -46,6 +46,19 @@ describe("shutdown within Docker's default 10 seconds", () => {
         expect(exit).toHaveBeenCalledWith(0);
     });
 
+    it("repairs the map list while a save is still being retried", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        vi.spyOn(mapsManager, "flushLoadedMaps").mockReturnValue(never());
+        const repair = vi.spyOn(mapsManager.mapListService, "drain").mockResolvedValue(undefined);
+        start(() => Promise.resolve());
+        await vi.advanceTimersByTimeAsync(59_000);
+        expect(repair).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(repair).toHaveBeenCalledOnce();
+        // The save goes on until the hard limit.
+        expect(exit).not.toHaveBeenCalled();
+    });
+
     it("finishes the first save before closing the servers", async () => {
         let saved!: () => void;
         vi.spyOn(mapsManager, "flushLoadedMaps")

@@ -29,6 +29,8 @@ type Sync = (
 const sync = vi.fn<Sync>();
 type Edit = (request: unknown, done: (error: null, result: unknown) => void) => void;
 const edit = vi.fn<Edit>();
+// What map-storage answers to an upload notice.
+const notice = vi.hoisted(() => ({ error: null as Error | null }));
 function syncReply(
     result: EditMapCommandsArrayMessage | Error = { editMapCommands: [] },
     confirmation?: string | null
@@ -56,7 +58,7 @@ vi.mock("../src/Services/MapStorageClient", () => ({
     getMapStorageClient: () => ({
         handleUpdateMapToNewestMessage: sync,
         handleEditMapCommandWithKeyMessage: edit,
-        handleClearAfterUpload: (_request: unknown, done: (error: Error | null) => void) => done(null),
+        handleClearAfterUpload: (_request: unknown, done: (error: Error | null) => void) => done(notice.error),
     }),
 }));
 
@@ -847,6 +849,33 @@ describe("GameRoom after a map-storage restart", () => {
         await vi.waitFor(async () =>
             expect((await room.getAreaSpacePolicyFor(visitor)).refusedAreaSpaces).toHaveLength(1)
         );
+    });
+
+    it("reads the rules again when map-storage could not take the upload notice", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const id = roomId + "-notice-refused";
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockImplementation((url) =>
+            url.includes("_wamRetry") ? Promise.resolve(closed) : Promise.resolve(open)
+        );
+        const room = await socketManager.getOrCreateRoom(id);
+        const asked = vi.spyOn(room, "sendRefreshRoomMessageToUsers");
+        expect((await room.getAreaSpacePolicyFor(visitor)).refusedAreaSpaces).toEqual([]);
+
+        notice.error = new Error("storage unavailable");
+        try {
+            roomManager.handleMapStorageUploadMapDetected({ request: { wamUrl: restored.wamUrl } } as Parameters<
+                typeof roomManager.handleMapStorageUploadMapDetected
+            >[0]);
+            await vi.waitFor(async () =>
+                expect((await room.getAreaSpacePolicyFor(visitor)).refusedAreaSpaces).toHaveLength(1)
+            );
+        } finally {
+            notice.error = null;
+        }
+        // Nobody is told to reload a copy map-storage may not have replaced yet.
+        expect(asked).not.toHaveBeenCalled();
     });
 
     it("takes the settings of an upload that arrives while recovery looks for a later write", async () => {

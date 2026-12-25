@@ -103,6 +103,13 @@ export class DiskFileSystem implements FileSystemInterface {
         );
     }
 
+    private isLink(fullPath: string): Promise<boolean> {
+        return fs.promises.lstat(fullPath).then(
+            (stat) => stat.isSymbolicLink(),
+            () => false
+        );
+    }
+
     /** A name no listing shows (see getAllFilesWithin). */
     private temporaryPath(directory: string): string {
         return path.join(directory, `.wam-create-${randomUUID()}.tmp`);
@@ -123,6 +130,8 @@ export class DiskFileSystem implements FileSystemInterface {
             (stat) => (stat.isFile() ? stat.mode : undefined),
             () => undefined
         );
+        // A link whose target is missing: a plain write creates the target and keeps the link.
+        if (mode === undefined && (await this.isLink(fullPath))) return write(fullPath, "w");
         const temporary = this.temporaryPath(path.dirname(target));
         try {
             await write(temporary, "wx");
@@ -133,7 +142,7 @@ export class DiskFileSystem implements FileSystemInterface {
                 .rm(temporary, { force: true })
                 .catch((cleanupError) => console.error("Failed to clean up", temporary, cleanupError));
             const code = (error as NodeJS.ErrnoException).code;
-            // Never for a full disk: writing in place would cut the file short.
+            // A full disk met while writing the temporary file is thrown, never written in place.
             if (mode === undefined || !["EACCES", "EPERM", "EBUSY"].includes(code ?? "")) throw error;
             await write(target, "w");
         }
@@ -195,16 +204,34 @@ export class DiskFileSystem implements FileSystemInterface {
         );
     }
 
-    assertCanCreate(): Promise<void> {
-        return Promise.resolve();
+    /** Creating relies on hard links: found out here, before a caller has changed anything. */
+    async assertCanCreate(): Promise<void> {
+        const probe = this.temporaryPath(this.baseDirectory);
+        const linked = this.temporaryPath(this.baseDirectory);
+        try {
+            await fs.promises.writeFile(probe, "", { flag: "wx" });
+        } catch {
+            return; // Nothing learnt: the create itself reports what is wrong.
+        }
+        try {
+            await fs.promises.link(probe, linked);
+        } catch (error) {
+            throw new Error("Cannot create a new file safely: this disk does not support hard links.", {
+                cause: error,
+            });
+        } finally {
+            await Promise.all([probe, linked].map((file) => fs.promises.rm(file, { force: true })));
+        }
     }
 
     async writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean> {
-        const fullPath = this.getFullPath(virtualPath);
+        let fullPath = this.getFullPath(virtualPath);
         // Refuse an existing file even when the disk is full or read-only.
         try {
-            await fs.promises.lstat(fullPath);
-            return false;
+            const found = await fs.promises.lstat(fullPath);
+            // A link that points nowhere is no file yet: create its target, and keep the link.
+            if (!found.isSymbolicLink() || (await fs.pathExists(fullPath))) return false;
+            fullPath = path.resolve(path.dirname(fullPath), await fs.promises.readlink(fullPath));
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         }

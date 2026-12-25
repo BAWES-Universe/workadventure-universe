@@ -5,6 +5,8 @@ import { mapsManager } from "./MapsManager";
 const FIRST_SAVE_LIMIT_MS = 4_000;
 export const DRAIN_LIMIT_MS = 3_000;
 const REPORT_AFTER_MS = 8_000;
+// Leaves time, inside the hard limit below, to repair the map list while a save is still being retried.
+const REPAIR_LIST_AFTER_MS = 60_000;
 
 function atMost(work: Promise<unknown>, milliseconds: number): Promise<unknown> {
     let timer: NodeJS.Timeout | undefined;
@@ -37,15 +39,18 @@ export function registerShutdown(drainServers: () => Promise<void>): void {
 
         // Save every map at once, before closing anything: whoever takes over then reads the saved files.
         const firstSave = mapsManager.flushLoadedMaps();
-        atMost(firstSave, FIRST_SAVE_LIMIT_MS)
+        const allSaved = atMost(firstSave, FIRST_SAVE_LIMIT_MS)
             .then(() => atMost(drainServers(), DRAIN_LIMIT_MS))
             .then(() => firstSave)
             // Include edits that arrived while saving and draining.
             .then(() => mapsManager.flushLoadedMaps())
             .then(() => {
                 saved = true;
-                return mapsManager.mapListService.drain();
-            })
+            });
+        // A room whose store stays away is retried to the end, and must not cost the others their map list repair.
+        atMost(allSaved, REPAIR_LIST_AFTER_MS)
+            .then(() => mapsManager.mapListService.drain())
+            .finally(() => allSaved)
             .then(() => process.exit(0))
             .catch((error) => {
                 console.error("Map storage shutdown failed", error);

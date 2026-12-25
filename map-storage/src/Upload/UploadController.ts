@@ -237,18 +237,17 @@ export class UploadController {
                         .filter((zipEntry) => zipEntry.path.includes(".wam"))
                         .map((zipEntry) => path.parse(zipEntry.path).name);
 
-                    // A map without a WAM gets one below. Find out now whether it can, before anything is deleted.
+                    // Rooms that do not exist yet, supplied or to be generated, are only ever created. Find out
+                    // now whether that can be trusted, before anything is deleted.
+                    const newWams = new Set<string>();
                     for (const zipEntry of zipEntries) {
                         const { ext, name } = path.parse(zipEntry.path);
-                        if (ext !== ".tmj" || wamFilesNames.includes(name)) continue;
-                        const wamPath = mapPath(path.join(directory, zipEntry.path), req).replace(".tmj", ".wam");
+                        if (ext !== ".wam" && (ext !== ".tmj" || wamFilesNames.includes(name))) continue;
+                        const wamPath = mapPath(path.join(directory, zipEntry.path), req).replace(/\.tmj$/, ".wam");
                         // eslint-disable-next-line no-await-in-loop
-                        if (!(await this.fileSystem.isFile(wamPath))) {
-                            // eslint-disable-next-line no-await-in-loop
-                            await this.fileSystem.assertCanCreate();
-                            break;
-                        }
+                        if (!(await this.fileSystem.isFile(wamPath))) newWams.add(wamPath);
                     }
+                    if (newWams.size > 0) await this.fileSystem.assertCanCreate();
 
                     // Delete all files in the given filesystem (disk or s3) with the exception of some .wam files
                     await this.removeDirectory(virtualDirectory, storageDomain(req), filesPathsFromZip);
@@ -269,9 +268,15 @@ export class UploadController {
                                         throw new Error(`Validated WAM missing: ${zipEntry.path}`);
                                     // Replaced on purpose, but a failed upload must not lose what was not saved.
                                     await mapsManager.keepUnsaved(key);
-                                    await this.writeWamReplacement(key, content, storageDomain(req), () =>
-                                        this.announceReplacement(wamUrl, storageDomain(req), key)
-                                    );
+                                    if (!newWams.has(key)) {
+                                        await this.writeWamReplacement(key, content, storageDomain(req), () =>
+                                            this.announceReplacement(wamUrl, storageDomain(req), key)
+                                        );
+                                    } else {
+                                        await this.createWam(key, content, () =>
+                                            this.announceReplacement(wamUrl, storageDomain(req), key)
+                                        );
+                                    }
                                     wamToPurge.push(wamUrl);
                                 })
                             );
@@ -542,25 +547,50 @@ export class UploadController {
      * A request can still land after its reply is lost. Looks again later, and tells Back and the map list when
      * `landed` says the file shows it.
      */
-    private announceIfItLands(
-        key: string,
-        landed: (current: string) => boolean,
-        announce: () => void,
-        [wait, ...later]: number[] = UploadController.lateWriteChecksMs
-    ): void {
-        if (wait === undefined) return;
+    private announceIfItLands(key: string, landed: (current: string) => boolean, announce: () => void): void {
         const watch = Symbol(key);
         this.lateWrites.set(key, watch);
-        const again = () => this.announceIfItLands(key, landed, announce, later);
-        const stillWatched = () => this.lateWrites.get(key) === watch;
-        setTimeout(() => {
-            if (!stillWatched()) return;
-            this.fileSystem.readFileAsString(key, undefined, true).then((current) => {
-                if (!stillWatched()) return;
-                if (landed(current)) announce();
-                else again();
-            }, again);
-        }, wait).unref();
+        // False once a later write succeeded, or a later lost one took over.
+        const watched = () => this.lateWrites.get(key) === watch;
+        const look = ([wait, ...later]: number[]) => {
+            if (wait === undefined) {
+                this.lateWrites.delete(key);
+                return;
+            }
+            const again = () => {
+                if (watched()) look(later);
+            };
+            setTimeout(() => {
+                if (!watched()) return;
+                this.fileSystem.readFileAsString(key, undefined, true).then((current) => {
+                    if (!watched()) return;
+                    if (!landed(current)) return look(later);
+                    this.lateWrites.delete(key);
+                    announce();
+                }, again);
+            }, wait).unref();
+        };
+        look(UploadController.lateWriteChecksMs);
+    }
+
+    /** Creates a room's file, never replacing one. A create whose reply was lost still counts if it is there. */
+    private async createWam(key: string, content: string, announce: () => void): Promise<void> {
+        let failure: Error | undefined;
+        let created = false;
+        try {
+            created = await this.fileSystem.writeStringAsFileIfAbsent(key, content);
+        } catch (error) {
+            failure = error instanceof Error ? error : new Error(String(error));
+        }
+        if (!created && (await this.fileSystem.readFileAsString(key).catch(() => undefined)) !== content) {
+            if (!failure) throw new Error(`Another writer created ${key} during the upload`);
+            // The request can still land. There was no file, so any file found later is news.
+            announce();
+            mapsManager.distrustFile(key);
+            this.announceIfItLands(key, () => true, announce);
+            throw failure;
+        }
+        mapsManager.clearAfterUpload(key);
     }
 
     private async writeWamReplacement(
@@ -584,8 +614,9 @@ export class UploadController {
                 if (resident) mapsManager.markPendingPatch(key, content, announce);
                 else {
                     announce();
-                    // The write can land after that notice.
-                    this.announceIfItLands(key, (now) => now === content, announce);
+                    // The write can land after that notice. What was there is unknown, and an earlier lost write can
+                    // land too: whatever the look finds is announced.
+                    this.announceIfItLands(key, () => true, announce);
                 }
                 mapsManager.distrustFile(key);
                 Sentry.captureException(readError);
@@ -705,11 +736,12 @@ export class UploadController {
                             if (mapsManager.getGameMap(virtualPath)) {
                                 mapsManager.markPendingPatch(virtualPath, patchedContentString, notifyLater);
                             } else {
-                                this.announceReplacement(
-                                    this.getFullUrlFromRequest(req),
-                                    storageDomain(req),
-                                    virtualPath
-                                );
+                                const wamUrl = this.getFullUrlFromRequest(req);
+                                const domain = storageDomain(req);
+                                const announce = () => this.announceReplacement(wamUrl, domain, virtualPath);
+                                announce();
+                                // The write can land after that notice.
+                                this.announceIfItLands(virtualPath, (now) => now !== stored, announce);
                             }
                             mapsManager.distrustFile(virtualPath);
                             Sentry.captureException(readError);
