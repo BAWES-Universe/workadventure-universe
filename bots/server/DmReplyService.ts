@@ -185,6 +185,8 @@ export interface DmReplyHooks {
     newJobAsked?: { title: string };
     /** Their spoken yes answered a question about the computer (mcp/SpokenAsk.ts): this turn does it, as a typed yes or a tap would. */
     saidYes?: ComputerYes;
+    /** A card goes out after this line's own answer (CallReplies), so the line is not answered together with others. */
+    cardAfter?: boolean;
     /** What they said yes to out loud that is still being done. */
     runningOutLoud?: string[];
 }
@@ -415,7 +417,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
         // Nor two system lines of which only one carries on something typed: one mark would cover both
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && this.countAlike(botId, person, waiting, hooks) && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.saidYes) {
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && this.countAlike(botId, person, waiting, hooks) && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.saidYes && !hooks.cardAfter) {
             waiting.texts.push(text);
             // One answer covers them all: a spoken line among them makes the whole of it one that agrees to nothing
             if (hooks.outLoud) waiting.outLoud = true;
@@ -435,7 +437,7 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked || !!hooks.saidYes, outLoud: !!hooks.outLoud, noteSpoken: !!hooks.note && hooks.noteSpoken !== false, noteAskedAt: hooks.noteAskedAt, saysItself: !!hooks.sayAnswer, moreWords: hooks.onMoreWords } as {
+        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked || !!hooks.saidYes || !!hooks.cardAfter, outLoud: !!hooks.outLoud, noteSpoken: !!hooks.note && hooks.noteSpoken !== false, noteAskedAt: hooks.noteAskedAt, saysItself: !!hooks.sayAnswer, moreWords: hooks.onMoreWords } as {
             texts: string[];
             moreWords?: () => void;
             pointed: string[];

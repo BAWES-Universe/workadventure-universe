@@ -3,6 +3,7 @@
  * answered in the call only when the call's own voice heard them say it.
  */
 import { describe, expect, it, vi } from 'vitest';
+import { newJobCard, rememberNewJobCard } from '../ai/ComputerRequest';
 import { BotClient } from '../client/BotClient';
 import { CALL_ASK_KEY, rememberingAsks, SAID_WAIT_MS, sayingCallReplies } from '../server/CallReplies';
 import { DmReplyService, type DmPerson, type DmReply } from '../server/DmReplyService';
@@ -361,6 +362,47 @@ describe('a question asked out loud before an action', () => {
         const t = asking({ again: question, newJob });
         expect(await t.speak()).toMatchObject({ text: question, newJob });
         expect(t.reply).not.toHaveBeenCalled();
+    });
+
+    it('sends the new job card left to a tap after the answer to their line, under the key of the first card', async () => {
+        const offer = { title: 'Find flights', ask: true };
+        rememberNewJobCard('!a', offer.title);
+        newJobCard('!a', offer.title)!.key = 'first-key';
+        const t = asking({ newJobAgain: offer });
+        const answer = await t.speak();
+        expect(t.reply.mock.calls[0][4]).toMatchObject({ cardAfter: true });
+        expect(answer).toMatchObject({ text: question, newJob: offer });
+        expect(answer?.newJobSending).toBeUndefined();
+        expect(newJobCard('!a', offer.title)).toEqual({ key: 'first-key' });
+    });
+
+    it.each([
+        ['the same job keeps its key', 'Find flights', 0],
+        ['another job is a card of its own', 'Find hotels', 1],
+    ])('takes the card the answer itself brings: %s', async (_what, title, sent) => {
+        const t = asking({ newJobAgain: { title: 'Find flights', ask: true } });
+        const newJobSending = vi.fn();
+        t.reply.mockResolvedValue({ text: 'Here.', media: [], newJob: { title, ask: true, sayYes: true }, newJobSending });
+        const answer = await t.speak();
+        expect(answer?.newJob).toEqual({ title, ask: true, sayYes: true });
+        answer?.newJobSending?.();
+        expect(newJobSending).toHaveBeenCalledTimes(sent);
+    });
+
+    it('does not answer the line that card follows together with others', async () => {
+        const { calls } = setup();
+        const dm = Object.assign(Object.create(DmReplyService.prototype), {
+            queues: new Map(),
+            waiting: new Map(),
+            replyNow: vi.fn(async (_bot: string, _person: unknown, text: string) => ({ text: `Answer to ${text}`, media: [] })),
+        }) as DmReplyService;
+        const asks = { spokenAnswer: vi.fn().mockResolvedValue({ newJobAgain: { title: 'Find flights' } }), spokenQuestion: vi.fn(), questionHeard: vi.fn() };
+        const inCall = sayingCallReplies(calls as never, (...args) => dm.reply(...args), undefined, asks);
+        const first = dm.reply('b1', person, 'hello');
+        const typed = dm.reply('b1', person, 'and the hotel');
+        const after = inCall('b1', person, 'what time is it', [], { spoken, roomId: '!a' });
+        const [, , answer] = await Promise.all([first, typed, after]);
+        expect(answer).toMatchObject({ text: 'Answer to what time is it', newJob: { title: 'Find flights' } });
     });
 
     it('never takes a typed line or a note from the server as an answer', async () => {

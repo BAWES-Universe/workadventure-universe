@@ -75,7 +75,9 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
         // A plain yes to the question the Brick asked out loud is used up here: the model never reads it, so nothing runs twice
         let askedAgain: DmReply | undefined;
         // What a yes to a question about the computer goes on into the turn as, and what is still being done on an earlier yes
-        let carried: Pick<DmReplyHooks, 'saidYes' | 'newJobAsked' | 'runningOutLoud'> = {};
+        let carried: Pick<DmReplyHooks, 'saidYes' | 'newJobAsked' | 'runningOutLoud' | 'cardAfter'> = {};
+        // The new job card their line leaves to a tap: sent again after its answer
+        let offeredAgain: DmReply['newJob'];
         if (spoken && !hooks.note && asks && hooks.roomId) {
             const verdict = await asks.spokenAnswer(botId, hooks.roomId, person, spoken.words, {
                 startedAt: call.client.spokenStartInCall?.(call.spaceName, spoken.turnId),
@@ -84,7 +86,10 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
             if (verdict === 'yes') return { text: '', media: [], answeredTogether: true };
             if (typeof verdict === 'object') {
                 if ('again' in verdict) askedAgain = { text: verdict.again, media: [], ...(verdict.newJob ? { newJob: verdict.newJob } : {}) };
-                else carried = { saidYes: verdict.computer, ...(verdict.computer.kind === 'newJob' ? { newJobAsked: { title: verdict.computer.title } } : {}) };
+                else if ('newJobAgain' in verdict) {
+                    offeredAgain = verdict.newJobAgain;
+                    carried = { cardAfter: true };
+                } else carried = { saidYes: verdict.computer, ...(verdict.computer.kind === 'newJob' ? { newJobAsked: { title: verdict.computer.title } } : {}) };
             }
             const running = asks.runningOutLoud?.(botId, hooks.roomId, person) ?? [];
             if (running.length) carried.runningOutLoud = running;
@@ -112,6 +117,11 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
         try {
             const answer: DmReply | null = askedAgain ?? await reply(botId, person, text, attachments, { ...hooks, ...carried, onMoreWords: () => turn?.moreWords(), sayAnswer: say });
             if (answer) await say(answer);
+            if (answer && offeredAgain) {
+                if (!answer.newJob) answer.newJob = offeredAgain;
+                // The answer's own card for the same job is that offer again: it keeps the key the first card starts under
+                else if (answer.newJob.title === offeredAgain.title) answer.newJobSending = undefined;
+            }
             return answer;
         } finally {
             turn?.done();

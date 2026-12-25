@@ -8,6 +8,7 @@ vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 vi.mock('../../client/BotClient', () => ({ BotClient: vi.fn() }));
 
 import { ASK_KEY, type AskField } from '../ApprovalCard';
+import { cannotSayLine } from '../SpokenAsk';
 import { ToolApprovals } from '../ToolApprovals';
 import type { GateDecision } from '../ToolGate';
 import type { ToolServerEntry } from '../MCPConnector';
@@ -139,5 +140,48 @@ describe('the "Start a new job?" card when its question is asked again', () => {
         expect(s.landed).toHaveLength(1);
         s.approvals.questionHeard('b1', ROOM, SARA, QUESTION);
         expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, 'yes', { startedAt: s.clock.now })).toEqual({ computer: { kind: 'newJob', title: 'Find flights' } });
+    });
+});
+
+describe('the "Start a new job?" card when their yes is left to a tap', () => {
+    const QUESTION = 'Start “Find flights” as a new job?';
+    const OFFER = { title: 'Find flights', ask: true, sayYes: true };
+    const AGAIN = { title: 'Find flights', ask: true, sayYes: undefined };
+    const UNSAID = { msgtype: 'm.text', body: '* Find flights', 'm.relates_to': { rel_type: 'm.replace', event_id: '$job' } };
+
+    async function offered() {
+        const s = setup();
+        s.approvals.askComputer('b1', ROOM, SARA, { question: QUESTION, then: { kind: 'newJob', title: 'Find flights' } });
+        s.approvals.questionHeard('b1', ROOM, SARA, QUESTION);
+        await s.approvals.jobCardSaysYes('b1', ROOM, SARA, 'Find flights', UNSAID, OFFER);
+        s.clock.now += 1_000;
+        return s;
+    }
+
+    it.each([
+        ['the worker had no view of the voice', { speechReported: true, speech: 'off' }],
+        ['when the words began is not known', { untimed: true }],
+    ])('goes out again without "say yes" after the line that says to tap: %s', async (_why, heard) => {
+        const s = await offered();
+        expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, 'yes', { startedAt: s.clock.now, ...heard })).toEqual({ again: cannotSayLine(false), newJob: AGAIN });
+        await settle();
+        expect(s.landed).toEqual([UNSAID]);
+    });
+
+    it('goes out again without "say yes" after the answer to a second unclear line', async () => {
+        const s = await offered();
+        expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, 'what was that', { startedAt: s.clock.now })).toEqual({ again: QUESTION, newJob: OFFER });
+        // The card sent with the question asked again is the one the next line is about
+        await s.approvals.jobCardSaysYes('b1', ROOM, SARA, 'Find flights', UNSAID, OFFER);
+        s.approvals.questionHeard('b1', ROOM, SARA, QUESTION);
+        s.clock.now += 1_000;
+        expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, 'hmm the weather', { startedAt: s.clock.now })).toEqual({ newJobAgain: AGAIN });
+        await settle();
+        expect(s.landed).toEqual([UNSAID, UNSAID]);
+    });
+
+    it('is not sent again after a no', async () => {
+        const s = await offered();
+        expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, 'no', { startedAt: s.clock.now })).toBe('no');
     });
 });

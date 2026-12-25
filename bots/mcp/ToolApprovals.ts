@@ -803,9 +803,9 @@ export class ToolApprovals {
      * A line this person said out loud while they are asked about a card. `yes`: it approves that card, as their tap would, once.
      * The card must be the one asked about, unchanged and still waiting, with none shown to them since they heard the question.
      * `again`: the words to say back instead, the question once more or that they should tap. `newJob`: the "Start a new job?" card
-     * to send after those words. Never throws.
+     * to send after those words. `newJobAgain`: that card, to send after the answer their line gets. Never throws.
      */
-    async spokenAnswer(botId: string, roomId: string, person: Asker, words: string, heard: Heard): Promise<SpokenVerdict['kind'] | { again: string; newJob?: NewJobCard } | { computer: ComputerYes }> {
+    async spokenAnswer(botId: string, roomId: string, person: Asker, words: string, heard: Heard): Promise<SpokenVerdict['kind'] | { again: string; newJob?: NewJobCard } | { newJobAgain: NewJobCard } | { computer: ComputerYes }> {
         const key = SpokenAsks.key(botId, roomId, person.uuid);
         const asked = this.spokenAsks.get(key);
         if (!asked) return 'none';
@@ -826,6 +826,9 @@ export class ToolApprovals {
             await this.unsay(botId, roomId, person);
             return 'none';
         }
+        // The new job card that asks this, read before anything takes "say yes" off it
+        const sent = this.jobCards.get(key);
+        const offer = sent?.cardId === asked.cardId ? sent.offer : undefined;
         const verdict = this.spokenAsks.answer(key, words, heard, this.yesWaitMs);
         // A new yes: a no said before it was about something else
         if (verdict.kind === 'yes') this.calledOffSince.delete(key);
@@ -853,7 +856,11 @@ export class ToolApprovals {
             void this.sendTakeBack(botId, roomId, job.takeBack);
             return { again: verdict.question, newJob: { ...job.offer, sayYes: true } };
         }
-        if (verdict.kind === 'tap') return { again: verdict.line };
+        // Left to a tap: the game shows the new job card only while it is the newest message, so it goes out again, without "say
+        // yes". It is the same offer, and starts under the same key as the first (ComputerRequest.newJobCard)
+        const toTap = offer && { ...offer, sayYes: undefined };
+        if (verdict.kind === 'tap') return { again: verdict.line, ...(toTap ? { newJob: toTap } : {}) };
+        if (verdict.kind === 'dropped' && toTap) return { newJobAgain: toTap };
         if (verdict.kind === 'yes') {
             card.saidYes = true;
             const taken = await this.handleTap(botId, roomId, person, { ask: asked.cardId, revision: asked.revision, tap: { action: 'decide', option: 'approve' } }, true);
