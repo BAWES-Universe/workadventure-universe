@@ -285,6 +285,8 @@ export interface MatrixDmBridgeDeps {
     noteHearing?: Pick<NoteHearingService, 'hear' | 'canHear' | 'limits'>;
     /** One short in-character "not now" from a resting bot, or '' to leave only the plain note. */
     restingLine?(config: BotConfiguration, text: string, asker?: string): Promise<string>;
+    /** A person's message has reached this server, before its turn: said to a Brick's loop, which may be keeping the room waiting. */
+    hurry?(botId: string, roomId: string, eventId: string): void;
     /** The bot's Woka as a PNG for its chat picture, or null when it has none. Without it bots keep no picture. */
     wokaPicture?(config: BotConfiguration): Promise<Buffer | null>;
     /**
@@ -701,6 +703,8 @@ interface ReplyTarget {
 
 export class MatrixDmBridge implements MatrixEventHandler {
     private roomBots = new Map<string, string>();
+    /** What a Brick's loop said that has gone out, by the reply built for it, with the id its words went under. */
+    private readonly handsSent = new WeakMap<DmReply, string>();
     /** Settable for tests: how long a non-strict room lookup waits for the store to come back. */
     private roomLookupWaitMs = ROOM_LOOKUP_WAIT_MS;
     private roomLookupPollMs = ROOM_LOOKUP_POLL_MS;
@@ -1728,10 +1732,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: 'origin_gone' };
             const config = await this.deps.getBotConfig(botId).catch(() => null);
             const to: ReplyTarget = { botId, botUserId: this.botUserId(botId), roomId: room.roomId, matrixUserId, config: config ?? undefined, out: this.outFor(botId), wordsTxn: transactionId };
-            const eventId = await this.sendReply(reply, to);
-            if (reply.text && !eventId) return { ok: false, reason: 'unsure' };
+            // A second try of the same reply (a file that did not get there) sends only what has not landed: its words and cards went
+            let eventId = this.handsSent.get(reply);
+            if (eventId === undefined) {
+                eventId = (await this.sendReply(reply, to)) ?? undefined;
+                if (reply.text && !eventId) return { ok: false, reason: 'unsure' };
+                this.handsSent.set(reply, eventId ?? transactionId);
+            }
             const sent = files?.length ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, files) : undefined;
-            return { ok: true, eventId: eventId ?? transactionId, ...(sent ? { files: sent } : {}) };
+            return { ok: true, eventId, ...(sent ? { files: sent } : {}) };
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not send what bot ${botId} said from its work:`, error?.message ?? error);
             return { ok: false, reason: chatRefusedForGood(error) ? 'refused' : 'unsure' };
@@ -2621,6 +2630,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * one leaving is still taken as there, which can only keep a card back. Never throws.
      */
     seen(event: MatrixEvent): void {
+        // A person's next message in a Brick's chat: an answer still waiting for the first words of its work lets the room go on
+        if (event.type === 'm.room.message' && typeof event.event_id === 'string' && this.deps.hurry) {
+            const botId = this.roomBots.get(event.room_id);
+            if (botId && event.sender !== this.botUserId(botId)) this.deps.hurry(botId, event.room_id, event.event_id);
+        }
         if (event.type !== 'm.room.member' || typeof event.state_key !== 'string' || event.content?.membership !== 'join') return;
         this.roomMembers.get(event.room_id)?.add(event.state_key);
         for (const look of this.memberLooks.get(event.room_id) ?? []) look.set(event.state_key, true);

@@ -169,6 +169,8 @@ export interface DmReplyHooks {
     answered?: (eventId: string) => unknown;
     /** The message's place in the line of a chat whose Brick is at work (set here). */
     place?: HandsPlace;
+    /** Said once the Brick's loop has the message (set here). */
+    taken?: () => void;
 }
 
 export interface DmReply {
@@ -299,6 +301,11 @@ export class DmReplyService extends BaseBehavior {
         this.hands = hands;
     }
 
+    /** A person's next message has reached this server (matrix/MatrixDmBridge, before it is handled). */
+    hurry(botId: string, roomId: string, eventId: string): void {
+        this.hands?.hurry(botId, roomId, eventId);
+    }
+
     /** The direct chat as that loop sees it: the same settings and the same memory a reply uses. */
     handsPeople(): HandsPeople {
         return {
@@ -425,7 +432,10 @@ export class DmReplyService extends BaseBehavior {
         // The Brick is at work in this chat: what they write joins it now, and never waits behind the reply that began it
         // Its place in a Brick's line, taken before anything is awaited: messages reach its work in the order they were written
         const place = hooks.roomId && !hooks.note ? this.hands?.place(botId, hooks.roomId) : undefined;
-        const answer = (words: string, how: DmReplyHooks) => this.replyNow(botId, person, words, attachments, place ? { ...how, place } : how);
+        // Said once the loop has this message: the next one need not wait for the first words of the work
+        let inLoop!: () => void;
+        const looped = new Promise<null>((resolve) => (inLoop = () => resolve(null)));
+        const answer = (words: string, how: DmReplyHooks) => this.replyNow(botId, person, words, attachments, place ? { ...how, place, taken: inLoop } : how);
         if (hooks.roomId && this.hands?.working(botId, hooks.roomId)) return answer(text, hooks).finally(() => place?.done());
         // One reply at a time (#1159): messages that come in while the bot is answering wait, and the ones that are
         // only words get one answer together. A message with a file is answered on its own, as before.
@@ -469,9 +479,11 @@ export class DmReplyService extends BaseBehavior {
         // Words that come after a file wait behind the file, never in a batch from before it
         if (attachments.length > 0) this.waiting.delete(key);
         else if (previous) this.waiting.set(key, batch);
-        this.queues.set(key, next);
-        void next.finally(() => {
-            if (this.queues.get(key) === next) this.queues.delete(key);
+        // The line goes on when this one is answered, or as soon as the Brick's loop has it
+        const through = place ? Promise.race([next, looped]) : next;
+        this.queues.set(key, through);
+        void through.finally(() => {
+            if (this.queues.get(key) === through) this.queues.delete(key);
         }).catch(() => undefined);
         return next;
     }
@@ -737,14 +749,21 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmEventTs = hooks.eventTs;
             // Only this turn's reply: a card pointed at earlier is not pointed at again by the next message
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
-            turnMemory.pendingArtifacts = [];
-            turnMemory.pendingBricks = [];
+            // While the Brick's loop holds this chat, what its work has made waits for its next words: a new message clears none of it
+            const loops = !!hooks.roomId && !!this.hands && (!!this.hands.working(botId, hooks.roomId) || !!this.hands.holds?.(botId, hooks.roomId));
+            if (!loops) {
+                turnMemory.pendingArtifacts = [];
+                turnMemory.pendingBricks = [];
+                // Cards of a turn that failed are never sent with a later reply
+                delete turnMemory.pendingCards;
+                // What the web lookups of an earlier turn showed is not this turn's
+                delete turnMemory.linksSeen;
+            } else {
+                turnMemory.pendingArtifacts ??= [];
+                turnMemory.pendingBricks ??= [];
+            }
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
-            // Cards of a turn that failed are never sent with a later reply
-            delete turnMemory.pendingCards;
-            // What the web lookups of an earlier turn showed is not this turn's
-            delete turnMemory.linksSeen;
             delete turnMemory.newJobAskedLine;
             // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in
             // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
@@ -760,6 +779,8 @@ export class DmReplyService extends BaseBehavior {
                     : await this.hands.take(botId, person, hooks.roomId, augmented, (missed) => this.handsFiles(attachments, missed), {
                           place: hooks.place,
                           answered: hooks.answered,
+                          taken: hooks.taken,
+                          eventId: hooks.eventId,
                       })
                 : null;
         if (taken) {

@@ -116,6 +116,9 @@ export class BrickHandsService {
     private readonly unsent = new Map<string, DmReply>();
     /** Who is waiting for a chat's first words. */
     private readonly waiting = new Map<string, (eventId?: string) => void>();
+    /** The newest message of each chat that has reached this server, seen before it is handled, and what ends a wait for first words. */
+    private readonly latest = new Map<string, string>();
+    private readonly hurried = new Map<string, () => void>();
     /** What the last message of a chat said of its person: a job taken up after a restart knows only their ids. */
     private readonly persons = new Map<string, HandsPerson>();
 
@@ -138,6 +141,20 @@ export class BrickHandsService {
 
     working(botId: string, room: string): boolean {
         return !!this.host.working(botId, room);
+    }
+
+    holds(botId: string, room: string): boolean {
+        return this.host.holds(botId, room);
+    }
+
+    /**
+     * A person's message has reached this server, before its turn to be handled. The events of a room are handled one after
+     * another, so a message still waiting for the first words of its work stops waiting: the next one (it may say "stop") gets in.
+     */
+    hurry(botId: string, room: string, eventId: string): void {
+        const key = `${botId}:${room}`;
+        this.latest.set(key, eventId);
+        this.hurried.get(key)?.();
     }
 
     /**
@@ -174,11 +191,11 @@ export class BrickHandsService {
         room: string,
         text: string,
         files: (missed: (line: string) => void) => Promise<Attachment[]>,
-        more: { place?: HandsPlace; answered?: (eventId: string) => unknown } = {}
+        more: { place?: HandsPlace; answered?: (eventId: string) => unknown; taken?: () => void; eventId?: string } = {}
     ): Promise<HandsTaken | null> {
         const place = more.place ?? this.place(botId, room);
         try {
-            return await this.takeInPlace(botId, person, room, text, files, place, more.answered);
+            return await this.takeInPlace(botId, person, room, text, files, place, more);
         } finally {
             place.done();
         }
@@ -191,7 +208,7 @@ export class BrickHandsService {
         text: string,
         files: (missed: (line: string) => void) => Promise<Attachment[]>,
         place: HandsPlace,
-        answered?: (eventId: string) => unknown
+        { answered, taken, eventId: mine }: { answered?: (eventId: string) => unknown; taken?: () => void; eventId?: string }
     ): Promise<HandsTaken | null> {
         const key = `${botId}:${room}`;
         const already = this.host.working(botId, room);
@@ -200,8 +217,9 @@ export class BrickHandsService {
         if (!this.host.holds(botId, room) && !(await this.deps.ai.handsOn(botId, playerId))) return null;
         const config = await this.deps.people.config(botId);
         if (!config) return null;
-        // At a reply limit, or with a resting key, a message still reaches work under way: it may be the one that says to stop
-        if (!already && !this.host.holds(botId, room)) {
+        // At a reply limit, or with a resting key, a message still reaches work under way: it may be the one that says to stop.
+        // A job only held after its work came to rest is not under way: the limit holds there
+        if (!already && !this.host.underWay(botId, room)) {
             const allowance = await this.deps.ai.handsAllowance({
                 botId,
                 providerId: config.providerId,
@@ -230,20 +248,29 @@ export class BrickHandsService {
                 resolve();
             };
         });
-        if (!already) this.waiting.set(key, spoke);
+        let followed: (() => void) | undefined;
+        const next = new Promise<void>((resolve) => (followed = resolve));
+        if (!already) {
+            this.waiting.set(key, spoke);
+            this.hurried.set(key, followed!);
+            const newest = this.latest.get(key);
+            if (mine && newest && newest !== mine) followed!();
+        }
         try {
             // A file that did not get here is said with the message, so the Brick never looks for one that is not there
             if (!(await this.host.say(where, [text, ...missed].join('\n'), carried))) return null;
             place.done();
+            taken?.();
             // Messages of a chat are answered one at a time: a message to work already under way never holds up the next one
             if (already) return { taken: true };
             let timer: ReturnType<typeof setTimeout> | undefined;
             const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, this.deps.firstWordsMs ?? FIRST_WORDS_MS)));
-            await Promise.race([first, this.host.working(botId, room) ?? Promise.resolve(), late]);
+            await Promise.race([first, this.host.working(botId, room) ?? Promise.resolve(), late, next]);
             clearTimeout(timer);
             return { taken: true };
         } finally {
             if (this.waiting.get(key) === spoke) this.waiting.delete(key);
+            if (this.hurried.get(key) === followed) this.hurried.delete(key);
         }
     }
 

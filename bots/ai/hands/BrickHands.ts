@@ -386,6 +386,11 @@ export class BrickHands {
         return this.running !== null;
     }
 
+    /** Work is under way: going on now, or held by the person (Stop, Take over). Work that only keeps its job for a while is not. */
+    get underWay(): boolean {
+        return this.running !== null || this.control === 'paused' || this.control === 'taken over';
+    }
+
     /** A message from the person. It is written down at once; the loop picks it up before its next step. */
     say(text: string, files: Attachment[] = []): string {
         const id = `m${randomUUID().slice(0, 6)}`;

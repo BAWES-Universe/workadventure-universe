@@ -340,6 +340,11 @@ export class BrickHandsHost {
         return brick?.working ? brick.idle() : null;
     }
 
+    /** Whether this chat has work under way (not only a job still held after its work came to rest). */
+    underWay(botId: string, room: string): boolean {
+        return !!this.sessions.get(`${botId}:${room}`)?.brick.underWay;
+    }
+
     /** Whether this chat's messages are this host's: a loop is going, or has a computer job. */
     holds(botId: string, room: string): boolean {
         const session = this.sessions.get(`${botId}:${room}`);

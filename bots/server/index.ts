@@ -360,6 +360,7 @@ async function setupMatrix(): Promise<void> {
         uploadAttachment,
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
+        hurry: (botId, roomId, eventId) => dmReplyService.hurry(botId, roomId, eventId),
         waiting: botRegistry,
         wokaPicture: (config) => botWokaPicture(config, { wokaList: (roomUrl, botId) => adminApiService.getBotWokaList(roomUrl, botId) }),
     });
