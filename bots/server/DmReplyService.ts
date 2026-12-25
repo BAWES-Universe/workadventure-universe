@@ -299,6 +299,13 @@ export class DmReplyService extends BaseBehavior {
 
     private hands?: BrickHandsService;
 
+    /** A line the Brick said on its own in a direct chat, kept with the chat so what they answer to it is understood. */
+    async noteSaid(botId: string, matrixUserId: string, words: string): Promise<void> {
+        if (!this.conversationMemory) return;
+        await this.ensureMemoriesLoaded(botId);
+        this.conversationMemory.addMessage(botId, this.playerIdFor(matrixUserId), words, 'bot', DM_SPACE_NAME);
+    }
+
     /** Direct messages with a Brick that has a computer are its own loop's from here on (server/BrickHandsService). */
     useHands(hands: BrickHandsService): void {
         this.hands = hands;

@@ -749,7 +749,7 @@ describe('the late follow-up: an App step the provider confirmed after all', () 
         expect(got.map((one) => [one.jobId, one.kind])).toEqual([['job-1', 'late']]);
         // Asking with accepts=late is what lets Orbit offer it: an older game never asks and never meets the kind
         expect(calls[0].slice(0, 2)).toEqual(['get', 'api/computer/jobs/reports']);
-        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line,month_low' });
+        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line,month_low,moved' });
         expect(await admin.keepComputerReportTold(got[0])).toBe(true);
         expect(calls[1]).toEqual(['post', 'api/computer/jobs/reports', { jobId: 'job-1', kind: 'late', seq: 1, outcome: 'delivered', through: T1 }]);
         expect(await admin.keepComputerReportUndeliverable(got[0], 'origin_gone')).toBe(true);
@@ -1162,5 +1162,26 @@ describe('the name of a fixed sentence about the computer', () => {
         expect(reportWords(report({ kind: 'back_in_line', seq: 1 }))).toEqual({ words: 'backInLine', name: 'Visa form' });
         expect(reportWords(report({ kind: 'can_carry_on', seq: 1 }))).toEqual({ words: 'canCarryOn', name: 'Visa form' });
         expect(reportWords(report({}))).toBeUndefined();
+    });
+});
+
+describe('a job an agent was working when the Brick began to do its work itself', () => {
+    it('says where it stands, in the person’s language only when nothing on record is added', () => {
+        const moved = report({ kind: 'moved' });
+        expect(reportText(moved)).toBe('“Visa form” wasn’t finished when I was updated, so I stopped it. Anything it made is still on my computer. Say carry on and I’ll pick it up.');
+        expect(reportWords(moved)).toEqual({ words: 'moved', name: 'Visa form' });
+        const paid = report({ kind: 'moved', effects: [{ kind: 'pay', state: 'unknown', where: 'shop.example' }] });
+        expect(reportText(paid)).toContain('went through, so check it before you rely on it.');
+        // The fixed sentence alone would drop what is on record
+        expect(reportWords(paid)).toBeUndefined();
+    });
+
+    it('is kept in the Brick’s memory of the chat once it is said, so “carry on” is understood', async () => {
+        const remember = vi.fn(async () => undefined);
+        const made = round([report({ kind: 'moved' })]);
+        made.speaker.remember = remember;
+        await made.runner.tick();
+        expect(made.said).toHaveLength(1);
+        expect(remember).toHaveBeenCalledWith(base.botId, base.matrixUserId, reportText(report({ kind: 'moved' })));
     });
 });

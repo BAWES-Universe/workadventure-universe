@@ -1895,6 +1895,7 @@ const chat: BaseTranslation = {
                 carriedOn: "I'm carrying on with “{name}”.",
                 backInLine: "“{name}” is back in line. It carries on by itself when its turn comes.",
                 canCarryOn: "“{name}” can carry on now. Want me to?",
+                moved: "“{name}” wasn’t finished when I was updated, so I stopped it. Anything it made is still on my computer. Say carry on and I’ll pick it up.",
                 stopped: "Stopped. What I was doing is not finished.",
                 modelFailed: "I could not reach the model, so this is not finished.",
                 stepLimit: "I reached my step limit and saved where I was.",

@@ -1927,7 +1927,7 @@ export class AdminApiService {
         // `accepts=late,paused,carried_on,can_carry_on,back_in_line,month_low`: this game knows the late follow-up and what is said about a job Orbit paused by itself (`paused`, then
         // `carried_on` when it is running again, `can_carry_on` when it asks first, or `back_in_line` when the pause is over but its turn has not come). Orbit offers each of those
         // kinds only to a game that names it (an older game is untouched while Orbit is deployed first)
-        const response = await this.brickCall<{ reports?: unknown }>('get', 'api/computer/jobs/reports', undefined, { accepts: 'late,paused,carried_on,can_carry_on,back_in_line,month_low' });
+        const response = await this.brickCall<{ reports?: unknown }>('get', 'api/computer/jobs/reports', undefined, { accepts: 'late,paused,carried_on,can_carry_on,back_in_line,month_low,moved' });
         const reports = Array.isArray(response.data?.reports) ? response.data.reports : [];
         return reports.map(computerReportOf).filter((report): report is ComputerReport => report !== null);
     }
@@ -2733,7 +2733,8 @@ export class AdminApiService {
     /** Has Orbit stop jobs that stopped renewing and try the ones in line again (#2000). Never throws. */
     async sweepComputers(): Promise<void> {
         try {
-            await this.brickCall('post', 'api/computer/sweep', {});
+            // The Bricks of this server do the work on their computer themselves: Orbit moves what an agent was still working (the person is told, `moved`)
+            await this.brickCall('post', 'api/computer/sweep', {}, undefined, undefined, { [COMPUTER_HANDS_HEADER]: '1' });
         } catch (error) {
             console.warn('[AdminApiService] Could not sweep computers:', error instanceof Error ? error.message : error);
         }

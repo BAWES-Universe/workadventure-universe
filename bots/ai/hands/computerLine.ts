@@ -35,6 +35,7 @@ export type ComputerWordsKey =
     | 'carriedOn'
     | 'backInLine'
     | 'canCarryOn'
+    | 'moved'
     | 'stopped'
     | 'modelFailed'
     | 'stepLimit'
