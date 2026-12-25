@@ -740,6 +740,8 @@ const chat: BaseTranslation = {
         reasonDisabled: "Sending files is off on this server.",
         reasonRefused: "The server refused the upload; tap Send to try again.",
         reasonOther: "Something went wrong; tap Send to try again.",
+        reasonBusy: "The server is busy; tap Send to try again in a moment.",
+        reasonStalled: "The upload stopped moving; tap Send to try again.",
         dismissError: "Dismiss",
         removeFile: "Remove {name}",
     },

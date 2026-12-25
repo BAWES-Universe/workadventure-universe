@@ -250,6 +250,10 @@
                 return `${head} ${$LL.chat.fileAttachment.reasonDisabled()}`;
             case "refused":
                 return `${head} ${$LL.chat.fileAttachment.reasonRefused()}`;
+            case "busy":
+                return `${head} ${$LL.chat.fileAttachment.reasonBusy()}`;
+            case "stalled":
+                return `${head} ${$LL.chat.fileAttachment.reasonStalled()}`;
             default:
                 return `${head} ${$LL.chat.fileAttachment.reasonOther()}`;
         }
@@ -258,7 +262,7 @@
     function reportUploadFailure(failures: UploadFailure[], count: number) {
         const main = mainUploadFailure(failures) ?? new UploadFailure("other");
         analyticsClient.chatUploadFailed(main.reason, main.status, count);
-        if (main.reason === "other") {
+        if (main.reason === "other" || main.reason === "busy" || main.reason === "stalled") {
             Sentry.captureMessage(`Chat upload failed: ${main.message}`, "warning");
         }
     }

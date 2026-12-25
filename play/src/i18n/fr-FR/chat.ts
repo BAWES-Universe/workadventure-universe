@@ -493,6 +493,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         reasonDisabled: "L'envoi de fichiers est désactivé sur ce serveur.",
         reasonRefused: "Le serveur a refusé l'envoi ; touchez Envoyer pour réessayer.",
         reasonOther: "Une erreur est survenue ; touchez Envoyer pour réessayer.",
+        reasonBusy: "Le serveur est occupé ; touchez Envoyer pour réessayer dans un instant.",
+        reasonStalled: "L'envoi s'est arrêté ; touchez Envoyer pour réessayer.",
         dismissError: "Fermer",
         removeFile: "Retirer {name}",
     },

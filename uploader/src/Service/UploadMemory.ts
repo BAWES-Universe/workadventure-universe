@@ -15,11 +15,15 @@ export const uploadTiming = {
   idleMs: 60_000,
   /** How long a refusal has to reach its sender before the connection, and what it holds, is let go. */
   refusalMs: 2_000,
+  /** When the shared room is full, an upload that has been arriving for longer than this gives its room back. */
+  slowMs: 30_000,
 };
 
 export function uploadMemory() {
   let held = 0;
   const heldBy = new Map<string, number>();
+  /** Players' uploads still arriving, oldest first. */
+  const arriving = new Set<{ since: number; cut: () => void }>();
 
   /**
    * Counts a request's bytes as they arrive and refuses it when they are too many. `player` is left out for our own
@@ -43,16 +47,45 @@ export function uploadMemory() {
       if (total > 0) heldBy.set(player, total);
       else heldBy.delete(player);
     };
+    const upload = {
+      since: Date.now(),
+      cut: () => {
+        refuse(503, { message: "busy" });
+        request.socket.destroy();
+        release();
+      },
+    };
+    if (player !== undefined) arriving.add(upload);
     const release = () => {
       clearTimeout(idle);
+      arriving.delete(upload);
       count(-own);
+    };
+    /** Takes room back from uploads that have been arriving too long. False when that is not enough. */
+    const makeRoom = () => {
+      for (const other of arriving) {
+        if (held <= 2 * most) break;
+        if (other === upload) continue;
+        if (Date.now() - other.since < uploadTiming.slowMs) break;
+        other.cut();
+      }
+      return held <= 2 * most;
     };
 
     const refuse = (status: number, body: Record<string, unknown>) => {
       clearTimeout(idle);
+      arriving.delete(upload);
       refused = true;
       request.unpipe();
-      response.status(status).json(body);
+      // The connection is not used again (on Node 22 the next request on it could hang). The answer goes now, and the
+      // connection is closed once the sender's request is over, so the answer is not lost under bytes still arriving.
+      const answer = JSON.stringify(body);
+      response.writeHead(status, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": Buffer.byteLength(answer),
+        Connection: "close",
+      });
+      response.write(answer);
       request.resume();
       // The bytes go when the sender's request is over: cut it if it does not end by itself.
       const socket = request.socket;
@@ -61,6 +94,7 @@ export function uploadMemory() {
         clearTimeout(cut);
         socket.off("close", letGo);
         release();
+        response.end();
       };
       request.once("end", letGo);
       socket.once("close", letGo);
@@ -77,7 +111,7 @@ export function uploadMemory() {
       idle = setTimeout(quiet, uploadTiming.idleMs);
       count(chunk.length);
       if (own > most) refuse(413, { message: "file-too-big", maxFileSize: fileMax });
-      else if (player !== undefined && ((heldBy.get(player) ?? 0) > most || held > 2 * most))
+      else if (player !== undefined && ((heldBy.get(player) ?? 0) > most || (held > 2 * most && !makeRoom())))
         refuse(503, { message: "busy" });
     });
     request.once("end", () => clearTimeout(idle));
@@ -90,6 +124,7 @@ export function uploadMemory() {
       /** The whole request is here and about to be stored. */
       storing: () => {
         storing = true;
+        arriving.delete(upload);
         clearTimeout(idle);
       },
       release,

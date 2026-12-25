@@ -180,6 +180,8 @@ describe("chat file uploads, who may upload and delete", () => {
     const busy = await post([big(3)], as("c"));
     expect(busy.status).toBe(503);
     expect(busy.data).toEqual({ message: "busy" });
+    // A refused connection is not used again
+    expect(busy.headers.connection).toBe("close");
 
     finish();
     expect((await Promise.all(sent)).map((response) => response.status)).toEqual([200, 200, 200, 200, 200, 200]);
@@ -215,6 +217,26 @@ describe("chat file uploads, who may upload and delete", () => {
       expect((await post([big(20), big(20), big(20)], as("a"))).status).toBe(200);
     } finally {
       uploadTiming.idleMs = 60_000;
+      uploadTiming.refusalMs = 2_000;
+    }
+  }, 30_000);
+
+  it("gives a full room to a newer upload by cutting the one that has been arriving longest", async () => {
+    uploadTiming.idleMs = 3_000;
+    uploadTiming.slowMs = 200;
+    uploadTiming.refusalMs = 100;
+    try {
+      // Two players who send everything but the end, and fill the shared room
+      const parked = ["d", "d", "d", "e", "e", "e"].map((who) => stall(who, 20));
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      expect((await post([big(3)], as("f"))).status).toBe(200);
+      const statuses = await Promise.all(parked);
+      // At least one made way; the rest were cut later for going quiet
+      expect(statuses.filter((status) => status !== 408).length).toBeGreaterThan(0);
+      expect(statuses.filter((status) => status === 408).length).toBeGreaterThan(0);
+    } finally {
+      uploadTiming.idleMs = 60_000;
+      uploadTiming.slowMs = 30_000;
       uploadTiming.refusalMs = 2_000;
     }
   }, 30_000);
