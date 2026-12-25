@@ -1133,7 +1133,9 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
         await t.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approveAndRemember' }));
         await settle();
         expect(t.orbit.grants.map((grant) => grant.toolName)).toEqual(['GMAIL_ADD_LABEL_TO_EMAIL']);
-        expect(await t.approvals.remembered(labelInput({ args: { ...LABEL_ARGS, note: 'another' } }))).toBe(true);
+        // The approval itself is named, so that Orbit's send step can refuse once it has ended
+        expect(await t.approvals.remembered(labelInput({ args: { ...LABEL_ARGS, note: 'another' } }))).toBe('grant_1');
+        expect(await t.approvals.propose(labelInput({ args: { ...LABEL_ARGS, note: 'another' } }))).toEqual({ kind: 'run', grantId: 'grant_1' });
         expect(await t.approvals.remembered(labelInput({ toolName: 'GMAIL_MOVE_TO_FOLDER' }))).toBe(false);
         // Sending or deleting is never remembered
         expect(await t.approvals.remembered(labelInput({ decision: { ...ASK_LABEL, heading: 'deletesOrSends' } }))).toBe(false);

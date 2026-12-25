@@ -735,7 +735,7 @@ export class AIService {
                     { adminApiUrl: this.adminApiUrl, serviceToken: process.env.BOT_SERVICE_TOKEN || '' },
                     entry,
                     args,
-                    { botId: use?.botId ?? '', callId: use?.callId ?? '', ...(use?.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use?.forOwner ? { forOwner: true } : {}) },
+                    { botId: use?.botId ?? '', callId: use?.callId ?? '', ...(use?.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use?.forOwner ? { forOwner: true } : {}), ...(use?.grantIds ? { grantIds: use.grantIds } : {}) },
                     abortSignal,
                     // The bot's Patience, with the default every other tool has
                     toolTimeoutMs(toolTimeoutSeconds) ?? REQUEST_TIMEOUT
@@ -790,7 +790,7 @@ export class AIService {
                     toolTimeoutMs(toolTimeoutSeconds),
                     // A ready-made App is reached only through Orbit, which holds the key its link needs
                     entry.readyMade && entry.orbitUrl && use
-                        ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
+                        ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(use.grantIds ? { grantIds: use.grantIds } : {}), ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
                         : undefined
                 );
                 // The tool server turned the sign-in away: Orbit is told, and the bot stops calling it (#1819)
@@ -936,6 +936,8 @@ export class AIService {
         let card: unknown;
         // An App that asks first whose OK is already given (a remembered approval) is asked like one that needs none
         const approved = new Set<string>();
+        // ...and the approval each was let through by, for Orbit's send step
+        const allowedBy = new Map<string, string>();
         for (const { app, args, verdict } of usable) {
             if (verdict.kind !== 'ask') continue;
             // eslint-disable-next-line no-await-in-loop
@@ -945,6 +947,7 @@ export class AIService {
                 break;
             }
             approved.add(app.serverId);
+            if (asked.grantId) allowedBy.set(app.serverId, asked.grantId);
         }
         const waiting = card !== undefined;
         const going = waiting ? usable.filter(({ app, verdict }) => verdict.kind === 'run' || approved.has(app.serverId)) : usable;
@@ -971,6 +974,7 @@ export class AIService {
                     botId,
                     // Each App's call is its own try
                     callId: requests.length === 1 ? input.callId : `${input.callId}:${app.serverId}`,
+                    ...(allowedBy.has(app.serverId) ? { grantIds: [allowedBy.get(app.serverId)!] } : {}),
                     ...(verdict.kind !== 'refuse' && verdict.heading ? { heading: verdict.heading } : {}),
                     ...(asker.signedIn && asker.identifier ? { requesterKey: asker.identifier } : {}),
                 }),
@@ -6971,6 +6975,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 result = { success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE };
                                 break;
                             }
+                            // Set when an "allow more" lets it run with no card: named to Orbit, which refuses the send once it has ended
+                            let grantId: string | undefined;
                             if (verdict.kind === 'ask' && !forOthers) {
                                 // A card in a direct message asks for the OK; the call waits there, not here (#1657)
                                 const asked = await this.askForOk(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName);
@@ -6978,6 +6984,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                     result = asked.result;
                                     break;
                                 }
+                                grantId = asked.grantId;
                             }
                             let release: (() => void) | undefined;
                             if (verdict.kind === 'run' && verdict.heading === 'makesNew' && !forOthers) {
@@ -7014,6 +7021,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             const running = this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
                                 botId: botId!,
                                 callId: toolCall.id,
+                                ...(grantId ? { grantIds: [grantId] } : {}),
                                 ...(verdict.heading ? { heading: verdict.heading } : {}),
                                 ...(forOthers ? { forOthers: true } : {}),
                                 ...(runsAs ? { requesterKey: runsAs } : {}),
@@ -7388,6 +7396,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const actionEntry = (part: AppPart) => appActionEntry(part.entry, part.slug, part.title);
         // Several ask first: one that an "allow more" in this chat covers runs now, as it would alone
         let waiting = asking;
+        // The approval each part that runs with no card was let through by, named to Orbit with its batch
+        const allowedBy = new Map<AppPart, string>();
         // (for words said out loud, only for what runs from speech: the rest each wait for their own yes or tap)
         const aloud = this.saidOutLoud(botId, playerId, botClient);
         if (asking.length > 1 && this.approvals && playerId !== undefined) {
@@ -7403,6 +7413,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             : this.approvals!.remembered({ botId, roomId: chat.chat.ref, person, toolName: part.slug, entry: actionEntry(part), args: part.args, decision: part.decision as Extract<GateDecision, { kind: 'ask' }> })
                     )
                 );
+                asking.forEach((part, at) => {
+                    const grantId = covered[at];
+                    if (grantId) allowedBy.set(part, grantId);
+                });
                 running = [...running, ...asking.filter((_, at) => covered[at])].sort(byIndex);
                 waiting = asking.filter((_, at) => !covered[at]);
             }
@@ -7426,8 +7440,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                           botClient,
                           spaceName
                       );
-            if (answer.kind === 'run') running = [...running, ...group].sort(byIndex);
-            else asked.push({ parts: group, result: answer.result as Record<string, unknown> });
+            if (answer.kind === 'run') {
+                const { grantId } = answer;
+                if (grantId) for (const part of group) allowedBy.set(part, grantId);
+                running = [...running, ...group].sort(byIndex);
+            } else asked.push({ parts: group, result: answer.result as Record<string, unknown> });
         }
         // Each action that makes new things counts toward the bot's "Asks before making more than" on its own
         const releases = new Map<AppPart, () => void>();
@@ -7470,10 +7487,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         for (const group of groups.values()) {
             const { entry, heading } = group[0];
             if (group.some((part) => isGitHubAction(part.slug))) input.sentGitHub?.();
+            const grantIds = [...new Set(group.flatMap((part) => allowedBy.get(part) ?? []))];
             const answer = await this.callWithSessionFallback(entry, input.toolName, batchFor(group), input.playerUuid, input.abortSignal, input.toolTimeoutSeconds, {
                 botId,
                 callId: groups.size === 1 ? input.callId : oneApp ? `${input.callId}:${heading}` : `${input.callId}:${entry.serverId}:${heading}`,
                 heading,
+                ...(grantIds.length > 0 ? { grantIds } : {}),
                 ...(asker.signedIn && asker.identifier ? { requesterKey: asker.identifier } : {}),
             });
             // Each action's own result in the answer says whether it was done; a call that failed fails them all
@@ -7601,7 +7620,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         spaceName?: string,
         batch?: BatchKind,
         unsaved?: ProposeInput['unsaved']
-    ): Promise<{ kind: 'run' } | { kind: 'result'; result: unknown }> {
+    ): Promise<{ kind: 'run'; grantId?: string } | { kind: 'result'; result: unknown }> {
         const chat = playerId !== undefined ? this.chatCallFor(botId, playerId, botClient, spaceName) : null;
         if (!this.approvals || !chat || !chat.person.signedIn || !chat.person.identifier) {
             return { kind: 'result', result: { error: "This needs the person's OK first and it was not done. Tell them to message you directly and ask again there." } };
@@ -7632,7 +7651,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             ...(askAloud ? { askAloud } : {}),
             ...(unsaved ? { unsaved } : {}),
         });
-        if (proposed.kind === 'run') return { kind: 'run' };
+        if (proposed.kind === 'run') return { kind: 'run', ...(proposed.grantId ? { grantId: proposed.grantId } : {}) };
         if (askAloud && proposed.kind === 'waiting' && proposed.line && this.approvals.isSpokenQuestion?.(proposed.line)) {
             const memory = inCall ? this.conversationMemory?.getMemory(botId, playerId!) : undefined;
             // The first question of the turn is the one said: a second card's was not kept

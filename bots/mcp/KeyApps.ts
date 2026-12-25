@@ -10,7 +10,7 @@
  */
 import axios from 'axios';
 import type { McpToolDefinition, ToolServerEntry } from './MCPConnector';
-import { appNotUsedLine, type AppUseRefusal } from './AppUse';
+import { appNotUsedLine, type AppUseRefusal, allowedByHeader } from './AppUse';
 
 export interface KeyAppOperation {
     id: string;
@@ -150,6 +150,8 @@ export interface KeyAppUse {
     forOwner?: boolean;
     /** This call's id: the same call asked again is the same use and runs once. */
     callId: string;
+    /** The "allow more" approvals this call was let through by (AppUse's `allowedByHeader`). */
+    grantIds?: readonly string[];
 }
 
 /**
@@ -180,7 +182,7 @@ export async function callKeyApp(
     let response;
     try {
         response = await axios.post(`${where.adminApiUrl}/api/bots/${encodeURIComponent(use.botId)}/key-apps/${encodeURIComponent(entry.serverId)}/call`, body, {
-            headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+            headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...allowedByHeader(use.grantIds) },
             timeout: timeoutMs,
             validateStatus: () => true,
             ...(abortSignal ? { signal: abortSignal } : {}),

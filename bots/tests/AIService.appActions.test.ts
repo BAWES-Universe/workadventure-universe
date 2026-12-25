@@ -164,6 +164,57 @@ describe('a batch with a part that asks first', () => {
     });
 });
 
+/**
+ * A call an "allow more" let through has no card for Orbit to look at: the approvals that let it through go with it to Orbit's use check and
+ * send step, which refuses it once one of them has ended (a new sign-in saved between the lookup and the send).
+ */
+describe('a call an “allow more” let through names that approval to Orbit', () => {
+    const linkOf = (execute: ReturnType<typeof brickService>['execute']) => execute.mock.calls.map((args: unknown[]) => args[10] as { grantIds?: string[] });
+    const useOf = (appUse: ReturnType<typeof brickService>['appUse']) => (appUse.mock.calls as unknown[][]).map((args) => (args[2] as { grantIds?: string[] }).grantIds);
+
+    it('on the batch a card would have held: the use check and the link get it, and a lookup beside it gets none', async () => {
+        const { service, execute, appUse } = brickService(gmailPolicy(), { approvals: { propose: vi.fn(async () => ({ kind: 'run', grantId: 'grant_7' })) } });
+        await call(service, batchArgs('GMAIL_FETCH_EMAILS', 'GMAIL_ADD_LABEL_TO_EMAIL'));
+        const sent = new Map(sentSlugs(execute).map((slugs, at) => [slugs.join(), linkOf(execute)[at].grantIds]));
+        expect(sent.get('GMAIL_ADD_LABEL_TO_EMAIL')).toEqual(['grant_7']);
+        expect(sent.get('GMAIL_FETCH_EMAILS')).toBeUndefined();
+        expect(useOf(appUse)).toContainEqual(['grant_7']);
+    });
+
+    it('with several that ask first, each covered one by its own, all of one batch together', async () => {
+        const remembered = vi.fn(async (input: { toolName: string }) => `grant_for_${input.toolName}`);
+        const { service, execute } = brickService(gmailPolicy({ GMAIL_CREATE_EMAIL_DRAFT: 'asksFirst' }, { ...DEFAULTS }), { approvals: { remembered } });
+        await call(service, batchArgs('GMAIL_ADD_LABEL_TO_EMAIL', 'GMAIL_CREATE_EMAIL_DRAFT'));
+        const all = linkOf(execute).flatMap((link) => link.grantIds ?? []);
+        expect(all.sort()).toEqual(['grant_for_GMAIL_ADD_LABEL_TO_EMAIL', 'grant_for_GMAIL_CREATE_EMAIL_DRAFT']);
+        sentSlugs(execute).forEach((slugs, at) => expect(linkOf(execute)[at].grantIds).toEqual(slugs.map((slug) => `grant_for_${slug}`)));
+    });
+
+    it('on a single tool of an App', async () => {
+        const { service, execute, appUse } = brickService(gmailPolicy(), { approvals: { propose: vi.fn(async () => ({ kind: 'run', grantId: 'grant_9' })) } });
+        execute.mockResolvedValue([{ type: 'text', text: 'ok' }] as never);
+        service['toolGate'] = { decide: async () => ({ kind: 'ask', heading: 'changesThings', notReviewed: false, policyRevision: 1, fingerprint: 'fp' }), appPolicy: async () => null } as never;
+        const notes = new Map<string, ToolServerEntry>([['create_note', { ...GMAIL, serverId: 'n1', readyMade: false, orbitUrl: undefined, title: 'Create note' }]]);
+        await service['executeToolCalls']([{ id: 'c1', name: 'create_note', arguments: '{}' }], undefined as never, undefined, notes as never, 'uuid-khalid', undefined, 'b1', 7);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(useOf(appUse)).toEqual([['grant_9']]);
+    });
+
+    it('on the message Orbit sends to a ready-made App: with the call, never with opening the session', async () => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'service-token');
+        const posted: Array<{ method?: string; grants?: string }> = [];
+        vi.mocked(axios.post).mockImplementation((async (_url: string, payload: { message: { method?: string; id?: string | number } }, config: { headers: Record<string, string> }) => {
+            const { method, id } = payload.message;
+            posted.push({ method, grants: config.headers['X-Allowed-By-Grant'] });
+            const result = method === 'tools/call' ? { content: [{ type: 'text', text: 'ok' }] } : {};
+            return { data: { status: 200, contentType: 'application/json', sessionId: 'session-grants', body: JSON.stringify({ jsonrpc: '2.0', id, result }) } };
+        }) as never);
+        await MCPConnector.executeToolCall('g-grants', 'https://link.example', BATCH, {}, 'none', undefined, undefined, 'uuid-khalid', undefined, undefined, { orbitUrl: 'https://orbit.example', botId: 'b1', serverId: 'g-grants', callId: 'c1', grantIds: ['grant_1', 'grant_2'] });
+        expect(posted.filter((one) => one.grants)).toEqual([{ method: 'tools/call', grants: 'grant_1,grant_2' }]);
+        expect(posted.length).toBeGreaterThan(1);
+    });
+});
+
 describe('asked for aloud, with an “allow more” that would cover everything', () => {
     /** A held turn in a bubble: its words were said out loud. */
     const nearby = { answersHeld: (playerId: number) => playerId === 7, isVoiceBot: () => true, getPersonForArtifacts: () => ({ signedIn: true, identifier: 'uuid-khalid', name: 'Khalid' }) };

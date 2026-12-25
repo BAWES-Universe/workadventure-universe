@@ -32,6 +32,16 @@ describe('what Orbit is sent', () => {
 });
 
 describe('asking Orbit', () => {
+    it('names the "allow more" approvals a call was let through by in a header, never in the body an older Orbit would refuse', async () => {
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({ status: 200, data: { allowed: true, viaConnection: true } });
+        await askOrbitAboutAppUse(() => SIDE)('b', 's', { callId: 'c9', grantIds: ['grant_1'] });
+        await askOrbitAboutAppUse(() => SIDE)('b', 's', { callId: 'c10' });
+        const [named, none] = post.mock.calls.slice(-2).map((args) => ({ body: args[1], headers: (args[2] as { headers: Record<string, string> }).headers }));
+        expect(named.headers['X-Allowed-By-Grant']).toBe('grant_1');
+        expect(named.body).toEqual({ callId: 'c9' });
+        expect(none.headers).not.toHaveProperty('X-Allowed-By-Grant');
+    });
+
     it('posts to the App\'s use route with the service token', async () => {
         const post = vi.spyOn(axios, 'post').mockResolvedValue({ status: 200, data: { allowed: true, viaConnection: true } });
         const answer = await askOrbitAboutAppUse(() => SIDE)('bot 1', 'srv/1', { callId: 'c9', heading: 'looksUp' });

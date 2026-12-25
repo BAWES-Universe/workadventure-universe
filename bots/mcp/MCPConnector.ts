@@ -11,7 +11,7 @@
 
 import { keyAppTools, loadKeyApps, type KeyApp } from './KeyApps';
 import { GITHUB_ACCESS_META, GITHUB_FORK_TOOL, readGitHubAccess } from './GitHubAccessCard';
-import { withStructured } from './AppUse';
+import { allowedByHeader, withStructured } from './AppUse';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { decryptApiKey } from '../ai/encryption';
@@ -426,6 +426,8 @@ export interface OrbitLink {
     forOwner?: boolean;
     /** This call's id; needed for tools/call, counted once for each id. */
     callId?: string;
+    /** The "allow more" approvals this call was let through by (AppUse's `allowedByHeader`). */
+    grantIds?: readonly string[];
 }
 
 /** Orbit's own wait is a little longer than the link's, so the answer comes back. */
@@ -450,12 +452,12 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
     const remaining = () => (deadline !== undefined ? Math.max(0, deadline - Date.now()) : LINK_TIMEOUT_MS);
     const key = `orbit-link|${link.botId}|${link.serverId}|${link.requesterKey || (link.forOwner ? 'owner' : '')}`;
     const who = { ...(link.requesterKey ? { requesterKey: link.requesterKey } : {}), ...(link.forOwner ? { forOwner: true } : {}) };
-    const send = async (message: Record<string, unknown>, sessionId: string | undefined, callId?: string) => {
+    const send = async (message: Record<string, unknown>, sessionId: string | undefined, callId?: string, grantIds?: readonly string[]) => {
         const response = await axios.post(
             `${link.orbitUrl}/api/ready-made/link`,
             { botId: link.botId, serverId: link.serverId, ...who, message, ...(sessionId ? { sessionId } : {}), ...(callId ? { callId } : {}) },
             {
-                headers: { Authorization: `Bearer ${serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+                headers: { Authorization: `Bearer ${serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...allowedByHeader(grantIds) },
                 signal,
                 timeout: Math.min(LINK_TIMEOUT_MS, Math.max(1, remaining())),
                 maxRedirects: 0,
@@ -508,7 +510,7 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
         // Opening or checking the session may have used up the time left: a call is never submitted once Patience has run out
         if (method === 'tools/call' && deadline !== undefined && remaining() <= 0) return NOT_SENT;
         if (method === 'tools/call') callSubmitted = true;
-        const answer = await send({ jsonrpc: '2.0', id: requestId, method, ...(params !== undefined ? { params } : {}) }, sessionId, method === 'tools/call' ? link.callId : undefined);
+        const answer = await send({ jsonrpc: '2.0', id: requestId, method, ...(params !== undefined ? { params } : {}) }, sessionId, method === 'tools/call' ? link.callId : undefined, method === 'tools/call' ? link.grantIds : undefined);
         if (typeof answer.status === 'number' && answer.status >= 400) {
             // The link refused or lost the session: it did not run, and the next call opens a fresh session
             forgetUsed();

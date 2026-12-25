@@ -213,8 +213,8 @@ export interface ProposeInput {
 }
 
 export type Proposed =
-    /** A remembered approval covers this call: run it now. */
-    | { kind: 'run' }
+    /** A remembered approval covers this call: run it now, naming it (`grantId`) so that Orbit's send step can refuse once it has ended. */
+    | { kind: 'run'; grantId?: string }
     /** The card is shown. What the model is told; in a bubble also the line everyone reads, for the bot to say as its reply. */
     | { kind: 'waiting'; result: Record<string, unknown>; line?: string; lineId?: string }
     /** The card could not be shown, so nothing was done. What the model is told. */
@@ -451,9 +451,9 @@ export class ToolApprovals {
 
     /**
      * Whether an "allow more" this person gave in this chat covers this call now, without showing any card. For a ready-made App's
-     * batch that holds several actions that ask first: each is looked up on its own. Never throws: not knowing is a no.
+     * batch that holds several actions that ask first: each is looked up on its own. Answers that approval's id. Never throws: not knowing is a no.
      */
-    async remembered(input: Pick<ProposeInput, 'botId' | 'roomId' | 'person' | 'toolName' | 'entry' | 'args' | 'decision'>): Promise<boolean> {
+    async remembered(input: Pick<ProposeInput, 'botId' | 'roomId' | 'person' | 'toolName' | 'entry' | 'args' | 'decision'>): Promise<string | false> {
         const { decision } = input;
         // A workflow change is asked about every time: no "allow more" covers it
         if (decision.notReviewed || decision.heading === 'deletesOrSends' || decision.coversWorkflows) return false;
@@ -469,7 +469,7 @@ export class ToolApprovals {
                 policyRevision: decision.policyRevision,
                 arguments: input.args,
             });
-            return !!grant;
+            return grant?.grantId ?? false;
         } catch {
             return false;
         }
@@ -533,7 +533,7 @@ export class ToolApprovals {
             // Making more than the limit is asked every time: nothing allowed before covers it. A goal's step asks every time too.
             if (!task && !input.cardOnly && !input.batch && !decision.notReviewed && !decision.coversWorkflows && decision.heading !== 'deletesOrSends') {
                 const grant = await this.deps.orbit.findGrant(botId, base);
-                if (grant) return { kind: 'run' };
+                if (grant) return { kind: 'run', grantId: grant.grantId };
             }
             const offer = input.batch || task || decision.coversWorkflows ? null : rememberOffer(args, decision.heading, decision.notReviewed);
             const words = input.batch ? batchWords(input.batch) : null;
