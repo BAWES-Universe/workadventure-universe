@@ -2,6 +2,8 @@
     // Where a Brick's computer screen opens (Watch, game #2000). On a phone, or when the chat takes the width, it covers the
     // chat panel. On a computer it is a window beside the chat, so the chat stays in view and the screen has room: the same
     // as the mock (desktop pictures c-d-watch and c-d-control). It reads where the chat is, and follows it when the window changes.
+    // On a phone it fills the whole window edge to edge, whatever width the chat panel has (game #2172, mock approved 16 Dec): Restore
+    // draws it inside the chat panel again and Expand fills the window again.
     import { onDestroy, onMount, tick } from "svelte";
     import { brickScreenStore, closeBrickScreen } from "./BrickScreenStore";
     import BrickScreen from "./BrickScreen.svelte";
@@ -15,11 +17,18 @@
     const TOP_PX = 76;
 
     let beside: { start: number } | undefined;
+    /** The window is narrower than the width a screen can sit beside the chat from: a phone, or a tablet held upright. */
+    let narrow = false;
+    /** The person tapped Restore: the screen sits in the chat panel until Watch closes. Each Watch opens full width again. */
+    let restored = false;
+    $: if (!$brickScreenStore) restored = false;
+    $: layout = beside ? "beside" : narrow && !restored ? "full" : "over";
     let resizeFrame: number | undefined;
 
     function place() {
         resizeFrame = undefined;
         const width = document.documentElement.clientWidth;
+        narrow = width < BESIDE_FROM_PX;
         const chat = document.getElementById("chat");
         if (!chat || width < BESIDE_FROM_PX) {
             beside = undefined;
@@ -98,8 +107,8 @@
     });
 
     // One window for both layouts. When the width changes it is moved, not rebuilt, so a Stop still on its way (and the jobs it named)
-    // belongs to the same Watch and can still close it (#2252). Beside the chat it sits at the page's top level, so nothing in the chat
-    // (a slide, a transform) holds it in; otherwise it stays where it was drawn, over the chat. It is taken off the page again when the
+    // belongs to the same Watch and can still close it (#2252). Beside the chat, or full width on a phone, it sits at the page's top
+    // level, so nothing in the chat (a slide, a transform, the panel's width) holds it in; otherwise it stays where it was drawn, over the chat. It is taken off the page again when the
     // host goes, which can be the chat closing around it, where nothing else would remove a window that was moved out.
     function seat(box: HTMLElement, aside: boolean) {
         const home = document.createComment("brick-screen");
@@ -129,16 +138,21 @@
 {#if $brickScreenStore}
     {#key $brickScreenStore.id}
         <div
-            use:seat={!!beside}
+            use:seat={layout !== "over"}
             class="bsh"
-            class:beside={!!beside}
-            class:over={!beside}
+            class:beside={layout === "beside"}
+            class:full={layout === "full"}
+            class:over={layout === "over"}
             style={beside
                 ? `inset-inline-start: ${beside.start}px; inset-inline-end: ${GAP_PX}px; top: ${TOP_PX}px; bottom: ${GAP_PX}px;`
                 : undefined}
             data-testid="brickScreenHost"
         >
-            <BrickScreen brick={$brickScreenStore} onClose={closeBrickScreen} />
+            <BrickScreen
+                brick={$brickScreenStore}
+                onClose={closeBrickScreen}
+                expansion={narrow ? { expanded: layout === "full", toggle: () => (restored = !restored) } : undefined}
+            />
         </div>
     {/key}
 {/if}
@@ -153,6 +167,18 @@
         position: absolute;
         inset: 0;
         z-index: 60;
+    }
+    /* A phone: the whole window, edge to edge, under the status bar and the home bar. The screen itself loses the header's side margin. */
+    .full {
+        position: fixed;
+        inset: 0;
+        z-index: 2000;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+            env(safe-area-inset-left);
+    }
+    .full :global(.bs-screen) {
+        margin-inline: -12px;
+        border-radius: 0;
     }
     .beside {
         position: fixed;

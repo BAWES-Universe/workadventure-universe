@@ -20,10 +20,20 @@
     import { askToEnd } from "./OpenComputerJobs";
     import type { BrickRef } from "./BrickScreenStore";
     import BrickScreenView from "./BrickScreenView.svelte";
-    import { IconAlertTriangle, IconCircleCheck, IconHandFinger, IconId, IconLoader2 } from "@wa-icons";
+    import {
+        IconAlertTriangle,
+        IconArrowsMaximize,
+        IconArrowsMinimize,
+        IconCircleCheck,
+        IconHandFinger,
+        IconId,
+        IconLoader2,
+    } from "@wa-icons";
 
     export let brick: BrickRef;
     export let onClose: () => void;
+    /** On a phone: whether the screen fills the window, and the tap that changes it (Expand / Restore, game #2172). Absent where there is nothing to change. */
+    export let expansion: { expanded: boolean; toggle: () => void } | undefined = undefined;
 
     $: view = $brickComputers.get(brick.id);
     $: job = view?.job ?? null;
@@ -216,7 +226,28 @@
         onBack={onClose}
         backLabel={$LL.chat.brick.computer.screenBack()}
         canHide={false}
-    />
+    >
+        <svelte:fragment slot="trailing">
+            {#if expansion}
+                <button
+                    type="button"
+                    class="bs-expand"
+                    aria-label={expansion.expanded
+                        ? $LL.chat.brick.computer.screenRestore()
+                        : $LL.chat.brick.computer.screenExpand()}
+                    title={expansion.expanded
+                        ? $LL.chat.brick.computer.screenRestore()
+                        : $LL.chat.brick.computer.screenExpand()}
+                    data-testid="brickScreenExpand"
+                    on:click={expansion.toggle}
+                >
+                    {#if expansion.expanded}<IconArrowsMinimize font-size="18" />{:else}<IconArrowsMaximize
+                            font-size="18"
+                        />{/if}
+                </button>
+            {/if}
+        </svelte:fragment>
+    </PanelHeader>
     <div class="bs-screen" class:ctl={inControl}>
         {#if restarting}
             <div class="bs-msg" data-testid="brickScreenRestarting">
@@ -438,6 +469,31 @@
         min-height: 0;
         padding: 14px 12px 12px;
         color: #fff;
+    }
+    /* The same 34px circle as the header's back button, drawn on a 44px tap target */
+    .bs-expand {
+        position: relative;
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 44px;
+        height: 44px;
+        margin: 0 -5px;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: #fff;
+        cursor: pointer;
+    }
+    .bs-expand::before {
+        content: "";
+        position: absolute;
+        inset: 5px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.08);
+    }
+    .bs-expand :global(svg) {
+        position: relative;
     }
     .bs-screen {
         flex: 1;
