@@ -13,7 +13,6 @@
     import { ProximityChatMessage } from "../../Connection/Proximity/ProximityChatRoom";
     import LinkPreview from "../../LinkPreview/LinkPreview.svelte";
     import ReplyCards from "../../Bots/ReplyCards/ReplyCards.svelte";
-    import { firstLinkIsInACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
@@ -235,7 +234,6 @@
         !isQuotedMessage &&
         contentType === "text" &&
         $content?.body === cardsBody;
-    $: linkIsInACard = replyCards ? firstLinkIsInACard(replyCards.segments) : false;
 
     // A text message with a link gets a card under it.
     // A bot's artifact is a card, not text: from the field of its direct message, or from the line it put in nearby chat.
@@ -398,14 +396,13 @@
                             taps={cardTaps}
                             on:updateMessageBody={updateMessageBody}
                         />
-                        {#if !linkIsInACard}
-                            <LinkPreview
-                                body={$content?.body}
-                                mine={isMyMessage}
-                                alone={false}
-                                brick={message.brickDirect === true}
-                            />
-                        {/if}
+                        <!-- A card's own links are sent without a preview (plainText): only a link in the words gets one -->
+                        <LinkPreview
+                            body={$content?.body}
+                            mine={isMyMessage}
+                            alone={false}
+                            brick={message.brickDirect === true}
+                        />
                     {:else if !hasLinkCard}
                         <svelte:component
                             this={messageType[contentType]}
