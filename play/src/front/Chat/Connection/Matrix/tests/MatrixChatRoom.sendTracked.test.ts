@@ -20,10 +20,9 @@ vi.mock("../../../Stores/ChatStore.ts", async () => {
 vi.mock("../MatrixChatMessage", () => ({ MatrixChatMessage: class {} }));
 
 import { EventStatus, MatrixEventEvent, RoomEvent } from "matrix-js-sdk";
-import { MapStore } from "@workadventure/store-utils";
 import { MatrixChatRoom } from "../MatrixChatRoom";
 
-/** A local copy of a message the chat server did not take: it waits, not sent, for the chat's own Retry. */
+/** A local copy of a message the chat server did not take: it waits, not sent, for the person. */
 class PendingEvent {
     status: EventStatus | null = EventStatus.NOT_SENT;
     private readonly listeners = new Set<(event: PendingEvent, status: EventStatus | null) => void>();
@@ -57,12 +56,11 @@ function roomSending(sendMessage: (...args: unknown[]) => Promise<unknown>) {
         sendMessage: vi.fn((...args: unknown[]) => sendMessage(...args)),
     };
     const room = Object.create(MatrixChatRoom.prototype) as MatrixChatRoom;
-    const notSentEvents = new MapStore<string, unknown>();
     Object.assign(room, {
         matrixRoom: {
             client,
             roomId: "!brick:chat.example.com",
-            getPendingEvents: () => pending,
+            getEventForTxnId: (txnId: string) => pending.find((event) => event.getTxnId() === txnId),
             on: (name: string, listener: (event: unknown) => void) => {
                 if (name === RoomEvent.LocalEchoUpdated) echoes.add(listener);
             },
@@ -70,13 +68,12 @@ function roomSending(sendMessage: (...args: unknown[]) => Promise<unknown>) {
                 if (name === RoomEvent.LocalEchoUpdated) echoes.delete(listener);
             },
         },
-        notSentEvents,
     });
     /** The SDK's word that a local copy was made or changed */
     const echo = (event: unknown) => {
         for (const listener of [...echoes]) listener(event);
     };
-    return { room, client, pending, echo, echoes, notSentEvents };
+    return { room, client, pending, echo, echoes };
 }
 
 describe("words sent from a Brick's card", () => {
@@ -97,7 +94,7 @@ describe("words sent from a Brick's card", () => {
         expect(notSent).not.toHaveBeenCalled();
     });
 
-    it("that the chat server refused wait on the chat's own Retry, with no second copy, and are answered once it sends them", async () => {
+    it("that the chat server refused wait in the chat as not sent, with no second copy, and are answered once it sends them", async () => {
         const event = new PendingEvent("m1.1");
         const { room, client, pending } = roomSending(() => {
             pending.push(event);
@@ -108,7 +105,7 @@ describe("words sent from a Brick's card", () => {
         const sending = room.sendMessageTracked("carry on", notSent).then(() => (done = true));
         await vi.waitFor(() => expect(notSent).toHaveBeenCalledTimes(1));
         expect(done).toBe(false);
-        // The chat's Retry sends the same local copy
+        // Try again sends the same local copy
         event.setStatus(EventStatus.SENDING);
         await Promise.resolve();
         expect(done).toBe(false);
@@ -131,7 +128,7 @@ describe("words sent from a Brick's card", () => {
         await expect(sending).resolves.toBeUndefined();
     });
 
-    it("that a failed retry dropped are told as not sent", async () => {
+    it("that the person deletes are told as not sent", async () => {
         const event = new PendingEvent("m1.1");
         const { room, pending } = roomSending(() => {
             pending.push(event);
@@ -144,7 +141,7 @@ describe("words sent from a Brick's card", () => {
         expect(event.listening).toBe(0);
     });
 
-    it("that the chat server took before the request failed (its copy came back by sync) count as sent, with no Retry", async () => {
+    it("that the chat server took before the request failed (its copy came back by sync) count as sent, with nothing to try again", async () => {
         const event = new PendingEvent("m1.1");
         const { room, echo, echoes } = roomSending(() => {
             // The local copy is made, then the server's copy replaces it (out of the pending list), then the request fails
@@ -156,20 +153,6 @@ describe("words sent from a Brick's card", () => {
         await expect(room.sendMessageTracked("carry on", notSent)).resolves.toBeUndefined();
         expect(notSent).not.toHaveBeenCalled();
         expect(echoes.size).toBe(0);
-    });
-
-    it("that wait on the chat's own Retry are handed to it (Refresh Chat can send them), and taken back once they went", async () => {
-        const event = new PendingEvent("m1.1");
-        const { room, pending, notSentEvents } = roomSending(() => {
-            pending.push(event);
-            return Promise.reject(new Error("offline"));
-        });
-        const sending = room.sendMessageTracked("carry on");
-        await vi.waitFor(() => expect(event.listening).toBe(1));
-        expect(notSentEvents.get(event.getId())).toBe(event);
-        event.setStatus(EventStatus.SENT);
-        await sending;
-        expect(notSentEvents.size).toBe(0);
     });
 
     it("that left nothing waiting (another chat's message, or none) are told as not sent at once", async () => {

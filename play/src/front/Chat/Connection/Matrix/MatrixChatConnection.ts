@@ -57,6 +57,7 @@ import { ChatsStillLoadingError } from "../ChatsStillLoadingError";
 import type { ChatPusher } from "../../../Notification/Push/PushChat";
 import { MatrixChatRoom } from "./MatrixChatRoom";
 import type { MatrixSecurity } from "./MatrixSecurity";
+import { signInOf } from "./NotSentOutbox";
 import { matrixSecurity as defaultMatrixSecurity } from "./MatrixSecurity";
 import { MatrixRoomFolder } from "./MatrixRoomFolder";
 import { clearMatrixMedia } from "./MatrixMedia";
@@ -144,7 +145,6 @@ export class MatrixChatConnection implements ChatConnectionInterface {
     private readonly _ignoredUsers = writable<string[]>([]);
     readonly ignoredUsers: Readable<string[]> = { subscribe: this._ignoredUsers.subscribe };
     clientPromise: Promise<MatrixClient>;
-    shouldRetrySendingEvents: Readable<boolean>;
 
     constructor(
         clientPromise: Promise<MatrixClient>,
@@ -251,12 +251,6 @@ export class MatrixChatConnection implements ChatConnectionInterface {
         this.usersStatus = new MapStore<string, AvailabilityStatus>();
         this.isEncryptionRequiredAndNotSet = this.matrixSecurity.isEncryptionRequiredAndNotSet;
 
-        this.shouldRetrySendingEvents = derived(
-            Array.from(this.roomList.values()).map((room) => room.shouldRetrySendingEvents),
-            (shouldRetrySendingEvents) =>
-                shouldRetrySendingEvents.some((shouldRetrySendingEvent) => shouldRetrySendingEvent)
-        );
-
         this.handleRoom = this.onClientEventRoom.bind(this);
         this.handleDeleteRoom = this.onClientEventDeleteRoom.bind(this);
         this.handleMyMembership = this.onRoomEventMembership.bind(this);
@@ -274,6 +268,8 @@ export class MatrixChatConnection implements ChatConnectionInterface {
     async init(): Promise<void> {
         try {
             this.client = await this.clientPromise;
+            // Before any chat of it is built
+            signInOf(this.client);
             this.matrixSecurity.updateMatrixClientStore(this.client);
             await this.startMatrixClient();
             this.isGuest.set(this.client.isGuest());
@@ -1674,16 +1670,6 @@ export class MatrixChatConnection implements ChatConnectionInterface {
             }
         });
     }
-
-    retrySendingEvents = async () => {
-        try {
-            const roomList = Array.from(this.roomList.values());
-            await Promise.allSettled(roomList.map((room) => room.retrySendingEvents()));
-        } catch (error) {
-            console.error("Unable to retry sending events", error);
-            Sentry.captureException(error);
-        }
-    };
 
     /** Keeps the chat profile picture in step with the woka, so other chat apps and offline lists show it too. */
     private startSavingWokaAsAvatar(): void {

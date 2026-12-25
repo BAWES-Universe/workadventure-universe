@@ -174,6 +174,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailed: "삭제하지 못했습니다. 아직 채팅에 남아 있습니다.",
     deleteFailedFiles: "파일 {total}개 중 {failed}개를 삭제하지 못했습니다. 아직 채팅에 남아 있습니다.",
     deleteRetry: "다시 시도",
+    messageNotSent: "전송되지 않았습니다.",
     emoji: {
         icon: "이모티콘 선택 팝업을 열거나 닫는 아이콘",
         search: "이모티콘 검색...",
@@ -483,11 +484,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     reconnect: "다시 연결",
     failedToJoinRoom: "방 참가 실패",
     failedToLeaveRoom: "방 나가기 실패",
-    refreshChat: "채팅 새로고침",
-    dismiss: "닫기",
-    whoops: "앗! 문제가 발생했습니다",
     failedToOpenRoom: "방 열기 실패: {roomId}",
-    refreshChatError: "채팅 새로고침 실패",
     discord: {
         chatBand: {
             configure: "구성",
@@ -902,7 +899,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot}이(가) 작업을 이어갈 수 있어요.",
         lineSent: "{bot}에게 이어서 하라고 알렸어요.",
         lineRetryInChat:
-            '{bot}에게 보낸 메시지가 아직 전송되지 않았어요. 채팅 목록에서 "채팅 새로고침"을 눌러 보내세요.',
+            '{bot}에게 보낸 메시지가 아직 전송되지 않았어요. 채팅에서 메시지 아래의 "다시 시도"를 눌러 보내세요.',
         lineNotSent: "{bot}에게 보낸 메시지가 전송되지 않았어요. 계속하기를 눌러 다시 보내세요.",
         sending: "보내는 중…",
         lineUnknown: "지금은 GitHub에 확인할 수 없어요. 그래도 Universe를 들일 수 있어요.",

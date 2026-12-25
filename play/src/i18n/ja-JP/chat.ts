@@ -146,6 +146,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailed: "削除できませんでした。まだチャットに残っています。",
     deleteFailedFiles: "{total} 件中 {failed} 件のファイルを削除できませんでした。まだチャットに残っています。",
     deleteRetry: "もう一度試す",
+    messageNotSent: "送信できませんでした。",
     emoji: {
         icon: "絵文字選択ポップアップを表示/非表示するアイコン",
         search: "絵文字の検索...",
@@ -724,7 +725,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} は作業を続けられます。",
         lineSent: "{bot} に続けるよう伝えました。",
         lineRetryInChat:
-            "{bot} へのメッセージはまだ送信されていません。チャット一覧の「Refresh Chat」をタップして送信してください。",
+            "{bot} へのメッセージはまだ送信されていません。チャットのメッセージの下にある「もう一度試す」をタップして送信してください。",
         lineNotSent: "{bot} へのメッセージは送信されませんでした。「続ける」をタップしてもう一度送信してください。",
         sending: "送信中…",
         lineUnknown: "今は GitHub に確認できませんでした。それでも Universe を入れることはできます。",
