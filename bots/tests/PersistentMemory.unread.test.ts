@@ -135,16 +135,28 @@ describe('PersistentMemory: saved memories that could not be read', () => {
 
     it('keeps what was felt while waiting, on top of what was built before', async () => {
         annaSays('hi');
-        const held = memory.getMemory(BOT, NUMBER)!;
-        held.emotions.botEmotion.familiarity = 2;
-        held.emotions.personEmotion.happiness = 70;
+        memory.updateEmotionsFromAI(BOT, NUMBER, { personSentiment: 60, isInsult: false, insultSeverity: 0, context: 'sincere' });
         away = false;
         await vi.advanceTimersByTimeAsync(31_000);
 
         const last = saved.at(-1)!;
-        expect(last.emotions.botEmotion.familiarity).toBe(82);
-        expect(last.emotions.personEmotion.happiness).toBe(60);
-        expect(last.emotions.botEmotion.trust).toBe(60);
+        // 18 of happiness for the person, half of it for the bot, and a little more familiarity, all on top of what was saved
+        expect(last.emotions.personEmotion.happiness).toBe(58);
+        expect(last.emotions.botEmotion.happiness).toBe(49);
+        expect(last.emotions.botEmotion.familiarity).toBeCloseTo(81.09, 1);
+    });
+
+    it('keeps a fall that could not show on a bot that knew nothing yet', async () => {
+        annaSays('hi');
+        memory.updateEmotionsFromAI(BOT, NUMBER, { personSentiment: -80, isInsult: true, insultSeverity: 3, context: 'angry' });
+        // Nothing to lose before anything was built
+        expect(memory.getMemory(BOT, NUMBER)!.emotions.botEmotion.familiarity).toBe(0);
+        away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+
+        const last = saved.at(-1)!;
+        expect(last.emotions.botEmotion.familiarity).toBe(78);
+        expect(last.emotions.botEmotion.trust).toBe(30);
     });
 
     it('does not give a name said since to those who heard the older one', async () => {
@@ -192,6 +204,57 @@ describe('PersistentMemory: saved memories that could not be read', () => {
         away = false;
 
         await expect(memory.loadMemories(BOT)).resolves.toBeUndefined();
+    });
+
+    it('waits, in a flush that has the bot read, until what waited has been sent', async () => {
+        const save = vi.mocked(memory.getMemoryStorage().saveMemory);
+        const quick = save.getMockImplementation()!;
+        save.mockImplementation(async (...args) => {
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            return quick(...args);
+        });
+        annaSays('hi');
+        away = false;
+        let sent = -1;
+        const flushed = memory.flushAllPendingSaves().then(() => (sent = saved.length));
+        await vi.advanceTimersByTimeAsync(1_000);
+        await flushed;
+
+        expect(sent).toBe(1);
+        bothHeld();
+    });
+
+    it('never puts a save that waited on top of a newer one, when Orbit was slow to answer it', async () => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'token');
+        memory = new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false });
+        vi.spyOn(memory.getMemoryStorage(), 'loadMemories').mockImplementation(async () => {
+            if (away) throw new Error('Orbit is away');
+            return [before()];
+        });
+        const landed: string[][] = [];
+        let unanswered = 0;
+        const post = vi.spyOn(axios, 'post').mockImplementation(async (_url, body, options) => {
+            const [one] = (body as { memories: { memories: { conversationHistory: { message: string }[] } }[] }).memories;
+            const said = one.memories.conversationHistory.map((line) => line.message);
+            if (!said.includes('one more') && unanswered++ < 2) {
+                await new Promise((resolve) => setTimeout(resolve, options!.timeout));
+                throw new Error('timeout');
+            }
+            landed.push(said);
+            return { data: {} };
+        });
+        await expect(memory.loadMemories(BOT)).rejects.toThrow('Orbit is away');
+        annaSays('hi');
+        await vi.advanceTimersByTimeAsync(31_000);
+        away = false;
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(post).toHaveBeenCalledTimes(1);
+        annaSays('one more');
+        await vi.advanceTimersByTimeAsync(200_000);
+        vi.unstubAllEnvs();
+
+        expect(landed.length).toBeGreaterThan(0);
+        for (const said of landed) expect(said).toEqual(['my cat is Miso', 'hi', 'one more']);
     });
 
     it('undoes nothing from since for a bot read before, whose later read failed', async () => {

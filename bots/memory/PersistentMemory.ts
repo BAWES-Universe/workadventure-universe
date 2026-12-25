@@ -8,7 +8,7 @@
  * - AI-driven emotion updates (unified in AI response, not separate EmotionAnalyzer)
  */
 
-import { ConversationMemory, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo, STARTING_BOT_EMOTION, STARTING_PERSON_EMOTION } from './ConversationMemory';
+import { ConversationMemory, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo, type FeltChange } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
 import { DISLIKE_LABEL, dislikeLabel, plainThing } from './PersonalInfoRules';
@@ -47,6 +47,8 @@ export class PersistentMemory extends ConversationMemory {
     private pendingSaves: Map<string, BotPlayerMemory> = new Map(); // key: "botId_playerId"
     // Saves being sent now: still reached by a Forget until they are gone
     private readonly beingSaved: Set<{ botId: string; userUuid: string; memory: BotPlayerMemory }> = new Set();
+    /** The save each person's memory with a bot was last begun for: an earlier one is not tried again after it. */
+    private readonly newestSave = new Map<string, object>();
     // UUID tracking - map "botId_playerId" to { userUuid, isLogged }
     private uuidTracking: Map<string, { userUuid: string; isLogged: boolean }> = new Map();
     // Temporary storage for loaded memories (keyed by userUuid) - restored when user joins
@@ -1122,12 +1124,16 @@ export class PersistentMemory extends ConversationMemory {
         let taken = true;
         const saving = { botId, userUuid, memory };
         this.beingSaved.add(saving);
+        // An earlier save that Orbit was slow to answer holds less than one begun since, and must not land on top of it
+        const key = savedKey(botId, userUuid);
+        this.newestSave.set(key, saving);
+        const newest = () => this.newestSave.get(key) === saving;
         try {
             await this.whileAsking(botId, userUuid, async (stands) => {
                 await this.reportUnreportedForgets(botId);
                 // A Forget of the whole person that came while Orbit was being told is not written over by what this save holds
                 if (!stands()) return;
-                if (!(await this.memoryStorage.saveMemory(botId, memory, saveType, stands))) {
+                if (!(await this.memoryStorage.saveMemory(botId, memory, saveType, () => stands() && newest()))) {
                     // Not sent because it was forgotten meanwhile is not a refusal
                     taken = !stands();
                     return;
@@ -1139,6 +1145,7 @@ export class PersistentMemory extends ConversationMemory {
             });
         } finally {
             this.beingSaved.delete(saving);
+            if (newest()) this.newestSave.delete(key);
         }
         return taken;
     }
@@ -1273,6 +1280,7 @@ export class PersistentMemory extends ConversationMemory {
     ): void {
         const memory = this.getOrCreateMemory(botId, playerId);
         const now = Date.now();
+        if (emotions.botEmotion) this.noteFelt(botId, memory, { botEmotion: emotions.botEmotion });
 
         // Update emotions
         if (emotions.botEmotion) {
@@ -1303,6 +1311,13 @@ export class PersistentMemory extends ConversationMemory {
                 }
             });
         }
+    }
+
+    /** Only for a bot never read: one read before goes on from what Orbit had. */
+    protected noteFelt(botId: string, memory: BotPlayerMemory, change: Pick<FeltChange, 'ai' | 'botEmotion'>): void {
+        if (!this.unread.has(botId) || this.readOnce.has(botId)) return;
+        const felt = { ...change, messages: memory.relationship.totalMessages, wounds: memory.emotions.wounds.map((wound) => ({ ...wound })) };
+        memory.feltUnread = [...(memory.feltUnread ?? []), felt];
     }
 
     /**
@@ -1489,9 +1504,7 @@ export class PersistentMemory extends ConversationMemory {
         const promises: Promise<void>[] = [...new Set([...this.waitingForRead.values()].map((waiting) => waiting.botId))].map(async (botId) => {
             if (this.unread.has(botId)) await this.readAgain(botId);
             else this.startWaiting(botId);
-            await Promise.all(this.sendingWaiting);
         });
-        promises.push(...this.sendingWaiting);
 
         for (const [key, memory] of this.pendingSaves.entries()) {
             const [botId, playerIdStr] = key.split('_');
@@ -1509,6 +1522,8 @@ export class PersistentMemory extends ConversationMemory {
         }
 
         await Promise.all(promises);
+        // After the rest: a save above may have been the one that had the bot read, which sends what waited
+        await Promise.all(this.sendingWaiting);
     }
 
     /**
@@ -1689,26 +1704,16 @@ export class PersistentMemory extends ConversationMemory {
             lastMet: Math.max(memory.relationship.lastMet, saved.relationship.lastMet),
             importantEvents: [...new Map(events.map((event) => [JSON.stringify(event), { ...event }])).values()],
         };
-        // Feelings built over time stand; what changed them since, from where a blank begins, and any new wound are added to them
+        // Feelings built over time stand; what changed them since is felt again on top of them, and any new wound is added
         const wounds = [...saved.emotions.wounds, ...memory.emotions.wounds];
-        let felt = false;
-        const since = <T extends object>(had: T, has: T, start: T): T => {
-            const out = { ...had } as Record<string, number>;
-            for (const [feeling, from] of Object.entries(start as Record<string, number>)) {
-                const change = ((has as Record<string, number>)[feeling] ?? from) - from;
-                if (change === 0) continue;
-                felt = true;
-                out[feeling] = Math.min(100, Math.max(0, (out[feeling] ?? from) + change));
-            }
-            return out as T;
-        };
-        const botEmotion = since(saved.emotions.botEmotion, memory.emotions.botEmotion, STARTING_BOT_EMOTION);
-        const personEmotion = since(saved.emotions.personEmotion, memory.emotions.personEmotion, STARTING_PERSON_EMOTION);
+        const felt = memory.feltUnread ?? [];
+        delete memory.feltUnread;
+        const { botEmotion, personEmotion } = this.feelAgain(saved, felt);
         memory.emotions = {
             ...saved.emotions,
             botEmotion,
             personEmotion,
-            ...(felt ? { lastEmotionUpdate: memory.emotions.lastEmotionUpdate } : {}),
+            ...(felt.length > 0 ? { lastEmotionUpdate: memory.emotions.lastEmotionUpdate } : {}),
             wounds: [...new Map(wounds.map((wound) => [JSON.stringify(wound), { ...wound }])).values()],
         };
         memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, saved.conversationHistory ?? [], max);
