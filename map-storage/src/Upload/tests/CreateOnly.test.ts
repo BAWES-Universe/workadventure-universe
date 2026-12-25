@@ -4,6 +4,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import type { Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import express from "express";
 import archiver from "archiver";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,6 +43,7 @@ vi.mock("../../MapsManager", () => ({
 }));
 vi.mock("../../fileSystem", () => ({ fileSystem: {} }));
 
+import { MapValidator } from "@workadventure/map-editor/src/GameMap/MapValidator";
 import { editionLocks } from "../../Services/EditionLocks";
 import * as s3Client from "../../Services/S3Client";
 import type { MapListService } from "../../Services/MapListService";
@@ -283,6 +285,49 @@ describe("WAM writes", () => {
 
         expect((await fetch(new URL("/upload", url), { method: "POST", body })).status).toBe(200);
         expect(refresh).toHaveBeenCalledOnce();
+    });
+
+    async function upload(name: string, content: string) {
+        const archive = archiver("zip");
+        const chunks: Buffer[] = [];
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        archive.append(content, { name });
+        await archive.finalize();
+        const body = new FormData();
+        body.append("directory", "/rooms/a");
+        body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+        return fetch(new URL("/upload", url), { method: "POST", body });
+    }
+
+    it("takes a room made from a map as done when only the reply was lost", async () => {
+        const create = disk.writeStringAsFileIfAbsent.bind(disk);
+        vi.spyOn(disk, "writeStringAsFileIfAbsent").mockImplementationOnce(async (file, content) => {
+            await create(file, content);
+            throw new Error("reply lost");
+        });
+        // Only the generated room matters here: the map itself is taken as valid.
+        const valid = vi.spyOn(MapValidator.prototype, "validateStringMap").mockResolvedValue({ ok: true } as never);
+        const map = JSON.stringify({ layers: [], tilesets: [] });
+
+        expect((await upload("map.tmj", map)).status).toBe(200);
+        valid.mockRestore();
+        expect(await disk.exist(key)).toBe(true);
+    });
+
+    it("stops watching a create whose reply was lost once a retry makes the room", async () => {
+        const checks = UploadController.lateWriteChecksMs;
+        UploadController.lateWriteChecksMs = [200];
+        try {
+            vi.spyOn(disk, "writeStringAsFileIfAbsent").mockRejectedValueOnce(new Error("reply lost"));
+            expect((await upload("map.wam", JSON.stringify(blank))).status).toBe(500);
+            expect((await upload("map.wam", JSON.stringify(blank))).status).toBe(200);
+            refresh.mockClear();
+            await delay(400);
+            expect(refresh).not.toHaveBeenCalled();
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            UploadController.lateWriteChecksMs = checks;
+        }
     });
 
     it("refuses to replace a loaded map even if its file is currently absent", async () => {

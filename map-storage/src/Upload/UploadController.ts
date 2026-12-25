@@ -273,9 +273,11 @@ export class UploadController {
                                             this.announceReplacement(wamUrl, storageDomain(req), key)
                                         );
                                     } else {
-                                        await this.createWam(key, content, () =>
+                                        const created = await this.createWam(key, content, () =>
                                             this.announceReplacement(wamUrl, storageDomain(req), key)
                                         );
+                                        if (!created)
+                                            throw new Error(`Another writer created ${key} during the upload`);
                                     }
                                     wamToPurge.push(wamUrl);
                                 })
@@ -294,7 +296,14 @@ export class UploadController {
                                 path.extname(key) === ".tmj" &&
                                 !wamFilesNames.includes(path.parse(zipEntry.path).name)
                             ) {
-                                promises.push(this.createWAMFileIfMissing(key, zipEntry, zipDirectory));
+                                const wamPath = key.replace(".tmj", ".wam");
+                                const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
+                                const domain = storageDomain(req);
+                                promises.push(
+                                    this.createWAMFileIfMissing(key, zipEntry, zipDirectory, () =>
+                                        this.announceReplacement(wamUrl.replace(".tmj", ".wam"), domain, wamPath)
+                                    )
+                                );
                             }
                         }
                     }
@@ -577,8 +586,11 @@ export class UploadController {
         look(UploadController.lateWriteChecksMs);
     }
 
-    /** Creates a room's file, never replacing one. A create whose reply was lost still counts if it is there. */
-    private async createWam(key: string, content: string, announce: () => void): Promise<void> {
+    /**
+     * Creates a room's file, never replacing one: false if another writer's is there. A create whose reply was lost
+     * still counts if it is there.
+     */
+    private async createWam(key: string, content: string, announce: () => void): Promise<boolean> {
         let failure: Error | undefined;
         let created = false;
         try {
@@ -587,14 +599,17 @@ export class UploadController {
             failure = error instanceof Error ? error : new Error(String(error));
         }
         if (!created && (await this.fileSystem.readFileAsString(key).catch(() => undefined)) !== content) {
-            if (!failure) throw new Error(`Another writer created ${key} during the upload`);
+            if (!failure) return false;
             // The request can still land. There was no file, so any file found later is news.
             announce();
             mapsManager.distrustFile(key);
             this.announceIfItLands(key, content, undefined, announce);
             throw failure;
         }
+        // An earlier try whose reply was lost needs no more looks.
+        this.lateWrites.delete(key);
         mapsManager.clearAfterUpload(key);
+        return true;
     }
 
     private async writeWamReplacement(
@@ -786,7 +801,8 @@ export class UploadController {
     private async createWAMFileIfMissing(
         tmjKey: string,
         zipEntry: unzipper.File,
-        zip: unzipper.CentralDirectory
+        zip: unzipper.CentralDirectory,
+        announce: () => void
     ): Promise<void> {
         const wamPath = tmjKey.slice().replace(".tmj", ".wam");
         if (!(await this.fileSystem.isFile(wamPath))) {
@@ -799,7 +815,8 @@ export class UploadController {
             const content = await this.getFreshWAMFileContent(`./${path.basename(tmjKey)}`, tmjContent);
             await editionLocks.waitForLock(wamPath, async () => {
                 if (!mapsManager.getGameMap(wamPath)) {
-                    await this.fileSystem.writeStringAsFileIfAbsent(wamPath, JSON.stringify(content, null, 4));
+                    // Another writer's file is as good: this only fills a gap.
+                    await this.createWam(wamPath, JSON.stringify(content, null, 4), announce);
                 }
             });
         }

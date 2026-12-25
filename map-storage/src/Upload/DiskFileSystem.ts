@@ -13,6 +13,9 @@ import { RECOVERY_COPY } from "./RecoveryCopy";
 
 const TEMPORARY_NAME = /^\.wam-create-[0-9a-f-]{36}\.tmp$/;
 
+// What link() answers on a disk that has no hard links.
+const NO_HARD_LINKS = ["EPERM", "ENOSYS", "ENOTSUP", "EOPNOTSUPP"];
+
 export class DiskFileSystem implements FileSystemInterface {
     public constructor(private baseDirectory: string) {}
 
@@ -204,41 +207,54 @@ export class DiskFileSystem implements FileSystemInterface {
         );
     }
 
-    /** Creating relies on hard links: found out here, before a caller has changed anything. */
-    async assertCanCreate(): Promise<void> {
-        const probe = this.temporaryPath(this.baseDirectory);
-        const linked = this.temporaryPath(this.baseDirectory);
+    /** Nothing to find out first: a disk can always create a file without replacing one. */
+    assertCanCreate(): Promise<void> {
+        return Promise.resolve();
+    }
+
+    /** Where a new file for this path goes, or undefined if there is one. A link that points nowhere is none. */
+    private async pathToCreate(fullPath: string, followed = 0): Promise<string | undefined> {
         try {
-            await fs.promises.writeFile(probe, "", { flag: "wx" });
-        } catch {
-            return; // Nothing learnt: the create itself reports what is wrong.
-        }
-        try {
-            await fs.promises.link(probe, linked);
+            const found = await fs.promises.lstat(fullPath);
+            if (!found.isSymbolicLink() || followed > 8 || (await fs.pathExists(fullPath))) return undefined;
         } catch (error) {
-            throw new Error("Cannot create a new file safely: this disk does not support hard links.", {
-                cause: error,
-            });
-        } finally {
-            await Promise.all([probe, linked].map((file) => fs.promises.rm(file, { force: true })));
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return fullPath;
+            throw error;
         }
+        // Create its target, and keep the link. A relative target is read from the folder the link really is in.
+        const directory = await fs.promises.realpath(path.dirname(fullPath));
+        return this.pathToCreate(path.resolve(directory, await fs.promises.readlink(fullPath)), followed + 1);
+    }
+
+    /** Never over a file, but others can see this one while it is written. */
+    private async writeNewFile(fullPath: string, content: string): Promise<boolean> {
+        const handle = await fs.promises.open(fullPath, "wx").catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "EEXIST") return undefined;
+            throw error;
+        });
+        if (!handle) return false;
+        try {
+            try {
+                await handle.writeFile(content);
+            } finally {
+                await handle.close();
+            }
+        } catch (error) {
+            await fs.promises
+                .rm(fullPath, { force: true })
+                .catch((cleanupError) => console.error("Failed to clean up", fullPath, cleanupError));
+            throw error;
+        }
+        return true;
     }
 
     async writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean> {
-        let fullPath = this.getFullPath(virtualPath);
         // Refuse an existing file even when the disk is full or read-only.
-        try {
-            const found = await fs.promises.lstat(fullPath);
-            // A link that points nowhere is no file yet: create its target, and keep the link.
-            if (!found.isSymbolicLink() || (await fs.pathExists(fullPath))) return false;
-            fullPath = path.resolve(path.dirname(fullPath), await fs.promises.readlink(fullPath));
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        }
+        const fullPath = await this.pathToCreate(this.getFullPath(virtualPath));
+        if (fullPath === undefined) return false;
         const dir = path.dirname(fullPath);
         await fs.mkdirp(dir);
         // Publish a complete file in one step. Unlike rename, link cannot replace the winner of a race.
-        // On a filesystem without hard links, fail safely instead of exposing a partial or overwritten WAM.
         const temporary = this.temporaryPath(dir);
         const handle = await fs.promises.open(temporary, "wx");
         try {
@@ -251,8 +267,10 @@ export class DiskFileSystem implements FileSystemInterface {
                 await fs.promises.link(temporary, fullPath);
                 return true;
             } catch (error) {
-                if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-                throw error;
+                const code = (error as NodeJS.ErrnoException).code ?? "";
+                if (code === "EEXIST") return false;
+                if (!NO_HARD_LINKS.includes(code)) throw error;
+                return await this.writeNewFile(fullPath, content);
             }
         } finally {
             await fs.promises.unlink(temporary).catch((error) => console.error("Failed to clean up", temporary, error));

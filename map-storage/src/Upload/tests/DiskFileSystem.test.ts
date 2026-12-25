@@ -95,11 +95,25 @@ describe("a disk write that stops partway", () => {
         await expect(disk.writeStringAsFileIfAbsent("linked.wam", "other")).resolves.toBe(false);
     });
 
-    it("says before anything is changed that a disk without hard links cannot create", async () => {
+    it("creates from the folder a link really is in, through a chain of broken links", async () => {
+        await fs.mkdirp(path.join(directory, "real/deep"));
+        await fs.symlink(path.join(directory, "real/deep"), path.join(directory, "alias"));
+        await fs.symlink("../second.wam", path.join(directory, "real/deep/first.wam"));
+        await fs.symlink("room/absent.wam", path.join(directory, "real/second.wam"));
+        await fs.mkdirp(path.join(directory, "real/room"));
+        await expect(disk.writeStringAsFileIfAbsent("alias/first.wam", "new")).resolves.toBe(true);
+        expect(await disk.readFileAsString("real/room/absent.wam")).toBe("new");
+        expect(await disk.readFileAsString("alias/first.wam")).toBe("new");
+    });
+
+    it("creates on a disk without hard links, never over a file", async () => {
+        const refused = Object.assign(new Error("EPERM"), { code: "EPERM" });
+        vi.spyOn(fs.promises, "link").mockRejectedValue(refused);
         await expect(disk.assertCanCreate()).resolves.toBeUndefined();
-        vi.spyOn(fs.promises, "link").mockRejectedValueOnce(Object.assign(new Error("EPERM"), { code: "EPERM" }));
-        await expect(disk.assertCanCreate()).rejects.toThrow("hard links");
-        expect(await fs.readdir(directory)).toEqual(["room"]);
+        await expect(disk.writeStringAsFileIfAbsent("room/new.wam", "new")).resolves.toBe(true);
+        await expect(disk.writeStringAsFileIfAbsent("room/map.wam", "other")).resolves.toBe(false);
+        expect(await disk.readFileAsString("room/new.wam")).toBe("new");
+        expect(await fs.readdir(path.join(directory, "room"))).toEqual(["map.wam", "new.wam"]);
     });
 
     it("does not copy a file that is still being written", async () => {
