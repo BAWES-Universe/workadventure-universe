@@ -58,18 +58,23 @@ export function signInOf(client: MatrixClient): string {
     if (known !== undefined) return known;
     const generation = notSentGeneration();
     signedInSince.set(client, generation);
-    stopSavingAfterSignOut(client, generation);
+    watchSdkSaves(client, generation);
     return generation;
 }
 
-/** Once signed out, here or in another tab, the SDK in this page saves nothing more: the copy may be the next person's by then. */
-function stopSavingAfterSignOut(client: MatrixClient, generation: string): void {
+/**
+ * The SDK in this page saves its whole list of what is on its way each time it changes. What another tab deleted is left out of it,
+ * and once signed out, here or in another tab, nothing more is saved: the copy may be the next person's by then.
+ */
+function watchSdkSaves(client: MatrixClient, generation: string): void {
     const store = client.store as Partial<MatrixClient["store"]> | undefined;
     const save = store?.setPendingEvents?.bind(store);
     if (!store || !save) return;
     store.setPendingEvents = async (roomId, events) => {
         if (generation !== notSentGeneration()) return;
-        await save(roomId, events);
+        const room = client.getRoom(roomId);
+        const outbox = room ? outboxes.get(room) : undefined;
+        await save(roomId, outbox?.withoutOver(events) ?? events);
         // Signed out at that very moment
         if (generation !== notSentGeneration()) removeSavedBySdk(roomId);
     };
@@ -148,11 +153,15 @@ export class NotSentOutbox {
 
     /** Kept on the device before and gone from there: another tab deleted it or saw it go. A sign-out empties the device too. */
     private isOver(txnId: string): boolean {
-        return (
-            (this.stored.has(txnId) || this.takenAway.has(txnId)) &&
-            this.generation === notSentGeneration() &&
-            !hasNotSent(this.userId, this.room.roomId, txnId)
-        );
+        if (this.generation !== notSentGeneration()) return false;
+        // Also when this page wrote it a moment before it heard
+        if (this.takenAway.has(txnId)) return true;
+        return this.stored.has(txnId) && !hasNotSent(this.userId, this.room.roomId, txnId);
+    }
+
+    /** What the SDK is about to save of this chat, without what another tab deleted or saw go. */
+    withoutOver(events: Partial<IEvent>[]): Partial<IEvent>[] {
+        return events.filter((event) => !event.txn_id || !this.isOver(event.txn_id));
     }
 
     /** Signed out here or in another tab: what this one wrote at that very moment goes too. */

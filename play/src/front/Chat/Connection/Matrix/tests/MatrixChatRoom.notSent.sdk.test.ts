@@ -584,26 +584,64 @@ describe("a message the chat server does not take", () => {
         expect(words(chat)).toEqual(["late"]);
     });
 
-    it("does not come back from the tab it was sent in, still trying, once deleted in one opened meanwhile", async () => {
-        answer = () => "trouble";
-        const sender = open({ browserStore: true });
-        sender.chat.sendMessage("hello");
-        await settle();
-        // The second one finds the SDK's copy of it, sends it too and is refused
-        answer = () => "refuse";
-        const second = open({ browserStore: true });
-        await settle();
-        expect(words(second.chat)).toEqual(["hello"]);
-        const [key] = Object.keys(localStorage).filter((kept) => kept.startsWith("universe-chat-not-sent:"));
-        rows(second.chat)[0].unsent!.discard();
-        window.dispatchEvent(new StorageEvent("storage", { key, newValue: null }));
-        // The SDK's own next try in the first one
-        const before = requests.length;
-        await vi.waitFor(() => expect(requests.length).toBeGreaterThan(before), { timeout: 6_000 });
-        await settle();
-        expect(rows(sender.chat)).toEqual([]);
-        expect(onDevice()).not.toContain("hello");
-    }, 15_000);
+    describe("deleted in one tab while the one it was sent in is still trying", () => {
+        /** Sent in one tab while the server is in trouble; the second finds the SDK's copy, sends it too and is refused. */
+        async function deleteInSecond() {
+            answer = () => "trouble";
+            const sender = open({ browserStore: true });
+            sender.chat.sendMessage("hello");
+            await settle();
+            answer = () => "refuse";
+            const second = open({ browserStore: true });
+            await settle();
+            expect(words(second.chat)).toEqual(["hello"]);
+            const [key] = Object.keys(localStorage).filter((kept) => kept.startsWith("universe-chat-not-sent:"));
+            rows(second.chat)[0].unsent!.discard();
+            /** The browser tells the other tab. */
+            const tell = () => window.dispatchEvent(new StorageEvent("storage", { key, newValue: null }));
+            return { sender, tell };
+        }
+        /** The SDK's own next try in the first tab, refused. */
+        async function nextTry() {
+            const before = requests.length;
+            await vi.waitFor(() => expect(requests.length).toBeGreaterThan(before), { timeout: 6_000 });
+            await settle();
+        }
+
+        it("does not come back when that try is refused", async () => {
+            const { sender, tell } = await deleteInSecond();
+            tell();
+            await nextTry();
+            expect(rows(sender.chat)).toEqual([]);
+            expect(onDevice()).not.toContain("hello");
+        }, 15_000);
+
+        it("goes again when that try was refused just before the tab heard of it", async () => {
+            const { sender, tell } = await deleteInSecond();
+            await nextTry();
+            tell();
+            expect(rows(sender.chat)).toEqual([]);
+            expect(onDevice()).not.toContain("hello");
+        }, 15_000);
+
+        it("is not saved again with the next message, so a reload neither shows nor sends it", async () => {
+            const { sender, tell } = await deleteInSecond();
+            tell();
+            answer = () => "trouble";
+            sender.chat.sendMessage("next");
+            await settle();
+            expect(onDevice()).toContain("next");
+            expect(onDevice()).not.toContain("hello");
+            sender.client.stopClient();
+            sender.chat.destroy();
+            requests = [];
+            answer = () => "refuse";
+            const after = open({ browserStore: true });
+            await settle();
+            expect(words(after.chat)).toEqual(["next"]);
+            expect(bodies()).not.toContain("hello");
+        }, 15_000);
+    });
 
     describe("on a browser two people share", () => {
         const OTHER = "@other:hs.test";
