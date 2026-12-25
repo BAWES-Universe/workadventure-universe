@@ -347,6 +347,8 @@ interface JsonRpcOutcome {
     listChanged?: boolean;
     /** The HTTP status of a refusal or failure, when the server gave one (#1819) */
     status?: number;
+    /** `data` is a refusal Orbit made itself instead of sending the call (`notSent` beside its link answer) */
+    orbitNotSent?: boolean;
 }
 
 /** Sent, or maybe sent, with no answer: the server may have run it */
@@ -463,7 +465,8 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
                 maxRedirects: 0,
             }
         );
-        return response.data as { status?: number; contentType?: string | null; sessionId?: string | null; body?: string };
+        // `notSent` is Orbit's own word beside what the link sent: nothing inside `body`, which the App writes, is read as it
+        return response.data as { status?: number; contentType?: string | null; sessionId?: string | null; body?: string; notSent?: boolean };
     };
     // Set once the call itself is on its way: a cancellation after that may have come too late, so it is not "never sent"
     let callSubmitted = false;
@@ -532,7 +535,7 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
             }
         }
         const parsed = parseMcpResponse({ headers: { 'content-type': answer.contentType || '' }, data, status: answer.status }, requestId);
-        return { data: parsed.data, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
+        return { data: parsed.data, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}), ...(method === 'tools/call' && answer.notSent === true ? { orbitNotSent: true } : {}) };
     } catch (error: any) {
         forgetUsed();
         if (axios.isCancel(error)) return signal?.aborted && !callSubmitted ? NOT_SENT : NOT_ANSWERED;
@@ -1391,7 +1394,8 @@ export class MCPConnector {
             // Make my own copy runs on the person's sign-in only, so a key for one repository is no way in for it: the card says so, and the
             // game offers none. Decided here from the tool that was refused
             const forFork = access !== null && toolName === GITHUB_FORK_TOOL;
-            return { error: `Tool error: ${reason || `${toolName} failed`}`, outcome: 'failed' satisfies ToolCallOutcome, ...(access ? { githubAccess: forFork ? { ...access, forFork: true } : access } : {}) };
+            const outcome: ToolCallOutcome = attempt.orbitNotSent ? 'not_sent' : 'failed';
+            return { error: `Tool error: ${reason || `${toolName} failed`}`, outcome, ...(access ? { githubAccess: forFork ? { ...access, forFork: true } : access } : {}) };
         }
 
         if (response.result && Array.isArray(response.result.content)) {
