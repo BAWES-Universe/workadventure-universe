@@ -138,11 +138,13 @@ export function holdPage(key: string): void {
     hold([key]);
 }
 
-export function releasePage(key: string): void {
+/** The person runs it: it, and its sender's other pages, may run by themselves again until the game freezes anew. */
+export function releasePage(key: string, from?: string): void {
     start();
+    const released = [key, ...senderMark(from)];
     write(
         HELD,
-        heldPages().filter((held) => held !== key)
+        heldPages().filter((held) => !released.includes(held))
     );
 }
 

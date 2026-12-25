@@ -204,7 +204,7 @@
         tapped = true;
         if (!pause) return;
         pause = undefined;
-        releasePage(keyOf());
+        releasePage(keyOf(), from);
         reading = undefined;
         if (url) read(url, true).catch((error) => console.error(error));
     }
@@ -243,7 +243,8 @@
                 near = true;
                 if (evicted || pause === "crowded") {
                     evicted = false;
-                    pause = undefined;
+                    // Only the wait for a place ends here: a stop or a block still holds.
+                    if (pause === "crowded") pause = undefined;
                     resume();
                 }
             } else if (near)
