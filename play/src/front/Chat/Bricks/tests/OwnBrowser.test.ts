@@ -57,7 +57,7 @@ import BrickScreen from "../Computer/BrickScreen.svelte";
 import { brickScreenStore, closeBrickScreen } from "../Computer/BrickScreenStore";
 import { loadBrickComputer } from "../Computer/BrickComputerStore";
 import { allJobs, jobControls, jobRowState, parseBrickComputer } from "../Computer/BrickComputer";
-import { ADDRESS_MAX, keysForAddress } from "../Computer/screenKeys";
+import { ADDRESS_MAX, keysForAddress, webAddress } from "../Computer/screenKeys";
 
 const BRICK = "7f2c1d2e-1111-4222-8333-944455556666";
 const brick = { id: BRICK, name: "Research Brick" };
@@ -136,6 +136,16 @@ async function showCard(view: unknown): Promise<void> {
     piece = new ComputerGroup({ target, props: { brick, open: true, onToggle: vi.fn() } });
     await settle();
 }
+
+describe("what is typed over a phone page", () => {
+    it("is searched for when it is no address, short enough to open and never ending on half a character", () => {
+        for (const typed of ["ا".repeat(400), "😀".repeat(400), "half \uD83D of one", "a b ".repeat(2000)]) {
+            const address = webAddress(typed);
+            expect(address.startsWith("https://www.google.com/search?q=")).toBe(true);
+            expect(address.length).toBeLessThanOrEqual(2000);
+        }
+    });
+});
 
 describe("the Brick page", () => {
     it("at rest shows its Home page, the button, and that the time counts", async () => {

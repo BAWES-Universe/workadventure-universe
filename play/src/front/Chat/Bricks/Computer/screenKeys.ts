@@ -52,15 +52,26 @@ export function keysForAddress(address: string): KeyStroke[] {
 
 /** Words that are no address are searched for, with the search the computer's own Home page uses. */
 const SEARCH = "https://www.google.com/search?q=";
+/** How long the words may be once written into an address: under the 2,000 characters every browser and server takes. */
+const SEARCH_WORDS_MAX = 1900;
 
 /** What was typed as the address to open: a whole http(s) link, a site's name, or else a search for the words. */
 export function webAddress(typed: string): string {
     const said = typed.trim();
-    const whole = /^https?:\/\//i.test(said) ? said : /^[^\s/:?#]+\.[^\s.]/.test(said) && !/\s/.test(said) ? `https://${said}` : "";
+    const whole = /^https?:\/\//i.test(said)
+        ? said
+        : /^[^\s/:?#]+\.[^\s.]/.test(said) && !/\s/.test(said)
+        ? `https://${said}`
+        : "";
     try {
         return new URL(whole).href;
     } catch {
-        return SEARCH + encodeURIComponent(said);
+        // Whole characters only: half of one cannot be written into an address
+        let words = Array.from(said).filter((character) => !/\p{Surrogate}/u.test(character));
+        while (encodeURIComponent(words.join("")).length > SEARCH_WORDS_MAX) {
+            words = words.slice(0, Math.floor(words.length * 0.9));
+        }
+        return SEARCH + encodeURIComponent(words.join(""));
     }
 }
 

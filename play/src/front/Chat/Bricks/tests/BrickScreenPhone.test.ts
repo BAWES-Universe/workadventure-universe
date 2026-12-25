@@ -21,6 +21,7 @@ const viewer = vi.hoisted(() => ({
     mouse: vi.fn<(x: number, y: number, buttons: number) => void>(),
     key: vi.fn<(keysym: number) => void>(),
     opened: 0,
+    connect: undefined as (() => void) | undefined,
 }));
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
@@ -38,7 +39,9 @@ vi.mock("../Computer/novnc", () => ({
                     viewer.opened += 1;
                     target.appendChild(document.createElement("canvas"));
                 }
-                addEventListener() {}
+                addEventListener(type: string, listener: () => void) {
+                    if (type === "connect") viewer.connect = listener;
+                }
                 removeEventListener() {}
                 disconnect() {}
                 focus() {}
@@ -329,7 +332,10 @@ describe("a website as a phone page (items 26 and 27)", () => {
         await type("example.com/a");
         expect(game.openBrickAddress).toHaveBeenCalledWith(BRICK, "https://example.com/a");
         await type("how to bake bread");
-        expect(game.openBrickAddress).toHaveBeenLastCalledWith(BRICK, "https://www.google.com/search?q=how%20to%20bake%20bread");
+        expect(game.openBrickAddress).toHaveBeenLastCalledWith(
+            BRICK,
+            "https://www.google.com/search?q=how%20to%20bake%20bread"
+        );
         // "Whole screen" asked for and not answered: the browser still fills the screen, so still no key
         game.hideBrickPhonePage.mockReturnValue(Promise.reject(new Error("away")));
         find("brickScreenMore")?.click();
@@ -339,6 +345,15 @@ describe("a website as a phone page (items 26 and 27)", () => {
         await type("example.org");
         expect(game.openBrickAddress).toHaveBeenLastCalledWith(BRICK, "https://example.org/");
         expect(viewer.key).not.toHaveBeenCalled();
+        // It had worked and only the answer was lost: asked again, the computer says so, and the keys reach the address bar
+        game.hideBrickPhonePage.mockReset().mockResolvedValue({ off: true });
+        game.openBrickAddress.mockClear();
+        viewer.connect?.();
+        await settle();
+        await type("example.net");
+        expect(game.hideBrickPhonePage).toHaveBeenCalledWith(BRICK);
+        expect(game.openBrickAddress).not.toHaveBeenCalled();
+        expect(viewer.key).toHaveBeenCalled();
     });
 
     it("in control: asks for the page at the size of the room, and Back to the whole screen turns it off", async () => {

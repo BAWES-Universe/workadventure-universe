@@ -278,12 +278,29 @@
         if (!typed) return;
         const brickId = brick.id;
         // After the calls already on their way: the phone page is on before it is asked to open something in it
-        pageCalls = pageCalls.then(async () => {
-            const opened = await openPhoneAddress(brickId, webAddress(typed));
-            if (gone) return;
-            if (!opened) warningMessageStore.addWarningMessage($LL.chat.brick.browser.openFailed());
-            readPageSoon();
-        });
+        pageCalls = pageCalls
+            .then(async () => {
+                // "Whole screen" went unanswered: asked once more, as it may have worked and only the answer was lost
+                const run = pageRun;
+                if (!pageAsked && pageFull && (await hidePhonePage(brickId)) && run === pageRun) {
+                    // Nothing else sets this while this call is waited for: a new page would have raised the run
+                    // eslint-disable-next-line require-atomic-updates
+                    pageFull = false;
+                    if (!gone && brick.id === brickId) typeAddress(typed);
+                    return;
+                }
+                const opened = await openPhoneAddress(brickId, webAddress(typed));
+                if (gone) return;
+                if (!opened) warningMessageStore.addWarningMessage($LL.chat.brick.browser.openFailed());
+                readPageSoon();
+            })
+            // Whatever goes wrong here, the calls after this one are still made
+            .catch((error) => console.warn("Could not open an address on a Brick's computer", error));
+    }
+    function typeAddress(typed: string) {
+        if (!screenLive) return warningMessageStore.addWarningMessage($LL.chat.brick.browser.openFailed());
+        const strokes = keysForAddress(typed);
+        if (strokes.length > 0) browse(strokes);
     }
     function goToAddress() {
         if (pageFull) return openOnPhonePage();
