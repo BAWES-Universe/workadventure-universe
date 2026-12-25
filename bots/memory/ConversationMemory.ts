@@ -312,6 +312,11 @@ function readWithoutOwnHidden(text: string): { out: string; mask: Uint8Array | n
     }
     return { out, mask };
 }
+
+/** What a memory begins with, before anything has been felt. */
+export const STARTING_BOT_EMOTION = { anger: 0, happiness: 50, trust: 50, familiarity: 0 };
+export const STARTING_PERSON_EMOTION = { anger: 0, happiness: 50, trust: 50 };
+
 /** The text with a stretch hidden where either reading may have hidden it (null when a reading cannot be laid over the text). A reading is what the hider returned, or the mask of it already laid over the text. */
 function hiddenByEither(text: string, outs: (string | Uint8Array)[]): string | null {
     const either = new Uint8Array(text.length);
@@ -968,17 +973,8 @@ export class ConversationMemory {
             conversationHistory: [],
             maxHistorySize: this.maxHistorySize,
             emotions: {
-                botEmotion: {
-                    anger: 0,
-                    happiness: 50, // Neutral
-                    trust: 50,
-                    familiarity: 0,
-                },
-                personEmotion: {
-                    anger: 0,
-                    happiness: 50,
-                    trust: 50,
-                },
+                botEmotion: { ...STARTING_BOT_EMOTION },
+                personEmotion: { ...STARTING_PERSON_EMOTION },
                 wounds: [], // Emotional wounds that persist
                 recentSentiment: 0, // Neutral sentiment
                 lastEmotionUpdate: now,

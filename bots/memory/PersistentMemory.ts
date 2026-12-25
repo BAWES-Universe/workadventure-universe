@@ -8,7 +8,7 @@
  * - AI-driven emotion updates (unified in AI response, not separate EmotionAnalyzer)
  */
 
-import { ConversationMemory, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo } from './ConversationMemory';
+import { ConversationMemory, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo, STARTING_BOT_EMOTION, STARTING_PERSON_EMOTION } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
 import { DISLIKE_LABEL, dislikeLabel, plainThing } from './PersonalInfoRules';
@@ -84,6 +84,8 @@ export class PersistentMemory extends ConversationMemory {
     private readonly waitingForRead = new Map<string, { botId: string; userUuid: string }>();
     private readonly reading = new Map<string, Promise<void>>();
     private readAgainTimer: NodeJS.Timeout | null = null;
+    /** Saves that waited and are on their way: a flush waits for them, nothing else does. */
+    private readonly sendingWaiting = new Set<Promise<void>>();
     private static readonly READ_AGAIN_MS = 30 * 1000;
     private forgetQueue: ForgetQueueStore | null = null;
     /** What the shared store is known to hold, by entry name (as the JSON written), so each write sends only what changed. */
@@ -1104,18 +1106,20 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /** One save to Orbit, held to every Forget: the copy stays within a Forget's reach until it has gone. */
-    private send(botId: string, userUuid: string, memory: BotPlayerMemory, saveType: 'periodic' | 'immediate'): Promise<void> {
+    private send(botId: string, userUuid: string, memory: BotPlayerMemory, saveType: 'periodic' | 'immediate'): Promise<boolean> {
         // A save is the memory's own work, not the turn's that led to it: its answer may carry a Forget for anybody
         return ConversationMemory.outsideTurns(() => this.sendNow(botId, userUuid, memory, saveType));
     }
 
-    private async sendNow(botId: string, userUuid: string, memory: BotPlayerMemory, saveType: 'periodic' | 'immediate'): Promise<void> {
+    /** False only when Orbit was asked and did not take it. */
+    private async sendNow(botId: string, userUuid: string, memory: BotPlayerMemory, saveType: 'periodic' | 'immediate'): Promise<boolean> {
         // Begun without what Orbit holds, this would replace it: the save waits until that has been read
         if (this.unread.has(botId)) {
             this.waitingForRead.set(savedKey(botId, userUuid), { botId, userUuid });
             await this.readAgain(botId);
-            return;
+            return true;
         }
+        let taken = true;
         const saving = { botId, userUuid, memory };
         this.beingSaved.add(saving);
         try {
@@ -1123,7 +1127,11 @@ export class PersistentMemory extends ConversationMemory {
                 await this.reportUnreportedForgets(botId);
                 // A Forget of the whole person that came while Orbit was being told is not written over by what this save holds
                 if (!stands()) return;
-                if (!(await this.memoryStorage.saveMemory(botId, memory, saveType, stands))) return;
+                if (!(await this.memoryStorage.saveMemory(botId, memory, saveType, stands))) {
+                    // Not sent because it was forgotten meanwhile is not a refusal
+                    taken = !stands();
+                    return;
+                }
 
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                     console.log(`[PersistentMemory] Saved memory (${saveType}) for bot ${botId}, player ${memory.playerId}`);
@@ -1132,6 +1140,7 @@ export class PersistentMemory extends ConversationMemory {
         } finally {
             this.beingSaved.delete(saving);
         }
+        return taken;
     }
 
     /**
@@ -1477,7 +1486,12 @@ export class PersistentMemory extends ConversationMemory {
      * Flush all pending saves (for shutdown)
      */
     async flushAllPendingSaves(): Promise<void> {
-        const promises: Promise<void>[] = [...new Set([...this.waitingForRead.values()].map((waiting) => waiting.botId))].map((botId) => this.readAgain(botId));
+        const promises: Promise<void>[] = [...new Set([...this.waitingForRead.values()].map((waiting) => waiting.botId))].map(async (botId) => {
+            if (this.unread.has(botId)) await this.readAgain(botId);
+            else this.startWaiting(botId);
+            await Promise.all(this.sendingWaiting);
+        });
+        promises.push(...this.sendingWaiting);
 
         for (const [key, memory] of this.pendingSaves.entries()) {
             const [botId, playerIdStr] = key.split('_');
@@ -1586,7 +1600,8 @@ export class PersistentMemory extends ConversationMemory {
             throw error;
         }
         this.readOnce.add(botId);
-        if (this.unread.delete(botId)) await this.sendWaiting(botId);
+        // Not waited for: the reply that asked for this read, and other bots' reads, must not wait on a save
+        if (this.unread.delete(botId)) this.startWaiting(botId);
     }
 
     /** One more read for a bot that has none yet, shared by all who ask while it is under way. */
@@ -1602,8 +1617,12 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     private armReadAgain(): void {
-        if (this.readAgainTimer || this.unread.size === 0) return;
+        if (this.readAgainTimer || (this.unread.size === 0 && this.waitingForRead.size === 0)) return;
         this.readAgainTimer = setTimeout(() => {
+            // Read, but Orbit did not take what waited: sent again
+            for (const botId of new Set([...this.waitingForRead.values()].map((waiting) => waiting.botId))) {
+                if (!this.unread.has(botId)) ConversationMemory.outsideTurns(() => this.startWaiting(botId));
+            }
             void Promise.all([...this.unread].map((botId) => ConversationMemory.outsideTurns(() => this.readAgain(botId)))).then(() => {
                 this.readAgainTimer = null;
                 this.armReadAgain();
@@ -1646,6 +1665,8 @@ export class PersistentMemory extends ConversationMemory {
             ...[...then.facts.keys()].filter((label) => !facts.some(([kept]) => kept === label)).map((label) => `fact:${label}`),
         ]);
         const standing = <T>(stamps: Record<string, T> | undefined) => Object.fromEntries(Object.entries(stamps ?? {}).filter(([key]) => !gone.has(key)));
+        // Where something was said goes with what stands: a thing said since takes its own place or none, never the older one's
+        const earlier = Object.fromEntries(Object.entries(standing(then.heard)).filter(([key]) => !(key in (now.drawnFrom ?? {}))));
         const preferences = [...new Set([...likes, ...(now.preferences ?? [])])];
         memory.personalInfo = {
             ...now,
@@ -1655,7 +1676,7 @@ export class PersistentMemory extends ConversationMemory {
             facts: new Map([...facts, ...now.facts]),
             lastInfoUpdate: Math.max(now.lastInfoUpdate || 0, then.lastInfoUpdate || 0),
             ...(then.heard || now.heard
-                ? { heard: Object.fromEntries(Object.entries({ ...standing(then.heard), ...now.heard }).map(([key, stamp]) => [key, copyHeard(stamp)!])) }
+                ? { heard: Object.fromEntries(Object.entries({ ...earlier, ...now.heard }).map(([key, stamp]) => [key, copyHeard(stamp)!])) }
                 : {}),
             ...(then.drawnFrom || now.drawnFrom ? { drawnFrom: { ...standing(then.drawnFrom), ...now.drawnFrom } } : {}),
         };
@@ -1668,12 +1689,26 @@ export class PersistentMemory extends ConversationMemory {
             lastMet: Math.max(memory.relationship.lastMet, saved.relationship.lastMet),
             importantEvents: [...new Map(events.map((event) => [JSON.stringify(event), { ...event }])).values()],
         };
-        // Feelings built over time stand; a wound from since is added to them
+        // Feelings built over time stand; what changed them since, from where a blank begins, and any new wound are added to them
         const wounds = [...saved.emotions.wounds, ...memory.emotions.wounds];
+        let felt = false;
+        const since = <T extends object>(had: T, has: T, start: T): T => {
+            const out = { ...had } as Record<string, number>;
+            for (const [feeling, from] of Object.entries(start as Record<string, number>)) {
+                const change = ((has as Record<string, number>)[feeling] ?? from) - from;
+                if (change === 0) continue;
+                felt = true;
+                out[feeling] = Math.min(100, Math.max(0, (out[feeling] ?? from) + change));
+            }
+            return out as T;
+        };
+        const botEmotion = since(saved.emotions.botEmotion, memory.emotions.botEmotion, STARTING_BOT_EMOTION);
+        const personEmotion = since(saved.emotions.personEmotion, memory.emotions.personEmotion, STARTING_PERSON_EMOTION);
         memory.emotions = {
             ...saved.emotions,
-            botEmotion: { ...saved.emotions.botEmotion },
-            personEmotion: { ...saved.emotions.personEmotion },
+            botEmotion,
+            personEmotion,
+            ...(felt ? { lastEmotionUpdate: memory.emotions.lastEmotionUpdate } : {}),
             wounds: [...new Map(wounds.map((wound) => [JSON.stringify(wound), { ...wound }])).values()],
         };
         memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, saved.conversationHistory ?? [], max);
@@ -1681,6 +1716,13 @@ export class PersistentMemory extends ConversationMemory {
         memory.playerName = memory.playerName || saved.playerName;
         memory.userId = memory.userId || saved.userId;
         memory.createdAt = Math.min(memory.createdAt, saved.createdAt);
+    }
+
+    private startWaiting(botId: string): void {
+        const sending: Promise<void> = this.sendWaiting(botId)
+            .catch((error: unknown) => console.error(`[PersistentMemory] Could not send the saves that waited for bot ${botId}: ${error instanceof Error ? error.message : 'unknown error'}`))
+            .finally(() => this.sendingWaiting.delete(sending));
+        this.sendingWaiting.add(sending);
     }
 
     /** The saves that waited go out now, each from the freshest copy of its person with what every copy of theirs holds. */
@@ -1698,7 +1740,12 @@ export class PersistentMemory extends ConversationMemory {
             for (const other of copies) {
                 if (other !== freshest) memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, other.conversationHistory, this.historyLimit(botId));
             }
-            sends.push(this.send(botId, waiting.userUuid, memory, 'periodic'));
+            // Held until Orbit takes it
+            const held = () => {
+                this.waitingForRead.set(key, waiting);
+                this.armReadAgain();
+            };
+            sends.push(this.send(botId, waiting.userUuid, memory, 'periodic').then((taken) => (taken ? undefined : held()), held));
         }
         await Promise.allSettled(sends);
     }

@@ -133,6 +133,67 @@ describe('PersistentMemory: saved memories that could not be read', () => {
         expect([...info.facts.values()]).toEqual(['Miso', 'tea']);
     });
 
+    it('keeps what was felt while waiting, on top of what was built before', async () => {
+        annaSays('hi');
+        const held = memory.getMemory(BOT, NUMBER)!;
+        held.emotions.botEmotion.familiarity = 2;
+        held.emotions.personEmotion.happiness = 70;
+        away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+
+        const last = saved.at(-1)!;
+        expect(last.emotions.botEmotion.familiarity).toBe(82);
+        expect(last.emotions.personEmotion.happiness).toBe(60);
+        expect(last.emotions.botEmotion.trust).toBe(60);
+    });
+
+    it('does not give a name said since to those who heard the older one', async () => {
+        const heard = { place: 'bubble', with: ['sara'] };
+        vi.mocked(memory.getMemoryStorage().loadMemories).mockImplementation(async () => {
+            if (away) throw new Error('Orbit is away');
+            const one = before();
+            one.personalInfo.heard = { name: heard, 'fact:cat': heard } as never;
+            return [one];
+        });
+        annaSays('hi');
+        const info = memory.getMemory(BOT, NUMBER)!.personalInfo;
+        info.name = 'Beth';
+        info.drawnFrom = { name: 5000 };
+        away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+
+        const last = saved.at(-1)!.personalInfo;
+        expect(last.name).toBe('Beth');
+        expect(last.heard?.name).toBeUndefined();
+        expect(last.heard?.['fact:cat']).toBeDefined();
+    });
+
+    it('tries a save that waited again until Orbit takes it', async () => {
+        const save = vi.mocked(memory.getMemoryStorage().saveMemory);
+        annaSays('hi');
+        await vi.advanceTimersByTimeAsync(31_000);
+        save.mockResolvedValueOnce(false);
+        away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(save).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(31_000);
+
+        expect(save).toHaveBeenCalledTimes(2);
+        bothHeld();
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(save).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not hold the read, or another try, for a save that is never answered', async () => {
+        annaSays('hi');
+        await vi.advanceTimersByTimeAsync(31_000);
+        vi.mocked(memory.getMemoryStorage().saveMemory).mockImplementation(() => new Promise<boolean>(() => undefined));
+        away = false;
+
+        await expect(memory.loadMemories(BOT)).resolves.toBeUndefined();
+    });
+
     it('undoes nothing from since for a bot read before, whose later read failed', async () => {
         away = false;
         await memory.loadMemories(BOT);

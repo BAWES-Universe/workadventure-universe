@@ -17,6 +17,8 @@ const PERMANENT_REFUSALS = new Set([410, 422]);
 
 /** A Brick with many people has a big answer, so this is longer than for the small calls below. */
 const LOAD_TIMEOUT_MS = 30_000;
+/** A save that is never answered is tried again, and whoever waits for it is let go. */
+const SAVE_TIMEOUT_MS = 30_000;
 
 /** A failed save in words, without the request it carried. */
 function describeSaveError(error: unknown): string {
@@ -171,6 +173,7 @@ export class MemoryStorage {
                             'Content-Type': 'application/json',
                             ...SAVED_IDS_HEADERS,
                         },
+                        timeout: SAVE_TIMEOUT_MS,
                     }
                 );
                 this.applyForgetNotice(botId, response?.data?.forget);
@@ -334,11 +337,8 @@ export class MemoryStorage {
             // Orbit restarts) says nothing about what is saved, and taken as "nobody" it would have the next save replace it.
             throw new Error(`No memories in the answer for bot ${botId} (status ${response.status})`);
         } catch (error: any) {
-            if (error.response) {
-                console.error(`[MemoryStorage] Admin API error loading memories for bot ${botId}: status=${error.response.status}, body=${JSON.stringify(error.response.data || '')}`);
-            } else {
-                console.error('[MemoryStorage] Error loading memories:', error.message);
-            }
+            // Status and message only: the body of an answer may hold what a bot remembers, or whatever a proxy put on its page
+            console.error(`[MemoryStorage] Could not load memories for bot ${botId}: ${describeSaveError(error)}`);
             throw error;
         }
     }
