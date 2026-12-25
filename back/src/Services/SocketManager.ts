@@ -1149,6 +1149,10 @@ export class SocketManager {
 
         const recipients = room.getUsersByUuid(recipientUuid);
         if (recipients.size === 0) {
+            // Turning away names whoever may not be there, a Brick that is already gone included: nothing to report
+            if (errorScreen) {
+                return;
+            }
             console.error(
                 "In banUser, could not find user with id '" +
                     recipientUuid +

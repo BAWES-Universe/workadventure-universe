@@ -121,7 +121,7 @@ export function groupUniverses(
         const restricted = names?.restricted === true;
         universe.rooms.push({
             url: restricted ? "" : getRoomClickableUrl(roomUrl, baseUrl),
-            name: names?.roomName || roomSlug || path,
+            name: names?.roomName || (restricted ? "A room" : roomSlug || path),
             world: names?.worldName || worldSlug,
             people: details.people,
             bots: details.bots,

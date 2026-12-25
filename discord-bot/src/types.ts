@@ -25,6 +25,12 @@ export interface RoomMetadata {
     restricted?: boolean;
 }
 
+/**
+ * Stands in when the lookup failed: nothing is known about the room, so it is treated as one kept to chosen roles,
+ * with no names to show. (A room Orbit does not have is another answer: it has no rule, and its address stands in.)
+ */
+export const UNAVAILABLE_ROOM: RoomMetadata = { universeName: "", worldName: "", roomName: "", restricted: true };
+
 export interface UserCacheEntry {
     name: string;
     roomId: string;

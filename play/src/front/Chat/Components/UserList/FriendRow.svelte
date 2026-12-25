@@ -56,7 +56,8 @@
     $: session = entry.session;
     $: canReach = online && !!session && !entry.locationUnknown;
     $: canWalk = canReach && entry.group === "here";
-    $: canGo = canReach && entry.group !== "here";
+    // No address: a room kept to chosen roles this person does not hold
+    $: canGo = canReach && !!session?.playUri && entry.group !== "here";
     $: canMessage = isMatrixChatEnabled && !!friend.chatId;
     $: canRing = online;
     $: ring = ringLine($outgoingRingsStore.get(friend.uuid), $ringClockStore, RING_MS);
@@ -65,7 +66,9 @@
     // Their other tabs, by room: the session to reach them at can come from the world's list, not from presence.
     $: otherSessions =
         !entry.locationUnknown && !presenceUnavailable
-            ? (friend.presence?.sessions ?? []).filter((s) => s.playUri !== session?.playUri)
+            ? (friend.presence?.sessions ?? []).filter(
+                  (s) => s !== session && !(s.playUri !== "" && s.playUri === session?.playUri)
+              )
             : [];
     let sessionsOpen = false;
 
@@ -246,14 +249,16 @@
                         aria-hidden="true"
                     />
                     <span class="min-w-0 flex-auto truncate">{placeOf(other, "otherWorlds")}</span>
-                    <button
-                        type="button"
-                        class="u-cta-secondary m-0 flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold"
-                        on:click={() => go(other)}
-                    >
-                        <IconDoorIn font-size="14" />
-                        {$LL.chat.friends.go()}
-                    </button>
+                    {#if other.playUri}
+                        <button
+                            type="button"
+                            class="u-cta-secondary m-0 flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold"
+                            on:click={() => go(other)}
+                        >
+                            <IconDoorIn font-size="14" />
+                            {$LL.chat.friends.go()}
+                        </button>
+                    {/if}
                 </li>
             {/each}
         </ul>

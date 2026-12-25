@@ -1,4 +1,5 @@
 import axios, { AxiosError } from "axios";
+import { UNAVAILABLE_ROOM } from "../types";
 import type { RoomDetailsMap, RoomMetadata, RoomStats } from "../types";
 
 export class RoomDiscovery {
@@ -160,13 +161,14 @@ export class RoomDiscovery {
         } catch (error) {
             if (axios.isAxiosError(error)) {
                 // Don't log 404s as errors - room might not exist in database yet
-                if (error.response?.status !== 404) {
-                    console.error(`Failed to fetch room metadata: ${error.message}`);
+                if (error.response?.status === 404) {
+                    return null;
                 }
+                console.error(`Failed to fetch room metadata: ${error.message}`);
             } else {
                 console.error("Unexpected error fetching room metadata:", error);
             }
-            return null;
+            return UNAVAILABLE_ROOM;
         }
     }
 }

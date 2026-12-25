@@ -137,7 +137,7 @@ export class SocketManager implements ZoneEventListener {
 
     public readonly friendsPresence = new FriendsPresence<Socket>({
         send: (socket, friendsUpdateMessage) => this.sendFriendsUpdate(socket, friendsUpdateMessage),
-        lookupPlaces: (playUris) => friendsService.getPlaces(playUris),
+        lookupPlaces: (playUris, viewerUuid) => friendsService.getPlaces(playUris, viewerUuid),
     });
     public readonly friendsRings = new FriendsRings<Socket>({
         send: (socket, friendsUpdateMessage) => this.sendFriendsUpdate(socket, friendsUpdateMessage),
@@ -1544,7 +1544,7 @@ export class SocketManager implements ZoneEventListener {
                 .withoutUnlinked(load, userUuid, list.friends)
                 .map((friend) => ({ uuid: friend.uuid, shareLocation: friend.shareLocation }));
             this.friendsPresence.watch(client, watches);
-            const presences = await this.friendsPresence.presencesOf(watches);
+            const presences = await this.friendsPresence.presencesOf(watches, userUuid);
             // Looking up room names takes a moment: someone may have been blocked or removed meanwhile.
             const friends = this.friendsPresence.withoutUnlinked(load, userUuid, list.friends);
             return {

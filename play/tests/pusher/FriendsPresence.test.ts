@@ -405,6 +405,41 @@ describe("FriendsPresence", () => {
         expect(lookupPlaces.mock.calls.map((call) => call[0].length)).toEqual([50, 50, 20]);
     });
 
+    it("gives a room kept to chosen roles its name and address only to those who may go in", async () => {
+        const kept: FriendPlace = { universe: "Acme", world: "Office", room: "Private room", restricted: true };
+        const lookup = vi.fn((uris: string[], viewerUuid?: string) =>
+            Promise.resolve(
+                Object.fromEntries(
+                    uris.map((uri) => [
+                        uri,
+                        viewerUuid === "carol" ? { ...kept, room: "Finance", restricted: false } : kept,
+                    ])
+                )
+            )
+        );
+        const { presence, sent } = setup(lookup);
+        const bob = new FakeSocket("bob");
+        const carol = new FakeSocket("carol");
+        presence.watch(bob, [{ uuid: "alice", shareLocation: true }]);
+        presence.watch(carol, [{ uuid: "alice", shareLocation: true }]);
+        presence.track(new FakeSocket("alice", ROOM_A, { roomName: "Finance" }));
+        await vi.advanceTimersByTimeAsync(600);
+
+        expect(presencesSentTo(sent, bob).at(-1)?.presence?.sessions[0]).toMatchObject({
+            playUri: "",
+            roomName: "Private room",
+        });
+        expect(presencesSentTo(sent, carol).at(-1)?.presence?.sessions[0]).toMatchObject({
+            playUri: ROOM_A,
+            roomName: "Finance",
+        });
+
+        const listed = async (viewer: string) =>
+            (await presence.presencesOf([{ uuid: "alice", shareLocation: true }], viewer)).get("alice")?.sessions[0];
+        expect(await listed("bob")).toMatchObject({ playUri: "", roomName: "Private room" });
+        expect(await listed("carol")).toMatchObject({ playUri: ROOM_A, roomName: "Finance" });
+    });
+
     it("sends the tab's room name when the lookup fails", async () => {
         const { presence, sent } = setup(vi.fn(() => Promise.reject(new Error("Orbit is down"))));
         vi.spyOn(console, "warn").mockImplementation(() => {});

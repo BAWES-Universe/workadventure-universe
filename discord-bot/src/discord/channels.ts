@@ -90,7 +90,9 @@ export function createJoinMessage(
     // Use metadata if available, otherwise fallback to path
     let locationText: string;
     if (roomMetadata) {
-        locationText = `in **${roomMetadata.roomName}** in **${roomMetadata.worldName}** at **${roomMetadata.universeName}**`;
+        locationText = roomMetadata.roomName
+            ? `in **${roomMetadata.roomName}** in **${roomMetadata.worldName}** at **${roomMetadata.universeName}**`
+            : "in a room";
     } else {
         // Fallback to path format
         locationText = `\`${roomPath}\``;
@@ -173,7 +175,9 @@ export function createLeaveMessage(
     // Use metadata if available, otherwise fallback to path
     let locationText: string;
     if (roomMetadata) {
-        locationText = `left **${roomMetadata.roomName}** in **${roomMetadata.worldName}** at **${roomMetadata.universeName}**`;
+        locationText = roomMetadata.roomName
+            ? `left **${roomMetadata.roomName}** in **${roomMetadata.worldName}** at **${roomMetadata.universeName}**`
+            : "left a room";
     } else {
         // Fallback to path format
         locationText = `left \`${roomPath}\``;
