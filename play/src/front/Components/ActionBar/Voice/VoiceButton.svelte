@@ -47,7 +47,9 @@
     $: bot = shownBot;
 
     $: blocked = bot ? $soundBlockedStore.has(bot.spaceUserId) : false;
-    $: state = bot ? voiceButtonState($voiceChoiceStore, bot.state, blocked) : "talk";
+    // A call's bot is here only while its sound is held back (#2004), whatever the saved choice is
+    $: inCall = view?.call === true;
+    $: state = !bot ? "talk" : inCall ? "tap_to_hear" : voiceButtonState($voiceChoiceStore, bot.state, blocked);
     $: botName = bot?.name ?? "";
     $: label =
         state === "talk"
@@ -68,7 +70,7 @@
     // ---- listening in a group (round 8) ----
 
     /** What the bot hears of you in the group, when there is anything to say and its voice is on: "" otherwise, as today. */
-    $: listening = bot && bot.state === "on" ? bot.listening : "";
+    $: listening = bot && !inCall && bot.state === "on" ? bot.listening : "";
     $: listenLimited = bot?.listeningReason === "limit";
     /** The folded look: the ring while it listens, a waiting ring while a change is not confirmed, mic or mic-off on top. */
     $: ring =
@@ -215,6 +217,12 @@
     function onTap() {
         pressing = false;
         if (!bot) return;
+        // A call has nothing to choose here: the tap plays its sound
+        if (inCall) {
+            open = false;
+            resumeBotSound(bot.spaceUserId);
+            return;
+        }
         if (OPENING_TAP_RESUMES_SOUND && state === "tap_to_hear" && !open) resumeBotSound(bot.spaceUserId);
         open = !open;
         if (open) {
@@ -255,7 +263,7 @@
         bind:this={wrap}
         style:padding-top={barExtra ? `${barExtra}px` : undefined}
     >
-        {#if open && bot && view}
+        {#if open && bot && view && !inCall}
             <div class="menu-anchor" style:--voice-menu-max={menuMax ? `${menuMax}px` : undefined}>
                 <VoiceMenu
                     {bot}
@@ -273,8 +281,8 @@
             class:ring-on={ring === "on"}
             class:ring-wait={ring === "wait"}
             aria-label={name}
-            aria-haspopup="menu"
-            aria-expanded={open}
+            aria-haspopup={inCall ? undefined : "menu"}
+            aria-expanded={inCall ? undefined : open}
             tabindex={shown ? 0 : -1}
             disabled={!shown}
             data-testid="voice-button"

@@ -124,6 +124,11 @@ export interface ChatRoom {
      * Chats on the chat server have it; a bubble's refuses the words when no bubble is joined (nobody would hear them).
      */
     readonly sendMessageTracked?: (message: string, onNotSent?: () => void) => Promise<void>;
+    /**
+     * Words the person said in a call with the bot of this direct chat (game #2004), sent as their message. False, and
+     * nothing sent, when the chat is no longer the two of them alone.
+     */
+    readonly sendSpoken?: (words: string, turnId: string) => Promise<boolean>;
     /** Taps on a bot's card (#1657): sends only the card's id and revision and what was tapped. Direct messages with bots. */
     readonly answerBotAsk?: (ask: Pick<BotAsk, "id" | "revision">, tap: BotAskTap) => Promise<void>;
     readonly setTimelineAsRead: () => void;

@@ -13,7 +13,7 @@ import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
-import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
+import { parseEmotionsFromResponse, appendStreamedChunk, moodOf } from '../ai/EmotionParser';
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
@@ -130,6 +130,14 @@ export interface DmAttachment {
 }
 
 export interface DmReplyHooks {
+    /** This message was made from words the person said in a call: the stretch of speech it came from. */
+    spoken?: { turnId: string; words: string };
+    /** The message carries the mark of words said in a call, whether or not that call still hears it: what it says agrees to nothing (game #2004). */
+    outLoud?: boolean;
+    /** A later message of the person's is being answered together with this one. */
+    onMoreWords?: () => void;
+    /** Says an answer in the call: for a spoken line answered together with an earlier typed one, whose own reply knows of no call. */
+    sayAnswer?: (answer: DmReply) => Promise<void>;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
     /** `fromReview` is true when the reply so far was made from a file review's notes (the person's own file material): the chat sends it only while the room is still theirs alone. */
     onInterimMessage?: (text: string, fromReview?: boolean) => Promise<void>;
@@ -148,6 +156,13 @@ export interface DmReplyHooks {
     pointedArtifactIds?: string[];
     /** A line from the system about something the person did (a card they tapped), not words they typed: nothing is learned about them from it. */
     note?: boolean;
+    /**
+     * For a `note`: whether the request it carries on was said out loud in a call (game #2004), kept with whatever raised the line (the Connect offer, the approval
+     * card). Absent when nothing knows (a restart, an older card): that counts as spoken.
+     */
+    noteSpoken?: boolean;
+    /** When that was asked. A line carries a typed request only with this, and only while nothing was said out loud in the chat since. */
+    noteAskedAt?: number;
     /** The line is about the person's own file (a file card's result names it): the reply, and the history that keeps it, are held to the same room check as one made from a file review's notes. */
     namesFile?: boolean;
     /** The App the person just connected from a Brick's card (game #2001): the reply's steps line starts with "Connected {name}". */
@@ -165,6 +180,16 @@ export interface DmReplyHooks {
 
 export interface DmReply {
     text: string;
+    /** The turn was taken as said out loud (game #2004): kept with a Connect offer, so the line that carries on from it is taken the same way. */
+    askedOutLoud?: boolean;
+    /** With it: when the answer that offers the App was made. */
+    askedAt?: number;
+    /** How the bot feels as it says this (#1667), for the face on the call bar. */
+    mood?: string;
+    /** It was said in the person's live call: the chat shows the mic mark beside it. */
+    spokenInCall?: boolean;
+    /** Said in a call and waiting for the person's OK: what for, in one line (see CALL_ASK_KEY) */
+    callAsk?: string;
     /** Media the bot's tools produced, to send after the text. */
     media: PendingMedia[];
     /** The AI provider failed on this message, so there is no answer; the person can send it again. */
@@ -245,13 +270,23 @@ const RESTING_PROMPT =
     "in character and in the same language they wrote in, saying you can't talk right now and they can come back later. " +
     "Don't answer their question, and don't mention AI, settings or anyone who runs you.";
 
+/** What was asked before this process began counts as spoken: what was said in between is not known. */
+const STARTED_AT = Date.now();
+
+/** Whether this turn counts as said out loud (see `markSpoken`). */
+function spokenTurnOf(hooks: DmReplyHooks, typedStillStands: (askedAt: number) => boolean): boolean {
+    if (!hooks.note) return hooks.outLoud === true;
+    // The model carries on with what was asked last, which may be something said after the card went up
+    return hooks.noteSpoken !== false || hooks.noteAskedAt === undefined || !typedStillStands(hooks.noteAskedAt);
+}
+
 /** Chats whose last files are remembered for telling a message tried again from a new one. */
 const MAX_LAST_FILES = 500;
 
 export class DmReplyService extends BaseBehavior {
     private queues = new Map<string, Promise<unknown>>();
     /** Per chat, the words that wait behind the answer in progress, to be answered together once it is done. */
-    private waiting = new Map<string, { texts: string[]; pointed: string[]; note: boolean; starter: boolean; answer: Promise<DmReply | null> }>();
+    private waiting = new Map<string, { texts: string[]; pointed: string[]; note: boolean; starter: boolean; outLoud: boolean; noteSpoken: boolean; noteAskedAt?: number; saysItself: boolean; say?: (answer: DmReply) => Promise<void>; answer: Promise<DmReply | null>; moreWords?: () => void }>();
     /**
      * What a model reads of the files a guest sent the Brick for guests (plan v3 section 5): the same reading every bot does (the
      * text of each file, then the pictures for a model that sees them), from bytes the caller already read and checked. Nothing
@@ -364,8 +399,18 @@ export class DmReplyService extends BaseBehavior {
         // Nor is a starter they tapped (#1995): its answer is fixed words, which would leave what they typed unanswered
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
+        // Nor two system lines of which only one carries on something typed: one mark would cover both
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && this.countAlike(botId, person, waiting, hooks) && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
             waiting.texts.push(text);
+            // One answer covers them all: a spoken line among them makes the whole of it one that agrees to nothing
+            if (hooks.outLoud) waiting.outLoud = true;
+            // ... and so does a system line carrying on something said
+            if (waiting.note && hooks.noteSpoken !== false) waiting.noteSpoken = true;
+            // ... and one answer for several typed ones is only as fresh as the oldest
+            if (waiting.note) waiting.noteAskedAt = hooks.noteAskedAt === undefined || waiting.noteAskedAt === undefined ? undefined : Math.min(waiting.noteAskedAt, hooks.noteAskedAt);
+            // A line said in a call that waits behind typed ones is still answered out loud
+            if (!waiting.saysItself && hooks.sayAnswer) waiting.say = hooks.sayAnswer;
+            waiting.moreWords?.();
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
             return waiting.answer.then((reply) => ({
@@ -375,11 +420,17 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
+        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked, outLoud: !!hooks.outLoud, noteSpoken: !!hooks.note && hooks.noteSpoken !== false, noteAskedAt: hooks.noteAskedAt, saysItself: !!hooks.sayAnswer, moreWords: hooks.onMoreWords } as {
             texts: string[];
+            moreWords?: () => void;
             pointed: string[];
             note: boolean;
             starter: boolean;
+            outLoud: boolean;
+            noteSpoken: boolean;
+            noteAskedAt?: number;
+            saysItself: boolean;
+            say?: (answer: DmReply) => Promise<void>;
             answer: Promise<DmReply | null>;
         };
         const next = (previous ?? Promise.resolve())
@@ -387,7 +438,13 @@ export class DmReplyService extends BaseBehavior {
             .then(() => {
                 if (this.waiting.get(key) === batch) this.waiting.delete(key);
                 const pointedArtifactIds = [...new Set(batch.pointed)];
-                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, pointedArtifactIds.length ? { ...hooks, pointedArtifactIds } : hooks);
+                const merged = { ...hooks, ...(batch.outLoud ? { outLoud: true } : {}), ...(batch.noteSpoken ? { noteSpoken: true } : {}), noteAskedAt: batch.noteAskedAt };
+                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, pointedArtifactIds.length ? { ...merged, pointedArtifactIds } : merged);
+            })
+            .then(async (reply) => {
+                // Before the answer goes to the chat, which marks it as said
+                if (reply && batch.say) await batch.say(reply).catch(() => undefined);
+                return reply;
             });
         batch.answer = next.catch(() => null);
         // Words that come after a file wait behind the file, never in a batch from before it
@@ -509,6 +566,28 @@ export class DmReplyService extends BaseBehavior {
         this.loadedBots.add(botId);
     }
 
+    /** When each chat last heard words said out loud. Kept here by person, not on the chat's memory or player number, which can be dropped and read back from before them. */
+    private lastSpokenAt?: Map<string, number>;
+
+    /** Whether this turn counts as said out loud: a typed message or a tap clears it; a system line takes the mark kept with what raised it, unknown counting as spoken. */
+    private markSpoken(botId: string, playerId: number, person: DmPerson, hooks: DmReplyHooks): void {
+        const held = this.conversationMemory?.getMemory(botId, playerId);
+        const spoken = this.spokenTurn(botId, person, hooks);
+        if (held) held.dmSpoken = spoken;
+        // Only words said now are stamped: a system line counted as spoken for want of a mark says nothing about what was said
+        if (spoken && !hooks.note) (this.lastSpokenAt ??= new Map()).set(`${botId}|${person.matrixUserId}`, Date.now());
+    }
+
+    /** Whether a system line may be answered together with those waiting: both count as said, or both as typed. */
+    private countAlike(botId: string, person: DmPerson, waiting: { noteSpoken: boolean; noteAskedAt?: number }, hooks: DmReplyHooks): boolean {
+        if (!hooks.note) return true;
+        return this.spokenTurn(botId, person, hooks) === this.spokenTurn(botId, person, { note: true, noteSpoken: waiting.noteSpoken, noteAskedAt: waiting.noteAskedAt });
+    }
+
+    private spokenTurn(botId: string, person: DmPerson, hooks: DmReplyHooks): boolean {
+        return spokenTurnOf(hooks, (askedAt) => askedAt >= STARTED_AT && (this.lastSpokenAt?.get(`${botId}|${person.matrixUserId}`) ?? -1) < askedAt);
+    }
+
     private async replyNow(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null> {
         const config = await this.getBotConfig(botId);
         if (!config?.aiProviderRef || !this.aiService || !this.conversationMemory) return null;
@@ -530,6 +609,7 @@ export class DmReplyService extends BaseBehavior {
             if (Date.now() - lastMet > NEW_CONVERSATION_AFTER_MS) memory.startConversation(botId, playerId);
             // Their tap, not words they typed: nothing is learned about them from it
             memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
+            this.markSpoken(botId, playerId, person, hooks);
             if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
                 withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
             }
@@ -547,6 +627,7 @@ export class DmReplyService extends BaseBehavior {
             const offered = hooks.makeOffered;
             const admin = this.adminApiService;
             memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
+            this.markSpoken(botId, playerId, person, hooks);
             let said = false;
             const keepAs = (words: string) => () => {
                 if (said) return;
@@ -659,6 +740,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
+            this.markSpoken(botId, playerId, person, hooks);
             // Only this turn's reply: a card pointed at earlier is not pointed at again by the next message
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
@@ -798,12 +880,14 @@ export class DmReplyService extends BaseBehavior {
         }
 
         let replyText = '';
+        let replyMood: string | undefined;
         let askedForRoom = false;
         // A failure past the stream still stops the line, so it never spins on
         try {
             const responseTime = latency || Date.now() - startTime;
             const parsed = parseEmotionsFromResponse(fullMessage);
             replyText = parsed.cleanedResponse;
+            replyMood = moodOf(parsed.emotions);
             memory.updateEmotionsFromAI(
                 botId,
                 playerId,
@@ -984,6 +1068,7 @@ export class DmReplyService extends BaseBehavior {
         if (replyText.trim()) silent.keyFailure?.noticeFailed?.();
         return {
             text: replyText,
+            ...(replyMood ? { mood: replyMood } : {}),
             media,
             newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
@@ -1008,7 +1093,7 @@ export class DmReplyService extends BaseBehavior {
             ...(bricks.length ? { bricks } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
             ...(claimOffer ? { claimOffer } : {}),
-            ...(claimApp ? { claimApp } : {}),
+            ...(claimApp ? { claimApp, askedOutLoud: turnMemory?.dmSpoken ?? this.spokenTurn(botId, person, hooks), askedAt: Date.now() } : {}),
             ...(releaseOffer ? { releaseOffer } : {}),
             ...(releaseApp ? { releaseApp } : {}),
             ...(reportsDelivered ? { reportsDelivered } : {}),

@@ -52,7 +52,7 @@
     // bot only a Yes lets someone in
     $: ruleNames = (data?.rules ?? []).map((rule) => ruleName(rule, access.someone()));
     $: usingNames = (data?.rules ?? [])
-        .filter((rule) => rule.chat === "yes" || rule.dm === "yes" || rule.summon === "yes")
+        .filter((rule) => rule.chat === "yes" || rule.dm === "yes" || rule.call === "yes" || rule.summon === "yes")
         .map((rule) => ruleName(rule, access.someone()));
 
     function briefOf(permissions: BotPermissions | undefined, loadFailed: boolean, ruleNames: string[]): string {
@@ -154,6 +154,7 @@
             action: {
                 chat: access.actions.chat(),
                 dm: access.actions.dm(),
+                call: access.actions.call(),
                 summon: access.actions.summon(),
                 manage: access.actions.manage(),
                 change: access.actions.changeShort(),

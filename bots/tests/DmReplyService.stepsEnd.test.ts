@@ -156,6 +156,122 @@ describe('a line from the system about a card (CodeRabbit on #2209)', () => {
     });
 });
 
+describe('a line from the system after something said in a call (#2004)', () => {
+    const chat = async (extra: Record<string, unknown> = {}) => {
+        const dm = await service(async function* (): AsyncGenerator<Chunk> {
+            yield answer;
+        }, extra);
+        const held = () => (dm as any).conversationMemory.getMemory(BOT, (dm as any).playerIds.values().next().value);
+        const say = (text: string, hooks: Record<string, unknown> = {}) => (dm as any).replyNow(BOT, person, text, [], { roomId: '!room', ...hooks });
+        return { dm, say, spoken: () => held()?.dmSpoken };
+    };
+    const note = '[Gmail is connected now.]';
+
+    it('takes the mark kept with what raised it, not what was said or typed since', async () => {
+        const t = await chat();
+        await t.say('book me a hotel', { outLoud: true });
+        expect(t.spoken()).toBe(true);
+        await t.say('hello');
+        expect(t.spoken()).toBe(false);
+        // Raised for what was said, however long ago and whatever was typed since
+        await t.say(note, { note: true, noteSpoken: true });
+        expect(t.spoken()).toBe(true);
+        await t.say('go on');
+        expect(t.spoken()).toBe(false);
+    });
+
+    it('stays not spoken while the chat was only typed since the request', async () => {
+        const t = await chat();
+        await t.say('what time is it', { outLoud: true });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const noteAskedAt = Date.now();
+        await t.say('hello');
+        await t.say(note, { note: true, noteSpoken: false, noteAskedAt });
+        expect(t.spoken()).toBe(false);
+    });
+
+    it('is spoken when something was said after the typed request, whatever was typed since', async () => {
+        const t = await chat();
+        const noteAskedAt = Date.now();
+        await t.say('pay the invoice', { outLoud: true });
+        await t.say('hello');
+        await t.say(note, { note: true, noteSpoken: false, noteAskedAt });
+        expect(t.spoken()).toBe(true);
+    });
+
+    it('is spoken for a request from before this process began, or with no time kept', async () => {
+        const t = await chat();
+        await t.say(note, { note: true, noteSpoken: false, noteAskedAt: Date.now() - 60_000 });
+        expect(t.spoken()).toBe(true);
+        await t.say(note, { note: true, noteSpoken: false });
+        expect(t.spoken()).toBe(true);
+    });
+
+    it('still knows something was said after the chat’s memory was dropped', async () => {
+        const t = await chat();
+        const noteAskedAt = Date.now();
+        await t.say('pay the invoice', { outLoud: true });
+        (t.dm as any).conversationMemory = new (await import('../memory/ConversationMemory')).ConversationMemory();
+        await t.say(note, { note: true, noteSpoken: false, noteAskedAt });
+        expect(t.spoken()).toBe(true);
+    });
+
+    it('does not let a line of unknown origin make a newly typed request count as spoken', async () => {
+        const t = await chat();
+        const noteAskedAt = Date.now();
+        await t.say(note, { note: true });
+        await t.say(note, { note: true, noteSpoken: false, noteAskedAt });
+        expect(t.spoken()).toBe(false);
+    });
+
+    it('is spoken when nothing knows (a restart, an older card)', async () => {
+        const t = await chat();
+        await t.say(note, { note: true });
+        expect(t.spoken()).toBe(true);
+    });
+
+    it('answers typed system lines together, and never with one that carries on something said', async () => {
+        const t = await chat({ queues: new Map(), waiting: new Map() });
+        const note = (text: string, noteSpoken: boolean, noteAskedAt: number) => (t.dm as any).reply(BOT, person, text, [], { roomId: '!room', note: true, noteSpoken, noteAskedAt });
+        const at = Date.now();
+        const asked = () => ((t.dm as any).aiService.generateBotResponseStream as ReturnType<typeof vi.fn>).mock.calls.length;
+        await Promise.all([note('first ran', false, at), note('second ran', false, at), note('third ran', false, at)]);
+        expect(asked()).toBe(2);
+        expect(t.spoken()).toBe(false);
+        await Promise.all([note('fourth ran', false, at), note('fifth ran', false, at), note('sixth ran', true, at)]);
+        expect(asked()).toBe(5);
+        expect(t.spoken()).toBe(true);
+    });
+
+    it('keeps the line for a request typed after something said apart from the line for one typed before it', async () => {
+        const t = await chat({ queues: new Map(), waiting: new Map() });
+        const note = (text: string, noteAskedAt: number) => (t.dm as any).reply(BOT, person, text, [], { roomId: '!room', note: true, noteSpoken: false, noteAskedAt });
+        const before = Date.now();
+        await t.say('pay the invoice', { outLoud: true });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const after = Date.now();
+        const running = note('first ran', after);
+        const older = note('the older card ran', before);
+        const newer = note('the newer card ran', after);
+        await Promise.all([running, older, newer]);
+        expect(t.spoken()).toBe(false);
+        const asked = (t.dm as any).aiService.generateBotResponseStream as ReturnType<typeof vi.fn>;
+        expect(asked).toHaveBeenCalledTimes(4);
+    });
+
+    it.each([
+        ['See what I can do', { starter: 'ideas' }],
+        ['Make it', { makeOffered: { name: 'Chef', topic: 'cooking' } }],
+    ])('is cleared by a tap on "%s", which answers without a model', async (words, hooks) => {
+        const t = await chat({ getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p', brick: { isDefault: true, ownerId: 'uuid-alice' } }) });
+        await t.say('book me a hotel', { outLoud: true });
+        expect(t.spoken()).toBe(true);
+        const reply = await t.say(words, hooks);
+        expect(reply.text).toBeTruthy();
+        expect(t.spoken()).toBe(false);
+    });
+});
+
 describe('a line from the system about a card, when the reply is a repeat and is written again (CodeRabbit on #2209, pass 2)', () => {
     const retryInstructions = (dm: unknown) => ((dm as { regenerateOnRepetition: ReturnType<typeof vi.fn> }).regenerateOnRepetition.mock.calls[0] ?? [])[0]?.chatInstructions as string;
 

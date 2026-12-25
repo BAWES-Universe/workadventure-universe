@@ -13,6 +13,7 @@ import { SOMEONE_UNKNOWN } from '../memory/Heard';
 import type { WokaList } from '../matrix/wokaPicture';
 import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, VoiceLimits } from '../voice/VoiceSettings';
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
+import type { SpeechEvent } from '../voice/VoiceMeter';
 import { brickLimitFrom } from '../ai/BrickLimit';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
@@ -2875,6 +2876,28 @@ export class AdminApiService {
             timeout: timeoutMs,
         });
         return response.data;
+    }
+
+    /**
+     * Writes what live calls used into Orbit's books (POST /api/meter/events). Orbit writes each event once under its id and answers each one,
+     * so a bad event never hides a good one and a repeat adds nothing: True once Orbit answered (nothing is sent again), false when it could not
+     * be asked, refused the token, or failed. Never throws.
+     */
+    async recordMeterEvents(events: SpeechEvent[]): Promise<boolean> {
+        try {
+            const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/meter/events'), { events }, { headers: this.voiceHeaders(), timeout: 10_000, validateStatus: () => true });
+            if (response.status !== 200) return false;
+            // A turned-down event is not sent again (it would be turned down again): it is at least written here, so the books' gap can be seen
+            const results: unknown = (response.data as { results?: unknown } | undefined)?.results;
+            for (const result of Array.isArray(results) ? (results as Array<{ eventId?: string; status?: string; error?: string }>) : []) {
+                if (result?.status === 'invalid' || result?.status === 'unknown_bot' || result?.status === 'conflict') {
+                    console.warn(`[AdminApiService] Orbit did not book event ${result.eventId ?? '(no id)'}: ${result.status}${result.error ? ` (${result.error})` : ''}`);
+                }
+            }
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     /** Reserves one voice note before anything is paid. */

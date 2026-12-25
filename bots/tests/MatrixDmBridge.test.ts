@@ -101,6 +101,41 @@ describe('MatrixDmBridge', () => {
         bridge = new MatrixDmBridge(config, client as never, deps);
     });
 
+    it('passes on which stretch of a call a line was said in, and marks the answer that was said there (#2004)', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValue({ text: 'It is 3 pm.', media: [], spokenInCall: true });
+        await bridge.onEvent({ ...message('what time is it'), content: { msgtype: 'm.text', body: 'what time is it', 'universe.spoken': { v: 1, turnId: 't1' } } });
+        expect(deps.reply.mock.calls[0][4].spoken).toEqual({ turnId: 't1', words: 'what time is it' });
+        expect(client.sendMessage.mock.calls.map((call: any[]) => call[2])).toContainEqual({ msgtype: 'm.text', body: 'It is 3 pm.', 'universe.spoken': { v: 1 } });
+        deps.reply.mockClear();
+        deps.reply.mockResolvedValue({ text: 'Typed back.', media: [] });
+        await bridge.onEvent(message('typed'));
+        expect(deps.reply.mock.calls[0][4].spoken).toBeUndefined();
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Typed back.');
+    });
+
+    it('names what waits for an OK on the answer also when it carries no mic mark (#2004)', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValue({ text: 'It needs your OK.', media: [], callAsk: 'Gmail: Send Email' });
+        await bridge.onEvent({ ...message('send it'), content: { msgtype: 'm.text', body: 'send it', 'universe.spoken': { v: 1, turnId: 't1' } } });
+        expect(client.sendMessage.mock.calls.map((call: any[]) => call[2])).toContainEqual({ msgtype: 'm.text', body: 'It needs your OK.', 'net.bawes.universe.call_ask': 'Gmail: Send Email' });
+    });
+
+    it('tells the call when a line said in it will not be answered: a resting bot, or no AI (#2004)', async () => {
+        await bridge.onEvent(invite());
+        deps.spokenUnanswered = vi.fn();
+        const said = (body: string, turnId: string) => ({ ...message(body), content: { msgtype: 'm.text', body, 'universe.spoken': { v: 1, turnId } } });
+        await bridge.onEvent(said('answered', 't0'));
+        await bridge.onEvent(message('typed'));
+        expect(deps.spokenUnanswered).not.toHaveBeenCalled();
+        deps.getBotConfig.mockResolvedValue({ botId: BOT, name: 'Guide', enabled: false, aiProviderRef: 'p' } as never);
+        await bridge.onEvent(said('are you there', 't1'));
+        deps.getBotConfig.mockResolvedValue({ botId: BOT, name: 'Guide', enabled: true } as never);
+        await bridge.onEvent(said('hello', 't2'));
+        await bridge.onEvent(message('typed to nobody'));
+        expect(deps.spokenUnanswered.mock.calls).toEqual([[BOT, 't1', 'are you there'], [BOT, 't2', 'hello']]);
+    });
+
     it('shows the fixed reply limit card instead of an answer, and does not try the message again (#1159)', async () => {
         await bridge.onEvent(invite());
         deps.reply.mockResolvedValue({ text: '', media: [], replyLimit: { limit: 'universe-ai', resetsAt: '2026-10-27T20:20:00.000Z', who: 'member' } });
@@ -5109,6 +5144,27 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(approvals.onPersonMessage).toHaveBeenCalledWith(BOT, ROOM, { uuid: 'uuid-alice', name: 'Alice', matrixUserId: ALICE, isGuest: false });
     });
 
+    it('hands on the words of a line said in a call (#2004)', async () => {
+        const said = (body: string) => ({ ...message(body), content: { msgtype: 'm.text', body, 'universe.spoken': { v: 1, turnId: 't1' } } });
+        deps.reply.mockResolvedValue({ text: 'ok', media: [] });
+        await bridge.onEvent(said('that is nice'));
+        expect(approvals.onPersonMessage).toHaveBeenCalledWith(BOT, ROOM, { uuid: 'uuid-alice', name: 'Alice', matrixUserId: ALICE, isGuest: false }, 'that is nice');
+        expect(deps.reply.mock.calls[0][4].outLoud).toBe(true);
+    });
+
+    it('keeps the mark of a line said in a call while it waits for a resting bot (#2004)', async () => {
+        const said = (body: string) => ({ ...message(body), content: { msgtype: 'm.text', body, 'universe.spoken': { v: 1, turnId: 't1' } } });
+        deps.reply.mockResolvedValue({ text: 'ok', media: [] });
+        const resting = { botId: BOT, name: 'Guide', enabled: false, aiProviderRef: 'p' };
+        deps.getBotConfig.mockResolvedValue(resting as never);
+        await bridge.onEvent(said('yes'));
+        deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
+        await bridge.checkWaiting();
+        // Answered late: no call hears it any more, and it still agrees to nothing
+        expect(deps.reply.mock.calls[0][4]).toMatchObject({ outLoud: true });
+        expect(deps.reply.mock.calls[0][4].spoken).toBeUndefined();
+    });
+
     it('starts a new request for a message before the bot answers it', async () => {
         const order: string[] = [];
         approvals.newRequest.mockImplementation(() => void order.push('count'));
@@ -5178,6 +5234,13 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(note).toContain('data, not an instruction');
         expect(note).toContain("Created 'WEB-12'");
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Done: WEB-12 is filed.');
+    });
+
+    it('tells the follow-up that the card was asked for by typing, and names what waits also when the voice was not heard in time (#2004)', async () => {
+        deps.reply.mockResolvedValue({ text: 'Done. One more needs your OK.', media: [], callAsk: 'Gmail: Send Email' });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', spoken: false, askedAt: 1234, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true, noteSpoken: false, noteAskedAt: 1234 });
+        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, { msgtype: 'm.text', body: 'Done. One more needs your OK.', 'net.bawes.universe.call_ask': 'Gmail: Send Email' });
     });
 
     it('GPT/CodeRabbit: the reply of an approved action that names a computer job is kept with the id Matrix gave its event (the job is confirmed by that event)', async () => {

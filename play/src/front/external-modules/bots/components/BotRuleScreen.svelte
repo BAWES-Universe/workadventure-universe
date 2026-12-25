@@ -3,7 +3,7 @@
     // on its own. Default says what it comes to, so nobody has to guess what the role gives.
     import LL from "../../../../i18n/i18n-svelte";
     import { botPermissionsStore, removeRule, setRuleValue } from "../stores/BotPermissionsStore";
-    import { SHOWN_ACTIONS, defaultFor, ruleName, type RuleAction, type RuleValue } from "../accessModel";
+    import { EVERYONE_KEY, SHOWN_ACTIONS, defaultFor, ruleName, type RuleAction, type RuleValue } from "../accessModel";
     import PageSegment from "./page/PageSegment.svelte";
     import { IconUser } from "@wa-icons";
 
@@ -34,6 +34,8 @@
             ? access.actions.chat()
             : action === "dm"
             ? access.actions.dm()
+            : action === "call"
+            ? access.actions.call()
             : action === "summon"
             ? access.actions.summon()
             : action === "change"
@@ -48,6 +50,8 @@
             ? access.actions.chatHint()
             : action === "dm"
             ? access.actions.dmHint()
+            : action === "call"
+            ? access.actions.callHint()
             : action === "summon"
             ? access.actions.summonHint()
             : action === "change"
@@ -62,7 +66,14 @@
         if (!rule || !data) return "";
         const found = defaultFor(action, rule, data.roles);
         if (!found) return access.defaultPerson();
-        return found.allowed && found.from ? access.defaultYes({ from: found.from }) : access.defaultNo();
+        if (found.allowed && found.from) return access.defaultYes({ from: found.from });
+        if (action !== "call") return access.defaultNo();
+        // No role gives Call, but Everyone's row on this bot can: then Default is Yes for every role. Otherwise the line
+        // also says who can still call
+        const everyone = data.rules.find((r) => r.role?.key === EVERYONE_KEY && r.id !== rule.id);
+        return everyone?.role && everyone.call === "yes"
+            ? access.defaultYes({ from: everyone.role.name })
+            : access.callDefaultNo();
     }
 
     let removing = false;

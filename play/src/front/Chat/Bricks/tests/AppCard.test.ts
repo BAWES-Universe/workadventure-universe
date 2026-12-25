@@ -35,6 +35,11 @@ describe("a Brick's offer to connect an App, as the chat reads it", () => {
         expect(readAppOffer(BRICK, { msgtype: "m.text", body: "x" })).toBeUndefined();
     });
 
+    it("reads which card it is, and an older message without one (#2004)", () => {
+        expect(readAppOffer(BRICK, content({ ...raw, card: "txn-1" }))?.card).toBe("txn-1");
+        expect(readAppOffer(BRICK, content())?.card).toBeUndefined();
+    });
+
     it("reads which call connects it: ready-made, or listed, which is also what an older message means", () => {
         expect(readAppOffer(BRICK, content({ ...raw, connectKind: "readyMade" }))?.connectKind).toBe("readyMade");
         expect(readAppOffer(BRICK, content({ ...raw, connectKind: "listed" }))?.connectKind).toBe("listed");

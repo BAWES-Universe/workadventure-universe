@@ -1512,6 +1512,8 @@ const mapEditor: BaseTranslation = {
                         chatHint: "In this Brick's bubble on the map",
                         dm: "Direct messages",
                         dmHint: "One to one with this Brick, from anywhere. Needs sign-in",
+                        call: "Call",
+                        callHint: "Talk to this Brick out loud, from anywhere. Needs sign-in, and a Brick with a voice",
                         summon: "Summon",
                         summonHint: "Bring this Brick to you, anywhere in this Brick's room",
                         change: "Ask this Brick to create and edit in Apps",
@@ -1531,6 +1533,8 @@ const mapEditor: BaseTranslation = {
                     valueYes: "Yes",
                     defaultYes: "Default here means Yes, from {from:string}",
                     defaultNo: "Default here means No",
+                    callDefaultNo:
+                        "Default here means No, so only you and this Brick's managers can call. Voice, access and usage settings still apply",
                     defaultPerson: "Default here means what their roles give",
                     ruleFor: "{name:string}'s rules for {bot:string}",
                     remove: "Remove {name:string}",

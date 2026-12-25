@@ -30,6 +30,7 @@ import { derived, get, readable, writable } from "svelte/store";
 import type { MediaEventContent, MediaEventInfo } from "matrix-js-sdk/lib/@types/media";
 import { MapStore, SearchableArrayStore } from "@workadventure/store-utils";
 import { CARD_PICTURES_EVENT } from "@workadventure/shared-utils/src/ReplyCards";
+import { CALL_SPOKEN_KEY } from "@workadventure/shared-utils/src/Space/callSpaceName";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import type {
     ChatRoom,
@@ -1094,15 +1095,32 @@ export class MatrixChatRoom
      * The person connected an App from a Brick's card (#2001). No message of theirs goes with it: the event only tells the
      * Brick to carry on with what they asked, and to say what it may do with the App.
      */
-    async sendAppConnected(app: { app: string; name: string }): Promise<void> {
+    async sendAppConnected(app: { app: string; name: string; card?: string }): Promise<void> {
         await this.matrixRoom.client.sendEvent(
             this.matrixRoom.roomId,
             APP_CONNECTED_EVENT as never,
             {
                 app: app.app,
                 name: app.name,
+                ...(app.card ? { card: app.card } : {}),
             } as never
         );
+    }
+
+    /**
+     * Words the person said in a call with this chat's bot (game #2004): their message, marked so it shows the mic, and
+     * naming the stretch of speech so the bot server answers it out loud too. Spoken words go only into the chat of the
+     * two of them: with anyone else joined or invited, nothing is sent and the answer is false.
+     */
+    async sendSpoken(words: string, turnId: string): Promise<boolean> {
+        if (this.matrixRoom.getJoinedMemberCount() + this.matrixRoom.getInvitedMemberCount() !== 2) return false;
+        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
+            body: words,
+            msgtype: MsgType.Text,
+            formatted_body: words,
+            [CALL_SPOKEN_KEY]: { v: 1, turnId },
+        } as RoomMessageEventContent);
+        return true;
     }
 
     sendMessage(message: string) {

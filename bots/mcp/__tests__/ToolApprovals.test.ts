@@ -372,6 +372,29 @@ describe('showing the card', () => {
     });
 });
 
+describe('how a card asked for again is carried on (#2004)', () => {
+    it.each([
+        ['typed, then by voice', false, true],
+        ['by voice, then on a typed turn', true, false],
+    ])('stays spoken once asked by voice: %s', async (_name, first, second) => {
+        const { approvals, sent, outcomes } = setup();
+        await approvals.propose(input({ spoken: first }));
+        await approvals.propose(input({ spoken: second }));
+        expect(sent).toHaveLength(1);
+        await approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(outcomes[0]).toMatchObject({ spoken: true });
+    });
+
+    it('tells the tap’s own run when the card was asked for, so a card it raises in turn keeps that time', async () => {
+        const { approvals, run } = setup();
+        await approvals.propose(input({ spoken: false, askedAt: 5 }));
+        await approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect((run.mock.calls[0] as unknown[])[5]).toMatchObject({ spoken: false, askedAt: 5 });
+    });
+});
+
 describe('Create (approve)', () => {
     it('runs the saved call once, tells Orbit it succeeded, and puts what came back on the card', async () => {
         await s.approvals.propose(input());
@@ -379,7 +402,7 @@ describe('Create (approve)', () => {
         await settle();
         expect(s.run).toHaveBeenCalledTimes(1);
         // The call's id is the attempt's and the heading the saved action's: what an App on a connection is checked with (#2001)
-        expect(s.run).toHaveBeenCalledWith('b1', ENTRY, 'create_issue', ARGS, 'uuid-sara', { callId: 'att_act_1', heading: 'changesThings', afterCard: expect.any(Function) });
+        expect(s.run).toHaveBeenCalledWith('b1', ENTRY, 'create_issue', ARGS, 'uuid-sara', { callId: 'att_act_1', heading: 'changesThings', afterCard: expect.any(Function), askedAt: expect.any(Number) });
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'succeeded' }]);
         const edit = s.sent.at(-1)!.content;
         expect(edit['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card0' });
@@ -863,6 +886,34 @@ describe('typing something else', () => {
         expect(ended.map((card) => card.answer)).toEqual([{ typed: true }, { typed: true }]);
     });
 
+    it('leaves an approval card open for what is said in a call, a spoken yes included (#2004)', async () => {
+        await s.approvals.propose(input());
+        for (const words of ['Yes.', 'ok', 'Sounds good', 'Yes, send it', 'what time is it', 'تمام', 'نعم ارسله']) {
+            await s.approvals.onPersonMessage('b1', ROOM, SARA, words);
+        }
+        expect(s.orbit.actions.get('act_1')!.closedReason).not.toBe('superseded');
+        expect(s.run).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        'no', 'Nope, thanks.', 'Cancel that', "Don't send it", 'never mind', 'No, make it 3 pm', 'No, wait', 'Actually no', "Please don't", "I don't want that",
+        'Wait, send it to Ali instead', 'Change the time first', 'Not yet', 'Hold on', 'لا', 'لا ترسل', 'ألغِ', 'لا، خليها الساعة ٣', 'استنى', 'غيّر الوقت', 'بدل الساعة', 'ما أبي', 'ولا ترسله', 'لحظة',
+    ])('closes an approval card on "%s" said out loud, and runs nothing', async (words) => {
+        await s.approvals.propose(input());
+        await s.approvals.onPersonMessage('b1', ROOM, SARA, words);
+        expect(s.orbit.actions.get('act_1')!.closedReason).toBe('superseded');
+        expect(s.run).not.toHaveBeenCalled();
+    });
+
+    it('asks again, on a card, for a card that words said out loud raised on a tool that runs right away (#2004)', async () => {
+        s = setup({ verdict: { kind: 'run', heading: 'changesThings', policyRevision: 4, fingerprint: 'fp-1' } });
+        await s.approvals.propose({ ...input(), cardOnly: true, spoken: true });
+        await s.approvals.onPersonMessage('b1', ROOM, SARA, 'No, wait');
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 2, { action: 'reviewAgain' }));
+        expect(s.orbit.actions.get('act_2')!.status).toBe('waiting');
+        expect(s.run).not.toHaveBeenCalled();
+    });
+
     it('does not fold a repeated call into a card that is being closed because the person wrote again', async () => {
         await s.approvals.propose(input());
         const real = s.orbit.supersede.bind(s.orbit);
@@ -977,7 +1028,7 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
         await settle();
         expect(t.find).toHaveBeenCalledWith('b1', 'GMAIL_ADD_LABEL_TO_EMAIL', 'g1');
         expect(t.decide).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'GMAIL_ADD_LABEL_TO_EMAIL', serverId: 'g1', appName: 'Gmail', args: LABEL_ARGS }));
-        expect(t.run).toHaveBeenCalledWith('b1', LABEL_ENTRY, 'GMAIL_ADD_LABEL_TO_EMAIL', LABEL_ARGS, 'uuid-sara', { callId: 'att_act_1', heading: 'changesThings', afterCard: expect.any(Function) });
+        expect(t.run).toHaveBeenCalledWith('b1', LABEL_ENTRY, 'GMAIL_ADD_LABEL_TO_EMAIL', LABEL_ARGS, 'uuid-sara', { callId: 'att_act_1', heading: 'changesThings', afterCard: expect.any(Function), askedAt: expect.any(Number) });
     });
 
     it('runs nothing when the action was turned off since the card was shown', async () => {
@@ -1010,5 +1061,37 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
         expect(card.options.map((option) => option.id)).toEqual(['approve', 'decline']);
         expect(card.title).toBe('Add label to email and move to folder');
         expect(t.orbit.actions.get('act_1')!.rememberScope).toBeNull();
+    });
+});
+
+describe('the spoken mark stays with the card (game #2004)', () => {
+    /** Ask, tap "Approve", and read how the follow-up is told. */
+    async function ended(overrides: Partial<ProposeInput>, restarted = false) {
+        const t = setup();
+        await t.approvals.propose(input(overrides));
+        const card = field(t.sent[0].content);
+        if (restarted) (t.approvals as unknown as { cards: Map<string, unknown> }).cards.clear();
+        await t.approvals.handleTap('b1', ROOM, SARA, tap(card.id, card.revision, { action: 'decide', option: 'approve' }));
+        await settle();
+        return t.outcomes[0]?.spoken;
+    }
+
+    it('is not spoken for a card asked for by typing, and spoken for one asked for out loud', async () => {
+        expect(await ended({ spoken: false })).toBe(false);
+        expect(await ended({ spoken: true })).toBe(true);
+    });
+
+    it('counts as spoken when it is not known: a card from before a restart', async () => {
+        expect(await ended({ spoken: false }, true)).toBe(true);
+    });
+
+    it('turns spoken when the same waiting card is asked for again out loud', async () => {
+        const t = setup();
+        await t.approvals.propose(input({ spoken: false }));
+        await t.approvals.propose(input({ spoken: true }));
+        const card = field(t.sent[0].content);
+        await t.approvals.handleTap('b1', ROOM, SARA, tap(card.id, card.revision, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(t.outcomes[0]?.spoken).toBe(true);
     });
 });

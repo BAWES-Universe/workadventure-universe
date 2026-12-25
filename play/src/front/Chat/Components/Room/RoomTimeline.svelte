@@ -1607,7 +1607,7 @@
                 </div>
                 {#if partnerBotId !== undefined && $canCall && !$botCallStore}
                     <div class="flex h-12 w-12 shrink-0 items-center justify-center">
-                        <CallButton onCall={() => void startCallWith(partnerBotId, $roomName)} />
+                        <CallButton onCall={() => void startCallWith(partnerBotId, $roomName, room)} />
                     </div>
                 {/if}
                 {#if matrixRoom}

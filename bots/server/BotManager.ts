@@ -27,7 +27,7 @@ import * as Sentry from '@sentry/node';
 import { resolveWsUrl } from '../utils/resolveWsUrl';
 import { randomUUID } from 'crypto';
 import { BotCannotCallError, BotUnavailableError } from '../utils/summonErrors';
-import { callSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
+import { CALL_QUIET_MS, callSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 import { VisitingBrickBehavior } from '../behaviors/VisitingBrickBehavior';
 import { HomedBrickBehavior } from '../behaviors/HomedBrickBehavior';
 import { hasPlayersInRoom } from './roomOccupancy';
@@ -53,10 +53,20 @@ export interface BotInstance {
 interface LiveCall {
     client: BotClient;
     spaceName: string;
+    /** The account that called, as Orbit verified it: the person's direct messages with the bot find their call by it. */
+    account?: string;
     /** Which call this is, as its caller named it when it asked (the space's name carries it): an end request for another call leaves it alone. */
     callId: string;
     /** Hangs the call up if its caller never joins the space; cleared when they do, or when the call ends. */
     joinTimer?: ReturnType<typeof setTimeout>;
+    /** Looks at the call while it is on (see lookAtCall); cleared when it ends. */
+    watchTimer?: ReturnType<typeof setInterval>;
+    botId: string;
+    startedAt: number;
+    /** When Orbit was last asked whether this caller may call. */
+    checkedAt: number;
+    /** The direct chat of the caller with the bot, once a line said in the call has been in it. */
+    roomId?: string;
 }
 
 /**
@@ -64,10 +74,27 @@ interface LiveCall {
  * caller who closed the tab between asking and joining, or a script calling the route): never shown to anyone.
  */
 export const CALL_JOIN_DEADLINE_MS = 45_000;
+/**
+ * The server's own end of a quiet call, should the caller's game not end it: the same stretch, and a little longer so
+ * that in the ordinary case the game's end, with its line, comes first.
+ */
+export const CALL_QUIET_GRACE_MS = 30_000;
+/** How often a live call is looked at, and how often Orbit is asked again whether its caller may call. */
+export const CALL_WATCH_MS = 5_000;
+export const CALL_RECHECK_MS = 60_000;
+/** A card raised this long before the call began still counts as raised in it, as on the caller's bar. */
+const CALL_CARD_SLACK_MS = 60_000;
 
 const clearJoinTimer = (call: LiveCall): void => {
     if (call.joinTimer) clearTimeout(call.joinTimer);
     call.joinTimer = undefined;
+};
+
+/** The call is over: nothing of it looks or waits any more. */
+const clearCallTimers = (call: LiveCall): void => {
+    clearJoinTimer(call);
+    if (call.watchTimer) clearInterval(call.watchTimer);
+    call.watchTimer = undefined;
 };
 
 const callKey = (botId: string, callerUuid: string): string => `${botId}|${callerUuid}`;
@@ -606,8 +633,9 @@ export class BotManager {
         }
 
         try {
-            // Disconnect bot
-            await instance.client.disconnect();
+            // Disconnect bot. What its call still has to send to Orbit goes on in the background (the client keeps it for `BotClient.drained()`,
+            // which a shutdown waits for): a respawn, a visitor leaving or a room sync that despawned it must not be held up by it
+            void instance.client.disconnect().catch(() => undefined);
 
             // Unregister from bot registry
             await this.botRegistry.unassignBot(botId);
@@ -1252,7 +1280,15 @@ export class BotManager {
         }
     }
 
-    async startCall(botId: string, callerUuid: string, callId?: string): Promise<{ spaceName: string }> {
+    /** The live call this account has with this bot, if any. */
+    callOf(botId: string, account: string): { client: BotClient; spaceName: string } | undefined {
+        for (const [key, call] of this.calls) {
+            if (call.account === account && key.startsWith(callKey(botId, ''))) return call;
+        }
+        return undefined;
+    }
+
+    async startCall(botId: string, callerUuid: string, callId?: string, account?: string): Promise<{ spaceName: string }> {
         const key = callKey(botId, callerUuid);
         // Registered at once, before anything is awaited: a hang-up or a newer start cancels it
         const starting: { cancelled: boolean; callId?: string } = { cancelled: false, callId };
@@ -1263,7 +1299,10 @@ export class BotManager {
         if (starting.cancelled) throw new BotUnavailableError('The call was ended before it started');
         const cancelledError = () => new BotUnavailableError('The call was ended before it started');
         try {
-            return await this.startCallSetUp(botId, callerUuid, key, starting, cancelledError, callId ?? randomUUID());
+            const started = await this.startCallSetUp(botId, callerUuid, key, starting, cancelledError, callId ?? randomUUID());
+            const call = this.calls.get(key);
+            if (call?.spaceName === started.spaceName) call.account = account;
+            return started;
         } finally {
             if (this.startingCalls.get(key) === starting) this.startingCalls.delete(key);
         }
@@ -1289,27 +1328,32 @@ export class BotManager {
         const client = await this.buildClient(botId, config, { callOnly: true });
         // Hung up while it was being built: nothing was connected, so nothing is left to end
         if (starting.cancelled) throw cancelledError();
-        const call: LiveCall = { client, spaceName, callId };
+        const call: LiveCall = { client, spaceName, callId, botId, startedAt: Date.now(), checkedAt: Date.now() };
         // Two starts for the same person and bot can both be here: the one registered last wins, and the one that
         // was registered first (maybe already connected) is ended, so none is left running with no entry.
         // Registered before it connects: a later start for the same person ends this one instead of racing it.
         const previous = this.calls.get(key);
         this.calls.set(key, call);
         if (previous) {
-            clearJoinTimer(previous);
+            clearCallTimers(previous);
             await previous.client.endCall(previous.spaceName);
         }
         const hangUp = (): void => {
-            clearJoinTimer(call);
+            clearCallTimers(call);
             if (this.calls.get(key) === call) this.calls.delete(key);
             client.disconnect();
         };
         client.onDisconnect = () => {
-            clearJoinTimer(call);
+            clearCallTimers(call);
             if (this.calls.get(key) === call) this.calls.delete(key);
         };
         // The caller left the space (closed the tab, lost the connection): nobody is left to talk to
         client.onCallOver = hangUp;
+        client.callStillAllowed = async () => {
+            const allowed = await this.callerMayCall(call);
+            if (!allowed && this.calls.get(key) === call) await this.endLiveCall(key);
+            return allowed;
+        };
         // The caller is in the space (or was before the bot): the join deadline no longer applies
         let callerIn = false;
         client.onCallJoined = () => {
@@ -1332,6 +1376,10 @@ export class BotManager {
         } catch (error) {
             hangUp();
             throw error;
+        }
+        if (this.calls.get(key) === call) {
+            call.watchTimer = setInterval(() => void this.lookAtCall(key, call), CALL_WATCH_MS);
+            call.watchTimer.unref?.();
         }
         // A call nobody joins would stay open until this server restarts: hang up if the caller never comes
         if (!callerIn && this.calls.get(key) === call) {
@@ -1364,9 +1412,61 @@ export class BotManager {
         const call = this.calls.get(key);
         if (!call) return false;
         this.calls.delete(key);
-        clearJoinTimer(call);
+        clearCallTimers(call);
         await call.client.endCall(call.spaceName);
         return true;
+    }
+
+    /**
+     * A live call costs money for as long as the bot listens, so the server does not leave its end to the caller's game:
+     * it hangs up on a call gone quiet, and on a caller Orbit no longer lets call.
+     */
+    private async lookAtCall(key: string, call: LiveCall): Promise<void> {
+        try {
+            if (this.calls.get(key) !== call) return;
+            const quiet = call.client.callQuietFor(call.spaceName) >= CALL_QUIET_MS + CALL_QUIET_GRACE_MS;
+            // While a card raised in the call waits for the person's OK, the call is not quiet (as on their bar)
+            const waits = quiet && !!call.roomId && !!call.account && !!this.cardWaiting?.(call.botId, call.roomId, call.account, call.startedAt - CALL_CARD_SLACK_MS);
+            let over = quiet && !waits;
+            if (!over && Date.now() - call.checkedAt >= CALL_RECHECK_MS) {
+                call.checkedAt = Date.now();
+                over = !(await this.callerMayCall(call));
+            }
+            if (over && this.calls.get(key) === call) await this.endLiveCall(key);
+        } catch (error) {
+            console.warn(`[BotManager] Could not look at a live call of bot ${call.botId}:`, error instanceof Error ? error.message : error);
+        }
+    }
+
+    /** Orbit's "Call" rule, asked again for a call that is on. Only a no ends it: when Orbit cannot answer, its last answer stands. */
+    private async callerMayCall(call: LiveCall): Promise<boolean> {
+        if (!this.accessGate) return true;
+        const verdict = await this.accessGate.check(call.botId, 'call', { signedIn: !!call.account, identifier: call.account }, this.getBot(call.botId)?.getName());
+        return verdict.kind !== 'refused';
+    }
+
+    /** Whether a card waits for this person's OK or answer in that chat, raised since `since` (wired by the bot server). */
+    private cardWaiting?: (botId: string, roomId: string, account: string, since: number) => boolean;
+
+    setCallCards(cardWaiting: (botId: string, roomId: string, account: string, since: number) => boolean): void {
+        this.cardWaiting = cardWaiting;
+    }
+
+    /** The direct chat the live call of this account is written in. */
+    noteCallRoom(botId: string, account: string, roomId: string): void {
+        for (const call of this.calls.values()) if (call.botId === botId && call.account === account) call.roomId = roomId;
+    }
+
+    /** Ends this account's live call with the bot: the reply limit, or a line the bot will not answer. */
+    async hangUpCall(botId: string, account: string): Promise<void> {
+        for (const [key, call] of this.calls) if (call.botId === botId && call.account === account) await this.endLiveCall(key);
+    }
+
+    /** A line said in a call was refused before anyone was identified: the call that heard it ends. */
+    async hangUpHeard(botId: string, turnId: string, words: string): Promise<void> {
+        for (const [key, call] of this.calls) {
+            if (call.botId === botId && call.client.heardInCall(call.spaceName, turnId, words)) await this.endLiveCall(key);
+        }
     }
 
     /** How many calls are going on now. */
@@ -1959,13 +2059,23 @@ export class BotManager {
 
         for (const starting of this.startingCalls.values()) starting.cancelled = true;
         this.startingCalls.clear();
+        // What each call used is sent to Orbit before the server goes: the disconnects are waited for
+        const shutdownPromises: Promise<unknown>[] = [];
         for (const call of this.calls.values()) {
-            clearJoinTimer(call);
-            call.client.disconnect();
+            clearCallTimers(call);
+            shutdownPromises.push(Promise.resolve(call.client.disconnect()));
         }
         this.calls.clear();
-        const shutdownPromises = Array.from(this.bots.keys()).map(botId => this.despawnBot(botId));
-        await Promise.all(shutdownPromises);
+        for (const botId of this.bots.keys()) shutdownPromises.push(this.despawnBot(botId));
+        try {
+            // One that fails to leave (Redis down) does not stop the others, nor the wait for what they used
+            for (const result of await Promise.allSettled(shutdownPromises)) {
+                if (result.status === 'rejected') console.error('[BotManager] A bot did not shut down cleanly:', result.reason);
+            }
+        } finally {
+            // Bots that left their call just before (nothing holds them any more) may still be sending what it used
+            await BotClient.drained();
+        }
 
         // Clear room tracking
         this.roomsWithBots.clear();
