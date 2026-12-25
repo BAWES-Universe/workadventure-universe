@@ -1542,6 +1542,14 @@ export class BotApiService {
         });
     }
 
+    /** Opens a web address in the phone page, where the browser has no address bar for keys to reach. */
+    async openBrickAddress(brickId: string, address: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/phone`, {
+            method: "POST",
+            body: JSON.stringify({ open: address }),
+        });
+    }
+
     /** Which site the browser in the person's hands is on: `{ page: { host, secure } | null }`. Only reads. */
     async getBrickBrowserPage(brickId: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/browser`, {});

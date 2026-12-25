@@ -18,6 +18,7 @@
         readBrowserPage,
         showPhonePage,
         hidePhonePage,
+        openPhoneAddress,
     } from "./BrickComputerStore";
     import {
         canWatch,
@@ -41,6 +42,7 @@
         KEY_ESCAPE,
         KEY_TAB,
         keysForAddress,
+        webAddress,
     } from "./screenKeys";
     import { isHandheld, seenHint, markHintSeen, type ScreenHint } from "./screenDevice";
     import {
@@ -260,7 +262,24 @@
         editing = true;
         addressBox?.select();
     }
+    /** The phone page fills the screen, where the browser has no address bar for keys to reach: Orbit opens the address. */
+    function openOnPhonePage() {
+        const typed = address.trim();
+        const url = webAddress(typed);
+        addressBox?.blur();
+        if (!typed) return;
+        if (!url) {
+            warningMessageStore.addWarningMessage($LL.chat.brick.browser.notAnAddress());
+            return;
+        }
+        void openPhoneAddress(brick.id, url).then((opened) => {
+            if (gone) return;
+            if (!opened) warningMessageStore.addWarningMessage($LL.chat.brick.browser.openFailed());
+            readPageSoon();
+        });
+    }
     function goToAddress() {
+        if (pageAsked) return openOnPhonePage();
         // Not connected yet, or the connection dropped: what was typed stays for when it is back
         if (!screenLive) return;
         const strokes = keysForAddress(address);

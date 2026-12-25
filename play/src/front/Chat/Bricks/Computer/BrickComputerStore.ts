@@ -233,6 +233,17 @@ export async function hidePhonePage(brickId: string): Promise<void> {
     }
 }
 
+/** Opens an address in the phone page; false when it could not be. */
+export async function openPhoneAddress(brickId: string, address: string): Promise<boolean> {
+    try {
+        await botApiService.openBrickAddress(brickId, address);
+        return true;
+    } catch (error) {
+        console.warn("Could not open an address on a Brick's computer", error);
+        return false;
+    }
+}
+
 /** The site the browser in the person's hands is on; undefined when it could not be read, null when there is none to say. */
 export async function readBrowserPage(brickId: string): Promise<BrowserPage | null | undefined> {
     try {

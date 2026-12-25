@@ -1727,6 +1727,8 @@ const chat: BaseTranslation = {
             reload: "Refresh",
             address: "Address",
             addressPlaceholder: "Type an address",
+            notAnAddress: "Type a website address, like example.com.",
+            openFailed: "That address could not be opened.",
             secure: "Secure page",
             typingOn: "You're typing on {name}'s computer. {name} can get to anything on it.",
             keptHere:

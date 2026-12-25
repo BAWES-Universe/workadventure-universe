@@ -50,6 +50,18 @@ export function keysForAddress(address: string): KeyStroke[] {
     ];
 }
 
+/** What was typed as a web address: a site's name or a whole http(s) link. Null for anything else. */
+export function webAddress(typed: string): string | null {
+    const said = typed.trim();
+    const whole = /^https?:\/\//i.test(said) ? said : /^[^\s/:?#]+\.[^\s.]/.test(said) && !/\s/.test(said) ? `https://${said}` : null;
+    if (!whole) return null;
+    try {
+        return new URL(whole).href;
+    } catch {
+        return null;
+    }
+}
+
 /**
  * What the hidden box holds between keys: something to delete (a Backspace in an empty box reports nothing), ending in a space so the
  * keyboard does not autocorrect or capitalise what follows into it.

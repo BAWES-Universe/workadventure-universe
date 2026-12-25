@@ -652,6 +652,8 @@ const chat: DeepPartial<Translation["chat"]> = {
             reload: "تحديث",
             address: "العنوان",
             addressPlaceholder: "اكتب عنوانًا",
+            notAnAddress: "اكتب عنوان موقع، مثل example.com.",
+            openFailed: "تعذّر فتح هذا العنوان.",
             secure: "صفحة آمنة",
             typingOn: "أنت تكتب على كمبيوتر {name}. يمكن لـ{name} الوصول إلى أي شيء عليه.",
             keptHere:

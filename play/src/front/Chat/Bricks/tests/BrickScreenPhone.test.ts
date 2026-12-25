@@ -15,6 +15,7 @@ const game = vi.hoisted(() => ({
     showBrickPhonePage: vi.fn<(brickId: string, size: { width: number; height: number }) => Promise<unknown>>(),
     hideBrickPhonePage: vi.fn<(brickId: string) => Promise<unknown>>(),
     getBrickBrowserPage: vi.fn<(brickId: string) => Promise<unknown>>(),
+    openBrickAddress: vi.fn<(brickId: string, address: string) => Promise<unknown>>(),
 }));
 const viewer = vi.hoisted(() => ({
     mouse: vi.fn<(x: number, y: number, buttons: number) => void>(),
@@ -312,6 +313,26 @@ describe("a website as a phone page (items 26 and 27)", () => {
         room(390, 660);
     });
     afterEach(() => vi.restoreAllMocks());
+
+    it("an address typed over the phone page is opened by Orbit: no key reaches the website", async () => {
+        game.openBrickAddress.mockReset().mockResolvedValue({ opened: true });
+        await openOnPhone(MINE);
+        const box = find("brickScreenBrowserAddress") as HTMLInputElement;
+        const type = async (value: string) => {
+            box.dispatchEvent(new FocusEvent("focus"));
+            box.value = value;
+            box.dispatchEvent(new Event("input", { bubbles: true }));
+            box.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+            await settle();
+        };
+        viewer.key.mockClear();
+        await type("example.com/a");
+        expect(game.openBrickAddress).toHaveBeenCalledWith(BRICK, "https://example.com/a");
+        await type("how to bake bread");
+        expect(game.openBrickAddress).toHaveBeenCalledTimes(1);
+        expect(get(warningMessageStore)).not.toHaveLength(0);
+        expect(viewer.key).not.toHaveBeenCalled();
+    });
 
     it("in control: asks for the page at the size of the room, and Back to the whole screen turns it off", async () => {
         await openOnPhone(MINE);
