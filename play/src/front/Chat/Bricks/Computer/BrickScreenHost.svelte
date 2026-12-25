@@ -138,7 +138,7 @@
                 : undefined}
             data-testid="brickScreenHost"
         >
-            <BrickScreen brick={$brickScreenStore} onClose={closeBrickScreen} />
+            <BrickScreen brick={$brickScreenStore} onClose={closeBrickScreen} beside={!!beside} />
         </div>
     {/key}
 {/if}
