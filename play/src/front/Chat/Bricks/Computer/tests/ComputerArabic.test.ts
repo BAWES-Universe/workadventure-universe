@@ -8,11 +8,19 @@ import english from "../../../../../i18n/en-US/chat";
 // lacks shows in English.
 const placeholders = (text: string) =>
     Array.from(text.matchAll(/(?<!\{)\{([a-zA-Z]+)(?::[a-zA-Z]+)?\}(?!\})/g), (found) => found[1]).sort();
-type Computer = { brick: { computer: Record<string, string> } };
+type Words = { [key: string]: string | Words };
+type Computer = { brick: { computer: Words } };
+// The Brick's fixed messages sit in a group of their own, so every line is named by its whole path
+const lines = (words: Words, group = ""): Record<string, string> =>
+    Object.fromEntries(
+        Object.entries(words).flatMap(([key, value]) =>
+            typeof value === "string" ? [[`${group}${key}`, value]] : Object.entries(lines(value, `${group}${key}.`))
+        )
+    );
 
 describe("the computer screens in Arabic", () => {
-    const en = (english as unknown as Computer).brick.computer;
-    const ar = (arabic as unknown as Computer).brick.computer;
+    const en = lines((english as unknown as Computer).brick.computer);
+    const ar = lines((arabic as unknown as Computer).brick.computer);
 
     beforeAll(() => {
         loadLocale("ar-SA");
