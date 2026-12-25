@@ -1,6 +1,9 @@
 import { writable, type Readable } from "svelte/store";
 import { UPLOADER_URL } from "../../Enum/EnvironmentVariable";
 import { botApiService } from "../../external-modules/bots/services/BotApiService";
+import { fileSize } from "./fileSize";
+
+export { fileSize };
 
 /**
  * A Brick's files in one place for its owner (game #2003): what it made for them, what they sent it, and what is on
@@ -215,28 +218,27 @@ export function parseBrickFiles(value: unknown): BrickFiles {
     };
 }
 
-/** "212 KB", "1.4 MB": plain sizes, one decimal only where it helps. */
-export function fileSize(bytes: number, locale?: string): string {
-    const units = ["B", "KB", "MB", "GB", "TB"];
-    let value = bytes;
-    let unit = 0;
-    while (value >= 1024 && unit < units.length - 1) {
-        value /= 1024;
-        unit++;
-    }
-    const digits = unit === 0 || value >= 100 ? 0 : value >= 10 ? 0 : 1;
-    const text = new Intl.NumberFormat(locale, { maximumFractionDigits: digits, minimumFractionDigits: 0 }).format(
-        digits === 0 ? Math.round(value) : Math.round(value * 10) / 10
-    );
-    return `${text} ${units[unit]}`;
-}
-
 /** Where a file opens: the uploader's own lasting link, which hands out a fresh one each time; a link is a link. */
 export function fileLink(store: FileStore, uploaderUrl: string | undefined = UPLOADER_URL): string | undefined {
     if ("url" in store) return /^https?:\/\//i.test(store.url) ? store.url : undefined;
     if (!uploaderUrl) return undefined;
     const part = (text: string) => text.split("/").map(encodeURIComponent).join("/");
     return `${uploaderUrl.replace(/\/+$/, "")}/chat-file/${part(store.bucket)}/${part(store.fileId)}`;
+}
+
+/**
+ * The address a Drive tile may read by itself to draw the file: only what the chat's own file server keeps. A file kept as a
+ * link to another site is opened by a tap, and never fetched on its own.
+ */
+export function previewLink(store: FileStore, uploaderUrl: string | undefined = UPLOADER_URL): string | undefined {
+    const link = fileLink(store, uploaderUrl);
+    if (!link || !uploaderUrl) return undefined;
+    try {
+        const here = window.location.href;
+        return new URL(link, here).origin === new URL(uploaderUrl, here).origin ? link : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 /** The icon family of a file, by its name. */
@@ -398,7 +400,7 @@ export interface BrickFilesList {
      */
     everyFile(): AsyncGenerator<BrickFile[]>;
     /** Deletes a file the person sent. It goes at once and comes back if Orbit refuses. True when it is gone. */
-    deleteSent(fileId: string): Promise<boolean>;
+    deleteSent(fileId: string, onKept?: () => void): Promise<boolean>;
     /** The bytes of a file its computer made, opened with the person's own sign-in. Throws when it cannot be read. */
     openResult(fileId: string): Promise<Blob>;
     /** Downloads a file its computer made. False when it could not be read. */
@@ -668,7 +670,7 @@ export function brickFilesList(brickId: string): BrickFilesList {
                 show();
             }
         },
-        async deleteSent(fileId) {
+        async deleteSent(fileId, onKept) {
             // The file's size, taken before the answer: by then the person may have cleared the search that loaded it
             const size = [...(found?.sent.files ?? []), ...known.sent.files].find(
                 (file) => file.id === fileId
@@ -676,7 +678,9 @@ export function brickFilesList(brickId: string): BrickFilesList {
             pending.add(fileId);
             show();
             try {
-                await botApiService.deleteBrickFile(brickId, fileId);
+                const answer = (await botApiService.deleteBrickFile(brickId, fileId)) as { keptDays?: unknown } | null;
+                // Only an Orbit that says it kept the file gets to promise it can come back
+                if (typeof answer?.keptDays === "number" && answer.keptDays > 0) onKept?.();
                 removed.add(fileId);
                 deletions++;
                 // The search shows only the files it found: the first look still counts the file if the search never loaded it

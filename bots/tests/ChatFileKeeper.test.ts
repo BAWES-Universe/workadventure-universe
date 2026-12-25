@@ -23,6 +23,7 @@ function orbit() {
     return {
         addBotFile: vi.fn(async (_call: unknown, file: { name: string }) => ({ file: { ref: `f${next++}`, name: file.name }, hidden: false })),
         keepBotFileText: vi.fn(async () => ({ file: {}, hidden: false })),
+        keepBotFileFingerprint: vi.fn(async () => undefined),
     };
 }
 
@@ -54,6 +55,33 @@ describe('keeping the files people send (#1508)', () => {
         });
         expect(admin.keepBotFileText).toHaveBeenCalledWith(call, 'f1', { from: 0, text: 'all of it', last: true });
         expect(parse).not.toHaveBeenCalled();
+    });
+
+    it("sends the content's fingerprint when it has one, and says when the person's Drive is full (the Drive)", async () => {
+        const sha = 'a'.repeat(64);
+        keeper = new ChatFileKeeper(parse as never, 1, [], async () => ({ sha256: sha, sizeBytes: 9 }));
+        await keeper.keepAll(admin as never, [job({ text: 'all of it' })]);
+        await vi.waitFor(() => expect(admin.keepBotFileFingerprint).toHaveBeenCalledWith(call, 'f1', sha, 9));
+        const onFull = vi.fn();
+        admin.addBotFile.mockReset().mockRejectedValue(new ArtifactCallError('drive_full', 409, 'Your Drive is full.'));
+        expect(await keeper.keepAll(admin as never, [job({ onFull })])).toEqual([null]);
+        expect(onFull).toHaveBeenCalledTimes(1);
+        expect(admin.addBotFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('measures a file sent without its size when the Drive is near full, and asks once more', async () => {
+        keeper = new ChatFileKeeper(parse as never, 1, [], async () => ({ sha256: 'b'.repeat(64), sizeBytes: 9 }));
+        const bare = job({ text: 'all of it', onFull: vi.fn() });
+        delete bare.upload.sizeBytes;
+        const sizes: Array<number | null> = [];
+        admin.addBotFile.mockImplementation(async (_call, file) => {
+            sizes.push((file as unknown as { sizeBytes: number | null }).sizeBytes);
+            if (sizes.length === 1) throw new ArtifactCallError('drive_full', 409, 'Your Drive is full.');
+            return { file: { ref: 'f1', name: file.name }, hidden: false };
+        });
+        expect(await keeper.keepAll(admin as never, [bare])).toEqual(['f1']);
+        expect(sizes).toEqual([null, 9]);
+        expect(bare.onFull).not.toHaveBeenCalled();
     });
 
     it("gives a message's files their ids in the order they were sent", async () => {

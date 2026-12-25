@@ -6,10 +6,20 @@
     // The 44px tap size, for a button that stands on its own line
     export let tall = false;
     export let go = false;
+    // What is read out when the button's own words do not say of what ("Download" beside a file's name)
+    export let ariaLabel: string | undefined = undefined;
 </script>
 
-<button type="button" class="bp-btn" class:danger class:tall class:go {disabled} data-testid={testId} on:click
-    ><slot /></button
+<button
+    type="button"
+    class="bp-btn"
+    class:danger
+    class:tall
+    class:go
+    {disabled}
+    aria-label={ariaLabel}
+    data-testid={testId}
+    on:click><slot /></button
 >
 
 <style>
