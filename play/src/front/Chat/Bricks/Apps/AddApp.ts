@@ -27,6 +27,10 @@ export interface Discovery {
     clientSecret: string;
     scopes: string;
     revocationUrl: string | undefined;
+    /** Who the sign-in says it is: kept with it, so that Orbit can check the sign-in that comes back */
+    issuer: string | undefined;
+    /** Where the sign-in finishes, when that is another site than the sign-in page's: the person is told before signing in */
+    elsewhere: string | undefined;
     /** "auto": Universe registered itself at the app, so one tap signs in. "manual": the person has to bring their own client. */
     registration: "auto" | "manual" | undefined;
 }
@@ -44,6 +48,8 @@ export const NO_DISCOVERY: Discovery = {
     clientSecret: "",
     scopes: "",
     revocationUrl: undefined,
+    issuer: undefined,
+    elsewhere: undefined,
     registration: undefined,
 };
 
@@ -71,6 +77,8 @@ export function parseDiscovery(answer: unknown): Discovery {
         clientSecret: text(body.clientSecret),
         scopes,
         revocationUrl: text(body.revocationUrl) || undefined,
+        issuer: text(body.issuer) || undefined,
+        elsewhere: body.tokenElsewhere === true ? text(body.tokenHost) || undefined : undefined,
         registration: body.registrationStatus === "auto" ? "auto" : "manual",
     };
 }
@@ -137,6 +145,7 @@ export interface OAuthFields {
     clientSecret: string;
     scopes: string;
     revocationUrl?: string;
+    issuer?: string;
 }
 
 /** Whether the person filled in what Universe needs to open the app's sign-in page */
@@ -156,6 +165,7 @@ export function oauthConfig(fields: OAuthFields): string {
         clientSecret: fields.clientSecret.trim() || null,
         scopes: fields.scopes.trim(),
         ...(fields.revocationUrl ? { revocationUrl: fields.revocationUrl } : {}),
+        ...(fields.issuer ? { issuer: fields.issuer } : {}),
     });
 }
 

@@ -3333,6 +3333,10 @@ export class BotApiService {
         name?: string;
         signsInWith?: string;
         revocationUrl?: string | null;
+        /** Who the sign-in says it is, and whether the code is sent to another site than the sign-in page's (`tokenHost`) */
+        issuer?: string | null;
+        tokenHost?: string;
+        tokenElsewhere?: boolean;
     }> {
         if (!this.isInitialized()) throw new Error("BotApiService not initialized");
         const response = await this.fetch(
