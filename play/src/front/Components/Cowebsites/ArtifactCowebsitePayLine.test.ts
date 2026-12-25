@@ -46,6 +46,7 @@ vi.mock("./FileViewer/CodeView.svelte", async () => ({ default: (await import(".
 
 import { loadLocale } from "../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../i18n/i18n-svelte";
+import { heldAddress } from "../../../../tests/front/Chat/heldAddress";
 import ArtifactCowebsiteComponent from "./ArtifactCowebsiteComponent.svelte";
 
 const opened = (owner: boolean, openScope: string, published: { version: number; at: string } | null = null) => ({
@@ -455,7 +456,7 @@ describe("the line under a paying page in the artifact window (the approved mock
         await settle();
         const fresh = silent.target.querySelector('[data-testid="artifactFrame"]') as HTMLIFrameElement;
         expect(fresh).not.toBe(silent.frame);
-        expect(fresh.getAttribute("src")).toBe("https://files.test/4");
+        expect(heldAddress(fresh)).toBe("https://files.test/4");
         await sayFrom(silentOld, { universe: "use-app", app: "examplepay", request: "r1", session: "s1" });
         expect(versionsSent()).toEqual([]);
         // Version 4's own page speaks before the frame's load event (its pictures still coming): it says 4
@@ -479,6 +480,62 @@ describe("the line under a paying page in the artifact window (the approved mock
         await sayFrom(spokeOld, { universe: "use-app", app: "examplepay", request: "r1", session: "s1" });
         expect(versionsSent()).toEqual([]);
         spoke.view.$destroy();
+    });
+
+    it("renews a stopped address when the holder says its page loaded again, and listens to no other window", async () => {
+        const { target, frame, view } = await mount(false, "link", PUBLISHED, false);
+        const openings = () => api.fetchArtifact.mock.calls.filter((call) => call[2] !== undefined).length;
+        await vi.advanceTimersByTimeAsync(301_000);
+        await settle();
+        const say = async (source: Window | null) => {
+            window.dispatchEvent(new MessageEvent("message", { source, data: "universe-artifact-reloaded" }));
+            await settle();
+        };
+
+        const before = openings();
+        await say(window);
+        expect(openings()).toBe(before);
+        await say(frame.contentWindow);
+        expect(openings()).toBe(before + 1);
+        expect(target.querySelector('[data-testid="artifactFrame"]')).not.toBeNull();
+        view.$destroy();
+    });
+
+    it("puts the screen in the page's place when it tried to go to another website, until it is asked for again", async () => {
+        const { target, frame, view } = await mount(false, "link", PUBLISHED, false);
+        const find = (name: string) => target.querySelector(`[data-testid="${name}"]`);
+        const openings = () => api.fetchArtifact.mock.calls.filter((call) => call[2] !== undefined).length;
+        const say = async (source: Window | null, to: string) => {
+            const data = { universe: "universe-artifact-left", to };
+            window.dispatchEvent(new MessageEvent("message", { source, data }));
+            await settle();
+        };
+
+        // Only this window's own frame is believed
+        await say(window, "https://other.example");
+        expect(find("artifactLeft")).toBeNull();
+
+        await say(frame.contentWindow, "https://other.example");
+        expect(find("artifactFrame")).toBeNull();
+        expect(find("artifactLeftSite")?.textContent?.trim()).toBe("other.example");
+        expect(find("artifactLeftOpen")?.getAttribute("href")).toBe("https://other.example/");
+        expect(find("artifactLeftOpen")?.getAttribute("rel")).toBe("noopener noreferrer");
+
+        const before = openings();
+        (find("artifactLeftBack") as HTMLButtonElement).click();
+        await settle();
+        // A private address is made for one drawing, so the page comes back from a new one
+        expect(openings()).toBe(before + 1);
+        const again = find("artifactFrame") as HTMLIFrameElement;
+        expect(find("artifactLeft")).toBeNull();
+        expect(heldAddress(again)).toBe(heldAddress(frame));
+
+        // An address that is no website has no name and nothing to open
+        await say(again.contentWindow, "data");
+        expect(find("artifactLeft")).not.toBeNull();
+        expect(find("artifactLeftSite")).toBeNull();
+        expect(find("artifactLeftOpen")).toBeNull();
+        view.$destroy();
     });
 
     it("keeps the page's own frame while its address is renewed, and says the version on show after the Code view (money read, 26 Nov)", async () => {
@@ -511,7 +568,7 @@ describe("the line under a paying page in the artifact window (the approved mock
             3,
         ]);
         expect(frameNow(target)).toBe(frame);
-        expect(frame.getAttribute("src")).toBe("https://files.test/3b");
+        expect(heldAddress(frame)).toBe("https://files.test/3b");
         await sayFrom(frame.contentWindow, { universe: "use-app", app: "examplepay", request: "r1", session: "s1" });
         expect(versionsSent()).toEqual([3]);
 
