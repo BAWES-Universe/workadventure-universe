@@ -12,6 +12,8 @@ export interface Measured {
     sections: { from: number; to: number; tempo: Tempo; level_db: Record<string, number>; hits: Record<string, number> }[];
     tempo_changes: { at: number; to: Tempo }[];
     key: { key?: string; sure: boolean; note?: string };
+    /** Where the measured file is on the computer; its name in the words says which song they are about. */
+    path?: string;
 }
 
 export const clock = (seconds: number): string => {
@@ -50,40 +52,95 @@ const sameKey = (a: string, b: string) => {
     return plain(a) === plain(b);
 };
 
-/** The sentences that state something about the song that no measurement backs, with what the measurement says. Empty when all is well. */
-export function unsupported(text: string, songs: Measured[], options: { page?: boolean } = {}): string[] {
+/** Words that compare songs without naming them. */
+const SEVERAL = /\b(?:both|(?:old|older|earlier|previous|other) (?:one|song|track|version|file))\b/i;
+/** Stems that are ordinary words name no song by themselves. */
+const PLAIN_STEM = /^(?:song|track|audio|music|untitled|final|mix|demo|beat|voice|recording)$/i;
+
+interface Sentence {
+    from: number;
+    to: number;
+    text: string;
+}
+
+function sentences(text: string): Sentence[] {
+    let cursor = 0;
+    return text.split(/(?<=[.!?])\s+|\n/).map((part) => {
+        const from = text.indexOf(part, cursor);
+        cursor = from + part.length;
+        return { from, to: cursor, text: part };
+    });
+}
+
+/**
+ * Which songs a sentence is about: those it names, else the one named last before it, else the newest. So one song is not
+ * described with another's numbers.
+ */
+function aboutOf(text: string, songs: Measured[], newest: Measured | null): (sentence: Sentence) => Measured[] {
+    const byName = new Map<string, Measured>();
+    for (const song of songs) if (song.path) byName.set(song.path.slice(song.path.lastIndexOf('/') + 1).toLowerCase(), song);
+    const lower = text.toLowerCase();
+    const mentions: { at: number; song: Measured }[] = [];
+    for (const [file, song] of byName) {
+        const stem = file.replace(/\.[a-z0-9]+$/, '');
+        const names = stem.length >= 6 && !PLAIN_STEM.test(stem) ? [stem] : [file];
+        for (const name of names) for (let at = lower.indexOf(name); at >= 0; at = lower.indexOf(name, at + 1)) mentions.push({ at, song });
+    }
+    mentions.sort((a, b) => a.at - b.at);
+    return (sentence) => {
+        if (SEVERAL.test(sentence.text)) return songs;
+        const here = mentions.filter((m) => m.at >= sentence.from && m.at < sentence.to);
+        if (here.length) return here.map((m) => m.song);
+        const before = mentions.filter((m) => m.at < sentence.from).pop();
+        if (before) return [before.song];
+        return newest ? [newest] : [];
+    };
+}
+
+/**
+ * The sentences that state something about a song that no measurement backs, with what the measurement says. Empty when all is
+ * well. `newest` is the song meant when none is named (by default the last of `songs`); null when that one was not measured.
+ */
+export function unsupported(text: string, songs: Measured[], options: { page?: boolean; newest?: Measured | null } = {}): string[] {
     const wrong = new Set<string>();
     const nearby = (at: number) => text.slice(Math.max(0, at - 160), at + 160);
-    const tempos = songs.flatMap((s) => s.sections.map((p) => p.tempo));
-    const truth = songs.length
-        ? songs.map((s) => s.sections.map((p) => `${clock(p.from)}-${clock(p.to)} ${tempoWords(p.tempo)}`).join(', ')).join(' | ')
-        : 'nothing: use measure_song first';
+    const all = sentences(text);
+    const about = aboutOf(text, songs, options.newest === undefined ? (songs.at(-1) ?? null) : options.newest);
+    const aboutAt = (at: number) => about(all.find((s) => at >= s.from && at < s.to) ?? { from: at, to: at + 1, text: '' });
+    const truth = (meant: Measured[]) =>
+        meant.length
+            ? meant.map((s) => s.sections.map((p) => `${clock(p.from)}-${clock(p.to)} ${tempoWords(p.tempo)}`).join(', ')).join(' | ')
+            : 'nothing for this song: use measure_song first';
     for (const pattern of TEMPO) {
         for (const found of text.matchAll(pattern)) {
+            const meant = aboutAt(found.index);
+            const tempos = meant.flatMap((s) => s.sections.map((p) => p.tempo));
             for (const said of [found[1], found[2]].filter(Boolean).map(Number)) {
                 if (tempos.some((t) => t.sure && t.bpm !== null && Math.abs(t.bpm - said) <= 1.5)) continue;
                 if (HEDGE.test(nearby(found.index))) continue;
-                wrong.add(`It states ${said} BPM as a fact. Measured: ${truth}`);
+                wrong.add(`It states ${said} BPM as a fact. Measured: ${truth(meant)}`);
             }
         }
     }
     for (const found of text.matchAll(KEY)) {
         const said = `${found[1]}${/#|♯|sharp/.test(found[2] ?? '') ? '#' : found[2] ? 'b' : ''} ${found[3]}`;
-        if (songs.some((s) => s.key.sure && sameKey(s.key.key!, said)) || HEDGE.test(nearby(found.index))) continue;
+        const meant = aboutAt(found.index);
+        if (meant.some((s) => s.key.sure && sameKey(s.key.key!, said)) || HEDGE.test(nearby(found.index))) continue;
         wrong.add(
-            `It states the key ${said} as a fact. Measured: ${songs.map((s) => (s.key.sure ? s.key.key : `UNSURE, ${s.key.note}`)).join(' | ') || 'nothing'}`,
+            `It states the key ${said} as a fact. Measured: ${meant.map((s) => (s.key.sure ? s.key.key : `UNSURE, ${s.key.note}`)).join(' | ') || 'nothing'}`,
         );
     }
     // Times are only read in what is said in words; a page's own clock shows many
     if (!options.page && songs.length > 0) {
-        const edges = songs.flatMap((s) => [0, s.seconds, ...s.sections.map((p) => p.from)]);
-        for (const sentence of text.split(/(?<=[.!?])\s+|\n/)) {
-            if (!PART.test(sentence) || HEDGE.test(sentence)) continue;
-            for (const found of sentence.matchAll(/\b(\d{1,2}):(\d{2})\b/g)) {
+        for (const sentence of all) {
+            if (!PART.test(sentence.text) || HEDGE.test(sentence.text)) continue;
+            const meant = about(sentence);
+            const edges = meant.flatMap((s) => [0, s.seconds, ...s.sections.map((p) => p.from)]);
+            for (const found of sentence.text.matchAll(/\b(\d{1,2}):(\d{2})\b/g)) {
                 const at = Number(found[1]) * 60 + Number(found[2]);
                 if (!edges.some((e) => Math.abs(e - at) <= 3))
                     wrong.add(
-                        `It says something happens in the song at ${found[0]}. No change was measured there; measured changes: ${songs.map((s) => s.sections.map((p) => clock(p.from)).join(', ')).join(' | ')}`,
+                        `It says something happens in the song at ${found[0]}. No change was measured there; measured changes: ${meant.map((s) => s.sections.map((p) => clock(p.from)).join(', ')).join(' | ') || 'none for this song'}`,
                     );
             }
         }

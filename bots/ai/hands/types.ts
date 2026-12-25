@@ -14,6 +14,8 @@ export interface Turn {
 }
 
 export interface HandsModel {
+    /** False when the Brick's model cannot be given pictures. */
+    readonly sees?: boolean;
     /** One call of the Brick's model with its instructions and the whole conversation. `purpose` says why, for how use is counted. */
     stream(system: string, turns: Turn[], tools: unknown[], signal: AbortSignal, purpose: string): AsyncIterable<AIStreamChunk>;
 }
@@ -74,8 +76,8 @@ export interface HandsFile {
 }
 
 export interface HandsChat {
-    /** Words and files to the person, in the chat the work was asked in. */
-    say(text: string, files: HandsFile[]): Promise<void> | void;
+    /** Words and files to the person, in the chat the work was asked in. The same `id` is never shown twice. */
+    say(text: string, files: HandsFile[], id: string): Promise<void> | void;
 }
 
 export interface RecordEntry {

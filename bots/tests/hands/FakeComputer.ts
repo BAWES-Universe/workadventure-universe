@@ -1,13 +1,14 @@
 /**
  * A computer for the loop's tests: a throwaway folder and a real shell, behind the same steps Orbit's door takes. A step id runs
- * once; a command still running after a short while answers "running"; ending a step kills its whole process group.
+ * once, and asked again it answers how that step stands; a command still running after a short while answers "running"; ending a
+ * step kills its whole process group.
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import type { ComputerStep, StepAction, StepComputer } from '../../ai/hands/types';
+import { StepRefused, type ComputerStep, type StepAction, type StepComputer } from '../../ai/hands/types';
 
 interface Run {
     done: Promise<void>;
@@ -24,14 +25,30 @@ export class FakeComputer implements StepComputer {
     readonly steps: { id: string; action: StepAction }[] = [];
     private readonly runs = new Map<string, Run>();
     private readonly uploads = new Map<string, Buffer[]>();
+    private readonly answers = new Map<string, { action: string; answer: ComputerStep }>();
 
     path(path: string): string {
         return resolve(this.home, path);
     }
 
     async step(id: string, action: StepAction): Promise<ComputerStep> {
-        if (this.steps.some((s) => s.id === id)) throw new Error(`step id used twice: ${id}`);
-        this.steps.push({ id, action });
+        const said = JSON.stringify(action);
+        const seen = this.answers.get(id);
+        if (seen) {
+            if (seen.action !== said) throw new StepRefused('reused');
+            const run = this.runs.get(id);
+            if (run) return { ...run.result };
+            if (action.kind !== 'get' && action.kind !== 'check') return seen.answer;
+        } else {
+            this.steps.push({ id, action });
+            this.answers.set(id, { action: said, answer: { state: 'running' } });
+        }
+        const answer = await this.perform(id, action);
+        this.answers.set(id, { action: said, answer });
+        return answer;
+    }
+
+    private async perform(id: string, action: StepAction): Promise<ComputerStep> {
         switch (action.kind) {
             case 'setup':
                 return { state: 'done' };

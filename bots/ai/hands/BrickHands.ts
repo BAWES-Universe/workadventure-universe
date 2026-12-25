@@ -5,11 +5,12 @@
  * The loop holds these itself, whatever the model does:
  *  - a new message joins before the next step, and every tool call looks first: an action decided before the message is not run;
  *  - Stop ends the work and what it started, and that work never starts again by itself;
- *  - from Take over until Hand back nothing runs; after it the Brick carries on with what is unfinished;
+ *  - from Take over until Hand back nothing runs, though messages are still answered; after it the Brick carries on;
  *  - nothing is said about a song that was not measured, no page goes out that was not opened as it is now.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
+import { headerSize, sniffType } from '../../services/ImageThumbnail';
 import type { AIStreamChunk } from '../types';
 import { describe, type Measured, unsupported } from './facts';
 import { HANDS_RULES, HANDS_TOOLS } from './tools';
@@ -70,6 +71,8 @@ export interface BrickHandsOptions {
     scripts?: { measureSong: string; openPage: string };
     /** A later session: what was said and which files came or were made is read back from the record. */
     remembers?: boolean;
+    /** How long a computer may take to start, and the first pause before something is asked again. */
+    timing?: { wakeMs?: number; retryMs?: number };
 }
 
 type LoopTurn = Turn & { picture?: string; record?: number };
@@ -81,6 +84,8 @@ interface Answer {
     cut: boolean;
     truncated?: boolean;
     error?: string;
+    /** `refused`: the same request would be turned down again. `down`: worth asking again. */
+    failed?: 'refused' | 'down' | 'no';
 }
 
 /** A command left running in the background. */
@@ -90,6 +95,10 @@ interface Job {
     output: string;
     told: boolean;
     call: string;
+    /** The Brick was waiting for it when a message came: it is unfinished work, not something left running. */
+    awaited: boolean;
+    exit?: number;
+    unknowns: number;
 }
 
 interface Page {
@@ -118,12 +127,45 @@ const GET_PIECE = 360_000;
 export const PUT_MOST = 25 * 1024 * 1024;
 /** The most one step may write; a larger file goes in several. */
 export const PUT_PART = 1024 * 1024;
+/** Orbit's longest wake: two account calls and the margins around them. */
+const WAKE_MS = 5 * 60_000;
+const RETRY_MS = 1_000;
+/** How often the same step id is asked again when its answer is lost. */
+const LOST_TRIES = 4;
+/** How often an "unknown" is looked at again before the model hears it. */
+const UNKNOWN_LOOKS = 3;
+/** A first word does not wait longer than this for the files that came with a message. */
+const FIRST_WORD_MS = 2_500;
+/** Providers refuse large pictures (Claude's API: 5 MB each, 8000 pixels a side), and a refused one would stay in the talk. */
+const PICTURE_MOST = 1.5 * 1024 * 1024;
+const PICTURE_SIDE_MOST = 8000;
+const MODEL_TRIES = 3;
+/** One piece of a record entry read again. */
+const ENTRY_PIECE = 12_000;
 const TOOLS_DIR = '.universe/hands-tools';
 /** Calls that can change what a look shows. */
 const CHANGES = new Set(['run', 'write_file', 'make_page', 'repair_page', 'browser']);
 
 export const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 export const quote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
+/** A file's name as it goes into a path and into the talk: nothing in it can look like a line or a message mark of its own. */
+const safeName = (name: string): string =>
+    basename(name)
+        .replace(/[^\p{L}\p{M}\p{N} ._()-]+/gu, '_')
+        .slice(-200) || 'file';
+
+/** Stop, Pause or Take over (or the job going elsewhere) came before the computer answered. */
+class Interrupted extends Error {
+    constructor() {
+        super('interrupted by the person');
+    }
+}
+
+class TooLarge extends Error {
+    constructor(readonly bytes: number) {
+        super('the file is too large');
+    }
+}
 const clip = (s: string): string => (s.length > 20_000 ? `${s.slice(0, 10_000)}\n[... ${s.length - 20_000} characters left out ...]\n${s.slice(-10_000)}` : s);
 
 function parses(args: string): boolean {
@@ -171,7 +213,6 @@ export class BrickHands {
     private halts = 0;
     /** A pause or take over the model has not been told the end of yet. */
     private interrupted: { how: 'paused' | 'taken over'; from: string } | null = null;
-    private resume?: () => void;
     private wakers: (() => void)[] = [];
     private running: Promise<void> | null = null;
     /** Pictures the last calls asked to see, put into the talk after those calls' results. */
@@ -189,8 +230,16 @@ export class BrickHands {
     private readonly pages = new Map<string, Page>();
     private steps: number;
     private prepared: Promise<void> | null = null;
+    /** The model cannot see pictures. */
+    private blind: boolean;
+    /** How much of the talk the model has accepted. */
+    private accepted = 0;
+    private readonly texts = new Map<string, string>();
+    /** Messages marked "kept for afterwards" that were not taken up again yet. */
+    private readonly kept: string[] = [];
 
     constructor(private readonly options: BrickHandsOptions) {
+        this.blind = options.model.sees === false;
         // Step ids are never used twice, also after a restart: they are counted from the record
         this.steps = options.record.entries.filter((e) => e.kind === 'step').length;
         // What was measured before is still known, by checksum
@@ -254,8 +303,6 @@ export class BrickHands {
             if (how === 'stopped') this.stopped.add(job.call);
             void this.end(job.step);
         }
-        // Stop also ends a wait for the hand back
-        if (how === 'stopped') this.resume?.();
         this.wake();
     }
 
@@ -264,7 +311,6 @@ export class BrickHands {
         if (this.control !== 'taken over' && this.control !== 'paused') return;
         this.control = 'go';
         this.options.record.add('control', { how: 'carry on' });
-        this.resume?.();
         this.wake();
     }
 
@@ -302,9 +348,20 @@ export class BrickHands {
             .join('\n');
     }
 
+    /** The person has the screen, or paused: nothing runs on the computer. */
+    private get held(): boolean {
+        return this.control === 'paused' || this.control === 'taken over';
+    }
+
+    /** What ended something that was on its way. */
+    private endedBy(): StopKind {
+        if (this.control !== 'go' && this.control !== 'gone') return this.control;
+        return this.interrupted?.how ?? 'stopped';
+    }
+
     /** Why a call decided before the person pressed something does not run. */
     private notRun(): string {
-        const how = (this.control as string) === 'go' ? this.interrupted?.how : this.control;
+        const how = this.endedBy();
         return `Not run: the person ${how === 'taken over' ? 'took over the screen' : how === 'paused' ? 'paused the work' : 'pressed Stop'}.`;
     }
 
@@ -329,28 +386,73 @@ export class BrickHands {
         }
     }
 
-    private async door(id: string, action: StepAction): Promise<ComputerStep> {
+    private get retryMs(): number {
+        return this.options.timing?.retryMs ?? RETRY_MS;
+    }
+
+    private rest(ms: number): Promise<void> {
+        return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    /** What is waited for, unless Stop, Pause or Take over comes first. */
+    private async unlessPressed<T>(waited: Promise<T>): Promise<T> {
+        const wait = new AbortController();
+        this.waits.add(wait);
+        const pressed = new Promise<never>((_resolve, reject) => wait.signal.addEventListener('abort', () => reject(new Interrupted()), { once: true }));
         try {
-            return await this.options.computer.step(id, action);
-        } catch (error) {
-            if (error instanceof StepRefused) this.refused(error.reason);
-            throw error;
+            return await Promise.race([waited, pressed]);
+        } finally {
+            this.waits.delete(wait);
+        }
+    }
+
+    /**
+     * One step, asked for until the computer says how it stands. A computer that is starting is waited for, and a lost answer is
+     * asked for again under the same id, which starts nothing a second time.
+     */
+    private async door(id: string, action: StepAction): Promise<ComputerStep> {
+        const halts = this.halts;
+        const since = Date.now();
+        const wake = this.options.timing?.wakeMs ?? WAKE_MS;
+        let lost = 0;
+        for (;;) {
+            if (this.halts !== halts || this.control !== 'go') throw new Interrupted();
+            try {
+                const step = await this.unlessPressed(this.options.computer.step(id, action));
+                // Asked for again while the first request is still on its way: it is not answered yet
+                if (step.state !== 'running' || (action.kind !== 'put' && action.kind !== 'setup') || Date.now() - since > wake) return step;
+                await this.unlessPressed(this.rest(this.retryMs));
+            } catch (error) {
+                if (error instanceof Interrupted) throw error;
+                if (error instanceof StepRefused) {
+                    if (error.reason === 'starting' && Date.now() - since < wake) {
+                        await this.unlessPressed(this.rest(this.retryMs));
+                        continue;
+                    }
+                    this.refused(error.reason);
+                    throw error;
+                }
+                if (++lost >= LOST_TRIES) return { state: 'unknown' };
+                await this.unlessPressed(this.rest(this.retryMs * lost));
+            }
         }
     }
 
     /** The computer is made ready once: its sign-in for code, and the programs that measure and look. */
     private ready(): Promise<void> {
         this.prepared ??= (async () => {
-            await this.door(this.nextStep('setup'), { kind: 'setup' });
+            const made = async (action: StepAction) => {
+                const step = await this.door(this.nextStep(action.kind), action);
+                if (step.state !== 'done') throw new Error('the computer could not be made ready');
+            };
+            await made({ kind: 'setup' });
             const { scripts } = this.options;
             if (!scripts) return;
             for (const [name, source] of [
                 ['measure-song.mjs', scripts.measureSong],
                 ['open-page.mjs', scripts.openPage],
-            ] as const) {
-                const put = await this.door(this.nextStep('put'), { kind: 'put', path: `${TOOLS_DIR}/${name}`, data: Buffer.from(source).toString('base64') });
-                if (put.state !== 'done') throw new Error('the computer could not be made ready');
-            }
+            ] as const)
+                await made({ kind: 'put', path: `${TOOLS_DIR}/${name}`, data: Buffer.from(source).toString('base64') });
         })().catch((error) => {
             this.prepared = null;
             throw error;
@@ -363,38 +465,99 @@ export class BrickHands {
         return this.door(this.nextStep(action.kind), action);
     }
 
-    /** Ends a command and what it started. Where Orbit's own Stop or take over already did, it refuses, and that is fine. */
+    /**
+     * Ends a command and what it started. Nobody waits for it: "Stopped" is said at once. Where Orbit's own Stop or take over
+     * already did it, it refuses, and that is fine. A command that had not reached the computer yet is ended when it has.
+     */
     private async end(step: string): Promise<void> {
-        await this.options.computer.step(this.nextStep('end'), { kind: 'end', of: step }).catch(() => undefined);
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            const id = this.nextStep('end');
+            const answer = await this.options.computer
+                .step(id, { kind: 'end', of: step })
+                .catch((error: unknown) => (error instanceof StepRefused && error.reason !== 'starting' ? ('refused' as const) : null));
+            if (answer === 'refused' || (answer?.state === 'done' && !answer.missing)) return;
+            await this.rest(this.retryMs * attempt);
+        }
+        this.options.record.add('failed', { error: `the command of step ${step} could not be ended` });
+    }
+
+    /** A command that goes on by itself from here: the Brick is told when it ends. */
+    private keep(step: string, awaited: boolean): { id: string; job: Job } {
+        const id = `j${step.slice(1)}`;
+        const job: Job = { step, done: false, output: '', told: false, call: this.current?.call ?? '', awaited, unknowns: 0 };
+        this.jobs.set(id, job);
+        return { id, job };
+    }
+
+    private settle(job: Job, step: ComputerStep): void {
+        job.done = true;
+        job.exit = step.exitCode;
+        job.output = told(step, null);
+        this.wake();
     }
 
     /**
      * Starts a command (or one browser action) and waits for it to end, however long that takes. Stop, Pause and Take over end it at
-     * once; a new message does not.
+     * once. A message ends only the waiting, and only where the model itself asked for the command: it goes on as a job.
      */
-    private async finish(action: StepAction & { kind: 'run' | 'browser' }): Promise<{ step: ComputerStep | null; ended: StopKind | null }> {
+    private async finish(
+        action: StepAction & { kind: 'run' | 'browser' },
+        answerable = false,
+    ): Promise<{ step: ComputerStep | null; ended: StopKind | null; job?: string }> {
         const halts = this.halts;
-        await this.ready();
+        try {
+            await this.ready();
+        } catch (error) {
+            if (error instanceof Interrupted) return { step: null, ended: this.endedBy() };
+            throw error;
+        }
         const wait = new AbortController();
         this.waits.add(wait);
         const aborted = new Promise<null>((resolve) => wait.signal.addEventListener('abort', () => resolve(null), { once: true }));
-        const id = this.nextStep(action.kind);
+        let over = false;
+        const messaged = new Promise<'message'>((resolve) => {
+            const look = () => {
+                if (over || !answerable) return;
+                if (this.inbox.length > 0) resolve('message');
+                else this.wakers.push(look);
+            };
+            look();
+        });
         try {
-            if (this.control !== 'go' || this.halts !== halts)
-                return { step: null, ended: this.control === 'go' || this.control === 'gone' ? 'stopped' : this.control };
+            if (this.control !== 'go' || this.halts !== halts) return { step: null, ended: this.endedBy() };
+            const id = this.nextStep(action.kind);
             const first = this.door(id, action);
             first.catch(() => undefined);
-            let step = await Promise.race([first, aborted]);
-            while (step?.state === 'running' && !wait.signal.aborted) {
+            let step = await Promise.race([first, aborted, messaged]);
+            let unknown = 0;
+            while (step !== null && step !== 'message' && !wait.signal.aborted) {
+                if (step.state === 'unknown' && unknown < UNKNOWN_LOOKS) {
+                    unknown++;
+                    await Promise.race([this.rest(this.retryMs), aborted]);
+                    if (wait.signal.aborted) break;
+                } else if (step.state !== 'running') break;
                 const look = this.door(this.nextStep('check'), { kind: 'check', of: id, waitSeconds: LOOK_SECONDS });
                 look.catch(() => undefined);
-                step = await Promise.race([look, aborted]);
+                step = await Promise.race([look, aborted, messaged]);
             }
-            if (!wait.signal.aborted) return { step, ended: null };
-            await this.end(id);
-            const why = wait.signal.reason as StopKind | 'gone';
-            return { step: null, ended: why === 'gone' ? 'stopped' : why };
+            if (wait.signal.aborted) {
+                void this.end(id);
+                const why = wait.signal.reason as StopKind | 'gone';
+                return { step: null, ended: why === 'gone' ? 'stopped' : why };
+            }
+            if (step === 'message') {
+                const { id: name, job } = this.keep(id, true);
+                first.then(
+                    (result) => {
+                        if (!job.done && result.state !== 'running' && result.state !== 'unknown') this.settle(job, result);
+                    },
+                    () => undefined,
+                );
+                return { step: null, ended: null, job: name };
+            }
+            return { step, ended: null };
         } finally {
+            over = true;
             this.waits.delete(wait);
         }
     }
@@ -423,11 +586,12 @@ export class BrickHands {
         return want;
     }
 
-    private async get(path: string): Promise<Buffer> {
+    private async get(path: string, most = Number.POSITIVE_INFINITY): Promise<Buffer> {
         const parts: Buffer[] = [];
         for (let offset = 0; ; offset += GET_PIECE) {
             const step = await this.step({ kind: 'get', path, offset, length: GET_PIECE });
             if (step.state !== 'done') throw new Error(step.missing ? `there is no file ${path}` : `cannot read ${path}`);
+            if ((step.size ?? 0) > most) throw new TooLarge(step.size ?? 0);
             const part = Buffer.from(step.data ?? '', 'base64');
             parts.push(part);
             if (part.length < GET_PIECE) return Buffer.concat(parts);
@@ -445,27 +609,29 @@ export class BrickHands {
 
     /** Copies one attachment, three times at most, and says what is true about it. */
     private async copy(message: Incoming, file: Attachment): Promise<string> {
-        const path = `inbox/${message.id}/${basename(file.name)}`;
+        const name = safeName(file.name);
+        const path = `inbox/${message.id}/${name}`;
         let problem = '';
         for (let attempt = 1; attempt <= 3; attempt++) {
             // Nothing is put on the computer while the person holds it or has paused: the copy goes on after
-            while (this.control === 'taken over' || this.control === 'paused') await this.woken();
+            while (this.held) await this.woken();
             const halts = this.halts;
             try {
                 const sum = await this.put(path, file.bytes);
                 this.options.record.add('file', { path, sha256: sum, from: `message ${message.id}` });
                 // A song is measured as soon as it is there, so nobody waits for it later
                 if (SOUND.test(path) && this.options.scripts) void this.measure(path, sum).catch(() => undefined);
-                return `Attachment ${file.name} of ${message.id}: copied to your computer at ${path} and checked (sha256 ${sum}).`;
+                return `Attachment ${name} of ${message.id}: copied to your computer at ${path} and checked (sha256 ${sum}).`;
             } catch (error) {
                 problem = error instanceof Error ? error.message : String(error);
-                this.options.record.add('copy_failed', { name: file.name, attempt, problem });
+                this.options.record.add('copy_failed', { name, attempt, problem });
                 // A press during the copy is not a failure of the copy
                 if (this.halts !== halts && (this.control as string) !== 'stopped') attempt--;
-                else if (this.control !== 'go' || file.bytes.length > PUT_MOST) break;
+                // A computer that did not start was waited for already
+                else if (this.control !== 'go' || file.bytes.length > PUT_MOST || (error instanceof StepRefused && error.reason === 'starting')) break;
             }
         }
-        return `Attachment ${file.name} of ${message.id}: received, but copying it to your computer failed (${problem}). It is NOT on your computer; Universe still has it.`;
+        return `Attachment ${name} of ${message.id}: received, but copying it to your computer failed (${problem}). It is NOT on your computer; Universe still has it.`;
     }
 
     private async receive(message: Incoming, joining = false): Promise<void> {
@@ -478,28 +644,39 @@ export class BrickHands {
             if (before)
                 lines.push(
                     before.sha256 === sha256(file.bytes)
-                        ? `Attachment ${file.name} is the very same file as the earlier one with this name.`
-                        : `Attachment ${file.name} is a DIFFERENT file from the earlier one with the same name: nothing measured or made from that one holds for this one.`,
+                        ? `Attachment ${safeName(file.name)} is the very same file as the earlier one with this name.`
+                        : `Attachment ${safeName(file.name)} is a DIFFERENT file from the earlier one with the same name: nothing measured or made from that one holds for this one.`,
                 );
-            let line = '';
-            const copying = this.copy(message, file).then((result) => {
-                line = result;
+        }
+        const results: (string | undefined)[] = [];
+        let copying: Promise<void> = Promise.resolve();
+        for (const [i, file] of message.files.entries())
+            copying = copying.then(async () => {
+                results[i] = await this.copy(message, file);
             });
-            // A small file is there at once; a big one or a sleeping computer must not hold up the first word
-            let timer: NodeJS.Timeout | undefined;
-            await Promise.race([copying, new Promise((resolve) => (timer = setTimeout(resolve, 2500)))]);
-            clearTimeout(timer);
-            if (line) lines.push(line);
-            else {
-                lines.push(
-                    `Attachment ${file.name}: received by Universe. Your computer is still starting or copying, so it is NOT on your computer yet. You will be told when it is there and checked; until then tell the person you have started, and wait by ending your turn.`,
-                );
-                const late: Promise<void> = copying.then(() => {
-                    this.news.push(line);
-                    this.copies.delete(late);
-                });
-                this.copies.add(late);
+        // A small file is there at once; big ones or a sleeping computer must not hold up the first word. One wait for all of them
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([this.unlessPressed(copying).catch(() => undefined), new Promise((resolve) => (timer = setTimeout(resolve, FIRST_WORD_MS)))]);
+        clearTimeout(timer);
+        const waiting: number[] = [];
+        for (const [i, file] of message.files.entries()) {
+            const result = results[i];
+            if (result) {
+                lines.push(result);
+                continue;
             }
+            waiting.push(i);
+            lines.push(
+                `Attachment ${safeName(file.name)}: received by Universe. ${this.held ? 'It is copied once the person lets you use the computer again' : 'Your computer is still starting or copying'}, so it is NOT on your computer yet. You will be told when it is there and checked; until then tell the person you have started, and wait by ending your turn.`,
+            );
+        }
+        if (waiting.length > 0) {
+            const late: Promise<void> = copying.then(() => {
+                this.news.push(waiting.map((i) => results[i]).join('\n'));
+                this.copies.delete(late);
+                this.wake();
+            });
+            this.copies.add(late);
         }
         if (joining) lines.push('(from the system: this arrived while you work. Deal with it in this answer, quickly; the rest of the work comes after.)');
         this.messages.push({ role: 'user', content: lines.join('\n') });
@@ -510,6 +687,7 @@ export class BrickHands {
         while (this.inbox.length > 0) {
             const message = this.inbox.shift()!;
             this.asked.push(message.text);
+            this.texts.set(message.id, message.text);
             // Only a message that joins work already under way has to be placed; one that starts new work is that work
             if (joining) this.unmarked.add(message.id);
             await this.receive(message, joining);
@@ -521,31 +699,69 @@ export class BrickHands {
 
     // ---- The model ----
 
-    /** Older bulky tool output is set aside to a note; what the person said, files and sends are never touched. */
-    private shorten(): void {
+    /**
+     * Older bulky tool output, and older pages the Brick wrote, are set aside to a note; what the person said, files and sends are
+     * never touched, and neither is what the last calls gave back.
+     */
+    private shorten(room = this.options.roomChars ?? 120_000): void {
         // The last few pictures stay in sight, so two can be compared; older ones leave a note that they were seen
         const pictures = this.messages.filter((m) => m.picture);
         for (const old of pictures.slice(0, -PICTURES_KEPT)) {
             old.content = `(you looked at ${old.picture} here; the picture itself is set aside)`;
             delete old.picture;
         }
-        const room = this.options.roomChars ?? 120_000;
+        let latest = this.messages.length - 1;
+        while (latest >= 0 && this.messages[latest].role !== 'assistant') latest--;
         let used = 0;
+        let written = 0;
         for (let i = this.messages.length - 1; i >= 0; i--) {
             const message = this.messages[i];
+            for (const call of [...(message.tool_calls ?? [])].reverse()) {
+                if (call.function.name !== 'make_page' && call.function.name !== 'write_file') continue;
+                if (call.function.arguments.length <= 2_000 || ++written <= 2 || used + call.function.arguments.length <= room) continue;
+                const { path } = JSON.parse(call.function.arguments) as { path?: string };
+                call.function.arguments = JSON.stringify({ path, content: `[set aside: the file is on your computer at ${path}; read_file shows it]` });
+            }
             if (message.role !== 'tool' || typeof message.content !== 'string') continue;
             used += message.content.length;
-            if (used > room && message.content.length > 600)
-                message.content = `${message.content.slice(0, 300)}\n[set aside: the whole result is record entry ${String(message.record)}]`;
+            if (i < latest && used > room && message.content.length > 600)
+                message.content = `${message.content.slice(0, 300)}\n[set aside: the whole result is record entry ${String(message.record)}; read_record with entry ${String(message.record)} gives it]`;
         }
+    }
+
+    /**
+     * A request the model refused would be refused again with every later message, so what it may have choked on is taken out.
+     * False when there is nothing left to take out.
+     */
+    private takeOutRefused(error: string): boolean {
+        let changed = false;
+        for (const message of this.messages) {
+            if (!message.picture) continue;
+            message.content = `(${message.picture}: the model did not accept this picture, so it is not shown)`;
+            delete message.picture;
+            changed = true;
+        }
+        if (changed && /(?:not|n't) support\w*[^.]{0,30}(?:image|vision)|(?:image|vision)[^.]{0,30}(?:not|n't) (?:supported|available)/i.test(error))
+            this.blind = true;
+        for (const message of this.messages.slice(this.accepted)) {
+            if (message.role !== 'tool' || typeof message.content !== 'string' || message.content.length <= 600) continue;
+            message.content = `[the model did not accept this result; it is record entry ${String(message.record)}]`;
+            changed = true;
+        }
+        if (changed) return true;
+        const size = () => JSON.stringify(this.messages).length;
+        const before = size();
+        this.shorten(0);
+        return size() < before;
     }
 
     private async ask(purpose: string): Promise<Answer> {
         this.call = new AbortController();
         const nothing: Answer = { content: '', reasoning: '', calls: [], cut: true };
-        if (this.inbox.length > 0 || this.control !== 'go') return nothing;
+        if (this.inbox.length > 0 || (this.control !== 'go' && !this.held)) return nothing;
         this.shorten();
         const turns: Turn[] = this.messages.map(({ record: _record, picture: _picture, ...turn }) => turn);
+        const length = this.messages.length;
         const system = this.options.instructions ? `${this.options.instructions}\n\n${HANDS_RULES}` : HANDS_RULES;
         const started = Date.now();
         let content = '';
@@ -580,6 +796,7 @@ export class BrickHands {
         }
         const cut = this.call.signal.aborted;
         if (!cut && meta?.error) failed = meta.errorText ?? 'the model did not answer';
+        if (!cut && !failed) this.accepted = length;
         this.options.record.add('model_call', {
             purpose,
             ms: Date.now() - started,
@@ -587,13 +804,20 @@ export class BrickHands {
             calls: [...calls.values()].map((c) => c.name),
             ...(failed ? { error: failed } : {}),
         });
+        const status = meta?.errorStatus ?? (Number(/\b([45]\d\d)\b/.exec(failed ?? '')?.[1]) || undefined);
+        const kind =
+            meta?.tooLong || (status && [400, 413, 415, 422].includes(status))
+                ? 'refused'
+                : !status || status === 408 || status === 429 || status >= 500
+                  ? 'down'
+                  : 'no';
         return {
             content,
             reasoning,
             calls: [...calls.values()].filter((c) => c.name),
             cut,
             truncated: meta?.truncated === true,
-            ...(failed ? { error: failed } : {}),
+            ...(failed ? { error: failed, failed: kind } : {}),
         };
     }
 
@@ -605,9 +829,9 @@ export class BrickHands {
         if (have) return have;
         const making = this.command(`node ${TOOLS_DIR}/measure-song.mjs ${quote(path)}`, 180).then((step) => {
             if (step.exitCode !== 0) throw new Error((step.stderr ?? '').split('\n').find((line) => line.startsWith('Error')) ?? 'it could not be measured');
-            const found = JSON.parse(step.stdout ?? '') as Measured;
+            const found: Measured = { ...(JSON.parse(step.stdout ?? '') as Measured), sha256: sum, path };
             this.known.push(found);
-            this.options.record.add('measured', { path, ...found });
+            this.options.record.add('measured', { ...found });
             return found;
         });
         making.catch(() => this.measured.delete(sum));
@@ -621,6 +845,23 @@ export class BrickHands {
             .reverse()
             .find((e) => e.kind === 'file' && String(e.from).startsWith('message ') && SOUND.test(String(e.path)));
         return row ? { path: String(row.path), sha256: String(row.sha256) } : null;
+    }
+
+    /**
+     * What the words are held against: every song measured in this work, and the one meant when none is named, which is the
+     * newest the person sent or the Brick fetched itself.
+     */
+    private unbacked(text: string): string[] {
+        const sent = new Set<string>();
+        let newest: string | undefined;
+        for (const e of this.options.record.entries) {
+            if (e.kind === 'file' && String(e.from).startsWith('message ') && SOUND.test(String(e.path))) {
+                newest = String(e.sha256);
+                sent.add(newest);
+            } else if (e.kind === 'measured' && !sent.has(String(e.sha256))) newest = String(e.sha256);
+        }
+        if (newest === undefined && this.known.length === 0) return [];
+        return unsupported(text, this.known, { newest: this.known.find((song) => song.sha256 === newest) ?? null });
     }
 
     /** Opens a page once as the person would and writes down what is wrong with it. */
@@ -654,7 +895,7 @@ export class BrickHands {
         page.sent = false;
         this.pages.set(path, page);
         // The last look on each screen is enough to judge it
-        for (const kind of ['desktop', 'phone']) {
+        for (const kind of this.blind ? [] : ['desktop', 'phone']) {
             const picture = [...seen.pictures].reverse().find((p) => p.of.startsWith(kind));
             if (picture) this.shots.push({ of: `${basename(path)}, ${picture.of}`, url: `data:image/jpeg;base64,${picture.data}` });
         }
@@ -668,7 +909,7 @@ export class BrickHands {
             page.song && newest && page.song !== newest.path ? `\nNote: it plays ${page.song}, and the newest song the person sent is ${newest.path}.` : '';
         const with_ = [page.path, ...page.files].join(', ');
         if (page.problems.length === 0)
-            return `CHECK PASSED on desktop and phone${page.song ? `: it opens, and it plays ${page.song}` : ': it opens'}.${older}\nSend it now, with these files: ${with_}.${page.touched ? '' : ' Only if the pictures below show something plainly broken, such as text that cannot be read, make one repair_page first. Taste is not a fault.'}`;
+            return `CHECK PASSED on desktop and phone${page.song ? `: it opens, and it plays ${page.song}` : ': it opens'}.${older}\nSend it now, with these files: ${with_}.${page.touched || this.blind ? '' : ' Only if the pictures below show something plainly broken, such as text that cannot be read, make one repair_page first. Taste is not a fault.'}`;
         const list = page.problems.map((p) => `- ${p}`).join('\n');
         if (page.checks >= MOST_CHECKS)
             return `CHECK ${page.checks} still found:\n${list}\nThat was the last repair. Send it with these files: ${with_}, and tell the person plainly what does not work.${older}`;
@@ -702,17 +943,21 @@ export class BrickHands {
             await this.ready();
             if (this.halts !== halts) return this.notRun();
             const step = this.nextStep('run');
-            const answer = await this.door(step, { kind: 'run', command, background: true });
-            if (this.halts !== halts) {
-                await this.end(step);
-                return told(null, this.control === 'go' || this.control === 'gone' ? 'taken over' : this.control);
+            let answer: ComputerStep;
+            try {
+                answer = await this.door(step, { kind: 'run', command, background: true });
+            } catch (error) {
+                if (!(error instanceof Interrupted)) throw error;
+                void this.end(step);
+                return told(null, this.endedBy());
             }
-            if (answer.state !== 'running') return told(answer, null);
-            const id = `j${step.slice(1)}`;
-            this.jobs.set(id, { step, done: false, output: '', told: false, call: this.current?.call ?? '' });
-            return `started as ${id}`;
+            if (answer.state !== 'running' && answer.state !== 'unknown') return told(answer, null);
+            const { id } = this.keep(step, false);
+            return answer.state === 'unknown' ? `started as ${id}, though the answer was lost: check it before you count on it` : `started as ${id}`;
         }
-        const { step, ended } = await this.finish({ kind: 'run', command, timeoutSeconds: Math.min(Number(args.timeout_seconds) || 120, 900) });
+        const { step, ended, job } = await this.finish({ kind: 'run', command, timeoutSeconds: Math.min(Number(args.timeout_seconds) || 120, 900) }, true);
+        if (job)
+            return `Still running as ${job}: a new message arrived, so the command goes on in the background. Answer the message now. You will be told when it ends, or look with check.`;
         return told(step, ended);
     }
 
@@ -721,16 +966,38 @@ export class BrickHands {
         if (job.done) return;
         const step = await this.step({ kind: 'check', of: job.step, waitSeconds: seconds });
         if (step.state === 'running' || job.done) return;
-        job.done = true;
-        job.output = told(step, null);
+        if (step.state === 'unknown' && ++job.unknowns < UNKNOWN_LOOKS) return this.rest(this.retryMs);
+        this.settle(job, step);
+    }
+
+    /** Words and files to the person, written down with an id of their own before they go, so they are not sent twice. */
+    private async tell(text: string, files: HandsFile[]): Promise<void> {
+        const id = `o${randomUUID().slice(0, 8)}`;
+        const entry = { id, text, files: files.map((f) => ({ name: f.name, sha256: f.sha256, bytes: f.bytes.length })) };
+        this.options.record.add('sending', entry);
+        await this.options.chat.say(text, files, id);
+        this.options.record.add('sent', entry);
+    }
+
+    /** The work is finished: a server or watcher left running is ended, so the computer can rest. */
+    private endLeft(): void {
+        for (const job of this.jobs.values()) {
+            if (job.awaited) continue;
+            job.told = true;
+            if (job.done) continue;
+            job.done = true;
+            job.output = 'ENDED when the work was finished.';
+            void this.end(job.step);
+        }
     }
 
     private async send(args: Record<string, unknown>): Promise<string> {
         const halts = this.halts;
         const text = String(args.text ?? '');
         const paths = [...((args.files as string[] | undefined) ?? [])];
+        if (this.held && paths.length > 0) return 'Not sent: the computer is not yours right now, so no file can be taken from it. Words can be sent.';
         // Nothing about a song goes out as a fact that no measurement backs
-        const unbacked = this.newestSong() ? unsupported(text, this.known) : [];
+        const unbacked = this.unbacked(text);
         if (unbacked.length > 0) return `Not sent. ${unbacked.join(' ')} Correct it or say you are not sure, and send again.`;
         // No page goes out that was not opened exactly as it is now
         for (const path of paths.filter((p) => /\.html?$/i.test(p))) {
@@ -759,14 +1026,14 @@ export class BrickHands {
             files.push({ name: basename(path), bytes, sha256: sha256(bytes) });
         }
         // Opening and reading the files took a while: what the person did meanwhile comes first
-        if (this.control !== 'go' || this.halts !== halts) return 'Not sent: the person stopped, paused or took over.';
+        if (this.halts !== halts || (this.control !== 'go' && !this.held)) return 'Not sent: the person stopped, paused or took over.';
         if (this.inbox.length > 0) return 'Not sent: a new message arrived first. Read it, then decide again.';
-        await this.options.chat.say(text, files);
-        this.options.record.add('sent', { text, files: files.map((f) => ({ name: f.name, sha256: f.sha256, bytes: f.bytes.length })) });
+        await this.tell(text, files);
         for (const path of paths) {
             const page = this.pages.get(path);
             if (page) Object.assign(page, { sent: true, checks: 0, touched: false });
         }
+        if (args.last === true) this.endLeft();
         return args.last === true ? 'sent' : 'sent (if you have nothing new to add to this, end your turn without a word)';
     }
 
@@ -808,11 +1075,7 @@ export class BrickHands {
             case 'read_file': {
                 const path = String(args.path);
                 // A picture is looked at, not read as text
-                const kind = /\.(png|jpe?g|webp)$/i.exec(path)?.[1].toLowerCase();
-                if (kind) {
-                    this.shots.push({ of: path, url: `data:image/${kind === 'jpg' ? 'jpeg' : kind};base64,${(await this.get(path)).toString('base64')}` });
-                    return 'The picture is shown to you below.';
-                }
+                if (/\.(png|jpe?g|webp|gif)$/i.test(path)) return this.showPicture(path);
                 return told(await this.command(`tail -c +${Math.max(0, Number(args.offset) || 0) + 1} -- ${quote(path)} | head -c 20000`), null);
             }
             case 'measure_song': {
@@ -833,6 +1096,7 @@ export class BrickHands {
                 return `written, ${bytes.length} bytes, sha256 ${sum}`;
             }
             case 'browser': {
+                if (args.action === 'look' && this.blind) return 'Your model cannot see pictures: use the text action instead.';
                 const { step, ended } = await this.finish({ kind: 'browser', ...(args as { action: 'text' }) });
                 if (args.action === 'look' && !ended && step?.state === 'done' && step.exitCode === 0) {
                     this.shots.push({
@@ -845,39 +1109,65 @@ export class BrickHands {
             }
             case 'send':
                 return this.send(args);
-            case 'read_record': {
-                const words = String(args.words ?? '')
-                    .toLowerCase()
-                    .split(/\s+/)
-                    .filter(Boolean);
-                const found = record.entries.filter(
-                    (e) => e.kind !== 'model_call' && e.kind !== 'step' && words.every((w) => JSON.stringify(e).toLowerCase().includes(w)),
-                );
-                return (
-                    found
-                        .slice(-40)
-                        .map((e) => JSON.stringify(e).slice(0, 700))
-                        .join('\n') || 'nothing in the record'
-                );
-            }
+            case 'read_record':
+                return this.readRecord(args);
             case 'mark_message':
                 if (!this.unmarked.delete(String(args.id))) return 'no unmarked message with that id';
                 record.add('mark', { id: String(args.id), mark: String(args.mark) });
+                if (args.mark === 'kept for afterwards') this.kept.push(this.texts.get(String(args.id)) ?? String(args.id));
                 return 'marked';
             default:
                 return 'no such tool';
         }
     }
 
+    /** A picture goes into the talk only when a model will take it: one it refuses would spoil every later message. */
+    private async showPicture(path: string): Promise<string> {
+        if (this.blind) return 'Your model cannot see pictures, so this was not shown. Judge the file another way, or tell the person you could not look.';
+        let bytes: Buffer;
+        try {
+            bytes = await this.get(path, PICTURE_MOST);
+        } catch (error) {
+            if (!(error instanceof TooLarge)) throw error;
+            return `Not shown: it is ${(error.bytes / 1024 / 1024).toFixed(1)} MB, too large to look at. Make a smaller copy on your computer (under 1.5 MB) and look at that.`;
+        }
+        const kind = sniffType(bytes);
+        const size = kind && headerSize(bytes, kind);
+        if (!kind || !size) return 'Not shown: this file is not a picture that can be looked at (png, jpeg, gif or webp).';
+        if (size.width > PICTURE_SIDE_MOST || size.height > PICTURE_SIDE_MOST)
+            return `Not shown: it is ${size.width} x ${size.height} pixels, too large to look at. Make a smaller copy on your computer and look at that.`;
+        this.shots.push({ of: path, url: `data:image/${kind};base64,${bytes.toString('base64')}` });
+        return 'The picture is shown to you below.';
+    }
+
+    /** One entry whole (in pieces, when it is long), or the entries that hold some words. */
+    private readRecord(args: Record<string, unknown>): string {
+        const { entries } = this.options.record;
+        const asked = String(args.words ?? '').trim();
+        const number = Number(args.entry ?? (/^\d+$/.test(asked) ? asked : 0));
+        const entry = number ? entries.find((e) => e.n === number) : undefined;
+        if (entry) {
+            const whole = entry.kind === 'result' ? String(entry.result) : JSON.stringify(entry);
+            const from = Math.max(0, Number(args.offset) || 0);
+            const piece = whole.slice(from, from + ENTRY_PIECE);
+            const left = whole.length - from - piece.length;
+            return left > 0 ? `${piece}\n[${left} characters more: read_record with entry ${number} and offset ${from + piece.length}]` : piece;
+        }
+        const words = asked.toLowerCase().split(/\s+/).filter(Boolean);
+        const found = entries.filter((e) => e.kind !== 'model_call' && e.kind !== 'step' && words.every((w) => JSON.stringify(e).toLowerCase().includes(w)));
+        return (
+            found
+                .slice(-40)
+                .map((e) => JSON.stringify(e).slice(0, 700))
+                .join('\n') || 'nothing in the record'
+        );
+    }
+
     // ---- The loop ----
 
     private async work(): Promise<void> {
-        const { record, chat } = this.options;
+        const { record } = this.options;
         const words = this.options.words ?? WORDS;
-        const say = async (text: string) => {
-            await chat.say(text, []);
-            record.add('sent', { text, files: [] });
-        };
         this.asked = [];
         let purpose = 'start';
         // A message that starts work, or follows a Stop, is that work; later ones join it
@@ -888,29 +1178,39 @@ export class BrickHands {
         let silent = 0;
         let lengthCuts = 0;
         let justSent = false;
+        // While the person holds the computer: a message still waits for its answer
+        let owed = false;
+        let heldTries = 0;
+        let spokeHeld = false;
+        let refusals = 0;
+        let downs = 0;
         // How often the very same look was taken in the last minute, with nothing done in between that could change it
         const looked = new Map<string, { times: number; since: number }>();
         // When the person last got something, or the model was last reminded that they wait
         let given = Date.now();
         for (let turn = 1; turn <= (this.options.maxSteps ?? 200); turn++) {
+            // Nothing runs until Hand back. A message is still answered
+            while (this.held && this.inbox.length === 0 && !owed) await this.woken();
             if (this.control === 'gone') return;
-            if (this.control === 'paused' || this.control === 'taken over') await new Promise<void>((resolve) => (this.resume = resolve));
             // Said also when the hand back came before the loop got here
             if (this.interrupted && (this.control as string) === 'go') {
                 const { how, from } = this.interrupted;
                 this.interrupted = null;
+                owed = false;
                 if (this.asked.length > 0) {
                     this.messages.push({
                         role: 'user',
-                        content: `(from the system, not the person) ${how === 'paused' ? `The person paused you from ${from} to ${new Date().toISOString()} and has now let you go on.` : `The person had the screen from ${from} to ${new Date().toISOString()} and has now handed the computer back to you. You have control again; the screen may look different.`} Nothing was cancelled. What they asked is not finished yet: ${this.asked.map((a) => `“${a}”`).join(' and ')}. Carry on with it now, from where you were, and do an interrupted step again. Do not ask whether to go on.`,
+                        content: `(from the system, not the person) ${how === 'paused' ? `The person paused you from ${from} to ${new Date().toISOString()} and has now let you go on.` : `The person had the screen from ${from} to ${new Date().toISOString()} and has now handed the computer back to you. You have control again; the screen may look different.`} Nothing was cancelled. What they asked is not finished yet: ${this.asked.map((a) => `“${a}”`).join(' and ')}. Carry on with it now, from where you were, and do an interrupted step again. Do not ask whether to go on.${spokeHeld ? ' What you already answered meanwhile needs nothing more.' : ''}`,
                     });
                     given = Date.now();
                 }
+                spokeHeld = false;
             }
             if (this.control === 'stopped') {
                 record.add('stopped', {});
-                await say(words.stopped);
+                await this.tell(words.stopped, []);
                 this.control = 'go';
+                owed = false;
                 // What was sent before Stop belongs to the stopped work; what came after it is new
                 for (const message of this.inbox.splice(0, this.inbox.filter((m) => m.at <= this.stoppedAt).length)) {
                     this.asked.push(message.text);
@@ -922,6 +1222,7 @@ export class BrickHands {
                 });
                 this.asked = [];
                 this.unmarked.clear();
+                this.kept.length = 0;
                 this.jobs.forEach((job) => (job.told = true));
                 this.pages.forEach((page) => (page.sent = true));
                 if (this.inbox.length === 0) return;
@@ -937,16 +1238,36 @@ export class BrickHands {
                 given = Date.now();
             }
             joining = true;
-            if ((this.control as string) !== 'go') continue;
+            if (arrived > 0 && this.held) {
+                owed = true;
+                heldTries = 0;
+                this.messages.push({
+                    role: 'user',
+                    content: `(from the system, not the person) The person ${this.control === 'paused' ? 'has paused the work' : 'has the screen'}, so nothing can run on your computer now. Answer their message in words. The work goes on when they ${this.control === 'paused' ? 'let you continue' : 'hand back'}.`,
+                });
+            }
+            if ((this.control as string) !== 'go' && !(this.held && owed)) continue;
             const halts = this.halts;
+            const askedHeld = this.held;
             const answer = await this.ask(purpose);
-            purpose = 'continue';
             if (answer.cut) continue;
             if (answer.error) {
                 record.add('failed', { error: answer.error });
-                await say(words.modelFailed);
+                if (answer.failed === 'refused' && refusals < 2 && this.takeOutRefused(answer.error)) {
+                    refusals++;
+                    continue;
+                }
+                if (answer.failed === 'down' && downs < MODEL_TRIES) {
+                    downs++;
+                    await Promise.race([this.rest(this.retryMs * 2 ** downs), this.woken()]);
+                    continue;
+                }
+                await this.tell(words.modelFailed, []);
                 return;
             }
+            purpose = 'continue';
+            refusals = 0;
+            downs = 0;
             // Thinking that hit the length limit is not the end of the work: it is left out, the model is told, and the work goes on
             if (answer.truncated && !answer.content.trim() && answer.calls.length === 0 && ++lengthCuts <= 3) {
                 this.messages.push({
@@ -975,18 +1296,26 @@ export class BrickHands {
             // So are words that only follow a send while there is nothing to do but wait for a file
             const echo = justSent && answer.calls.length === 0 && this.copies.size > 0;
             if (echo) record.add('not_shown', { text: answer.content });
-            const unbacked = answer.content.trim() && this.newestSong() ? unsupported(answer.content, this.known) : [];
+            const unbacked = answer.content.trim() ? this.unbacked(answer.content) : [];
             if (unbacked.length > 0) record.add('not_shown', { text: answer.content, why: unbacked });
+            let answered = false;
             if (answer.content.trim() && !placing && !echo && unbacked.length === 0) {
                 spoke = true;
-                await say(answer.content);
+                answered = true;
+                await this.tell(answer.content, []);
             }
             let last = false;
             justSent = answer.calls.some((c) => c.name === 'send') && answer.calls.every((c) => c.name === 'send' || c.name === 'mark_message');
             for (const call of answer.calls) {
                 // Before every tool call: newer input, Stop, Pause and Take over come first. The loop does this, not the model
                 let result: string;
-                if ((this.control as string) !== 'go' || this.halts !== halts) result = this.notRun();
+                // While the person holds the computer, only what does not touch it
+                const wordsOnly =
+                    this.held &&
+                    (call.name === 'mark_message' ||
+                        call.name === 'read_record' ||
+                        (call.name === 'send' && parses(call.arguments) && !(JSON.parse(call.arguments || '{}') as { files?: string[] }).files?.length));
+                if (this.halts !== halts || ((this.control as string) !== 'go' && !wordsOnly)) result = this.notRun();
                 else if (this.inbox.length > 0 && call.name !== 'mark_message') result = 'Not run: a new message arrived first. Read it, then decide again.';
                 else if (!parses(call.arguments)) result = 'Not run: the call was cut off and its input could not be read.';
                 else {
@@ -1010,25 +1339,30 @@ export class BrickHands {
                               : await this.tool(call.name, args);
                     } catch (error) {
                         result =
-                            error instanceof StepRefused
-                                ? error.reason === 'control_changed'
-                                    ? 'Not run: the computer changed hands since you last looked. Look at it again, then decide.'
-                                    : error.reason === 'person_has_it'
-                                      ? 'Not run: the person took over the screen.'
-                                      : `Not run: the computer did not take it (${error.reason}).`
-                                : `failed: ${error instanceof Error ? error.message : String(error)}`;
+                            error instanceof Interrupted
+                                ? told(null, this.endedBy())
+                                : error instanceof StepRefused
+                                  ? error.reason === 'control_changed'
+                                      ? 'Not run: the computer changed hands since you last looked. Look at it again, then decide.'
+                                      : error.reason === 'person_has_it'
+                                        ? 'Not run: the person took over the screen.'
+                                        : error.reason === 'starting'
+                                          ? 'Not run: your computer has not started yet. It has not failed; try again later.'
+                                          : `Not run: the computer did not take it (${error.reason}).`
+                                  : `failed: ${error instanceof Error ? error.message : String(error)}`;
                     }
                     this.current = null;
                 }
                 if (call.name === 'send') {
                     spoke = true;
                     given = Date.now();
+                    if (result.startsWith('sent')) answered = true;
                     last = result.startsWith('sent') && parses(call.arguments) && (JSON.parse(call.arguments) as { last?: boolean }).last === true;
                 } else {
-                    if (!spoke && ++silent === 2)
+                    if (!this.held && !spoke && ++silent === 2)
                         result +=
                             '\n(from the system: you have said nothing yet about this. If there is more to do, send one short line about what you are doing.)';
-                    if (Date.now() - given > STUDY_MS) {
+                    if (!this.held && Date.now() - given > STUDY_MS) {
                         given = Date.now();
                         result +=
                             '\n(from the system: the person has been waiting a while. If something is to be made, stop studying: make the whole first version now from what you know, open it once, and send it. If you are only waiting for time to pass, carry on.)';
@@ -1046,6 +1380,11 @@ export class BrickHands {
                         { type: 'image_url', image_url: { url } },
                     ],
                 });
+            if (this.held) {
+                spokeHeld ||= answered;
+                // Only an answer given while held can still be owed: a list the press cut short is not one
+                owed = askedHeld && (unbacked.length > 0 || (!answered && answer.calls.length > 0)) && ++heldTries < 3;
+            }
             if (unbacked.length > 0) {
                 this.messages.push({
                     role: 'user',
@@ -1053,19 +1392,22 @@ export class BrickHands {
                 });
                 if (!last) continue;
             }
+            // Answered while held, or handed back meanwhile: what is unfinished is still to do
+            if (this.held || this.interrupted) continue;
             if ((answer.calls.length === 0 || last) && this.inbox.length === 0) {
                 // A command left running in the background, or a copy on its way, is waited for: no model call is spent on waiting
                 const left = [...this.jobs].filter(([, job]) => !job.told);
                 if (left.length > 0 && this.copies.size === 0 && this.news.length === 0) {
                     while (left.every(([, job]) => !job.done) && this.news.length === 0 && this.inbox.length === 0 && (this.control as string) === 'go') {
                         // A computer that does not answer is not asked again at once
-                        const looks = left.map(([, job]) => this.look(job, LOOK_SECONDS).catch(() => new Promise((resolve) => setTimeout(resolve, 2000))));
+                        const looks = left.map(([, job]) => this.look(job, LOOK_SECONDS).catch(() => this.rest(2000)));
                         await Promise.race([Promise.race(looks), this.woken()]);
                     }
+                    // What it printed is material, so it is not put into the talk as if somebody said it: the Brick reads it with check
                     for (const [id, job] of left.filter(([, job]) => job.done && !job.told)) {
                         job.told = true;
                         this.news.push(
-                            `The background command ${id} ended: ${job.output}\n(If this changes nothing for the person, end your turn without a word.)`,
+                            `The background command ${id} has ended (exit ${job.exit ?? 'unknown'}). Read what it printed with check. (If that changes nothing for the person, end your turn without a word.)`,
                         );
                     }
                     continue;
@@ -1076,16 +1418,29 @@ export class BrickHands {
                     given = Date.now();
                     continue;
                 }
-                if (this.unmarked.size === 0 || reminded >= 2) return;
-                reminded++;
-                placing = true;
-                this.messages.push({
-                    role: 'user',
-                    content: `(from the system, not the person) Mark these messages before you finish: ${[...this.unmarked].join(', ')}`,
-                });
+                if (this.unmarked.size > 0 && reminded < 2) {
+                    reminded++;
+                    placing = true;
+                    this.messages.push({
+                        role: 'user',
+                        content: `(from the system, not the person) Mark these messages before you finish: ${[...this.unmarked].join(', ')}`,
+                    });
+                    continue;
+                }
+                if (this.kept.length > 0) {
+                    this.messages.push({
+                        role: 'user',
+                        content: `(from the system, not the person) Before you finish: you kept these for afterwards: ${this.kept
+                            .splice(0)
+                            .map((a) => `“${a}”`)
+                            .join(' and ')}. Take them up now.`,
+                    });
+                    continue;
+                }
+                return;
             }
         }
         record.add('step_limit', {});
-        await say(words.stepLimit);
+        await this.tell(words.stepLimit, []);
     }
 }

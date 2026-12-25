@@ -89,12 +89,17 @@ export const HANDS_TOOLS = [
         {
             text: str('the message'),
             files: { type: 'array', items: { type: 'string' } },
-            last: { type: 'boolean', description: 'true when this finishes everything asked: your turn ends with it' },
+            last: {
+                type: 'boolean',
+                description: 'true when this finishes everything asked: your turn ends with it, and what you left running in the background is ended',
+            },
         },
         ['text'],
     ),
     fn('read_record', 'Search your own record of this chat: what was said, done and made, and where each file came from.', {
         words: str('words to look for; empty for the newest entries'),
+        entry: { type: 'integer', description: 'one entry by its number, whole' },
+        offset: { type: 'integer', description: 'where to go on in a long entry' },
     }),
     fn(
         'mark_message',
