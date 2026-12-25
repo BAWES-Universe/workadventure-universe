@@ -749,7 +749,7 @@ describe('the late follow-up: an App step the provider confirmed after all', () 
         expect(got.map((one) => [one.jobId, one.kind])).toEqual([['job-1', 'late']]);
         // Asking with accepts=late is what lets Orbit offer it: an older game never asks and never meets the kind
         expect(calls[0].slice(0, 2)).toEqual(['get', 'api/computer/jobs/reports']);
-        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line' });
+        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line,month_low' });
         expect(await admin.keepComputerReportTold(got[0])).toBe(true);
         expect(calls[1]).toEqual(['post', 'api/computer/jobs/reports', { jobId: 'job-1', kind: 'late', seq: 1, outcome: 'delivered', through: T1 }]);
         expect(await admin.keepComputerReportUndeliverable(got[0], 'origin_gone')).toBe(true);
@@ -1114,7 +1114,7 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
 
     it('says the decided words: no number, no price, and nothing lost', () => {
         const paused = computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'allowance' }) as ComputerReport;
-        expect(reportText(paused)).toBe("I paused “Visa form”: this month's computer time is used up. Nothing is lost. Tap Ask for more in [Usage](#usage) and it carries on by itself.");
+        expect(reportText(paused)).toBe("This month's computer time is used up, so I paused “Visa form”. What's done is saved.");
         const limit = computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'rule' }) as ComputerReport;
         expect(reportText(limit)).toBe('I paused “Visa form”: it reached the spending limit you set. Nothing is lost. Raise the limit or say resume.');
         const on = computerReportOf({ ...raw, kind: 'carried_on' }) as ComputerReport;
@@ -1130,6 +1130,8 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
         expect(reportText(computerReportOf({ ...raw, kind: 'can_carry_on' }) as ComputerReport)).toBe('“Visa form” can carry on now. Want me to?');
         // GPT's sixth answer, finding 5: the pause is over but the job is queued, not running. Told by the pause's number, no price and no reason why more arrived
         expect(computerReportOf({ ...raw, kind: 'back_in_line' })).toMatchObject({ kind: 'back_in_line', seq: 1, pausedWhy: null, heldScreen: false });
+        expect(reportText(computerReportOf({ ...raw, kind: 'month_low' })!)).toContain("most of this month's computer time is used");
+        expect(computerReportOf({ ...raw, kind: 'month_low', seq: undefined })).toBeNull();
         expect(computerReportOf({ ...raw, kind: 'back_in_line', seq: undefined })).toBeNull();
         expect(reportText(computerReportOf({ ...raw, kind: 'back_in_line' }) as ComputerReport)).toBe('“Visa form” is back in line. It carries on by itself when its turn comes.');
     });
@@ -1145,7 +1147,7 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
         expect(computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'allowance', heldScreen: 'yes' })?.heldScreen).toBe(false);
         expect(computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'allowance' })?.heldScreen).toBe(false);
         expect(computerReportOf({ ...raw, kind: 'carried_on', heldScreen: true })?.heldScreen).toBe(false);
-        expect(reportText(computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'allowance', heldScreen: false }) as ComputerReport)).toMatch(/^I paused “Visa form”/);
+        expect(reportText(computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'allowance', heldScreen: false }) as ComputerReport)).toMatch(/so I paused “Visa form”/);
     });
 });
 

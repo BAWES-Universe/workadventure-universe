@@ -137,11 +137,20 @@ export function parseUndoDays(value: unknown): number | undefined {
  * Empty for a date that cannot be read.
  */
 export function shortDay(date: string | number | Date, locale?: string): string {
+    return dayOfMonth(date, locale, "short");
+}
+
+/** The same day with its month in full ("1 January"), for a day a person is waiting for. */
+export function longDay(date: string | number | Date, locale?: string): string {
+    return dayOfMonth(date, locale, "long");
+}
+
+function dayOfMonth(date: string | number | Date, locale: string | undefined, month: "short" | "long"): string {
     const day = new Date(date);
     if (Number.isNaN(day.getTime())) return "";
     return day.toLocaleDateString(locale?.toLowerCase().startsWith("en") ? "en-GB" : locale, {
         day: "numeric",
-        month: "short",
+        month,
     });
 }
 

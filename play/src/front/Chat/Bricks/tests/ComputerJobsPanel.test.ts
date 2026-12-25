@@ -19,11 +19,17 @@ const game = vi.hoisted(() => ({
     screenTicketForBrick: vi.fn<(brickId: string, mode: string) => Promise<unknown>>(),
     screenSocketUrl: vi.fn<(ticket: string) => string | null>(),
     warn: vi.fn<(message: string) => void>(),
+    onIdentityChange: () => () => undefined,
 }));
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
+// "Ask for more" on the card goes through the Usage store, which only needs to know someone is signed in
+vi.mock("../../../Stores/MenuStore", async () => {
+    const store = await import("svelte/store");
+    return { userIsConnected: store.writable(true) };
+});
 // The sheets that are open: each is destroyed at teardown (removing the host alone would leave its component, and its read of the computer, running into the next test)
 const modals = vi.hoisted(() => new Set<{ $destroy: () => void }>());
 vi.mock("svelte-modals", () => ({

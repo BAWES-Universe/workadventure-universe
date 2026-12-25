@@ -4,9 +4,11 @@
     // as fast as ever under it. It only reads: it never wakes a computer, and Watch is only offered for a computer that is working.
     // Its title opens every job on the computer, Stop asks first, and a paused job shows Resume (steering mock, approved 23 Nov).
     import { onDestroy } from "svelte";
-    import LL from "../../../../i18n/i18n-svelte";
+    import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { isRested } from "../../Bots/BotComputerLine";
+    import { longDay } from "../Brick";
+    import { askMyUsageForMore } from "../UsageStore";
     import {
         brickComputerJobAction,
         brickComputers,
@@ -32,10 +34,22 @@
     $: waitingInLine = inLine(view);
     $: queued = waitingInLine.length;
     $: pausedJob = state === "paused" ? barJob(view) : null;
-    $: pausedWords =
-        pausedJob?.pausedWhy === "allowance"
-            ? $LL.chat.brick.computer.barPausedMonth()
-            : $LL.chat.brick.computer.barPaused();
+    // Paused because the month is used up, and it still is: it carries on by itself when more arrives, so the card offers asking for
+    // more and says when the time is back (the usage screens approved 25 Dec). With time again, the card offers Resume as before.
+    $: usedUp = pausedJob?.pausedWhy === "allowance" && view?.month?.out === true;
+    $: backOn = usedUp && view?.month ? longDay(view.month.endsAt, $locale) : "";
+    $: pausedAt = !pausedJob
+        ? ""
+        : pausedJob.stepTotal && pausedJob.stepDone
+        ? $LL.chat.brick.computer.pausedAtOf({ done: pausedJob.stepDone, total: pausedJob.stepTotal })
+        : pausedJob.stepDone
+        ? $LL.chat.brick.computer.pausedAt({ done: pausedJob.stepDone })
+        : $LL.chat.brick.computer.barPaused();
+    $: pausedWords = usedUp
+        ? pausedAt
+        : pausedJob?.pausedWhy === "allowance"
+        ? $LL.chat.brick.computer.barPausedMonth()
+        : $LL.chat.brick.computer.barPaused();
     // Nothing is happening, and the last job ended in a way the person should hear about: said once, until dismissed or a new job starts
     $: notice = state ? null : noticeToTell(view);
     // With one job there is nothing to tell apart: the card says what is being done, not what the job is called
@@ -94,6 +108,23 @@
     $: follow(brickId);
     onDestroy(() => stopFollowing?.());
 
+    // Asked from this card: said on the button until the card is opened afresh (the request itself is kept by Orbit, once)
+    let asking = false;
+    let askedFor: string | undefined;
+    function askForMore() {
+        const id = pausedJob?.id;
+        if (!id || asking) return;
+        asking = true;
+        void askMyUsageForMore("computer")
+            .then((taken) => {
+                if (taken) askedFor = id;
+                else warningMessageStore.addWarningMessage($LL.chat.brick.computer.failed());
+            })
+            .finally(() => {
+                asking = false;
+            });
+    }
+
     let busy = false;
     function dismiss() {
         if (busy || !notice) return;
@@ -145,11 +176,19 @@
                             class="cb-cv"
                             font-size="15"
                         /></span
-                    ><span class="cb-l">{fullLine}</span></button
+                    ><span class="cb-l">{fullLine}</span
+                    >{#if state === "waking" || state === "working" || state === "waiting"}<span
+                            class="cb-l cb-whose"
+                            data-testid="brickComputerWhoseTime">{$LL.chat.brick.computer.usesYourTime()}</span
+                        >{/if}</button
                 >
                 {#if state === "working"}
                     <span class="cb-live" data-testid="brickComputerLive"
                         ><i aria-hidden="true" />{$LL.chat.brick.computer.live()}</span
+                    >
+                {:else if usedUp}
+                    <span class="cb-live cb-held" data-testid="brickComputerPaused"
+                        ><i aria-hidden="true" />{$LL.chat.brick.computer.pausedPill()}</span
                     >
                 {/if}
             </div>
@@ -181,7 +220,18 @@
                     data-testid="brickComputerBarStop"
                     on:click={stop}>{$LL.chat.brick.computer.stop()}</button
                 >
-                {#if state === "paused" && pausedJob}
+                {#if usedUp && pausedJob}
+                    <button
+                        type="button"
+                        class="cb-go"
+                        disabled={asking || askedFor === pausedJob.id}
+                        data-testid="brickComputerBarAsk"
+                        on:click={askForMore}
+                        >{askedFor === pausedJob.id
+                            ? $LL.chat.brick.computer.askedForMore()
+                            : $LL.chat.brick.computer.askForMore()}</button
+                    >
+                {:else if state === "paused" && pausedJob}
                     <button
                         type="button"
                         class="cb-go"
@@ -201,6 +251,11 @@
                     >
                 {/if}
             </div>
+            {#if backOn}
+                <span class="cb-l cb-back" data-testid="brickComputerBackOn"
+                    >{$LL.chat.brick.computer.backOn({ day: backOn })}</span
+                >
+            {/if}
         </div>
     </li>
 {:else if notice}
@@ -312,6 +367,22 @@
         height: 7px;
         border-radius: 50%;
         background: #a78bfa;
+    }
+    .cb-held {
+        color: #fbbf24;
+    }
+    .cb-held i {
+        background: #fbbf24;
+    }
+    .cb-whose {
+        margin-top: 3px;
+    }
+    /* Under "Ask for more", the right-hand button (the left-hand one in a right-to-left page) */
+    .cb-back {
+        align-self: flex-end;
+        width: calc(50% - 5px);
+        margin-top: -4px;
+        text-align: center;
     }
     .cb-screen {
         display: block;

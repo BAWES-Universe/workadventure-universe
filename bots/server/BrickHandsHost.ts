@@ -255,6 +255,8 @@ interface Session {
     /** Whether the job's clock should stand still (a question, a wait that is ours), and what Universe was last told. */
     still: boolean;
     stillSaid: boolean;
+    /** The wait standing now is the person's to end (a yes card). */
+    asked?: boolean;
     /** The control generation the computer was handed to them at, while they are asked in. */
     handedAt?: number;
 }
@@ -421,7 +423,8 @@ export class BrickHandsHost {
             ...(approve
                 ? {
                       approve: async (ask, signal) => {
-                          await this.clock(session, true);
+                          // Theirs to end: the wait is said to them in Usage, which other rests of the computer are not
+                          await this.clock(session, true, true);
                           try {
                               return await approve(ask, signal);
                           } finally {
@@ -508,11 +511,13 @@ export class BrickHandsHost {
     }
 
     /** Stops or starts the count of the job's time. What Universe did not take is told again at the next look. */
-    private async clock(session: Session, still: boolean): Promise<void> {
+    private async clock(session: Session, still: boolean, asked = false): Promise<void> {
+        // Kept with the wait, so a wait Universe did not take is told again as it was
+        if (!still || asked) session.asked = asked;
         session.still = still;
         const job = session.job;
-        if (!job || session.stillSaid === still) return;
-        const answer = await this.act(job, { action: 'wait', epoch: job.epoch, waiting: still });
+        if (!job || (session.stillSaid === still && !asked)) return;
+        const answer = await this.act(job, { action: 'wait', epoch: job.epoch, waiting: still, ...(still && session.asked ? { asked: true } : {}) });
         if (answer !== null && answer.ok !== false && session.job === job) session.stillSaid = still;
     }
 

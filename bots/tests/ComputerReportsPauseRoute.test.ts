@@ -14,7 +14,7 @@ import { ComputerReports, type ComputerSpeaker, type ComputerSpoke } from '../se
  * - POST { jobId, kind, seq }: these kinds without a numeric seq are a 400; an unknown job is a 404; confirming marks that telling only, twice is safe.
  */
 
-type TellingKind = 'paused' | 'carried_on' | 'can_carry_on' | 'back_in_line';
+type TellingKind = 'paused' | 'carried_on' | 'can_carry_on' | 'back_in_line' | 'month_low';
 interface Telling {
     jobId: string;
     kind: TellingKind;
@@ -24,8 +24,8 @@ interface Telling {
     told: boolean;
 }
 
-const OPT_IN_KINDS = ['late', 'paused', 'carried_on', 'can_carry_on', 'back_in_line'];
-const TELLING_KINDS: TellingKind[] = ['paused', 'carried_on', 'can_carry_on', 'back_in_line'];
+const OPT_IN_KINDS = ['late', 'paused', 'carried_on', 'can_carry_on', 'back_in_line', 'month_low'];
+const TELLING_KINDS: TellingKind[] = ['paused', 'carried_on', 'can_carry_on', 'back_in_line', 'month_low'];
 const ALL_KINDS = ['done', 'failed', 'needs', 'unanswered', 'month', 'rule', 'late', ...TELLING_KINDS];
 const JOBS: Record<string, { botId: string; title: string; person: string }> = {
     'job-1': { botId: 'brick-1', title: 'Visa form', person: '@sara:chat.test' },
@@ -181,14 +181,14 @@ describe('what Brick says about a job Orbit paused by itself, end to end against
         const { said, reports } = chat();
         expect(await reports.tick()).toBe(3);
         expect(asked).toHaveLength(1);
-        expect(asked[0].split(',')).toEqual(expect.arrayContaining(['late', 'paused', 'carried_on', 'can_carry_on', 'back_in_line']));
+        expect(asked[0].split(',')).toEqual(expect.arrayContaining(['late', 'paused', 'carried_on', 'can_carry_on', 'back_in_line', 'month_low']));
         expect(said.map((one) => one.key)).toEqual(['computer-told:job-1:paused:1', 'computer-told:job-1:carried_on:2', 'computer-told:job-2:can_carry_on:1']);
         expect(tellings.every((one) => one.told)).toBe(true);
     });
 
     it('paused for the month: the usual line, once, confirmed by its number', async () => {
         expect(await oneRound({ jobId: 'job-1', kind: 'paused', seq: 1, why: 'allowance' })).toBe(
-            "I paused “Visa form”: this month's computer time is used up. Nothing is lost. Tap Ask for more in [Usage](#usage) and it carries on by itself."
+            "This month's computer time is used up, so I paused “Visa form”. What's done is saved."
         );
     });
 

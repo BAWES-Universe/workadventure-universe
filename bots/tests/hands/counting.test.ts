@@ -75,6 +75,17 @@ describe('asked in', () => {
         expect(j.actions.some((a) => a.action === 'wait' && a.waiting === false)).toBe(true);
     });
 });
+describe('a yes card', () => {
+    it('says the wait is theirs to end, and nothing else is said so', async () => {
+        const j = withJobs(orbit());
+        const h = host(j.o, { approve: () => Promise.resolve(true) });
+        h.model.script.push(() => ({ calls: [['browser', { action: 'click', selector: '#pay', does: 'pays', doing: 'Paying' }]] as any }));
+        await h.host.say(where, 'order it'); await until(() => j.actions.some((a) => a.action === 'wait' && a.waiting === true)); await sleep(100);
+        const waits = j.actions.filter((a) => a.action === 'wait');
+        expect(waits.filter((a) => a.asked === true).map((a) => a.waiting)).toEqual([true]);
+        expect(h.model.script).toEqual([]);
+    }, 20000);
+});
 describe('our model is down', () => {
     it('the clock does not run while nothing works because of us', async () => {
         const j = withJobs(orbit()); const h = host(j.o);
@@ -82,6 +93,8 @@ describe('our model is down', () => {
         h.model.script.push(() => ({ calls: [['run', { command: 'touch looked' }]] as any }), ...Array.from({ length: 12 }, () => down as any));
         await h.host.say(where, 'order it'); await sleep(2500); await h.host.tick(); await sleep(200);
         expect(j.actions.some((a) => a.action === 'wait' && a.waiting === true)).toBe(true);
+        // Nobody waited for them: Usage never says these minutes as waiting for them
+        expect(j.actions.some((a) => a.action === 'wait' && a.asked === true)).toBe(false);
     }, 20000);
 });
 describe('news while it waits for them', () => {

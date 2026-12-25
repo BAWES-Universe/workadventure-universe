@@ -8,6 +8,8 @@ const game = vi.hoisted(() => ({
     screenTicketForBrick: vi.fn<(brickId: string, mode: string) => Promise<unknown>>(),
     screenSocketUrl: vi.fn<(ticket: string) => string | null>(),
     dismissBrickComputerNotice: vi.fn<(brickId: string, jobId: string) => Promise<unknown>>(),
+    askForMoreUsage: vi.fn<(category?: string) => Promise<unknown>>(),
+    onIdentityChange: () => () => undefined,
     warn: vi.fn<(message: string) => void>(),
 }));
 // The tests run Svelte's server build, where onMount does nothing; the pieces read the computer on mount.
@@ -15,6 +17,11 @@ const game = vi.hoisted(() => ({
 vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
+// "Ask for more" on the card goes through the Usage store, which only needs to know someone is signed in
+vi.mock("../../../Stores/MenuStore", async () => {
+    const store = await import("svelte/store");
+    return { userIsConnected: store.writable(true) };
+});
 // The sheets that are open: each is destroyed at teardown (removing the host alone would leave its component, and its read of the computer, running into the next test)
 const modals = vi.hoisted(() => new Set<{ $destroy: () => void }>());
 // A sheet opened with svelte-modals is drawn into the page here, closed by its own close
@@ -221,6 +228,41 @@ describe("a Brick's computer on screen (#2000)", () => {
         expect(byId("brickComputerBarStop")).not.toBeNull();
         expect(text()).toContain("Take over");
         second.$destroy();
+    });
+
+    it("says whose computer time working uses, and offers asking for more only while the month is used up", async () => {
+        game.getBrickComputer.mockResolvedValue(computer({ machine: "working", job: job() }));
+        await loadBrickComputer(BRICK);
+        const working = new BrickComputerBar({ target, props: { brick } });
+        await settle();
+        expect(byId("brickComputerWhoseTime")?.textContent).toBe("Uses your computer time");
+        working.$destroy();
+
+        const paused = { status: "queued", queuedFor: "paused", pausedWhy: "allowance", stepDone: 6, stepTotal: 8 };
+        const month = { leftFraction: 0.02, unlimited: false, endsAt: "2027-01-01T12:00:00.000Z" };
+        game.getBrickComputer.mockResolvedValue(computer({ queued: [job(paused)], month: { ...month, out: true } }));
+        await loadBrickComputer(BRICK);
+        const usedUp = new BrickComputerBar({ target, props: { brick } });
+        await settle();
+        expect(byId("brickComputerWhoseTime")).toBeNull();
+        expect(text()).toContain("Paused at step 6 of 8");
+        expect(byId("brickComputerBarResume")).toBeNull();
+        expect(byId("brickComputerBackOn")?.textContent).toBe("Back on 1 January");
+        game.askForMoreUsage.mockResolvedValue({ asked: true });
+        byId("brickComputerBarAsk")?.click();
+        await settle();
+        expect(game.askForMoreUsage).toHaveBeenCalledWith("computer");
+        expect(byId("brickComputerBarAsk")?.textContent?.trim()).toBe("Asked");
+        usedUp.$destroy();
+
+        // More time arrived but it did not carry on by itself (something changed while it waited): Resume, as before
+        game.getBrickComputer.mockResolvedValue(computer({ queued: [job(paused)], month }));
+        await loadBrickComputer(BRICK);
+        piece = new BrickComputerBar({ target, props: { brick } });
+        await settle();
+        expect(byId("brickComputerBarResume")).not.toBeNull();
+        expect(byId("brickComputerBarAsk")).toBeNull();
+        expect(byId("brickComputerBackOn")).toBeNull();
     });
 
     it("tells the person, on the page and in the chat, that a handover ended because nobody answered, and Dismiss clears both", async () => {
