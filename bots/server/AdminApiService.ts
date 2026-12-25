@@ -1827,9 +1827,10 @@ export class AdminApiService {
             return true;
         } catch (error) {
             console.warn('[AdminApiService] Could not close a website reply:', error instanceof Error ? error.message : error);
-            // A reply Orbit does not know, or words it will not take, will not be taken later either
-            const status = (error as { response?: { status?: number } }).response?.status;
-            return status === 400 || status === 404 || status === 413;
+            // A reply Orbit does not know, or words it will not take, will not be taken later either. A 404 with no words of
+            // Orbit's own is an Orbit that has no such address yet: that one is sent again
+            const { status, data } = (error as { response?: { status?: number; data?: { error?: unknown } } }).response ?? {};
+            return status === 400 || status === 413 || (status === 404 && typeof data?.error === 'string');
         }
     }
 

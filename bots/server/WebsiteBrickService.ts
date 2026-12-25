@@ -13,6 +13,7 @@ import { readBotLimits, type AIProviderConfig } from '../ai/types';
 import { priceMetadata } from '../ai/pricing/ledger';
 import { hideSecrets } from './hideSecretsInChat';
 import { GUEST_REPLY_CEILING_MS } from './GuestBrickService';
+import { SET_AND_RENEW } from './ComputerEvidenceStore';
 import type { AdminApiService, WebsiteClaim, WebsiteDelivery, WebsiteTurnClaimed } from './AdminApiService';
 import { missedText, type AttachedFile, type ComputerSpoke } from './ComputerReports';
 
@@ -50,12 +51,16 @@ export type WebsiteSay = (botId: string, matrixUserId: string, text: string, tra
 /** The part of the shared store that keeps what Orbit has not taken yet, across restarts. */
 export interface WebsiteKept {
     hGetAll(key: string): Promise<Record<string, string>>;
-    hSet(key: string, field: string, value: string): Promise<unknown>;
     hDel(key: string, field: string): Promise<unknown>;
+    eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
 }
 
 export const UNREPORTED_KEY = 'website:unreported';
 export const UNCLOSED_KEY = 'website:unclosed';
+/** How long what Orbit has not taken is kept: it holds a reply's words, so it never stays for good. */
+export const WEBSITE_KEPT_MS = 3 * 24 * 60 * 60 * 1000;
+/** Past a call's own deadline, how long before the record of its start is taken to be all there will ever be. */
+const STARTED_MARGIN_MS = 60_000;
 /** How long a reply waits for the shared store before going on with what it holds in memory. */
 const STORE_WAIT_MS = 1000;
 
@@ -83,6 +88,9 @@ const FAILED: WebsiteAnswer = { status: 502, body: { error: 'Could not answer ju
 
 type ReplyResult = { failed: boolean; text: string; called: boolean; attempt?: string };
 type UsageReport = Parameters<AdminApiService['trackAIUsage']>[0];
+type Unclosed = { turnId: string; result: ReplyResult };
+/** One thing Orbit has not taken, with when it was first written down. */
+type Waiting<T> = { at: number; value: T };
 
 /** Sets one entry and drops the oldest past the bound; the key of the one dropped. */
 function keepBounded<T>(map: Map<string, T>, key: string, value: T): string | undefined {
@@ -102,10 +110,12 @@ export class WebsiteBrickService {
     private ticking = false;
     /** Turns under way, which shutting down waits for. */
     private readonly answering = new Set<Promise<unknown>>();
+    /** Shutting down: no new turn is taken. */
+    private stopping = false;
     /** What came of replies Orbit could not be told about yet, by attempt: closing one twice changes nothing there. */
-    private readonly unclosed = new Map<string, { turnId: string; result: ReplyResult }>();
+    private readonly unclosed = new Map<string, Waiting<Unclosed>>();
     /** Usage Orbit did not acknowledge, under the report's own id: Orbit records one id once, however often it is sent. */
-    private readonly unreported = new Map<string, UsageReport>();
+    private readonly unreported = new Map<string, Waiting<UsageReport>>();
     /** The files of a request already in the owner's chat, by request, so another try neither fetches nor misses them. */
     private readonly arrived = new Map<string, Set<string>>();
 
@@ -120,6 +130,7 @@ export class WebsiteBrickService {
 
     async reply(ask: WebsiteAsk): Promise<WebsiteAnswer> {
         const uploads = ask.files.length > 0;
+        if (this.stopping) return { status: 200, body: { busy: true } };
         if (uploads && this.withUploads >= this.uploadsAtOnce) return { status: 200, body: { busy: true } };
         if (uploads) this.withUploads++;
         const turn = this.turn(ask);
@@ -165,20 +176,29 @@ export class WebsiteBrickService {
 
     private async close(turnId: string, result: ReplyResult): Promise<void> {
         const id = result.attempt ?? turnId;
+        const waiting = { at: this.clock().getTime(), value: { turnId, result } };
         // Written down before it is sent: a restart in between sends it again, and closing twice changes nothing
-        await this.written((store) => store.hSet(UNCLOSED_KEY, id, JSON.stringify({ turnId, result })));
+        await this.keep(UNCLOSED_KEY, id, waiting);
         if ((await this.admin.finishWebsiteTurn(turnId, result)) !== false) return this.taken(UNCLOSED_KEY, id);
-        const dropped = keepBounded(this.unclosed, id, { turnId, result });
+        const dropped = keepBounded(this.unclosed, id, waiting);
         if (dropped) await this.taken(UNCLOSED_KEY, dropped);
     }
 
     /** One report; kept to be sent again, under the same id, until Orbit says it has it. */
     private async record(report: UsageReport): Promise<void> {
         const id = report.eventId!;
-        await this.written((store) => store.hSet(UNREPORTED_KEY, id, JSON.stringify(report)));
+        const waiting = { at: this.clock().getTime(), value: report };
+        await this.keep(UNREPORTED_KEY, id, waiting);
         if ((await this.admin.trackAIUsage(report)) !== false) return this.taken(UNREPORTED_KEY, id);
-        const dropped = keepBounded(this.unreported, id, report);
+        const dropped = keepBounded(this.unreported, id, waiting);
         if (dropped) await this.taken(UNREPORTED_KEY, dropped);
+    }
+
+    /** Writes one thing down, and sets when the whole list expires, in one step. `after` holds it back until then. */
+    private async keep<T>(key: string, id: string, waiting: Waiting<T>, after?: number): Promise<void> {
+        const text = JSON.stringify({ ...waiting, ...(after ? { after } : {}) });
+        const seconds = String(Math.round(WEBSITE_KEPT_MS / 1000));
+        await this.written((store) => store.eval(SET_AND_RENEW, { keys: [key], arguments: [id, text, seconds] }));
     }
 
     private async taken(key: string, id: string): Promise<void> {
@@ -201,26 +221,34 @@ export class WebsiteBrickService {
         }
     }
 
+    private tooOld(waiting: Waiting<unknown>): boolean {
+        return !(this.clock().getTime() - waiting.at < WEBSITE_KEPT_MS);
+    }
+
     /** What an earlier run of this server wrote down and Orbit never took. */
-    private async restore<T>(key: string, waiting: Map<string, T>): Promise<void> {
+    private async restore<T>(key: string, waiting: Map<string, Waiting<T>>): Promise<void> {
         await this.written(async (store) => {
             for (const [id, text] of Object.entries(await store.hGetAll(key))) {
                 if (waiting.has(id) || waiting.size >= UNCLOSED_MAX) continue;
+                let kept: (Waiting<T> & { after?: number }) | undefined;
                 try {
-                    waiting.set(id, JSON.parse(text) as T);
+                    kept = JSON.parse(text) as Waiting<T> & { after?: number };
                 } catch {
-                    await store.hDel(key, id);
+                    kept = undefined;
                 }
+                if (!kept?.value || this.tooOld(kept)) await store.hDel(key, id);
+                // The record of a call's start: its server may still be waiting for the answer
+                else if (!kept.after || kept.after <= this.clock().getTime()) waiting.set(id, { at: kept.at, value: kept.value });
             }
         });
     }
 
     /** What Orbit could not be told: every one is tried, unless several in a row fail, which means Orbit is away. */
-    private async retry<T>(key: string, waiting: Map<string, T>, send: (one: T) => Promise<boolean | void>): Promise<void> {
+    private async retry<T>(key: string, waiting: Map<string, Waiting<T>>, send: (one: T) => Promise<boolean | void>): Promise<void> {
         await this.restore(key, waiting);
         let failed = 0;
         for (const [id, one] of [...waiting]) {
-            const told = await send(one);
+            const told = this.tooOld(one) || (await send(one.value));
             waiting.delete(id);
             if (told === false) {
                 // To the back, behind the others
@@ -271,13 +299,14 @@ export class WebsiteBrickService {
         if (!provider.isReady()) throw new Error(AI_FAILED);
         // The owner pays, from their allowance or their own key, so the usage of every call is theirs, answered or not.
         // Told before the turn is closed, so the next claim already sees it.
-        const report = (
+        const eventId = `web:${randomUUID()}`;
+        const reportOf = (
             used: { tokensUsed: number; latency: number; failed: boolean },
             metadata: Parameters<typeof priceMetadata>[1]
         ) => {
             const priced = priceMetadata(config, metadata, sentAt);
-            return this.record({
-                eventId: `web:${randomUUID()}`,
+            const report: UsageReport = {
+                eventId,
                 timestamp: this.clock().toISOString(),
                 botId: claim.botId,
                 providerId: credentials.providerId,
@@ -294,12 +323,24 @@ export class WebsiteBrickService {
                 userId: claim.usageUserId,
                 isGuest: false,
                 ...(used.failed ? { error: true } : {}),
-            });
+            };
+            return report;
         };
+        const report = (...call: Parameters<typeof reportOf>) => this.record(reportOf(...call));
+        // Written down before the call: a server stopped while the AI answers still leaves the call to be counted and the try to be closed
+        const timeout = (config.settings as { timeout: number }).timeout;
+        const started = this.clock().getTime();
+        const after = started + timeout + STARTED_MARGIN_MS;
+        const attempt = claim.attempt ? { attempt: claim.attempt } : {};
+        const unanswered = { turnId: claim.turnId, result: { failed: true, text: '', called: true, ...attempt } };
+        await Promise.all([
+            this.keep(UNREPORTED_KEY, eventId, { at: started, value: reportOf({ tokensUsed: 0, latency: 0, failed: true }, {}) }, after),
+            this.keep(UNCLOSED_KEY, claim.attempt ?? claim.turnId, { at: started, value: unanswered }, after),
+        ]);
         calling();
         // One deadline for the whole call: a provider's own timer can stop at the headers and leave the answer's body unbounded
         const deadline = new AbortController();
-        const timer = setTimeout(() => deadline.abort(), (config.settings as { timeout: number }).timeout);
+        const timer = setTimeout(() => deadline.abort(), timeout);
         const late = new Promise<never>((_, reject) => deadline.signal.addEventListener('abort', () => reject(new Error(AI_FAILED))));
         let response;
         try {
@@ -420,8 +461,9 @@ export class WebsiteBrickService {
         this.timer.unref?.();
     }
 
-    /** Stops the rounds and waits, up to the grace, for the turns under way to be written down and told. */
+    /** Stops the rounds, takes no new turn, and waits, up to the grace, for the ones under way to be written down and told. */
     async stop(graceMs = 0): Promise<void> {
+        this.stopping = true;
         if (this.timer) clearInterval(this.timer);
         if (!this.answering.size) return;
         let timer: ReturnType<typeof setTimeout> | undefined;

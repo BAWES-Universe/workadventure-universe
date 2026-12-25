@@ -183,4 +183,25 @@ describe("a read that crosses a save", () => {
         expect(get(website.data).view?.companyName).toBe("after");
         expect(game.getBrickWebsite).toHaveBeenCalledTimes(2);
     });
+
+    it("reads what Orbit holds after two saves crossed, once both are done", async () => {
+        const answers: ((view: WebsiteView) => void)[] = [];
+        game.saveBrickWebsite.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    answers.push(resolve);
+                })
+        );
+        game.getBrickWebsite.mockResolvedValue(websiteView({ hello: "both", keepMonths: 3 }));
+        const website = brickWebsite("b1");
+        const first = website.save({ hello: "both" });
+        const second = website.save({ keepMonths: 3 });
+        answers[1](websiteView({ keepMonths: 3 }));
+        await second;
+        expect(game.getBrickWebsite).not.toHaveBeenCalled();
+        answers[0](websiteView({ hello: "both" }));
+        await first;
+        await vi.waitFor(() => expect(get(website.data).view).toMatchObject({ hello: "both", keepMonths: 3 }));
+        expect(game.getBrickWebsite).toHaveBeenCalledTimes(1);
+    });
 });

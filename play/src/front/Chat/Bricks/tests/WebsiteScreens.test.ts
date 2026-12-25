@@ -336,6 +336,126 @@ describe("the owner's website screens (item 73)", () => {
         expect(byId("visitorCarryOn")).toBeNull();
     });
 
+    /** A save or a read that answers when the test says so. */
+    const later = <T>() => {
+        let answer: (value: T) => void = () => undefined;
+        let fail: (error: Error) => void = () => undefined;
+        const promise = new Promise<T>((resolve, reject) => {
+            answer = resolve;
+            fail = reject;
+        });
+        return { promise, answer, fail };
+    };
+
+    it("holds the notes and their buttons until the last save under way is answered", async () => {
+        const first = later<WebsiteView>();
+        const second = later<WebsiteView>();
+        game.saveBrickWebsite.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        await website({ notes: ["Open at nine"] });
+        byId("websiteEditMaterial")?.click();
+        await settle();
+        const note = () => byId<HTMLTextAreaElement>("websiteNote") as HTMLTextAreaElement;
+        const add = () => byId<HTMLButtonElement>("websiteAddNote") as HTMLButtonElement;
+        const remove = () => byId<HTMLButtonElement>("websiteRemoveNote") as HTMLButtonElement;
+        expect([note().readOnly, add().disabled, remove().disabled]).toEqual([false, false, false]);
+        byId("websiteSave")?.click();
+        typeIn("websiteKeepMonths", "3");
+        byId("websiteKeepMonths")?.dispatchEvent(new Event("change"));
+        await settle();
+        expect([note().readOnly, add().disabled, remove().disabled]).toEqual([true, true, true]);
+        second.answer(view({ notes: ["Open at nine"], keepMonths: 3 }));
+        await settle();
+        // The notes are still on their way
+        expect([note().readOnly, add().disabled, remove().disabled]).toEqual([true, true, true]);
+        first.answer(view({ notes: ["Open at nine"], keepMonths: 3 }));
+        await settle();
+        expect(byId("websiteNote")).toBeNull();
+    });
+
+    it("holds the typed numbers while they are being saved", async () => {
+        const saved = later<WebsiteView>();
+        game.saveBrickWebsite.mockReturnValue(saved.promise);
+        await website(total);
+        byId("websiteEditTotal")?.click();
+        await settle();
+        typeIn("websiteTotalReplies", "250");
+        byId("websiteSave")?.click();
+        await settle();
+        expect(byId<HTMLInputElement>("websiteTotalReplies")?.readOnly).toBe(true);
+        expect(byId<HTMLInputElement>("websiteTotalHours")?.readOnly).toBe(true);
+        saved.answer(view({ ...total, totalReplies: 250 }));
+        await settle();
+        expect(byId("websiteTotalReplies")).toBeNull();
+    });
+
+    const oneChat = {
+        chats: [
+            {
+                id: "v1",
+                label: "Visitor 4F2A",
+                preview: "Which level?",
+                site: "a.example",
+                lastAt: new Date().toISOString(),
+                asking: true,
+                answered: true,
+            },
+        ],
+        next: null,
+    };
+    const askingChat = {
+        id: "v1",
+        label: "Visitor 4F2A",
+        site: "a.example",
+        email: null,
+        asking: true,
+        sentAt: new Date().toISOString(),
+        messages: [],
+    };
+
+    it("reads a chat again when it was read while 'carry on' went through, and keeps a failure to its own look", async () => {
+        game.getBrickWebsite.mockResolvedValue(view());
+        game.getBrickWebsiteChats.mockResolvedValue(oneChat);
+        game.getBrickWebsiteChat.mockResolvedValue(askingChat);
+        page = new BrickVisitorsPage({ target, props: { botId: "b1", name: "Lumen", onBack: () => undefined } });
+        await settle();
+        const back = () => byId("brickVisitorChat")?.querySelector("button")?.click();
+        byId("visitorRow")?.click();
+        await settle();
+
+        const carried = later<{ ok: boolean }>();
+        game.carryOnBrickWebsiteChat.mockReturnValueOnce(carried.promise);
+        byId("visitorCarryOn")?.click();
+        back();
+        await settle();
+        const read = later<typeof askingChat>();
+        game.getBrickWebsiteChat.mockReturnValueOnce(read.promise);
+        game.getBrickWebsiteChat.mockResolvedValue({ ...askingChat, asking: false });
+        game.getBrickWebsiteChat.mockClear();
+        byId("visitorRow")?.click();
+        carried.answer({ ok: true });
+        await settle();
+        read.answer(askingChat);
+        await settle();
+        expect(game.getBrickWebsiteChat).toHaveBeenCalledTimes(2);
+        expect(byId("visitorCarryOn")).toBeNull();
+
+        back();
+        await settle();
+        game.getBrickWebsiteChat.mockResolvedValue(askingChat);
+        byId("visitorRow")?.click();
+        await settle();
+        const failing = later<{ ok: boolean }>();
+        game.carryOnBrickWebsiteChat.mockReturnValueOnce(failing.promise);
+        byId("visitorCarryOn")?.click();
+        back();
+        await settle();
+        byId("visitorRow")?.click();
+        await settle();
+        failing.fail(new Error("down"));
+        await settle();
+        expect(byId("visitorChatProblem")).toBeNull();
+    });
+
     it("puts both rows on the Brick page, and a Usage row only while the replies are used up", async () => {
         game.getBrickWebsite.mockResolvedValue(
             view({

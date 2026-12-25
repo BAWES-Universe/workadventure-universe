@@ -10,7 +10,7 @@ import express from 'express';
 
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 
-import { WebsiteBrickService, type WebsiteKept, type WebsiteSay } from '../server/WebsiteBrickService';
+import { WebsiteBrickService, type WebsiteKept, type WebsiteSay, WEBSITE_KEPT_MS } from '../server/WebsiteBrickService';
 import { registerWebsiteBrickRoutes, visitorAddress } from '../server/websiteBrickRoutes';
 import type { WebsiteClaim, WebsiteDelivery, WebsiteHandoffClaim, WebsiteTurnClaimed } from '../server/AdminApiService';
 
@@ -175,13 +175,18 @@ describe('A reply that stalls, and an Orbit that cannot be told', () => {
 });
 
 describe('What Orbit did not take is sent again', () => {
-    function sharedStore(): WebsiteKept & { kept: Map<string, Map<string, string>> } {
+    function sharedStore(): WebsiteKept & { kept: Map<string, Map<string, string>>; expiry: Map<string, number> } {
         const kept = new Map<string, Map<string, string>>();
         const of = (key: string) => kept.get(key) ?? kept.set(key, new Map()).get(key)!;
+        const expiry = new Map<string, number>();
         return {
             kept,
+            expiry,
             hGetAll: async (key) => Object.fromEntries(of(key)),
-            hSet: async (key, field, value) => of(key).set(field, value),
+            eval: async (_script, { keys: [key], arguments: [field, value, seconds] }) => {
+                of(key).set(field, value);
+                expiry.set(key, Number(seconds));
+            },
             hDel: async (key, field) => of(key).delete(field),
         };
     }
@@ -195,6 +200,9 @@ describe('What Orbit did not take is sent again', () => {
         await before.service.stop(100);
         expect(store.kept.get('website:unreported')?.size).toBe(1);
         expect(store.kept.get('website:unclosed')?.size).toBe(1);
+        // Never kept for good: the list goes when nothing more is written to it
+        expect(store.expiry.get('website:unreported')).toBe(WEBSITE_KEPT_MS / 1000);
+        expect(store.expiry.get('website:unclosed')).toBe(WEBSITE_KEPT_MS / 1000);
 
         const after = make({ store: () => store });
         after.admin.websiteOutbox.mockResolvedValue({ handoffs: [], told: [] });
@@ -205,8 +213,52 @@ describe('What Orbit did not take is sent again', () => {
         expect(store.kept.get('website:unclosed')?.size).toBe(0);
     });
 
+    it('leaves a call it was stopped in the middle of to be counted and closed, once its time is up', async () => {
+        const store = sharedStore();
+        const dying = make({ store: () => store });
+        dying.generate.mockImplementation((() => new Promise<never>(() => undefined)) as never);
+        void dying.service.reply(ask());
+        await vi.waitFor(() => expect(dying.generate).toHaveBeenCalled());
+
+        let now = new Date();
+        const next = new WebsiteBrickService(dying.admin as never, { say: null, readFiles: dying.readFiles, providers: dying.providers as never, store: () => store, clock: () => now });
+        await next.tick();
+        // The answer may still be on its way
+        expect(dying.admin.finishWebsiteTurn).not.toHaveBeenCalled();
+        expect(dying.admin.trackAIUsage).not.toHaveBeenCalled();
+        now = new Date(now.getTime() + 10 * 60_000);
+        await next.tick();
+        expect(dying.admin.finishWebsiteTurn).toHaveBeenCalledWith('turn-0001', expect.objectContaining({ failed: true, called: true, text: '' }));
+        expect(dying.admin.trackAIUsage).toHaveBeenCalledWith(expect.objectContaining({ error: true, tokensUsed: 0, channel: 'website', eventId: expect.stringMatching(/^web:/) }));
+        expect(store.kept.get('website:unclosed')?.size).toBe(0);
+    });
+
+    it('drops what is older than it keeps anything, without sending it', async () => {
+        const store = sharedStore();
+        const before = make({ store: () => store });
+        before.admin.trackAIUsage.mockResolvedValue(false as never);
+        before.admin.finishWebsiteTurn.mockResolvedValue(false as never);
+        await before.service.reply(ask());
+        before.admin.trackAIUsage.mockClear();
+        before.admin.finishWebsiteTurn.mockClear();
+        const later = new Date(Date.now() + WEBSITE_KEPT_MS + 1000);
+        const after = new WebsiteBrickService(before.admin as never, { say: null, readFiles: before.readFiles, providers: before.providers as never, store: () => store, clock: () => later });
+        await after.tick();
+        expect(before.admin.trackAIUsage).not.toHaveBeenCalled();
+        expect(before.admin.finishWebsiteTurn).not.toHaveBeenCalled();
+        expect(store.kept.get('website:unreported')?.size).toBe(0);
+        expect(store.kept.get('website:unclosed')?.size).toBe(0);
+    });
+
+    it('takes no new turn once it is stopping', async () => {
+        const { service, admin } = make();
+        await service.stop(100);
+        expect(await service.reply(ask())).toEqual({ status: 200, body: { busy: true } });
+        expect(admin.claimWebsiteTurn).not.toHaveBeenCalled();
+    });
+
     it('waits for the reply under way before it stops, and a store that is silent holds nothing up', async () => {
-        const silent = { hGetAll: () => new Promise<never>(() => undefined), hSet: () => new Promise<never>(() => undefined), hDel: () => new Promise<never>(() => undefined) };
+        const silent = { hGetAll: () => new Promise<never>(() => undefined), eval: () => new Promise<never>(() => undefined), hDel: () => new Promise<never>(() => undefined) };
         const { service, admin } = make({ store: () => silent });
         const answered = service.reply(ask());
         await service.stop(10_000);

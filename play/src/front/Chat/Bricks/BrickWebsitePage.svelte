@@ -57,6 +57,8 @@
     let notes: string[] = [];
     let newSite = "";
     let busy = false;
+    // Saves under way: the screen stays held until the last of them is answered
+    let saving = 0;
     let problem = "";
     let copied = false;
     let asking = false;
@@ -88,6 +90,7 @@
     }
 
     async function save(change: WebsiteChange): Promise<WebsiteView | undefined> {
+        saving += 1;
         busy = true;
         problem = "";
         try {
@@ -100,7 +103,8 @@
             redraw += 1;
             return undefined;
         } finally {
-            busy = false;
+            saving -= 1;
+            busy = saving > 0;
         }
     }
 
@@ -546,6 +550,8 @@
                         <button
                             type="button"
                             class="bw-small"
+                            data-testid="websiteRemoveNote"
+                            disabled={busy}
                             on:click={() => (notes = notes.filter((_one, at) => at !== index))}
                             >{$LL.chat.brick.website.removeNote()}</button
                         >
@@ -554,7 +560,7 @@
                         type="button"
                         class="bw-small"
                         data-testid="websiteAddNote"
-                        disabled={notes.length >= 200}
+                        disabled={busy || notes.length >= 200}
                         on:click={() => (notes = [...notes, ""])}>{$LL.chat.brick.website.addNote()}</button
                     >
                     <div class="bw-acts">
