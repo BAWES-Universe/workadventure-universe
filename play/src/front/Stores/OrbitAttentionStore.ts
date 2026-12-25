@@ -1,4 +1,5 @@
 import { get, readable } from "svelte/store";
+import { locale } from "../../i18n/i18n-svelte";
 import { botApiService } from "../external-modules/bots/services/BotApiService";
 import { modalIframeStore, modalVisibilityStore } from "./ModalStore";
 
@@ -27,8 +28,9 @@ export const orbitAttentionCountStore = readable(0, (set) => {
         if (stopped) return;
         if (document.visibilityState === "hidden") return schedule();
         const request = ++latest;
-        // Whenever Orbit is asked anyway, a signed-in player's time zone is kept there too (once per page load)
+        // Whenever Orbit is asked anyway, a signed-in player's time zone (once per page load) and language are kept there too
         void botApiService.keepTimeZone();
+        void botApiService.keepLanguage(get(locale));
         botApiService
             .getAttentionCount()
             .then((count) => {
@@ -53,11 +55,14 @@ export const orbitAttentionCountStore = readable(0, (set) => {
     };
     document.addEventListener("visibilitychange", onVisible);
     load();
+    // A change of language is told to Orbit at once, not at the next ask
+    const unsubscribeLocale = locale.subscribe((language) => void botApiService.keepLanguage(language));
 
     return () => {
         stopped = true;
         clearTimeout(timer);
         unsubscribeModal();
+        unsubscribeLocale();
         document.removeEventListener("visibilitychange", onVisible);
     };
 });

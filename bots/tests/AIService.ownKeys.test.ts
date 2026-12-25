@@ -686,7 +686,7 @@ describe("AIService – finding a bot's AI by bot id", () => {
             const service = new AIService(memory, admin, "http://admin.local");
             await reply(service, "key-abc");
             // It names the key and model the reply went out on, so Orbit can drop a report that arrives after the Brick moved
-            expect(admin.reportAiHealth).toHaveBeenCalledWith("bot-1", { ok: true, providerId: expect.any(String), model: expect.any(String), assignment: 7 });
+            expect(admin.reportAiHealth).toHaveBeenCalledWith("bot-1", { ok: true, providerId: expect.any(String), sentModel: expect.any(String), model: expect.any(String), assignment: 7 });
         });
 
         it("names no model when Orbit says the reply was served to someone else (it counts for the key's health, never for the owner's run)", async () => {
@@ -706,7 +706,7 @@ describe("AIService – finding a bot's AI by bot id", () => {
             service.noteRoomBrick("bot-1", { ownerUuid: "someone-else", ownerName: "Someone", roomUrl: "https://play.example/_/a/b.json" });
             await reply(service, "key-abc");
             expect(admin.reportAiHealth).toHaveBeenCalledTimes(1);
-            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: true, providerId: "key-abc" });
+            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: true, providerId: "key-abc", sentModel: expect.any(String) });
         });
 
         it("names back the number of the Brick's choice, with the key and model, in the report of a reply (Orbit #1102)", async () => {
@@ -718,8 +718,8 @@ describe("AIService – finding a bot's AI by bot id", () => {
             mockGenerateStream.mockImplementationOnce(() => failed(401));
             await reply(service, "key-abc");
             expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([
-                { ok: true, providerId: "key-abc", model: "model-x", assignment: 7 },
-                { ok: false, rejected: true, status: 401, providerId: "key-abc", model: "model-x", assignment: 7 },
+                { ok: true, providerId: "key-abc", sentModel: expect.any(String), model: "model-x", assignment: 7 },
+                { ok: false, rejected: true, status: 401, providerId: "key-abc", sentModel: expect.any(String), model: "model-x", assignment: 7 },
             ]);
         });
 
@@ -742,12 +742,12 @@ describe("AIService – finding a bot's AI by bot id", () => {
             admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7, forOthers: true }));
             mockGenerateStream.mockImplementationOnce(answer);
             await reply(service, "key-abc");
-            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: true, providerId: "key-abc" });
+            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: true, providerId: "key-abc", sentModel: expect.any(String) });
             admin.getBotAiCredentials.mockResolvedValue(ownKey());
             const other = new AIService(memory, admin, "http://admin.local");
             mockGenerateStream.mockImplementationOnce(answer);
             await reply(other, "key-abc");
-            expect(admin.reportAiHealth.mock.calls[1][1]).toEqual({ ok: true, providerId: "key-abc" });
+            expect(admin.reportAiHealth.mock.calls[1][1]).toEqual({ ok: true, providerId: "key-abc", sentModel: expect.any(String) });
         });
 
         it("names the key a reply served to someone else went out on, so Orbit drops a refusal of a lent key and never marks the owner's key", async () => {
@@ -756,7 +756,16 @@ describe("AIService – finding a bot's AI by bot id", () => {
             admin.getBotAiCredentials.mockResolvedValue(ownKey({ providerId: "key-lent", forOthers: true }));
             mockGenerateStream.mockImplementationOnce(() => failed(401));
             await reply(service, "key-lent");
-            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: false, rejected: true, status: 401, providerId: "key-lent" });
+            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: false, rejected: true, status: 401, providerId: "key-lent", sentModel: expect.any(String) });
+        });
+
+        it("names back the version of the key the reply went out on, for a visitor too, so Orbit drops a report from before an edit", async () => {
+            const { admin, memory } = buildMocks();
+            const service = new AIService(memory, admin, "http://admin.local");
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ keyVersion: "v1", forOthers: true }));
+            mockGenerateStream.mockImplementationOnce(answer);
+            await reply(service, "key-abc");
+            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: true, providerId: "key-abc", sentModel: expect.any(String), keyVersion: "v1" });
         });
 
         it("tells Orbit a reply failed, and that the key was rejected when the provider said 401 or 403", async () => {
@@ -770,9 +779,9 @@ describe("AIService – finding a bot's AI by bot id", () => {
             mockGenerateStream.mockImplementationOnce(() => failed(403));
             await reply(service, "key-abc");
             expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([
-                { ok: false, rejected: false, status: 500, providerId: "key-abc" },
-                { ok: false, rejected: true, status: 401, providerId: "key-abc" },
-                { ok: false, rejected: true, status: 403, providerId: "key-abc" },
+                { ok: false, rejected: false, status: 500, providerId: "key-abc", sentModel: expect.any(String) },
+                { ok: false, rejected: true, status: 401, providerId: "key-abc", sentModel: expect.any(String) },
+                { ok: false, rejected: true, status: 403, providerId: "key-abc", sentModel: expect.any(String) },
             ]);
         });
 
@@ -785,8 +794,8 @@ describe("AIService – finding a bot's AI by bot id", () => {
             mockGenerateStream.mockImplementationOnce(toolCall).mockImplementationOnce(() => failed(401));
             await reply(service, "key-abc");
             expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([
-                { ok: false, rejected: false, status: 500, providerId: "key-abc" },
-                { ok: false, rejected: true, status: 401, providerId: "key-abc" },
+                { ok: false, rejected: false, status: 500, providerId: "key-abc", sentModel: expect.any(String) },
+                { ok: false, rejected: true, status: 401, providerId: "key-abc", sentModel: expect.any(String) },
             ]);
         });
 
@@ -800,7 +809,7 @@ describe("AIService – finding a bot's AI by bot id", () => {
             }
             mockGenerateStream.mockImplementationOnce(brokenOffAfterToolCall).mockImplementationOnce(answer);
             await reply(service, "key-abc");
-            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([{ ok: false, rejected: false, status: 502, providerId: "key-abc" }]);
+            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([{ ok: false, rejected: false, status: 502, providerId: "key-abc", sentModel: expect.any(String) }]);
         });
 
         it("counts a reply as failed when the second try after nameless tool calls got an error, and as rejected on a 401", async () => {
@@ -813,7 +822,7 @@ describe("AIService – finding a bot's AI by bot id", () => {
             }
             mockGenerateStream.mockImplementationOnce(namelessToolCall).mockImplementationOnce(() => failed(401));
             await reply(service, "key-abc");
-            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([{ ok: false, rejected: true, status: 401, providerId: "key-abc" }]);
+            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([{ ok: false, rejected: true, status: 401, providerId: "key-abc", sentModel: expect.any(String) }]);
         });
 
         it("still counts a reply as worked when its tool follow-up worked", async () => {
@@ -822,7 +831,7 @@ describe("AIService – finding a bot's AI by bot id", () => {
             const service = new AIService(memory, admin, "http://admin.local");
             mockGenerateStream.mockImplementationOnce(toolCall).mockImplementationOnce(answer);
             await reply(service, "key-abc");
-            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([{ ok: true, providerId: "key-abc" }]);
+            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([{ ok: true, providerId: "key-abc", sentModel: expect.any(String) }]);
         });
 
         it("sends no status when the provider gave none (a dropped connection), and the provider's own status otherwise", async () => {
@@ -836,9 +845,9 @@ describe("AIService – finding a bot's AI by bot id", () => {
             mockGenerateStream.mockImplementationOnce(() => failed(400));
             await reply(service, "key-abc");
             expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([
-                { ok: false, rejected: false, providerId: "key-abc" },
-                { ok: false, rejected: false, status: 429, providerId: "key-abc" },
-                { ok: false, rejected: false, status: 400, providerId: "key-abc" },
+                { ok: false, rejected: false, providerId: "key-abc", sentModel: expect.any(String) },
+                { ok: false, rejected: false, status: 429, providerId: "key-abc", sentModel: expect.any(String) },
+                { ok: false, rejected: false, status: 400, providerId: "key-abc", sentModel: expect.any(String) },
             ]);
         });
 

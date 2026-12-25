@@ -10,7 +10,7 @@
 
 import { NO_TOOLS_REFUSAL } from './replyProblem';
 
-export const KEY_FAIL_REASONS = ['key_turned_down', 'out_of_credit', 'model_not_found', 'model_refused', 'model_no_tools', 'busy', 'cut_off'] as const;
+export const KEY_FAIL_REASONS = ['key_turned_down', 'request_blocked', 'out_of_credit', 'model_not_found', 'model_refused', 'model_no_tools', 'busy', 'cut_off'] as const;
 export type KeyFailReason = (typeof KEY_FAIL_REASONS)[number];
 
 /** Replies in a row the model must refuse before the owner is told (once). The same number Orbit uses for "Refusing requests". */
@@ -28,7 +28,8 @@ export const TOO_LONG_REFUSAL = 'too long for the model';
 const onlyTooLong = (refusal: string | undefined): boolean => !!refusal && refusal.split(';')[0].trim() === TOO_LONG_REFUSAL;
 
 /**
- * The reason a failed reply gets, from what the provider answered: 401/403 the key was turned down; 402 out of credit; 404 no such model for
+ * The reason a failed reply gets, from what the provider answered: 401 the key was turned down; 403 the request was blocked (a provider also answers
+ * 403 to a message it will not take, or to what the key is not allowed to do, so this does not say the key is bad); 402 out of credit; 404 no such model for
  * this key; 408, 429, a 5xx or no answer at all (a dropped connection) busy; any other client error (a 400, 422...) the model refused the
  * request. A 413 (one conversation too long for the model) says none of these and gets no reason: the person keeps today's plain note. So does a
  * client error whose refusal says ONLY that the conversation is too long (an OpenAI-style 400 `context_length_exceeded`): a different model is not the way
@@ -38,7 +39,8 @@ export function failReasonOf(status: number | undefined, refusal?: string): KeyF
     // A Responses stream can carry a provider refusal inside HTTP 200 with no separate error status.
     const noTools = refusal?.split(';')[0] === NO_TOOLS_REFUSAL;
     if (status === undefined) return noTools ? 'model_no_tools' : 'busy';
-    if (status === 401 || status === 403) return 'key_turned_down';
+    if (status === 401) return 'key_turned_down';
+    if (status === 403) return 'request_blocked';
     if (status === 402) return 'out_of_credit';
     // Some routers use 404 for a missing tool-capable endpoint. Leave the HTTP status used for key health alone.
     if ((status === 400 || status === 404 || status === 422) && noTools) return 'model_no_tools';
@@ -53,7 +55,7 @@ export function failReasonOf(status: number | undefined, refusal?: string): KeyF
 export const isRefusal = (reason: KeyFailReason): boolean => reason === 'model_refused' || reason === 'model_no_tools';
 
 /** Reasons the owner can fix with a button (a model or Universe AI); the other two are plain notes with no button. */
-export const hasWayOut = (reason: KeyFailReason): boolean => reason === 'key_turned_down' || reason === 'out_of_credit' || reason === 'model_not_found' || isRefusal(reason);
+export const hasWayOut = (reason: KeyFailReason): boolean => reason === 'key_turned_down' || reason === 'request_blocked' || reason === 'out_of_credit' || reason === 'model_not_found' || isRefusal(reason);
 
 /** The name people know a key's provider by, from the key's own kind. Anything not listed is "Your AI provider": never text from the key itself. */
 const LABELS: Record<string, string> = {
@@ -118,6 +120,8 @@ export function reasonLine(reason: KeyFailReason, provider: string): string {
     switch (reason) {
         case 'key_turned_down':
             return 'Your key was turned down. Add it again, or use Universe AI.';
+        case 'request_blocked':
+            return `${provider === UNKNOWN_PROVIDER ? 'Your AI provider' : provider} blocked this request. If it keeps happening, check your key or pick another model.`;
         case 'out_of_credit':
             return `Your ${provider === UNKNOWN_PROVIDER ? 'AI provider' : provider} account is out of credit.`;
         case 'model_not_found':
