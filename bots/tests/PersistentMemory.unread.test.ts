@@ -159,6 +159,19 @@ describe('PersistentMemory: saved memories that could not be read', () => {
         expect(last.emotions.botEmotion.trust).toBe(30);
     });
 
+    it('keeps feelings set outright while waiting, for the bot and for the person', async () => {
+        annaSays('hi');
+        memory.updateEmotions(BOT, NUMBER, { personEmotion: { anger: 0, happiness: 70, trust: 55 } });
+        memory.setBotEmotion(BOT, NUMBER, { trust: 20 });
+        away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+
+        const last = saved.at(-1)!;
+        expect(last.emotions.personEmotion.happiness).toBe(70);
+        expect(last.emotions.botEmotion.trust).toBe(20);
+        expect(last.emotions.botEmotion.familiarity).toBe(80);
+    });
+
     it('does not give a name said since to those who heard the older one', async () => {
         const heard = { place: 'bubble', with: ['sara'] };
         vi.mocked(memory.getMemoryStorage().loadMemories).mockImplementation(async () => {

@@ -162,6 +162,7 @@ export interface AiFeeling {
 export interface FeltChange {
     ai?: AiFeeling;
     botEmotion?: Partial<EmotionalState['botEmotion']>;
+    personEmotion?: Partial<EmotionalState['personEmotion']>;
     messages: number;
     wounds: EmotionalWound[];
 }
@@ -1111,7 +1112,7 @@ export class ConversationMemory {
     }
 
     /** A change of feelings is about to be made to this memory (PersistentMemory keeps those made while unread). */
-    protected noteFelt(_botId: string, _memory: BotPlayerMemory, _change: Pick<FeltChange, 'ai' | 'botEmotion'>): void {}
+    protected noteFelt(_botId: string, _memory: BotPlayerMemory, _change: Pick<FeltChange, 'ai' | 'botEmotion' | 'personEmotion'>): void {}
 
     /** Feels these changes again, in order, from the feelings and the history of another copy of the same person. */
     protected feelAgain(from: BotPlayerMemory, changes: FeltChange[]): EmotionalState {
@@ -1125,6 +1126,7 @@ export class ConversationMemory {
             const then = { ...from, emotions, relationship: { ...from.relationship, totalMessages: from.relationship.totalMessages + change.messages } };
             if (change.ai) this.feel(then, change.ai, this.getWoundModifier(then));
             if (change.botEmotion) emotions.botEmotion = { ...emotions.botEmotion, ...change.botEmotion };
+            if (change.personEmotion) emotions.personEmotion = { ...emotions.personEmotion, ...change.personEmotion };
         }
         return emotions;
     }

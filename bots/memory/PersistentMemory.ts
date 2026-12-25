@@ -1280,7 +1280,8 @@ export class PersistentMemory extends ConversationMemory {
     ): void {
         const memory = this.getOrCreateMemory(botId, playerId);
         const now = Date.now();
-        if (emotions.botEmotion) this.noteFelt(botId, memory, { botEmotion: emotions.botEmotion });
+        const { botEmotion, personEmotion } = emotions;
+        if (botEmotion || personEmotion) this.noteFelt(botId, memory, { botEmotion, personEmotion });
 
         // Update emotions
         if (emotions.botEmotion) {
@@ -1314,7 +1315,7 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /** Only for a bot never read: one read before goes on from what Orbit had. */
-    protected noteFelt(botId: string, memory: BotPlayerMemory, change: Pick<FeltChange, 'ai' | 'botEmotion'>): void {
+    protected noteFelt(botId: string, memory: BotPlayerMemory, change: Pick<FeltChange, 'ai' | 'botEmotion' | 'personEmotion'>): void {
         if (!this.unread.has(botId) || this.readOnce.has(botId)) return;
         const felt = { ...change, messages: memory.relationship.totalMessages, wounds: memory.emotions.wounds.map((wound) => ({ ...wound })) };
         memory.feltUnread = [...(memory.feltUnread ?? []), felt];
