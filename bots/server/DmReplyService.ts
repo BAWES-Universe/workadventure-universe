@@ -335,7 +335,7 @@ export class DmReplyService extends BaseBehavior {
     /** When each chat (bot and person) last got a room card. */
     private roomCards = new Map<string, number>();
     /** Per chat, the files in the person's last message by name and size: a message tried again sends the same ones. */
-    private lastFiles?: Map<string, { files: string; kept?: Promise<string[]> }>;
+    private lastFiles?: Map<string, { files: string; kept?: Promise<string[]>; given?: Array<string | undefined>; settled?: boolean }>;
 
     constructor(private botManager: BotManager) {
         super({ type: 'dm' });
@@ -636,7 +636,8 @@ export class DmReplyService extends BaseBehavior {
         const sameFiles = (before?.files ?? files) === files;
         // Newest last; the oldest chat goes first, which only takes it back to comparing the text alone
         lastFiles.delete(chat);
-        lastFiles.set(chat, { files });
+        const listed: { files: string; kept?: Promise<string[]>; given?: Array<string | undefined>; settled?: boolean } = { files };
+        lastFiles.set(chat, listed);
         if (lastFiles.size > MAX_LAST_FILES) lastFiles.delete(lastFiles.keys().next().value!);
         const alreadyKept =
             lastSaid?.sender === 'person' &&
@@ -644,16 +645,30 @@ export class DmReplyService extends BaseBehavior {
             lastSaid.spaceName === DM_SPACE_NAME &&
             sameFiles;
         let filesKept: Promise<string[]> | undefined;
+        // The id of each upload, by its place
+        let given: Array<string | undefined> = (sameFiles ? before?.given : undefined) ?? [];
         if (!alreadyKept) {
             // A forwarded message's words are somebody else's: they stay in the history (the Brick reads them as material) but nothing is learned about the person from them, only from what they wrote themselves
             const own = withoutForwardedMaterial(text);
             memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text);
             if (!hooks.note && own !== '') memory.extractPersonalInfo(botId, playerId, own, DM_SPACE_NAME);
-            filesKept = noted?.keep();
+            given = [];
+            filesKept = noted?.keep(given);
+        } else if (sameFiles && before?.settled && uploads.some((_upload, at) => !given[at])) {
+            // The listing is over and a file got no id (Orbit could not list it): that one is listed again, the others keep theirs
+            filesKept = noted?.keep(given);
         }
         // A try again while the files are still being put on the list waits for the same ids (the history has none yet)
         const registering = filesKept ?? (sameFiles ? before?.kept : undefined);
-        if (registering) lastFiles.set(chat, { files, kept: registering });
+        if (registering) {
+            listed.kept = registering;
+            listed.given = given;
+            listed.settled = !filesKept && before?.settled;
+            void registering.then(
+                () => (listed.settled = true),
+                () => (listed.settled = true)
+            );
+        }
         // A first message creates the memory after the uuid was set, so it starts as "temp-<id>": name it now, before
         // tools see it.
         if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {

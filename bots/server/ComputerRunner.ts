@@ -15,7 +15,7 @@
  *  - What the agent was given never reaches a log, and neither do its tool arguments (Orbit never sends them).
  */
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import * as Sentry from '@sentry/node';
 import { failureForChat, hasMachinePath, stepForChat } from './ComputerRunnerDetail';
 import type { AdminApiService } from './AdminApiService';
@@ -639,15 +639,18 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
      * or a replacement does not tell the same restart again, and a restart turn that was refused or cut short before the agent took it is told again. Forgotten when the job is over.
      */
     const restartsGiven = new Map<string, number>();
-    // What the agent has been told of a job's files: where each lies (`at:<path>`), and each that did not reach the computer (`out:<name>`)
+    // What the agent has been told of a job's files: where each lies (`at:<path>`), and each that did not reach the computer (`out:<name>`). Held only as one-way marks: no name or path of a person's file is kept
     const toldFiles = new Map<string, Set<string>>();
+    const markOf = (jobId: string, key: string): string => createHash('sha256').update(`${jobId}\n${key}`).digest('hex');
+    const heard = (jobId: string, key: string): boolean => toldFiles.get(jobId)?.has(markOf(jobId, key)) ?? false;
     const tellFiles = (jobId: string, keys: string[]): void => {
         if (keys.length === 0) return;
+        const marks = keys.map((key) => markOf(jobId, key));
         const told = toldFiles.get(jobId) ?? new Set<string>();
-        for (const key of keys) told.add(key);
+        for (const mark of marks) told.add(mark);
         toldFiles.set(jobId, told);
         if (toldFiles.size > NOTES_KEPT) toldFiles.delete(toldFiles.keys().next().value as string);
-        void deps.toldStore?.add(jobId, keys).catch(() => undefined);
+        void deps.toldStore?.add(jobId, marks).catch(() => undefined);
     };
     /** What was told before this process knew the job (it restarted, or another one worked it), read once. */
     const toldRead = new Set<string>();
@@ -657,6 +660,12 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         toldRead.add(jobId);
         if (toldRead.size > NOTES_KEPT) toldRead.delete(toldRead.values().next().value as string);
         if (kept.length > 0) toldFiles.set(jobId, new Set([...(toldFiles.get(jobId) ?? []), ...kept]));
+    };
+    /** The job is over: what was kept of what its agent was told goes. */
+    const dropTold = (jobId: string): void => {
+        toldFiles.delete(jobId);
+        toldRead.delete(jobId);
+        void deps.toldStore?.drop(jobId).catch(() => undefined);
     };
     /**
      * The highest note number the agent of a job has had and Orbit was not told (its answer was lost, or it was never asked): kept with `notesGiven`, by job, so a worker after a pause
@@ -832,7 +841,10 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 say('Could not end a job:', error);
             }
         });
-        if (!stale && !unsent) leaseOver(job.jobId);
+        if (!stale && !unsent) {
+            leaseOver(job.jobId);
+            dropTold(job.jobId);
+        }
         return stale ? 'stale' : unsent ? 'unsent' : 'ended';
     }
 
@@ -940,7 +952,6 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         // Added files this look is done with (no link could be made, or the ask with its link did not copy it): not tried again for the next batch, and named whatever ends the look
         const setAside = new Map<string, string>();
         await readTold(job.jobId);
-        const told = toldFiles.get(job.jobId);
         // Orbit sets an added file that failed aside, so asking again is about what is left. Bounded: the same answer for ever must not keep a job waiting
         for (let round = 0; ; round++) {
             const got = await bringOnce(job, epoch, signal, mode, setAside);
@@ -953,8 +964,10 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             if (got.kind === 'ready' || got.kind === 'more') {
                 for (const name of got.notCopied) notCopied.add(name);
                 // Orbit names a file it could not copy on every ask: the agent is told of it once
-                for (const name of got.skipped) if (!told?.has(`out:${name}`)) notCopied.add(name);
+                for (const name of got.skipped) if (!heard(job.jobId, `out:${name}`)) notCopied.add(name);
                 if (got.kind === 'more' && round < BRING_ROUNDS_MAX) continue;
+                // At the bound, a file never tried is not on the computer either: it is named with the others
+                for (const name of got.kind === 'more' ? got.untried : []) notCopied.add(name);
                 return { kind: 'ready', copies: got.copies, notCopied: [...notCopied] };
             }
             // What earlier rounds could not copy is kept for the words that go after the job is looked at again
@@ -969,7 +982,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         signal: AbortSignal,
         mode: 'start' | 'check' | 'added',
         setAside: Map<string, string>,
-    ): Promise<{ kind: 'ready' | 'more'; copies: JobCopy[]; notCopied: string[]; skipped: string[] } | { kind: 'left_out'; file: string } | { kind: 'look' | 'stopped' | 'superseded' } | { kind: 'failed'; why: string }> {
+    ): Promise<{ kind: 'ready'; copies: JobCopy[]; notCopied: string[]; skipped: string[] } | { kind: 'more'; copies: JobCopy[]; notCopied: string[]; skipped: string[]; untried: string[] } | { kind: 'left_out'; file: string } | { kind: 'look' | 'stopped' | 'superseded' } | { kind: 'failed'; why: string }> {
         const held = epoch === undefined ? {} : { epoch };
         const named = job.files?.[0] ?? 'the file';
         const failed = (file: string, code: string): { kind: 'failed'; why: string } => ({ kind: 'failed', why: bringFailureWhy(file, code, mode !== 'start') });
@@ -1064,9 +1077,9 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         const original = unfinished.find((one) => !one.added)?.name ?? running.original;
         if (original !== undefined) return failed(original, 'machine');
         for (const one of unfinished) setAside.set(one.id, one.name);
-        const more = done.pending.some((one) => !(one.id in links) && !setAside.has(one.id));
-        const notCopied = [...left, ...unfinished.map((one) => one.name), ...running.added];
-        return { kind: more ? 'more' : 'ready', copies: done.ready, notCopied, skipped: done.skipped ?? [] };
+        const untried = done.pending.filter((one) => !(one.id in links) && !setAside.has(one.id)).map((one) => one.name);
+        const answered = { copies: done.ready, notCopied: [...left, ...unfinished.map((one) => one.name), ...running.added], skipped: done.skipped ?? [] };
+        return untried.length > 0 ? { kind: 'more', ...answered, untried } : { kind: 'ready', ...answered };
     }
 
     /** When a job's room is next asked to be renewed. Each renewal holds more room, so it is by the clock across turns, never once per turn. */
@@ -1696,6 +1709,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             notesGiven.delete(job.jobId);
             restartsGiven.delete(job.jobId);
             notesUntold.delete(job.jobId);
+            dropTold(job.jobId);
         };
         /** Tells Orbit the agent has had every note up to `through`, as the job's owner. A replaced worker is told so (its run ends); a lost answer is told again later. */
         const tellNotesSent = async (through: number): Promise<void> => {
@@ -1924,7 +1938,6 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 const got = brings as { kind: 'ready'; copies: JobCopy[]; notCopied: string[] };
                 copies = got.copies;
                 leftOut = [...new Set([...leftOut, ...got.notCopied])];
-                tellFiles(job.jobId, copies.map((one) => `at:${one.path}`));
                 // The first words, made again with the files in them (they may already have been put in `input` as they were)
                 const rebuilt = firstWords(copies);
                 if (input === pending) input = rebuilt;
@@ -1958,7 +1971,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 copies = got.copies;
                 leftOut = [...new Set([...leftOut, ...got.notCopied])];
                 // A file added to the job whose place the agent has not been told by this worker (copied just now, or before a restart) goes with the next words
-                const unheard = got.copies.filter((one) => one.added && !toldFiles.get(job.jobId)?.has(`at:${one.path}`) && !newCopies.some((had) => had.path === one.path));
+                const unheard = got.copies.filter((one) => one.added && !heard(job.jobId, `at:${one.path}`) && !newCopies.some((had) => had.path === one.path));
                 newCopies.push(...unheard);
                 // Only a check that SUCCEEDED counts as made for this run: a check that stopped the job (and a finish that was stale and is tried again) looks again, never goes on to a turn unchecked
                 filesChecked = true;
@@ -1998,7 +2011,6 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                     const rebuilt = firstWords(copies ?? []);
                     if (input === pending) input = rebuilt;
                     pending = rebuilt;
-                    tellFiles(job.jobId, news.map((one) => `at:${one.path}`));
                 } else newCopies.push(...news);
             }
 
@@ -2025,9 +2037,16 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             // The restart is in these words only when they are the restart's own (the job's first words, kept until the agent has taken a turn, come before it and it is told on the next one)
             const restartTold = restartWords !== null && input === restartWords.text ? restartWords.through : null;
             const fileNews = input === null ? [] : [...copiesLines(newCopies), ...(leftOut.length > 0 ? [notCopiedLine(leftOut)] : [])];
+            // The files the job's first words name: told only once the agent takes those words
+            const firstNamed = input !== null && input === pending ? (copies ?? []) : [];
+            let namedTaken = false;
             accepted.onSent =
-                fresh.length > 0 || restartTold !== null || fileNews.length > 0
+                fresh.length > 0 || restartTold !== null || fileNews.length > 0 || firstNamed.length > 0
                     ? () => {
+                          if (firstNamed.length > 0) {
+                              namedTaken = true;
+                              tellFiles(job.jobId, firstNamed.map((one) => `at:${one.path}`));
+                          }
                           if (fileNews.length > 0) {
                               tellFiles(job.jobId, [...newCopies.map((one) => `at:${one.path}`), ...leftOut.map((name) => `out:${name}`)]);
                               newCopies = [];
@@ -2049,7 +2068,11 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             accepted.onSent = undefined;
             if (telling) await telling;
             if (freshWindow && accepted.joined) seenFromStart = false;
-            if (accepted.turn) pending = null;
+            if (accepted.turn) {
+                // The agent was on a turn already, so the first words went unread: where the files are goes with the next words
+                if (!namedTaken) newCopies.push(...firstNamed.filter((one) => !newCopies.some((queued) => queued.path === one.path)));
+                pending = null;
+            }
             if (result.kind === 'stopped') return;
             // Orbit said another run holds the job while the turn went on (its intent or a renew was answered so): nothing of this turn is judged or ended, and nothing is cancelled
             if (superseded.has(run)) return;

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { acceptedOfferArgs, blockedComputerCall, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, settleQuestion, SYSTEM_TURN_NOTE, unavailableForRequest } from '../ai/ComputerRequest';
+import { acceptedOfferArgs, blockedComputerCall, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, settleQuestion, SYSTEM_TURN_NOTE, UNSEEN_YES_NOTE, unavailableForRequest } from '../ai/ComputerRequest';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
 import { finalCommand, mentionsResume, mentionsRetry, plainWords, retryCommand, reportsSomeoneElse } from '../ai/ComputerTryAgain';
@@ -485,6 +485,23 @@ describe('an order starts, whatever is on record (their messages of 23 Dec)', ()
             expect(admin.startComputerJob, name).toHaveBeenCalledTimes(1);
             expect(memory.pendingNewJob, name).toBeUndefined();
         }
+    });
+
+    it.each([
+        ['an offer it was sent ahead of', 'Want me to start a new computer job to compare laptops?'],
+        ['a question it was sent ahead of', 'Shall I go on with the laptops'],
+    ])('a bare yes starts and tells nothing after %s', async (_name, line) => {
+        const { run, admin, memory } = await script('yes', toldAt - 1, 'error', true, line, 'dm', false, toldAt);
+        for (const call of [{ name: 'use_computer', arguments: { job: 'Compare laptops' } }, { name: 'tell_computer_job', arguments: { job: 'current', message: 'yes' } }]) await run(call);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(admin.controlComputerJobs.mock.calls.filter(([, , ask]) => ask.action === 'note')).toEqual([]);
+        expect(blockedComputerCall(computerRequest(memory as never, '', true), 'use_computer', {}, memory as never)).toBe(UNSEEN_YES_NOTE);
+    });
+
+    it('a bare yes sent after a question that is no offer is theirs: it starts', async () => {
+        const { run, admin } = await script('yes', toldAt - 1, 'error', true, 'Shall I go on with the laptops');
+        await run({ name: 'use_computer', arguments: { job: 'Compare laptops' } });
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
     });
 
     it.each(orders)('a line from the system carrying “%s” starts, tells and stops nothing', async message => {

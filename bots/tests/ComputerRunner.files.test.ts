@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { bringFailureWhy, copiesLines, continuePrompt, createComputerRunner, jobPrompt, resumedPrompt, runnerOrbitFor, type BringAnswer, type RunnableJob, type RunnerEvent, type RunnerOrbit, type TurnOpened } from '../server/ComputerRunner';
 
@@ -406,7 +407,8 @@ describe('a file the person gave a job that is already running', () => {
     });
 
     it('a worker that did not copy it does not tell the agent again of a file that was left out', async () => {
-        const toldStore = { read: vi.fn(async () => ['out:song.mp3']), add: vi.fn(async () => undefined) };
+        const mark = createHash('sha256').update('job-1\nout:song.mp3').digest('hex');
+        const toldStore = { read: vi.fn(async () => [mark]), add: vi.fn(async () => undefined), drop: vi.fn(async () => undefined) };
         const { orbit, seen } = withNote([{ ok: true, ready: [], pending: [], skipped: ['song.mp3'] }]);
         const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, toldStore, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0] } });
         orbit.running = async () => [NOTED];
@@ -418,13 +420,41 @@ describe('a file the person gave a job that is already running', () => {
     });
 
     it('keeps what was told where the next worker reads it', async () => {
-        const toldStore = { read: vi.fn(async () => []), add: vi.fn(async () => undefined) };
+        const toldStore = { read: vi.fn(async () => []), add: vi.fn(async (_jobId: string, _marks: string[]) => undefined), drop: vi.fn(async () => undefined) };
         const { orbit } = withNote([{ ok: true, ready: [], pending: [], skipped: ['song.mp3'] }]);
         const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, toldStore, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0] } });
         orbit.running = async () => [NOTED];
         await runner.tick();
         await runner.idle();
-        expect(toldStore.add).toHaveBeenCalledWith('job-1', ['out:song.mp3']);
+        expect(toldStore.add).toHaveBeenCalledWith('job-1', [expect.stringMatching(/^[0-9a-f]{64}$/)]);
+        // no name of the person's file is kept, and the mark goes when the job ends
+        expect(JSON.stringify(toldStore.add.mock.calls)).not.toContain('song');
+        expect(toldStore.drop).toHaveBeenCalledWith('job-1');
+    });
+
+    it('a file named in first words the agent never took is named again with the next words, and only then counts as told', async () => {
+        const toldStore = { read: vi.fn(async () => []), add: vi.fn(async (_jobId: string, _marks: string[]) => undefined), drop: vi.fn(async () => undefined) };
+        const turns: string[] = [];
+        const marksWhenBusy: number[] = [];
+        const { orbit } = orbitWith([PENDING, COPIED], {
+            turn: async (_jobId, input) => {
+                turns.push(input);
+                if (turns.length === 1) {
+                    marksWhenBusy.push(toldStore.add.mock.calls.length);
+                    return { ok: false, reason: 'busy' } as TurnOpened;
+                }
+                return finishWords('Done. [[done]]');
+            },
+            stream: async () => finishWords('Still looking.'),
+        });
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, toldStore, fileLink: async () => 'https://x.example.test/a', timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0] } });
+        orbit.running = async () => [FILE_JOB];
+        await runner.tick();
+        await runner.idle();
+        expect(marksWhenBusy).toEqual([0]);
+        expect(turns.length).toBeGreaterThan(1);
+        expect(turns[1]).toContain(PATH);
+        expect(toldStore.add).toHaveBeenCalled();
     });
 
     it('many files are brought a few links at a time', async () => {

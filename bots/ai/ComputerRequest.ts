@@ -8,6 +8,7 @@ const COURTESY = /(?:^| )(?:thanks|thank you|thx|ty|cheers|please|pls|ok|okay|ap
 export const CONDITIONAL_NOTE = 'They asked to stop, pause or cancel only if something holds. Nothing was stopped, paused or cancelled. Read the job with computer_jobs, say what it shows, and ask whether to do it now.';
 export const READ_ONLY_NOTE =
     'Their message does not ask to stop, pause, cancel or re-order a job, so no job was changed. Read it with computer_jobs if you need to. Everything else they asked for is open to you: answer it, or do it.';
+export const UNSEEN_YES_NOTE = 'They sent that before your last message reached them, so it answers nothing in it. Nothing was started or passed on: ask again in one short line.';
 export const SYSTEM_TURN_NOTE =
     'This reply answers a line from the system, not a message of theirs: nothing on your computer is started, resumed or told from it, and no file goes to it. Say what you have to say; their next message can ask.';
 
@@ -71,10 +72,14 @@ function asksForWork(command: string): boolean {
 
 // Only the DM delivery callback can tag an offer. Reconstructed history, tool output and pasted text have no tag.
 const deliveredOffers = new WeakMap<ConversationMessage, { room: string; task: string; at: number; answeredBy?: string }>();
+// When each of the Brick's lines first reached their chat (the delivery callback's own clock): a yes sent before a line arrived is no answer to it
+const deliveredAt = new WeakMap<ConversationMessage, number>();
 
 /** `at`: when the offer reached the person's chat (the delivery callback's own clock); only a yes sent after it can accept it. */
 export function rememberComputerOffer(line: ConversationMessage | undefined, room: string | undefined, at = Date.now()): void {
-    if (!room || line?.sender !== 'bot' || line.fromReview) return;
+    if (!room || line?.sender !== 'bot') return;
+    if (!deliveredAt.has(line)) deliveredAt.set(line, at);
+    if (line.fromReview) return;
     const text = line.message.trim();
     if (/["“”«»`>]|[?؟][\s\S]+[?؟]/.test(text)) return;
     const offer = text.split(/(?:[.!]\s+|\n+)/).at(-1)?.trim() ?? '';
@@ -97,6 +102,14 @@ function acceptedOffer(memory: BotPlayerMemory | undefined): string | undefined 
     if (offer.answeredBy && offer.answeredBy !== memory.dmEventId) return;
     offer.answeredBy = memory.dmEventId;
     return offer.task;
+}
+
+/** Their yes was sent before the line it would answer had reached them (the room's queue held it). With no delivery on record (a restart) nothing is claimed. */
+function sentBeforeItArrived(memory: BotPlayerMemory | undefined): boolean {
+    const previous = memory?.conversationHistory?.at(-2);
+    const at = previous && deliveredAt.get(previous);
+    if (!at) return false;
+    return typeof memory!.dmEventTs !== 'number' || !Number.isFinite(memory!.dmEventTs) || memory!.dmEventTs <= at;
 }
 
 function browserDestination(words: string): boolean {
@@ -229,6 +242,8 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
         destination: computerOn && !requestedArtifact && browserDestination(' ' + words + ' '),
         retry: !fresh && !readOnly && retryCommand(command),
         assent: yes,
+        // A yes that cannot be an answer to the line before it, so it starts and tells nothing
+        unseenYes: yes && !offer && sentBeforeItArrived(memory),
     };
 }
 
@@ -284,6 +299,7 @@ export function blockedComputerCall(
     if (!isComputerTool(name) || name === COMPUTER_JOBS_TOOL) return;
     if (request.reply && request.reply !== memory?.computerConfirmations) return 'That reply is over. No action was taken.';
     if (request.systemTurn) return SYSTEM_TURN_NOTE;
+    if (request.unseenYes && (name === COMPUTER_TOOL || name === TELL_JOB_TOOL)) return UNSEEN_YES_NOTE;
     if (request.conditionalControl && name !== TELL_JOB_TOOL) return CONDITIONAL_NOTE;
     if (request.readOnly && name !== COMPUTER_TOOL && name !== TELL_JOB_TOOL) return READ_ONLY_NOTE;
     if (request.offer && name !== COMPUTER_TOOL) return 'They accepted only the offered task.';

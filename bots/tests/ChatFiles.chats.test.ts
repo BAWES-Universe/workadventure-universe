@@ -191,6 +191,31 @@ describe('a file in a direct message (#1508)', () => {
         expect(admin.addBotFile).toHaveBeenCalledTimes(2);
     });
 
+    it('a file Orbit could not list is listed again when the message is tried again, and one that has its id is not', async () => {
+        let next = 0;
+        const { service, admin, history } = await dmService({
+            add: async () => {
+                if (++next === 2) throw new Error('down');
+                return { file: { ref: `f${next}` }, hidden: false };
+            },
+        });
+        const turns: Array<Promise<string[]>> = [];
+        (service as any).aiService.generateBotResponseStream = vi.fn(async function* (_bot: string, playerId: number) {
+            turns.push((service as any).conversationMemory.getMemory(BOT, playerId).dmFiles.ids);
+            throw new Error('provider down');
+        });
+        const second = { ...attachment, url: 'https://uploader.test/upload-file/b.pdf', name: 'b.pdf' };
+        await (service as any).replyNow(BOT, person, 'see these', [attachment, second], { roomId: '!room' });
+        await flush();
+        await (service as any).replyNow(BOT, person, 'see these', [attachment, second], { roomId: '!room' });
+        await flush();
+        expect(await Promise.all(turns)).toEqual([['f1'], ['f1', 'f3']]);
+        expect(admin.addBotFile).toHaveBeenCalledTimes(3);
+        expect(history()).toHaveLength(1);
+        expect(history()[0]).toContain('[file f1 ');
+        expect(history()[0]).toContain('[file f3 ');
+    });
+
     it('a try again while the file is still being put on the list gets its id once it is there', async () => {
         let release!: () => void;
         const { service } = await dmService({
