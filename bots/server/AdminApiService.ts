@@ -15,6 +15,7 @@ import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, Voic
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
 import { brickLimitFrom } from '../ai/BrickLimit';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
+import { brickTellingOf, type BrickTelling } from './BrickTellings';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
@@ -1967,6 +1968,23 @@ export class AdminApiService {
             if (axios.isAxiosError(error) && error.response?.status === 404) return true;
             console.warn('[AdminApiService] Could not keep that a computer file was delivered:', error instanceof Error ? error.message : error);
             return false;
+        }
+    }
+
+    /** What people's own Bricks are to tell them now (Orbit keeps it; the bot server says it). Throws when Orbit cannot be asked. */
+    async tellings(): Promise<BrickTelling[]> {
+        const response = await this.brickCall<{ tellings?: unknown }>('get', 'api/brick-tellings');
+        const tellings = Array.isArray(response.data?.tellings) ? response.data.tellings : [];
+        return tellings.map(brickTellingOf).filter((telling): telling is BrickTelling => telling !== null);
+    }
+
+    /** That a telling reached the chat, or never can. Never throws: one Orbit did not take is offered again and said as the same message. */
+    async keepTelling(id: string, outcome: { said: true } | { said: false; why: string }): Promise<void> {
+        try {
+            await this.brickCall('post', 'api/brick-tellings', 'why' in outcome ? { id, outcome: 'undeliverable', why: outcome.why.slice(0, 20) } : { id, outcome: 'said' });
+        } catch (error) {
+            if (axios.isAxiosError(error) && error.response?.status === 404) return;
+            console.warn('[AdminApiService] Could not keep that a telling was said:', error instanceof Error ? error.message : error);
         }
     }
 
