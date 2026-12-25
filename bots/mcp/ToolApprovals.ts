@@ -802,6 +802,10 @@ export class ToolApprovals {
             }
             const action = claim.action;
             attempt = { attemptId: claim.attemptId, action };
+            // The person has answered: the card they tapped shows their pick now, not only once the tool is done, so the game takes
+            // it off the waiting cards and brings the next one forward while this runs. The end of the run adds how it went. (A card
+            // this process never sent, after a restart, still gets one new notice, at the end.)
+            if (card.eventId) await this.redraw(id, card, action, picked);
             const finish = async (outcome: Parameters<OrbitActions['finish']>[2]['outcome'], answer: AskAnswer, followUp?: Outcome['state'], result?: string) => {
                 const done = await this.deps.orbit.finish(botId, id, { attemptId: claim.attemptId, outcome }).catch((error) => {
                     console.warn(`[ToolApprovals] Could not tell Orbit how ${id} ended:`, errorText(error));
