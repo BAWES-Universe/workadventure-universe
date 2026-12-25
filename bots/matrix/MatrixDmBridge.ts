@@ -9,6 +9,7 @@ import { BOT_LOCALPART_PREFIX, botIdFromMatrixId, botMatrixId, type MatrixAppSer
 import type { BotConfiguration } from '../server/AdminApiService';
 import type { KeyFailure } from '../ai/keyRefusal';
 import { STARTER_IDEAS, type DmAttachment, type DmPerson, type DmReply, type DmReplyHooks, type OfferedBrick } from '../server/DmReplyService';
+import { COMPUTER_TIME_CHOICE_KEY, COMPUTER_TIME_OUT_KEY, computerTimeChoiceOf, type ComputerTimeOut } from '../ai/ComputerTimeCard';
 import { MAX_OUTGOING_MEDIA_BYTES, type PendingMedia } from '../memory/ConversationMemory';
 import {
     availabilityOf,
@@ -1350,7 +1351,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; computerTime?: ComputerTimeOut }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1370,6 +1371,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
             const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true }, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
+            // The month ran out on this job: the card with what they can do, under its own transaction id so a retry is the same card. A lost card never costs the message
+            if (extra?.computerTime) {
+                try {
+                    await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: `Computer time is used up: “${extra.computerTime!.title}”.`, [COMPUTER_TIME_OUT_KEY]: extra.computerTime, [OWN_INITIATIVE_KEY]: true }, `${transactionId}:time`));
+                } catch (error: any) {
+                    console.warn(`[MatrixDmBridge] Could not send the computer time card of bot ${botId}:`, error?.message ?? error);
+                }
+            }
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
             return { ok: true, eventId, ...(files ? { files } : {}) };
@@ -2925,6 +2934,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 ...(connectedApp ? { note: true, connectedApp } : {}),
                 // "Start a new job" tapped on a card for a job Orbit would not carry on (finding 6): an ordinary new start of that job, never a continuation
                 ...(!catchUp && newJobOfferOf(content[COMPUTER_NEW_JOB_KEY]) ? { newJobAsked: newJobOfferOf(content[COMPUTER_NEW_JOB_KEY])! } : {}),
+                // "Ask for more" or "Wait until" tapped on the used-up computer time card
+                ...(!catchUp && computerTimeChoiceOf(content[COMPUTER_TIME_CHOICE_KEY]) ? { computerTime: computerTimeChoiceOf(content[COMPUTER_TIME_CHOICE_KEY])! } : {}),
                 onInterimMessage: async (interim, fromReview) => {
                     // A line said while a review's notes are in the reply is the person's own file material: it goes only while the room is still theirs alone (right before it is sent)
                     if (fromReview && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
@@ -3033,6 +3044,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 reply.bricks = undefined;
                 // The button to start a job afresh belongs to the answer that was held back: it goes with it
                 reply.newJob = undefined;
+                reply.computerTime = undefined;
                 // What was kept and confirmed for the held-back answer (its words in the history, the jobs its lines named) is not done: the one line that went is kept instead
                 reply.keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
             }
@@ -3152,6 +3164,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         },
                         (error) => console.warn(`[MatrixDmBridge] Could not send a "start a new job" card from bot ${botId}:`, error?.message ?? error)
                     );
+            }
+            // A job waits for the person's month: ask for more, or wait and be reminded (the game draws the card from this)
+            const computerTime = reply.text && alone() ? reply.computerTime : undefined;
+            if (computerTime) {
+                const content = { msgtype: 'm.text', body: `Computer time is used up: “${computerTime.title}”.`, [COMPUTER_TIME_OUT_KEY]: computerTime };
+                const txnId = randomUUID();
+                await out
+                    .sendMessage(botUserId, event.room_id, content, txnId)
+                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not send a computer time card from bot ${botId}:`, error?.message ?? error));
             }
             // The offer to connect an App (game #2001), after the answer like the one above. Asked once, right before it is sent.
             const appOffer = reply.text ? reply.bricks?.find((note) => note.kind === 'app') : undefined;

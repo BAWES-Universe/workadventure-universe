@@ -2159,6 +2159,17 @@ export class BotApiService {
     }
 
     /**
+     * The owner's yes or no for this goal or task to use their Brick's computer. Asked per goal, never assumed. `revision` is the item as
+     * it was shown: Orbit refuses a yes to one that changed since.
+     */
+    async allowBrickComputer(brickId: string, itemId: string, allowed: boolean, revision?: number): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ action: "computer", allowed, revision }),
+        });
+    }
+
+    /**
      * A Brick's files for its owner (game #2003): the first look at what it made, what they sent it, and what is on its
      * computer, with every file counted.
      */

@@ -3,7 +3,7 @@ import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
-import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
+import type { AppOffer, BrickOffer, ComputerTimeOut, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
@@ -290,6 +290,8 @@ export interface ChatMessage {
      * card above the message box with one button, "Start a new job". Nothing was started.
      */
     newJobOffer?: { title: string; ask?: true; running?: string };
+    /** Set on a Brick's message when this month's computer time is used up: while it is the newest message it is a card above the message box. */
+    computerTime?: ComputerTimeOut;
     /** Set when a bot's direct message is a card that waits for one answer (#1657): pinned above the message box while
      * it waits, then drawn in the chat as it ended. The bot server edits the same notice. */
     ask?: Readable<BotAsk | undefined>;

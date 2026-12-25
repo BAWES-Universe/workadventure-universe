@@ -50,6 +50,8 @@ import {
     APP_CONNECTED_EVENT,
     BRICK_MAKE_KEY,
     COMPUTER_NEW_JOB_KEY,
+    COMPUTER_TIME_CHOICE_KEY,
+    type ComputerTimeOut,
     STARTER_KEY,
     type BrickOffer,
 } from "../../Bricks/Brick";
@@ -1087,6 +1089,19 @@ export class MatrixChatRoom
             msgtype: MsgType.Text,
             formatted_body: message,
             [COMPUTER_NEW_JOB_KEY]: { title: job.title },
+        } as RoomMessageEventContent);
+    }
+
+    /** A tap on the used-up computer time card: the button's words as the person's own message, carrying what they chose. */
+    async sendComputerTimeChoice(
+        message: string,
+        choice: ComputerTimeOut & { choice: "ask" | "wait"; timeZone: string }
+    ): Promise<void> {
+        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
+            body: message,
+            msgtype: MsgType.Text,
+            formatted_body: message,
+            [COMPUTER_TIME_CHOICE_KEY]: choice,
         } as RoomMessageEventContent);
     }
 

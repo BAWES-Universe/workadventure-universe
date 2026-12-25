@@ -412,6 +412,11 @@ async function setupMatrix(): Promise<void> {
                 return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
             },
             readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId)),
+            // Only for a goal or task its owner said may use their computer
+            computer: {
+                start: (run, ask) => adminApiService.startCheckComputerJob(run.brickId, run.userId, { ...ask, runId: run.runId }),
+                look: (run, jobId) => adminApiService.lookCheckComputerJob(run.brickId, jobId),
+            },
             // The owner's Apps, used as their own chat would, a step that makes, sends or deletes asking on a card first
             apps: new TaskApps({
                 discover: (brickId) => aiService.appToolsOf(brickId),

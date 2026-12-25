@@ -185,6 +185,7 @@ import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerReques
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
+import type { ComputerTimeOut } from './ComputerTimeCard';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
 import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
 import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
@@ -5256,6 +5257,7 @@ ${toolsOffClosing()}`;
             ...(this.computerStartKeys ? { startKeyStore: this.computerStartKeys } : {}),
             // Orbit refused to carry a job on: the reply carries a "Start a new job" button for it, and nothing is started here (finding 6)
             ...(memory ? { offerNewJob: (title: string) => void (memory.pendingNewJob = { title }) } : {}),
+            ...(memory ? { offerComputerTime: (offer: ComputerTimeOut) => void (memory.pendingComputerTime = offer) } : {}),
             // Confirmed to Orbit only once the reply that names the job reaches the person
             ...(memory?.computerConfirmations ? { confirmations: memory.computerConfirmations } : {}),
             onStarted: pretendRunnerOn() ? (jobId) => void runPretendJob(admin, botId, jobId) : undefined,

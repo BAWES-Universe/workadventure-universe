@@ -72,7 +72,7 @@ export function taskToolDefinitions(): ToolDefinition[] {
                 name: SET_BRIEFING_TOOL,
                 description:
                     'Set a briefing for this person, only when they asked you to bring them something on a schedule ("every workday at 7:30, tell me what is on"). Each time it is due you look it up and tell them, also when there is nothing ("Nothing scheduled today"). ' +
-                    'It repeats every day or on their workdays at a time of day THEY gave: never guess a time, ask once. For something they want once, answer now (or set a reminder). It can only use what you can use in this chat: the web and their Apps. If it needs an App they have not connected, offer to connect it first. ' +
+                    'It repeats every day or on their workdays at a time of day THEY gave: never guess a time, ask once. For something they want once, answer now (or set a reminder). It uses the web and their Apps, and your computer only when they turn on "May use the computer" for that one on your page under Goals and tasks: saying yes in chat does not turn it on. If it needs an App they have not connected, offer to connect it first. ' +
                     'After it is set, tell them in ONE message: what you will bring, when (name their time zone), that it comes here in this chat, and that they can ask you here to change, pause or stop it.',
                 parameters: {
                     type: 'object',
@@ -496,9 +496,9 @@ type Timed = 'schedule' | 'watch' | 'goal';
 
 const KIND_NOTES: Record<'reminder' | Timed, string> = {
     reminder: 'Now tell them in one message: what you will say, when (naming the time zone), that it comes here in this chat, and that they can ask you here to change, snooze or stop it.',
-    schedule: 'Now tell them in one message: what you will bring, when (naming the time zone), that it comes here in this chat every time, also when there is nothing, and that they can ask you here to change, pause or stop it.',
-    watch: 'Now tell them in one message: what you watch, how often (naming the time zone for a time of day), that you speak only when the condition is met, that it comes here in this chat, and that they can ask you here to change, pause or stop it.',
-    goal: 'Now tell them in one message: the goal and what counts as done, how often you check (naming the time zone for a time of day), that you speak only when something changed or you need them, that it comes here in this chat, and that they can ask you here to change, pause or stop it.',
+    schedule: 'If doing it needs your computer, say they can turn on "May use the computer" for it on your page under Goals and tasks. Now tell them in one message: what you will bring, when (naming the time zone), that it comes here in this chat every time, also when there is nothing, and that they can ask you here to change, pause or stop it.',
+    watch: 'If doing it needs your computer, say they can turn on "May use the computer" for it on your page under Goals and tasks. Now tell them in one message: what you watch, how often (naming the time zone for a time of day), that you speak only when the condition is met, that it comes here in this chat, and that they can ask you here to change, pause or stop it.',
+    goal: 'If doing it needs your computer, say they can turn on "May use the computer" for it on your page under Goals and tasks. Now tell them in one message: the goal and what counts as done, how often you check (naming the time zone for a time of day), that you speak only when something changed or you need them, that it comes here in this chat, and that they can ask you here to change, pause or stop it.',
 };
 
 /**

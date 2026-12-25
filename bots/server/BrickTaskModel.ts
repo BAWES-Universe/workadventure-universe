@@ -6,11 +6,13 @@
 import type { AIService } from '../ai/AIService';
 import type { BrickTaskModel, DueRun, TaskOutcome } from './BrickRunner';
 import type { TaskApps, TaskAppsSession } from './BrickTaskApps';
+import type { Aside, TaskComputer } from './BrickTaskComputer';
+import { useComputer } from './BrickTaskComputer';
 import { cutWithNote } from './BrickAppAnswer';
 import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
 import { CheckReads } from './BrickCheckReads';
 import { decideCheck } from './BrickCheckDecision';
-import { FINISH_CHECK_TOOL, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
+import { FINISH_CHECK_TOOL, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, USE_COMPUTER_TOOL, computerToolDefinition, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
 
 /** What the model of a Brick is told about the Brick itself. */
 export interface TaskBrick {
@@ -28,6 +30,8 @@ export interface TaskModelDeps {
     readPage(brickId: string, url: string): Promise<Record<string, unknown>>;
     /** The owner's Apps a run may use (BrickTaskApps); without it a run reads the web and nothing else. */
     apps?: Pick<TaskApps, 'open'>;
+    /** The owner's computer, for a run they said yes to (BrickTaskComputer). */
+    computer?: TaskComputer;
     now?: () => Date;
 }
 
@@ -36,7 +40,7 @@ const ASK_TURNED_DOWN = 'The AI this Brick thinks with turned this check down';
 export class ModelTaskRunner implements BrickTaskModel {
     constructor(private readonly deps: TaskModelDeps) {}
 
-    async run(run: DueRun, permit: () => Promise<boolean>): Promise<TaskOutcome> {
+    async run(run: DueRun, permit: () => Promise<boolean>, aside?: Aside): Promise<TaskOutcome> {
         let brick: TaskBrick | null;
         try {
             brick = await this.deps.brick(run.brickId);
@@ -57,6 +61,9 @@ export class ModelTaskRunner implements BrickTaskModel {
         let result: TaskResult | null = null;
         const reads = new CheckReads();
         let finish: Record<string, unknown> = {};
+        const computer = run.computer === 'allowed' ? this.deps.computer : undefined;
+        // One job per run (Orbit keeps one too): asked again, the model is told what it was told
+        let computerAnswer: string | null = null;
         const runTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
             if (name === READ_PAGE_TOOL) {
                 try {
@@ -76,6 +83,10 @@ export class ModelTaskRunner implements BrickTaskModel {
                 result = read.result;
                 return JSON.stringify({ ok: true });
             }
+            if (name === USE_COMPUTER_TOOL && computer) {
+                computerAnswer ??= await useComputer(computer, run, args, permit, this.deps.now ?? (() => new Date()), aside);
+                return reads.add(computerAnswer);
+            }
             if (apps?.has(name)) {
                 let source: string | undefined;
                 try {
@@ -90,11 +101,11 @@ export class ModelTaskRunner implements BrickTaskModel {
             if (run.checkpoint) reads.incomplete = true;
             return JSON.stringify({ error: 'That is not something a check can do.' });
         };
-        const tools = [...taskToolDefinitions(), ...(apps?.definitions ?? [])];
+        const tools = [...taskToolDefinitions(), ...(computer ? [computerToolDefinition] : []), ...(apps?.definitions ?? [])];
         const ended = await this.deps.ai.runBrickTask({
             botId: run.brickId,
             providerId: brick.providerId,
-            system: taskPrompt(run, { name: brick.name, instructions: brick.instructions }, (this.deps.now ?? (() => new Date()))(), { apps: !!apps }),
+            system: taskPrompt(run, { name: brick.name, instructions: brick.instructions }, (this.deps.now ?? (() => new Date()))(), { apps: !!apps, computer: !!computer }),
             user: 'Do this check now, then end it with finish_check.',
             tools,
             maxSteps: TASK_MAX_STEPS,

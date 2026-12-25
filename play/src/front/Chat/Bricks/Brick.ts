@@ -437,6 +437,33 @@ export const COMPUTER_NEW_JOB_KEY = "universe.computer_new_job";
 
 const JOB_TITLE_MAX = 200;
 
+/** On a Brick's own message: this month's computer time is used up and a job stopped or waits for it. */
+export const COMPUTER_TIME_OUT_KEY = "universe.computer_time_out";
+/** On the person's message that a tap on that card sends: what they chose, so the Brick answers with fixed words. */
+export const COMPUTER_TIME_CHOICE_KEY = "universe.computer_time_choice";
+
+export interface ComputerTimeOut {
+    title: string;
+    /** When computer time renews. */
+    renewsAt: string;
+    /** The job waits and starts again by itself. */
+    resumes: boolean;
+}
+
+export function readComputerTimeOut(
+    sender: string | null | undefined,
+    content: Record<string, unknown>
+): ComputerTimeOut | undefined {
+    const offer = content[COMPUTER_TIME_OUT_KEY];
+    if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
+    if (!offer || typeof offer !== "object") return undefined;
+    const fields = offer as Record<string, unknown>;
+    const title = text(fields.title, JOB_TITLE_MAX);
+    const renewsAt = fields.renewsAt;
+    if (!title || typeof renewsAt !== "string" || !Number.isFinite(Date.parse(renewsAt))) return undefined;
+    return { title, renewsAt, resumes: fields.resumes === true };
+}
+
 /**
  * The job a "Start a new job" card names; undefined for anyone else's message or one without a title. `ask` marks the card that asks BEFORE a paid start ("Start “…” as a new job?",
  * the Brick had a job on record and did not start the new one), and `running` is the job that is still going, as the card says when the new one would start.
