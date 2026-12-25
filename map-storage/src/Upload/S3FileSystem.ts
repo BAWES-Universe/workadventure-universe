@@ -41,7 +41,8 @@ export class S3FileSystem implements FileSystemInterface {
     private ifMatch = true;
     private ifNoneMatch = true;
     private missingIsForbidden = false;
-    private refusalIsMissingUntil = 0;
+    // Per folder: credentials can be limited to some of them, so access to one says nothing about another.
+    private readonly refusalIsMissingUntil = new Map<string, number>();
     // Whether a whole check has seen the bucket refuse a second create. Unknown until then, and never assumed.
     // Whether a write naming the version it replaces was seen to be refused once that version is gone.
     private updatesOnce: boolean | undefined;
@@ -500,10 +501,14 @@ export class S3FileSystem implements FileSystemInterface {
         }
         if (!key.endsWith(".wam")) return this.isMissing(error);
         if (statusOf(error) !== 403) return false;
-        // Anyone can ask for a file that is not there: one proof of access serves them all for a while.
-        if (Date.now() < this.refusalIsMissingUntil) return true;
+        // Anyone can ask for a file that is not there: one proof of access serves its folder for a while.
+        const folder = key.slice(0, key.lastIndexOf("/") + 1);
+        if (Date.now() < (this.refusalIsMissingUntil.get(folder) ?? 0)) return true;
         const confirmed = await this.confirmsMissing(error, key).catch(() => false);
-        if (confirmed) this.refusalIsMissingUntil = Date.now() + ACCESS_PROOF_MS;
+        if (confirmed) {
+            if (this.refusalIsMissingUntil.size >= 1000) this.refusalIsMissingUntil.clear();
+            this.refusalIsMissingUntil.set(folder, Date.now() + ACCESS_PROOF_MS);
+        }
         return confirmed;
     }
 

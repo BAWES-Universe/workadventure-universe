@@ -336,6 +336,17 @@ export class GameRoom implements BrothersFinder {
         const { wamUrl } = details;
         if (selection !== this.mapSelection || !wamUrl || details.group !== this._roomGroup) return;
 
+        const wasBare = this.bareByDesign;
+        // There is a file after all: the areas stay closed until its rules are read.
+        this.bareByDesign = false;
+        try {
+            await this.applyRecoveredWam(wamUrl, details.editable ?? false, selection);
+        } finally {
+            if (wasBare && !this._wamUrl) await this.sendMegaphoneSettingsToUsers();
+        }
+    }
+
+    private async applyRecoveredWam(wamUrl: string, editable: boolean, selection: number): Promise<void> {
         const wam = await mapFetcher.fetchWamFile(wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
         if (selection !== this.mapSelection) return;
         // A replacement can clear the command queue while an editor still serves an old WAM.
@@ -378,7 +389,7 @@ export class GameRoom implements BrothersFinder {
         this.jitsiModeratorTagFinderPromise = undefined;
         this._wamUrl = wamUrl;
         this.updateWamRetry();
-        this.editable = details.editable ?? false;
+        this.editable = editable;
         // Publish the confirmed copy itself: another read could reach an older copy elsewhere.
         const publishing = this.reloadWamRules(wam);
         const published = this.wamPromise;

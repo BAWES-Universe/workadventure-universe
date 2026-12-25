@@ -422,13 +422,32 @@ describe("the startup bucket check", () => {
         expect(error).toMatchObject({ name: "NotFound" });
     });
 
-    it("writes one access proof for a burst of requests for missing room files", async () => {
+    it("writes one access proof for a burst of requests for missing files in a folder", async () => {
         const files = await bucket("403 if missing");
         await files.checkBucket();
         const before = puts.length;
         await expect(served(files, "rooms/a/map.wam")).resolves.toEqual([]);
-        await expect(served(files, "rooms/b/map.wam")).resolves.toEqual([]);
+        await expect(served(files, "rooms/a/map.wam")).resolves.toEqual([]);
         expect(puts).toHaveLength(before + 1);
+    });
+
+    it("does not let the access proof of one folder answer for another", async () => {
+        const files = await bucket("403 if missing");
+        await files.checkBucket();
+        await expect(served(files, "rooms/a/map.wam")).resolves.toEqual([]);
+        // These credentials are refused in the second folder, for reading and for writing.
+        s3.middlewareStack.add(
+            (next) => (args) => {
+                if (!(args.input as { Key?: string }).Key?.startsWith("rooms/b/")) return next(args);
+                return Promise.reject(
+                    new S3ServiceException({ name: "Forbidden", $fault: "client", $metadata: { httpStatusCode: 403 } })
+                );
+            },
+            { step: "initialize" }
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const error = (await served(files, "rooms/b/map.wam"))[0];
+        expect(error).toMatchObject({ name: "Forbidden" });
     });
 
     it("takes a 404 as proof that a file is missing", async () => {
