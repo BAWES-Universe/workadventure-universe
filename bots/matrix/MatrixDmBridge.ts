@@ -681,6 +681,10 @@ function ownEventToRedact(event: MatrixEvent, userId: string): boolean {
 /** What a Brick says instead of a file review's notes when someone else joined the chat while it wrote */
 export const SOMEONE_JOINED_REVIEW_LINE = "Someone else has joined this chat, so I won't read a file review out here. Ask me again when it's just us.";
 
+/** The card as plain words, for a place that shows only those: asked as a question, so it never reads as something that happened. */
+const wakeCardBody = (offer: WakeOffer): string => `${offer.title}?`;
+const WAKE_CARDS_KEPT = 500;
+
 export class MatrixDmBridge implements MatrixEventHandler {
     private roomBots = new Map<string, string>();
     /** Settable for tests: how long a non-strict room lookup waits for the store to come back. */
@@ -888,6 +892,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     /** The App a continuation line from the system is about. Only this bridge sets it, never the content of a message. */
     private connectedNotes = new WeakMap<MatrixEvent, { app: string; name: string }>();
+    /** Watches being set up from a tap, and each chat's newest card of one. */
+    readonly wakeStarts = new Set<Promise<void>>();
+    private readonly lastWakeCards = new Map<string, { eventId: string; serverId: string; event: string | null }>();
     /** When each person's asked-for Apps were last looked up (a ready App is said at a reply, never on every one) */
     private readonly readyChecks = new ReadyAppChecks();
 
@@ -972,28 +979,53 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (!mayChat(access)) return;
             // Asked of the chat server, not of memory: a card can be tapped long after a restart
             if ((await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) !== true) return;
-            const card = await this.client.getEvent(botUserId, event.room_id, start.cardEventId);
-            if (card?.sender !== botUserId) return;
-            // The newest words of the card when the server sends them with it: one already watching is left alone
-            const latest = (card.unsigned as { 'm.relations'?: { 'm.replace'?: { content?: Record<string, unknown> } } } | undefined)?.['m.relations']?.['m.replace']?.content?.['m.new_content'] as Record<string, unknown> | undefined;
-            const offer = parseWakeOffer((latest ?? card.content)?.[WAKE_OFFER_FIELD]);
-            if (!offer || offer.state === 'watching') return;
-            const state = await this.deps.startWake!(botId, access.user!.uuid, offer, start);
-            if ((await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) !== true) return;
-            const content = { msgtype: 'm.notice', body: offer.when, [WAKE_OFFER_FIELD]: { ...offer, state } };
-            try {
-                await this.say(botId, () =>
-                    this.client.sendMessage(botUserId, event.room_id, {
-                        msgtype: 'm.notice',
-                        body: `* ${offer.when}`,
-                        'm.new_content': content,
-                        'm.relates_to': { rel_type: 'm.replace', event_id: start.cardEventId },
-                    })
-                );
-            } catch (error: any) {
-                console.warn(`[MatrixDmBridge] Could not say on the card how watching started for bot ${botId}:`, error?.message ?? error);
-            }
+            const offer = await this.wakeCardNow(botUserId, event.room_id, start.cardEventId);
+            // One already watching, or one a newer card replaced, is left alone
+            if (!offer || offer.state === 'watching' || offer.state === 'replaced') return;
+            // Setting it up can take a while at the App's provider: what they write meanwhile is not held behind it
+            const starting = (async () => {
+                const state = await this.deps.startWake!(botId, access.user!.uuid, offer, start);
+                if ((await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) !== true) return;
+                await this.redrawWakeCard(botId, event.room_id, start.cardEventId, offer, state);
+            })().catch((error) => console.warn(`[MatrixDmBridge] Could not start watching for bot ${botId}:`, error?.message ?? error));
+            this.wakeStarts.add(starting);
+            void starting.finally(() => this.wakeStarts.delete(starting));
         });
+    }
+
+    /** What a card of this bot says now: its newest words when the server sends them with it. */
+    private async wakeCardNow(botUserId: string, roomId: string, eventId: string): Promise<WakeOffer | undefined> {
+        const card = await this.client.getEvent(botUserId, roomId, eventId);
+        if (card?.sender !== botUserId) return undefined;
+        const latest = (card.unsigned as { 'm.relations'?: { 'm.replace'?: { content?: Record<string, unknown> } } } | undefined)?.['m.relations']?.['m.replace']?.content?.['m.new_content'] as Record<string, unknown> | undefined;
+        return parseWakeOffer((latest ?? card.content)?.[WAKE_OFFER_FIELD]);
+    }
+
+    private async redrawWakeCard(botId: string, roomId: string, eventId: string, offer: WakeOffer, state: WakeOfferState): Promise<void> {
+        const body = wakeCardBody(offer);
+        const content = { msgtype: 'm.notice', body, [WAKE_OFFER_FIELD]: { ...offer, state } };
+        try {
+            await this.say(botId, () =>
+                this.client.sendMessage(this.botUserId(botId), roomId, { msgtype: 'm.notice', body: `* ${body}`, 'm.new_content': content, 'm.relates_to': { rel_type: 'm.replace', event_id: eventId } })
+            );
+        } catch (error: any) {
+            console.warn(`[MatrixDmBridge] Could not change the card of what bot ${botId} would watch:`, error?.message ?? error);
+        }
+    }
+
+    /**
+     * A card was just put up: an earlier one in this chat for the same thing, not started, stops offering to start (they asked
+     * for it to be changed). Remembered by this process only.
+     */
+    private async replaceWakeCard(botId: string, roomId: string, eventId: string, offer: WakeOffer): Promise<void> {
+        const key = `${botId} ${roomId}`;
+        const earlier = this.lastWakeCards.get(key);
+        this.lastWakeCards.delete(key);
+        this.lastWakeCards.set(key, { eventId, serverId: offer.serverId, event: offer.event });
+        if (this.lastWakeCards.size > WAKE_CARDS_KEPT) this.lastWakeCards.delete(this.lastWakeCards.keys().next().value!);
+        if (!earlier || earlier.serverId !== offer.serverId || earlier.event !== offer.event) return;
+        const old = await this.wakeCardNow(this.botUserId(botId), roomId, earlier.eventId).catch(() => undefined);
+        if (old && old.state !== 'watching' && old.state !== 'replaced') await this.redrawWakeCard(botId, roomId, earlier.eventId, old, 'replaced');
     }
 
     /**
@@ -3227,11 +3259,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const wakeOffer = reply.text && alone() ? reply.bricks?.find((note) => note.kind === 'wake') : undefined;
             if (wakeOffer && wakeOffer.kind === 'wake') {
                 const txnId = randomUUID();
-                const content = { msgtype: 'm.notice', body: wakeOffer.offer.when, [WAKE_OFFER_FIELD]: wakeOffer.offer, [NOTICE_TXN_KEY]: txnId };
-                await out
+                const content = { msgtype: 'm.notice', body: wakeCardBody(wakeOffer.offer), [WAKE_OFFER_FIELD]: wakeOffer.offer, [NOTICE_TXN_KEY]: txnId };
+                const cardId = await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
                     .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
                     .catch((error) => console.warn(`[MatrixDmBridge] Could not send the card of what bot ${botId} would watch:`, error?.message ?? error));
+                if (typeof cardId === 'string') await this.replaceWakeCard(botId, event.room_id, cardId, wakeOffer.offer);
             }
             // Once the Brick carried on after an App was connected, what it may do with it (fixed words)
             const justConnected = reply.text ? connectedApp : null;

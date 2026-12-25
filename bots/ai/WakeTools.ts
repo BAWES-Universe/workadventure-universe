@@ -90,15 +90,18 @@ export async function runWakeTool(
         };
     }
     const wanted = typeof args.event === 'string' ? fold(args.event) : '';
-    const exact = found.find((one) => wanted && (fold(one.event ?? '') === wanted || fold(one.eventName ?? '') === wanted));
-    const serverIds = new Set(found.map((one) => one.serverId));
-    if (!exact && (found.length > 1 || serverIds.size > 1)) {
+    const exact = found.filter((one) => wanted && (fold(one.event ?? '') === wanted || fold(one.eventName ?? '') === wanted));
+    const matches = exact.length ? exact : found;
+    // Two of their Apps under one name, with the same thing to report: watching either would be a guess
+    const twins = matches.find((one) => matches.some((other) => other.serverId !== one.serverId && fold(other.name) === fold(one.name) && other.event === one.event));
+    if (twins) return { error: `This Brick has two Apps called ${twins.name}, so which one is meant can't be told. Say so plainly: they can take one of them off this Brick in Apps, then ask again.` };
+    if (matches.length > 1) {
         return {
-            pick: 'Call this again with "event" set to the one that fits their words. If none fits, say what can be watched.',
-            events: found.map((one) => one.eventName ?? one.name),
+            pick: 'Call this again with "app" and "event" set to the pair that fits their words. If none fits, say what can be watched.',
+            events: matches.map((one) => ({ app: one.name, event: one.eventName ?? one.name })),
         };
     }
-    const choice = exact ?? found[0];
+    const choice = matches[0];
     // One card a reply: a second call in the same reply replaces the first
     for (let at = context.notes.length - 1; at >= 0; at--) if (context.notes[at].kind === 'wake') context.notes.splice(at, 1);
     context.notes.push({

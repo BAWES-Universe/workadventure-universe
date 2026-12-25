@@ -21,9 +21,23 @@ export type WakeOfferState =
     /** The App can no longer be watched, or the Brick is off */
     | "unavailable"
     /** It could not be set up just now: the button stays */
-    | "failed";
+    | "failed"
+    /** No answer came in time, so it may or may not be watching */
+    | "unsure"
+    /** A newer card for the same thing in this chat took its place */
+    | "replaced";
 
-const STATES: readonly string[] = ["offered", "watching", "no_room", "too_many", "too_often", "unavailable", "failed"];
+const STATES: readonly string[] = [
+    "offered",
+    "watching",
+    "no_room",
+    "too_many",
+    "too_often",
+    "unavailable",
+    "failed",
+    "unsure",
+    "replaced",
+];
 
 export interface WakeOffer {
     v: 1;
@@ -74,7 +88,8 @@ export function parseWakeOffer(value: unknown): WakeOffer | undefined {
     const then = text(field.then, 200);
     const event = field.event === null ? null : text(field.event, 255);
     if (!serverId || !app || !words || !title || !does || !when || !then || event === undefined) return undefined;
-    const logo = typeof field.logo === "string" && /^\/api\/me\/apps\/logo\/[^\s?#]+$/.test(field.logo) ? field.logo : null;
+    const logo =
+        typeof field.logo === "string" && /^\/api\/me\/apps\/logo\/[^\s?#]+$/.test(field.logo) ? field.logo : null;
     return { v: 1, serverId, event, app, logo, words, title, does, when, then, state: field.state as WakeOfferState };
 }
 
@@ -113,8 +128,15 @@ export function parseWakeStart(value: unknown): WakeStart | undefined {
     const timeZone = text(content.time_zone, 64);
     if (!cardEventId || !timeZone) return undefined;
     const max = content.max_per_day;
-    const maxPerDay = typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= 2147483647 ? max : undefined;
-    const time = typeof content.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(content.time) ? content.time : undefined;
+    const maxPerDay =
+        typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= 2147483647 ? max : undefined;
+    const time =
+        typeof content.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(content.time) ? content.time : undefined;
     if (maxPerDay === undefined && time === undefined) return undefined;
-    return { cardEventId, timeZone, ...(maxPerDay !== undefined ? { maxPerDay } : {}), ...(time !== undefined ? { time } : {}) };
+    return {
+        cardEventId,
+        timeZone,
+        ...(maxPerDay !== undefined ? { maxPerDay } : {}),
+        ...(time !== undefined ? { time } : {}),
+    };
 }

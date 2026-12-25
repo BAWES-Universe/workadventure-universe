@@ -349,6 +349,21 @@ describe("the card in chat and the draft card", () => {
         expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ cardEventId: "$card", maxPerDay: 5 }));
     });
 
+    it("offers nothing to start on a card a newer one replaced", async () => {
+        part = new BotWakeOfferCard({
+            target,
+            props: {
+                offerStore: writable({ ...offered, state: "replaced" as const }),
+                cardEventId: "$card",
+                botName: "Atlas",
+                onStart: vi.fn(),
+            },
+        });
+        await settle();
+        expect(one("wakeOfferStart")).toBeNull();
+        expect(one("wakeOfferProblem")?.textContent).toContain("A newer card below takes its place.");
+    });
+
     it("draws a message a woken Brick would send as the draft, with Send, Edit and Skip", async () => {
         const ask = readBotAsk(
             bot,
@@ -363,7 +378,7 @@ describe("the card in chat and the draft card", () => {
                     draft: true,
                     lines: [
                         { label: "To", text: "lina@example.com" },
-                        { label: "Body", text: "Hi Lina, of course." },
+                        { label: "Body", text: "Hi Lina, of course.", body: true },
                     ],
                     options: [
                         { id: "decline", label: "Skip" },

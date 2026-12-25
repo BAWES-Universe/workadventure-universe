@@ -26,8 +26,9 @@
     let failed = false;
     let field: HTMLInputElement | undefined;
     let seen: WakeOffer | undefined;
-    // A sent tap waits for the bot server's edit of the card. If none comes, the card lets the person try again
-    const EDIT_WAIT_MS = 15_000;
+    // A sent tap waits for the bot server's edit of the card: longer than the bot server waits for the watch to be set up.
+    // If none comes, the card lets the person try again
+    const EDIT_WAIT_MS = 100_000;
 
     $: offer = $offerStore;
     $: if (offer !== seen) {
@@ -39,7 +40,7 @@
     $: atOnce = offer?.event !== null;
     $: perDay = /^\s*[1-9]\d{0,8}\s*$/.test(max) ? Number(max) : undefined;
     $: ready = atOnce ? perDay !== undefined : /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
-    $: over = offer?.state === "watching" || offer?.state === "unavailable";
+    $: over = offer?.state === "watching" || offer?.state === "unavailable" || offer?.state === "replaced";
 
     async function start() {
         if (!offer || sending) return;
@@ -88,6 +89,10 @@
             ? words.unavailable()
             : state === "failed"
             ? words.failed()
+            : state === "unsure"
+            ? $LL.chat.brick.wake.cardUnsure({ name: botName })
+            : state === "replaced"
+            ? $LL.chat.brick.wake.cardReplaced()
             : undefined;
     };
 </script>
@@ -135,7 +140,7 @@
             <p class="wo-problem" role="status" data-testid="wakeOfferProblem">{problem(offer.state)}</p>
         {/if}
         {#if failed}
-            <p class="wo-problem" role="status">{$LL.chat.botAsk.sendFailed()}</p>
+            <p class="wo-problem" role="status">{$LL.chat.brick.wake.cardUnsure({ name: botName })}</p>
         {/if}
 
         {#if offer.state === "watching"}

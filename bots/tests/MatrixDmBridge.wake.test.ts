@@ -73,16 +73,22 @@ describe('the card of what would wake a Brick', () => {
     });
     afterEach(() => vi.restoreAllMocks());
 
+    const settled = async () => {
+        await new Promise((resolve) => setImmediate(resolve));
+        await Promise.all(bridge.wakeStarts);
+    };
+
     it('goes after the answer', async () => {
         stores.deps.reply.mockResolvedValue({ text: 'I can watch your Gmail for that.', media: [], bricks: [{ kind: 'wake', offer }] });
         await bridge.onEvent(message('when a refund email comes, draft a reply'));
         expect(sent()).toHaveLength(1);
-        expect(sent()[0]).toMatchObject({ msgtype: 'm.notice', body: offer.when, [WAKE_OFFER_FIELD]: offer });
+        expect(sent()[0]).toMatchObject({ msgtype: 'm.notice', body: 'Refund emails?', [WAKE_OFFER_FIELD]: offer });
         expect(stores.deps.startWake).not.toHaveBeenCalled();
     });
 
     it('starts from the card the bot itself wrote, with the person\'s own limit, and says so on it', async () => {
         await bridge.onEvent(tap());
+        await settled();
         expect(client.getEvent).toHaveBeenCalledWith(BOT_USER, ROOM, '$card');
         expect(stores.deps.startWake).toHaveBeenCalledWith(BOT, 'uuid-alice', offer, { cardEventId: '$card', timeZone: 'Asia/Kuwait', maxPerDay: 3 });
         expect(sent()[0]['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card' });
@@ -98,7 +104,33 @@ describe('the card of what would wake a Brick', () => {
         await bridge.onEvent(tap());
         stores.deps.checkAccess.mockResolvedValue({ allowed: false, reason: 'no', user: null });
         await new MatrixDmBridge(config, client as never, stores.deps).onEvent(tap(BOB));
+        await settled();
         expect(stores.deps.startWake).not.toHaveBeenCalled();
         expect(sent()).toHaveLength(0);
     });
+
+    it('does not hold the chat while the watch is set up', async () => {
+        stores.deps.startWake.mockReturnValue(new Promise(() => undefined));
+        await bridge.onEvent(tap());
+        await bridge.onEvent(message('hello'));
+        expect(stores.deps.reply).toHaveBeenCalled();
+    });
+
+    it('takes the button off an earlier card for the same thing, and leaves one already watching', async () => {
+        const offering = () => stores.deps.reply.mockResolvedValueOnce({ text: 'Check this.', media: [], bricks: [{ kind: 'wake', offer }] });
+        client.sendMessage.mockImplementation(async (_user: string, _room: string, content: Record<string, unknown>) => (content[WAKE_OFFER_FIELD] ? '$card' : '$evt'));
+        offering();
+        await bridge.onEvent(message('watch my email'));
+        offering();
+        await bridge.onEvent(message('only refunds'));
+        const replaced = sent().filter((content: any) => content['m.new_content']?.[WAKE_OFFER_FIELD]?.state === 'replaced');
+        expect(replaced).toHaveLength(1);
+        expect(replaced[0]['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card' });
+
+        client.getEvent.mockResolvedValue(card({ content: { msgtype: 'm.notice', body: 'Refund emails?', [WAKE_OFFER_FIELD]: { ...offer, state: 'watching' } } }));
+        offering();
+        await bridge.onEvent(message('and again'));
+        expect(sent().filter((content: any) => content['m.new_content']?.[WAKE_OFFER_FIELD]?.state === 'replaced')).toHaveLength(1);
+    });
+
 });

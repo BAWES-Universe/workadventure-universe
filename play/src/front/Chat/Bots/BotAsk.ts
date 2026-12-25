@@ -26,6 +26,8 @@ export interface BotAskOption {
 }
 
 export interface BotAskLine {
+    /** On a draft: the words of the message itself, whole. */
+    body?: boolean;
     label?: string;
     text: string;
 }
@@ -108,6 +110,7 @@ export interface BotAskApp {
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 2000;
+const DRAFT_BODY_MAX = 16_000;
 const LABEL_MAX = 80;
 const LINES_MAX = 20;
 const ACTS_AS_MAX = 120;
@@ -120,10 +123,11 @@ function parseLines(value: unknown): BotAskLine[] {
     const lines: BotAskLine[] = [];
     for (const raw of value.slice(0, LINES_MAX)) {
         if (!raw || typeof raw !== "object") continue;
-        const text = clip((raw as Record<string, unknown>).text, TEXT_MAX);
+        const body = (raw as Record<string, unknown>).body === true;
+        const text = clip((raw as Record<string, unknown>).text, body ? DRAFT_BODY_MAX : TEXT_MAX);
         if (!text) continue;
         const label = clip((raw as Record<string, unknown>).label, LABEL_MAX);
-        lines.push(label ? { label, text } : { text });
+        lines.push({ ...(label ? { label } : {}), text, ...(body ? { body } : {}) });
     }
     return lines;
 }

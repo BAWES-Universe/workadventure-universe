@@ -32,10 +32,19 @@ describe('watch_app', () => {
     it('asks which, when the App reports more than one thing', async () => {
         const reply: WakeChoice = { ...gmail, event: 'mail.reply', eventName: 'A reply to you' };
         const asked = await run(args, [gmail, reply]);
-        expect(asked.result.events).toEqual(['A new email', 'A reply to you']);
+        expect(asked.result.events).toEqual([{ app: 'Gmail', event: 'A new email' }, { app: 'Gmail', event: 'A reply to you' }]);
         expect(asked.notes).toHaveLength(0);
         const picked = await run({ ...args, event: 'A reply to you' }, [gmail, reply]);
         expect(picked.notes[0]).toMatchObject({ offer: { event: 'mail.reply' } });
+    });
+
+    it('never guesses between two Apps under one name', async () => {
+        for (const event of ['mail.new', null]) {
+            const one: WakeChoice = { ...gmail, event, delivery: event ? 'direct' : 'scheduled' };
+            const asked = await run(args, [one, { ...one, serverId: 's2' }]);
+            expect(asked.result.error).toContain('two Apps called Gmail');
+            expect(asked.notes).toHaveLength(0);
+        }
     });
 
     it('says what can be watched when the App cannot, or nothing can', async () => {

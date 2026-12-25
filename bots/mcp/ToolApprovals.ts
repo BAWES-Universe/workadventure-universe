@@ -17,7 +17,7 @@
  * is shown again as a new notice instead of being edited.
  */
 import { isMailTool } from '../server/BrickAppAnswer';
-import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
+import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap, draftLines } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
 import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
@@ -113,6 +113,8 @@ export interface ApprovalDeps {
      * has the card, with the arguments the step was saved with, drawn there.
      */
     directRoomIs?: (botId: string, roomId: string, matrixUserId: string) => Promise<boolean>;
+    /** Whether that goal or task is a watch an App wakes: its card of a message to send is drawn as the draft. */
+    wokenByApp?: (botId: string, userId: string, itemId: string) => Promise<boolean>;
     /**
      * Remembers, for every bot server and across restarts, a goal's saved step whose card could not be shown and whose saved step could not
      * be closed: any server asked for that step shows the card instead of joining a card nobody has. Without it only this process knows.
@@ -253,6 +255,8 @@ export function withWorkflowLine(lines: AskLine[], coversWorkflows: boolean, unc
     return [...kept, { text: line }];
 }
 
+const DRAFT_BUTTONS = { approve: 'Send', decline: 'Skip' };
+
 export class ToolApprovals {
     private readonly cards = new Map<string, Card>();
     private readonly dispatching = new Set<string>();
@@ -382,16 +386,16 @@ export class ToolApprovals {
             // limit keeps its own title and buttons.
             const said = cardWords(toolName, words ? words.title : input.toolTitle, args, entry.inputSchema, entry.serverName, entry.serverId);
             const title = words ? cardTitle(toolName, words.title) : said.title;
-            const draft = !!input.draft && !words && !said.buttons && decision.heading === 'deletesOrSends' && /^(send|reply)\b/i.test(title);
+            const draft = input.draft && !words && !said.buttons && decision.heading === 'deletesOrSends' ? draftLines(title, args, entry.inputSchema) : null;
             const facts: CardFacts = {
                 action,
                 title,
                 ...(entry.serverName ? { actsAs: entry.serverName } : {}),
-                lines: withWorkflowLine([...(words?.lines ?? []), ...said.lines], decision.coversWorkflows === true, decision.workflowUnchecked === true),
+                lines: withWorkflowLine(draft ?? [...(words?.lines ?? []), ...said.lines], decision.coversWorkflows === true, decision.workflowUnchecked === true),
                 offer,
                 notReviewed: decision.notReviewed,
                 waitMinutes: wait,
-                ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : draft ? { buttons: { approve: 'Send', decline: 'Skip' } } : {}),
+                ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : draft ? { buttons: DRAFT_BUTTONS } : {}),
                 ...(draft ? { draft: true } : {}),
                 ...(said.unfolded || draft ? { unfolded: true } : {}),
                 ...appOf(entry, botId),
@@ -614,13 +618,20 @@ export class ToolApprovals {
                 : { notReviewed: false, unchecked: false };
         const notReviewed = again.notReviewed;
         const said = cardWords(action.toolName, entry?.title, action.arguments, entry?.inputSchema, entry?.serverName, entry?.serverId ?? action.connectionRef);
+        // A message a woken Brick would send stays its draft after a restart: asked of Orbit, which knows what the watch is
+        const item = taskItemOf(action.conversationKey);
+        const draft =
+            item && !said.buttons && action.heading === 'deletesOrSends' && (await this.deps.wokenByApp?.(botId, person.uuid, item).catch(() => false))
+                ? draftLines(said.title, action.arguments, entry?.inputSchema)
+                : null;
         const facts: CardFacts = {
             action,
             title: said.title,
             ...(entry?.serverName ? { actsAs: entry.serverName } : {}),
-            lines: withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
-            ...(said.buttons ? { buttons: said.buttons } : {}),
-            ...(said.unfolded ? { unfolded: true } : {}),
+            lines: withWorkflowLine(draft ?? said.lines, action.coversWorkflows === true, again.unchecked),
+            ...(said.buttons ? { buttons: said.buttons } : draft ? { buttons: DRAFT_BUTTONS } : {}),
+            ...(draft ? { draft: true } : {}),
+            ...(said.unfolded || draft ? { unfolded: true } : {}),
             offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
             notReviewed,
             waitMinutes: wait,

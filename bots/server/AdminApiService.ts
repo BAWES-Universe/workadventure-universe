@@ -321,6 +321,8 @@ export type ItemAnswer<T extends object> = ({ ok: true } & T) | ItemRefused;
 /** A reminder, schedule, watch or goal as Orbit shows it (the fields a Brick reads). */
 export interface BrickItemView {
     id: string;
+    /** A watch an App wakes: absent for anything else. */
+    wake?: { app: string };
     kind: 'reminder' | 'schedule' | 'watch' | 'goal';
     words: string;
     /** A watch: when it speaks. A goal: the outcome that counts as reached. */
@@ -593,6 +595,8 @@ export type GuestBrickAllowance =
     | { allowed: false; limit: 'guest' | 'universe'; resetsAt: string };
 
 const BRICK_CALL_TIMEOUT_MS = 8_000;
+/** Setting a watch up waits on the App's provider several times over, each up to half a minute. */
+const WAKE_START_TIMEOUT_MS = 90_000;
 /** Ending a computer job: Orbit hands its files over before it answers, which can take up to about four minutes. */
 const COMPUTER_FINISH_TIMEOUT_MS = 6 * 60_000;
 /**
@@ -1584,14 +1588,16 @@ export class AdminApiService {
                 does: offer.does,
                 timeZone: start.timeZone,
                 ...(offer.event ? { maxPerDay: start.maxPerDay } : { cadence: { type: 'daily', time: start.time, days: [0, 1, 2, 3, 4, 5, 6] } }),
-            });
+            }, undefined, WAKE_START_TIMEOUT_MS);
             return 'watching';
         } catch (error: any) {
             const code = error?.response?.data?.code;
             if (code === 'no_room' || code === 'too_many' || code === 'too_often') return code;
             if (code === 'off' || code === 'unavailable' || code === 'not_at_once') return 'unavailable';
             console.warn(`[AdminApiService] Could not start watching for bot ${botId}:`, error instanceof Error ? error.message : error);
-            return 'failed';
+            // "Nothing was changed" is said only when Orbit said so. No answer, or one from in front of it, may be of a watch that was made
+            const status = error?.response?.status;
+            return !code && (status === undefined || status >= 500) ? 'unsure' : 'failed';
         }
     }
 

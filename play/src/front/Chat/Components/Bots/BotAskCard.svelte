@@ -82,14 +82,14 @@
     $: answer = shown.answer;
     $: open = !answer;
     $: soon = open && closesSoon(shown, now);
-    const BODY_LABEL = /body|message|text|comment|content/i;
     // The order a person reads them in: the action first, then allow more, then "don't"
     const ORDER: BotAskDecision[] = ["approve", "approveAndRemember", "decline"];
+    // A message a woken Brick would send is drawn as the draft: who and about what above it, its words, then Send, Edit, Skip
+    $: draftBody = shown.lines.find((line) => line.body);
+    $: draft = shown.draft === true && !question && open && draftBody !== undefined;
     // A draft reads Send, Edit, Skip, as approved; every other card keeps the order it always had
     $: options = [...shown.options].sort((a, b) =>
-        shown.draft
-            ? Number(b.id === "approve") - Number(a.id === "approve")
-            : ORDER.indexOf(a.id) - ORDER.indexOf(b.id)
+        draft ? Number(b.id === "approve") - Number(a.id === "approve") : ORDER.indexOf(a.id) - ORDER.indexOf(b.id)
     );
     $: picked = answer?.option ? shown.options.find((option) => option.id === answer?.option) : undefined;
     // Folded, each line keeps to two lines; there is more to show when there are more than three lines or a long one
@@ -99,12 +99,6 @@
     // A question card (#1661): choices instead of options, and what the person types or says counts as the answer
     $: question = shown.question;
     // A message a woken Brick would send is drawn as the draft: who and about what above it, its words, then Send, Edit, Skip
-    $: draft = shown.draft === true && !question && open;
-    $: draftBody = draft
-        ? [...shown.lines]
-              .sort((a, b) => b.text.length - a.text.length)
-              .find((line) => BODY_LABEL.test(line.label ?? "")) ?? shown.lines[shown.lines.length - 1]
-        : undefined;
     $: pickedNames =
         question && answer?.picked
             ? question.choices.filter((choice) => answer?.picked?.includes(choice.id)).map((choice) => choice.label)
