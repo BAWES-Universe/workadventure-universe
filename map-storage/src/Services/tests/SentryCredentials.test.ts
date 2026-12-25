@@ -123,6 +123,24 @@ describe("what Sentry is sent", () => {
         });
     });
 
+    it("reads a parameter name written in % codes as the plain one", () => {
+        const message = [
+            "/x?access%5Ftoken=ENCSECRET&page=2",
+            "/x?%74oken=ENCSECRET",
+            "next=/y?client%5Fsecret=ENCSECRET",
+            "a?n=1%26api%2Dkey%3DENCSECRET%26page%3D2",
+            "/x?page%5Fsize=20",
+        ].join(" ");
+        const clean = withoutCredentials({ message }).message;
+        expect(clean).not.toContain("ENCSECRET");
+        expect(clean).toContain("&page=2");
+        expect(clean).toContain("%26page%3D2");
+        expect(clean).toContain("page%5Fsize=20");
+        const started = Date.now();
+        withoutCredentials({ a: "?a%41=".repeat(20_000), b: "%26".repeat(30_000), c: "?token%5F=x&".repeat(10_000) });
+        expect(Date.now() - started).toBeLessThan(2_000);
+    });
+
     it("is cleaned the same way by the uploader's copy", () => {
         const code = (path: string) => {
             const source = readFileSync(resolve(__dirname, path), "utf8");
