@@ -13,6 +13,7 @@ vi.mock("../../src/pusher/enums/EnvironmentVariable", () => ({
 
 import {
     ChatIdVerifier,
+    saveCheckedChatId,
     verifyChatId,
     withoutChatIdUpdate,
     withoutUncheckedChatId,
@@ -140,16 +141,35 @@ describe("verifyChatId", () => {
         expect(apply).not.toHaveBeenCalled();
     });
 
-    it("does not save or broadcast again an ID it already has", async () => {
+    it("saves an ID that is already on file once, so Orbit learns this sign-in proved it", async () => {
         const data = socketData({ chatID: "@alice:matrix.test" });
         const apply = vi.fn(() => Promise.resolve());
-        await verifyChatId(
-            data,
-            "syt_alice",
-            { getMatrixUserIdForAccessToken: () => Promise.resolve("@alice:matrix.test") },
-            apply
-        );
-        expect(apply).not.toHaveBeenCalled();
+        const alice = { getMatrixUserIdForAccessToken: () => Promise.resolve("@alice:matrix.test") };
+        await verifyChatId(data, "syt_alice", alice, apply);
+        expect(apply).toHaveBeenCalledTimes(1);
+        expect(apply).toHaveBeenCalledWith("@alice:matrix.test");
+        expect(data.chatID).toBe("@alice:matrix.test");
+    });
+
+    it("does not save or broadcast again an ID it already saved on this socket, even for a new token", async () => {
+        const data = socketData({ chatID: "@alice:matrix.test" });
+        const apply = vi.fn(() => Promise.resolve());
+        const alice = { getMatrixUserIdForAccessToken: () => Promise.resolve("@alice:matrix.test") };
+        await verifyChatId(data, "syt_alice", alice, apply);
+        await verifyChatId(data, "syt_alice", alice, apply);
+        await verifyChatId(data, "syt_alice_refreshed", alice, apply);
+        expect(apply).toHaveBeenCalledTimes(1);
+    });
+
+    it("tries again to save an ID already on file when the first save failed", async () => {
+        const data = socketData({ chatID: "@alice:matrix.test" });
+        const apply = vi.fn().mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce(undefined);
+        const alice = { getMatrixUserIdForAccessToken: () => Promise.resolve("@alice:matrix.test") };
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        await verifyChatId(data, "syt_alice", alice, apply);
+        expect(data.chatID).toBe("@alice:matrix.test");
+        await verifyChatId(data, "syt_alice", alice, apply);
+        expect(apply).toHaveBeenCalledTimes(2);
     });
 
     it("ignores guests and empty tokens", async () => {
@@ -335,5 +355,63 @@ describe("verifyChatId, when the Matrix server does not answer", () => {
         expect(everythingWritten).toContain("ECONNABORTED");
         expect(Sentry.captureException).toHaveBeenCalledTimes(1);
         consoleError.mockRestore();
+    });
+});
+
+describe("saveCheckedChatId, when the admin refuses or does not answer", () => {
+    function refusal(status: number) {
+        // What axios throws: the request, with the admin token and the proof headers, travels with the error
+        return new AxiosError(
+            `Request failed with status code ${status}`,
+            "ERR_BAD_REQUEST",
+            { headers: { Authorization: "admin-token-123", "X-Chat-Link-Signature": "sig-abc" } } as never,
+            {},
+            { status, data: {}, statusText: "", headers: {}, config: {} as never }
+        );
+    }
+
+    it("only logs the message, code and status of a 409, never the token or the proof, and does not throw", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        await expect(saveCheckedChatId(() => Promise.reject(refusal(409)))).resolves.toBeUndefined();
+        expect(error).toHaveBeenCalledTimes(1);
+        const logged = JSON.stringify(error.mock.calls);
+        expect(logged).toContain("HTTP 409");
+        expect(logged).not.toContain("admin-token-123");
+        expect(logged).not.toContain("sig-abc");
+        error.mockRestore();
+    });
+
+    it("keeps the sign-in, keeps the checked chat ID, and asks again at the next sign-in, not at every token of this one", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const save = vi.fn(() => Promise.reject(refusal(409)));
+        const alice = { getMatrixUserIdForAccessToken: () => Promise.resolve("@alice:matrix.test") };
+        const apply = (chatId: string) => saveCheckedChatId(() => save().then(() => chatId));
+        const data = {
+            isLogged: true,
+            chatID: "@alice:matrix.test",
+            chatIdVerification: undefined,
+            disconnecting: false,
+        };
+        await verifyChatId(data, "syt_one", alice, apply);
+        await verifyChatId(data, "syt_two", alice, apply);
+        expect(data.chatID).toBe("@alice:matrix.test");
+        expect(save).toHaveBeenCalledTimes(1);
+        // The next sign-in is a new socket: it tries again
+        const next = {
+            isLogged: true,
+            chatID: "@alice:matrix.test",
+            chatIdVerification: undefined,
+            disconnecting: false,
+        };
+        await verifyChatId(next, "syt_three", alice, apply);
+        expect(save).toHaveBeenCalledTimes(2);
+        error.mockRestore();
+    });
+
+    it("also keeps a plain failure quiet about the request", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        await expect(saveCheckedChatId(() => Promise.reject(new Error("socket hang up")))).resolves.toBeUndefined();
+        expect(JSON.stringify(error.mock.calls)).toContain("socket hang up");
+        error.mockRestore();
     });
 });

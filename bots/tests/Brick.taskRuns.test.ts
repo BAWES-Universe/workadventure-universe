@@ -516,16 +516,16 @@ describe('what waits for usage is said once', () => {
     it('says it under its own id for that wait, and keeps it only after it went out', async () => {
         const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { held: [heldNotice()] });
         await runner.tick();
-        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', heldText(heldNotice()), 'brick-held:item-9:wait-1');
+        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', heldText(heldNotice()), 'brick-held:item-9:wait-1', expect.objectContaining({ pause: expect.objectContaining({ stage: 'pause' }) }));
         expect(api.keepHeldTold).toHaveBeenCalledWith('item-9', 'wait-1');
     });
 
-    it('says when it carries on, in the person’s own zone, and that nothing is lost and chat still works', () => {
+    it('says when it carries on, in the person’s own zone, without quoting the private task and with chat still available', () => {
         const text = heldText(heldNotice());
-        expect(text).toContain('goals and tasks have used their part of your usage for now');
-        expect(text).toContain('Nothing is lost');
-        expect(text).toContain('carries on at 11:20 AM');
-        expect(text).toContain('You can still chat with me as usual');
+        expect(text).toContain('My checks used their share of Universe AI');
+        expect(text).not.toContain(heldNotice().words);
+        expect(text).toContain('start again at 11:20 AM');
+        expect(text).toContain('Chatting with me still works');
     });
 
     it('does not keep it as told when it could not be said just now, so it is handed out again', async () => {

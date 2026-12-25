@@ -4,6 +4,7 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
+import type { GoalReply, PauseAccess } from './GoalPause';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
 import { reviewAnswerOf, type ReviewAnswer } from '../ai/FileReviewTypes';
@@ -318,6 +319,7 @@ export type ItemAnswer<T extends object> = ({ ok: true } & T) | ItemRefused;
 
 /** A reminder, schedule, watch or goal as Orbit shows it (the fields a Brick reads). */
 export interface BrickItemView {
+    heldSince?: string | null;
     id: string;
     kind: 'reminder' | 'schedule' | 'watch' | 'goal';
     words: string;
@@ -1742,6 +1744,26 @@ export class AdminApiService {
 
     setBrickItem(brickId: string, item: Record<string, unknown>): Promise<ItemAnswer<{ item: BrickItemView }>> {
         return this.itemCall('post', `api/bots/${encodeURIComponent(brickId)}/brick-items`, item);
+    }
+
+    async goalPauseAccess(brickId: string, personId: string, itemId: string, waitId: string, action: 'read' | 'ask'): Promise<PauseAccess> {
+        return (await this.brickCall<PauseAccess>('post', `api/bricks/${encodeURIComponent(brickId)}/usage/goals`, { personId, itemId, waitId, action })).data;
+    }
+
+    async goalReplies(): Promise<GoalReply[]> {
+        return (await this.brickCall<{ replies: GoalReply[] }>('post', 'api/bricks/items/goal-replies', {})).data.replies;
+    }
+
+    /** Asked right before sending: false means the claim is no longer this owner's, this link's or this lease's, so nothing is sent. */
+    async goalReplyCheck(reply: GoalReply): Promise<boolean> {
+        const { id, ownerId, matrixUserId, lease } = reply;
+        return (await this.brickCall<{ ok: boolean }>('post', 'api/bricks/items/goal-replies', { check: id, ownerId, matrixUserId, lease })).data.ok === true;
+    }
+
+    /** `eventId` is the Matrix event the send returned. False means Orbit refused the confirmation: the reply is NOT told and is claimed again after the lease. */
+    async keepGoalReply(reply: GoalReply, eventId: string): Promise<boolean> {
+        const { id, ownerId, matrixUserId, lease } = reply;
+        return (await this.brickCall<{ ok: boolean }>('post', 'api/bricks/items/goal-replies', { told: id, ownerId, matrixUserId, lease, eventId })).data.ok === true;
     }
 
     listBrickItems(brickId: string, userId: string): Promise<ItemAnswer<{ items: BrickItemView[] }>> {

@@ -243,6 +243,44 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Reminder: Pick up the car', 'net.bawes.universe.alone': true }, 'brick-run:run-1');
     });
 
+    it('marks a team answer with its id and finds it already in the chat after a crash, sending nothing twice', async () => {
+        const { bridge, sendMessage, client } = bridgeWith({});
+        (client as any).getRecentMessages = vi.fn(async () => []);
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Team reply', 'goal-answer:a1', { answerOf: 'a1' })).toEqual({ ok: true, eventId: '$said' });
+        expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, expect.objectContaining({ body: 'Team reply', 'universe.goal_answer': 'a1' }), 'goal-answer:a1');
+        sendMessage.mockClear();
+        (client as any).getRecentMessages = vi.fn(async () => [{ sender: BRICK_USER, event_id: '$earlier', content: { 'universe.goal_answer': 'a1' } }]);
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Team reply', 'goal-answer:a1', { answerOf: 'a1' })).toEqual({ ok: true, eventId: '$earlier' });
+        expect(sendMessage).not.toHaveBeenCalled();
+        // Another answer, or the same mark from someone else, does not count
+        (client as any).getRecentMessages = vi.fn(async () => [
+            { sender: BRICK_USER, event_id: '$other', content: { 'universe.goal_answer': 'a2' } },
+            { sender: SARA, event_id: '$forged', content: { 'universe.goal_answer': 'a1' } },
+        ]);
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Team reply', 'goal-answer:a1', { answerOf: 'a1' })).toEqual({ ok: true, eventId: '$said' });
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends no team answer into a chat someone joined while it was being looked for', async () => {
+        const { bridge, sendMessage, client } = bridgeWith({});
+        (client as any).getRecentMessages = vi.fn(async () => {
+            bridge.seen({ type: 'm.room.member', room_id: ROOM, sender: '@third:matrix.test', state_key: '@third:matrix.test', event_id: '$join', content: { membership: 'join' } });
+            return [];
+        });
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Team reply', 'goal-answer:a1', { answerOf: 'a1' })).toEqual({ ok: false, reason: 'unsure' });
+        expect((client as any).getRecentMessages).toHaveBeenCalledTimes(1);
+        expect(sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('sends no team answer when the chat could not be read to look for it', async () => {
+        const { bridge, sendMessage, client } = bridgeWith({});
+        (client as any).getRecentMessages = vi.fn(async () => {
+            throw new Error('homeserver down');
+        });
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Team reply', 'goal-answer:a1', { answerOf: 'a1' })).toEqual({ ok: false, reason: 'unsure' });
+        expect(sendMessage).not.toHaveBeenCalled();
+    });
+
     it('puts a "Worked on its computer" line above a finished computer job, as a notice under its own transaction id, then says the text', async () => {
         const { bridge, sendMessage } = bridgeWith({});
         const field = { v: 1, state: 'done', line: 'Worked on its computer', startedAt: 1, tookMs: 540_000, steps: [] } as never;

@@ -8,6 +8,7 @@ import { CARD_PICTURES_EVENT, REPLY_BLOCKS_FIELD, type ParsedReply } from "@work
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
+import { readGoalPause, type GoalPause } from "../../Bots/GoalPause";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { readBotKeyRefused, type BotKeyRefused } from "../../Bots/BotKeyRefused";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
@@ -217,6 +218,7 @@ export class MatrixChatMessage implements ChatMessage {
     botStatus: BotStatusNote | undefined;
     botStatusAt: number | undefined;
     roomLink: BotRoomLink | undefined;
+    goalPause: GoalPause | undefined;
     replyLimit: BotReplyLimit | undefined;
     keyRefused: BotKeyRefused | undefined;
     toolSignIn: BotToolSignIn | undefined;
@@ -280,6 +282,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.botStatus = cards.botStatus;
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
+        this.goalPause = cards.goalPause;
         this.replyCards = cards.replyCards;
         this.replyLimit = cards.replyLimit;
         this.keyRefused = cards.keyRefused;
@@ -615,6 +618,7 @@ export class MatrixChatMessage implements ChatMessage {
             // The homeserver's clock can differ from ours: the SDK's local timestamp is the send time on our clock.
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
+            goalPause: readGoalPause(sender, content),
             replyCards: this.readReplyCards(sender, content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
@@ -664,6 +668,7 @@ export class MatrixChatMessage implements ChatMessage {
             botStatus: this.botStatus,
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
+            goalPause: this.goalPause,
             replyCards: this.replyCards,
             replyLimit: this.replyLimit,
             keyRefused: this.keyRefused,
@@ -753,6 +758,7 @@ export class MatrixChatMessage implements ChatMessage {
         if (this.event.getOriginalContent().msgtype === "m.notice") return false;
         return !(
             this.botStatus ||
+            this.goalPause ||
             this.replyLimit ||
             this.toolSignIn ||
             this.brickOffer ||

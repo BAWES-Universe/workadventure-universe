@@ -1183,7 +1183,7 @@ export class MatrixChatRoom
      * the chat as not sent, with the chat's own Retry, and no second copy is made here: `onNotSent` says so, and the answer waits
      * for that retry. It resolves once the words went, and rejects when they were dropped (a retry that failed drops them).
      */
-    async sendMessageTracked(message: string, onNotSent?: () => void): Promise<void> {
+    async sendMessageTracked(message: string, onNotSent?: () => void, replyTo?: string): Promise<void> {
         const client = this.matrixRoom.client;
         const txnId = client.makeTxnId();
         // The local copy of these words, seen while the request is out: the server can take them (its copy comes back by sync) before the
@@ -1194,12 +1194,10 @@ export class MatrixChatRoom
         };
         this.matrixRoom.on(RoomEvent.LocalEchoUpdated, onEcho);
         try {
-            // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
-            await client.sendMessage(
-                this.matrixRoom.roomId,
-                { body: message, msgtype: MsgType.Text, formatted_body: message },
-                txnId
-            );
+            // A card can target its exact message, independent of the composer's global reply selection.
+            const content: RoomMessageEventContent = { body: message, msgtype: MsgType.Text, formatted_body: message };
+            if (replyTo) Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });
+            await client.sendMessage(this.matrixRoom.roomId, content, txnId);
             return;
         } catch (error) {
             const pending = this.matrixRoom

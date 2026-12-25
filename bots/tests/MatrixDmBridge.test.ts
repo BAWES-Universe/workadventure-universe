@@ -3,6 +3,7 @@ import express from 'express';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
+import { PAUSE_FIELD, pauseField } from '../server/GoalPause';
 import { createMatrixAppServiceRouter, type MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { botIdFromMatrixId, botMatrixId, readMatrixConfig } from '../matrix/MatrixConfig';
 import { PaidFenceError } from '../matrix/MatrixEventInbox';
@@ -170,6 +171,25 @@ describe('MatrixDmBridge', () => {
         await bridge.onEvent(message('hello'), { paid });
         expect(paid).toHaveBeenCalledTimes(1);
         expect(order).toEqual(['paid', 'reply']);
+    });
+
+    it('keeps the link to what it said to a paused Brick’s choice, like any reply', async () => {
+        await bridge.onEvent(invite());
+        deps.getBotConfig.mockResolvedValue({ botId: BOT, name: 'Guide', enabled: true, aiProviderRef: 'p', brick: true } as never);
+        const card = pauseField({ itemId: 'item', waitId: 'wait', resumesAt: '2026-12-23T10:00:00Z' }, false);
+        deps.goals = {
+            listBrickItems: vi.fn(async () => ({ ok: true, items: [] })),
+            goalPauseAccess: vi.fn(),
+            changeBrickItem: vi.fn(),
+        };
+        client.getRecentMessages.mockResolvedValue([
+            { type: 'm.room.message', room_id: ROOM, sender: BOT_USER, event_id: '$card', content: { msgtype: 'm.text', body: 'Paused', [PAUSE_FIELD]: card } },
+        ]);
+        const answered = vi.fn(async () => undefined);
+        await bridge.onEvent(message('Why did you stop?'), { paid: vi.fn(), answered });
+        expect(deps.goals.listBrickItems).toHaveBeenCalledTimes(1);
+        expect(deps.reply).not.toHaveBeenCalled();
+        expect(answered).toHaveBeenCalledWith('$evt');
     });
 
     it('does not say the person is paying for a message that is never answered (finding 9)', async () => {

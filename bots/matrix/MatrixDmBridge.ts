@@ -1,3 +1,4 @@
+import { answerPause, PAUSE_FIELD, pauseChoice, type GoalPause, type PauseApi } from '../server/GoalPause';
 import { createHash } from 'crypto';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
@@ -223,6 +224,7 @@ export interface MatrixDmApprovals {
 }
 
 export interface MatrixDmBridgeDeps {
+    goals?: PauseApi;
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
     getBotConfig(botId: string, fresh?: boolean): Promise<BotConfiguration | null>;
     checkAccess(botId: string, chatId: string): Promise<DmAccessResult>;
@@ -330,6 +332,8 @@ const RESTING_LINE_REPEAT_MS = 6 * 60 * 60 * 1000;
 const NOTE_TIMES_MAX = 5000;
 /** The field a notice from the outbox carries (its transaction id), so a send whose answer was lost is found in the room before it is sent again (GPT's eighth note G). */
 export const NOTICE_TXN_KEY = 'universe.notice_txn';
+/** On a team answer to a paused check: the reply's id, so a second try finds the message already in the chat instead of sending it again. */
+export const GOAL_ANSWER_KEY = 'universe.goal_answer';
 /** How many of a room's latest messages are read to find a notice already sent. */
 const NOTICE_LOOK_BACK = 50;
 /** A message left with a resting bot is answered when it is back within this long; older ones are dropped. */
@@ -1350,7 +1354,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { pause?: GoalPause; steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; answerOf?: string }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1368,7 +1372,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Asked again right before the message: someone may have joined while the line above was on its way, and then nothing goes there (the work's own chat is
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
-            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true }, transactionId));
+            // A team answer is looked for in the chat first: Matrix forgets a transaction id after a while (and when it restarts), and a second copy of a private answer must not go out
+            if (extra?.answerOf) {
+                const already = await this.sentWithMark(this.botUserId(botId), room.roomId, GOAL_ANSWER_KEY, extra.answerOf);
+                if (already === null) return { ok: false, reason: 'unsure' };
+                if (already) return { ok: true, eventId: already };
+                // The look takes a while, and this answer is private: someone may have joined while it was being made
+                if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
+            }
+            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.pause ? { [PAUSE_FIELD]: extra.pause } : {}), ...(extra?.answerOf ? { [GOAL_ANSWER_KEY]: extra.answerOf } : {}) }, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
@@ -2910,6 +2922,29 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 throw error;
             }
             paidBegun = true;
+            // Resolve taps against the exact event the person answered, never a newer wait in this chat.
+            // Typed choices use only the latest text from this Brick. Orbit checks the owner and the live wait again.
+            const choice = config.brick && !user.isGuest && attachments.length === 0 && !catchUp ? pauseChoice(text) : undefined;
+            if (choice !== undefined && this.deps.goals && this.stillTheirs(event.room_id, botUserId, event.sender)) {
+                const pointed = event.content?.['m.relates_to']?.['m.in_reply_to']?.event_id;
+                const previous = typeof pointed === 'string' && pointed
+                    ? await this.client.getEvent(botUserId, event.room_id, pointed)
+                    : (await this.client.getRecentMessages(botUserId, event.room_id, 4, { types: ['m.room.message'], senders: [botUserId] }))
+                          .reverse().find((one) => one.sender === botUserId && one.content?.msgtype === 'm.text');
+                if (previous?.sender === botUserId && (previous.origin_server_ts ?? 0) <= sentAt) {
+                    const result = await answerPause(this.deps.goals, botId, user.uuid, previous.content?.[PAUSE_FIELD], choice);
+                    if (result) {
+                        if (!this.stillTheirs(event.room_id, botUserId, event.sender)) return;
+                        const sent = await this.say(botId, () => this.client.sendMessage(botUserId, event.room_id, {
+                            msgtype: 'm.text', body: result.text, ...(result.pause ? { [PAUSE_FIELD]: result.pause } : {}),
+                        }, `pause-reply:${event.event_id}`));
+                        answered = !!sent;
+                        // Kept on the durable entry like any reply's event: without it, a server that takes this event over says it was not answered
+                        if (sent) await hooks?.answered?.(sent);
+                        return;
+                    }
+                }
+            }
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
                 ...(event.event_id ? { eventId: event.event_id } : {}),
@@ -3482,6 +3517,18 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Only this Brick's messages count toward the look-back (Opus on 341f2ecd, F2)
             const latest = await this.client.getRecentMessages(botUserId, roomId, NOTICE_LOOK_BACK, { types: ['m.room.message'], senders: [botUserId] });
             const found = (latest ?? []).find((one) => one?.sender === botUserId && one?.content?.[NOTICE_TXN_KEY] === txnId);
+            return typeof found?.event_id === 'string' ? found.event_id : undefined;
+        } catch {
+            return null;
+        }
+    }
+
+    /** The event id of this Brick's own message in the room that carries `key` = `value`; `undefined` when none is among its latest, `null` when the room could not be read (nothing is sent then). */
+    private async sentWithMark(botUserId: string, roomId: string, key: string, value: string): Promise<string | null | undefined> {
+        if (typeof this.client.getRecentMessages !== 'function') return undefined;
+        try {
+            const latest = await this.client.getRecentMessages(botUserId, roomId, NOTICE_LOOK_BACK, { types: ['m.room.message'], senders: [botUserId] });
+            const found = (latest ?? []).find((one) => one?.sender === botUserId && one?.content?.[key] === value);
             return typeof found?.event_id === 'string' ? found.event_id : undefined;
         } catch {
             return null;
