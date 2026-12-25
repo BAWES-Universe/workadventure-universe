@@ -307,14 +307,20 @@ describe("startRequestBlockSync", () => {
     it("never lets an earlier choice that failed go after a later one, also under the other name", async () => {
         localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
         const { state, act, blocks, sync } = setup();
-        act.mockRejectedValueOnce(new Error("not connected"));
-        const ignored = writable<string[]>([]);
-        sync.watchChatBlocks(ignored);
-        // The same person: lifted in the chat, then blocked from their card
+        let offline = true;
+        act.mockImplementation((who: string) =>
+            who === "@omar:chat" && offline
+                ? Promise.reject(new Error("not connected"))
+                : Promise.resolve({ relationship: "none", error: "" })
+        );
+        // The same person: lifted in the chat (which does not get through), then blocked from their card
         blocks.blackList("@omar:chat");
-        await settle();
         blocks.cancelBlackList("@omar:chat");
         blocks.blackList("omar");
+        await settle();
+        await settle();
+        expect(act.mock.calls.map(([who]) => who)).not.toContain("omar");
+        offline = false;
         state.set(ready([]));
         await settle();
         await settle();
