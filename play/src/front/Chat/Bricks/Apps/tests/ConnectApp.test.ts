@@ -27,7 +27,9 @@ vi.mock("../Reconnect", () => ({
     newPopupName: () => "oauth-popup-test",
 }));
 
+import { get } from "svelte/store";
 import { connectApp } from "../ConnectApp";
+import { listedKeyOpen } from "../ListedKey";
 import { forgetMyApps } from "../AppsStore";
 import type { Connectable } from "../Connectable";
 
@@ -55,6 +57,41 @@ const row = (over: Record<string, unknown> = {}) => ({
     keyMode: null,
     bricks: [],
     ...over,
+});
+
+describe("Connect on an App of the list with no sign-in page", () => {
+    beforeEach(() => {
+        game.connectListedApp.mockReset();
+        game.signInInPopup.mockReset();
+        game.getMyApps.mockResolvedValue({ apps: [], bots: [] });
+    });
+
+    it("asks for their own key on the sheet, and opens no window", async () => {
+        const asked = connectApp({ ...listed, key: "pictures", name: "Pictures", needsKey: true });
+        expect(get(listedKeyOpen)).toMatchObject({ key: "pictures", name: "Pictures" });
+        get(listedKeyOpen)?.done({ status: "connected", appId: "c5" });
+        expect(await asked).toEqual({ status: "connected", appId: "c5" });
+        expect(get(listedKeyOpen)).toBeUndefined();
+        expect(game.signInInPopup).not.toHaveBeenCalled();
+        expect(game.connectListedApp).not.toHaveBeenCalled();
+    });
+
+    it("ends an earlier ask when another is made", async () => {
+        const first = connectApp({ ...listed, key: "one", needsKey: true });
+        const second = connectApp({ ...listed, key: "two", needsKey: true });
+        expect(await first).toEqual({ status: "stopped" });
+        get(listedKeyOpen)?.done({ status: "stopped" });
+        expect(await second).toEqual({ status: "stopped" });
+    });
+
+    it("just makes the connection for an App with nothing to sign in to", async () => {
+        game.connectListedApp.mockResolvedValue("c7");
+        expect(await connectApp({ ...listed, noSignIn: true })).toEqual({ status: "connected", appId: "c7" });
+        expect(game.signInInPopup).not.toHaveBeenCalled();
+        game.connectListedApp.mockRejectedValue(new Error("no"));
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        expect(await connectApp({ ...listed, noSignIn: true })).toEqual({ status: "failed" });
+    });
 });
 
 describe("Connect on an app (#2001)", () => {

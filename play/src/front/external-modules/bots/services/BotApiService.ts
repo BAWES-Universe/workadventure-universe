@@ -1717,6 +1717,31 @@ export class BotApiService {
         });
     }
 
+    /**
+     * The MCP link for what a person typed, a website or the link itself ("App website or MCP link"). Nothing is saved and no key
+     * is sent: the person confirms the address first. An Orbit without it answers 404 and the sheet checks the link itself.
+     */
+    async findAppLink(address: string, signal?: AbortSignal): Promise<unknown> {
+        if (!this.isInitialized()) throw new Error("BotApiService not initialized");
+        const response = await this.fetch("/api/me/apps/find-link", {
+            method: "POST",
+            body: JSON.stringify({ address }),
+            signal,
+        });
+        const body = await response.text();
+        return body ? (JSON.parse(body) as unknown) : undefined;
+    }
+
+    /** The words for "Start with {Brick}" on an App's page in Orbit: Orbit writes them, for the token its button carried. */
+    async getRegisterHelp(token: string): Promise<string> {
+        const answer = (await this.appsCall("/api/me/apps/register-help", {
+            method: "POST",
+            body: JSON.stringify({ token }),
+        })) as { words?: unknown } | undefined;
+        if (typeof answer?.words !== "string" || !answer.words) throw new Error("Orbit sent no words");
+        return answer.words;
+    }
+
     /** The apps the person connected, with the Bricks of theirs that use each, and the Bricks they have. */
     async getMyApps(): Promise<unknown> {
         return await this.appsCall("/api/me/apps");
@@ -1837,10 +1862,11 @@ export class BotApiService {
      * "Connect" on an app of the list a super admin keeps (by its key): makes the person's connection to it, or answers
      * the one they already have. Nothing signs in yet and no Brick uses it yet. Answers its id.
      */
-    async connectListedApp(key: string): Promise<string> {
+    async connectListedApp(key: string, secret?: string): Promise<string> {
         const answer = (await this.appsCall("/api/me/apps", {
             method: "POST",
-            body: JSON.stringify({ catalogKey: key }),
+            // Each person's own key goes with it, for an App that takes one; it is never read back
+            body: JSON.stringify({ catalogKey: key, ...(secret ? { key: secret } : {}) }),
         })) as { id?: unknown } | undefined;
         if (typeof answer?.id !== "string" || !answer.id) throw new Error("The app was not connected");
         return answer.id;
@@ -3307,6 +3333,10 @@ export class BotApiService {
         name?: string;
         signsInWith?: string;
         revocationUrl?: string | null;
+        /** Who the sign-in says it is, and whether the code is sent to another site than the sign-in page's (`tokenHost`) */
+        issuer?: string | null;
+        tokenHost?: string;
+        tokenElsewhere?: boolean;
     }> {
         if (!this.isInitialized()) throw new Error("BotApiService not initialized");
         const response = await this.fetch(

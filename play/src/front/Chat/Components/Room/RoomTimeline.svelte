@@ -108,6 +108,7 @@
     } from "../../Bricks/BrickHello";
     import { connectFromCard } from "../../Bricks/Apps/ChatConnect";
     import { connectApp } from "../../Bricks/Apps/ConnectApp";
+    import { askListedKey } from "../../Bricks/Apps/ListedKey";
     import { openAppsPage } from "../../Bricks/Apps/OpenApps";
     import { signInInPopup } from "../../Bricks/Apps/Reconnect";
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
@@ -153,6 +154,7 @@
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
+    import { composerWordsRequestStore } from "../../Stores/ComposerWordsRequestStore";
     import Message from "./Message.svelte";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
     import KeptQuietNote from "./KeptQuietNote.svelte";
@@ -329,6 +331,12 @@
     function editVoiceDraft(turnId: string) {
         const words = proximityRoom?.editVoiceDraft(turnId);
         if (words !== undefined) messageInputBarRef?.putText(words);
+    }
+    // Words asked for in this chat from outside it (an App to register with their Brick's help): into the box, unsent
+    $: if ($composerWordsRequestStore?.roomId === room.id && messageInputBarRef) {
+        const { words } = $composerWordsRequestStore;
+        composerWordsRequestStore.set(undefined);
+        messageInputBarRef.putText(words).catch((error: unknown) => console.error(error));
     }
     $: matrixRoom = room instanceof MatrixChatRoom ? room : undefined;
     // The Brick for guests (#1997): a chat this device keeps, drawn by the same timeline as every chat
@@ -873,6 +881,7 @@
         const text = $LL.chat.brick.appCard;
         return connectFromCard(offer, brickId, {
             connectListedApp: (key) => botApiService.connectListedApp(key),
+            connectWithKey: askListedKey,
             signIn: (makeApp, alreadyConnected) => signInInPopup(makeApp, { alreadyConnected }),
             connectReadyMade: ({ key, name }) =>
                 connectApp({ kind: "readyMade", key, name, blurb: "", connectionId: null }),

@@ -68,7 +68,7 @@ export interface ToolRunner {
     /** `serverId`: the server the saved action was made for, so a ready-made App's action on its own card is found in that App. */
     find(botId: string, toolName: string, serverId?: string): Promise<ToolServerEntry | null>;
     /** `use` says which attempt this is and what heading the saved action was under, for the check an App on a connection gets (#2001). */
-    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string; afterCard?: (task: () => Promise<void>) => void; approvedAt?: number }): Promise<unknown>;
+    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string; afterCard?: (task: () => Promise<void>) => void; approvedAt?: number; taskKey?: string }): Promise<unknown>;
 }
 
 export interface Asker {
@@ -147,6 +147,8 @@ export interface ProposeInput {
      * asked again on a later check joins the card that waits: no second card, and so no second message.
      */
     task?: { itemId: string };
+    /** A paid App only: the task the call was asked in, sent with it when the card is tapped. A goal's card has the goal's. */
+    taskKey?: string;
     /**
      * The Brick's owner asked, for themselves: a GitHub card (permission card, 7 Dec 2026) that comes back from the approved call may be
      * shown to them, as it would be from a direct call. Left out (anyone else asked, or the card was rebuilt after a restart), none is.
@@ -177,6 +179,8 @@ interface Card {
     nearby: boolean;
     /** A GitHub card from the approved call may be shown to this person (see ProposeInput.ownersCard). */
     ownersCard?: boolean;
+    /** The task the call was asked in (see ProposeInput.taskKey). Not kept across a restart: the call is then a task of its own. */
+    taskKey?: string;
     /** The line for how it ended has been said, so no ending is said twice. */
     said?: boolean;
     /** Says "no answer" for a card nobody answered in a bubble. */
@@ -399,6 +403,7 @@ export class ToolApprovals {
                 waiting: true,
                 nearby,
                 ...(input.ownersCard ? { ownersCard: true } : {}),
+                ...(entry.takesWait && (input.taskKey || task) ? { taskKey: input.taskKey ?? taskKeyOf(task!.itemId) } : {}),
                 ...(input.batch ? { batch: input.batch, lineTitle: cardTitle(toolName, input.toolTitle) } : {}),
             };
             if (nearby) {
@@ -835,7 +840,7 @@ export class ToolApprovals {
             started = true;
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
             const requestEpoch = this.made.epochOf(this.countKey(botId, roomId, person));
-            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}) });
+            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}), ...(card.taskKey ? { taskKey: card.taskKey } : {}) });
             // GitHub's card is taken out first, so no line the card or the bot reads holds it; it goes to the owner once the run is told
             const access = pluckGitHubAccess(result);
             if (access && card.ownersCard && this.deps.gitHubCard) {

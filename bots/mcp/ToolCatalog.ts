@@ -37,6 +37,8 @@ export interface RawTool {
     inputSchema?: unknown;
     outputSchema?: unknown;
     annotations?: Record<string, unknown>;
+    /** An App Universe pays for: what a use of this action costs, from the list's own `_meta`. Not part of the fingerprint: the title says the price. */
+    priceMicros?: number;
 }
 
 /** What the fingerprint binds a tool to: where it is and which account it uses. */
@@ -76,8 +78,11 @@ export function toRawTool(item: unknown): RawTool | null {
     if (typeof o.name !== 'string' || !o.name.trim()) return null;
     const annotations = o.annotations && typeof o.annotations === 'object' && !Array.isArray(o.annotations) ? (o.annotations as Record<string, unknown>) : undefined;
     const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim() : typeof annotations?.title === 'string' && annotations.title.trim() ? annotations.title.trim() : undefined;
+    const meta = o._meta && typeof o._meta === 'object' ? (o._meta as Record<string, unknown>) : undefined;
+    const price = meta?.priceMicros;
     return {
         name: o.name,
+        ...(typeof price === 'number' && Number.isInteger(price) && price >= 0 ? { priceMicros: price } : {}),
         ...(title ? { title } : {}),
         ...(typeof o.description === 'string' ? { description: o.description } : {}),
         ...(o.inputSchema !== undefined ? { inputSchema: o.inputSchema } : o.parameters !== undefined ? { inputSchema: o.parameters } : {}),
