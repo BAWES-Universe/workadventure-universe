@@ -675,6 +675,32 @@ describe("GameRoom after a map-storage restart", () => {
         expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(false);
     });
 
+    it("shows the TMJ of a replaced file, unless the room's map was switched during the read", async () => {
+        const manager = new SocketManager();
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
+        const read = vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        const room = await manager.getOrCreateRoom(roomId);
+        await manager.getOrCreateRoom(roomId);
+
+        read.mockResolvedValue({ ...wam, mapUrl: "./replaced.tmj" });
+        room.reloadReplacedWam();
+        await vi.waitFor(() => expect(room.mapUrl).toBe(new URL("./replaced.tmj", restored.wamUrl).toString()));
+
+        let answer: (file: WAMFileFormat) => void = () => undefined;
+        read.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        const reload = room.reloadWamRules();
+        vi.spyOn(mapFetcher, "getMapUrl").mockResolvedValue("https://maps.example.test/switched.tmj");
+        await room.incrementVersion();
+        answer({ ...wam, mapUrl: "./stale.tmj" });
+        await reload;
+        expect(room.mapUrl).toBe("https://maps.example.test/switched.tmj");
+    });
+
     it("takes the broadcast settings from a replaced file, unless the room changed them since", async () => {
         const id = roomId + "-megaphone";
         vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
@@ -1153,9 +1179,9 @@ describe("GameRoom after a map-storage restart", () => {
     });
 
     const plainVisitor = { uuid: "visitor", tags: [], canEdit: false };
-    const storageAnswers = (status: number) => {
+    const storageAnswers = (status: number, headers: Record<string, string> = {}) => {
         vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("pong", { status: 200 })));
-        const response = { status } as AxiosResponse;
+        const response = { status, headers } as unknown as AxiosResponse;
         return vi
             .spyOn(mapFetcher, "fetchFile")
             .mockRejectedValue(new AxiosError("no file", undefined, undefined, undefined, response));
@@ -1259,6 +1285,15 @@ describe("GameRoom after a map-storage restart", () => {
         vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
         await manager.getOrCreateRoom(roomId);
         expect(room.wamUrl).toBe(restored.wamUrl);
+    });
+
+    it("keeps areas closed when map-storage only infers the absence from a refusal", async () => {
+        storageAnswers(404, { "x-absence-inferred": "1" });
+        const manager = new SocketManager();
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+        const room = await manager.getOrCreateRoom(roomId);
+        await manager.getOrCreateRoom(roomId);
+        expect((await room.getAreaSpacePolicyFor(plainVisitor)).areaSpacesUnknown).toBe(true);
     });
 
     it("keeps areas closed while map-storage still has the room's file", async () => {

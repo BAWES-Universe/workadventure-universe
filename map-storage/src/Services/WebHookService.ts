@@ -11,7 +11,11 @@ export class WebHookService {
     public constructor(private webHookUrl: string | undefined) {}
 
     public async drain(): Promise<void> {
-        await Promise.allSettled(this.pending);
+        // Also the ones started while the first were awaited.
+        while (this.pending.size) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.allSettled([...this.pending]);
+        }
     }
 
     /**

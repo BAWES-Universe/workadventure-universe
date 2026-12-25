@@ -390,6 +390,8 @@ describe("a map list left out of date by a shutdown", () => {
             maps: { "peer.wam": { mapUrl: "peer.tmj" } },
             unrepaired: ["room.wam"],
         });
+        // An older map-storage rebuilds a list of a version it does not expect.
+        expect((JSON.parse(cache) as { version: string }).version).not.toBe(WAMVersionHash);
 
         storage.writeStringAsFile.mockImplementation((_path: string, content: string) => {
             cache = content;
@@ -401,5 +403,29 @@ describe("a map list left out of date by a shutdown", () => {
             maps: { "peer.wam": { mapUrl: "peer.tmj" }, "room.wam": { mapUrl: "new.tmj" } },
         });
         expect(JSON.parse(cache)).not.toHaveProperty("unrepaired");
+        expect(JSON.parse(cache)).toMatchObject({ version: WAMVersionHash });
+    });
+
+    it("keeps retrying the entries it was left, without waiting for a reader", async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        let cache = JSON.stringify({ version: WAMVersionHash, maps: {}, unrepaired: ["room.wam"] });
+        let down = true;
+        const storage = {
+            readFileAsString: (path: string) => {
+                if (path !== "room.wam") return Promise.resolve(cache);
+                return down ? Promise.reject(new Error("offline")) : Promise.resolve(JSON.stringify(wam));
+            },
+            writeStringAsFile: (_path: string, content: string) => {
+                cache = content;
+                return Promise.resolve();
+            },
+        };
+        const service = new MapListService(storage as unknown as FileSystemInterface, new WebHookService(undefined));
+        await service.readCacheFile("host");
+        down = false;
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(JSON.parse(cache)).toMatchObject({ maps: { "room.wam": { mapUrl: "new.tmj" } } });
+        vi.useRealTimers();
     });
 });

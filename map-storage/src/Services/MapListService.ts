@@ -50,10 +50,17 @@ function cacheEntry(wam: WAMFileFormat): MapsCacheSingleMapFormat {
     };
 }
 
+// A list left with entries to repair says so in its version too: an older map-storage does not know `unrepaired`, and
+// rebuilds from the files a list of a version it does not expect.
+const UNREPAIRED_VERSION = `${WAMVersionHash}-unrepaired`;
+
 function forgetUnrepaired(list: MapsCacheFileFormat, paths: string[]): void {
     const left = list.unrepaired?.filter((path) => !paths.includes(path));
     if (left?.length) list.unrepaired = left;
-    else delete list.unrepaired;
+    else {
+        delete list.unrepaired;
+        list.version = WAMVersionHash;
+    }
 }
 
 /**
@@ -70,6 +77,7 @@ export class MapListService {
     // A queued repair is retried without waiting for someone to read the list: other processes read it too.
     private static readonly REPAIR_RETRY_MS = 30_000;
     private retryTimer?: ReturnType<typeof setTimeout>;
+    private draining = false;
 
     private static maxReadLimit = pLimit(MAX_SIMULTANEOUS_FS_READS);
 
@@ -165,6 +173,10 @@ export class MapListService {
 
     /** Called once HTTP and gRPC have stopped accepting work, including edits that queued a refresh. */
     public async drain(): Promise<void> {
+        // The repairs below are the last ones: a timer must not start more while their notifications are awaited.
+        this.draining = true;
+        clearTimeout(this.retryTimer);
+        this.retryTimer = undefined;
         await Promise.allSettled(this.pending.values());
         // The WAMs have been flushed. Repair failed refreshes even if nobody opened /maps before restart.
         const results = await Promise.allSettled(
@@ -178,7 +190,8 @@ export class MapListService {
                     const version: FileVersion = {};
                     const cache = await this.readCacheFileNoLimit(domain, version);
                     const unrepaired = [...new Set([...(cache.unrepaired ?? []), ...domainsByPath.keys()])];
-                    await this.writeCacheFileNoLimit(domain, { ...cache, unrepaired }, version);
+                    const marked = { ...cache, version: UNREPAIRED_VERSION, unrepaired };
+                    await this.writeCacheFileNoLimit(domain, marked, version);
                 })
                     .catch(() => this.fileSystem.deleteFiles(key))
                     .catch((error: unknown) => {
@@ -213,7 +226,7 @@ export class MapListService {
     }
 
     private retryRepairsLater(): void {
-        if (this.retryTimer) return;
+        if (this.retryTimer || this.draining) return;
         this.retryTimer = setTimeout(() => {
             this.retryTimer = undefined;
             Promise.allSettled([...this.repairs.values()].map(({ domain }) => this.readCacheFile(domain)))
@@ -296,6 +309,8 @@ export class MapListService {
                     if (!repair.domainsByPath.has(path)) repair.domainsByPath.set(path, domain);
                 }
                 this.repairs.set(key, repair);
+                // Not left to the next reader if this attempt fails.
+                this.retryRepairsLater();
             }
             if (!repair) return cache;
 
@@ -346,7 +361,7 @@ export class MapListService {
             const cacheFilePath = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
             const cacheFileString = await this.fileSystem.readFileAsString(cacheFilePath, version);
             const cacheFile = MapsCacheFileFormat.parse(JSON.parse(cacheFileString));
-            if (cacheFile.version !== WAMVersionHash) {
+            if (cacheFile.version !== WAMVersionHash && cacheFile.version !== UNREPAIRED_VERSION) {
                 // The cache file might not be up to the latest version. We need to regenerate it.
                 throw new Error(
                     "The cache file for domain " +

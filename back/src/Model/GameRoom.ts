@@ -97,7 +97,8 @@ function canHaveWam(roomUrl: string): boolean {
 
 // The base map Orbit can fall back to is also served while map-storage, or the store behind it, is failing. There is no
 // WAM to wait for only if map-storage is up and says itself that it holds no file at this room's address. The ping
-// comes first: a proxy also answers 404 for a service that is down.
+// comes first: a proxy also answers 404 for a service that is down. An absence map-storage only inferred from a refusal
+// does not count.
 async function storageHasNoWam(roomUrl: string): Promise<boolean> {
     const storage = INTERNAL_MAP_STORAGE_URL || PUBLIC_MAP_STORAGE_URL;
     if (!storage || !PUBLIC_MAP_STORAGE_URL) return false;
@@ -111,7 +112,8 @@ async function storageHasNoWam(roomUrl: string): Promise<boolean> {
         await mapFetcher.fetchFile(wamUrl, true, true, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
         return false;
     } catch (error) {
-        return isAxiosError(error) && error.response?.status === 404;
+        if (!isAxiosError(error) || error.response?.status !== 404) return false;
+        return !error.response.headers["x-absence-inferred"];
     }
 }
 
@@ -391,7 +393,7 @@ export class GameRoom implements BrothersFinder {
         this.updateWamRetry();
         this.editable = editable;
         // Publish the confirmed copy itself: another read could reach an older copy elsewhere.
-        const publishing = this.reloadWamRules(wam);
+        const publishing = this.reloadWamRules(wam, false, selection);
         const published = this.wamPromise;
         await publishing;
         const settingsVersion = this.wamSettingsVersion;
@@ -399,14 +401,15 @@ export class GameRoom implements BrothersFinder {
         // A write that landed before the room had its WAM address sent it no upload notice.
         try {
             const latest = await this.fetchConfirmedWam(wamUrl);
-            // The later file can also show another TMJ. A map switch made here during the read is newer than it.
-            if (selection === this.mapSelection) this.selectTmj(new URL(latest.mapUrl, wamUrl).toString());
             // Settings changed during that read, so it can be older than the room: read again.
             // The room's own edit holds: the other instance's file may not have it yet.
             if (settingsVersion !== this.wamSettingsVersion) {
-                await this.reloadWamRules(undefined, edits !== this.settingsEdits);
-            } else if (this.wamPromise === published && !isDeepStrictEqual(latest, wam))
-                await this.reloadWamRules(latest);
+                await this.reloadWamRules(undefined, edits !== this.settingsEdits, selection);
+            } else if (!isDeepStrictEqual(latest, wam)) {
+                // Published only if nothing else was read meanwhile: otherwise it can be the older of the two.
+                const unread = this.wamPromise !== published;
+                await this.reloadWamRules(unread ? undefined : latest, false, selection);
+            }
         } catch (e) {
             console.warn(`Could not look for later changes to the WAM of ${this._roomUrl}`, e);
         }
@@ -425,6 +428,14 @@ export class GameRoom implements BrothersFinder {
     private settingsEdits = 0;
     // A reload still owes the broadcast settings: the first read begun since then applies them.
     private settingsToRead: { settingsVersion: number; from: number } | undefined;
+    // It owes the TMJ too, which a replaced file can change.
+    private tmjToRead: { selection: number; from: number } | undefined;
+
+    // The TMJ comes from the same copy as the rules. A map switch made here since the reload began is newer than it.
+    private selectTmjOf(wam: WAMFileFormat, selection: number): void {
+        if (selection !== this.mapSelection || !this._wamUrl) return;
+        this.selectTmj(new URL(wam.mapUrl, this._wamUrl).toString());
+    }
 
     // Replacements of the file announced to this room, and the latest one people were asked to reload for.
     // Nobody is asked while map-storage may still serve the copy from before a replacement.
@@ -452,12 +463,20 @@ export class GameRoom implements BrothersFinder {
     }
 
     /** The file was replaced outside this room's own edits: read its rules again, or take them from `confirmed`. */
-    public async reloadWamRules(confirmed?: WAMFileFormat, keepSettings = false): Promise<void> {
+    public async reloadWamRules(
+        confirmed?: WAMFileFormat,
+        keepSettings = false,
+        selection = this.mapSelection
+    ): Promise<void> {
         this.wamPromise = confirmed && Promise.resolve(confirmed);
         this.confirmWamFrom = confirmed ? undefined : this.wamVersion + 1;
         if (confirmed) {
             this.lastGoodWam = confirmed;
             this.lastGoodWamVersion = ++this.wamVersion;
+            this.tmjToRead = undefined;
+            this.selectTmjOf(confirmed, selection);
+        } else {
+            this.tmjToRead = { selection, from: this.wamVersion + 1 };
         }
         this.jitsiModeratorTagFinderPromise = undefined;
         // A newer reload, or a settings edit made in this room, wins over this read. A reload that keeps the
@@ -1230,6 +1249,10 @@ export class GameRoom implements BrothersFinder {
                             this._wamSettings = wam.settings ?? {};
                         }
                         this.settingsToRead = undefined;
+                    }
+                    if (this.tmjToRead && version >= this.tmjToRead.from) {
+                        this.selectTmjOf(wam, this.tmjToRead.selection);
+                        this.tmjToRead = undefined;
                     }
                     return wam;
                 },

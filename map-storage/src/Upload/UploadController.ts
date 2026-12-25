@@ -521,6 +521,8 @@ export class UploadController {
                                 return;
                             }
                         } else if (extension === ".wam") {
+                            // Replaced on purpose, but edits not saved yet must not be lost.
+                            await mapsManager.keepUnsaved(virtualPath);
                             await this.writeWamReplacement(virtualPath, content, storageDomain(req), () =>
                                 this.announceReplacement(
                                     this.getFullUrlFromRequest(req),
@@ -1207,7 +1209,7 @@ export class UploadController {
                     }
 
                     const loaded = mapsManager.getLoadedMaps();
-                    if (loaded.some((key) => atOrBelow(to, key)) || (await this.fileSystem.exist(newVirtualPath))) {
+                    if (loaded.some((key) => atOrBelow(to, key)) || (await this.isTaken(newVirtualPath))) {
                         res.status(409).send("Destination already exist!");
                         return;
                     }
@@ -1230,6 +1232,14 @@ export class UploadController {
                 next(e);
             });
         });
+    }
+
+    // A file or a folder of exactly this name. On S3 a longer name is not one: a room's recovery copy starts with
+    // the room's own name.
+    private async isTaken(key: string): Promise<boolean> {
+        const folder = key === "" || key.endsWith("/") ? key : key + "/";
+        if (await this.fileSystem.exist(folder)) return true;
+        return key !== folder && (await this.fileSystem.isFile(key));
     }
 
     private copy() {
@@ -1264,7 +1274,7 @@ export class UploadController {
                     return;
                 }
 
-                if (await this.fileSystem.exist(newVirtualPath)) {
+                if (await this.isTaken(newVirtualPath)) {
                     res.status(409).send("Destination already exist!");
                     return;
                 }

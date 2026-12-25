@@ -61,6 +61,8 @@ describe("folder changes and unsaved edits", () => {
         vi.spyOn(fileSystem, "readFileAsString").mockImplementation(disk.readFileAsString.bind(disk));
         vi.spyOn(fileSystem, "writeStringAsFile").mockImplementation(disk.writeStringAsFile.bind(disk));
         vi.spyOn(fileSystem, "isFile").mockImplementation(disk.isFile.bind(disk));
+        // Recovery copies stay in the test's own folder.
+        vi.spyOn(fileSystem, "writeStringAsFileIfAbsent").mockImplementation(disk.writeStringAsFileIfAbsent.bind(disk));
         const app = express();
         app.use(express.json());
         mapList = new MapListService(disk, new WebHookService(undefined));
@@ -279,6 +281,48 @@ describe("folder changes and unsaved edits", () => {
         const map = await mapsManager.getOrLoadGameMap(name);
         map.updateLastCommandIdProperty("unsaved");
     }
+
+    it("keeps unsaved edits beside a room file that an ordinary PUT replaces", async () => {
+        await edit(key);
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        vi.spyOn(fileSystem, "writeStringAsFileIfAbsent").mockImplementation(disk.writeStringAsFileIfAbsent.bind(disk));
+
+        const put = await fetch(url + "/" + key, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: blank,
+        });
+
+        expect(put.status).toBe(200);
+        const copy = (await disk.listFiles("rooms/a")).find((name) => name.startsWith("map.wam.unsaved-"));
+        expect(await disk.readFileAsString("rooms/a/" + copy)).toContain("unsaved");
+    });
+
+    it.each(["copy", "move"])(
+        "lets a %s take a room's name that only its recovery copies start with",
+        async (route) => {
+            const kept = `rooms/a/map.wam.unsaved-${"0".repeat(64)}.bak`;
+            await disk.writeStringAsFile(kept, blank);
+            await disk.writeStringAsFile("rooms/b/map.wam", blank);
+            // A bucket counts every object whose name starts like this one.
+            vi.spyOn(disk, "exist").mockImplementation(async (at) =>
+                (await disk.listFiles("rooms")).some((name) => ("rooms/" + name).startsWith(at))
+            );
+            vi.spyOn(mapList, "generateCacheFile").mockResolvedValue(undefined);
+            const request = (source: string, destination: string) =>
+                fetch(`${url}/${route}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ source, destination }),
+                });
+
+            const source = route === "copy" ? kept : "rooms/b/map.wam";
+            expect((await request(source, key)).ok).toBe(true);
+            expect(await disk.readFileAsString(key)).toBe(blank);
+            // And a file that is there is still never written over.
+            expect((await request(kept.replace("rooms/a", "rooms/none"), key)).ok).toBe(false);
+        }
+    );
 
     it.each(["absent", "present", "unknown"])(
         "rechecks an ambiguous DELETE before conditional PUT (%s)",

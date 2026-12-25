@@ -486,6 +486,9 @@ export class S3FileSystem implements FileSystemInterface {
             })
             .catch(async (err) => {
                 if (await this.isNotFound(err, virtualPath)) {
+                    // Refused, not "no such key": the file can still be there. The game server must not take this
+                    // for proof that a room has no rules.
+                    if (statusOf(err) === 403) res.set("X-Absence-Inferred", "1");
                     next();
                 } else {
                     next(err);

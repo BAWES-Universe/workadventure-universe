@@ -379,9 +379,9 @@ describe("the startup bucket check", () => {
         expect([...objects.keys()]).toEqual(["rooms/a/map.wam"]);
     });
 
-    async function served(files: S3FileSystem, key: string) {
+    async function served(files: S3FileSystem, key: string, set = vi.fn()) {
         const next = vi.fn();
-        files.serveStaticFile(key, {} as Response, next);
+        files.serveStaticFile(key, { set } as unknown as Response, next);
         await vi.waitFor(() => expect(next).toHaveBeenCalled());
         return next.mock.calls[0] as unknown[];
     }
@@ -429,6 +429,19 @@ describe("the startup bucket check", () => {
         await expect(served(files, "rooms/a/map.wam")).resolves.toEqual([]);
         await expect(served(files, "rooms/a/map.wam")).resolves.toEqual([]);
         expect(puts).toHaveLength(before + 1);
+    });
+
+    it.each([
+        ["403 if missing", [["X-Absence-Inferred", "1"]]],
+        ["none", []],
+    ] as const)("says when an absence is only inferred from a refusal (%s)", async (flaw, headers) => {
+        const files = await bucket(flaw);
+        await files.checkBucket();
+        const set = vi.fn();
+        await served(files, "rooms/a/map.wam", set);
+        // The proof is reused for the second answer, which says the same.
+        await served(files, "rooms/a/map.wam", set);
+        expect(set.mock.calls).toEqual([...headers, ...headers]);
     });
 
     it("does not let the access proof of one folder answer for another", async () => {

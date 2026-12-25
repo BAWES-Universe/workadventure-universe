@@ -120,6 +120,13 @@ If `directory` is not passed, upload is performed at the root of the storage dir
   }
   ```
 
+## S3 permissions
+
+The credentials must be able to write, read and delete any object in the map folders, and to list the bucket
+(`s3:ListBucket`). Whether the bucket can refuse a second create and a stale write is checked once, with a scratch
+object, and taken to hold for every key. Without `s3:ListBucket` a missing file answers 403: map-storage still works, but
+the game server cannot confirm that a room has no file of its own, and keeps such a room's areas closed.
+
 ## Recovery copies
 
 When map-storage cannot save an edit over a room's file without losing something, it keeps a copy beside the file, named
