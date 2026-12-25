@@ -1397,10 +1397,45 @@ export class BotApiService {
     }
 
     /**
+     * What Orbit lets this person see of a room, for the card of a room link sent in chat: asked with their sign-in, or
+     * as a guest without one. Undefined when there is no Orbit, no answer in time or any error.
+     */
+    async getRoomCard(path: string): Promise<unknown> {
+        if (!this.adminUrl) return undefined;
+        const endpoint = `/api/room-card?path=${encodeURIComponent(path)}`;
+        const stop = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<undefined>((resolve) => {
+            timer = setTimeout(() => {
+                stop.abort();
+                resolve(undefined);
+            }, DM_STATUS_TIMEOUT_MS);
+        });
+        const asking = (async () => {
+            try {
+                const response = this.accessToken
+                    ? await this.fetch(endpoint, { signal: stop.signal })
+                    : await fetch(`${this.adminUrl}${endpoint}`, { signal: stop.signal });
+                return response.ok ? ((await response.json()) as unknown) : undefined;
+            } catch {
+                return undefined;
+            }
+        })();
+        return Promise.race([asking, late]).finally(() => {
+            clearTimeout(timer);
+        });
+    }
+
+    /**
      * Someone's profile card as data (bio, links, passport stamps), asked of Orbit with your sign-in so a friends-only
      * passport shows to their friends (#1585). Null when they have no profile; undefined when signed out, on no answer
      * in time, or on any error, so a copy already shown stays as it is.
      */
+    /** Whether the player has signed in (what a guest may ask Orbit is less). */
+    get signedIn(): boolean {
+        return this.accessToken !== null;
+    }
+
     /** Orbit's address (an origin), to tell its profile cards from any other page. */
     get adminOrigin(): string | null {
         return this.adminUrl;

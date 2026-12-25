@@ -1,5 +1,6 @@
 import { readable, type Readable } from "svelte/store";
 import type { BotRoomLink } from "../../../Bots/BotRoomLink";
+import { sameRoom } from "../../../LinkPreview/RoomCard";
 import { goToPersonRoom } from "../../UserList/PersonNavigation";
 import { profileMemory } from "../../../Stores/ProfileMemory";
 import type { DirectPartner } from "./DirectPartnerStore";
@@ -7,20 +8,7 @@ import { walkToPartner } from "./PartnerActions";
 
 const NAME_MAX = 120;
 
-function pathOf(address: string): string | undefined {
-    try {
-        return decodeURIComponent(new URL(address).pathname).replace(/\/+$/, "");
-    } catch {
-        return undefined;
-    }
-}
-
-/** Whether two room addresses are the same room, however each spells its path. */
-export function sameRoom(a: string | undefined, b: string | undefined): boolean {
-    if (!a || !b) return false;
-    const path = pathOf(a);
-    return path !== undefined && path === pathOf(b);
-}
+export { sameRoom };
 
 const nameOf = (value: unknown): string => (typeof value === "string" ? value.trim().slice(0, NAME_MAX) : "");
 
