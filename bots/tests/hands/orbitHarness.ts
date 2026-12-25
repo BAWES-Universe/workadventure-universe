@@ -28,7 +28,7 @@ export function model() {
 
 /** Orbit as far as the loop knows it: one job, its owner epoch, its record, and a step door in front of the computer. */
 export class FakeOrbit implements HandsOrbit {
-    job: Required<OrbitJob> = { status: 'running', control: 'brick', generation: 1, ownerEpoch: 1 };
+    job: Required<Omit<OrbitJob, 'answerMinutes'>> = { status: 'running', control: 'brick', generation: 1, ownerEpoch: 1 };
     readonly record = new Map<number, { n: number; at: number; kind: string; data: Record<string, unknown> }>();
     refuse: string | null = null;
     down = false;

@@ -615,6 +615,10 @@ export const COMPUTER_START_ACKS_HEADER = 'X-Computer-Start-Acks';
  * takes it: an Orbit without it reads an ordinary fresh start. Orbit decides again from its own record, and says `continued: true` only when the new job does carry on.
  */
 export const COMPUTER_CONTINUES_HEADER = 'X-Computer-Continues';
+/** The job is the Brick's own work: Orbit runs no agent turn for it. */
+export const COMPUTER_HANDS_HEADER = 'X-Computer-Hands';
+/** A step may wait on the computer: longer than the longest wait Orbit holds one request for. */
+const COMPUTER_STEP_TIMEOUT_MS = 120_000;
 /**
  * The header a control carries its own id in (GPT's sixth answer, finding 4; Orbit's `computer_job_commands`): Orbit applies the control once per id and answers a repeat with the
  * outcome it stored, so a pause that is sent twice pauses once, a note that is sent twice is one note, and a repeat cancels no provider turn. Same shape as a start's key.
@@ -2367,7 +2371,7 @@ export class AdminApiService {
     async startComputerJob(
         viaBotId: string,
         userId: string,
-        ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; /** The one chat file the person said yes to copy onto the computer for this job (its short id, `f12`): Orbit checks it against its own record. */ files?: Array<{ ref: string }>; startKey?: string; /** "Try again" (piece 8): the ended job to carry on. */ continuesJobId?: string }
+        ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; /** The one chat file the person said yes to copy onto the computer for this job (its short id, `f12`): Orbit checks it against its own record. */ files?: Array<{ ref: string }>; startKey?: string; /** "Try again" (piece 8): the ended job to carry on. */ continuesJobId?: string; /** The Brick that chats does the job itself, with the computer as its own tools. */ hands?: true }
     ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true } | ({ ok: false; reason: string; queued?: true; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue })> {
         // The key of this start. A caller that asks for the same thing again (a reply written again, a tool call retried) sends the key of the first ask, so Orbit answers with
         // the job that ask made and never makes a second; a deliberate second job is a new ask and has a key of its own
@@ -2408,7 +2412,7 @@ export class AdminApiService {
     private async sendComputerJob(
         viaBotId: string,
         userId: string,
-        ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; files?: Array<{ ref: string }>; continuesJobId?: string },
+        ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; files?: Array<{ ref: string }>; continuesJobId?: string; hands?: true },
         startKey: string
     ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true } | { ok: false; reason: string; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue } | 'unclear'> {
         const response = await this.brickCall<{ ok?: unknown; reason?: unknown; app?: unknown; job?: { id?: unknown; status?: unknown; queuedFor?: unknown; attempt?: unknown }; restoredFrom?: unknown; continued?: unknown }>(
@@ -2427,7 +2431,7 @@ export class AdminApiService {
             undefined,
             COMPUTER_START_TIMEOUT_MS,
             // This start's own key, in a header (the body stays as it was): Orbit keeps it with the job, and a start that repeats it is answered with that job and never makes a second
-            { [COMPUTER_START_ATTEMPT_HEADER]: startKey, [COMPUTER_START_ACKS_HEADER]: '1', ...(ask.continuesJobId && START_KEY_SHAPE.test(ask.continuesJobId) ? { [COMPUTER_CONTINUES_HEADER]: ask.continuesJobId } : {}) }
+            { [COMPUTER_START_ATTEMPT_HEADER]: startKey, ...(ask.hands ? { [COMPUTER_HANDS_HEADER]: '1' } : { [COMPUTER_START_ACKS_HEADER]: '1' }), ...(ask.continuesJobId && START_KEY_SHAPE.test(ask.continuesJobId) ? { [COMPUTER_CONTINUES_HEADER]: ask.continuesJobId } : {}) }
         );
         const data = response.data;
         const job = data?.job;
@@ -2534,9 +2538,9 @@ export class AdminApiService {
     }
 
     /** The job as Orbit has it (#2000), with its control generation when Orbit gives one; null only when Orbit says it is not there (404). Any other failure throws, so the runner asks again rather than take a hiccup for a deleted job. */
-    async getComputerJob(viaBotId: string, jobId: string): Promise<{ id: string; status: string; control: string; generation?: number; ownerEpoch?: number; finishPending?: { outcome: 'done' | 'failed'; cause?: 'ours' | 'agent'; why?: string; turns?: number[]; run?: string; generation?: number } | null; resumed?: boolean; askAgain?: boolean; restarts?: number; restartAsk?: { kind: 'details' | 'signin' | 'upload' | 'pay' | 'submit' | 'answer' | 'person'; what: string | null; where: string | null }; notes?: Array<{ seq: number; text: string }> } | null> {
+    async getComputerJob(viaBotId: string, jobId: string): Promise<{ id: string; status: string; control: string; generation?: number; ownerEpoch?: number; finishPending?: { outcome: 'done' | 'failed'; cause?: 'ours' | 'agent'; why?: string; turns?: number[]; run?: string; generation?: number } | null; resumed?: boolean; askAgain?: boolean; restarts?: number; restartAsk?: { kind: 'details' | 'signin' | 'upload' | 'pay' | 'submit' | 'answer' | 'person'; what: string | null; where: string | null }; notes?: Array<{ seq: number; text: string }>; /** A job the Brick does itself: how long a question to the person waits. */ answerMinutes?: number } | null> {
         try {
-            const response = await this.brickCall<{ job?: { id?: unknown; status?: unknown; control?: unknown; generation?: unknown; ownerEpoch?: unknown; finishPending?: unknown; resumed?: unknown; askAgain?: unknown; restarts?: unknown; restartAsk?: unknown; notes?: unknown } }>('get', `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs/${encodeURIComponent(jobId)}`);
+            const response = await this.brickCall<{ job?: { id?: unknown; status?: unknown; control?: unknown; generation?: unknown; ownerEpoch?: unknown; finishPending?: unknown; resumed?: unknown; askAgain?: unknown; restarts?: unknown; restartAsk?: unknown; notes?: unknown; answerMinutes?: unknown } }>('get', `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs/${encodeURIComponent(jobId)}`);
             const job = response.data?.job;
             if (job && typeof job.id === 'string' && typeof job.status === 'string') {
                 // The control generation, when Orbit gives one (an Orbit that does not is not asked to fence)
@@ -2561,6 +2565,7 @@ export class AdminApiService {
                     ...(typeof job.restarts === 'number' && Number.isInteger(job.restarts) && job.restarts > 0 ? { restarts: job.restarts } : {}),
                     ...(restartAskOf(job.restartAsk) ? { restartAsk: restartAskOf(job.restartAsk) as NonNullable<ReturnType<typeof restartAskOf>> } : {}),
                     ...(notes.length > 0 ? { notes } : {}),
+                    ...(typeof job.answerMinutes === 'number' && job.answerMinutes > 0 ? { answerMinutes: job.answerMinutes } : {}),
                 };
             }
             throw new Error('Orbit gave no job');
@@ -2638,8 +2643,8 @@ export class AdminApiService {
      * The jobs Brick is working on now, with the words for the agent (#2000). Orbit gives them a page at a time and every page is read, so no
      * running job stays out of sight when there are many. Throws when Orbit cannot be reached.
      */
-    async computerRunningJobs(): Promise<Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; files?: string[] }>> {
-        const found: Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; files?: string[] }> = [];
+    async computerRunningJobs(/** The jobs the Brick does itself, or those an agent turn works: never both. */ hands = false): Promise<Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; files?: string[]; asked?: { matrixUserId: string | null; room: string | null; ownerEpoch: number } }>> {
+        const found: Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; files?: string[]; asked?: { matrixUserId: string | null; room: string | null; ownerEpoch: number } }> = [];
         const seen = new Set<string>();
         let cursor: string | null = null;
         for (let page = 0; page < RUNNING_PAGES_MAX; page++) {
@@ -2648,14 +2653,15 @@ export class AdminApiService {
                 'get',
                 'api/computer/jobs/running',
                 undefined,
-                cursor ? { cursor } : undefined
+                cursor || hands ? { ...(cursor ? { cursor } : {}), ...(hands ? { hands: '1' } : {}) } : undefined
             );
             const jobs: unknown[] = Array.isArray(response.data?.jobs) ? response.data.jobs : [];
             for (const entry of jobs) {
                 const job = entry as Record<string, unknown>;
                 if (typeof job?.jobId === 'string' && typeof job.botId === 'string' && typeof job.title === 'string' && !seen.has(job.jobId)) {
                     seen.add(job.jobId);
-                    found.push({ jobId: job.jobId, botId: job.botId, title: job.title, brief: typeof job.brief === 'string' ? job.brief : null, writes: job.writes !== false, hasTurn: job.hasTurn === true, ...(typeof job.continuesJobId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(job.continuesJobId) ? { continuesJobId: job.continuesJobId } : {}), ...(Array.isArray(job.files) && job.files.some((name: unknown) => typeof name === 'string') ? { files: (job.files as unknown[]).filter((name): name is string => typeof name === 'string').slice(0, 4) } : {}) });
+                    const asked = hands ? (job.asked as { matrixUserId?: unknown; room?: unknown; ownerEpoch?: unknown } | undefined) : undefined;
+                    found.push({ ...(asked && typeof asked.ownerEpoch === 'number' ? { asked: { matrixUserId: typeof asked.matrixUserId === 'string' ? asked.matrixUserId : null, room: typeof asked.room === 'string' ? asked.room : null, ownerEpoch: asked.ownerEpoch } } : {}), jobId: job.jobId, botId: job.botId, title: job.title, brief: typeof job.brief === 'string' ? job.brief : null, writes: job.writes !== false, hasTurn: job.hasTurn === true, ...(typeof job.continuesJobId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(job.continuesJobId) ? { continuesJobId: job.continuesJobId } : {}), ...(Array.isArray(job.files) && job.files.some((name: unknown) => typeof name === 'string') ? { files: (job.files as unknown[]).filter((name): name is string => typeof name === 'string').slice(0, 4) } : {}) });
                 }
             }
             const next: unknown = response.data?.nextCursor;
@@ -2664,6 +2670,20 @@ export class AdminApiService {
             cursor = next;
         }
         return found;
+    }
+
+    /** One step, or the record, of a job the Brick does itself. Orbit's own answer is passed on; throws when none came. */
+    async computerHands(jobId: string, route: 'step' | 'record', send: { body: Record<string, unknown> } | { epoch: number; after: number }): Promise<{ status: number; data: Record<string, unknown> }> {
+        const path = `api/computer/jobs/${encodeURIComponent(jobId)}/${route}`;
+        const call =
+            'body' in send
+                ? this.brickCall<Record<string, unknown>>('post', path, send.body, undefined, route === 'step' ? COMPUTER_STEP_TIMEOUT_MS : undefined)
+                : this.brickCall<Record<string, unknown>>('get', path, undefined, { epoch: String(send.epoch), after: String(send.after) });
+        const response = await call.catch((error: unknown) => {
+            if (axios.isAxiosError(error) && error.response) return error.response as AxiosResponse<Record<string, unknown>>;
+            throw error;
+        });
+        return { status: response.status, data: response.data && typeof response.data === 'object' ? response.data : {} };
     }
 
     /** One call to a computer's broker route in Orbit that answers with JSON (prepare, cancel): the status is passed on, never thrown for a 4xx or 5xx. */

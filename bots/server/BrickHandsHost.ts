@@ -18,6 +18,7 @@ import {
     type StepComputer,
     type Turn,
 } from '../ai/hands/types';
+import type { AdminApiService } from './AdminApiService';
 
 export interface HandsWhere {
     botId: string;
@@ -50,6 +51,28 @@ export interface HostOrbit extends HandsOrbit {
     startHandsJob(where: HandsWhere, title: string): Promise<{ ok: true; jobId: string } | { ok: false; reason: string }>;
     computerJobAction(botId: string, jobId: string, body: Record<string, unknown>): Promise<Record<string, unknown>>;
     handsRunningJobs(): Promise<HandsJobRow[]>;
+}
+
+/** The host's Orbit, from the bot server's client of it. */
+export function handsOrbitFor(
+    admin: Pick<AdminApiService, 'computerHands' | 'getComputerJob' | 'computerJobAction' | 'computerRunningJobs' | 'startComputerJob'>,
+): HostOrbit {
+    return {
+        computerHands: (jobId, route, send) => admin.computerHands(jobId, route, send),
+        getComputerJob: (botId, jobId) => admin.getComputerJob(botId, jobId),
+        computerJobAction: (botId, jobId, body) => admin.computerJobAction(botId, jobId, body),
+        handsRunningJobs: () => admin.computerRunningJobs(true),
+        startHandsJob: async ({ botId, userId, isGuest, room }, title) => {
+            if (!userId) return { ok: false, reason: 'no_person' };
+            const started = await admin.startComputerJob(botId, userId, {
+                title,
+                hands: true,
+                origin: { kind: 'dm', ref: room },
+                ...(typeof isGuest === 'boolean' ? { isGuest } : {}),
+            });
+            return started.ok ? { ok: true, jobId: started.job.id } : { ok: false, reason: started.reason };
+        },
+    };
 }
 
 export interface HostDeps {
@@ -114,6 +137,7 @@ interface Session {
     beat: number;
     title: string;
     idleSince: number;
+    answerMs?: number;
     ending?: boolean;
 }
 
@@ -202,6 +226,7 @@ export class BrickHandsHost {
             record,
             computer,
             earlier: taken?.earlier,
+            answerWithin: () => session.answerMs ?? 30 * 60_000,
             ...(taken ? { stepPrefix: `e${taken.job.epoch}-` } : {}),
             ...(this.deps.timing?.retryMs ? { timing: { retryMs: this.deps.timing.retryMs } } : {}),
         });
@@ -240,6 +265,7 @@ export class BrickHandsHost {
         if (epoch === null) throw new StepRefused('starting');
         const seen = await orbit.getComputerJob(botId, jobId);
         if (!seen) throw new StepRefused('not_found');
+        if (seen.answerMinutes) session.answerMs = seen.answerMinutes * 60_000;
         const job: OrbitJobRef = { botId, jobId, epoch, generation: seen.generation ?? 0 };
         session.record.adopt(new OrbitRecord(orbit, job, [], this.deps.timing?.retryMs));
         session.job = job;
@@ -341,6 +367,7 @@ export class BrickHandsHost {
                 if (!taken) return;
                 const record = new OrbitRecord(this.deps.orbit, job, taken.entries, this.deps.timing?.retryMs);
                 const session = this.open(key, where, brick, { job, record, earlier: taken.earlier });
+                if (seen.answerMinutes) session.answerMs = seen.answerMinutes * 60_000;
                 await session.brick.takeUp(taken.steps, seen.control === 'brick' ? 'go' : 'taken over');
             });
         }

@@ -26,9 +26,13 @@ export type BrowserAction =
     | { action: 'open'; url: string }
     | { action: 'text' }
     /** `approved`: the mark of the held click the person said yes to. */
-    | { action: 'click'; selector: string; approved?: string }
+    | { action: 'click'; selector: string; does?: ClickDoes; approved?: string }
     | { action: 'type'; selector: string; text: string }
     | { action: 'look'; phone?: boolean };
+
+/** What the model says a click does. It can add a question, never remove one. */
+export const CLICK_DOES = ['nothing', 'pays', 'sends', 'deletes', 'submits'] as const;
+export type ClickDoes = (typeof CLICK_DOES)[number];
 
 /** What one step does on the computer. The same shapes Orbit's step door takes. */
 export type StepAction =
@@ -94,6 +98,9 @@ export interface HeldClick {
     kind: 'pay' | 'send' | 'submit';
     what: string;
     where: string;
+    /** The amounts the page shows beside it, and what is filled in (never a secret). */
+    total?: string[];
+    filled?: [string, string][];
 }
 
 export interface HandsChat {

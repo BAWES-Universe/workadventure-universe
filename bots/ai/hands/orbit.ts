@@ -9,6 +9,8 @@ export interface OrbitJob {
     control: string;
     generation?: number;
     ownerEpoch?: number;
+    /** How long the person has to answer a question (Orbit's rule for a job nobody answers). */
+    answerMinutes?: number;
 }
 
 export interface OrbitAnswer {

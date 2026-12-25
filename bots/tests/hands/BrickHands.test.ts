@@ -791,7 +791,7 @@ describe('what the loop holds when the model or the computer is not there', () =
 
 describe('a click that pays waits for the person', () => {
     const pay = (model: ScriptedModel, extra: Record<string, unknown> = {}) =>
-        model.script.push(() => ({ calls: [['browser', { action: 'click', selector: '#pay', ...extra }]] }));
+        model.script.push(() => ({ calls: [['browser', { action: 'click', selector: '#pay', does: 'pays', ...extra }]] }));
     const run = async (approve: NonNullable<BrickHandsOptions['chat']['approve']> | undefined, extra: Record<string, unknown> = {}) => {
         const sent: string[] = [];
         const s = make({ chat: { say: (text) => void sent.push(text), ...(approve ? { approve } : {}) } });
@@ -842,4 +842,53 @@ describe('a click that pays waits for the person', () => {
         },
         20_000,
     );
+
+    it('asks nothing of the computer until the model says what the click does', async () => {
+        const s = await run(async () => true, { does: undefined });
+        await s.brick.idle();
+        expect(s.last()).toMatch(/say what this click does/);
+        expect(s.computer.steps.some((step) => step.action.kind === 'browser')).toBe(false);
+    }, 20_000);
+
+    it('gives up a question nobody answers, and a late yes presses nothing', async () => {
+        let answer: (yes: boolean) => void = () => {};
+        let closed = false;
+        const s = make({
+            answerWithin: () => 50,
+            chat: {
+                say: () => {},
+                approve: (_ask, signal) => {
+                    signal.addEventListener('abort', () => (closed = true));
+                    return new Promise<boolean>((resolve) => (answer = resolve));
+                },
+            },
+        });
+        pay(s.model);
+        s.brick.say('order it');
+        await s.brick.idle();
+        answer(true);
+        expect(s.computer.paid).toBe(0);
+        expect(closed).toBe(true);
+        expect(results(s.model.seen.at(-1)!).at(-1)).toMatch(/nobody answered/);
+    }, 20_000);
+
+    it('leaves it to the person after the page changed twice under their yes', async () => {
+        let asked = 0;
+        const s = make({
+            chat: {
+                say: () => {},
+                approve: async () => {
+                    s.computer.mark = String(++asked).repeat(64);
+                    return true;
+                },
+            },
+        });
+        pay(s.model);
+        pay(s.model);
+        pay(s.model);
+        s.brick.say('order it');
+        await s.brick.idle();
+        expect(asked).toBe(2);
+        expect(results(s.model.seen.at(-1)!).at(-1)).toMatch(/take over/);
+    }, 20_000);
 });

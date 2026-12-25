@@ -29,6 +29,8 @@ import {
     type Turn,
     HELD_CLICK_EXIT,
     type HeldClick,
+    CLICK_DOES,
+    type ClickDoes,
 } from './types';
 
 export interface Attachment {
@@ -65,6 +67,8 @@ export interface LoopWords {
     notMeasured: string;
     /** The job's record has no room left. */
     recordFull: string;
+    /** Something broke in the work, several times over. */
+    broke: string;
 }
 
 const WORDS: LoopWords = {
@@ -72,6 +76,7 @@ const WORDS: LoopWords = {
     modelFailed: 'I could not reach the model, so this is not finished.',
     stepLimit: 'I reached my step limit and saved where I was.',
     notMeasured: '(I left out what I had not measured.)',
+    broke: 'Something went wrong on my side, so this is not finished. Write to me and I carry on.',
     recordFull: 'This has run very long, so I stopped here. What I made is still on the computer. Say go on and I carry on.',
 };
 
@@ -94,6 +99,8 @@ export interface BrickHandsOptions {
     history?: readonly Turn[];
     /** The file facts of earlier jobs for this person: what was put or made on the computer, where from, and what was measured. */
     earlier?: readonly RecordEntry[];
+    /** How long a question before a click waits: the rule for a job nobody answers. */
+    answerWithin?: () => number;
     /** Put before every step id: a server that takes a job up never uses an id an earlier one did. */
     stepPrefix?: string;
     /** The bytes of a file a message came with, from Universe's copy, after a restart. */
@@ -173,6 +180,10 @@ const LONG_PAUSES = [30, 120, 480];
 const MOST_HOLDS = 2;
 /** The chat is tried this often, at pauses that double; then again later, and before anything else is said. */
 const SEND_TRIES = 4;
+/** After a page changed under a yes this often, the person presses it themselves. */
+const MOST_CHANGES = 2;
+/** When the computer's own rule is not known. */
+const ANSWER_WITHIN_MS = 30 * 60_000;
 /** An error of the loop itself is tried again this often before it waits for the person's next message. */
 const ERROR_TRIES = 3;
 /** One piece of a record entry read again. */
@@ -240,9 +251,18 @@ const written = (text: string, files: HandsFile[]) => ({ text, files: files.map(
 /** What the browser said about a click it held back. */
 function heldClick(said: string | undefined): (HeldClick & { mark: string }) | null {
     try {
-        const { ask, what, where, mark } = JSON.parse(said ?? '') as Record<string, unknown>;
+        const { ask, what, where, mark, total, filled } = JSON.parse(said ?? '') as Record<string, unknown>;
         if ((ask !== 'pay' && ask !== 'send' && ask !== 'submit') || typeof mark !== 'string') return null;
-        return { kind: ask, what: String(what), where: String(where), mark };
+        return {
+            kind: ask,
+            what: String(what),
+            where: String(where),
+            mark,
+            ...(Array.isArray(total) && total.length ? { total: total.map(String) } : {}),
+            ...(Array.isArray(filled) && filled.length
+                ? { filled: filled.map((pair) => [String((pair as unknown[])[0]), String((pair as unknown[])[1])] as [string, string]) }
+                : {}),
+        };
     } catch {
         return null;
     }
@@ -290,6 +310,8 @@ export class BrickHands {
     private holds = 0;
     /** The last message the loop has read, by its entry in the record: what `rest` covers. */
     private readUpTo = 0;
+    /** Clicks whose page changed after a yes, by what was named. A message starts the count again. */
+    private readonly changed = new Map<string, number>();
     /** Why the model was last called: each step it leads to is counted under it. */
     private doing = 'start';
     /** Words the chat would not take yet. While there are any, the work is not at rest. */
@@ -429,9 +451,15 @@ export class BrickHands {
             .finally(() => {
                 this.running = null;
                 this.atRest();
-                if (this.control === 'gone' || (failed && ++this.errors >= ERROR_TRIES)) return;
-                // A message that came as the work was ending is not left lying; after an error there is a pause first
-                if (failed) setTimeout(() => this.start(), this.retryMs).unref?.();
+                if (this.control === 'gone') return;
+                // It goes quiet, and says so once
+                if (failed && ++this.errors >= ERROR_TRIES) {
+                    if (this.errors === ERROR_TRIES) void this.tell((this.options.words ?? WORDS).broke, []).catch(() => undefined);
+                    return;
+                }
+                // A message that came as the work was ending is not left lying; after an error there is a pause first,
+                // and nothing starts again that was stopped or finished in it
+                if (failed) setTimeout(() => this.unfinished && this.start(), this.retryMs).unref?.();
                 else if (this.inbox.length > 0) this.start();
             });
     }
@@ -1271,26 +1299,39 @@ export class BrickHands {
         return this.deliver({ id, text, files });
     }
 
+    /** Words the chat refused go first, so nothing arrives out of order. */
     private async deliver(out: Outgoing): Promise<boolean> {
+        if ((await this.sendUnsent()) && (await this.attempt(out))) return true;
+        this.unsent.push(out);
+        this.sendLater(0);
+        return false;
+    }
+
+    private async attempt(out: Outgoing): Promise<boolean> {
         for (let attempt = 0; attempt < SEND_TRIES; attempt++) {
             try {
                 await this.options.chat.say(out.text, out.files, out.id);
-                this.options.record.add('sent', { id: out.id, ...written(out.text, out.files) });
-                // Words that went out: a wrong one said later is given its chance to be put right again
-                this.holds = 0;
+                this.went(out);
                 return true;
             } catch (error) {
                 this.options.record.add('not_delivered', { id: out.id, error: error instanceof Error ? error.message : String(error) });
                 if (attempt + 1 < SEND_TRIES) await this.rest(this.retryMs * 2 ** attempt);
             }
         }
-        this.unsent.push(out);
-        this.sendLater(0);
         return false;
     }
 
-    private async sendUnsent(): Promise<void> {
-        for (const out of this.unsent.splice(0)) await this.deliver(out);
+    private went(out: Outgoing): void {
+        const waiting = this.unsent.indexOf(out);
+        if (waiting >= 0) this.unsent.splice(waiting, 1);
+        this.options.record.add('sent', { id: out.id, ...written(out.text, out.files) });
+        // Words that went out: a wrong one said later is given its chance to be put right again
+        this.holds = 0;
+    }
+
+    private async sendUnsent(): Promise<boolean> {
+        while (this.unsent.length > 0) if (!(await this.attempt(this.unsent[0]))) return false;
+        return true;
     }
 
     /** The chat was away: the words go when it is back, without anybody having to write first. */
@@ -1301,8 +1342,7 @@ export class BrickHands {
             const out = this.unsent[0];
             void Promise.resolve(this.options.chat.say(out.text, out.files, out.id)).then(
                 () => {
-                    this.unsent.shift();
-                    this.options.record.add('sent', { id: out.id, ...written(out.text, out.files) });
+                    this.went(out);
                     if (this.unsent.length > 0) this.sendLater(pause);
                     else this.atRest();
                 },
@@ -1432,19 +1472,34 @@ export class BrickHands {
                 if (args.action === 'look' && this.blind) return 'Your model cannot see pictures: use the text action instead.';
                 // A mark for a held click is only ever the one the person's yes came with, never one the model wrote
                 const { approved: _written, ...wanted } = args;
+                if (args.action === 'click') {
+                    if (!CLICK_DOES.some((does) => does === args.does)) return `Not clicked: say what this click does (does: ${CLICK_DOES.join(', ')}).`;
+                    if ((this.changed.get(String(args.selector)) ?? 0) >= MOST_CHANGES)
+                        return 'Not clicked: that page keeps changing under the question. Ask them to take over and press it.';
+                }
                 let { step, ended } = await this.finish({ kind: 'browser', ...(wanted as { action: 'text' }) });
                 if (args.action === 'click' && step?.exitCode === HELD_CLICK_EXIT) {
                     const held = heldClick(step.stdout);
                     if (!held) return 'Not clicked.';
                     const yes = await this.approval(held);
+                    if (yes === 'unanswered') return 'Not clicked: nobody answered. Say what is waiting for them; do not ask again until they write.';
                     if (yes !== true)
                         return yes === false
                             ? 'Not clicked: the person said no.'
                             : this.options.chat.approve
                               ? 'Not clicked: something new came in before they answered. Read it first, and click again if it still holds.'
                               : `Not clicked: “${held.what}” pays or sends something, so only the person does that. Tell them what it is and ask them to take over and press it.`;
-                    ({ step, ended } = await this.finish({ kind: 'browser', action: 'click', selector: String(args.selector), approved: held.mark }));
-                    if (step?.exitCode === HELD_CLICK_EXIT) return 'Not clicked: the page changed after they said yes, so it has to be asked again.';
+                    ({ step, ended } = await this.finish({
+                        kind: 'browser',
+                        action: 'click',
+                        selector: String(args.selector),
+                        does: args.does as ClickDoes,
+                        approved: held.mark,
+                    }));
+                    if (step?.exitCode === HELD_CLICK_EXIT) {
+                        this.changed.set(String(args.selector), (this.changed.get(String(args.selector)) ?? 0) + 1);
+                        return 'Not clicked: the page changed after they said yes, so it has to be asked again.';
+                    }
                 }
                 if (args.action === 'look' && !ended && step?.state === 'done' && step.exitCode === 0) {
                     this.shots.push({
@@ -1489,7 +1544,7 @@ export class BrickHands {
     }
 
     /** The person's yes or no to a held click; null when there is nobody to ask, or something else came first. */
-    private async approval({ mark: _mark, ...ask }: HeldClick & { mark: string }): Promise<boolean | null> {
+    private async approval({ mark: _mark, ...ask }: HeldClick & { mark: string }): Promise<boolean | 'unanswered' | null> {
         const { chat, record } = this.options;
         if (!chat.approve || this.inbox.length > 0) return null;
         const over = new AbortController();
@@ -1503,8 +1558,12 @@ export class BrickHands {
         });
         const halts = this.halts;
         record.add('ask', { ...ask });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<'unanswered'>(
+            (resolve) => (timer = setTimeout(() => resolve('unanswered'), this.options.answerWithin?.() ?? ANSWER_WITHIN_MS)),
+        );
         try {
-            const yes = await this.unlessPressed(Promise.race([chat.approve(ask, over.signal), message]));
+            const yes = await this.unlessPressed(Promise.race([chat.approve(ask, over.signal), message, late]));
             const stands = this.halts === halts && this.inbox.length === 0 ? yes : null;
             record.add('answer', { yes: stands });
             return stands;
@@ -1512,6 +1571,8 @@ export class BrickHands {
             if (!(error instanceof Interrupted)) throw error;
             return null;
         } finally {
+            clearTimeout(timer);
+            // The question is over: whoever shows it closes it, and a late yes goes nowhere
             over.abort();
         }
     }
@@ -1624,6 +1685,7 @@ export class BrickHands {
                 joining = false;
             }
             const arrived = await this.takeInbox(joining);
+            if (arrived > 0) this.changed.clear();
             if (arrived > 0) {
                 downs = 0;
                 pauses = 0;
