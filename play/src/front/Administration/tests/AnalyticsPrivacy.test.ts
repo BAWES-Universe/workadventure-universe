@@ -349,6 +349,29 @@ describe("App measurement", () => {
         expect(JSON.stringify(event)).not.toContain(id);
     });
 
+    it.each([
+        `@/example/a/${id}`,
+        `/@/example/af/${id}`,
+        `@/artifacts/${id}/room`,
+        `_/global/maps.test/a/${id}.tmj`,
+        `~/a/${id}.wam`,
+    ])("keeps a room whose names read like an App address (%s)", (room) => {
+        const path = `/${room.replace(/^\//, "")}`;
+        const address = `https://play.test${path}`;
+        const event = keepPrivate({
+            properties: { roomId: room, $pathname: path, $current_url: `${address}?secret`, seen: [address] },
+        });
+        expect(event?.properties).toEqual({ roomId: room, $pathname: path, $current_url: address, seen: [address] });
+        expect(maskedReplayAddress({ url: `${address}#secret` }).url).toBe(address);
+        expect(maskedNetworkRequest({ name: address }).name).toBe(address);
+    });
+
+    it("still omits an App address carried after a room's path", () => {
+        const carried = `https://play.test/@/example/map?open=https://orbit.test/a/${id}`;
+        expect(maskedReplayAddress({ url: carried }).url).toBe("[app]");
+        expect(JSON.stringify(keepPrivate({ properties: { source: carried } }))).not.toContain(id);
+    });
+
     it("drops App keys and panel ids while keeping ordinary room details", () => {
         const label = `artifact-open-scope-${id}`;
         const event = keepPrivate({

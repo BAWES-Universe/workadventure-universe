@@ -52,6 +52,31 @@ describe("the example in the README", () => {
     });
 });
 
+describe("a reply already in a chat, sent with bare destinations", () => {
+    // Fixed words, as they were sent: writing them with today's plainText would not show a change that breaks them
+    const read = () =>
+        JSON.parse(readFileSync(resolve(process.cwd(), "tests/ReplyCards/bareLinksReply.json"), "utf8")) as {
+            body: string;
+            blocks: ReplyBlocks;
+        };
+
+    it("still draws its card", () => {
+        const { body, blocks } = read();
+        expect(body).toContain(" · https://lumo-store.example/fold");
+        const parsed = parseReplyBlocks(body, blocks);
+        expect(parsed.dropped).toEqual([]);
+        expect(parsed.segments.map((segment) => segment.card?.kind)).toEqual([undefined, "shortlist", undefined]);
+    });
+
+    it("is still refused when its words are not exactly its card's", () => {
+        const { body, blocks } = read();
+        const changed = JSON.parse(JSON.stringify(blocks).split("KWD 14.500 · ★").join("KWD 1.500 · ★")) as ReplyBlocks;
+        // Only the words change: the card keeps its price
+        const parsed = parseReplyBlocks(body.split("KWD 14.500 · ★").join("KWD 1.500 · ★"), changed);
+        expect(parsed.hasCards).toBe(false);
+    });
+});
+
 describe("plainText: destinations", () => {
     const sent = (link: string) => plainText({ kind: "universe", target: "room", id: "r1", label: "Go", link });
 

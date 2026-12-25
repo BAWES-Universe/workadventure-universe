@@ -23,13 +23,7 @@ function quiet(link: string | undefined): string | undefined {
     return safe.includes("#") ? `<${safe.slice(0, -1)}${code(safe.slice(-1))}>` : `<${safe}#>`;
 }
 
-/**
- * The plain words of a card, as the Brick's text carries them: every fact, every destination link, nothing else.
- * It has no words of its own (no "from", no "rating"), so it needs no language. The bot server writes a card's segment
- * with this, and the game checks the segment against it: a card whose segment is not exactly this is shown as its text.
- * Copy, search, pins, read-aloud, "Show as text" and any other reader get this text, never both it and the card.
- */
-export function plainText(card: ReplyCard): string {
+function words(card: ReplyCard, quiet: (link: string | undefined) => string | undefined): string {
     switch (card.kind) {
         case "shortlist":
             return [
@@ -83,4 +77,19 @@ export function plainText(card: ReplyCard): string {
         case "universe":
             return line(card.label, quiet(card.link));
     }
+}
+
+/**
+ * The plain words of a card, as the Brick's text carries them: every fact, every destination link, nothing else.
+ * It has no words of its own (no "from", no "rating"), so it needs no language. The bot server writes a card's segment
+ * with this, and the game checks the segment against it: a card whose segment is not exactly this is shown as its text.
+ * Copy, search, pins, read-aloud, "Show as text" and any other reader get this text, never both it and the card.
+ */
+export function plainText(card: ReplyCard): string {
+    return words(card, quiet);
+}
+
+/** The words as replies already in a chat carry them, with each destination bare. They are only read, never written. */
+export function barePlainText(card: ReplyCard): string {
+    return words(card, (link) => link);
 }

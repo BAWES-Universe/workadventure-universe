@@ -154,6 +154,19 @@ describe("a Brick's reply with cards, in a message", () => {
         expect(previewedLinkOf(reply.body)).toBeUndefined();
     });
 
+    it("draws no preview of a card's own link in a reply sent with bare destinations", async () => {
+        setEnv();
+        const body = reply.body.replace(/<(https:\/\/[^\s>]+)>/g, "$1");
+        const blocks = JSON.parse(JSON.stringify(reply.blocks).replace(/<(https:\/\/[^\s>\\"]+)>/g, "$1")) as unknown;
+        const { message } = messageWith({ body });
+        (message as unknown as { replyCards: unknown }).replyCards = parseReplyBlocks(body, blocks);
+        expect(previewedLinkOf(body)).toBe("https://lumo-store.example/fold");
+        draw(message);
+        await tick();
+        expect(card()).not.toBeNull();
+        expect(target.querySelector('[data-testid="linkPreviewProbe"]')).toBeNull();
+    });
+
     it("keeps the link preview when the first link is in the words", async () => {
         setEnv();
         const guide = buildReplyBlocks([{ text: "Read https://guide.example/lamps first." }, { card: lampShortlist }]);
