@@ -221,8 +221,9 @@ export class BotClient {
     private readonly heldNumbers: Set<number> = new Set();
     // The connection has ended: work still under way may ask for a number, but nothing would let go of one it held
     private ended = false;
-    // Behaviours a live edit replaced: a reply of theirs may still be running
-    private readonly pastBehaviors: BaseBehavior[] = [];
+    // Behaviours a live edit replaced: a reply of theirs may still be running. Held weakly: its pending work holds it, and
+    // once that is done nothing is left to hear that the connection ended
+    private pastBehaviors: WeakRef<BaseBehavior>[] = [];
 
     /**
      * Who the bot listens to when others are in the bubble (#1220): the person who says its name, who summoned it, or
@@ -481,8 +482,8 @@ export class BotClient {
         });
         this.heldNumbers.clear();
         this.callerNumbers.clear();
-        for (const behavior of [this.behavior, ...this.pastBehaviors]) behavior?.leaveMemory?.(free);
-        this.pastBehaviors.length = 0;
+        for (const behavior of [this.behavior, ...this.pastBehaviors.map((past) => past.deref())]) behavior?.leaveMemory?.(free);
+        this.pastBehaviors = [];
     }
 
     /**
@@ -647,7 +648,7 @@ export class BotClient {
         }
         if (this.behavior && this.behavior !== behavior) {
             // Every one of them: one that is still answering has to hear that the connection ended (leaveMemory)
-            this.pastBehaviors.push(this.behavior);
+            this.pastBehaviors = [...this.pastBehaviors.filter((past) => past.deref()), new WeakRef(this.behavior)];
         }
         this.behavior = behavior;
         behavior.setBot(this);

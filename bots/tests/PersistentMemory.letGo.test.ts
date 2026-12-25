@@ -185,6 +185,57 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(saved).toEqual([]);
     });
 
+    it('counts a late line and keeps what it says about them in the copy kept for their return', () => {
+        annaSpeaks();
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        benArrives();
+
+        annasTurn(() => ConversationMemory.ofTurn(BOT, NUMBER)!.addMessage(BOT, NUMBER, 'my name is Anna and I love tea', 'person', 'bubble'));
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+
+        const back = memory.getMemory(BOT, NUMBER + 1)!;
+        expect(back.relationship.totalMessages).toBe(2);
+        expect(back.personalInfo.name).toBe('Anna');
+        expect(back.personalInfo.preferences).toContain('tea');
+    });
+
+    it('sends again what Orbit did not take of someone who has left', async () => {
+        let refusals = 2;
+        vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockImplementation(async (_bot: string, one: BotPlayerMemory) => {
+            if (refusals-- > 0) return false;
+            saved.push({ userUuid: one.userUuid, lines: one.conversationHistory.map((m) => m.message) });
+            return true;
+        });
+        annaSpeaks();
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        annasTurn(() => ConversationMemory.ofTurn(BOT, NUMBER)!.addMessage(BOT, NUMBER, 'and here is the plan', 'person', 'bubble'));
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved.at(-1)).toEqual({ userUuid: 'anna', lines: ['my door code is 4711', 'and here is the plan'] });
+    });
+
+    it('sends the next save of a person only when the one under way has been answered', async () => {
+        const answers: Array<() => void> = [];
+        const sent: string[][] = [];
+        vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockImplementation((_bot: string, one: BotPlayerMemory) => {
+            sent.push(one.conversationHistory.map((m) => m.message));
+            return new Promise<boolean>((resolve) => answers.push(() => resolve(true)));
+        });
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.addMessage(BOT, NUMBER, 'one', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+        memory.addMessage(BOT, NUMBER, 'two', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(sent).toHaveLength(1);
+
+        answers[0]();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sent.at(-1)).toEqual(['one', 'two']);
+        answers.forEach((answer) => answer());
+    });
+
     it('starts the next holder with nothing, also for a line that arrives before the game says who they are', () => {
         annaSpeaks();
         memory.release(BOT, NUMBER);

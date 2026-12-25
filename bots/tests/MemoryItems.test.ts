@@ -325,7 +325,7 @@ describe('PersistentMemory: Forget of one thing', () => {
     quietTimers();
     beforeEach(() => {
         vi.clearAllMocks();
-        hoisted.axios.post.mockReset().mockResolvedValue({ data: { success: true } });
+        hoisted.axios.post.mockReset().mockResolvedValue({ data: { success: true, status: 'saved' } });
         vi.stubEnv('BOT_SERVICE_TOKEN', 'service-secret');
     });
 
@@ -476,7 +476,7 @@ describe('PersistentMemory: Forget of one thing', () => {
         await memory.forgetThings(BOT, SARA, new Set([lofi]), new Map([[lofi, 'pref']]));
         await memory.reportUnreportedForgets(BOT);
         expect(memory.unreportedItemForgets.size).toBe(1);
-        hoisted.axios.post.mockReset().mockResolvedValue({ data: {} });
+        hoisted.axios.post.mockReset().mockResolvedValue({ data: { status: 'saved' } });
         await memory.reportUnreportedForgets(BOT);
         expect(memory.unreportedItemForgets.size).toBe(0);
         clearTimeout(memory.unreportedRetryTimer);
@@ -487,7 +487,9 @@ describe('PersistentMemory: Forget of one thing', () => {
         hoisted.axios.post.mockReset().mockRejectedValue({ isAxiosError: true, message: 'busy', response: { status: 503 } });
         await memory.forgetThingsReported(BOT, SARA, new Set([lofi]), new Map([[lofi, 'pref']]));
         const [entry] = [...memory.unreportedItemForgets.values()];
-        hoisted.axios.post.mockReset().mockImplementation(async () => {
+        hoisted.axios.post.mockReset().mockImplementation(async (url: string) => {
+            // A save still waiting its turn goes out here too, and is not the answer to this ask
+            if (!String(url).endsWith('/items')) return { data: { status: 'saved' } };
             // Another run keeps the same ask again (a new object, the same time) while Orbit is still answering this one
             memory.keepToReport({ ...entry });
             return { data: {} };
@@ -581,7 +583,7 @@ describe('PersistentMemory: Forget of one thing', () => {
         await memory.forgetThings(BOT, SARA, new Set([lofi]), new Map([[lofi, 'pref']]));
         expect(hoisted.axios.post.mock.calls[0][1]).toEqual({ userUuid: 'uuid-sara', itemKey: lofi, kind: 'pref', at: 7000 });
         vi.mocked(Date.now).mockReturnValue(9000);
-        hoisted.axios.post.mockReset().mockResolvedValue({ data: {} });
+        hoisted.axios.post.mockReset().mockResolvedValue({ data: { status: 'saved' } });
         await memory.reportUnreportedForgets(BOT);
         vi.mocked(Date.now).mockRestore();
         expect(hoisted.axios.post.mock.calls[0][1]).toEqual({ userUuid: 'uuid-sara', itemKey: lofi, kind: 'pref', at: 7000 });
@@ -606,7 +608,7 @@ describe('PersistentMemory: a forgotten thing is not brought back by a snapshot,
 
     beforeEach(() => {
         vi.clearAllMocks();
-        hoisted.axios.post.mockReset().mockResolvedValue({ data: { success: true } });
+        hoisted.axios.post.mockReset().mockResolvedValue({ data: { success: true, status: 'saved' } });
         vi.stubEnv('BOT_SERVICE_TOKEN', 'service-secret');
     });
 
@@ -797,7 +799,7 @@ describe('PersistentMemory: a forget Orbit has not taken survives a restart (#20
     let store: FakeForgetStore;
     const lofi = memoryItemKey('pref', null, 'lo-fi');
     const down = () => hoisted.axios.post.mockReset().mockRejectedValue({ isAxiosError: true, message: 'down', response: { status: 503 } });
-    const up = () => hoisted.axios.post.mockReset().mockResolvedValue({ data: {} });
+    const up = () => hoisted.axios.post.mockReset().mockResolvedValue({ data: { status: 'saved' } });
     const saved = () => store.contents().pending;
     const start = async () => {
         const memory: any = new PersistentMemory({ adminApiUrl: 'http://orbit.local', forgetQueue: store });
@@ -981,7 +983,7 @@ describe('PersistentMemory: Forget is kept before it is promised, and stale data
     const lofi = memoryItemKey('pref', null, 'lo-fi');
     const jazz = memoryItemKey('pref', null, 'jazz');
     const down = () => hoisted.axios.post.mockReset().mockRejectedValue({ isAxiosError: true, message: 'down', response: { status: 503 } });
-    const up = () => hoisted.axios.post.mockReset().mockResolvedValue({ data: {} });
+    const up = () => hoisted.axios.post.mockReset().mockResolvedValue({ data: { status: 'saved' } });
     const contents = () => store.contents();
     const start = async () => {
         const memory: any = new PersistentMemory({ adminApiUrl: 'http://orbit.local', forgetQueue: store });

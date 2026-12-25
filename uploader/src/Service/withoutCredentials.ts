@@ -30,6 +30,15 @@ const SESSION_PARAM = /((?:^|[?&;#]|%3F|%26|%23)session_uri(?:=|%3D))[^&#\s"']+/
 const SECRET_JSON_FIELD =
     /("[\w.-]{0,64}(?:token|secret|password|api[-_]?key|authorization)[\w.-]{0,64}"\s*:\s*")(?:[^"\\]|\\.)*/gi;
 
+/** `"password":1234`: a number under a secret name in such a body, escaped quotes too. */
+const SECRET_JSON_NUMBER =
+    /(\\{0,3}"([\w.-]{0,64}(?:token|secret|password|api[-_]?key|authorization|cookie)[\w.-]{0,64})\\{0,3}"\s{0,8}:\s{0,8})-?\d[\d.eE+-]*/gi;
+
+/** A header quoted in a message with no quotes of its own: `Authorization: Basic …` or a bare token, `cookie: a=b; c=d`. */
+const AUTHORIZATION_TEXT =
+    /(authorization\s{0,8}[:=]\s{0,8})(?:digest\s+[^\r\n]+|(?:basic|bearer|token|apikey)\s+[\w.~+/=-]+|[\w.~+/=-]{8,})/gi;
+const COOKIE_TEXT = /(cookie\s{0,8}:\s{0,8})[^\s;="'\\]{1,128}=[^\r\n"'\\]*/gi;
+
 /** The same written another way: `authorization: 'value'`, `token="value"`, or JSON with its quotes escaped. */
 const SECRET_QUOTED =
     /((?:authorization|cookie|password|secret|token|api[-_]?key)[\w.-]{0,64}\\{0,3}['"]?\s{0,8}(?:[:=]|%3D)\s{0,8}\\{0,3}['"])(?:[^'"\\]|\\(?!\\{0,3}['"]))+/gi;
@@ -113,7 +122,12 @@ function cleanText(value: string): string {
         .replace(SECRET_QUOTED, `$1${FILTERED}`);
     const text = withoutEncodedQuoted(quoted, CLOSED_VALUE)
         .replace(SECRET_CLOSED, `$1${FILTERED}`)
+        .replace(SECRET_JSON_NUMBER, (all, before: string, name: string) =>
+            TOKEN_COUNT.test(name) ? all : `${before}${FILTERED}`
+        )
         .replace(BEARER, `$1${FILTERED}`)
+        .replace(AUTHORIZATION_TEXT, `$1${FILTERED}`)
+        .replace(COOKIE_TEXT, `$1${FILTERED}`)
         .replace(SESSION_PARAM, `$1${FILTERED}`);
     return withoutEncodedSecrets(text)
         .replace(SECRET_PARAM, `$1${FILTERED}`)
