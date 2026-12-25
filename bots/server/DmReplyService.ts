@@ -125,6 +125,8 @@ export interface DmAttachment {
     url: string;
     mimeType: string;
     mediaType?: 'image' | 'file' | 'audio' | 'video';
+    /** Where the chat keeps what they sent (`url` is our own copy, new at every read of the message): the same for a message read again, another for a file sent anew. */
+    sourceId?: string;
     /** The name it was sent with, its size, and how long it plays: kept with it on the bot's list of files (#1508). */
     name?: string;
     sizeBytes?: number | null;
@@ -333,7 +335,7 @@ export class DmReplyService extends BaseBehavior {
     /** When each chat (bot and person) last got a room card. */
     private roomCards = new Map<string, number>();
     /** Per chat, the files in the person's last message by name and size: a message tried again sends the same ones. */
-    private lastFiles?: Map<string, string>;
+    private lastFiles?: Map<string, { files: string; kept?: Promise<string[]> }>;
 
     constructor(private botManager: BotManager) {
         super({ type: 'dm' });
@@ -626,14 +628,15 @@ export class DmReplyService extends BaseBehavior {
         // said, with no reply after it: keep it once in the history.
         const lastSaid = memory.getMemory(botId, playerId)?.conversationHistory?.at(-1);
         // A note has its file's id once Orbit gave one, so the ids don't count; the files were kept the first time.
-        // A note doesn't say a file's size, so another file with the same name is told apart by it.
+        // A note doesn't say a file's size or which upload it is, so another file with the same name (an edited one, sent anew) is told apart by those.
         const chat = `${botId}:${playerId}`;
-        const files = uploads.map((upload) => `${upload.name}:${upload.sizeBytes ?? ''}`).join('\n');
+        const files = uploads.map((upload, index) => `${upload.name}:${upload.sizeBytes ?? ''}:${attachments[index]?.sourceId ?? ''}`).join('\n');
         const lastFiles = (this.lastFiles ??= new Map());
-        const sameFiles = (lastFiles.get(chat) ?? files) === files;
+        const before = lastFiles.get(chat);
+        const sameFiles = (before?.files ?? files) === files;
         // Newest last; the oldest chat goes first, which only takes it back to comparing the text alone
         lastFiles.delete(chat);
-        lastFiles.set(chat, files);
+        lastFiles.set(chat, { files });
         if (lastFiles.size > MAX_LAST_FILES) lastFiles.delete(lastFiles.keys().next().value!);
         const alreadyKept =
             lastSaid?.sender === 'person' &&
@@ -648,6 +651,9 @@ export class DmReplyService extends BaseBehavior {
             if (!hooks.note && own !== '') memory.extractPersonalInfo(botId, playerId, own, DM_SPACE_NAME);
             filesKept = noted?.keep();
         }
+        // A try again while the files are still being put on the list waits for the same ids (the history has none yet)
+        const registering = filesKept ?? (sameFiles ? before?.kept : undefined);
+        if (registering) lastFiles.set(chat, { files, kept: registering });
         // A first message creates the memory after the uuid was set, so it starts as "temp-<id>": name it now, before
         // tools see it.
         if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
@@ -682,7 +688,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmFiles = uploads.length && !hooks.note
                 ? {
                       count: uploads.length,
-                      ids: filesKept ?? Promise.resolve(fileIdsInNotes(lastSaid?.message ?? '', uploads.length)),
+                      ids: filesKept ?? (registering ?? Promise.resolve([])).then((ids) => (ids.length ? ids : fileIdsInNotes(lastSaid?.message ?? '', uploads.length))),
                       ...(withoutForwardedMaterial(text) === text ? { own: true } : {}),
                   }
                 : undefined;

@@ -119,3 +119,15 @@ describe('the Brick knows which files its job has', () => {
         expect(computerJobsNote(ended({}), Date.now())).not.toContain('file of theirs');
     });
 });
+
+describe('which file a call gives first', () => {
+    it('gives what they attached before an older file the model names, picks a named one among several, and reaches another once the attached one has gone', async () => {
+        const { filesInOrder } = await import('../ai/ComputerFiles');
+        expect(filesInOrder(['f1'], ['f9'])).toEqual(['f1', 'f9']);
+        expect(filesInOrder(['f1', 'f2'], [])).toEqual(['f1', 'f2']);
+        expect(filesInOrder(['f1', 'f2'], ['f2'], new Set(['f1']))).toEqual(['f2']);
+        expect(filesInOrder(['f1', 'f2'], ['f2'])).toEqual(['f2', 'f1']);
+        expect(filesInOrder(['f1'], ['f9'], new Set(['f1']))).toEqual(['f9']);
+        expect(filesInOrder(['f1'], [], new Set(['f1']))).toEqual([]);
+    });
+});

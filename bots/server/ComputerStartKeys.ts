@@ -36,6 +36,8 @@ export interface StoredStartPayload {
     continues?: string;
     /** The short id of the chat file that goes with the job (`f12`), at most one. */
     files?: string[];
+    /** Set once these words were cleared to be sent (held against the person's own). A record without it, however it was taken up, is checked before it is sent. Never sent to Orbit. */
+    checked?: true;
 }
 
 /** What is kept for one ask: the key sent, when it was first sent (ms), and what it said. */
@@ -84,6 +86,7 @@ export function startPayloadOf(raw: unknown): StoredStartPayload | undefined {
         if (!Array.isArray(one.files) || one.files.length !== 1 || typeof one.files[0] !== 'string' || !/^f[1-9][0-9]{0,8}$/.test(one.files[0])) return undefined;
         out.files = [one.files[0]];
     }
+    if (one.checked === true) out.checked = true;
     return out;
 }
 
@@ -99,6 +102,8 @@ export interface StartKeyStore {
      * not take back a reservation another server may be using.
      */
     delete(scope: string, key: string, options?: { unlessRead?: boolean }): Promise<void>;
+    /** Marks the words kept under this key as cleared to be sent (`StoredStartPayload.checked`), leaving its life as it is. */
+    checked?(scope: string, key: string): Promise<void>;
     /**
      * Whether a shared store is expected to hold the keys of this server's asks (one is set up). A store that is expected and did not answer a claim means a key of this ask may
      * be held there that this process cannot see: nothing new is sent then. A server with no shared store at all (one machine, no Redis) has only its own memory. Taken as true when absent.
@@ -141,6 +146,21 @@ if ok and type(entry) == 'table' and entry.key == ARGV[1] then
   end
   redis.call('DEL', KEYS[1])
   redis.call('DEL', KEYS[2])
+  return 1
+end
+return 0
+`;
+
+/** Marks the words held under the key ARGV[1] as cleared to be sent, only while the store still holds exactly that key. Its life stays as it was. */
+export const CHECKED_START_KEY = `
+local held = redis.call('GET', KEYS[1])
+if not held then return 0 end
+local ok, entry = pcall(cjson.decode, held)
+if ok and type(entry) == 'table' and entry.key == ARGV[1] and type(entry.payload) == 'table' then
+  local left = redis.call('PTTL', KEYS[1])
+  if left < 1 then return 0 end
+  entry.payload.checked = true
+  redis.call('SET', KEYS[1], cjson.encode(entry), 'PX', left)
   return 1
 end
 return 0
@@ -208,6 +228,14 @@ export class RedisStartKeys implements StartKeyStore {
             return { key, at, ...(said ? { payload: said } : {}), ...(mine === undefined ? {} : { mine }) };
         } catch {
             return undefined;
+        }
+    }
+
+    async checked(scope: string, key: string): Promise<void> {
+        try {
+            await this.within(this.client().eval(CHECKED_START_KEY, { keys: [startKeyNameOf(scope)], arguments: [key] }));
+        } catch {
+            /* not marked: the words are checked again before they are sent again */
         }
     }
 

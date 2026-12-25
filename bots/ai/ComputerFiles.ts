@@ -9,6 +9,18 @@ export interface MessageFiles {
     ids: Promise<string[]>;
     /** They picked and sent these themselves: not a forward. */
     own?: boolean;
+    /** Those of them the computer has been given in this turn. */
+    given?: Set<string>;
+}
+
+/**
+ * The files one call may give the computer, the one to give first. What they attached goes before an older file the model names (it is what the message is about); among several attached, one the model
+ * names is picked. One already given this turn is not given again, so naming another file reaches it.
+ */
+export function filesInOrder(attached: readonly string[], named: readonly string[], given?: ReadonlySet<string>): string[] {
+    const fresh = attached.filter((ref) => !given?.has(ref));
+    const picked = named.find((ref) => fresh.includes(ref));
+    return [...new Set([...(picked ? [picked] : []), ...fresh, ...named])];
 }
 
 /** How long a start waits for Orbit to give a just-sent file its id. */

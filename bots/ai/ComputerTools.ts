@@ -16,7 +16,7 @@ import type { AdminApiService, CannotContinue } from '../server/AdminApiService'
 import { CANNOT_CONTINUE_NOTE, cannotContinue, cannotContinueSaid, NEW_JOB_OFFER_NOTE, newJobOfferSaid, RETIRED_NOTE, STALE_CONSENT_NOTE, START_REFUSAL_WORDS, startRefusalSaid, TRY_AGAIN_WORDS, WHICH_EARLIER_DATED_NOTE, WHICH_EARLIER_JOB_NOTE, whichEarlierDatedSaid, whichEarlierJobSaid } from './ComputerTryAgainWords';
 import { quotedTitles, whichDated } from './ComputerControlWords';
 import { computerControlNote, isComputerControlTool } from './ComputerControlTools';
-import { attachedIds, fileRefs, FILES_ARG, type MessageFiles } from './ComputerFiles';
+import { attachedIds, fileRefs, FILES_ARG, filesInOrder, type MessageFiles } from './ComputerFiles';
 import type { OrderCheck } from './ComputerOrderCheck';
 
 export const COMPUTER_TOOL = 'use_computer';
@@ -707,8 +707,7 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
     if (context.attached?.count && epochOf(context.startKeys) !== turn) return { started: false, success: false, note: OVERTAKEN_NOTE };
     // A job never starts without the file they just sent for it: that is how work gets done from the wrong one
     if (context.origin && (context.attached?.count ?? 0) > sentNow.length) return { started: false, success: false, note: FILE_NOT_ARRIVED_NOTE };
-    // What they attached goes first: it is what this message is about
-    const wanted = context.origin ? [...new Set([...sentNow, ...fileRefs(args.files)])] : [];
+    const wanted = context.origin ? filesInOrder(sentNow, fileRefs(args.files)) : [];
     const asked = askedOf(job, context.origin);
     const scope = `${context.botId}|${context.userId}`;
     const now = Date.now();
@@ -864,15 +863,23 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
             // A key whose words nobody holds (a record that had none) cannot be sent: whatever the person asks now is not what that key stands for. It stays open and is looked up on every ask.
             const firstWords = entry.payload;
             if (!firstWords) return { started: false, unknown: true, note: COULD_NOT_CHECK_NOTE };
-            // Before any new paid send, the model's words are held against theirs. Words already sent once were checked then. (It waits before the guards below, so they cover it)
-            if (context.asked && !priorSend) {
+            // Before any paid send, the model's words are held against theirs, unless these very words were cleared before. A record taken up from the store may never have been (the server that made
+            // it stopped while it was checking). (It waits before the guards below, so they cover it)
+            if (context.asked && !firstWords.checked) {
                 const also = firstWords.plan ? [firstWords.plan.app, firstWords.plan.appCannot].filter(Boolean).join(': ') : '';
                 const answer = await context.asked({ job: firstWords.title, ...(firstWords.brief ? { details: firstWords.brief } : {}), ...(also ? { also } : {}), files: firstWords.files ?? [], ...(alreadyMade ? { already: alreadyMade } : {}) }).catch(() => 'unchecked' as const);
                 if (answer !== 'yes') {
+                    // A key that may have gone out before stays and is looked up: only nothing new is sent under it
+                    if (priorSend) return { started: false, unknown: true, note: COULD_NOT_CHECK_NOTE };
                     await dropKey();
                     if (answer === 'unchecked') return { started: false, success: false, note: NOT_CHECKED_NOTE };
                     return alreadyMade ? secondRefused() : { started: false, success: false, note: NOT_ASKED_NOTE };
                 }
+            }
+            if (!firstWords.checked) {
+                entry.payload = { ...firstWords, checked: true };
+                // (no yield without a store: the send below follows at once, as callers beside this one rely on)
+                if (context.startKeyStore?.checked) await context.startKeyStore.checked(scope, startKey).catch(() => undefined);
             }
             // Right before the paid send, after the last await: a `try_again` beside this call may have asked the person (or be about to) since this call began. Nothing goes out in this turn after it
             // (no yield when nothing is pending: the check and the send below follow with no await between them)
@@ -1014,6 +1021,7 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
         }
         // The model is told which file the job really has, so it never says the computer has one it was not given
         if (!started.ok || looked !== undefined || resentEarlier || !context.origin) return answer;
+        for (const ref of entry.payload?.files ?? []) if (sentNow.includes(ref)) (context.attached!.given ??= new Set()).add(ref);
         return { ...answer, note: `${String(answer.note ?? '')} ${filesGiven(entry.payload?.files ?? [], wanted, sentNow.length, context.attached?.count ?? 0)}` };
     };
     entry.inflight = go().finally(() => {

@@ -16,7 +16,7 @@
  *  - An answer that did not come back whole is never told as done or as failed, and is not sent again.
  *  - No price, no count of time, no machine reaches the model or the chat.
  */
-import { attachedIds, fileRefs, FILES_ARG, type MessageFiles } from './ComputerFiles';
+import { attachedIds, fileRefs, FILES_ARG, filesInOrder, type MessageFiles } from './ComputerFiles';
 import type { OrderCheck } from './ComputerOrderCheck';
 import { FILE_NOT_ARRIVED_NOTE, NOT_ASKED_NOTE, NOT_CHECKED_NOTE } from './ComputerTools';
 import { randomUUID } from 'node:crypto';
@@ -723,10 +723,10 @@ async function control(name: string, args: Record<string, unknown>, context: Com
         case TELL_JOB_TOOL: {
             const message = cleanMessage(args.message);
             if (!message) return { error: 'Say what to tell the job.' };
-            // One file goes with a message: the one attached to the message being answered, else the one the model names
+            // One file goes with a message: one attached to the message being answered, else one the model names
             const sentNow = await attachedIds(context.attached);
             if ((context.attached?.count ?? 0) > sentNow.length) return { done: false, note: FILE_NOT_ARRIVED_NOTE };
-            const wanted = [...new Set([...sentNow, ...fileRefs(args.files)])];
+            const wanted = filesInOrder(sentNow, fileRefs(args.files), context.attached?.given);
             const file = wanted[0];
             // Every message to a job is held against their words, with a file or without: the job may already hold their files
             if (context.asked) {
@@ -736,6 +736,7 @@ async function control(name: string, args: Record<string, unknown>, context: Com
             return once(context, noteKey(job.id, message, args), async () => {
                 const answer = await acting({ action: 'note', jobId: job.id, text: message, ...(file ? { files: [{ ref: file }] } : {}) }, file ? `${message}|${file}` : message);
                 if (!answer.ok) return refused(reasonOf(answer), job, view);
+                if (file && sentNow.includes(file)) (context.attached!.given ??= new Set()).add(file);
                 // A note can be accepted during a hand-back transition. Only confirmed control
                 // warrants asking the person to give the screen back.
                 const current = answer.view ? jobsOf(answer.view).find((row) => row.id === job.id) : job;

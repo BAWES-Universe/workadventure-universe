@@ -150,6 +150,8 @@ async function main(): Promise<void> {
     console.log(`model: ${config.model}, the Brick's replies: ${config.maxTokens} tokens\n\ngroup   want got        sec tokens  what they typed`);
     const only = process.env.ORDER_CHECK_ONLY;
     const cases = [...hidden, ...orders, ...answers, ...filesAlone, ...fresh].filter((one) => !only || one.group === only || one.said.at(-1) === only);
+    // A mistyped filter runs nothing, and nothing run is nothing proven
+    if (cases.length === 0) throw new Error(`ORDER_CHECK_ONLY matches no case: ${only}`);
     const lines: string[] = [];
     const run = async (index: number): Promise<void> => {
         const one = cases[index];

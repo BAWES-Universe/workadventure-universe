@@ -4322,6 +4322,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 attachments: [
                     {
                         url,
+                        sourceId: content.url,
                         mimeType,
                         mediaType,
                         name: filename,

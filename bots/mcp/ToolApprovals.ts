@@ -191,6 +191,9 @@ interface Card {
     lineTitle?: string;
 }
 
+/** What the saved actions of the removed file cards carry as their tool's fingerprint. */
+const FILE_CARD_FINGERPRINTS = 'universe-computer-file-';
+
 const WAITING_RESULT = {
     status: 'waiting_for_ok',
     message:
@@ -583,6 +586,11 @@ export class ToolApprovals {
         // A card of a goal or task is in that goal's own conversation, and is tapped in the person's direct message all the same
         const own = action?.conversationKey === conversationKeyOf(roomId, nearby) || (!nearby && !!action && taskItemOf(action.conversationKey) !== null);
         if (!action || action.requesterKey !== person.uuid || !own) return null;
+        // A card that named a file of theirs (no longer made: a clear ask takes the file along) is never built or sent again, so its words reach nobody who joined the chat since
+        if (action.toolFingerprint.startsWith(FILE_CARD_FINGERPRINTS)) {
+            await this.tell(botId, roomId, person, 'That card is no longer used. Ask me again.');
+            return null;
+        }
         // A goal's card went to the person's own direct message only: a tap from any other room is not on this card
         if (!nearby && taskItemOf(action.conversationKey) !== null && this.deps.directRoomIs) {
             const theirs = person.matrixUserId ? await this.deps.directRoomIs(botId, roomId, person.matrixUserId).catch(() => false) : false;
