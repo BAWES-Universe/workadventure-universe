@@ -25,6 +25,8 @@ export interface BrickChange {
 
 /** What Delete asks on a Brick's page (game #1996), beside the words every Brick's question has. */
 export interface BrickDeleteAsk {
+    /** Opens the note it writes before it goes (universe-ux #145). Delete never waits for it. */
+    handover?: () => void;
     /** Until when Undo on the Bricks page gives it back, as a line. */
     undoLine: string;
     /** Its computer's files, offered for download before they go. None while it has none. */

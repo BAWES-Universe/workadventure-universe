@@ -35,6 +35,8 @@ export interface ConversationMessage {
     heard?: Heard;
     /** A reply of the bot made from a file review's notes (the person's own file material): a later reply that reads this line is made from them too, and is held back from a room someone joined. */
     fromReview?: boolean;
+    /** The system wrote it in the person's turn (about a card they tapped): these are not their words. */
+    fromSystem?: true;
 }
 
 export interface EmotionalWound {
@@ -167,8 +169,14 @@ export interface BotPlayerMemory {
     dmEventId?: string;
     /** When that message was written (its `origin_server_ts`). Runtime only. */
     dmEventTs?: number;
+    /** When that message reached the bot server, on its own clock (the earliest of those answered together). Unset for a line from the system. Runtime only. */
+    dmArrivedAt?: number;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
+    /** What they typed in this direct-message turn, for remember_how; unset for a line from the system. Runtime only. */
+    ownWords?: import('../ai/CorrectionTools').OwnWords;
+    /** How they like things done, as read for this turn (universe-ux #135). Runtime only. */
+    corrections?: import('../ai/CorrectionTools').Corrections | null;
     /**
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.
@@ -204,6 +212,8 @@ export interface BotPlayerMemory {
     /** Brick's controls of its computer jobs in this chat (see `ComputerControlTools`): the question it asked before cancelling or stopping, which only the person's next message can
      * answer, and this turn's controls, so a reply asked again never pauses, cancels or passes a message on twice. Runtime only. */
     computerControls?: import('../ai/ComputerControlTools').ControlState;
+    /** Whether "Shall I start?" about the night is being answered (universe-ux #135). */
+    overnightAsk?: import('../ai/overnightYes').OvernightAsk;
     /** "Try again" (piece 8): the ended job Orbit named for THIS turn, when the person asked to try it again (`ComputerTryAgain`); `use_computer` with `try_again` carries it on. Set fresh each turn. Runtime only. */
     computerRetry?: { id: string; title: string };
     /** The ended jobs the last "which job do you mean?" named, in its order, so the answer picks one by its number (see `ComputerToolContext.endedShown`). Runtime only. */

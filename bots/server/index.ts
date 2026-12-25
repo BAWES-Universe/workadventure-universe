@@ -9,6 +9,7 @@
  * - Handles graceful shutdown
  */
 
+import { HandoverWriter } from './BrickHandover';
 import "./instrument";
 import { installAxiosErrorRedaction } from "./redactAxiosErrors";
 
@@ -412,6 +413,7 @@ async function setupMatrix(): Promise<void> {
                 return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
             },
             readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId)),
+            ownChat: (brickId, userId) => dmReplyService.ownChat(brickId, userId),
             // The owner's Apps, used as their own chat would, a step that makes, sends or deletes asking on a card first
             apps: new TaskApps({
                 discover: (brickId) => aiService.appToolsOf(brickId),
@@ -467,6 +469,22 @@ if (isDevelopment) {
 
 /** How long shutdown waits for direct messages being answered. */
 const DM_SHUTDOWN_GRACE_MS = 8000;
+
+/** The handover note a Brick writes before it is deleted (universe-ux #145). Needs direct messages: that is where the chat is. */
+function handoverWriter(): HandoverWriter | undefined {
+    const replies = dmReplies;
+    if (!replies) return undefined;
+    return new HandoverWriter({
+        ai: aiService,
+        brick: async (brickId) => {
+            const config = await replies.getBotConfig(brickId);
+            if (!config || !config.brick) return null;
+            return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
+        },
+        ownChat: (brickId, userId) => replies.ownChat(brickId, userId),
+        admin: adminApiService,
+    });
+}
 
 // Graceful shutdown handler
 async function shutdown(signal: string) {
@@ -526,7 +544,7 @@ async function start() {
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
         await setupMatrix();
-        botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined });
+        botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined, handover: handoverWriter() });
 
         // Initialize bot manager
         await botManager.initialize();

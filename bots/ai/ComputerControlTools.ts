@@ -95,6 +95,8 @@ interface ControlAsk {
     titles: string[];
     /** The question reached the person (the reply that carries it was delivered). */
     told: boolean;
+    /** When it reached them, on the bot server's clock: only a message that arrived after it can answer it. */
+    toldAt?: number;
     /** A message of the person's came after it was told: this turn may answer it. */
     answerable: boolean;
     /** Only for a question a narrowed Stop put again (GPT's eighth note, D): the jobs of the original question this one leaves alone, by title (null: none), said after what was done. */
@@ -154,7 +156,7 @@ export function newControlState(): ControlState {
 }
 
 /** Words that end an answer being a plain yes: a no, a keep, a wait, a "but" (English and Arabic, as the people of the chat write). */
-const NEGATING = new Set([
+export const NEGATING = new Set([
     'no', 'not', 'nope', 'nah', 'dont', 'don', 'never', 'keep', 'leave', 'wait', 'hold', 'later', 'instead', 'but', 'however', 'actually', 'except', 'without', 'rather', 'undo', 'revert', 'nevermind', 'nvm',
     'لا', 'لأ', 'لاء', 'ما', 'مو', 'مش', 'بلاش', 'خله', 'خلها', 'خليه', 'خلي', 'خليها', 'استنى', 'انتظر', 'بعدين', 'لاحقا', 'بس', 'لكن', 'ابقي', 'ابقيه', 'اتركه', 'اترك',
 ]);
@@ -164,7 +166,7 @@ const YES_PAIRS = new Set(['go ahead', 'do it', 'cancel it', 'stop it', 'end it'
 const YES_MAX_WORDS = 12;
 
 /** The words of a message as plain tokens: lower case, no accents or Arabic marks, one letter for each Arabic alef, apostrophes dropped ("don't" is "dont"). */
-function tokensOf(text: string): string[] {
+export function tokensOf(text: string): string[] {
     return text
         .toLowerCase()
         .normalize('NFKD')
@@ -347,15 +349,17 @@ export function askNamedBy(message: string, ask: Pick<ControlAsk, 'kind' | 'titl
 /**
  * A new message from the person (not a reply asked again): a question that was delivered now has its answer in this message, and only in this one, and only when this message is a clear
  * yes; any other message ends it. A question that was never delivered was never asked and goes; this turn's controls start clean, and a control that began on an older message is abandoned.
+ * `sentAt`: when the message was sent (`sentAtOf`). Messages wait behind the reply being made, so one typed before the question arrived can be read after it: that one answers nothing,
+ * and neither does a message whose time is not known.
  */
-export function startControlTurn(state: ControlState | undefined, message?: string): void {
+export function startControlTurn(state: ControlState | undefined, message: string | undefined, sentAt: number | undefined): void {
     if (!state) return;
     state.turn += 1;
     state.said = typeof message === 'string' ? message : '';
     state.narrowed = undefined;
     const answered = new Set<string>();
     // A yes that names another action ("yes, pause it") is no answer to a question about ending a job (a job whose own title says "pause" is not an action: see `namesAnotherAction`)
-    const told = [...state.asks].filter(([, ask]) => ask.told && !ask.answerable);
+    const told = [...state.asks].filter(([, ask]) => ask.told && !ask.answerable && sentAt !== undefined && ask.toldAt !== undefined && sentAt > ask.toldAt);
     if (isClearYes(message, told.flatMap(([, ask]) => ask.titles)) && !namesAnotherAction(message as string, told.map(([, ask]) => ask))) {
         // One question was asked: a yes answers it. Several were asked in one reply (cancel this job, cancel that one): a yes answers ONE of them, and only when it names that one alone; a
         // bare yes, or one that names more than one, answers none, and every question ends (they are asked again, so the person says which)
@@ -826,7 +830,9 @@ function askFirst(context: ComputerControlContext, key: string, ask: Pick<Contro
         () => {
             // Only a question that is still the one on file counts as asked. One that a newer message ended while its reply was being delivered is NOT put back: the next message would answer
             // it after the reply to the in-between message (which may ask something else), and a plain yes could then end a job that was never asked about. It is asked again instead
-            if (context.state.asks.get(key) === entry) entry.told = true;
+            if (context.state.asks.get(key) !== entry) return;
+            entry.told = true;
+            entry.toldAt ??= Date.now();
         }
     );
 }

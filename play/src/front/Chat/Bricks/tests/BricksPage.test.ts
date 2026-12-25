@@ -103,6 +103,10 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         onIdentityChange: () => () => undefined,
         tapBrickItem: game.tapBrickItem,
         getMyMemory: () => Promise.resolve({ items: [] }),
+        getSharedFacts: () => Promise.resolve({ facts: [], declined: [] }),
+        getOvernight: () => Promise.resolve({ on: false, notes: [], notesAt: null }),
+        getHandovers: () => Promise.resolve({ handovers: [] }),
+        writeHandover: () => Promise.resolve({ did: ["Planned the picnic"], learned: [], open: [], goodbye: null }),
         getBrickFiles: () => Promise.resolve({}),
         getMyUsage: game.getMyUsage,
         getMyApps: game.getMyApps,
@@ -697,6 +701,7 @@ describe("the Bricks page (#1995)", () => {
                 "bot-page-group-apps",
                 "bot-page-group-goals",
                 "bot-page-group-memory",
+                "bot-page-group-shared-facts",
                 "bot-page-group-files",
                 "bot-page-group-access",
                 "bot-page-group-companion",
@@ -1087,10 +1092,18 @@ describe("the Bricks page (#1995)", () => {
             );
             // Nothing to download while it has no computer files
             expect(byId("brickDeleteFiles")).toBeNull();
+            // Its handover note is offered, and nothing is written until it is opened (ux #145)
+            expect(byId("brickDeleteHandover")?.textContent).toContain("What it did, learned and left open");
             expect(byId("brickDeleteUndoLine")?.textContent?.trim()).toMatch(
                 /^You can undo this until .+, on the Bricks page\.$/
             );
             expect(game.deleteMyBrick).not.toHaveBeenCalled();
+            // Reading the note leaves the question waiting underneath, and Skip comes back to it
+            await click("brickDeleteReadHandover");
+            expect(byId("brickHandover")?.textContent).toContain("Planned the picnic");
+            await click("brickHandoverSkip");
+            expect(byId("brickHandover")).toBeNull();
+            expect(byId("brickDeleteAsk")).not.toBeNull();
             // Keep puts the question away and deletes nothing
             await click("brickDeleteKeep");
             expect(byId("brickDeleteAsk")).toBeNull();

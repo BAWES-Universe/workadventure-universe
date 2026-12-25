@@ -83,6 +83,8 @@ export const BRICK_MADE_KEY = 'universe.brick_made';
  * `{ topic, ask, name, line, instructions }`. The game shows it as a card with "Make it" and "Not now".
  */
 export const BRICK_OFFER_KEY = 'universe.brick_offer';
+/** A Brick kept how its owner likes something done, with this answer (universe-ux #135): `{ id, text }`. */
+export const MEMORY_UPDATED_KEY = 'universe.memory_updated';
 /**
  * A guest's chat with the Brick for guests, brought along when they signed in (game #1997): `[{ from, text, at }]`, on one
  * message of the Brick in their own Brick's chat. The game draws each line as it was said and ends with the Brick's welcome.
@@ -196,6 +198,8 @@ export interface DmAccessResult {
     reason: string | null;
     user: { uuid: string; name: string | null; isGuest: boolean } | null;
 }
+
+const arrivalOf = (at: number | undefined): { arrivedAt?: number } => (at === undefined ? {} : { arrivedAt: at });
 
 /** Orbit could not be asked (down, erroring or not set up), as opposed to saying the person may not chat. */
 function accessCheckFailed(result: DmAccessResult): boolean {
@@ -2257,12 +2261,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return result;
     }
 
+    /** When each message reached this server (the router shows it here before it waits its turn). */
+    private readonly seenAt = new WeakMap<MatrixEvent, number>();
+
     /**
      * An event as the router takes it in, before it waits behind the earlier events of its room (CodeRabbit on db226c08): a join counts at once for who is in the room, so a
      * card meant for one person alone is not sent into a room someone has joined whose join is still queued. A leave counts only in its order (`onMembership`): until then the
      * one leaving is still taken as there, which can only keep a card back. Never throws.
      */
     seen(event: MatrixEvent): void {
+        if (event.type === 'm.room.message') this.seenAt.set(event, Date.now());
         if (event.type !== 'm.room.member' || typeof event.state_key !== 'string' || event.content?.membership !== 'join') return;
         this.roomMembers.get(event.room_id)?.add(event.state_key);
         for (const look of this.memberLooks.get(event.room_id) ?? []) look.set(event.state_key, true);
@@ -2916,6 +2924,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
                 // resting Brick that had none (`universe_no_ts`), has none: no clock (this try's, the inbox's arrival) may stand in for it, so a redelivery can never gain new spending permission
                 ...(typeof event.origin_server_ts === 'number' && event.unsigned?.universe_no_ts !== true ? { eventTs: event.origin_server_ts } : {}),
+                // When it was sent as far as this server knows (the inbox's intake, else the router's look): never a time made up later, so a "yes" typed before a question arrived is not its answer
+                ...arrivalOf(hooks?.arrived ?? this.seenAt.get(event)),
                 pointedArtifactIds,
                 // A starter tapped under a Brick's hello (#1995); a message that waited for a resting Brick is answered as typed
                 ...(content[STARTER_KEY] === STARTER_IDEAS && !catchUp ? { starter: STARTER_IDEAS } : {}),
@@ -3031,6 +3041,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 reply.roomLink = undefined;
                 reply.ideas = undefined;
                 reply.bricks = undefined;
+                reply.saveCorrection = undefined;
                 // The button to start a job afresh belongs to the answer that was held back: it goes with it
                 reply.newJob = undefined;
                 // What was kept and confirmed for the held-back answer (its words in the history, the jobs its lines named) is not done: the one line that went is kept instead
@@ -3106,6 +3117,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
             // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
             if (wordsEvent) await hooks?.answered?.(wordsEvent);
+            // "Memory updated" (universe-ux #135): the correction is kept once the answer is out, and the line shows only when it was. Never into a room someone else is in.
+            // Right after the words, so it sits under them and never hides a card (a card shows only while it is the newest message). A notice: it sends no sound or notification
+            const saved = wordsEvent && reply.saveCorrection && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? await reply.saveCorrection() : null;
+            if (saved && this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
+                const txnId = randomUUID();
+                const content = { msgtype: 'm.notice', body: 'Memory updated', [MEMORY_UPDATED_KEY]: { id: saved.id, text: saved.text } };
+                await out
+                    .sendMessage(botUserId, event.room_id, content, txnId)
+                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not say what bot ${botId} saved:`, error?.message ?? error));
+            }
             // The receipts of this reply's notes to the Universe team rode on that event: Orbit is told once, so it keeps them (a note whose
             // receipt never got out, the send suppressed or failed, is withdrawn by Orbit after 15 minutes, like Take it back)
             if (wordsEvent && reportsHere.length > 0) void reply.reportsDelivered?.();

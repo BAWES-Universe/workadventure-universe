@@ -10,7 +10,7 @@ import { REPORT_TOOL } from './ReportTools';
 import { FORGET_MEMORY_TOOL } from './MemoryTools';
 import { COMPUTER_TOOL } from './ComputerTools';
 import { COMPUTER_JOBS_TOOL } from './ComputerControlTools';
-import { CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
+import { CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, THINK_OVERNIGHT_TOOL } from './BrickTasks';
 import { instantSlugOf, isInstantTool } from './InstantTools';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { actionName, batchExtras, describeBatch, plainLabel, plainWords, readsAsWords, withoutProvider } from '../mcp/AppBatch';
@@ -144,6 +144,10 @@ const OWN_STEPS: Record<string, (args: Record<string, unknown>) => Omit<ToolStep
     [SET_BRIEFING_TOOL]: (args) => ({ doing: 'Setting a briefing', done: 'Set a briefing', detail: shown(args.text), group: 'set_briefing', kind: 'write' }),
     [SET_WATCH_TOOL]: (args) => ({ doing: 'Setting a watch', done: 'Set a watch', detail: shown(args.text), group: 'set_watch', kind: 'write' }),
     [SET_GOAL_TOOL]: (args) => ({ doing: 'Setting a goal', done: 'Set a goal', detail: shown(args.text), group: 'set_goal', kind: 'write' }),
+    [THINK_OVERNIGHT_TOOL]: (args) =>
+        args.on === false
+            ? { doing: 'Stopping the night reread', done: 'Stopped the night reread', group: 'think_overnight', kind: 'write' }
+            : { doing: 'Starting the night reread', done: 'Started the night reread', group: 'think_overnight', kind: 'write' },
     [CHANGE_TASK_TOOL]: (args) => {
         const [doing, done] =
             args.action === 'snooze' ? ['Snoozing a reminder', 'Snoozed a reminder'] : args.action === 'run_now' ? ['Running it now', 'Ran it now'] : args.action === 'cancel' ? ['Stopping it', 'Stopped it'] : args.action === 'pause' ? ['Pausing it', 'Paused it'] : args.action === 'resume' ? ['Resuming it', 'Resumed it'] : args.action === 'close' ? ['Closing it', 'Closed it'] : args.action === 'keep_going' ? ['Keeping it going', 'Kept it going'] : ['Changing it', 'Changed it'];
@@ -259,6 +263,10 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
         // "Forgot" while the memory is still there (game #2020)
         if (Array.isArray(r.forgotten) && r.forgotten.length === 0 && !r.error) {
             return { id, ok: false, noChange: true, done: 'Forgot nothing yet', note: r.unclear === true ? 'Asked which one. Nothing forgotten yet' : 'Nothing was forgotten' };
+        }
+        // Going over chats at night that only asked: the step must not read "Started the night reread" when nothing started
+        if (name === THINK_OVERNIGHT_TOOL && r.on === false && r.asking === true) {
+            return { id, ok: false, noChange: true, done: 'Asked before starting', note: 'Nothing started yet' };
         }
         // A note to the Universe team that did not go (the day's limit, Orbit away, enough for one reply): never "Sent" (mock "Brick reports inbox")
         if (r.sent === false && r.uncertain === true) return { id, ok: false, unknown: true, note: 'Not confirmed' };

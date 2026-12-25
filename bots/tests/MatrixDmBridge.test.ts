@@ -185,6 +185,22 @@ describe('MatrixDmBridge', () => {
     });
 
     // Sentry on #2114: an event that fails before anything is paid for goes back to the inbox, and its second try in the same process must be handled, not taken for a repeat
+    it('tells the reply when the message reached this server, and no time when that is not known', async () => {
+        await bridge.onEvent(invite());
+        const now = vi.spyOn(Date, 'now').mockReturnValue(5_000);
+        const seen = message('yes');
+        bridge.seen(seen);
+        now.mockReturnValue(9_000);
+        await bridge.onEvent(seen);
+        expect(deps.reply.mock.calls.at(-1)![4]).toMatchObject({ arrivedAt: 5_000 });
+        // The inbox's own intake time wins: it is kept when another try or another server answers it
+        await bridge.onEvent(message('again'), { paid: async () => undefined, arrived: 4_000 });
+        expect(deps.reply.mock.calls.at(-1)![4]).toMatchObject({ arrivedAt: 4_000 });
+        await bridge.onEvent(message('never seen'));
+        expect(deps.reply.mock.calls.at(-1)![4]).not.toHaveProperty('arrivedAt');
+        now.mockRestore();
+    });
+
     it('answers a message again that threw before anything was paid for, when the inbox hands it out again in the same process', async () => {
         await bridge.onEvent(invite());
         deps.reply.mockResolvedValue({ text: 'hello back', media: [] } as never);

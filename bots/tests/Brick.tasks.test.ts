@@ -22,6 +22,7 @@ import { localToInstant, sayMoment, sayNow, timeOfDayOf } from '../ai/BrickTime'
 import {
     CHANGE_TASK_TOOL,
     KEEP_WORKDAYS_TOOL,
+    THINK_OVERNIGHT_TOOL,
     MY_TASKS_TOOL,
     SET_BRIEFING_TOOL,
     SET_GOAL_TOOL,
@@ -133,8 +134,8 @@ describe('time, on the person’s own clock', () => {
 });
 
 describe('who has the reminder tools', () => {
-    it('are seven tools, with names nothing else answers to', () => {
-        const names = [SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, MY_TASKS_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL];
+    it('are eight tools, with names nothing else answers to', () => {
+        const names = [SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, MY_TASKS_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, THINK_OVERNIGHT_TOOL];
         expect(taskToolDefinitions().map((tool) => tool.function.name)).toEqual(names);
         expect(names.every(isTaskTool)).toBe(true);
         expect(isTaskTool('make_brick')).toBe(false);

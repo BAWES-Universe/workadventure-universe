@@ -177,7 +177,7 @@ function readResult(args: Record<string, unknown>, kind: DueRun['kind']): { ok: 
 
 // --- what the model is told -----------------------------------------------------------------------------------------------------------
 
-const KIND_WORDS: Record<DueRun['kind'], string> = { reminder: 'reminder', schedule: 'briefing', watch: 'watch', goal: 'goal' };
+const KIND_WORDS: Record<DueRun['kind'], string> = { reminder: 'reminder', schedule: 'briefing', watch: 'watch', goal: 'goal', dream: 'night reread' };
 
 /** The time on the owner's clock, for the model: "Thu, Nov 12, 2026, 9:00 AM (Asia/Kuwait)". */
 export function clockWords(at: Date, timeZone: string): string {

@@ -15,6 +15,8 @@ import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, Voic
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
 import { brickLimitFrom } from '../ai/BrickLimit';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
+import type { SharedFacts } from '../ai/SharedFactTools';
+import type { Corrections } from '../ai/CorrectionTools';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
@@ -1034,6 +1036,14 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
     assignment?: number;
 };
 
+/** The handover note a Brick was made from, when Orbit sends one with its facts. */
+function startedFromOf(value: unknown): Pick<SharedFacts, 'startedFrom'> {
+    const { name, did, learned, open } = (value ?? {}) as Record<string, unknown>;
+    if (typeof name !== 'string' || !name.trim()) return {};
+    const lines = (list: unknown): string[] => (Array.isArray(list) ? list.filter((line): line is string => typeof line === 'string' && line.trim() !== '') : []);
+    return { startedFrom: { name, did: lines(did), learned: lines(learned), open: lines(open) } };
+}
+
 export class AdminApiService {
     private adminApiUrl: string;
     // Cache for room metadata (room URL -> metadata, cached for 5 minutes)
@@ -1626,6 +1636,70 @@ export class AdminApiService {
         return typeof response.data?.confirmed === 'number' ? response.data.confirmed : 0;
     }
 
+    /**
+     * What this person saved for all their Bricks (universe-ux #135), read through the Brick they are talking to. Orbit answers only
+     * for the owner of that Brick: null for anyone else and for a room bot (404).
+     */
+    async sharedFactsFor(viaBotId: string, userId: string): Promise<SharedFacts | null> {
+        const response = await this.brickCall<{ facts?: unknown; startedFrom?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/shared-facts`, undefined, { userId }).catch((error: unknown) => {
+            if (axios.isAxiosError(error) && error.response?.status === 404) return null;
+            throw error;
+        });
+        if (!response) return null;
+        const facts = Array.isArray(response.data?.facts) ? response.data.facts : [];
+        return {
+            facts: facts.flatMap((one: unknown) => {
+                const { id, text } = (one ?? {}) as { id?: unknown; text?: unknown };
+                return typeof id === 'string' && typeof text === 'string' && text.trim() ? [{ id, text }] : [];
+            }),
+            ...startedFromOf(response.data?.startedFrom),
+        };
+    }
+
+    /**
+     * How the owner of this Brick likes things done (universe-ux #135). Orbit answers only for the owner: null for anyone else, for a
+     * room bot and from an Orbit that does not keep them (404).
+     */
+    async correctionsFor(viaBotId: string, userId: string): Promise<Corrections | null> {
+        const response = await this.brickCall<{ learn?: unknown; items?: unknown; dropped?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/corrections`, undefined, { userId }).catch((error: unknown) => {
+            if (axios.isAxiosError(error) && error.response?.status === 404) return null;
+            throw error;
+        });
+        if (!response) return null;
+        const items = Array.isArray(response.data?.items) ? response.data.items : [];
+        const dropped = Array.isArray(response.data?.dropped) ? response.data.dropped : [];
+        return {
+            learn: response.data?.learn === true,
+            items: items.flatMap((one: unknown) => {
+                const { id, text, saidAt } = (one ?? {}) as { id?: unknown; text?: unknown; saidAt?: unknown };
+                return typeof id === 'string' && typeof text === 'string' && text.trim() && typeof saidAt === 'number' ? [{ id, text, saidAt }] : [];
+            }),
+            dropped: dropped.filter((at: unknown): at is number => typeof at === 'number'),
+        };
+    }
+
+    /** Keeps one with the answer. Null when Orbit would not keep it: switched off, refused or not their Brick. */
+    async saveCorrection(viaBotId: string, userId: string, correction: { text: string; saidAt: number; alsoSaidAt?: number[]; replaces?: string }): Promise<{ id: string; text: string } | null> {
+        const response = await this.brickCall<{ item?: unknown }>('post', `api/bots/${encodeURIComponent(viaBotId)}/corrections`, { userId, ...correction }).catch((error: unknown) => {
+            if (axios.isAxiosError(error) && [404, 409, 422].includes(error.response?.status ?? 0)) return null;
+            throw error;
+        });
+        const { id, text } = (response?.data?.item ?? {}) as { id?: unknown; text?: unknown };
+        return typeof id === 'string' && typeof text === 'string' ? { id, text } : null;
+    }
+
+    /** The owner asked their Brick to drop one. False when it is not in their list. Throws when Orbit cannot be reached. */
+    async forgetCorrection(viaBotId: string, userId: string, correctionId: string): Promise<boolean> {
+        const response = await this.brickCall<{ forgotten?: unknown }>('delete', `api/bots/${encodeURIComponent(viaBotId)}/corrections/${encodeURIComponent(correctionId)}`, undefined, { userId });
+        return response.data?.forgotten === true;
+    }
+
+    /** The owner asked their Brick to forget one of those. False when it is not in their list. Throws when Orbit cannot be reached. */
+    async forgetSharedFact(viaBotId: string, userId: string, factId: string): Promise<boolean> {
+        const response = await this.brickCall<{ forgotten?: unknown }>('delete', `api/bots/${encodeURIComponent(viaBotId)}/shared-facts/${encodeURIComponent(factId)}`, undefined, { userId });
+        return response.data?.forgotten === true;
+    }
+
     /** May the suggestion for this topic be shown now? Orbit says yes once per person and topic, on every device (#1996). */
     async claimBrickOffer(viaBotId: string, userId: string, topic: string): Promise<{ show: boolean; topic: string }> {
         const response = await this.brickCall<{ show?: unknown; topic?: unknown }>('post', `api/bots/${encodeURIComponent(viaBotId)}/brick-offers`, { userId, topic });
@@ -1711,6 +1785,11 @@ export class AdminApiService {
      * One call to Orbit's goals and tasks routes for the owner of a Brick (game #2002). Orbit's own refusals (not the owner, too many,
      * a time that passed, no time zone kept) come back as an answer the Brick can say plainly; anything else (Orbit down, an error) throws.
      */
+    /** Turns "Go over our chats at night" on or off for the owner who asks in their Brick's chat (universe-ux #135). */
+    async setOvernight(viaBotId: string, userId: string, on: boolean, timeZone?: string | null): Promise<ItemAnswer<{ on: boolean }>> {
+        return this.itemCall<{ on: boolean }>('post', `api/bots/${encodeURIComponent(viaBotId)}/overnight`, { userId, on, ...(timeZone ? { timeZone } : {}) });
+    }
+
     private async itemCall<T extends object>(method: 'get' | 'post' | 'put' | 'patch', path: string, body?: unknown, params?: Record<string, string>): Promise<ItemAnswer<T>> {
         try {
             const response = await this.brickCall<T>(method, path, body, params);
@@ -1812,7 +1891,15 @@ export class AdminApiService {
      * be asked: nothing is lost, the runs are handed out again.
      */
     async claimDueItems(kinds: readonly DueRun['kind'][]): Promise<{ runs: DueRun[]; held: HeldNotice[]; failed: FailedNotice[] }> {
-        const response = await this.brickCall<{ runs?: unknown; held?: unknown; failed?: unknown }>('post', 'api/bricks/items/due', { kinds });
+        const claim = (asked: readonly DueRun['kind'][]) => this.brickCall<{ runs?: unknown; held?: unknown; failed?: unknown }>('post', 'api/bricks/items/due', { kinds: asked });
+        let response;
+        try {
+            response = await claim(kinds);
+        } catch (error) {
+            // An Orbit from before nights refuses the whole ask over a kind it does not know: ask for the rest, so nothing else waits on it
+            if ((error as { response?: { status?: number } })?.response?.status !== 400 || !kinds.includes('dream')) throw error;
+            response = await claim(kinds.filter((kind) => kind !== 'dream'));
+        }
         const runs = Array.isArray(response.data?.runs) ? response.data.runs : [];
         const held = Array.isArray(response.data?.held) ? response.data.held : [];
         // An Orbit from before has no `failed`: none

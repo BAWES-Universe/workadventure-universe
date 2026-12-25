@@ -10,6 +10,7 @@
  */
 import { randomUUID } from 'crypto';
 import type { AdminApiService, BrickItemView, ItemAnswer, ItemRefused } from '../server/AdminApiService';
+import { mayStartOvernight, startQuestion, type OvernightAsk } from './overnightYes';
 import { isTimeZone, localToInstant, sayMoment, sayNow, timeOfDayOf } from './BrickTime';
 
 export const SET_REMINDER_TOOL = 'set_reminder';
@@ -19,7 +20,9 @@ export const KEEP_WORKDAYS_TOOL = 'keep_workdays';
 export const SET_BRIEFING_TOOL = 'set_briefing';
 export const SET_WATCH_TOOL = 'set_watch';
 export const SET_GOAL_TOOL = 'set_goal';
-export const TASK_TOOL_NAMES: readonly string[] = [SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, MY_TASKS_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL];
+/** "Go over our chats at night" (universe-ux #135): the Brick explains it, asks, and starts it only on a yes. */
+export const THINK_OVERNIGHT_TOOL = 'think_overnight';
+export const TASK_TOOL_NAMES: readonly string[] = [SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, MY_TASKS_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, THINK_OVERNIGHT_TOOL];
 
 export const isTaskTool = (name: string): boolean => TASK_TOOL_NAMES.includes(name);
 
@@ -40,8 +43,9 @@ const TEXT_MAX = 2000;
 const CONDITION_MAX = 1000;
 const HOURS_MAX = 24 * 30;
 
-export function taskToolDefinitions(): ToolDefinition[] {
-    return [
+/** `overnight` false: Orbit has no route for it yet, so it is not offered. */
+export function taskToolDefinitions(overnight = true): ToolDefinition[] {
+    const all: ToolDefinition[] = [
         {
             type: 'function',
             function: {
@@ -178,14 +182,30 @@ export function taskToolDefinitions(): ToolDefinition[] {
                 },
             },
         },
+        {
+            type: 'function',
+            function: {
+                name: THINK_OVERNIGHT_TOOL,
+                description:
+                    'Start or stop going over your chats with them at night. When they ask you to think about your chats overnight, call it with on true BEFORE you answer: nothing starts, and a fixed line under your reply explains it and asks "Shall I start?". Never ask that yourself. ' +
+                    'Call it with on true once more when they answer yes; it starts only on their plain yes. Call it with on false as soon as they ask you to stop.',
+                parameters: {
+                    type: 'object',
+                    properties: { on: { type: 'boolean', description: 'true to ask and, after their yes, to start; false to stop.' } },
+                    required: ['on'],
+                },
+            },
+        },
     ];
+    return overnight ? all : all.filter((tool) => tool.function.name !== THINK_OVERNIGHT_TOOL);
 }
 
 /** What a Brick that has these tools is told with its instructions. Pure. */
-export function taskToolsNote(settings: TaskSettings, now: number): string {
+export function taskToolsNote(settings: TaskSettings, now: number, overnight = true): string {
     const lines = [
         'What you keep for this person: when they ask, you set a reminder (set_reminder: your fixed words at a time), a briefing (set_briefing: you bring them something on a schedule), a watch (set_watch: you check something and speak only when their condition is met) or a goal (set_goal: you work toward an outcome and speak only when something changed or you need them). ' +
-            'You see what you keep for them with my_tasks, and snooze, pause, resume, change or cancel one with change_task. You set nothing they did not ask for, and never set one on your own idea.',
+            'You see what you keep for them with my_tasks, and snooze, pause, resume, change or cancel one with change_task. You set nothing they did not ask for, and never set one on your own idea. ' +
+            (overnight ? 'To go over your chats with them at night, or to stop doing that, use think_overnight: it puts the explanation and the question under your reply, and it starts only after their yes.' : ''),
     ];
     lines.push(
         settings.timeZone
@@ -285,12 +305,19 @@ async function askSettings(admin: Pick<AdminApiService, 'brickItemSettings' | 'i
 
 // --- the tools --------------------------------------------------------------------------------------------------------------------------
 
+/** The yes for going over chats at night (see `overnightYes`), and the reply's fixed line: `onTold` runs once that reply reached them. */
+export interface OvernightControl {
+    state: OvernightAsk;
+    say?: (line: string, onTold: () => void) => void;
+}
+
 export interface TaskToolContext {
-    admin: Pick<AdminApiService, 'brickItemSettings' | 'keepBrickWorkdays' | 'setBrickItem' | 'listBrickItems' | 'changeBrickItem' | 'isConfigured'>;
+    admin: Pick<AdminApiService, 'brickItemSettings' | 'keepBrickWorkdays' | 'setBrickItem' | 'listBrickItems' | 'changeBrickItem' | 'setOvernight' | 'isConfigured'>;
     /** The Brick that asks, and the person it belongs to (their game uuid). */
     botId: string;
     userId: string;
     now?: () => number;
+    overnight?: OvernightControl;
 }
 
 const text = (value: unknown, max: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -416,6 +443,25 @@ const JUST_SET_MS = 60_000;
 const runKeys = new Map<string, { key: string; at: number }>();
 const RUN_KEY_MS = 120_000;
 
+/** Puts the question under the reply and marks it asked once that reply reached them. Without a way to, nothing is asked. */
+function askToStart(overnight: OvernightControl | undefined): Record<string, unknown> {
+    if (!overnight?.say) return { on: false, asking: true, note: 'Not started, and it cannot be asked for in this reply. Tell them it is not on and to ask again in a moment.' };
+    const { state } = overnight;
+    const turn = state.turn;
+    // A newer message read while this reply was still on its way ended the question: it does not count as asked then
+    overnight.say(startQuestion(state.said), () => {
+        if (state.turn === turn) state.toldAt ??= Date.now();
+    });
+    return {
+        on: false,
+        asking: true,
+        note:
+            'Not started. A fixed line under your reply explains what this does and asks "Shall I start?": do not repeat it, say a few words at most. ' +
+            (state.answering ? 'Their last message was not a plain yes: ask them to reply with just "yes" or "نعم". ' : '') +
+            'If they write in a language other than English or Arabic, say what the line says in their language and ask them to reply with just "yes".',
+    };
+}
+
 /** Runs one of the four tools. Never throws: the model is told in plain words what happened. */
 export async function runTaskTool(name: string, args: Record<string, unknown>, context: TaskToolContext): Promise<Record<string, unknown>> {
     const now = (context.now ?? Date.now)();
@@ -441,6 +487,19 @@ export async function runTaskTool(name: string, args: Record<string, unknown>, c
             }
             case CHANGE_TASK_TOOL:
                 return await changeTask(args, settings, context, now);
+            case THINK_OVERNIGHT_TOOL: {
+                if (typeof args.on !== 'boolean') return { error: 'Say whether to start (true) or stop (false).' };
+                const state = context.overnight?.state;
+                const started = { on: true, note: 'Started. Say so in one short line: the notes will be on your page, and "stop" turns it off.' };
+                if (args.on) {
+                    if (state && state.startedTurn === state.turn) return started;
+                    if (!state || !mayStartOvernight(state)) return askToStart(context.overnight);
+                }
+                const answer = await context.admin.setOvernight(context.botId, context.userId, args.on, settings.timeZone);
+                if (refused(answer)) return refusal(answer);
+                if (state) state.startedTurn = answer.on ? state.turn : undefined;
+                return answer.on ? started : { on: false, note: 'Stopped. Say so in one short line.' };
+            }
             case KEEP_WORKDAYS_TOOL: {
                 const days = Array.isArray(args.days) ? [...new Set(args.days.map((day) => DAY_NAMES.indexOf(String(day).toLowerCase().slice(0, 3))))] : [];
                 if (days.length === 0 || days.includes(-1)) return { error: 'Name the days they work, like ["sun","mon","tue","wed","thu"].' };

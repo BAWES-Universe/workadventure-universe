@@ -93,7 +93,8 @@ function chat(admin: ReturnType<typeof door>['admin'], state: ControlState = new
         /** The person writes again (a clear yes unless they say otherwise): a new reply, with its own queue. */
         nextMessage: (said = 'Yes') => {
             queue = new ConfirmationQueue();
-            startControlTurn(state, said);
+            // Sent after whatever reached them before this
+            startControlTurn(state, said, Date.now() + 1);
         },
         /** The same reply asked again (a retry): a new queue, and nothing about the turn changes. */
         retry: () => {
@@ -288,6 +289,24 @@ describe('cancel one job: Brick always asks first, and only the person\'s next m
         await c.run(CANCEL_JOB_TOOL);
         expect(orbit.acted()).toEqual([]);
         expect(await c.deliver()).toEqual([lineOf(CONTROL_WORDS.askCancel, 'Visa form')]);
+    });
+
+    it.each([
+        ['cancel', CANCEL_JOB_TOOL],
+        ['stop', STOP_COMPUTER_TOOL],
+    ])('a yes typed while Brick was still answering never confirms a %s, even when it is read after the question arrived', async (_kind, tool) => {
+        const orbit = door(viewOf(working()));
+        const c = chat(orbit.admin);
+        let now = 1_000;
+        const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+        await c.run(tool);
+        const typedWhileAnswering = now + 1;
+        now += 10;
+        await c.deliver();
+        startControlTurn(c.state, 'Yes', typedWhileAnswering);
+        await c.run(tool);
+        expect(orbit.acted()).toEqual([]);
+        clock.mockRestore();
     });
 
     it('a reply asked again (a retry of the same turn) only repeats the question; and the question is answerable only in the very next message', async () => {
@@ -798,7 +817,7 @@ describe('stop everything: always asks, naming every job, and ends exactly those
             orbit.admin.controlComputerJobs.mockImplementation(async (bot: string, user: string, ask: ComputerControlAsk) => {
                 const answer = await original(bot, user, ask);
                 // they write "No, wait" while the first cancel is on its way
-                if (ask.action === 'cancel' && ++cancels === 1) startControlTurn(c.state, 'No, wait');
+                if (ask.action === 'cancel' && ++cancels === 1) startControlTurn(c.state, 'No, wait', Date.now() + 1);
                 return answer;
             });
             c.nextMessage('Yes, cancel Taxi booking and Hotel booking');
@@ -851,7 +870,7 @@ describe('stop everything: always asks, naming every job, and ends exactly those
             let cancels = 0;
             cut.orbit.admin.controlComputerJobs.mockImplementation(async (bot: string, user: string, ask: ComputerControlAsk) => {
                 const answer = await original(bot, user, ask);
-                if (ask.action === 'cancel' && ++cancels === 1) startControlTurn(cut.c.state, 'No, wait');
+                if (ask.action === 'cancel' && ++cancels === 1) startControlTurn(cut.c.state, 'No, wait', Date.now() + 1);
                 return answer;
             });
             cut.c.nextMessage('Yes, cancel Taxi booking and Hotel booking');
@@ -1320,12 +1339,33 @@ describe('in the chat (AIService)', () => {
         await turn('cancel the visa');
         await ai.runComputerControlCall(CANCEL_JOB_TOOL, {}, { botId: BRICK, playerId: 1 });
         const queue = memory.computerConfirmations as ConfirmationQueue;
+        const typedBefore = Date.now() - 1;
         queue.tell();
         await queue.deliver('$e');
         const cancels = () => controlComputerJobs.mock.calls.filter((call) => (call[2] as ComputerControlAsk).action === 'cancel');
         await turn('cancel the visa', true);
         await ai.runComputerControlCall(CANCEL_JOB_TOOL, {}, { botId: BRICK, playerId: 1 });
         expect(cancels()).toHaveLength(0);
+        // A yes typed before the question arrived, read after it: nothing ends, and it is asked again
+        memory.dmArrivedAt = typedBefore;
+        memory.dmEventTs = typedBefore;
+        await turn('yes');
+        await ai.runComputerControlCall(CANCEL_JOB_TOOL, {}, { botId: BRICK, playerId: 1 });
+        expect(cancels()).toHaveLength(0);
+        const again = memory.computerConfirmations as ConfirmationQueue;
+        again.tell();
+        await again.deliver('$e2');
+        memory.dmArrivedAt = Date.now() + 1;
+        // Matrix handed it over late: it arrived after the question and was written before it
+        memory.dmEventTs = typedBefore;
+        await turn('yes');
+        await ai.runComputerControlCall(CANCEL_JOB_TOOL, {}, { botId: BRICK, playerId: 1 });
+        expect(cancels()).toHaveLength(0);
+        const third = memory.computerConfirmations as ConfirmationQueue;
+        third.tell();
+        await third.deliver('$e3');
+        memory.dmArrivedAt = Date.now() + 1;
+        memory.dmEventTs = Date.now() + 1;
         await turn('yes');
         await ai.runComputerControlCall(CANCEL_JOB_TOOL, {}, { botId: BRICK, playerId: 1 });
         expect(cancels()).toHaveLength(1);
