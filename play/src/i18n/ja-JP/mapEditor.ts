@@ -435,6 +435,29 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         searchLabel: "ルームを検索",
         searchPlaceholder: "ルーム名 ...",
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "キーが拒否されました",
+                    keyRefusedAt: "{time} にキーが拒否されました",
+                    keyRefusedSince: "キーが拒否されました · {time} から",
+                    keyWorking: "動作中 · できること {count} 件",
+                    keyWorkingNoList: "動作中",
+                    keyNotChecked: "キー未確認 · できること {count} 件",
+                    keyPressTest: "「Test server」を押してキーを確認してください。",
+                    keyCantTell:
+                        "{server} は誰にでも一覧を見せるため、キーが正しいかはまだ分かりません。{bot} が使うと分かります。",
+                    untilKeyReplaced: "キーを入れ替えるまで、{bot} は {server} なしで答え、必要な人にはそう伝えます。",
+                    keyDidntWork:
+                        "{server} がこのキーを受け付けませんでした。もう一度コピーしてお試しください。以前のキーは保存されたままです。",
+                    keyOnAppPage: "「Apps」のアプリのページで入れ替えてください。",
+                    replaceKey: "キーを入れ替える",
+                    headersForNewAddress: "アドレスが変わったため、追加ヘッダーを入力し直すか、削除してください。",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;

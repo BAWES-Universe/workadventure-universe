@@ -617,6 +617,15 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "Jano ty wiźiš toś tu kórtku. {bot} słuša tebje.",
         close: "Zacyniś",
     },
+    toolSignIn: {
+        titleKeyOne: "{name} jo kluc wótpokazał",
+        titleKeyMany: "Nałoženja, kenž su kluc wótpokazali: {count}",
+        titleMixedMany: "Nałoženja, kenž trjebaju waš póglěd: {count}",
+        lineKeyOne: "Wót {time}. {bot} wótegrona bźez {name}, až se kluc njewuměnijo.",
+        lineKeyMany: "{bot} wótegrona bźez nich, až se kluce njewuměniju.",
+        lineMixedMany: "{bot} wótegrona bźez nich, až se njeporěźiju.",
+        rowKeyBack: "{name} zasej funkcioněrujo",
+    },
 };
 
 export default chat;

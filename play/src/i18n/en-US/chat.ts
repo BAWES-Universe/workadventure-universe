@@ -1013,6 +1013,13 @@ const chat: BaseTranslation = {
         blocked: "Couldn't open the sign-in window. Allow pop-ups and try again.",
         keyFormFailed: "Couldn't open the key form. Try again.",
         onlyYou: "Only you see this card. You can manage {bot}.",
+        titleKeyOne: "{name:string} refused the key",
+        titleKeyMany: "{count:number} Apps refused their keys",
+        titleMixedMany: "{count:number} Apps need your attention",
+        lineKeyOne: "Since {time:string}. {bot:string} answers without {name:string} until the key is replaced.",
+        lineKeyMany: "{bot:string} answers without them until the keys are replaced.",
+        lineMixedMany: "{bot:string} answers without them until they're fixed.",
+        rowKeyBack: "{name:string} is working again",
         close: "Close",
     },
     githubAccess: {

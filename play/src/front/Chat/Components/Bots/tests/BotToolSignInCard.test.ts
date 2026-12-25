@@ -24,6 +24,14 @@ vi.mock("../../../../../i18n/i18n-svelte", async () => {
         keyFormFailed: () => "Couldn't open the key form. Try again.",
         onlyYou: ({ bot }: { bot: string }) => `Only you see this card. You can manage ${bot}.`,
         close: () => "Close",
+        titleKeyOne: ({ name }: { name: string }) => `${name} refused the key`,
+        titleKeyMany: ({ count }: { count: number }) => `${count} Apps refused their keys`,
+        titleMixedMany: ({ count }: { count: number }) => `${count} Apps need your attention`,
+        lineKeyOne: ({ time, bot, name }: { time: string; bot: string; name: string }) =>
+            `Since ${time}. ${bot} answers without ${name} until the key is replaced.`,
+        lineKeyMany: ({ bot }: { bot: string }) => `${bot} answers without them until the keys are replaced.`,
+        lineMixedMany: ({ bot }: { bot: string }) => `${bot} answers without them until they're fixed.`,
+        rowKeyBack: ({ name }: { name: string }) => `${name} is working again`,
     };
     return { default: readable({ chat: { toolSignIn } }), locale: readable("en-US") };
 });
@@ -170,6 +178,10 @@ describe("the Reconnect card for a tool whose sign-in expired (#1819)", () => {
     it("sends a key or token to the bot's page, where it is pasted", async () => {
         await show(card(ATTIO));
         expect(byId("botToolSignInReconnect")?.textContent).toContain("Paste a new Attio key");
+        // A pasted key was refused: nothing on the card calls it a sign-in
+        expect(text()).toContain("Attio refused the key");
+        expect(text()).toContain("until the key is replaced.");
+        expect(text()).not.toContain("signing in");
         byId("botToolSignInReconnect")?.click();
         expect(openBotPage).toHaveBeenCalledWith("b-1");
         expect(reconnectBotServer).not.toHaveBeenCalled();
@@ -206,8 +218,8 @@ describe("the Reconnect card for a tool whose sign-in expired (#1819)", () => {
 
     it("lists two connections as one quiet row each, with no second main button", async () => {
         await show(card(TAVILY, ATTIO));
-        expect(text()).toContain("2 Apps need signing in again");
-        expect(text()).toContain("Tavily Researcher answers without them until they're reconnected.");
+        expect(text()).toContain("2 Apps need your attention");
+        expect(text()).toContain("Tavily Researcher answers without them until they're fixed.");
         const rows = [...target.querySelectorAll("[data-testid=botToolSignInRow]")];
         expect(rows.map((row) => row.textContent?.replace(/\s+/g, " ").trim().split(" Since")[0])).toEqual([
             "Reconnect Tavily",
@@ -219,7 +231,7 @@ describe("the Reconnect card for a tool whose sign-in expired (#1819)", () => {
     it("leaves a connection off the card when Orbit says it is fine now, and closes when none is left", async () => {
         getBotMcpServers.mockResolvedValue(lostOnOrbit("srv-2"));
         await show(card(TAVILY, ATTIO));
-        await vi.waitFor(() => expect(text()).toContain("Attio needs signing in again"));
+        await vi.waitFor(() => expect(text()).toContain("Attio refused the key"));
         expect(text()).not.toContain("Tavily needs");
         shown?.$destroy();
         getBotMcpServers.mockResolvedValue(lostOnOrbit());

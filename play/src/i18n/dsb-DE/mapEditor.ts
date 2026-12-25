@@ -196,6 +196,31 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             },
         },
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "Kluc wótpokazany",
+                    keyRefusedAt: "Kluc wótpokazany {time}",
+                    keyRefusedSince: "Kluc wótpokazany · wót {time}",
+                    keyWorking: "Funkcioněrujo · licba wěcow: {count}",
+                    keyWorkingNoList: "Funkcioněrujo",
+                    keyNotChecked: "Kluc njepśeglědany · licba wěcow: {count}",
+                    keyPressTest: "Tłocćo na „Test server“, aby kluc pśeglědał.",
+                    keyCantTell:
+                        "{server} pokazujo swóju lisćinu kuždemu, togodla hyšći njejo znate, lěc kluc jo pšawy. To se pokažo, gaž {bot} jen wužywa.",
+                    untilKeyReplaced:
+                        "Až se kluc njewuměnijo, {bot} wótegrona bźez {server} a groni to tym, kenž se za tym pšašaju.",
+                    keyDidntWork:
+                        "{server} jen njejo akceptěrował. Kopěrujśo kluc znowego a wopytajśo hyšći raz. Waš dotychměst kluc wóstanjo skłaźony.",
+                    keyOnAppPage: "Wuměńśo jen na boku nałoženja w Apps.",
+                    replaceKey: "Kluc wuměniś",
+                    headersForNewAddress:
+                        "Adresa jo se změniła. Zapódajśo pśidatne header hyšći raz abo wótwónoźćo je.",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;

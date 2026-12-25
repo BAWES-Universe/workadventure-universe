@@ -457,6 +457,31 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         searchLabel: "Chercher une salle",
         searchPlaceholder: "Par nom ou description...",
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "Clé refusée",
+                    keyRefusedAt: "Clé refusée à {time}",
+                    keyRefusedSince: "Clé refusée · depuis {time}",
+                    keyWorking: "Fonctionne · peut faire {count} chose{{s}}",
+                    keyWorkingNoList: "Fonctionne",
+                    keyNotChecked: "Clé non vérifiée · peut faire {count} chose{{s}}",
+                    keyPressTest: "Touchez « Test server » pour vérifier la clé.",
+                    keyCantTell:
+                        "{server} montre sa liste à tout le monde, on ne sait donc pas encore si la clé est bonne. On le saura quand {bot} s’en servira.",
+                    untilKeyReplaced:
+                        "Tant que la clé n’est pas remplacée, {bot} répond sans {server} et le dit à ceux qui le demandent.",
+                    keyDidntWork:
+                        "{server} ne l’a pas acceptée. Copiez de nouveau la clé puis réessayez. Votre ancienne clé est toujours enregistrée.",
+                    keyOnAppPage: "Remplacez-la sur la page de l’application, dans Apps.",
+                    replaceKey: "Remplacer la clé",
+                    headersForNewAddress:
+                        "L’adresse a changé : saisissez à nouveau les en-têtes supplémentaires, ou retirez-les.",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;

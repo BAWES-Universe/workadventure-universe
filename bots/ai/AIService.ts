@@ -756,6 +756,7 @@ export class AIService {
             if (entry.readyMade && !(entry.orbitUrl && use)) return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
             let sharedTry = !!shared && !!use;
             try {
+                const calledAt = new Date().toISOString();
                 const rawResult = await MCPConnector.executeToolCall(
                     entry.serverId,
                     entry.serverUrl,
@@ -770,13 +771,18 @@ export class AIService {
                     // A ready-made App is reached only through Orbit, which holds the key its link needs
                     entry.readyMade && entry.orbitUrl && use
                         ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
-                        : undefined
+                        : undefined,
+                    entry.keyHeader
                 );
                 // The tool server turned the sign-in away: Orbit is told, and the bot stops calling it (#1819)
                 const refused = signInRefusalOf(rawResult);
                 if (refused !== undefined) {
                     const adminApiToken = this.adminApiService?.['adminApiToken'];
-                    if (adminApiToken) MCPConnector.noteRefused(entry, { adminApiUrl: this.adminApiUrl, adminApiToken }, refused);
+                    if (adminApiToken) MCPConnector.noteRefused(entry, { adminApiUrl: this.adminApiUrl, adminApiToken }, refused, calledAt);
+                } else if (Array.isArray(rawResult) || rawResult === null) {
+                    // It worked: that is what proves the key or sign-in
+                    const adminApiToken = this.adminApiService?.['adminApiToken'];
+                    if (adminApiToken) MCPConnector.noteWorked(entry, { adminApiUrl: this.adminApiUrl, adminApiToken }, calledAt);
                 }
                 // What the try came to is told to Orbit before anything else is done with it: a use is given back only for a failure that is sure
                 if (sharedTry && use) {
