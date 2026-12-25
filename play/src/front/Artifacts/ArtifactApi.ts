@@ -287,3 +287,68 @@ export function payOnArtifact(
 ): Promise<ArtifactPay> {
     return post<ArtifactPay>(`${encodeURIComponent(id)}/pay`, { chat, ...request }, signal);
 }
+
+/** The one AI job of a page, as its owner sees it (item 45). */
+export interface ArtifactAiOwner {
+    job: { instruction: string; sends: { name: string; label: string }[]; returns: string; hash: string };
+    state: string;
+    /** `universe-ai`, or the id of one of the owner's own keys; null until they choose */
+    runsOn: string | null;
+    usesPerDay: number | null;
+    usesPerVisitor: number | null;
+    triesPerVisitor: number | null;
+    /** The longest answer they chose, in tokens; null follows `answerMax` */
+    answerTokens: number | null;
+    /** The longest answer Universe AI allows */
+    answerMax: number;
+    usedToday: number;
+    keys: { id: string; name: string; model: string | null; working: boolean; answerMax: number }[];
+    /** While it runs on their Universe AI: the replies left in their usage window (null: no limit), and its end */
+    universeLeft: number | null;
+    universeResetsAt: string | null;
+    /** A new job waits, and the one allowed before still runs for visitors */
+    liveStillRuns: boolean;
+    /** Allowed, and visitors get it once this version is published */
+    waitsForPublish: boolean;
+}
+
+/** Where a page's AI job stands for this person, or how one use of it ended. */
+export interface ArtifactAi {
+    status?: string;
+    text?: string;
+    /** `none`, `waiting` (for its owner's yes), `on` or `stopped` */
+    state?: string;
+    usedUp?: boolean;
+    /** Used up because the maker's own usage is, which does not come back tomorrow */
+    makerOut?: boolean;
+    /** It runs on the maker's own AI server, which may keep what is typed */
+    makersServer?: boolean;
+    owner?: ArtifactAiOwner;
+}
+
+/** The owner's yes: the job they were shown, what it runs on and their numbers. */
+export interface ArtifactAiApproval {
+    hash: string;
+    runsOn: string;
+    usesPerDay: number;
+    usesPerVisitor: number;
+    triesPerVisitor: number;
+    /** Left out or null, the answer length follows the reply limit */
+    answerTokens?: number | null;
+}
+
+export interface ArtifactAiRequest {
+    inputs?: Record<string, string | number>;
+    approve?: ArtifactAiApproval;
+    stop?: boolean;
+    /** With `inputs`: the line on screen says it goes to the maker's own server */
+    toldMakersServer?: boolean;
+}
+
+export function aiOnArtifact(
+    id: string,
+    chat: ArtifactChat | undefined,
+    request: ArtifactAiRequest = {}
+): Promise<ArtifactAi> {
+    return post<ArtifactAi>(`${encodeURIComponent(id)}/ai`, { chat, ...request });
+}

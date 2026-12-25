@@ -15,10 +15,13 @@
         type ArtifactOpenScope,
         type ArtifactVersionInfo,
         type OpenedArtifact,
+        type ArtifactAiApproval,
     } from "../../Artifacts/ArtifactApi";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
     import { pagePayments } from "../../Artifacts/PagePayments";
     import { describePayLine, type PayAction } from "../../Artifacts/payLineView";
+    import { pageAi } from "../../Artifacts/PageAi";
+    import PageAiSheet from "../../Artifacts/PageAiSheet.svelte";
     import { nearbyPeopleNames } from "../../Artifacts/nearbyPeople";
     import type { ArtifactKind } from "../../Artifacts/artifactCard";
     import { changesSince, publishStateOf, publishWhen } from "../../Artifacts/publishState";
@@ -295,13 +298,83 @@
             }
         );
     }
+    // A page with an AI job (item 45): the page asks by message too, and the server holds the job, the limits and the key
+    const ai = pageAi({
+        artifactId: id,
+        chat: () => actualCowebsite.chat,
+        frame: () => frameElement?.contentWindow,
+    });
+    const aiView = ai.view;
+    /** The "AI in this page" screen; `publish` when Publish opened it, so it goes on to publish once it is answered. */
+    let aiSheet: { publish?: { copyAfter: boolean } } | undefined;
+    let aiSaving = false;
+    let aiFailure: "changed" | "failed" | undefined;
+    let aiStopFailed = false;
+    /** The owner chose "Publish without the AI": this publish does not ask again. */
+    let aiSkipped = false;
+    // Where the job stands, read again for each version that comes on show (a change of the page may have changed the job)
+    let aiLookedAt = -1;
+    function lookAtAi(at: number) {
+        if (aiLookedAt === at) return;
+        aiLookedAt = at;
+        void ai.load();
+    }
+    $: if (phase === "ready" && (kind === "app" || kind === "page")) lookAtAi(opening);
+    $: aiOwner = opened?.you.owner ? $aiView.owner : undefined;
+    $: aiFinished = !!aiOwner && aiOwner.usesPerDay !== null && aiOwner.usedToday >= aiOwner.usesPerDay;
+    $: showAi = phase === "ready" && !codeOn && (kind === "app" || kind === "page") && $aiView.state !== "none";
+
+    function openAiSheet(publishing?: { copyAfter: boolean }) {
+        aiFailure = undefined;
+        aiStopFailed = false;
+        menuOpen = false;
+        sheetOpen = false;
+        shareOpen = false;
+        downloadOpen = false;
+        aiSheet = publishing ? { publish: publishing } : {};
+    }
+    function allowAi(approval: ArtifactAiApproval) {
+        const then = aiSheet?.publish;
+        aiSaving = true;
+        aiFailure = undefined;
+        void ai.approve(approval).then((outcome) => {
+            if (destroyed) return;
+            aiSaving = false;
+            if (outcome !== "ok") {
+                aiFailure = outcome;
+                return;
+            }
+            aiSheet = undefined;
+            if (then) publish(then.copyAfter);
+        });
+    }
+    function publishWithoutAi() {
+        const then = aiSheet?.publish;
+        aiSheet = undefined;
+        if (!then) return;
+        aiSkipped = true;
+        publish(then.copyAfter);
+        aiSkipped = false;
+    }
+    function stopAi() {
+        aiStopFailed = false;
+        void ai.stop().then((outcome) => {
+            if (!destroyed) aiStopFailed = outcome !== "ok";
+        });
+    }
+
     onMount(() => {
         window.addEventListener("message", payments.onMessage);
-        return () => window.removeEventListener("message", payments.onMessage);
+        window.addEventListener("message", ai.onMessage);
+        return () => {
+            window.removeEventListener("message", payments.onMessage);
+            window.removeEventListener("message", ai.onMessage);
+        };
     });
 
     onDestroy(() => {
         payments.destroy();
+        ai.destroy();
         destroyed = true;
         if (copiedTimer) clearTimeout(copiedTimer);
         if (flashTimer) clearTimeout(flashTimer);
@@ -974,6 +1047,11 @@
         // is never sent without having been opened.
         if (!opened || publishing || unpublishing || pendingShare || !(previewing ? previewPublishable : isLatest))
             return;
+        // A page whose AI job waits for its owner's yes is asked about before it goes out
+        if (!aiSkipped && aiOwner?.state === "waiting") {
+            openAiSheet({ copyAfter });
+            return;
+        }
         const first = publishState.kind !== "published";
         const number = previewing ? previewReviewed ?? latest : opened.version.number;
         publishing = true;
@@ -984,6 +1062,8 @@
                 publishing = false;
                 if (!opened) return;
                 publishedChoices++;
+                // What visitors get of the page's AI changes with what is published
+                if ($aiView.state !== "none") void ai.load();
                 opened = {
                     ...opened,
                     artifact: {
@@ -1707,6 +1787,77 @@
         {/if}
     </div>
 
+    {#if showAi}
+        <!-- What the person typing is told (item 45), and under it the maker's own bar -->
+        <div class="ai-foot" data-testid="artifactAiFoot">
+            {#if $aiView.state === "on" || !aiOwner}
+                <p class="ai-line" role="status" data-testid="artifactAiLine">
+                    {$aiView.state !== "on"
+                        ? $LL.chat.artifacts.aiOff()
+                        : $aiView.usedUp
+                        ? $aiView.makerOut
+                            ? $LL.chat.artifacts.aiUsedUpForNow()
+                            : $LL.chat.artifacts.aiUsedUp()
+                        : $aiView.makersServer
+                        ? $LL.chat.artifacts.aiLineOwnServer()
+                        : $LL.chat.artifacts.aiLine()}
+                </p>
+            {/if}
+            {#if aiOwner && !previewing}
+                <div class="ai-owner" data-testid="artifactAiOwner">
+                    <span class="ai-owner-text"
+                        ><b dir="auto">{title}</b><small
+                            >{aiOwner.state === "waiting"
+                                ? aiOwner.liveStillRuns
+                                    ? $LL.chat.artifacts.aiKeepsRunning()
+                                    : $LL.chat.artifacts.aiWaiting()
+                                : aiOwner.state === "stopped"
+                                ? $LL.chat.artifacts.aiStoppedOwner()
+                                : aiOwner.waitsForPublish
+                                ? $LL.chat.artifacts.aiWaitsForPublish()
+                                : aiOwner.universeLeft === 0
+                                ? $LL.chat.artifacts.aiMakerOut()
+                                : aiFinished
+                                ? $LL.chat.artifacts.aiFinished()
+                                : $LL.chat.artifacts.aiUsedToday({
+                                      used: aiOwner.usedToday,
+                                      max: aiOwner.usesPerDay ?? 0,
+                                  })}</small
+                        >{#if aiStopFailed}<small role="alert">{$LL.chat.artifacts.aiSaveFailed()}</small>{/if}</span
+                    >
+                    <span class="old-actions">
+                        <button
+                            type="button"
+                            class="quiet"
+                            on:click={() => openAiSheet()}
+                            data-testid="artifactAiChange"
+                            >{aiOwner.state === "waiting"
+                                ? $LL.chat.artifacts.aiReview()
+                                : $LL.chat.artifacts.aiChange()}</button
+                        >
+                        {#if aiOwner.state === "on" || aiOwner.liveStillRuns}
+                            <button type="button" class="quiet danger" on:click={stopAi} data-testid="artifactAiStop"
+                                >{$LL.chat.artifacts.aiStop()}</button
+                            >
+                        {/if}
+                    </span>
+                </div>
+            {/if}
+        </div>
+    {/if}
+
+    {#if aiSheet && aiOwner}
+        <PageAiSheet
+            owner={aiOwner}
+            fromPublish={!!aiSheet.publish}
+            saving={aiSaving}
+            failure={aiFailure}
+            on:allow={(event) => allowAi(event.detail)}
+            on:without={publishWithoutAi}
+            on:close={() => (aiSheet = undefined)}
+        />
+    {/if}
+
     {#if onLatestToast}
         <div class="toast" role="status" data-testid="artifactOnLatest">
             <IconCheck font-size="18" />
@@ -2250,6 +2401,40 @@
         min-height: 0;
         background: #0a0814;
         overflow: auto;
+    }
+    .ai-foot {
+        display: grid;
+        gap: 8px;
+        padding: 8px 12px max(8px, env(safe-area-inset-bottom));
+        background: #14121e;
+        text-align: start;
+    }
+    .ai-line {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.45;
+        color: #b3acc7;
+    }
+    .ai-owner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.06);
+    }
+    .ai-owner-text {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-width: 140px;
+        font-size: 14px;
+        overflow-wrap: anywhere;
+    }
+    .ai-owner-text small {
+        font-size: 12px;
+        color: rgba(255, 255, 255, 0.65);
     }
     .pay-line {
         position: absolute;
