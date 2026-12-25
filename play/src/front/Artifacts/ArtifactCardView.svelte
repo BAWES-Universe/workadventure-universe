@@ -1,22 +1,31 @@
 <script lang="ts">
-    import { getContext, hasContext } from "svelte";
+    import { getContext, hasContext, onDestroy } from "svelte";
+    import { merge } from "rxjs";
     import LL from "../../i18n/i18n-svelte";
+    import { IconApps, IconFileText, IconPhoto, IconWorld } from "../Components/Icons";
     import { coWebsites } from "../Stores/CoWebsiteStore";
+    import { blackListManager } from "../WebRtc/BlackListManager";
     import { ArtifactCoWebsite } from "../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat } from "./ArtifactApi";
-    import { artifactBadge } from "./artifactBadge";
+    import { artifactKindName } from "./artifactBadge";
     import type { ArtifactCard } from "./artifactCard";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
     import { openArtifactFromCard } from "./openArtifact";
+    import { versionPicture } from "./versionPicture";
+    import { whenLabel } from "./whenLabel";
 
-    /** A bot's artifact as a card in the chat: tap it to open the artifact in the window. */
+    /** A bot's artifact as a card in the chat: tap it to open the artifact in the window. A card shows with no tap, so
+        nothing the artifact holds is read or run here: its picture is an image Orbit took of it. */
     export let card: ArtifactCard;
     /** The name of the bot that sent the message, when the card itself does not say. */
     export let makerName: string | undefined = undefined;
-    /** A card for a pasted share link (game #1582): it names its maker instead of a version, and says when it is open.
-        The second line never names the kind: the badge already says it (game #1494). */
+    /** A card for a pasted share link (game #1582): it names its maker instead of when it was made. */
     export let fromLink = false;
+    /** On the sender's own (blue) bubble the card is darker, as a link's card is. */
+    export let mine = false;
+    /** Who sent the message: no picture is shown for someone who is blocked. */
+    export let senderUuid: string | undefined = undefined;
 
     const chatOf: ArtifactChatOf | undefined = hasContext(ARTIFACT_CHAT_CONTEXT)
         ? getContext(ARTIFACT_CHAT_CONTEXT)
@@ -32,12 +41,74 @@
     let tapped: ArtifactCard | undefined;
     $: shownCard = tapped?.id === card.id ? tapped : card;
     $: isOpen = openWindow !== undefined && $shownVersion === shownCard.version;
-    $: badge = artifactBadge(shownCard.kind, $LL);
+
+    let blockChanges = 0;
+    const blocks = merge(blackListManager.onBlockStream, blackListManager.onUnBlockStream).subscribe(
+        () => blockChanges++
+    );
+    onDestroy(() => blocks.unsubscribe());
+    $: blocked = isBlocked(senderUuid, blockChanges);
+    function isBlocked(uuid: string | undefined, _changes: number): boolean {
+        return uuid !== undefined && blackListManager.isBlackListed(uuid);
+    }
+
+    /* Its picture and date are asked only while the card is on screen or near it. */
+    let near = false;
+    let answer: { version: number; date: string | undefined; picture: string | undefined } | undefined;
+    /** A picture that would not load, so it is not tried again. */
+    let broken: string | undefined;
+    let observer: IntersectionObserver | undefined;
+
+    function watch(node: HTMLElement) {
+        if (typeof IntersectionObserver === "undefined") return;
+        observer = new IntersectionObserver(
+            (entries) => {
+                near = entries[entries.length - 1]?.isIntersecting ?? near;
+            },
+            { rootMargin: "200px" }
+        );
+        observer.observe(node);
+        return { destroy: () => observer?.disconnect() };
+    }
+
+    async function ask(id: string, version: number) {
+        const found = await versionPicture(id, version, chatOf?.());
+        const picture = found?.picture && /^https?:\/\//i.test(found.picture) ? found.picture : undefined;
+        answer = { version, date: found?.createdAt, picture };
+    }
+
     $: linkMaker = shownCard.maker ?? makerName;
-    $: sub =
-        fromLink && linkMaker
-            ? (isOpen ? $LL.chat.artifacts.linkCardLineOpen : $LL.chat.artifacts.linkCardLine)({ maker: linkMaker })
-            : $LL.chat.artifacts.cardLine({ version: shownCard.version });
+    /* A document has no picture, and a pasted link's card names its maker, so that one has nothing to ask. */
+    $: pictured = !blocked && (shownCard.kind === "page" || shownCard.kind === "app" || shownCard.kind === "svg");
+    $: if (near && (pictured || !(fromLink && linkMaker))) {
+        ask(card.id, shownCard.version).catch((error) => console.error(error));
+    }
+
+    $: kind = shownCard.kind;
+    $: kindName = artifactKindName(kind, $LL);
+    $: KindIcon =
+        kind === "markdown" ? IconFileText : kind === "svg" ? IconPhoto : kind === "app" ? IconApps : IconWorld;
+    $: current = answer?.version === shownCard.version ? answer : undefined;
+    $: updatedAt = current?.date;
+    $: picture = pictured && current?.picture !== broken ? current?.picture : undefined;
+    /* The picture's place is held from the start, so the chat doesn't jump when it arrives. */
+    $: hasPicture = pictured && (current === undefined || picture !== undefined);
+    $: sub = line(kindName, fromLink ? linkMaker : undefined, updatedAt, shownCard.version, $LL);
+
+    function line(
+        kind: string,
+        maker: string | undefined,
+        updatedAt: string | undefined,
+        version: number,
+        texts: typeof $LL
+    ): string {
+        const words = texts.chat.artifacts;
+        if (maker) return words.cardBy({ kind, maker });
+        const when = updatedAt ? whenLabel(updatedAt) : "";
+        if (!updatedAt || !when) return words.cardVersion({ kind, version });
+        if (Date.now() - Date.parse(updatedAt) < 2 * 60_000) return words.cardUpdatedNow({ kind });
+        return words.cardUpdated({ kind, when });
+    }
 
     async function open() {
         const chat: ArtifactChat | undefined = chatOf?.();
@@ -54,65 +125,105 @@
     }
 </script>
 
-<button
-    type="button"
-    class="artifact-card"
-    class:open={isOpen}
-    aria-label={$LL.chat.artifacts.cardAria({ title: shownCard.title, version: shownCard.version })}
-    data-testid="artifactCard"
-    on:click={open}
->
-    <span class="badge" style:background={badge.color} aria-hidden="true">{badge.label}</span>
-    <span class="text">
-        <span class="name">{shownCard.title}</span>
-        <span class="sub">{sub}</span>
-    </span>
-</button>
+<div class="artifact-card" class:open={isOpen} class:mine use:watch>
+    {#if hasPicture}
+        <div class="picture">
+            {#if picture}
+                <img
+                    src={picture}
+                    alt=""
+                    draggable="false"
+                    data-testid="artifactCardPicture"
+                    on:error={() => (broken = picture)}
+                />
+            {/if}
+        </div>
+    {/if}
+    <!-- Its hit area covers the whole card, the picture too -->
+    <button
+        type="button"
+        class="foot"
+        class:open={isOpen}
+        aria-label={$LL.chat.artifacts.cardAria({ title: shownCard.title, version: shownCard.version })}
+        data-testid="artifactCard"
+        on:click={open}
+    >
+        <span class="text">
+            <span class="name" dir="auto">{shownCard.title}</span>
+            <span class="sub">
+                <span class="kind" aria-hidden="true"><svelte:component this={KindIcon} font-size="15" /></span>
+                <span>{sub}</span>
+            </span>
+        </span>
+        <span class="cta">{$LL.chat.artifacts.cardOpen()}</span>
+    </button>
+</div>
 
 <style>
-    /* The same frame as a link's preview and the Visit card (game #1494): a bordered card inside the message, so it
-       never reads as the message itself; soft violet when it is the one that is open. Its holder sets the width. */
     .artifact-card {
+        position: relative;
         display: flex;
-        align-items: center;
-        gap: 10px;
+        flex-direction: column;
+        container-type: inline-size;
         width: 100%;
         min-width: 230px;
-        min-height: 56px;
+        box-sizing: border-box;
+        overflow: hidden;
+        border: 1px solid rgba(167, 139, 250, 0.26);
+        border-radius: 20px;
+        background: #211d30;
+        box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.7);
+        color: #fff;
+    }
+    /* Soft violet when it is the one that is open. */
+    .artifact-card.open {
+        border-color: rgba(167, 139, 250, 0.75);
+        background: #2a2244;
+    }
+    .artifact-card.mine {
+        border-color: rgba(255, 255, 255, 0.24);
+    }
+    .artifact-card:focus-within {
+        outline: 2px solid #c4b5fd;
+        outline-offset: 2px;
+    }
+    /* One shape whatever the card's width, as Orbit takes it */
+    .picture {
+        aspect-ratio: 370 / 221;
+        overflow: hidden;
+        background: linear-gradient(150deg, #2f2845, #1d1a2a);
+    }
+    .picture img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top;
+    }
+    .foot {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        width: 100%;
         box-sizing: border-box;
         margin: 0;
-        padding: 8px 10px 8px 8px;
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 10px;
-        background: rgba(255, 255, 255, 0.05);
-        color: #fff;
+        padding-block: 12px;
+        padding-inline: 14px 12px;
+        border: 0;
+        background: transparent;
+        color: inherit;
         font: inherit;
         text-align: start;
         cursor: pointer;
     }
-    .artifact-card:hover {
-        background: rgba(255, 255, 255, 0.09);
+    .foot::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 1;
     }
-    .artifact-card:focus-visible {
-        outline: 2px solid #c4b5fd;
-        outline-offset: 2px;
-    }
-    .artifact-card.open {
-        outline: 2px solid rgba(167, 139, 250, 0.7);
-        outline-offset: -2px;
-        background: rgba(134, 41, 252, 0.14);
-    }
-    .badge {
-        flex: none;
-        width: 40px;
-        height: 40px;
-        border-radius: 8px;
-        display: grid;
-        place-items: center;
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        color: #fff;
+    .foot:focus-visible {
+        outline: none;
     }
     .text {
         flex: 1;
@@ -121,17 +232,59 @@
         flex-direction: column;
     }
     .name {
-        font-size: 14px;
-        line-height: 20px;
-        color: rgba(255, 255, 255, 0.9);
-        white-space: nowrap;
+        font-size: 15.5px;
+        font-weight: 700;
+        line-height: 1.25;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
         overflow: hidden;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
+        text-align: start;
     }
     .sub {
-        font-size: 12px;
-        line-height: 16px;
-        color: rgba(255, 255, 255, 0.6);
+        display: flex;
+        align-items: center;
+        gap: 6px;
         margin-top: 2px;
+        font-size: 13.5px;
+        line-height: 1.38;
+        color: rgba(255, 255, 255, 0.62);
+    }
+    .kind {
+        flex: none;
+        display: grid;
+        place-items: center;
+    }
+    .cta {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        height: 36px;
+        padding: 0 16px;
+        border-radius: 99px;
+        background: linear-gradient(90deg, #8629fc, #4156f6);
+        box-shadow: 0 8px 24px -10px rgba(134, 41, 252, 0.7);
+        font-size: 13.5px;
+        font-weight: 700;
+        white-space: nowrap;
+    }
+    /* A computer's chat leaves the card less room: tighter, so the line under the title stays on one line. */
+    @container (max-width: 279px) {
+        .foot {
+            gap: 8px;
+            padding-inline: 10px 8px;
+        }
+        .name {
+            font-size: 14.5px;
+        }
+        .sub {
+            gap: 4px;
+            font-size: 12.5px;
+        }
+        .cta {
+            padding: 0 11px;
+        }
     }
 </style>

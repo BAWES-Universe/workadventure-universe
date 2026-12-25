@@ -14,6 +14,8 @@ const debug = Debug("pusher:requests");
 
 const MAX_ARTIFACT_REQUESTS_PER_USER_PER_MINUTE = 120;
 const artifactRateLimiter = new PerUserRateLimiter(MAX_ARTIFACT_REQUESTS_PER_USER_PER_MINUTE, 60_000);
+/** Cards ask for their pictures as they scroll by: counted apart, so a long scroll never leaves Open refused. */
+const pictureRateLimiter = new PerUserRateLimiter(MAX_ARTIFACT_REQUESTS_PER_USER_PER_MINUTE, 60_000);
 
 const ArtifactId = z.string().uuid();
 
@@ -149,6 +151,9 @@ export class ArtifactController extends BaseHttpController {
         this.app.options("/artifacts/:id/versions/:number", (req: Request, res: Response) => {
             res.status(200).send("");
         });
+        this.app.options("/artifacts/:id/versions/:number/picture", (req: Request, res: Response) => {
+            res.status(200).send("");
+        });
         this.app.options("/artifacts/:id/restore", (req: Request, res: Response) => {
             res.status(200).send("");
         });
@@ -251,6 +256,26 @@ export class ArtifactController extends BaseHttpController {
                     if (!number.success || !body.success) throw new ArtifactsError("invalid_request", 400);
                     return artifactsService.readCode(id, number.data, viewer(body.data.chat));
                 });
+            }
+        );
+
+        this.app.post(
+            "/artifacts/:id/versions/:number/picture",
+            [authenticated],
+            async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(
+                    req,
+                    res,
+                    "picture",
+                    async (viewer, id) => {
+                        const number = z.coerce.number().int().min(1).safeParse(req.params.number);
+                        const body = ViewerBody.safeParse(req.body ?? {});
+                        if (!number.success || !body.success) throw new ArtifactsError("invalid_request", 400);
+                        return artifactsService.readPicture(id, number.data, viewer(body.data.chat));
+                    },
+                    false,
+                    pictureRateLimiter
+                );
             }
         );
 
@@ -411,7 +436,8 @@ export class ArtifactController extends BaseHttpController {
         res: ResponseWithUserIdentifier,
         what: string,
         handle: (viewer: (chat: z.infer<typeof Chat> | undefined) => ArtifactViewer, id: string) => Promise<unknown>,
-        noId = false
+        noId = false,
+        limiter = artifactRateLimiter
     ): Promise<void> {
         debug(`ArtifactController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
         const id = noId ? { success: true as const, data: "" } : ArtifactId.safeParse(req.params.id);
@@ -424,7 +450,7 @@ export class ArtifactController extends BaseHttpController {
             res.status(401).json({ error: "unauthorized" });
             return;
         }
-        if (!artifactRateLimiter.take(user)) {
+        if (!limiter.take(user)) {
             res.status(429).json({ error: "too_many_requests" });
             return;
         }

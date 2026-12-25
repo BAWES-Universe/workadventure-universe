@@ -1,5 +1,6 @@
 import Debug from "debug";
-import { helpWebRtcSettingsVisibleStore } from "../../Stores/HelpSettingsStore";
+import { helpWebRtcSettingsVisibleStore, VIDEO_RELAY_WARNING_ID } from "../../Stores/HelpSettingsStore";
+import { warningMessageStore } from "../../Stores/ErrorStore";
 import { analyticsClient } from "../../Administration/AnalyticsClient";
 import { isFirefox, isSafari } from "../../WebRtc/DeviceUtils";
 import { iceServersManager } from "../../WebRtc/IceServersManager";
@@ -142,6 +143,7 @@ export async function checkCoturnServer() {
             debug("onicecandidate => The TURN server is reachable!");
             turnServerReached = true;
             helpWebRtcSettingsVisibleStore.set("hidden");
+            warningMessageStore.close(VIDEO_RELAY_WARNING_ID);
             analyticsClient.turnTestSuccess(e.candidate.protocol);
             pc.close();
         }

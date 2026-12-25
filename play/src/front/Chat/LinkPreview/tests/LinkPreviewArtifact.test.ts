@@ -45,10 +45,10 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
                 messageActions: { save: text("Save") },
                 artifacts: {
                     kindPage: text("Page"),
-                    badgePage: text("PAGE"),
-                    cardLine: ({ version }: { version: number }) => `Version ${version} · Tap to open`,
-                    linkCardLine: ({ maker }: { maker: string }) => `By ${maker} · Tap to open`,
-                    linkCardLineOpen: ({ maker }: { maker: string }) => `By ${maker} · Open`,
+                    cardVersion: ({ kind, version }: { kind: string; version: number }) =>
+                        `${kind} · Version ${version}`,
+                    cardBy: ({ kind, maker }: { kind: string; maker: string }) => `${kind} · By ${maker}`,
+                    cardOpen: text("Open"),
                     cardAria: ({ title }: { title: string }) => `Open ${title}`,
                 },
             },
@@ -109,9 +109,8 @@ describe("an artifact's share link pasted in a chat", () => {
         await show(`Here is the page ${LINK}`);
         const card = target.querySelector<HTMLButtonElement>('[data-testid="artifactCard"]');
         expect(card?.textContent).toContain("Dubai trip, day 3");
-        expect(card?.textContent).toContain("By Laura · Tap to open");
-        expect(card?.textContent).not.toContain("Page");
-        expect(card?.textContent).toContain("PAGE");
+        expect(card?.textContent).toContain("Page · By Laura");
+        expect(card?.textContent).toContain("Open");
         expect(target.querySelector('[data-testid="webLinkPreview"]')).toBeNull();
         expect(fetchWebPreview).not.toHaveBeenCalled();
 

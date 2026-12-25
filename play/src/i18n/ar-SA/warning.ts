@@ -3,6 +3,24 @@ import type { Translation } from "../i18n-types";
 
 const warning: DeepPartial<Translation["warning"]> = {
     title: "تحذير!", // "Warning!"
+    card: {
+        showAll: "عرض كل التنبيهات ({count})",
+        clearAll: "مسح الكل",
+        cameraStopped: "توقفت الكاميرا",
+        cameraStoppedDetail: "لم تعد ترسل الصورة، فأوقفناها.",
+        turnOn: "تشغيل",
+        notSaved: "لم يُحفظ هذا التغيير",
+        notSavedDetail: "لا يمكنك تعديل هذا الجزء من الغرفة.",
+        signInBlocked: "لم تُفتح نافذة تسجيل الدخول",
+        signInBlockedDetail: "اسمح بالنوافذ المنبثقة لهذه الصفحة ثم حاول مرة أخرى.",
+        appConnected: "تم ربط {name}",
+        appResumeDetail: "اطلب من Brick مرة أخرى أن يكمل.",
+        appNotLetDetail: "تعذّر السماح لهذا الـ Brick باستخدامه.",
+        openApps: "فتح التطبيقات",
+        keyNotLent: "لم يُعَر المفتاح",
+        filesMissing: "بعض الملفات ناقصة",
+        callsMayFail: "قد لا تتصل المكالمات",
+    },
     content: `هذا العالم قريب من حد سعته! يمكنك زيادة قدرته <a href="{upgradeLink}" target="_blank">هنا</a>.`, // "This world is close to its capacity limit! You can increase its capacity <a href="{upgradeLink}" target="_blank">here</a>."
     limit: "لقد اقترب هذا العالم من حدود قدرته الاستيعابية!", // "This world is close to its capacity limit!"
     accessDenied: {

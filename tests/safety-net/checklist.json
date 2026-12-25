@@ -4904,6 +4904,18 @@
       "hooks": "back/src/Model/GameRoom.ts forwardEditMapCommandMessage; MapEditorModeManager.ts errorCommandMessage; ErrorStore.ts warningMessageStore"
     },
     {
+      "id": "ME-093",
+      "area": "Map editor and Look around",
+      "topic": "Warning card",
+      "action": "On a phone, a warning shows while you edit a room. Tap Back, a rail tool, the search box, Hide panel and the card's X. Pick Delete, then turn the phone sideways.",
+      "expected": "One warning card under the editor's top bar, a long one scrolls, with the panel starting below it. Each of those can be tapped with the card up, and the X closes the card. The hint at the top shows below the card. Sideways, the card lies just under the top bar, left of Hide panel, the search box can still be tapped, and the panel keeps its height.",
+      "source": "warning card, Khalid 12-23",
+      "runs": "yes",
+      "runsNote": "yes",
+      "knownGap": false,
+      "hooks": "WarningToast.svelte; warning-toast.scss; EditPanel.svelte; EditMode.svelte"
+    },
+    {
       "id": "BC-001",
       "area": "Broadcasting",
       "topic": "Entry",

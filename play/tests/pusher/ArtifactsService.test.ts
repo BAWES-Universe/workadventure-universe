@@ -364,6 +364,18 @@ describe("ArtifactsService", () => {
         });
     });
 
+    it("asks Orbit for the picture of one version", async () => {
+        const answer = { createdAt: "2026-12-25T10:00:00.000Z", picture: "https://files.example/a/.card.webp" };
+        const http = { put: vi.fn(), post: vi.fn(() => Promise.resolve({ data: answer })) };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        expect(await service.readPicture(ID, 2, viewer)).toEqual(answer);
+        expect(http.post).toHaveBeenCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/versions/2/picture`,
+            { viewer },
+            expect.anything()
+        );
+    });
+
     it("lists the versions and reads the code of one", async () => {
         const http = {
             put: vi.fn(),

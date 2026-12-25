@@ -172,7 +172,7 @@ export const sendToDirectChat = async (
             showDirectChatFailure(error, chatID);
             return false;
         }
-        warningMessageStore.addWarningMessage(notSentLine);
+        warningMessageStore.addWarningMessage(notSentLine, { stays: true });
         console.error(error);
         Sentry.captureException(error);
         return false;

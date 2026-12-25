@@ -1,7 +1,7 @@
 <script lang="ts">
     import { fly } from "svelte/transition";
     import { onMount } from "svelte";
-    import { helpWebRtcSettingsVisibleStore } from "../../Stores/HelpSettingsStore";
+    import { helpWebRtcSettingsVisibleStore, VIDEO_RELAY_WARNING_ID } from "../../Stores/HelpSettingsStore";
     import { LL } from "../../../i18n/i18n-svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { warningMessageStore } from "../../Stores/ErrorStore";
@@ -31,7 +31,14 @@
         const notAskAgainValue = localStorage.getItem("notAskAgainHelpWebRtcSettingsPopup");
         if (notAskAgainValue === "true") {
             // Close this popup but show warning message
-            warningMessageStore.addWarningMessage($LL.camera.webrtc.content());
+            // Only a relay that failed stays on the card: one that is just slow to answer may still do so
+            const failed = $helpWebRtcSettingsVisibleStore === "error";
+            warningMessageStore.addWarningMessage($LL.camera.webrtc.content(), {
+                id: VIDEO_RELAY_WARNING_ID,
+                title: failed ? $LL.warning.card.callsMayFail() : undefined,
+                icon: "call",
+                stays: failed,
+            });
             close();
         }
     });

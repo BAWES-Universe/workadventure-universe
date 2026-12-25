@@ -25,6 +25,8 @@
     export let alone = false;
     /** A Brick's message in a direct chat: the card asks no outside site for a picture or a title on its own (reply cards, F9). */
     export let brick = false;
+    /** Who sent the message, for an artifact link's card: it shows no picture for someone who is blocked. */
+    export let senderUuid: string | undefined = undefined;
 
     // Lets a video in a frame autoplay, go fullscreen and keep playing in picture-in-picture.
     const VIDEO_POLICY = "autoplay; encrypted-media; fullscreen; picture-in-picture;";
@@ -156,7 +158,7 @@
 
 {#if artifact}
     <div class="link-artifact" class:link-preview-alone={alone} data-testid="artifactLinkPreview">
-        <ArtifactCardView card={artifact} fromLink />
+        <ArtifactCardView card={artifact} fromLink {mine} {senderUuid} />
     </div>
 {:else if link?.kind === "youtube"}
     <div
