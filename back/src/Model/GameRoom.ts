@@ -94,6 +94,18 @@ function canHaveWam(roomUrl: string): boolean {
     }
 }
 
+// The base map Orbit can fall back to is served while map-storage is down: only its own answer shows that it is up.
+async function mapStorageAnswers(): Promise<boolean> {
+    const storage = INTERNAL_MAP_STORAGE_URL || PUBLIC_MAP_STORAGE_URL;
+    if (!storage) return false;
+    try {
+        const response = await fetch(`${storage.replace(/\/+$/, "")}/ping`, { signal: AbortSignal.timeout(3000) });
+        return response.ok && (await response.text()).trim() === "pong";
+    } catch {
+        return false;
+    }
+}
+
 export class GameRoom implements BrothersFinder {
     public readonly id: string;
     // Users, sorted by ID
@@ -232,8 +244,18 @@ export class GameRoom implements BrothersFinder {
             (PUBLIC_MAP_STORAGE_URL || INTERNAL_MAP_STORAGE_URL) &&
             this._roomGroup &&
             !this._wamUrl &&
+            !this.bareByDesign &&
             canHaveWam(this._roomUrl)
         );
+    }
+
+    // Set once Orbit has answered without a WAM while map-storage was up: the room is a plain TMJ map.
+    private bareByDesign = false;
+
+    private selectTmj(mapUrl: string): void {
+        if (mapUrl === this._mapUrl) return;
+        this._mapUrl = mapUrl;
+        this.resetMapCaches();
     }
 
     private wamRecovery?: Promise<void>;
@@ -285,7 +307,18 @@ export class GameRoom implements BrothersFinder {
     private async recoverWam(): Promise<void> {
         if (this.selectingMap) return;
         const selection = this.mapSelection;
-        const details = await GameRoom.getMapDetails(this._roomUrl, AbortSignal.timeout(10000));
+        let details = await GameRoom.getMapDetails(this._roomUrl, AbortSignal.timeout(10000));
+        // An answer without a WAM can be the storage restart itself, or a room that has none. It is the second only
+        // if Orbit still says so once map-storage is known to be up.
+        if (!details.wamUrl && (await mapStorageAnswers())) {
+            details = await GameRoom.getMapDetails(this._roomUrl, AbortSignal.timeout(10000));
+            if (selection === this.mapSelection && !details.wamUrl && details.group === this._roomGroup) {
+                this.bareByDesign = true;
+                this.updateWamRetry();
+                await this.sendMegaphoneSettingsToUsers();
+                return;
+            }
+        }
         const { wamUrl } = details;
         if (selection !== this.mapSelection || !wamUrl || details.group !== this._roomGroup) return;
 
@@ -319,8 +352,7 @@ export class GameRoom implements BrothersFinder {
         const mapUrl = new URL(wam.mapUrl, wamUrl).toString();
         this.areaOccupancy.setAreas(areasOf(wam), this.users.values());
         if (mapUrl !== this._mapUrl) {
-            this._mapUrl = mapUrl;
-            this.resetMapCaches();
+            this.selectTmj(mapUrl);
         } else if (this.mapPromise) {
             // Keep live variables on a healthy map. A failed or still failing TMJ read also
             // cached a manager without map rules, and a failed moderator lookup.
@@ -342,6 +374,8 @@ export class GameRoom implements BrothersFinder {
         // A write that landed before the room had its WAM address sent it no upload notice.
         try {
             const latest = await this.fetchConfirmedWam(wamUrl);
+            // The later file can also show another TMJ. A map switch made here during the read is newer than it.
+            if (selection === this.mapSelection) this.selectTmj(new URL(latest.mapUrl, wamUrl).toString());
             // Settings changed during that read, so it can be older than the room: read again.
             // The room's own edit holds: the other instance's file may not have it yet.
             if (settingsVersion !== this.wamSettingsVersion) {

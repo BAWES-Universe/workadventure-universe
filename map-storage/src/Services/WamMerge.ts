@@ -28,7 +28,8 @@ function merge(base: unknown, ours: unknown, theirs: unknown, clash: () => void)
     if (isFields(ours) && isFields(theirs)) {
         return mergeFields(isFields(base) ? base : {}, ours, theirs, clash);
     }
-    if (isIdList(ours) && isIdList(theirs)) {
+    // A base with a repeated id cannot say which items are new, so the lists are compared as whole values then.
+    if (isIdList(ours) && isIdList(theirs) && (base === undefined || isIdList(base))) {
         return Object.values(mergeFields(byId(base), byId(ours), byId(theirs), clash));
     }
     // Both changed the same value: the editor in front of people now wins.

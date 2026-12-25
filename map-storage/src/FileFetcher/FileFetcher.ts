@@ -64,18 +64,18 @@ export function serveWam(
                 res.send(wam);
             } else {
                 // Let's load the map, but do not put it in memory (because it might become outdated if another
-                // map-storage changes the map)
-                fileSystem.serveStaticFile(key, res, (error?: unknown) => {
-                    // A file can be under the host without its port, where reads looked before.
+                // map-storage changes the map). The file under the host without its port comes first: it is the
+                // one the editor loads and changes. Uploads through a proxy can have kept it with the port.
+                let canonical = key;
+                try {
+                    canonical = editorKey(req);
+                } catch {
+                    // Not a host name: nothing is kept under it.
+                }
+                if (canonical === key) return fileSystem.serveStaticFile(key, res, next);
+                fileSystem.serveStaticFile(canonical, res, (error?: unknown) => {
                     if (error) return next(error);
-                    let canonical: string;
-                    try {
-                        canonical = mapPathUsingDomain(req.path, req.hostname);
-                    } catch {
-                        return next(); // Not a host name: nothing is kept under it.
-                    }
-                    if (canonical === key) return next();
-                    fileSystem.serveStaticFile(canonical, res, next);
+                    fileSystem.serveStaticFile(key, res, next);
                 });
             }
         };

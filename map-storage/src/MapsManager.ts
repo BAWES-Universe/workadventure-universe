@@ -150,7 +150,15 @@ class MapsManager {
         });
     }
 
+    // Set just before the last save of a shutdown: an edit made after it would be listed and never saved.
+    private closed = false;
+
+    public closeEdits(): void {
+        this.closed = true;
+    }
+
     public async executeCommand(mapKey: string, domain: string, command: Command): Promise<void> {
+        if (this.closed) throw new Error("Map storage is restarting. Please try again.");
         const gameMap = this.getGameMap(mapKey);
         if (!gameMap) {
             throw new Error('Could not find GameMap with key "' + mapKey + '"');
@@ -301,7 +309,13 @@ class MapsManager {
     /** Keeps a version that will not be in the room's file, so it can be recovered by hand. */
     private async keepCopy(key: string, reason: "replaced" | "unsaved", content: string): Promise<void> {
         const copy = copyPath(key, reason, content);
-        await fileSystem.writeStringAsFileIfAbsent(copy, content);
+        // Something already under that name is a kept copy only if it holds this content.
+        if (
+            !(await fileSystem.writeStringAsFileIfAbsent(copy, content)) &&
+            (await fileSystem.readFileAsString(copy, undefined, true).catch(() => undefined)) !== content
+        ) {
+            throw new Error(`Another file is under the recovery copy's name: ${copy}`);
+        }
         console.error(`[${new Date().toISOString()}] Kept a copy of ${key} at ${copy}`);
         Sentry.captureMessage("Kept a copy of a map version", { level: "warning", extra: { key, copy } });
     }

@@ -46,6 +46,16 @@ async function bucket(flaw: Flaw) {
                 objects.delete(key);
                 return void res.status(204).end();
             }
+            if (req.query["list-type"]) {
+                const prefix = typeof req.query.prefix === "string" ? req.query.prefix : "";
+                const found = [...objects.keys()].filter((name) => name.startsWith(prefix)).sort();
+                const contents = found.map((name) => `<Contents><Key>${name}</Key></Contents>`).join("");
+                return void res
+                    .type("application/xml")
+                    .send(
+                        `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${contents}</ListBucketResult>`
+                    );
+            }
             if (!objects.has(key)) return void res.status(flaw === "403 if missing" ? 403 : 404).end();
             // Express would add its own ETag.
             res.writeHead(200, flaw === "no ETag" ? {} : { ETag: '"current"' }).end(req.method === "HEAD" ? "" : "{}");
@@ -320,6 +330,43 @@ describe("the startup bucket check", () => {
             }
         }
     );
+
+    it("keeps a listed recovery copy on a bucket that rejects conditions and hides it from HEAD", async () => {
+        const files = await bucket("rejects If-None-Match");
+        await files.checkBucket();
+        const copy = `rooms/a/map.wam.unsaved-${"0".repeat(64)}.bak`;
+        objects.set(copy, '"current"');
+        s3.middlewareStack.add(
+            (next) => (args) => {
+                const input = args.input as { Key?: string };
+                if (input.Key !== copy) return next(args);
+                return Promise.reject(
+                    new S3ServiceException({ name: "NotFound", $fault: "client", $metadata: { httpStatusCode: 404 } })
+                );
+            },
+            { step: "initialize" }
+        );
+        await expect(files.writeStringAsFileIfAbsent(copy, "{}")).resolves.toBe(false);
+        expect(puts.filter((put) => put.key === copy)).toHaveLength(0);
+    });
+
+    it("works with credentials that may only write inside the map folders", async () => {
+        const files = await bucket("403 if missing");
+        s3.middlewareStack.add(
+            (next) => (args) => {
+                const input = args.input as { Key?: string; Body?: unknown };
+                if (input.Body === undefined || input.Key?.startsWith("rooms/")) return next(args);
+                return Promise.reject(
+                    new S3ServiceException({ name: "Forbidden", $fault: "client", $metadata: { httpStatusCode: 403 } })
+                );
+            },
+            { step: "initialize" }
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await expect(files.writeStringAsFileIfAbsent("rooms/a/map.wam", "{}")).resolves.toBe(true);
+        await expect(files.isFile("rooms/a/absent.wam")).resolves.toBe(false);
+        expect([...objects.keys()]).toEqual(["rooms/a/map.wam"]);
+    });
 
     it("takes a 404 as proof that a file is missing", async () => {
         const files = await bucket("none");

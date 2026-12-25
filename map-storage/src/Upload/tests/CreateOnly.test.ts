@@ -193,6 +193,32 @@ describe("WAM writes", () => {
         }
     });
 
+    it("answers a map switch after the map list has it, when the list is quick", async () => {
+        let listed = false;
+        updateWAMFileInCache.mockImplementationOnce(async () => {
+            await delay(100);
+            listed = true;
+        });
+        await disk.writeStringAsFile(key, JSON.stringify(blank));
+        const response = await fetch(url, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json-patch+json" },
+            body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "./new.tmj" }]),
+        });
+        expect(response.status).toBe(200);
+        expect(listed).toBe(true);
+    });
+
+    it("refuses a room file name that ends in a slash", async () => {
+        const response = await fetch(url + "/", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(blank),
+        });
+        expect(response.status).toBe(400);
+        await expect(disk.readFileAsString(key)).rejects.toThrow();
+    });
+
     function cacheOldMap() {
         const oldMap = { getGameMapAreas: () => undefined };
         getGameMap.mockReturnValue(oldMap);

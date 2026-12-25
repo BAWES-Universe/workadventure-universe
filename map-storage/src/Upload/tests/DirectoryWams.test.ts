@@ -107,6 +107,27 @@ describe("folder changes and unsaved edits", () => {
     });
     /* eslint-enable no-await-in-loop */
 
+    it("moves everything from the root of an S3 store into a folder, once", async () => {
+        const copied: [string, string][] = [];
+        const send = vi.fn((command: unknown) => {
+            if (command instanceof ListObjectsV2Command) {
+                // The second page already shows what the first one copied.
+                const first = !command.input.ContinuationToken;
+                return Promise.resolve(
+                    first
+                        ? { Contents: [{ Key: "a/map.wam" }], IsTruncated: true, NextContinuationToken: "2" }
+                        : { Contents: [{ Key: "moved/a/map.wam" }, { Key: "z.png" }] }
+                );
+            }
+            if (command instanceof CopyObjectCommand) {
+                copied.push([String(command.input.CopySource), String(command.input.Key)]);
+            }
+            return Promise.resolve({});
+        });
+        await new S3FileSystem({ send } as unknown as S3, "bucket").move("", "moved");
+        expect(copied.map(([, to]) => to).sort()).toEqual(["moved/a/map.wam", "moved/z.png"]);
+    });
+
     // The disk store drops a "/" at the end of an entry's name.
     it.each(["", "/", "//"])("never changes a recovery copy from a ZIP entry ending in '%s'", async (end) => {
         const [kept, missing] = ["unsaved", "replaced"].map(

@@ -50,6 +50,12 @@ function cacheEntry(wam: WAMFileFormat): MapsCacheSingleMapFormat {
     };
 }
 
+function forgetUnrepaired(list: MapsCacheFileFormat, paths: string[]): void {
+    const left = list.unrepaired?.filter((path) => !paths.includes(path));
+    if (left?.length) list.unrepaired = left;
+    else delete list.unrepaired;
+}
+
 /**
  * Manages the cache file containing the list of maps.
  * Also, will call the webhook automatically when an update is made to the cache file.
@@ -164,13 +170,21 @@ export class MapListService {
         const results = await Promise.allSettled(
             [...this.repairs.values()].map(({ domain }) => this.readCacheFile(domain))
         );
-        // The next process knows nothing of these repairs. Without the stale list, it rebuilds one from the files.
+        // The next process knows nothing of these repairs: note them in the list, which keeps what others wrote there.
+        // A list that cannot be marked is discarded, so that it is rebuilt from the files.
         await Promise.all(
-            [...this.repairs.keys()].map((key) =>
-                this.fileSystem.deleteFiles(key).catch((error: unknown) => {
-                    console.error("Could not discard the out-of-date map list", key, error);
-                    Sentry.captureException(error);
+            [...this.repairs].map(([key, { domain, domainsByPath }]) =>
+                this.limit(domain, async () => {
+                    const version: FileVersion = {};
+                    const cache = await this.readCacheFileNoLimit(domain, version);
+                    const unrepaired = [...new Set([...(cache.unrepaired ?? []), ...domainsByPath.keys()])];
+                    await this.writeCacheFileNoLimit(domain, { ...cache, unrepaired }, version);
                 })
+                    .catch(() => this.fileSystem.deleteFiles(key))
+                    .catch((error: unknown) => {
+                        console.error("Could not discard the out-of-date map list", key, error);
+                        Sentry.captureException(error);
+                    })
             )
         );
         // A final repair can itself start a notification. Finish those requests before process exit.
@@ -233,6 +247,7 @@ export class MapListService {
         return this.refresh(domain, wamFilePath, async () => {
             const cacheFile = await this.readCacheFileNoLimit(domain);
             cacheFile.maps[wamFilePath] = cacheEntry(wamFile);
+            forgetUnrepaired(cacheFile, [wamFilePath]);
             await this.writeCacheFileNoLimit(domain, cacheFile);
             if (ENABLE_WEB_HOOK) {
                 this.webHookService.callWebHook(domain, wamFilePath, "update");
@@ -247,6 +262,7 @@ export class MapListService {
                 wamFilePath = wamFilePath.substring(1);
             }
             delete cacheFile.maps[wamFilePath];
+            forgetUnrepaired(cacheFile, [wamFilePath]);
             await this.writeCacheFileNoLimit(domain, cacheFile);
             if (ENABLE_WEB_HOOK) {
                 this.webHookService.callWebHook(domain, wamFilePath, "delete");
@@ -269,10 +285,18 @@ export class MapListService {
     public readCacheFile(domain: string): Promise<MapsCacheFileFormat> {
         return this.limit(domain, async () => {
             const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
-            const repair = this.repairs.get(key);
             // A peer can publish a new list while we are fetching the WAMs. Keep the repair queued on conflict.
-            const version: FileVersion | undefined = repair ? {} : undefined;
+            const version: FileVersion = {};
             const cache = await this.readCacheFileNoLimit(domain, version);
+            let repair = this.repairs.get(key);
+            // Noted by a process that stopped before it could repair them.
+            if (cache.unrepaired?.length) {
+                repair ??= { domain, domainsByPath: new Map<string, string>() };
+                for (const path of cache.unrepaired) {
+                    if (!repair.domainsByPath.has(path)) repair.domainsByPath.set(path, domain);
+                }
+                this.repairs.set(key, repair);
+            }
             if (!repair) return cache;
 
             // A failed repair must not make a readable list unavailable or block other repairs.
@@ -294,6 +318,7 @@ export class MapListService {
                 )
             );
             if (!repaired.size) return cache;
+            forgetUnrepaired(next, [...repaired.keys()]);
             try {
                 await this.writeCacheFileNoLimit(domain, next, version);
             } catch (error) {

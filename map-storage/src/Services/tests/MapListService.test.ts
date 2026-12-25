@@ -365,3 +365,41 @@ describe("MapListService.readCacheFile", () => {
         expect(hint).toEqual({ extra: { domain: "example.com" } });
     });
 });
+
+describe("a map list left out of date by a shutdown", () => {
+    const wam = { version: "2.0.0", mapUrl: "new.tmj", areas: [], entities: {}, entityCollections: [] };
+
+    it("is marked rather than discarded, and repaired by the next process", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        let cache = JSON.stringify({ version: WAMVersionHash, maps: { "peer.wam": { mapUrl: "peer.tmj" } } });
+        const storage = {
+            readFileAsString: (path: string) => Promise.resolve(path === "room.wam" ? JSON.stringify(wam) : cache),
+            // The list cannot take the room's entry while the first process runs, only the short note.
+            writeStringAsFile: vi.fn((_path: string, content: string) => {
+                if (!content.includes("unrepaired")) return Promise.reject(new Error("offline"));
+                cache = content;
+                return Promise.resolve();
+            }),
+            deleteFiles: vi.fn(),
+        };
+        const first = new MapListService(storage as unknown as FileSystemInterface, new WebHookService(undefined));
+        await expect(first.updateWAMFileInCache("host", "room.wam", wam)).rejects.toThrow("offline");
+        await expect(first.drain()).rejects.toThrow("Could not repair");
+        expect(storage.deleteFiles).not.toHaveBeenCalled();
+        expect(JSON.parse(cache)).toMatchObject({
+            maps: { "peer.wam": { mapUrl: "peer.tmj" } },
+            unrepaired: ["room.wam"],
+        });
+
+        storage.writeStringAsFile.mockImplementation((_path: string, content: string) => {
+            cache = content;
+            return Promise.resolve();
+        });
+        const next = new MapListService(storage as unknown as FileSystemInterface, new WebHookService(undefined));
+        await next.readCacheFile("host");
+        expect(JSON.parse(cache)).toMatchObject({
+            maps: { "peer.wam": { mapUrl: "peer.tmj" }, "room.wam": { mapUrl: "new.tmj" } },
+        });
+        expect(JSON.parse(cache)).not.toHaveProperty("unrepaired");
+    });
+});

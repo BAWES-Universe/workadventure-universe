@@ -12,7 +12,7 @@ vi.hoisted(() => {
     process.env.PATH_PREFIX = "/map-storage";
 });
 
-it("reads the file under the forwarded host, as uploads do, and the editor copy under the editor's key", async () => {
+it("reads the file the editor loads first: the one under the forwarded host without its port", async () => {
     const app = express();
     app.set("trust proxy", true);
     const editorCopy = vi.fn().mockReturnValue(undefined);
@@ -28,9 +28,9 @@ it("reads the file under the forwarded host, as uploads do, and the editor copy 
         await fetch(`http://127.0.0.1:${address.port}/a/map.wam`, {
             headers: { "X-Forwarded-Host": "maps.example.test:8443" },
         });
-        // Editor RPCs take the name from URL.hostname, without the port. The file keeps the forwarded host.
+        // Editor RPCs take the name from URL.hostname, without the port: the served file must be the same one.
         expect(editorCopy).toHaveBeenCalledWith("maps.example.test/a/map.wam");
-        expect(serveStaticFile.mock.calls[0][0]).toBe("maps.example.test:8443/a/map.wam");
+        expect(serveStaticFile.mock.calls.map(([key]) => key)).toEqual(["maps.example.test/a/map.wam"]);
     } finally {
         server.close();
     }
@@ -112,11 +112,11 @@ it("does not answer a recovery check with a copy it could not confirm", async ()
     expect(response.body).not.toContain("old.tmj");
 });
 
-it("finds a room kept under the host without its port when nothing is under the forwarded one", async () => {
+it("finds a room kept only under the forwarded host with its port, as an upload through a proxy keeps it", async () => {
     const app = express();
     app.set("trust proxy", true);
     const serveStaticFile = vi.fn((key: string, res: express.Response, next: express.NextFunction) => {
-        if (key === "maps.example.test/a/map.wam") return void res.send({});
+        if (key === "maps.example.test:8443/a/map.wam") return void res.send({});
         next();
     });
     app.get(
@@ -133,8 +133,8 @@ it("finds a room kept under the host without its port when nothing is under the 
         });
         expect(response.status).toBe(200);
         expect(serveStaticFile.mock.calls.map(([key]) => key)).toEqual([
-            "maps.example.test:8443/a/map.wam",
             "maps.example.test/a/map.wam",
+            "maps.example.test:8443/a/map.wam",
         ]);
     } finally {
         server.close();

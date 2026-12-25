@@ -42,8 +42,11 @@ export function registerShutdown(drainServers: () => Promise<void>): void {
         const allSaved = atMost(firstSave, FIRST_SAVE_LIMIT_MS)
             .then(() => atMost(drainServers(), DRAIN_LIMIT_MS))
             .then(() => firstSave)
-            // Include edits that arrived while saving and draining.
-            .then(() => mapsManager.flushLoadedMaps())
+            // Include edits that arrived while saving and draining. A later one is refused.
+            .then(() => {
+                mapsManager.closeEdits();
+                return mapsManager.flushLoadedMaps();
+            })
             .then(() => {
                 saved = true;
             });

@@ -38,7 +38,7 @@ export interface FileSystemInterface {
     writeStringAsFile(virtualPath: string, content: string, version?: FileVersion): Promise<void>;
 
     /** Throws where writeStringAsFileIfAbsent cannot be trusted, so a caller can stop before changing anything. */
-    assertCanCreate(): Promise<void>;
+    assertCanCreate(key?: string): Promise<void>;
 
     /** The store decides at write time. Returns false if another copy already exists, throws where it cannot decide. */
     writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean>;

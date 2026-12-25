@@ -67,6 +67,8 @@ const upload = multer({
 export class UploadController {
     // When to look again for a write that had not shown up: see announceIfItLands.
     public static lateWriteChecksMs = [30_000, 300_000];
+    // How long a map switch waits for the map list before it is answered.
+    public static listWaitMs = 1_000;
     // The writes still being watched for. A later write that succeeds ends the watch.
     private readonly lateWrites = new Map<string, symbol>();
 
@@ -251,7 +253,7 @@ export class UploadController {
                             // eslint-disable-next-line no-await-in-loop
                             if (!(await this.fileSystem.isFile(wamPath))) newWams.add(wamPath);
                         }
-                        if (newWams.size > 0) await this.fileSystem.assertCanCreate();
+                        if (newWams.size > 0) await this.fileSystem.assertCanCreate([...newWams.keys()][0]);
                     };
 
                     // Delete all files in the given filesystem (disk or s3) with the exception of some .wam files
@@ -416,6 +418,11 @@ export class UploadController {
                     const virtualPath = mapPath(filePath, req);
                     if (isRecoveryCopy(virtualPath)) {
                         res.status(403).send(RECOVERY_COPY_REFUSAL);
+                        return;
+                    }
+                    // "map.wam/" would be another key to the store and to the lock, and still count as a room file.
+                    if (virtualPath.endsWith("/")) {
+                        res.status(400).send("Invalid path");
                         return;
                     }
                     // Share one key with PATCH, editor commands and autosave, including disk aliases such as a//b.
@@ -697,13 +704,26 @@ export class UploadController {
             });
             return this.mapListService.updateWAMFileInCache(domain, filePath, wam);
         };
-        const notifyLater = () => {
+        const update = () =>
             notify().catch((err) => {
                 console.error("Failed to update the map list after PATCH", err);
                 Sentry.captureException(err);
             });
+        const notifyLater = () => {
+            void update();
         };
-        return { notify, notifyLater };
+        // The answer waits for the list, as long as that is quick: a process stopped after it would leave it behind.
+        const updateBriefly = async () => {
+            let timer: NodeJS.Timeout | undefined;
+            await Promise.race([
+                update(),
+                new Promise<void>((resolve) => {
+                    timer = setTimeout(resolve, UploadController.listWaitMs);
+                }),
+            ]);
+            clearTimeout(timer);
+        };
+        return { notify, notifyLater, updateBriefly };
     }
 
     private patch() {
@@ -765,7 +785,7 @@ export class UploadController {
                         return;
                     }
 
-                    const { notify, notifyLater } = this.patchNotifications(
+                    const { notify, notifyLater, updateBriefly } = this.patchNotifications(
                         this.getFullUrlFromRequest(req),
                         storageDomain(req),
                         filePath,
@@ -816,9 +836,9 @@ export class UploadController {
                     this.lateWrites.delete(virtualPath);
                     mapsManager.clearAfterUpload(virtualPath);
 
-                    // A cache rebuild can outlast Orbit's timeout. Acknowledge a durable map switch
-                    // immediately, while keeping refreshes ordered with the other writes.
-                    if (linkOnly) notifyLater();
+                    // A cache rebuild can outlast Orbit's timeout, and a failed one is repaired later: neither
+                    // makes a durable map switch an error.
+                    if (linkOnly) await updateBriefly();
                     else await notify();
                     res.json({ success: true });
                 });

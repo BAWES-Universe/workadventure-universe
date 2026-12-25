@@ -22,6 +22,8 @@ services:
       MINIO_ROOT_PASSWORD: "minio-secret-access-key"
       MINIO_DEFAULT_BUCKETS: "mapstorage:public"
       MINIO_SITE_REGION: "eu-west-1"
+      # Newer images look elsewhere by default: the maps already in the volume are here.
+      MINIO_DATA_DIR: "/data"
     volumes:
       - minio-mapstorage:/data
 

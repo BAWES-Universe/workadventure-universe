@@ -52,15 +52,15 @@ export class S3FileSystem implements FileSystemInterface {
      * Creating a new file does not: see writeStringAsFileIfAbsent. An unreachable store proves nothing, so it is
      * checked again later.
      */
-    checkBucket(): Promise<void> {
-        this.checking ??= this.probeBucket().finally(() => {
+    checkBucket(folder = ""): Promise<void> {
+        this.checking ??= this.probeBucket(folder).finally(() => {
             this.checking = undefined;
         });
         return this.checking;
     }
 
-    private async probeBucket(): Promise<void> {
-        const target = { Bucket: this.bucketName, Key: `.conditional-write-probe-${randomUUID()}` };
+    private async probeBucket(folder: string): Promise<void> {
+        const target = { Bucket: this.bucketName, Key: `${folder}.conditional-write-probe-${randomUUID()}` };
         const put = (condition: { IfMatch?: string; IfNoneMatch?: string } = {}) =>
             this.s3.send(new PutObjectCommand({ ...target, ...condition, Body: "{}" }));
         const unsupported = (error: unknown) => statusOf(error) === 400 || statusOf(error) === 501;
@@ -165,6 +165,17 @@ export class S3FileSystem implements FileSystemInterface {
         }
     }
 
+    /**
+     * Checks the bucket until one check has passed. Credentials limited to the map folders cannot write at its root:
+     * then the check is made where the file asked about is.
+     */
+    private async checkFor(key: string | undefined): Promise<void> {
+        if (!this.createsOnce) await this.checkBucket();
+        if (this.createsOnce === undefined && key?.includes("/")) {
+            await this.checkBucket(key.slice(0, key.lastIndexOf("/") + 1));
+        }
+    }
+
     private isMissing(error: unknown): boolean {
         return statusOf(error) === 404 || (this.missingIsForbidden && statusOf(error) === 403);
     }
@@ -173,10 +184,13 @@ export class S3FileSystem implements FileSystemInterface {
      * Where a missing file answers 403, so do credentials revoked since the bucket check. Only believe "missing" while
      * a file we have just written can still be read back.
      */
-    private async confirmsMissing(error: unknown): Promise<boolean> {
+    private async confirmsMissing(error: unknown, key: string): Promise<boolean> {
         if (statusOf(error) !== 403) return this.isMissing(error);
+        if (this.createsOnce === undefined) await this.checkFor(key);
         if (!this.missingIsForbidden) return false;
-        const target = { Bucket: this.bucketName, Key: `.access-probe-${randomUUID()}` };
+        // Beside the file asked about: credentials can be limited to the map folders.
+        const folder = key.slice(0, key.lastIndexOf("/") + 1);
+        const target = { Bucket: this.bucketName, Key: `${folder}.access-probe-${randomUUID()}` };
         try {
             await this.s3.send(new PutObjectCommand({ ...target, Body: "{}" }));
             await this.s3.send(new HeadObjectCommand(target));
@@ -234,7 +248,7 @@ export class S3FileSystem implements FileSystemInterface {
             return true;
         } catch (e) {
             if (e instanceof NoSuchKey) return false;
-            if (await this.confirmsMissing(e)) {
+            if (await this.confirmsMissing(e, path)) {
                 if (statusOf(e) === 403) inferred?.();
                 return false;
             }
@@ -340,11 +354,15 @@ export class S3FileSystem implements FileSystemInterface {
                     }
 
                     // The move lock covers the source itself and its descendants, never a sibling like a2/.
-                    const prefix = virtualPath.endsWith("/") ? virtualPath : virtualPath + "/";
+                    // An empty source is the bucket's root.
+                    const prefix = virtualPath === "" || virtualPath.endsWith("/") ? virtualPath : virtualPath + "/";
                     if (deletePrevious && objectKey !== virtualPath && !objectKey.startsWith(prefix)) return;
+                    const target = newVirtualPath.replace(/\/$/, "");
+                    // A later page of the root's listing shows what was already moved into the destination.
+                    if (virtualPath === "" && target && objectKey.startsWith(target + "/")) return;
                     const targetObjectKey =
-                        deletePrevious && objectKey !== virtualPath
-                            ? newVirtualPath.replace(/\/$/, "") + "/" + objectKey.slice(prefix.length)
+                        virtualPath === "" || (deletePrevious && objectKey !== virtualPath)
+                            ? (target ? target + "/" : "") + objectKey.slice(prefix.length)
                             : objectKey.replace(virtualPath, newVirtualPath);
                     await limit(async () => {
                         await this.s3.send(
@@ -474,7 +492,10 @@ export class S3FileSystem implements FileSystemInterface {
             if (version && this.ifMatch) version.etag = file.ETag;
             return file.Body.transformToString("utf-8");
         } catch (e) {
-            if (e instanceof NoSuchKey || (!(readOnly && statusOf(e) === 403) && (await this.confirmsMissing(e)))) {
+            if (
+                e instanceof NoSuchKey ||
+                (!(readOnly && statusOf(e) === 403) && (await this.confirmsMissing(e, virtualPath)))
+            ) {
                 throw new FileNotFoundError((e as Error).message, {
                     cause: e as Error,
                 });
@@ -509,13 +530,16 @@ export class S3FileSystem implements FileSystemInterface {
             await this.s3.send(new HeadObjectCommand(target));
             return false;
         } catch (error) {
+            if (statusOf(error) === 403 && this.createsOnce === undefined) await this.checkFor(virtualPath);
             if (!this.isMissing(error)) throw error;
         }
 
         // Another process can create and furnish the file between the HEAD and our PUT, and a PUT can arrive late.
         // Only the store can refuse it then. A recovery copy is named by its content, so a late one changes nothing.
         const copy = isRecoveryCopy(virtualPath);
-        if (!copy) await this.assertCanCreate();
+        if (!copy) await this.assertCanCreate(virtualPath);
+        // Where the store cannot refuse the PUT, a refused HEAD is not proof enough to write over a copy: list it.
+        if (copy && !this.ifNoneMatch && (await this.isListed(virtualPath))) return false;
 
         try {
             await s3UploadConcurrencyLimit(() =>
@@ -536,9 +560,17 @@ export class S3FileSystem implements FileSystemInterface {
         }
     }
 
+    private async isListed(key: string): Promise<boolean> {
+        // The exact key sorts before anything it is the start of.
+        const listed = await this.s3.send(
+            new ListObjectsV2Command({ Bucket: this.bucketName, Prefix: key, MaxKeys: 1 })
+        );
+        return listed.Contents?.[0]?.Key === key;
+    }
+
     /** Throws unless the bucket was seen to refuse a second create. A "no" is checked again: it may be fixed. */
-    async assertCanCreate(): Promise<void> {
-        if (!this.createsOnce) await this.checkBucket();
+    async assertCanCreate(key?: string): Promise<void> {
+        await this.checkFor(key);
         if (this.createsOnce) return;
         throw new Error(
             this.createsOnce === undefined

@@ -359,4 +359,28 @@ describe("saving loaded maps", () => {
             expect.stringContaining('"chair"')
         );
     });
+
+    it("does not take another file under a recovery copy's name for the copy", async () => {
+        await edit();
+        stored = JSON.stringify({ ...JSON.parse(initial), mapUrl: "new.tmj" });
+        vi.mocked(fileSystem.writeStringAsFileIfAbsent).mockResolvedValue(false);
+        // The first read is of the replaced room file; the second is of what sits under the copy's name.
+        vi.mocked(fileSystem.readFileAsString).mockImplementation((path) =>
+            Promise.resolve(path.endsWith(".bak") ? "other content" : stored)
+        );
+        await expect(mapsManager.clearAfterUploadNotification(key)).rejects.toThrow("Another file is under");
+        // The edit is in no file yet, so the room stays loaded.
+        expect(mapsManager.getGameMap(key)).toBeDefined();
+        vi.mocked(fileSystem.writeStringAsFileIfAbsent).mockResolvedValue(true);
+    });
+
+    it("refuses edits once the last save of a shutdown has started", async () => {
+        await mapsManager.getOrLoadGameMap(key);
+        mapsManager.closeEdits();
+        try {
+            await expect(edit()).rejects.toThrow("restarting");
+        } finally {
+            (mapsManager as unknown as { closed: boolean }).closed = false;
+        }
+    });
 });

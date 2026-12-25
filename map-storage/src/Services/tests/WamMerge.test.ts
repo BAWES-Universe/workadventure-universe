@@ -53,3 +53,12 @@ it("keeps both items that share an id instead of turning them into one", () => {
     expect(other.merged.areas.map(({ x }) => x)).toEqual([1, 2]);
     expect(other.clashed).toBe(true);
 });
+
+it("does not merge lists item by item from a base that repeats an id", () => {
+    const base = wam([area("a", 0), area("a", 1)]);
+    const ours = wam([area("a", 0), area("mine", 0)]);
+    const theirs = wam([area("a", 0), area("theirs", 0)]);
+    const { merged, clashed } = mergeWam(base, ours, theirs);
+    expect(clashed).toBe(true);
+    expect(merged.areas.map(({ id }) => id)).toEqual(["a", "mine"]);
+});

@@ -125,6 +125,8 @@ const wam: WAMFileFormat = {
 describe("GameRoom after a map-storage restart", () => {
     beforeEach(() => {
         sync.mockReset().mockImplementation(syncReply());
+        // These rooms lost their WAM because map-storage was restarting: its ping does not answer.
+        vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("map-storage is restarting"));
     });
     afterEach(() => {
         vi.restoreAllMocks();
@@ -1148,6 +1150,49 @@ describe("GameRoom after a map-storage restart", () => {
         await lookup;
         await vi.advanceTimersByTimeAsync(0);
         expect(room.wamUrl).toBe(restored.wamUrl);
+    });
+
+    it("opens a plain map's meeting areas once Orbit still gives no WAM while map-storage is up", async () => {
+        vi.useFakeTimers();
+        const ping = vi
+            .spyOn(globalThis, "fetch")
+            .mockImplementation(() => Promise.resolve(new Response("pong", { status: 200 })));
+        const manager = new SocketManager();
+        const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+        const room = await manager.getOrCreateRoom(roomId);
+        const visitor = { uuid: "visitor", tags: [], canEdit: false };
+        expect((await room.getAreaSpacePolicyFor(visitor)).areaSpacesUnknown).toBe(true);
+        await manager.getOrCreateRoom(roomId);
+        expect(ping).toHaveBeenCalledWith("http://storage:3000/ping", expect.anything());
+        expect((await room.getAreaSpacePolicyFor(visitor)).areaSpacesUnknown).toBe(false);
+        await manager.getOrCreateRoom(roomId);
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect(details).toHaveBeenCalledTimes(3);
+    });
+
+    it("recovers the WAM Orbit gives when asked again, once map-storage answers", async () => {
+        vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("pong", { status: 200 })));
+        const manager = new SocketManager();
+        vi.spyOn(adminApi, "fetchMapDetails")
+            .mockResolvedValueOnce(bare)
+            .mockResolvedValueOnce(bare)
+            .mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        const room = await manager.getOrCreateRoom(roomId);
+        await manager.getOrCreateRoom(roomId);
+        expect(room.wamUrl).toBe(restored.wamUrl);
+    });
+
+    it("takes the map of a WAM saved just after recovery confirmed the file", async () => {
+        const manager = new SocketManager();
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchWamFile")
+            .mockResolvedValueOnce(wam)
+            .mockResolvedValueOnce(wam)
+            .mockResolvedValue({ ...wam, mapUrl: "./moved.tmj" });
+        const room = await manager.getOrCreateRoom(roomId);
+        await manager.getOrCreateRoom(roomId);
+        expect(room.mapUrl).toBe(new URL("./moved.tmj", restored.wamUrl).toString());
     });
 
     it("leaves a bare start or sign-in map alone", async () => {
