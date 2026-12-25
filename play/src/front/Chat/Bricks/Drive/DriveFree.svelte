@@ -85,6 +85,8 @@
     $: emptying = chosen.some((row) => row.id === "trash");
     $: total = chosen.reduce((sum, row) => sum + (row.id === "copies" && !emptying ? 0 : row.bytes), 0);
     $: onlyMoves = chosen.length === 1 && chosen[0].id === "copies";
+    // Copies alone free nothing by themselves, so there is no total to show
+    $: nothingToTotal = onlyMoves || rows.every((row) => row.id === "copies");
 
     function clear() {
         if (clearing || chosen.length === 0) return;
@@ -131,10 +133,12 @@
             <p class="drv-note" data-testid="driveWaiting">{$LL.chat.drive.waiting({ names: waiting.join(", ") })}</p>
         {/if}
         {#if rows.length > 0}
-            <p class="drv-big">
-                <b>{fileSize(total, $locale)}</b>
-                <span>{$LL.chat.drive.looksSafe()}</span>
-            </p>
+            {#if !nothingToTotal}
+                <p class="drv-big">
+                    <b>{fileSize(total, $locale)}</b>
+                    <span>{$LL.chat.drive.looksSafe()}</span>
+                </p>
+            {/if}
             <div>
                 {#each rows as row (row.id)}
                     <label class="drv-row" data-testid="driveFreeRow-{row.id}">

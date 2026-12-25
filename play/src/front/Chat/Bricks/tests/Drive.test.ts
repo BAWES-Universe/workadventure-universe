@@ -701,6 +701,8 @@ describe("The Drive (approved items 28 and 36)", () => {
             byId("driveFreeRow-leftovers")?.querySelector("input")?.click();
             await tick();
             expect(byId("driveClear")?.textContent).toContain("Move copies to Deleted files");
+            // No "0 B" heading over a tap that only moves
+            expect(target.querySelector(".drv-big")).toBeNull();
             byId("driveClear")?.click();
             await settle();
             expect(game.clearDrive).toHaveBeenCalledWith({ trash: false, leftovers: false, copies: true });

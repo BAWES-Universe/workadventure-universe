@@ -281,6 +281,16 @@ export class ChatFileKeeper {
                 return (await admin.addBotFile(job.call, file)).file;
             } catch (error) {
                 const code = (error as { code?: string })?.code;
+                // Sent without its size, a file needs room for the largest that can be measured: measured, a small one may still fit
+                if (code === 'drive_full' && !file.sizeBytes) {
+                    const measured = await this.fingerprint(upload.url, null);
+                    if (measured) {
+                        file.sizeBytes = measured.sizeBytes;
+                        // Asked again with its size, which is not one of the tries for an Orbit that could not be reached
+                        attempt--;
+                        continue;
+                    }
+                }
                 // Orbit said no (or has no list yet): trying again gives the same answer
                 if (code !== 'orbit_unavailable' || attempt > 0) {
                     console.warn(`[ChatFileKeeper] A file for bot ${job.call.botId} was not kept (${code ?? 'error'})`);

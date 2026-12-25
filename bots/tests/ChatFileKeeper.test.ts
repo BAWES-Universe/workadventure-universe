@@ -69,6 +69,21 @@ describe('keeping the files people send (#1508)', () => {
         expect(admin.addBotFile).toHaveBeenCalledTimes(1);
     });
 
+    it('measures a file sent without its size when the Drive is near full, and asks once more', async () => {
+        keeper = new ChatFileKeeper(parse as never, 1, [], async () => ({ sha256: 'b'.repeat(64), sizeBytes: 9 }));
+        const bare = job({ text: 'all of it', onFull: vi.fn() });
+        delete bare.upload.sizeBytes;
+        const sizes: Array<number | null> = [];
+        admin.addBotFile.mockImplementation(async (_call, file) => {
+            sizes.push((file as unknown as { sizeBytes: number | null }).sizeBytes);
+            if (sizes.length === 1) throw new ArtifactCallError('drive_full', 409, 'Your Drive is full.');
+            return { file: { ref: 'f1', name: file.name }, hidden: false };
+        });
+        expect(await keeper.keepAll(admin as never, [bare])).toEqual(['f1']);
+        expect(sizes).toEqual([null, 9]);
+        expect(bare.onFull).not.toHaveBeenCalled();
+    });
+
     it("gives a message's files their ids in the order they were sent", async () => {
         const refs: string[] = [];
         await keeper.keepAll(admin as never, [job({ onRef: (ref) => refs.push(`a:${ref}`) }), job({ onRef: (ref) => refs.push(`b:${ref}`) })]);
