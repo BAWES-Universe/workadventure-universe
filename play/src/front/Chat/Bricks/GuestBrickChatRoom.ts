@@ -224,6 +224,19 @@ export class GuestBrickChatRoom implements ChatRoom {
         return owner.startedAt === undefined || this.chat?.startedAt === owner.startedAt;
     }
 
+    /**
+     * For what is kept for this chat outside the room (a voice note that did not go): says later whether the chat here is still
+     * the one it was made in, not another guest's, nor a new one after that one ran out.
+     */
+    sameChatCheck(): () => boolean {
+        const owner = this.owner();
+        return () => {
+            this.reread();
+            this.publish();
+            return this.stillOwns(owner);
+        };
+    }
+
     private ensureChat(now: number): GuestChat {
         // Looked at again before every line: another guest since (signed out, someone else here), or a chat kept past its time,
         // is let go, and what is said goes in a chat of its own
