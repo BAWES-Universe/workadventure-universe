@@ -113,6 +113,19 @@ describe('a found goal that could not be read whole, or against a later receipt'
     });
 });
 
+describe('the line under a found goal’s question', () => {
+    const receipts = (a: string, b: string) => ({ receipts: [{ id: 'inv_00042', status: a, date: '2026-12-22' }, { id: 'inv_00043', status: b, date: '2026-12-22' }] });
+    const finish = (held: string) => ({ result: 'reached', message: 'Your invoice is paid.', evidence: 'The receipt', raised: [thing('inv_00042', 'paid')], held: [thing('inv_00043', held)], complete: true });
+
+    it.each([['reversed', 'paid', 'due', 'Your invoice is paid.\nThe payment was reversed.'], ['paid', 'reversed', 'paid', 'Your invoice is paid.']])(
+        'speaks of the thing asked about (%s), not of another it held back (%s)',
+        async (mine, other, said_, message) => {
+            const { outcome } = await ends(receipts(mine, other), [finish(said_), finish(said_)], { kind: 'goal' });
+            expect(outcome).toEqual(asked(message));
+        }
+    );
+});
+
 describe('what a watch already told', () => {
     const receipt = (status: string, date: string, id = 'inv_00042') => ({ id, status, date });
     const told = (state: string) => ({ lastCompleteAt: null, told: [{ source: thing('inv_00042').source, ref: 'inv_00042', state, toldState: state, toldAt: '2026-12-20T00:00:00.000Z', settlement: 'open' as const, remindAt: null }] });

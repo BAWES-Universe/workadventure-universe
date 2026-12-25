@@ -145,7 +145,9 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     if (result.kind === 'reached') {
         // Nothing read at all shows nothing
         if (!reads.readAnything) return { kind: 'cannot', reason: INCOMPLETE };
-        const differs = [...heldRefs, ...verified].find(({ original, actual }) => !sameState(actual.state, original.state));
+        // About the things the question is about (what it held back only when it names none), and one that did not stay paid first
+        const later = (verified.length ? verified : heldRefs).filter(({ original, actual }) => !sameState(actual.state, original.state));
+        const differs = later.find(({ actual }) => meaning(actual.state) !== 'paid') ?? later[0];
         under = [...(differs ? [changeLine(differs.actual)] : []), ...(partial ? [INCOMPLETE] : [])].join('\n');
         result = { kind: 'ask', ask: 'unsure', message: result.message.slice(0, MESSAGE_MAX), progress: result.progress, ...(result.records ? { records: result.records } : {}) };
     }
