@@ -97,6 +97,9 @@
 
     function search(value: string) {
         query = value;
+        // What is open beside the list is one of the list's: a new search opens its own
+        chosen = undefined;
+        marked = undefined;
         if (waiting) clearTimeout(waiting);
         waiting = setTimeout(() => void load(), SEARCH_WAIT_MS);
     }
