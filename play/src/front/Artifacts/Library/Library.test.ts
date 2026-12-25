@@ -225,6 +225,34 @@ describe("the Library tab, coming back to the window", () => {
     });
 });
 
+describe("the Library's removed list", () => {
+    it("says why Universe removed a copy and offers no way to put that one back", async () => {
+        const manager = { add: true, organize: true, manage: true };
+        const gone = { ...item, withdrawn: true };
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
+        vi.mocked(listShelves).mockResolvedValue({ shelves: [], you: manager });
+        vi.mocked(listItems).mockResolvedValue({
+            items: [
+                gone,
+                { ...gone, id: "i2", title: "Prize draw", removedByUniverse: { reason: "It asks people to pay." } },
+            ],
+            next: null,
+            you: manager,
+        });
+        shown = new LibraryTab({ target: document.body, props: { visible: true, teamId: "falcon" } });
+        await settle();
+        const buttons = () => [...document.querySelectorAll("button")];
+        buttons()
+            .find((button) => button.textContent?.startsWith(words.removed))
+            ?.click();
+        await settle();
+        expect(text()).toContain("Prize draw");
+        expect(text()).toContain(words.removedByUniverse);
+        expect(text()).toContain("It asks people to pay.");
+        expect(buttons().filter((button) => button.textContent === words.putBack)).toHaveLength(1);
+    });
+});
+
 describe("Share's team Library box", () => {
     it("is not there for someone in no team", async () => {
         vi.mocked(fetchTeams).mockResolvedValue({ teams: [], left: [] });

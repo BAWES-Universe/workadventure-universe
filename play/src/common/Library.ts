@@ -25,6 +25,8 @@ const item = z.object({
     createdAt: z.string(),
     updatedAt: z.string(),
     withdrawn: z.boolean(),
+    /** The Universe team removed it: only they can put it back. */
+    removedByUniverse: z.object({ reason: z.string() }).optional(),
     shelfIds: z.array(ref),
     mine: z.boolean().optional(),
     reports: z.number().int().positive().optional(),

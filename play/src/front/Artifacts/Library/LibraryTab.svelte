@@ -544,15 +544,24 @@
                                 <span class="row">
                                     <span class="kind" style="background:{badge.color}">{badge.label}</span>
                                     <span class="text"
-                                        ><b dir="auto">{item.title}</b><small>{item.addedByName}</small></span
+                                        ><b dir="auto">{item.title}</b><small>{item.addedByName}</small>
+                                        {#if item.removedByUniverse}<small class="why"
+                                                ><span
+                                                    >{words.removedByUniverse}
+                                                    <bdi>{item.removedByUniverse.reason}</bdi></span
+                                                ></small
+                                            >{/if}</span
                                     >
                                 </span>
-                                <button
-                                    type="button"
-                                    class="link"
-                                    disabled={busy}
-                                    on:click={() => change(() => restoreCopy(item.id))}>{words.putBack}</button
-                                >
+                                <!-- Only Universe can put back what Universe removed -->
+                                {#if !item.removedByUniverse}
+                                    <button
+                                        type="button"
+                                        class="link"
+                                        disabled={busy}
+                                        on:click={() => change(() => restoreCopy(item.id))}>{words.putBack}</button
+                                    >
+                                {/if}
                             {:else}
                                 <button type="button" class="row" data-testid="libraryRow" on:click={() => open(item)}>
                                     <span class="kind" style="background:{badge.color}">{badge.label}</span>
@@ -1162,6 +1171,10 @@
         gap: 5px;
         font-size: 12px;
         color: #ffffff8c;
+    }
+    .text small.why {
+        color: #fca5a5;
+        overflow-wrap: anywhere;
     }
     .text em {
         font-style: normal;

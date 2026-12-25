@@ -53,6 +53,7 @@ const library: LibraryWords = {
     withdrawNote: "النسخ التي نزّلها أحد مسبقًا لا يمكن استرجاعها. صفحة {name} الخاصة لا تتغير.",
     removed: "المزالة",
     putBack: "أعدها",
+    removedByUniverse: "أزالتها Universe:",
     moveTitle: "ترتيب ابدأ هنا",
     moveUp: "قدّم «{title}»",
     moveDown: "أخّر «{title}»",

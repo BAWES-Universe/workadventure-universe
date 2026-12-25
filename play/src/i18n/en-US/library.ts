@@ -52,6 +52,7 @@ const library = {
     withdrawNote: "Copies people already downloaded can’t be taken back. {name}’s own page doesn’t change.",
     removed: "Removed",
     putBack: "Put back",
+    removedByUniverse: "Removed by Universe:",
     moveTitle: "Order of Start here",
     moveUp: "Move {title} earlier",
     moveDown: "Move {title} later",
