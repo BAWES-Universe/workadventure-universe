@@ -33,6 +33,8 @@ export interface HeldSavesRedis {
 export class HeldSaves {
     /** What this server left, by its place in the store: a stop writes twice, and what is no longer held by then is taken out again. */
     private left = new Set<string>();
+    /** Of those, the ones the store is known to have written: one of them gone since was fetched by a newer server. */
+    private written = new Set<string>();
 
     /** `redis` answers the client while it is connected and null while it is not. */
     constructor(
@@ -43,20 +45,25 @@ export class HeldSaves {
     async keep(saves: HeldSave[]): Promise<void> {
         if (saves.length === 0 && this.left.size === 0) return;
         const client = this.client();
-        const write = client.multi();
         const place = (save: HeldSave) => `${save.botId}:${playerIdOf(save.userUuid)}`;
         const now = new Set(saves.map(place));
+        // What the next server has already taken is its own to send: written again, it would only lie here
+        const there = this.written.size > 0 ? await this.within(client.hGetAll(KEY)) : {};
+        const taken = new Set([...this.written].filter((field) => !(field in there)));
+        const write = client.multi();
         for (const field of this.left) if (!now.has(field)) write.hDel(KEY, field);
         // Also when the store does not answer in time: it may have written them
         this.left = new Set([...this.left, ...now]);
         for (const save of saves) {
+            if (taken.has(place(save))) continue;
             const { personalInfo } = save.memory;
             const memory = { ...save.memory, personalInfo: { ...personalInfo, facts: [...personalInfo.facts] } };
             write.hSet(KEY, place(save), JSON.stringify({ ...save, memory }));
         }
         write.expire(KEY, KEPT_SECONDS);
         await this.within(write.exec());
-        this.left = now;
+        this.left = new Set([...now].filter((field) => !taken.has(field)));
+        this.written = new Set(this.left);
     }
 
     async take(): Promise<HeldSave[]> {

@@ -26,7 +26,7 @@ function store() {
             };
         },
     };
-    return { hash, saves: new HeldSaves(() => client) };
+    return { hash, client, saves: new HeldSaves(() => client) };
 }
 
 describe('PersistentMemory: saves left for the next bot server', () => {
@@ -234,6 +234,40 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await next.takeFromLastServer(saves);
         await vi.advanceTimersByTimeAsync(31_000);
         expect(taken).toEqual([]);
+    });
+
+    it('keeps what a forgotten person has said to the new server since, and nothing from before', async () => {
+        const { saves } = store();
+        const orbit = { away: false, holds: () => [] as BotPlayerMemory[] };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        await annaSays(first, 'my door code is 4711');
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        taken = [];
+        const later = { away: true, holds: () => [] as BotPlayerMemory[] };
+        const next = server(later);
+        await next.takeFromLastServer(saves);
+        await annaSays(next, 'good morning');
+        later.away = false;
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(lines(taken.at(-1))).toEqual(['good morning']);
+        expect(taken.at(-1)?.personalInfo.preferences ?? []).toEqual([]);
+    });
+
+    it('does not write again what the next server has already taken', async () => {
+        const { hash, client, saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        const next = server({ away: true });
+        await next.takeFromLastServer(new HeldSaves(() => client));
+        await stop(first, saves);
+        expect(hash.size).toBe(0);
     });
 
     it('still sends a person Orbit never had', async () => {

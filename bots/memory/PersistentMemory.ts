@@ -1277,6 +1277,8 @@ export class PersistentMemory extends ConversationMemory {
     private readonly heldFromRead = new Set<string>();
     /** The same of people Orbit had then: when it no longer has them, somebody forgot them while these copies waited. */
     private readonly heldOfKnown = new Set<string>();
+    /** When this server fetched what the last one left. */
+    private takenAt = 0;
     /** The people Orbit has a memory of, as far as this server knows. */
     private readonly inOrbit = new Set<string>();
 
@@ -1742,6 +1744,7 @@ export class PersistentMemory extends ConversationMemory {
      */
     async takeFromLastServer(store: HeldSaves): Promise<void> {
         await this.forgetQueueReady;
+        this.takenAt = Date.now();
         for (const { botId, userUuid, late, known, memory } of await store.take()) {
             const key = savedKey(botId, userUuid);
             this.dropRecordedForgets(botId, memory, userUuid);
@@ -1842,7 +1845,7 @@ export class PersistentMemory extends ConversationMemory {
             const has = new Set(memories.map((memory) => savedKey(botId, memory.userUuid)));
             const gone = [...this.heldOfKnown].filter((key) => key.startsWith(prefix) && !has.has(key));
             for (const key of [...this.heldOfKnown]) if (key.startsWith(prefix)) this.heldOfKnown.delete(key);
-            if (gone.length > 0) this.dropForgotten(botId, { everyone: false, userUuids: gone.map((key) => key.slice(prefix.length)) });
+            if (gone.length > 0) this.dropWhatWasKept(botId, gone.map((key) => key.slice(prefix.length)));
             for (const memory of memories) {
                 if (memory.userUuid) {
                     const loadedMemoryKey = savedKey(botId, memory.userUuid);
@@ -1882,6 +1885,24 @@ export class PersistentMemory extends ConversationMemory {
         this.readOnce.add(botId);
         // Not waited for: the reply that asked for this read, and other bots' reads, must not wait on a save
         if (this.unread.delete(botId)) this.startWaiting(botId);
+    }
+
+    /**
+     * People forgotten while no bot server held them: what was kept of them goes, and what they have said to this one since
+     * stays. Only their lines: nothing drawn from them is kept.
+     */
+    private dropWhatWasKept(botId: string, userUuids: string[]): void {
+        const who = new Set(userUuids.map(playerIdOf));
+        const prefix = `${botId}_`;
+        const since = [...this.getAllMemories()]
+            .filter(([name, memory]) => name.startsWith(prefix) && who.has(playerIdOf(this.personOf(name, memory))))
+            .map(([name, memory]) => ({ playerId: Number(name.slice(prefix.length)), lines: memory.conversationHistory.filter((line) => line.timestamp >= this.takenAt) }));
+        this.dropForgotten(botId, { everyone: false, userUuids });
+        for (const { playerId, lines } of since) {
+            if (lines.length === 0) continue;
+            this.getOrCreateMemory(botId, playerId).conversationHistory = lines;
+            this.scheduleDebouncedSave(botId, playerId);
+        }
     }
 
     /** One more read for a bot that has none yet, shared by all who ask while it is under way. */
