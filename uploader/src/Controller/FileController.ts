@@ -10,7 +10,6 @@ import { uploaderService, CdnNotConfiguredError } from "../Service/UploaderServi
 import { getCdnProvider, isCdnConfigured } from "../Service/StorageProviderService";
 import { ByteLenghtBufferException } from "../Exception/ByteLenghtBufferException";
 import {
-  ADMIN_API_URL,
   ENABLE_CHAT_UPLOAD,
   S3_CDN_USER_REFS_PUBLIC_URL,
   S3_CDN_BOT_GENS_PUBLIC_URL,
@@ -45,6 +44,9 @@ import { HttpResponseDevice } from "./HttpResponseDevice";
 
 // What the uploader names a stored file: a UUID, with the file's extension (up to 16 characters, as MimeType.ts keeps) kept.
 const CHAT_FILE_ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.[a-z0-9]{1,16})?$/i;
+
+/** What a form adds around its files (names, boundaries). */
+const FORM_ROOM = 1024 * 1024;
 
 /** True when the request carries the bot server's service token (our own services). */
 function isFromBotService(request: Request): boolean {
@@ -109,7 +111,6 @@ function purposeOf(value: unknown): ReceiptPurpose {
 }
 
 class DisabledChat extends Error {}
-class NotLoggedUser extends Error {}
 
 export class FileController {
   constructor(private App: Express) {
@@ -302,6 +303,9 @@ export class FileController {
   }
 
   uploadFile() {
+    // Bytes of players' and services' uploads held in memory until they are stored.
+    let held = 0;
+
     // Checked before multer so that a body from somebody who never opened the game is never buffered.
     const requireGameSession = (
       request: Request,
@@ -342,9 +346,12 @@ export class FileController {
       const upper = Math.max(limits.person, limits.brick, service ? 0 : Number(UPLOAD_MAX_FILESIZE));
       const upload = multer({
         storage: multer.memoryStorage(),
-        limits: { files: limits.files, fileSize: service ? upper : upper + 1 },
+        // Busboy signals at equality, so one more byte lets a file of exactly the limit through.
+        limits: { files: limits.files, fileSize: upper + 1 },
       }).any();
       upload(request, response, (err: unknown) => {
+        // Already answered, for holding too much (below).
+        if (response.headersSent) return;
         if (err instanceof multer.MulterError) {
           if (err.code === "LIMIT_FILE_SIZE") {
             response
@@ -365,6 +372,26 @@ export class FileController {
         }
         next();
       });
+      // One request may hold what ten files could before the owner's limits, and players' requests together twice that.
+      const requestMax = Math.max(limits.files * Number(UPLOAD_MAX_FILESIZE), upper);
+      let own = 0;
+      const release = () => {
+        held -= own;
+        own = 0;
+      };
+      response.once("close", release);
+      request.on("data", (chunk: Buffer) => {
+        if (response.headersSent) return;
+        own += chunk.length;
+        held += chunk.length;
+        const tooBig = own > requestMax + FORM_ROOM;
+        if (!tooBig && (service || held <= 2 * (requestMax + FORM_ROOM))) return;
+        request.unpipe();
+        release();
+        if (tooBig) response.status(413).json({ message: "file-too-big", maxFileSize: upper });
+        else response.status(503).json({ message: "busy" });
+        request.resume();
+      });
     };
 
     this.App.post("/upload-file", requireGameSession, readFiles, async (request, response) => {
@@ -372,7 +399,6 @@ export class FileController {
         return response.status(400).send("No files were uploaded.");
       }
 
-      const userRoomToken = request.body.userRoomToken;
       const botServiceToken = request.headers["x-bot-service-token"] as string | undefined;
       
       // Bot service token check: if valid, route to bot-gens bucket and skip user auth
@@ -399,11 +425,6 @@ export class FileController {
           receipt?: string;
           lastingLocation?: string;
         }[] = [];
-
-        // Validate session token if admin API is configured (skip for bot uploads)
-        if (ADMIN_API_URL && !userRoomToken && !isBotUpload) {
-          throw new NotLoggedUser();
-        }
 
         const capFor = (file: Express.Multer.File) =>
           file.mimetype.startsWith("audio/") ? Math.max(maxFileSize, Number(UPLOAD_MAX_FILESIZE)) : maxFileSize;
@@ -517,9 +538,6 @@ export class FileController {
         } else if (err instanceof DisabledChat) {
           response.status(401);
           return response.json({ message: "disabled" });
-        } else if (err instanceof NotLoggedUser) {
-          response.status(401);
-          return response.json({ message: "not-logged" });
         } else if (err instanceof CdnNotConfiguredError) {
           response.status(400);
           return response.json({

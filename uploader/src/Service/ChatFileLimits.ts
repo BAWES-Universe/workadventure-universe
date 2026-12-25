@@ -2,7 +2,8 @@ import { ADMIN_API_URL, UPLOAD_MAX_FILESIZE } from "../Enum/EnvironmentVariable"
 import { AUDIO_MESSAGE_MAX_FILE_SIZE } from "./AudioMessageValidator";
 
 const MB = 1024 * 1024;
-const SERVICE_MB = 50; // Synapse homeserver.yaml.template max_upload_size
+const SERVICE_MB = 50; // The most the chat server takes
+const BRICK_READ_MB = 25; // A Brick cannot open more (bots FileLimits brickReadMb)
 const GROUP = 10; // MatrixDmBridge keeps the last file and nine before it.
 const ORBIT_WAIT_MS = 3000; // Play BotApiService ACCESS_CHECK_TIMEOUT_MS
 
@@ -24,7 +25,7 @@ export function uploadLimits(raw: unknown, previous: UploadLimits = defaults): U
   const values = (raw as { values?: Record<string, unknown> } | undefined)?.values;
   return {
     person: numberAt(values?.personFileMb, SERVICE_MB, Math.min(previous.person, defaults.person) / MB) * MB,
-    brick: numberAt(values?.brickFileMb, SERVICE_MB, Math.min(previous.brick, defaults.brick) / MB) * MB,
+    brick: Math.min(numberAt(values?.brickFileMb, SERVICE_MB, Math.min(previous.brick, defaults.brick) / MB), BRICK_READ_MB) * MB,
     files: numberAt(values?.filesPerSend, GROUP, Math.min(previous.files, GROUP)),
     audio: numberAt(values?.broadcastAudioMb, AUDIO_MESSAGE_MAX_FILE_SIZE / MB, previous.audio / MB) * MB,
   };

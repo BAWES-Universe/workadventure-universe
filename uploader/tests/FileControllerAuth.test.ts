@@ -142,6 +142,43 @@ describe("chat file uploads, who may upload and delete", () => {
     expect(uploadFile).toHaveBeenCalledTimes(1);
   });
 
+  // Orbit's address is set here, and Orbit gives players no room token: the session is what lets them in.
+  it("lets a player upload with no room token", async () => {
+    const form = new FormData();
+    form.append("file", Buffer.from("hello"), "a.txt");
+    const response = await axios.post(`${url}/upload-file`, form.getBuffer(), {
+      headers: { ...form.getHeaders(), Authorization: sessionToken({ identifier: "guest" }) },
+      validateStatus: () => true,
+    });
+    expect(response.status).toBe(200);
+  });
+
+  it("lets a service send a file of exactly its limit", async () => {
+    const exact = [{ name: "exact.txt", contents: "x".repeat(100) }];
+    expect((await post(exact, { "x-bot-service-token": BOT_TOKEN })).status).toBe(200);
+  });
+
+  it("holds only so much in memory: for one request, and for everyone at once", async () => {
+    const token = sessionToken({ identifier: "guest" });
+    const file = (mb: number) => ({ name: "big.txt", contents: "x".repeat(mb * 1048576) });
+    const tooMuch = await post([file(11), file(11)], { Authorization: token });
+    expect(tooMuch.status).toBe(413);
+    expect(uploadFile).not.toHaveBeenCalled();
+
+    let finish: () => void = () => undefined;
+    const stored = new Promise<string>((resolve) => (finish = () => resolve("stored.txt")));
+    uploadFile.mockImplementation(() => stored);
+    const two = [post([file(20)], { Authorization: token }), post([file(20)], { Authorization: token })];
+    while (uploadFile.mock.calls.length < 2) await new Promise((resolve) => setTimeout(resolve, 10));
+    const busy = await post([file(3)], { Authorization: token });
+    expect(busy.status).toBe(503);
+    expect(busy.data).toEqual({ message: "busy" });
+
+    finish();
+    expect((await Promise.all(two)).map((response) => response.status)).toEqual([200, 200]);
+    expect((await post([file(3)], { Authorization: token })).status).toBe(200);
+  }, 30_000);
+
   it.each([
     ["nothing", {}],
     ["a wrong service token", { "x-bot-service-token": "nope" }],

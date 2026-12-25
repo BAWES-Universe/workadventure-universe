@@ -50,6 +50,8 @@ describe("Orbit file settings", () => {
             forwardFiles: 3,
         });
         expect(sendLimit(false, 2 * MB)).toEqual({ bytes: 2 * MB, count: 10 });
+        // A Brick cannot open more than it reads, whatever is set.
+        expect(parseFileLimits({ values: { brickFileMb: 40 } }).brickFileMb).toBe(25);
     });
     it("reads changes before the next use and keeps text previews on their own setting", async () => {
         const read = vi

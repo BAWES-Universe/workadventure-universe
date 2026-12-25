@@ -105,7 +105,6 @@
     import { IconGif, IconMoodSmile, IconPaperclip, IconSend, IconX } from "@wa-icons";
 
     // Frontend pre-check constants (server enforces the real limits)
-    const UPLOAD_MAX_FILESIZE = 10485760; // 10 MB — matches UPLOAD_MAX_FILESIZE env var
     const MAX_FILE_COUNT = 10;
     const UNSAFE_EXTENSIONS = [
         ".exe",
@@ -241,8 +240,10 @@
             : $LL.chat.fileAttachment.filesNotSent({ count });
         switch (main.reason) {
             case "tooBig":
+                // Something in front of the uploader refused it without saying its limit: no number is better than ours.
+                if (main.maxFileSize === undefined) return `${head} ${$LL.chat.fileAttachment.reasonOther()}`;
                 return `${head} ${$LL.chat.fileAttachment.reasonTooBig({
-                    size: Math.round((main.maxFileSize ?? UPLOAD_MAX_FILESIZE) / 1048576),
+                    size: Math.round(main.maxFileSize / 1048576),
                 })}`;
             case "disabled":
                 return `${head} ${$LL.chat.fileAttachment.reasonDisabled()}`;

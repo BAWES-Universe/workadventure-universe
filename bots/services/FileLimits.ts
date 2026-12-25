@@ -52,6 +52,8 @@ export function applyFileLimits(values: unknown): boolean {
             if (value > ceilings[key]) valid = false;
         }
     }
+    // A file a Brick takes and cannot open helps nobody.
+    next.brickFileMb = Math.min(next.brickFileMb, BOT_FILE_DEFAULTS.brickReadMb);
     current = Object.freeze(next);
     return valid;
 }

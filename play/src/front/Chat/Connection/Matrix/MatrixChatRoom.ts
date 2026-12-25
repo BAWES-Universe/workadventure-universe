@@ -1456,10 +1456,13 @@ export class MatrixChatRoom
     /** The chat server's own upload ceiling, as last read. */
     knownMediaCeiling: number | undefined;
 
+    /** Answers with the last one read, and reads it again behind: a send waits only for the first. */
     async mediaUploadCeiling(): Promise<number | undefined> {
-        const read = await mediaCeiling(() => this.matrixRoom.client.getMediaConfig());
-        this.knownMediaCeiling = read ?? this.knownMediaCeiling;
-        return read;
+        const read = mediaCeiling(() => this.matrixRoom.client.getMediaConfig()).then((ceiling) => {
+            this.knownMediaCeiling = ceiling ?? this.knownMediaCeiling;
+            return this.knownMediaCeiling;
+        });
+        return this.knownMediaCeiling ?? read;
     }
 
     includesBrick(): boolean {

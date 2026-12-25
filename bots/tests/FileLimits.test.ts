@@ -40,6 +40,12 @@ function parse(bytes: ArrayBuffer, type: string) {
 }
 
 describe('file limits in Orbit', () => {
+    it('never takes for a Brick more than it can open', () => {
+        applyFileLimits({ ...BOT_FILE_DEFAULTS, brickFileMb: 40 });
+        expect(botFileLimits().brickFileMb).toBe(25);
+        applyFileLimits(BOT_FILE_DEFAULTS);
+    });
+
     it('reads before startup, retries a lost refresh without widening and stops without a live timer', async () => {
         vi.useFakeTimers();
         const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});

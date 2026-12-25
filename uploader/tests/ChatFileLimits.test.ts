@@ -5,7 +5,8 @@ const MB = 1024 * 1024;
 describe("public chat limits", () => {
   it("keeps the media and grouped-send ceilings and rejects corrupt fields independently", () => {
     const limits = uploadLimits({ values: { personFileMb: 51, brickFileMb: 50, filesPerSend: 11 } });
-    expect(limits).toEqual({ person: 20 * MB, brick: 50 * MB, files: 10, audio: 10 * MB });
+    // A Brick cannot open more than 25 MB, so it is not sent more
+    expect(limits).toEqual({ person: 20 * MB, brick: 25 * MB, files: 10, audio: 10 * MB });
   });
   it("does not widen a strict value when Orbit fails or supplies a malformed response", () => {
     const before = uploadLimits({ values: { personFileMb: 3, brickFileMb: 40, filesPerSend: 2 } });
@@ -15,7 +16,7 @@ describe("public chat limits", () => {
   });
   it("lets the bot server pass on a bigger attachment only when the owner raised the Brick's limit", () => {
     const deployed = serviceFileLimits(uploadLimits(undefined)).brick;
-    expect(serviceFileLimits(uploadLimits({ values: { brickFileMb: 30 } })).brick).toBe(30 * MB);
+    expect(serviceFileLimits(uploadLimits({ values: { brickFileMb: 22 } })).brick).toBe(22 * MB);
     expect(serviceFileLimits(uploadLimits({ values: { brickFileMb: 5, personFileMb: 40 } })).brick).toBe(deployed);
   });
 });

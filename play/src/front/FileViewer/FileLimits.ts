@@ -35,6 +35,7 @@ const ceilings: Limits = {
     wordMb: DEFAULT_FILE_LIMITS.previewMb,
     sheetMb: DEFAULT_FILE_LIMITS.previewMb,
 };
+const BRICK_READ_MB = 25;
 export function parseFileLimits(raw: unknown, previous: Limits = DEFAULT_FILE_LIMITS): Limits {
     const values = (raw as { values?: Record<string, unknown> } | undefined)?.values;
     const parsed = { ...DEFAULT_FILE_LIMITS };
@@ -44,6 +45,8 @@ export function parseFileLimits(raw: unknown, previous: Limits = DEFAULT_FILE_LI
         if (typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= ceilings[key])
             parsed[key] = value;
     }
+    // A Brick cannot open more than it reads (bots FileLimits brickReadMb).
+    parsed.brickFileMb = Math.min(parsed.brickFileMb, BRICK_READ_MB);
     return parsed;
 }
 
