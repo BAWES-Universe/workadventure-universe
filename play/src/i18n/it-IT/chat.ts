@@ -505,6 +505,13 @@ const chat: DeepPartial<Translation["chat"]> = {
                     off: "Ignora",
                 },
             },
+            keyTapIntro:
+                "Per provare prima la chiave, Universe può inviare questa sola richiesta a {host}, con la tua chiave in {where}. Non viene inviato nulla se non tocchi «Controlla e salva».",
+            keyTapInHeader: "l'intestazione «{name}»",
+            keyTapInQuery: "la parte «{name}» dell'indirizzo",
+            keyTapBody: "Con questo contenuto:",
+            keyCheckSave: "Controlla e salva",
+            keySaveOnly: "Salva senza controllare",
         },
         computer: {
             screenInControl: "Hai il controllo · {name} attende",

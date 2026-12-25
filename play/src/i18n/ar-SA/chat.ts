@@ -794,6 +794,13 @@ const chat: DeepPartial<Translation["chat"]> = {
                     off: "تجاهل",
                 },
             },
+            keyTapIntro:
+                "لاختبار المفتاح أولًا، يمكن لـ Universe إرسال هذا الطلب الواحد إلى {host}، مع وضع مفتاحك في {where}. لن يُرسل أي شيء ما لم تضغط «تحقّق واحفظ».",
+            keyTapInHeader: "ترويسة «{name}»",
+            keyTapInQuery: "جزء «{name}» من العنوان",
+            keyTapBody: "بهذا المحتوى:",
+            keyCheckSave: "تحقّق واحفظ",
+            keySaveOnly: "احفظ دون تحقّق",
         },
         computer: {
             screenInControl: "أنت المتحكم · {name} ينتظر",

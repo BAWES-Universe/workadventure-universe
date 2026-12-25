@@ -176,6 +176,13 @@ const chat: DeepPartial<Translation["chat"]> = {
                     off: "忽略",
                 },
             },
+            keyTapIntro:
+                "如果想先测试密钥，Universe 可以向 {host} 发送这一个请求，密钥放在{where}中。除非你点按“检查并保存”，否则不会发送任何内容。",
+            keyTapInHeader: "“{name}”请求头",
+            keyTapInQuery: "网址的“{name}”部分",
+            keyTapBody: "发送的内容：",
+            keyCheckSave: "检查并保存",
+            keySaveOnly: "不检查，直接保存",
         },
         computer: {
             screenInControl: "你正在操作 · {name} 在等待",

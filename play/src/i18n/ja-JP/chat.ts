@@ -485,6 +485,13 @@ const chat: DeepPartial<Translation["chat"]> = {
                     off: "無視",
                 },
             },
+            keyTapIntro:
+                "先にキーをテストする場合、Universeはこのリクエスト1件だけを{host}に送れます。キーは{where}に入ります。「確認して保存」をタップしない限り、何も送信されません。",
+            keyTapInHeader: "「{name}」ヘッダー",
+            keyTapInQuery: "アドレスの「{name}」の部分",
+            keyTapBody: "送る内容：",
+            keyCheckSave: "確認して保存",
+            keySaveOnly: "確認せずに保存",
         },
         computer: {
             screenInControl: "操作中 · {name} は待機しています",

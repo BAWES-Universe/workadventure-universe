@@ -817,6 +817,13 @@ const chat: DeepPartial<Translation["chat"]> = {
                     off: "Ignorer",
                 },
             },
+            keyTapIntro:
+                "Pour tester d'abord la clé, Universe peut envoyer cette seule requête à {host}, avec votre clé dans {where}. Rien n'est envoyé tant que vous ne touchez pas « Vérifier et enregistrer ».",
+            keyTapInHeader: "l'en-tête « {name} »",
+            keyTapInQuery: "la partie « {name} » de l'adresse",
+            keyTapBody: "Avec ce contenu :",
+            keyCheckSave: "Vérifier et enregistrer",
+            keySaveOnly: "Enregistrer sans vérifier",
         },
         computer: {
             screenInControl: "Vous avez la main · {name} attend",

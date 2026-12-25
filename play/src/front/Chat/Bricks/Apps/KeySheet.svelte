@@ -106,6 +106,12 @@
         }
     });
 
+    // Cancel, Escape and a tap on the dimmed page all come here. While a check is out the sheet stays, so its answer is seen
+    function close() {
+        if (!done && cancelBlocked(busy, checkingNow)) return;
+        onClose();
+    }
+
     // The exact request a tap would send, and where the key goes in it (the key itself is never part of what is shown)
     $: tap = form?.tapCheck ?? null;
     $: tapWhere = tap
@@ -119,7 +125,7 @@
     $: modeTo = modeNow === "live" ? text.keyModeTest() : text.keyModeLive();
 </script>
 
-<AppSheet {title} {onClose} testId="keySheet">
+<AppSheet {title} onClose={close} testId="keySheet">
     {#if loading}
         <p class="ks-note" data-testid="keySheetLoading">…</p>
     {:else if done}
@@ -191,7 +197,7 @@
             <PageButton tall go testId="keySheetClose" on:click={onClose}>{text.keyClose()}</PageButton>
         {:else}
             <!-- A request that was sent cannot be taken back: closing is not offered while the check runs -->
-            <PageButton tall disabled={cancelBlocked(busy, checkingNow)} testId="keySheetCancel" on:click={onClose}
+            <PageButton tall disabled={cancelBlocked(busy, checkingNow)} testId="keySheetCancel" on:click={close}
                 >{text.cancel()}</PageButton
             >
             {#if confirming}
