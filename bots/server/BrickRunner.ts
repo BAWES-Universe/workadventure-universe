@@ -635,14 +635,14 @@ export class BrickRunner {
         // (its things, by id) is TOLD from the moment it was delivered: Orbit keeps that with the delivery, whatever the run does afterwards
         const chat: { earlier?: EarlierWords } = {};
         const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}), ...(report.held?.length ? { held: report.held } : {}), ...(report.complete ? { complete: true } : {}), ...(report.more ? { more: true } : {}) }, result.names, chat);
+        const whole = chat.earlier ? inChatReport(report, chat.earlier, run.kind) : report;
         if (said === 'left') {
             // What the run meant to report goes with the receipt: it is reported when Orbit has the delivery
             const pending = this.receipts.get(run.runId);
-            if (pending) pending.report = report;
+            if (pending) pending.report = whole;
             return;
         }
         if (said === 'failed') return;
-        const whole = chat.earlier ? inChatReport(report, chat.earlier, run.kind) : report;
         // It is already said: when Orbit did not take the report, it is kept to be reported whole when the run is handed out again
         if ((await this.api.report(run.runId, whole)) === null) this.keepUnreported(run.runId, whole);
     }

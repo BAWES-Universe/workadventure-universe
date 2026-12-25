@@ -1380,8 +1380,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const inChat = extra?.again ? await this.client.getEvent(this.botUserId(botId), room.roomId, eventId) : null;
             const words = typeof inChat?.content?.body === 'string' ? inChat.content.body : null;
             const told = extra?.check?.told;
+            // The same words can still be about other things, which what they were told about shows
+            const sameThings = !!told && inChat?.content?.[CHECK_KEY]?.told === told;
             const earlier: EarlierWords | undefined =
-                extra?.again && words !== hideSecretsInContent(content).body ? { words, sameThings: !!told && inChat?.content?.[CHECK_KEY]?.told === told } : undefined;
+                extra?.again && (words !== hideSecretsInContent(content).body || (!!told && !sameThings)) ? { words, sameThings } : undefined;
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
             return { ok: true, eventId, ...(earlier ? { earlier } : {}), ...(files ? { files } : {}) };

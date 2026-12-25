@@ -162,7 +162,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     // The model's own message can be longer than a chat message holds; it was cut when its finish was read
     const cut = typeof args.message === 'string' && hideSecrets(args.message).trim().length > MESSAGE_MAX;
     // The things as whole lines under the words, for a message cut short, and which of them went in
-    const withLines = (words: string): { words: string; at: number[] } => {
+    const withLines = (words: string, max = MESSAGE_MAX): { words: string; at: number[] } => {
         const lines: string[] = [];
         const at: number[] = [];
         for (const [index, text] of said.entries()) {
@@ -173,17 +173,21 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         }
         const under = lines.join('\n');
         if (!under) return { words, at };
-        const whole = hideSecrets(`${words.slice(0, MESSAGE_MAX - under.length - 1)}\n${under}`).slice(0, MESSAGE_MAX);
+        const whole = hideSecrets(`${words.slice(0, max - under.length - 1)}\n${under}`).slice(0, max);
         return { words: whole, at: at.filter((index) => whole.includes(said[index])) };
     };
     // What was cut off may have carried news: it is no complete look, whatever was listed
     if (cut) records.complete = false;
     if (result.kind === 'ask') {
         const asked = { ...result, ...(found ? { askAgain: true } : {}) };
-        const withUnder = (words: string): string => (under ? `${words.slice(0, MESSAGE_MAX - under.length - 1)}\n${under}` : words);
-        if (!cut || !raised.length) return { ...asked, message: withUnder(result.message), ...facts, ...extras };
+        // The line under the question takes its room first: words it pushes off the end are cut as much as any others
+        const room = under ? MESSAGE_MAX - under.length - 1 : MESSAGE_MAX;
+        const short = cut || result.message.length > room;
+        if (short) records.complete = false;
+        const withUnder = (words: string): string => (under ? `${words.slice(0, room)}\n${under}` : words);
+        if (!short || !raised.length) return { ...asked, message: withUnder(result.message), ...facts, ...extras };
         // Nothing is recorded as told, so a later check can say it again. A found outcome may close it now, so the things are said here
-        return { ...asked, message: withUnder(found ? withLines(result.message).words : result.message), records: { ...records, raised: [], complete: false } };
+        return { ...asked, message: withUnder(found ? withLines(result.message, room).words : result.message), records: { ...records, raised: [] } };
     }
 
     // Mixed news cannot safely reuse prose about both old and new items. Compose from the fresh lines only.

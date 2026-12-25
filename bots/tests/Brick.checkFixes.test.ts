@@ -126,6 +126,44 @@ describe('the line under a found goal’s question', () => {
     );
 });
 
+describe('a line under the question that pushes the news off the end', () => {
+    it('records nothing as told from those words, and writes the things under them', async () => {
+        const page = { receipts: [{ id: 'inv_00042', status: 'reversed', date: '2026-12-22' }] };
+        const words = 'x'.repeat(1175) + ' Shipment arrived.';
+        const finish = { result: 'reached', message: words, evidence: 'The receipt', raised: [{ ...thing('inv_00042', 'paid'), detail: 'Invoice 42.' }], complete: true };
+        const { outcome } = await ends(page, [finish, finish], { kind: 'goal' });
+        if (outcome.kind !== 'result' || outcome.result.kind !== 'ask') throw new Error('not asked');
+        expect(outcome.result.message.length).toBeLessThanOrEqual(1200);
+        expect(outcome.result.message.endsWith('\nThe payment was reversed.')).toBe(true);
+        expect(outcome.result.records).toMatchObject({ raised: [], complete: false });
+    });
+});
+
+describe('receipts with and without a time', () => {
+    const inOrder = (...rows: Array<Record<string, unknown>>) => ({ receipts: rows.map((row) => ({ id: 'inv_00042', ...row })) });
+    const paid = { status: 'paid', date: '2026-12-20' };
+    const reversed = { status: 'reversed', date: '2026-12-22' };
+    const unplaced = { status: 'reversed' };
+    const finish = { result: 'reached', message: 'Your invoice is paid.', evidence: 'The receipt', raised: [thing('inv_00042', 'paid')], complete: true };
+
+    it.each([
+        ['the undated one first', inOrder(paid, unplaced, reversed)],
+        ['the undated one last', inOrder(paid, reversed, unplaced)],
+    ])('takes the latest dated state when an undated one agrees with it, %s', async (_name, page) => {
+        const { outcome } = await ends(page, [finish, finish], { kind: 'goal' });
+        expect(outcome).toEqual(asked('Your invoice is paid.\nThe payment was reversed.'));
+    });
+
+    it('does not put the first payment time over a later change of state', async () => {
+        const page = inOrder(
+            { status: 'paid', paid_at: '2026-12-20', created_at: '2026-12-20' },
+            { status: 'reversed', paid_at: '2026-12-20', updated_at: '2026-12-22', created_at: '2026-12-22' }
+        );
+        const { outcome } = await ends(page, [finish, finish], { kind: 'goal' });
+        expect(outcome).toEqual(asked('Your invoice is paid.\nThe payment was reversed.'));
+    });
+});
+
 describe('money given back, under a found goal’s question', () => {
     it.each([['refunded', 'The payment was refunded.'], ['disputed', 'The payment is disputed.']])('says a payment was %s in those words', async (flag, line) => {
         const page = { receipts: [{ id: 'inv_00042', status: 'paid', [flag]: true, date: '2026-12-22' }] };
@@ -384,6 +422,24 @@ describe('a run handed out again whose earlier words are what is in the chat', (
         const left = { outcome: 'spoke', result: 'One payment failed.', more: true };
         expect(keepDelivered).toHaveBeenCalledWith('run-1', '$old', left);
         expect(report).toHaveBeenCalledWith('run-1', { attempt: 2, state: 'done', ...left });
+    });
+
+    it('reports the words that are there also when Orbit takes the delivery only later', async () => {
+        const due = dueRunOf({ ...run(), attempt: 2 })!;
+        const report = vi.fn(async () => ({ tellPerson: false }));
+        const keepDelivered = vi.fn(async () => true).mockResolvedValueOnce(false);
+        const api = { claimDue: async () => ({ runs: [due], held: [], failed: [] }), checkRun: async () => ({ ok: true }), report, keepDelivered } as unknown as BrickRunnerApi;
+        const say = vi.fn(async () => ({ ok: true as const, eventId: '$old', earlier: { words: 'One payment failed.', sameThings: true } }));
+        const records = { raised: [thing('inv_00042', 'failed')], held: [], complete: true };
+        const model = { run: vi.fn(async () => ({ kind: 'result' as const, result: { kind: 'tell' as const, message: 'Two payments failed.', progress: {}, records } })) };
+        const runner = new BrickRunner(api, { say } as never, { warn: vi.fn() }, model as never);
+        for (let round = 0; round < 2; round += 1) {
+            await runner.tick();
+            await runner.idle();
+        }
+        expect(model.run).toHaveBeenCalledTimes(1);
+        expect(report).toHaveBeenCalledWith('run-1', expect.objectContaining({ result: 'One payment failed.' }));
+        expect(report).not.toHaveBeenCalledWith('run-1', expect.objectContaining({ result: 'Two payments failed.' }));
     });
 
     it('keeps them when that message told the very same things in other words', async () => {

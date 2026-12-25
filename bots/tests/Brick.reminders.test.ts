@@ -256,6 +256,8 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         getEvent.mockResolvedValueOnce({ content: { body: 'One parcel arrived.', 'universe.check': check } } as never);
         expect(await bridge.speakInDirectChat(BRICK, SARA, 'A parcel came.', 'brick-run:run-1', { again: true, check })).toMatchObject({ earlier: { sameThings: true } });
         expect(await bridge.speakInDirectChat(BRICK, SARA, 'One parcel arrived.', 'brick-run:run-1', { again: true })).toEqual({ ok: true, eventId: '$said' });
+        // The same words about other things are not this run's message
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'One parcel arrived.', 'brick-run:run-1', { again: true, check: { ...check, told: 'other-things' } })).toMatchObject({ earlier: { sameThings: false } });
     });
 
     it('carries which check and items a check’s message tells, and nothing extra on other messages', async () => {
