@@ -342,7 +342,48 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "削除",
                 repoKeyRemoveFailed: "今はキーを削除できませんでした。もう一度お試しください。",
             },
+            tryAgain: "再試行",
             lead: "Appは一度つなぐだけです。そのあと、どのBrickに使わせるかを選びます。",
+            pages: {
+                title: "これを使っているページ",
+                opens: "{amount}の{app}決済画面を開きます",
+                paidToday: "今日の支払い {count}件",
+                testToday: "今日のテスト支払い {count}件",
+                stopped: "停止済み。ここで「支払う」を押すと「お支払いは利用できません」と表示されます",
+                notTaking: "支払いを受け付けていません。キーを入れ替えるか、Brickにもう一度設定を頼んでください",
+                stopUnconfirmed: "ページが停止したことを確認できませんでした。「再試行」を押して確認してください。",
+                stopUnconfirmedLeft:
+                    "ページ「{page}」が停止したことを確認できませんでした。{app}を開いて確認してください。",
+                stopGone:
+                    "ページが停止したことを確認できませんでした。別のAppを使っている可能性があるので、他のAppsを確認してください。",
+                stopGoneLeft:
+                    "ページ「{page}」が停止したことを確認できませんでした。現在は別のAppを使っている可能性があるため、他のAppを確認してください。",
+                stoppedElsewhere: "ページ「{page}」は停止しました。別のAppに移っていました。",
+                waitsForPublish: "公開すると訪問者が支払えるようになります",
+                stop: "停止",
+                note: "ページがあなたのキーを持つことはありません。「支払う」ボタンはUniverseに依頼し、Universeがその1件の販売だけのために{app}の決済画面を開きます。停止後に「支払う」を押すと「お支払いは利用できません」と表示されます。",
+                onList: "{count}ページ",
+                loadFailed: "これを使っているページを読み込めませんでした。",
+                disconnectStop: "あなたのBricksと{pages}は、すぐに使えなくなります。",
+                disconnectStays:
+                    "{pages}は公開されたままで、「支払う」を押すと「お支払いは利用できません」と表示されます。",
+                disconnectStaysUnnamed:
+                    "{count}ページは公開されたままで、「支払う」を押すと「お支払いは利用できません」と表示されます。",
+                disconnectOpen:
+                    "{app}で誰かがすでに開いた決済は、完了する可能性があります。接続を解除するとUniverseでは確認できないため、{app}で確認してください。",
+                disconnectOpenMaybe:
+                    "{app}で誰かがすでに決済を開いている場合、完了する可能性があります。接続を解除するとUniverseでは確認できないため、{app}で確認してください。",
+                disconnectKey: "キーは{app}で引き続き有効です。不要な場合は{app}でも削除してください。",
+                disconnectKeyStopped:
+                    "接続を解除しても、{app}側のキーは無効になりません。不要になった場合は{app}で削除してください。",
+                disconnectFoot: "あなたのBricksとページは、すぐに使えなくなります。",
+                namedPage: "「{page}」ページ",
+                pagesCount: "あなたの{count}ページ",
+                onePage: "あなたのページ",
+                keyStoppedTitle: "キーが使えなくなりました",
+                keyStoppedLine:
+                    "{app}が{time}にキーを拒否しました。キーを入れ替えると、Bricksとページがまた{app}を使えるようになります。",
+            },
             directory: {
                 searchCount: "{count}件のAppを検索",
                 search: "Appを検索",

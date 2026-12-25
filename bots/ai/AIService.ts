@@ -48,7 +48,7 @@ import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
-import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
+import { CHECKING_RUN_STEP, StepNotes, describeStep, resultOf, showsAsStep, stepDetails, type ToolStep, type ToolStepUpdate } from './ToolSteps';
 import { heldContinuation, holdToolsOff, toolsOffClosing, type HeldToolsOff, type ToolsOffOutcome } from './ToolsOffAnswer';
 import { jsonrepair } from 'jsonrepair';
 import { resolveVisionSupport } from './providers/visionModels';
@@ -455,6 +455,9 @@ const appsOf = (entry: ToolServerEntry): ToolServerEntry[] => [entry, ...(entry.
  */
 type AppPart = JudgedPart & { entry: ToolServerEntry; whole?: true };
 
+
+/** Who waits on each Instant run in flight: every step that shares a run is told when Orbit is checking whether it ran */
+const instantChecks = new WeakMap<Promise<Record<string, unknown>>, { said: boolean; waiting: Array<() => void> }>();
 
 export class AIService {
     private adminApiService: AdminApiService;
@@ -2963,11 +2966,15 @@ export class AIService {
                                     parentSpan?.setAttribute('bot.write_cut_off', `${cutOffWrites.join(', ')}: ${problem}`);
                                 }
                             }
-                            const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
+                            // A call that takes long can change what its step says while it is still out
+                            const stepNotes = new StepNotes();
+                            const running = this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
-                            }, computerTurn);
+                            }, computerTurn, stepNotes.add);
+                            for await (const toolStepUpdates of stepNotes.until(running)) yield {content: '', done: false, toolStepUpdates};
+                            const toolResults = await running;
                             // Which answers are data a tool read (never attached as files, unless an App action that makes files): decided from our own settings
                             for (const tr of toolResults) if (readsData(tr.name, toolServerMap)) (tr as { readsData?: boolean }).readsData = true;
                             // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
@@ -5118,7 +5125,7 @@ ${toolsOffClosing()}`;
     private async runInstantToolCall(
         name: string,
         args: Record<string, unknown>,
-        where: { adminApiService?: AdminApiService; botClient?: BotClient; botId?: string; playerId?: number; spaceName?: string }
+        where: { adminApiService?: AdminApiService; botClient?: BotClient; botId?: string; playerId?: number; spaceName?: string; onChecking?: () => void }
     ): Promise<Record<string, unknown>> {
         const admin = where.adminApiService ?? this.adminApiService;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
@@ -5130,7 +5137,17 @@ ${toolsOffClosing()}`;
 
         const repeatKey = `${name}:${stableJson(args)}`;
         const earlier = memory?.instantCalls?.get(repeatKey);
-        if (earlier) return earlier;
+        if (earlier) {
+            const shared = instantChecks.get(earlier);
+            if (shared?.said) where.onChecking?.();
+            else if (where.onChecking) shared?.waiting.push(where.onChecking);
+            return earlier;
+        }
+        const checks = { said: false, waiting: where.onChecking ? [where.onChecking] : [] };
+        const checking = () => {
+            checks.said = true;
+            for (const tell of checks.waiting.splice(0)) tell();
+        };
 
         const run = (async (): Promise<Record<string, unknown>> => {
             // The turn this run belongs to, taken before anything is awaited: a newer turn starting meanwhile never lends its task or receipt to it
@@ -5156,7 +5173,7 @@ ${toolsOffClosing()}`;
                 if (mine.ended.length > 0 || (mine.running ?? 0) > 1) void renewInstantReceipt(admin, botId, userId, mine);
                 // Read when the answer comes, not before it is awaited: runs of one task can be in flight together, and one that lands first counts. A run
                 // of this task still out (it may have taken something, and is not confirmed yet) is checked on too: this one is not the only run in flight
-                ran = await runInstantTool({ admin, botId, who: { requesterKey: userId }, tool, arguments: args, taskKey: mine.key, receiptLink: opened?.link, taskUnsure: () => mine.ended.includes('unsure') || (mine.running ?? 0) > 1 });
+                ran = await runInstantTool({ admin, botId, who: { requesterKey: userId }, tool, arguments: args, taskKey: mine.key, receiptLink: opened?.link, taskUnsure: () => mine.ended.includes('unsure') || (mine.running ?? 0) > 1, onChecking: checking });
                 // Steps of this task that already worked can be named on their own; the task is not said to have worked or failed as a whole.
                 // Every step landed so far counts, also those of runs that started after this one (this run is not in the list yet)
                 const mixed = mixedTaskNote(mine.ended, ran.ended);
@@ -5188,6 +5205,9 @@ ${toolsOffClosing()}`;
             return result;
         })();
         if (memory) (memory.instantCalls ??= new Map()).set(repeatKey, run);
+        instantChecks.set(run, checks);
+        // A run that has landed is no longer being checked: a step that reads its answer later is not retitled
+        void run.finally(() => instantChecks.delete(run)).catch(() => undefined);
         return run;
     }
 
@@ -6173,7 +6193,9 @@ ${toolsOffClosing()}`;
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources,
-        computerTurn?: ComputerRequest
+        computerTurn?: ComputerRequest,
+        /** A call that is still running says what its step shows from now on. */
+        onStepUpdate?: (update: ToolStepUpdate) => void
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -6646,7 +6668,7 @@ ${toolsOffClosing()}`;
                         result = await this.runInstantToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
-                            { adminApiService, botClient, botId, playerId, spaceName }
+                            { adminApiService, botClient, botId, playerId, spaceName, onChecking: () => onStepUpdate?.({ id: toolCall.id, doing: CHECKING_RUN_STEP }) }
                         );
                         break;
 

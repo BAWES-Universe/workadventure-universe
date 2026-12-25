@@ -266,7 +266,51 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Entfernen",
                 repoKeyRemoveFailed: "Der Schlüssel konnte gerade nicht entfernt werden. Versuch es noch mal.",
             },
+            tryAgain: "Erneut versuchen",
             lead: "Verbinde eine App einmal. Dann wähle, welche deiner Bricks sie nutzen dürfen.",
+            pages: {
+                title: "Seiten, die sie nutzen",
+                opens: "Öffnet die {app}-Kasse über {amount}",
+                paidToday: "{count} heute bezahlt",
+                testToday: "{count} Testzahlung(en) heute",
+                stopped: "Gestoppt. Ein Tippen auf Bezahlen zeigt dort „Zahlungen nicht verfügbar“",
+                notTaking:
+                    "Nimmt keine Zahlungen an. Ersetze den Schlüssel oder bitte deinen Brick, sie neu einzurichten",
+                stopUnconfirmed:
+                    "Es ließ sich nicht bestätigen, dass die Seite gestoppt ist. Tippe zum Prüfen auf „Erneut versuchen“.",
+                stopUnconfirmedLeft:
+                    "Es ließ sich nicht bestätigen, dass die Seite „{page}“ gestoppt ist. Öffne {app} zum Prüfen.",
+                stopGone:
+                    "Es ließ sich nicht bestätigen, dass die Seite gestoppt ist. Vielleicht nutzt sie jetzt eine andere App, prüfe also deine anderen Apps.",
+                stopGoneLeft:
+                    "Es ließ sich nicht bestätigen, dass die Seite „{page}“ gestoppt ist. Vielleicht nutzt sie jetzt eine andere App, prüfe also deine anderen Apps.",
+                stoppedElsewhere: "„{page}“ ist gestoppt. Die Seite war zu einer anderen App gewechselt.",
+                waitsForPublish: "Besucher können bezahlen, nachdem du sie veröffentlicht hast",
+                stop: "Stoppen",
+                note: "Eine Seite hat nie deinen Schlüssel. Ihr Bezahlen-Knopf fragt Universe, und Universe öffnet die {app}-Kasse für genau diesen Verkauf. Nach dem Stoppen zeigt ein Tippen auf Bezahlen „Zahlungen nicht verfügbar“.",
+                onList: "{count} Seite(n)",
+                loadFailed: "Die Seiten, die sie nutzen, konnten nicht geladen werden.",
+                disconnectStop: "Deine Bricks und {pages} nutzen sie sofort nicht mehr.",
+                disconnectStays:
+                    "{pages} {{count:bleibt|bleiben}} online, und ein Tippen auf Bezahlen zeigt dort „Zahlungen nicht verfügbar“.",
+                disconnectStaysUnnamed:
+                    "{count} Seite(n) {{count:bleibt|bleiben}} online, und ein Tippen auf Bezahlen zeigt dort „Zahlungen nicht verfügbar“.",
+                disconnectOpen:
+                    "Eine bereits bei {app} geöffnete Zahlung kann noch durchgehen. Universe kann sie nach dem Trennen nicht bestätigen, prüfe also bei {app}.",
+                disconnectOpenMaybe:
+                    "Falls schon jemand eine Zahlung bei {app} geöffnet hat, kann sie noch durchgehen. Universe kann sie nach dem Trennen nicht bestätigen, prüfe also bei {app}.",
+                disconnectKey:
+                    "Dein Schlüssel funktioniert bei {app} weiterhin. Lösche ihn dort auch, wenn du ihn nicht mehr brauchst.",
+                disconnectKeyStopped:
+                    "Durch das Trennen wird dein Schlüssel bei {app} nicht abgeschaltet. Lösche ihn dort, wenn du ihn nicht mehr brauchst.",
+                disconnectFoot: "Deine Bricks und Seiten nutzen sie sofort nicht mehr.",
+                namedPage: "die Seite {page}",
+                pagesCount: "deine {count} Seiten",
+                onePage: "deine Seite",
+                keyStoppedTitle: "Schlüssel funktioniert nicht mehr",
+                keyStoppedLine:
+                    "{app} hat ihn um {time} abgelehnt. Ersetze ihn, damit deine Bricks und Seiten {app} wieder nutzen können.",
+            },
             directory: {
                 searchCount: "{count} Apps durchsuchen",
                 search: "Apps durchsuchen",

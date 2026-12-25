@@ -229,6 +229,11 @@
 
     /** What the row of one of the person's own Apps says under its name, and the badge at its end */
     function yourLine(app: MyApp): string {
+        const pages = app.pages ? text.pages.onList({ count: app.pages }) : "";
+        return [standingLine(app), pages].filter(Boolean).join(" · ");
+    }
+
+    function standingLine(app: MyApp): string {
         const stands = standingOf(app);
         const names = app.bricks.map((brick) => brick.botName);
         if (stands === "off") return words.switchedOffLine();

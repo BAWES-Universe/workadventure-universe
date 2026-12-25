@@ -361,7 +361,49 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Rimuovi",
                 repoKeyRemoveFailed: "Impossibile rimuovere la chiave ora. Riprova.",
             },
+            tryAgain: "Riprova",
             lead: "Collega un'App una sola volta. Poi scegli quali dei tuoi Brick possono usarla.",
+            pages: {
+                title: "Pagine che la usano",
+                opens: "Apre il pagamento {app} di {amount}",
+                paidToday: "{count} pagati oggi",
+                testToday: "{count} pagamento/i di prova oggi",
+                stopped: "Fermata. Toccando Paga lì appare «Pagamenti non disponibili»",
+                notTaking:
+                    "Non accetta pagamenti. Sostituisci la chiave o chiedi al tuo Brick di configurarla di nuovo",
+                stopUnconfirmed: "Impossibile confermare che la pagina si sia fermata. Tocca Riprova per controllare.",
+                stopUnconfirmedLeft:
+                    "Impossibile confermare che la pagina «{page}» si sia fermata. Apri {app} per controllare.",
+                stopGone:
+                    "Impossibile confermare che la pagina si sia fermata. Forse ora usa un'altra App, quindi controlla le altre Apps.",
+                stopGoneLeft:
+                    "Impossibile confermare che la pagina «{page}» si sia fermata. Potrebbe usare un'altra App ora, quindi controlla le tue altre App.",
+                stoppedElsewhere: "La pagina «{page}» è ferma. Era passata a un'altra App.",
+                waitsForPublish: "I visitatori potranno pagare dopo che l'avrai pubblicata",
+                stop: "Ferma",
+                note: "Una pagina non ha mai la tua chiave. Il suo pulsante Paga lo chiede a Universe, e Universe apre il pagamento {app} solo per quella vendita. Dopo lo stop, toccando Paga appare «Pagamenti non disponibili».",
+                onList: "{count} pagina/e",
+                loadFailed: "Impossibile caricare le pagine che la usano.",
+                disconnectStop: "I tuoi Bricks e {pages} smettono subito di usarla.",
+                disconnectStays:
+                    "{pages} {{count:resta|restano}} online, e toccando Paga lì appare «Pagamenti non disponibili».",
+                disconnectStaysUnnamed:
+                    "{count} pagina/e {{count:resta|restano}} online, e toccando Paga lì appare «Pagamenti non disponibili».",
+                disconnectOpen:
+                    "Un pagamento già aperto su {app} può ancora andare a buon fine. Dopo la disconnessione Universe non potrà confermarlo, quindi controlla su {app}.",
+                disconnectOpenMaybe:
+                    "Se qualcuno ha già un pagamento aperto su {app}, può ancora andare a buon fine. Dopo la disconnessione Universe non potrà confermarlo, quindi controlla su {app}.",
+                disconnectKey: "La tua chiave funziona ancora su {app}. Eliminala anche lì se non ti serve più.",
+                disconnectKeyStopped:
+                    "La disconnessione non disattiva la tua chiave su {app}. Eliminala lì se non ti serve più.",
+                disconnectFoot: "I tuoi Bricks e le tue pagine smettono subito di usarla.",
+                namedPage: "la pagina {page}",
+                pagesCount: "le tue {count} pagine",
+                onePage: "la tua pagina",
+                keyStoppedTitle: "La chiave non funziona più",
+                keyStoppedLine:
+                    "{app} l'ha rifiutata alle {time}. Sostituiscila perché i tuoi Bricks e le tue pagine possano usare di nuovo {app}.",
+            },
             directory: {
                 searchCount: "Cerca tra {count} App",
                 search: "Cerca App",

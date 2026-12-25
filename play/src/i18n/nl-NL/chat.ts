@@ -286,7 +286,51 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Verwijderen",
                 repoKeyRemoveFailed: "Kon de sleutel nu niet verwijderen. Probeer het opnieuw.",
             },
+            tryAgain: "Opnieuw proberen",
             lead: "Koppel een App één keer. Kies daarna welke van je Bricks hem mogen gebruiken.",
+            pages: {
+                title: "Pagina's die het gebruiken",
+                opens: "Opent de {app}-betaling van {amount}",
+                paidToday: "{count} vandaag betaald",
+                testToday: "{count} testbetaling(en) vandaag",
+                stopped: "Gestopt. Tikken op Betalen toont daar “Betalingen niet beschikbaar”",
+                notTaking:
+                    "Neemt geen betalingen aan. Vervang de sleutel of vraag je Brick om haar opnieuw in te stellen",
+                stopUnconfirmed:
+                    "Kon niet bevestigen dat de pagina is gestopt. Tik op Opnieuw proberen om te controleren.",
+                stopUnconfirmedLeft:
+                    "Kon niet bevestigen dat de pagina “{page}” is gestopt. Open {app} om te controleren.",
+                stopGone:
+                    "Kon niet bevestigen dat de pagina is gestopt. Misschien gebruikt ze nu een andere App, controleer dus je andere Apps.",
+                stopGoneLeft:
+                    "Kon niet bevestigen dat de pagina “{page}” is gestopt. Misschien gebruikt ze nu een andere App, controleer dus je andere Apps.",
+                stoppedElsewhere: "“{page}” is gestopt. De pagina was naar een andere App verplaatst.",
+                waitsForPublish: "Bezoekers kunnen betalen nadat je haar publiceert",
+                stop: "Stoppen",
+                note: "Een pagina heeft nooit je sleutel. De knop Betalen vraagt het aan Universe, en Universe opent de {app}-betaling alleen voor die ene verkoop. Na Stoppen toont tikken op Betalen “Betalingen niet beschikbaar”.",
+                onList: "{count} pagina('s)",
+                loadFailed: "Kon de pagina's die het gebruiken niet laden.",
+                disconnectStop: "Je Bricks en {pages} gebruiken het meteen niet meer.",
+                disconnectStays:
+                    "{pages} {{count:blijft|blijven}} online, en tikken op Betalen toont daar “Betalingen niet beschikbaar”.",
+                disconnectStaysUnnamed:
+                    "{count} pagina('s) {{count:blijft|blijven}} online, en tikken op Betalen toont daar “Betalingen niet beschikbaar”.",
+                disconnectOpen:
+                    "Een betaling die iemand al bij {app} heeft geopend, kan nog doorgaan. Universe kan die na het ontkoppelen niet bevestigen, controleer dus bij {app}.",
+                disconnectOpenMaybe:
+                    "Als iemand al een betaling bij {app} heeft geopend, kan die nog doorgaan. Universe kan die na het ontkoppelen niet bevestigen, controleer dus bij {app}.",
+                disconnectKey:
+                    "Je sleutel werkt nog bij {app}. Verwijder hem daar ook als je hem niet meer nodig hebt.",
+                disconnectKeyStopped:
+                    "Ontkoppelen schakelt je sleutel bij {app} niet uit. Verwijder hem daar als je hem niet meer nodig hebt.",
+                disconnectFoot: "Je Bricks en pagina's gebruiken het meteen niet meer.",
+                namedPage: "de pagina {page}",
+                pagesCount: "je {count} pagina's",
+                onePage: "je pagina",
+                keyStoppedTitle: "Sleutel werkt niet meer",
+                keyStoppedLine:
+                    "{app} weigerde hem om {time}. Vervang hem zodat je Bricks en pagina's {app} weer kunnen gebruiken.",
+            },
             directory: {
                 searchCount: "Zoek in {count} Apps",
                 search: "Apps zoeken",

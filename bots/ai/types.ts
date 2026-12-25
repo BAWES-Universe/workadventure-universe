@@ -2,7 +2,7 @@
  * Type definitions for AI infrastructure
  */
 
-import type { ToolStep, ToolStepResult } from './ToolSteps';
+import type { ToolStep, ToolStepResult, ToolStepUpdate } from './ToolSteps';
 
 /**
  * Provider configuration from Admin API
@@ -188,6 +188,8 @@ export interface AIStreamChunk {
     toolSteps?: ToolStep[];
     /** How the calls of the last round ended: sent once they ran, before the bot carries on. */
     toolStepResults?: ToolStepResult[];
+    /** What calls that are still running now say on their step ("Checking whether it ran"). */
+    toolStepUpdates?: ToolStepUpdate[];
     toolCalls?: ToolCall[]; // Tool calls requested by AI
     /** On the done chunk: the model's reasoning for this call, when its provider streams it (DeepSeek thinking). It goes back with the reply's steps. */
     reasoning?: string;

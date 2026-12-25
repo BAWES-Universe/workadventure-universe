@@ -2398,6 +2398,45 @@ const chat: BaseTranslation = {
             moreAppsNote:
                 "Apps people lent to this universe show here only to the person who lent them. The universe's own apps show to their managers.",
             // The Apps directory: every App, searched and grouped on Orbit
+            // The pages of the person's that take payments through an app with their key (game #2330)
+            pages: {
+                title: "Pages that use it",
+                opens: "Opens {app:string} checkout for {amount:string}",
+                paidToday: "{count:number} paid today",
+                testToday: "{count:number} test payment{{s}} today",
+                stopped: "Stopped. Tapping Pay there says “Payments unavailable”",
+                notTaking: "Not taking payments. Replace the key, or ask your Brick to set it up again",
+                stopUnconfirmed: "Couldn't confirm the page stopped. Tap Try again to check.",
+                stopUnconfirmedLeft: "Couldn't confirm the page “{page:string}” stopped. Open {app:string} to check.",
+                stopGone: "Couldn't confirm the page stopped. It may use another App now, so check your other Apps.",
+                stopGoneLeft:
+                    "Couldn't confirm the page “{page:string}” stopped. It may use another App now, so check your other Apps.",
+                stoppedElsewhere: "“{page:string}” is stopped. It had moved to another App.",
+                waitsForPublish: "Visitors can pay after you publish it",
+                stop: "Stop",
+                note: "A page never holds your key. Its Pay button asks Universe, and Universe opens the {app:string} checkout for that one sale. After Stop, tapping Pay there says “Payments unavailable”.",
+                onList: "{count:number} page{{s}}",
+                loadFailed: "Couldn't load the pages that use it.",
+                disconnectStop: "Your Bricks and {pages:string} stop using it at once.",
+                disconnectStays:
+                    "{pages:string} {{count:number|stays|stay}} up, and tapping Pay there says “Payments unavailable”.",
+                disconnectStaysUnnamed:
+                    "{count:number} page{{s}} {{count:number|stays|stay}} up, and tapping Pay there says “Payments unavailable”.",
+                disconnectOpen:
+                    "A checkout someone already opened at {app:string} may still go through. Universe can't confirm it once you disconnect, so check in {app:string}.",
+                disconnectOpenMaybe:
+                    "If someone already has a checkout open at {app:string}, it may still go through. Universe can't confirm it once you disconnect, so check in {app:string}.",
+                disconnectKey: "Your key still works at {app:string}. Delete it there too if you no longer need it.",
+                disconnectKeyStopped:
+                    "Disconnect doesn't switch your key off at {app:string}. Delete it there if you no longer need it.",
+                disconnectFoot: "Your Bricks and pages stop using it at once.",
+                namedPage: "the {page:string} page",
+                pagesCount: "your {count:number} pages",
+                onePage: "your page",
+                keyStoppedTitle: "Key stopped working",
+                keyStoppedLine:
+                    "{app:string} refused it at {time:string}. Replace it so your Bricks and pages can use {app:string} again.",
+            },
             directory: {
                 searchCount: "Search {count:string} Apps",
                 search: "Search Apps",

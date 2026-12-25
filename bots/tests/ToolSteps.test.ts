@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { artifactCutOffResult, ARTIFACT_CUT_OFF_MESSAGE } from '../ai/ArtifactTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE } from '../ai/MakeFileTool';
-import { ReplySteps, describeStep, resultOf, showsAsStep, stepDetails, summaryOf, tidyName } from '../ai/ToolSteps';
+import { ReplySteps, describeStep, resultOf, showsAsStep, stepDetails, summaryOf, tidyName, CHECKING_RUN_STEP, StepNotes } from '../ai/ToolSteps';
 
 describe('a forget that removed nothing, as the line shows it (CodeRabbit)', () => {
     it('does not read "Forgot" once it ended without forgetting', () => {
@@ -483,5 +483,39 @@ describe('a make or change cut off at the length limit, as the line shows it (8 
     it('leaves other tools and other errors as they were', () => {
         expect(resultOf('c', artifactCutOffResult(), 'read_artifact')).not.toMatchObject({ done: "Couldn't finish the artifact" });
         expect(resultOf('d', { error: 'Something else' }, 'make_artifact')).not.toMatchObject({ done: "Couldn't finish the artifact" });
+    });
+});
+
+describe('a step that says it is checking while its call is still out', () => {
+    const step = { id: 'c1', doing: 'Using Exa search', done: 'Used Exa search', group: 'tool:x' };
+
+    it('changes what a running step says, never a finished one', () => {
+        const steps = new ReplySteps(0);
+        steps.start([step], 0);
+        expect(steps.retitle([{ id: 'c1', doing: CHECKING_RUN_STEP }])).toBe(true);
+        expect(steps.field().line).toContain(CHECKING_RUN_STEP);
+        expect(steps.retitle([{ id: 'c1', doing: CHECKING_RUN_STEP }])).toBe(false);
+        steps.finish([{ id: 'c1', ok: true }], 1);
+        expect(steps.retitle([{ id: 'c1', doing: 'Using Exa search' }])).toBe(false);
+        expect(steps.field().steps[0].done).toBe('Used Exa search');
+    });
+
+    it('passes an update on while the work is still out, and ends with the work', async () => {
+        const notes = new StepNotes();
+        let finish: (value: string) => void = () => undefined;
+        const work = new Promise<string>((resolve) => (finish = resolve));
+        const seen = notes.until(work);
+        const first = seen.next();
+        notes.add({ id: 'c1', doing: CHECKING_RUN_STEP });
+        expect((await first).value).toEqual([{ id: 'c1', doing: CHECKING_RUN_STEP }]);
+        finish('done');
+        expect((await seen.next()).done).toBe(true);
+    });
+
+    it('ends when the work fails, leaving the failure to whoever awaits the work', async () => {
+        const notes = new StepNotes();
+        const work = Promise.reject(new Error('down'));
+        expect((await notes.until(work).next()).done).toBe(true);
+        await expect(work).rejects.toThrow('down');
     });
 });

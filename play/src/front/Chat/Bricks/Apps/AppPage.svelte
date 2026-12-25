@@ -12,10 +12,12 @@
         dayOf,
         namesLine,
         parseMyAppPage,
+        parsePageUses,
         THINGS,
         type Lend,
         type MyApp,
         type MyAppPage,
+        type PageUse,
         type Thing,
     } from "./Apps";
     import AppBrickCard from "./AppBrickCard.svelte";
@@ -38,6 +40,7 @@
         IconAlertTriangle,
         IconBrandGithub,
         IconBuilding,
+        IconFileText,
         IconKey,
         IconLock,
         IconPlanet,
@@ -52,6 +55,8 @@
      * and, for an app added with a link and a key, "Lent to": the universes where bots may use it, with what they may do and how
      * many uses a day, and a way to lend it to another. An app signed in as the person says "Only for you" and has no
      * "Lent to" at all: nothing in it is safe to hand to other people. Disconnect stops every Brick and bot at once.
+     * An app with the person's own key also lists their pages that take payments through it, each with its own Stop, so one
+     * page can stop without disconnecting the app from everything else (game #2330).
      * GitHub (game #2041) also says where it works: the account and organizations it was added to, the ones waiting for an
      * owner's OK, and the person's own key as the way round a wait.
      */
@@ -67,6 +72,8 @@
     let page: MyAppPage | undefined;
     let loadFailed = false;
     let busy = false;
+    // The person went back: a change still on its way can only speak over another screen
+    let left = false;
     // The sheet that is open over the page: lending, changing a lend, taking one back, disconnecting
     let sheet:
         | { kind: "lend" }
@@ -101,19 +108,219 @@
     // Each reading of the page is numbered: only the latest one is shown, so a slow older answer (one started on coming back
     // from GitHub, say) never lands over what a newer one already showed
     let reading = 0;
+    let latestRead: Promise<void> = Promise.resolve();
 
-    async function load() {
+    function load(): Promise<void> {
+        latestRead = readPage();
+        return latestRead;
+    }
+
+    /** The newest reading has answered: one that a later reading replaced shows nothing of its own */
+    async function readSettled(): Promise<void> {
+        const waited = latestRead;
+        await waited;
+        if (waited !== latestRead) await readSettled();
+    }
+
+    async function readPage() {
         const mine = ++reading;
         try {
             const parsed = parseMyAppPage(await botApiService.getMyApp(appId));
             if (mine !== reading) return;
             if (parsed) page = parsed;
             loadFailed = !parsed;
+            // Until the pages are read again, the list from before is not shown as current
+            if (!parsed) pageUsesFailed = true;
+            if (parsed?.app.kind === "direct") await loadPages(mine);
         } catch (error) {
             if (mine !== reading) return;
             console.warn("Could not read the app", error);
             loadFailed = true;
+            pageUsesFailed = true;
         }
+    }
+
+    /** The person's pages that take payments through this app. A failed read says so: it never reads as "no pages". */
+    let pageUses: PageUse[] | undefined;
+    let pageUsesFailed = false;
+    async function loadPages(mine: number) {
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+        try {
+            const parsed = parsePageUses(await botApiService.getAppPages(appId, start.toISOString()));
+            if (mine !== reading) return;
+            if (parsed) pageUses = parsed;
+            pageUsesFailed = !parsed;
+        } catch (error) {
+            if (mine !== reading) return;
+            console.warn("Could not read the pages that use this app", error);
+            pageUsesFailed = true;
+        }
+    }
+    // A key was saved (a replacement, from the form this page opened): the end and the mode shown under the name are read again
+    let savesSeen = $keySaves;
+    $: if ($keySaves !== savesSeen) {
+        savesSeen = $keySaves;
+        readAfterNewKey();
+    }
+
+    // Kept above the lines worked out from the list: Svelte does not run an earlier one again for what this clears
+    function readAfterNewKey() {
+        // What the list said about each page was about the old key
+        pageUses = undefined;
+        pageUsesFailed = false;
+        load().catch((error) => console.error(error));
+    }
+
+    $: activePages = (pageUses ?? []).filter((one) => one.active);
+    // Until the pages are read, or when the latest reading failed, the app's own count says how many are live and no old
+    // titles are named
+    $: listRead = !!pageUses && !pageUsesFailed && !loadFailed;
+    $: listed = listRead ? activePages : [];
+    $: livePages = listRead ? activePages.length : app?.pages ?? 0;
+    // Pages seen on this key, stopped ones included: a checkout they opened can still finish after the last Stop
+    $: hadPages = app?.kind === "direct" && (livePages > 0 || (pageUses?.length ?? 0) > 0);
+
+    /**
+     * Stop one page. The list is read again whether or not the answer came: a Stop that reached Orbit is shown as stopped,
+     * and only a page still taking payments is reported as not stopped.
+     */
+    async function stopPage(jobId: string) {
+        if (busy) return;
+        busy = true;
+        const stopping = {
+            page: pageUses?.find((one) => one.id === jobId)?.title ?? "",
+            app: page?.app.name ?? "",
+        };
+        try {
+            let failed = false;
+            try {
+                await botApiService.stopAppPage(jobId);
+                const wasLive = pageUses?.some((one) => one.id === jobId && one.active);
+                pageUses = pageUses?.map((one) => (one.id === jobId ? { ...one, active: false } : one));
+                // The app's own count drops with it, so a reading that fails next never counts the page just stopped
+                if (wasLive && page?.app.pages) page = { ...page, app: { ...page.app, pages: page.app.pages - 1 } };
+            } catch (error) {
+                console.warn("Could not stop the page", error);
+                failed = true;
+            }
+            await Promise.all([load(), loadMyApps(true)]).catch((error: unknown) =>
+                console.warn("Could not read the page again after a change", error)
+            );
+            await readSettled();
+            if (!failed) {
+                // Gone from a fresh list after a Stop that went through: the page had moved to another app, and the Stop
+                // reached it there
+                const gone = !!pageUses && !pageUses.some((one) => one.id === jobId);
+                if (!loadFailed && !pageUsesFailed && gone)
+                    warningMessageStore.addWarningMessage(text.pages.stoppedElsewhere({ page: stopping.page }));
+                return;
+            }
+            // With no fresh list nobody can say either way. A page gone from a fresh one may have been moved to another app,
+            // where it still takes payments
+            const row = pageUses?.find((one) => one.id === jobId);
+            // Left this screen meanwhile: the warning lands over another one, so it names the page and where to look
+            if (left) {
+                if (loadFailed || pageUsesFailed || row?.active)
+                    warningMessageStore.addWarningMessage(text.pages.stopUnconfirmedLeft(stopping));
+                else if (!row) warningMessageStore.addWarningMessage(text.pages.stopGoneLeft({ page: stopping.page }));
+            } else if (loadFailed || pageUsesFailed)
+                warningMessageStore.addWarningMessage(text.pages.stopUnconfirmed());
+            else if (!row) warningMessageStore.addWarningMessage(text.pages.stopGone());
+            else if (row.active) warningMessageStore.addWarningMessage(text.workFailed());
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            busy = false;
+        }
+    }
+
+    function pageLine(one: PageUse): string {
+        const price = `${one.amount} ${one.currency}`;
+        const opens = one.active && one.takesPayments;
+        return [
+            opens
+                ? text.pages.opens({ app: app?.name ?? "", amount: price })
+                : one.active
+                ? text.pages.notTaking()
+                : text.pages.stopped(),
+            // The sentence about a checkout names the price; a page that opens none still shows it
+            opens ? "" : price,
+            one.active && one.takesPayments && one.waitsForPublish ? text.pages.waitsForPublish() : "",
+            one.paidToday ? text.pages.paidToday({ count: one.paidToday }) : "",
+            one.testPaidToday ? text.pages.testToday({ count: one.testPaidToday }) : "",
+        ]
+            .filter(Boolean)
+            .join(" · ");
+    }
+
+    /** "2:14 PM" for today, with the day in front of it for an earlier one */
+    function timeOf(at: string | null): string {
+        const date = at ? new Date(at) : new Date();
+        const time = date.toLocaleTimeString($locale, { hour: "numeric", minute: "2-digit" });
+        return date.toDateString() === new Date().toDateString() ? time : `${dayOf(at, $locale)}, ${time}`;
+    }
+
+    /**
+     * What disconnecting does, in the confirmation: who loses the app, and what happens to the pages. A checkout already
+     * opened and the key itself outlast the last Stop.
+     */
+    function disconnectLines(
+        of: MyApp,
+        live: PageUse[],
+        count: number,
+        hadPages: boolean,
+        unread: boolean
+    ): { text: string; bold: string[] }[] {
+        const names = losers(of);
+        const who =
+            names.length > 0
+                ? text.directory.disconnectWho({
+                      names: namesLine(names, text.and(), (count) => text.more({ count })),
+                      app: of.name,
+                  })
+                : undefined;
+        const after = [
+            ...(hadPages ? [{ text: text.pages.disconnectOpen({ app: of.name }), bold: [] }] : []),
+            // With no page known and the list unread, an open checkout is neither claimed nor ruled out
+            ...(of.kind === "direct" && unread && !hadPages
+                ? [{ text: text.pages.disconnectOpenMaybe({ app: of.name }), bold: [] }]
+                : []),
+            // The key itself outlasts Disconnect, pages or none. One the app already refused is not said to work
+            ...(of.kind === "direct"
+                ? [
+                      {
+                          text: of.reconnectRequired
+                              ? text.pages.disconnectKeyStopped({ app: of.name })
+                              : text.pages.disconnectKey({ app: of.name }),
+                          bold: [],
+                      },
+                  ]
+                : []),
+        ];
+        if (count === 0) {
+            return [{ text: who ?? text.directory.disconnectNoOne({ app: of.name }), bold: [] }, ...after];
+        }
+        // Without the list there are no titles to name, only how many
+        const titles = live.map((one) => one.title);
+        const pages =
+            count > 1
+                ? text.pages.pagesCount({ count })
+                : titles[0] !== undefined
+                ? text.pages.namedPage({ page: titles[0] })
+                : text.pages.onePage();
+        const stays = titles.length
+            ? text.pages.disconnectStays({
+                  pages: namesLine(titles, text.and(), (more) => text.more({ count: more })),
+                  count,
+              })
+            : text.pages.disconnectStaysUnnamed({ count });
+        return [
+            { text: text.pages.disconnectStop({ pages }), bold: count === 1 && titles[0] ? [titles[0]] : [] },
+            // "Your Bricks" names nobody and leaves out the bots it is lent to: they are named as they always were
+            ...(who ? [{ text: who, bold: [] }] : []),
+            { text: stays, bold: [] },
+            ...after,
+        ];
     }
 
     /**
@@ -140,13 +347,6 @@
             // eslint-disable-next-line require-atomic-updates
             busy = false;
         }
-    }
-
-    // A key was saved (a replacement, from the form this page opened): the end and the mode shown under the name are read again
-    let savesSeen = $keySaves;
-    $: if ($keySaves !== savesSeen) {
-        savesSeen = $keySaves;
-        load().catch((error) => console.error(error));
     }
 
     const letUse = (botId: string) => change(() => botApiService.letBrickUseApp(appId, botId));
@@ -191,7 +391,8 @@
     async function disconnect() {
         if (busy) return;
         sheet = undefined;
-        if (await change(() => botApiService.disconnectMyApp(appId))) onBack();
+        // Not once the person has left: going back then would close the screen they moved to
+        if ((await change(() => botApiService.disconnectMyApp(appId))) && !left) onBack();
     }
 
     let openingKey = false;
@@ -326,6 +527,7 @@
         window.addEventListener("focus", cameBack);
     });
     onDestroy(() => window.removeEventListener("focus", cameBack));
+    onDestroy(() => (left = true));
 </script>
 
 {#if brickScreen && app}
@@ -367,13 +569,26 @@
                         class="pg-status"
                         class:bad={app.reconnectRequired}
                         data-testid={app.kind === "direct" ? "appKeyEnds" : "appStatus"}
-                        >● {app.reconnectRequired ? text.reconnectEndedTitle() : text.directory.connectedLine()} · {accountLine(
-                            app
-                        )}</span
+                        >● {app.reconnectRequired
+                            ? app.kind === "direct"
+                                ? text.pages.keyStoppedTitle()
+                                : text.reconnectEndedTitle()
+                            : text.directory.connectedLine()} · {accountLine(app)}</span
                     >
                 </div>
             </div>
             {#if app.kind === "direct"}
+                {#if app.reconnectRequired}
+                    <div class="pg-alert" data-testid="appKeyStopped">
+                        <IconAlertTriangle font-size="20" />
+                        <div class="pg-tx">
+                            <span class="pg-t">{text.pages.keyStoppedTitle()}</span>
+                            <span class="pg-cn"
+                                >{text.pages.keyStoppedLine({ app: app.name, time: timeOf(app.signInLostAt) })}</span
+                            >
+                        </div>
+                    </div>
+                {/if}
                 <div class="pg-pad pg-wide">
                     <PageButton tall disabled={openingKey} testId="appReplaceKey" on:click={() => void replaceTheKey()}
                         >{text.keyReplace()}</PageButton
@@ -529,6 +744,34 @@
                 >
             {/if}
 
+            {#if app.kind === "direct"}
+                <!-- A list that could not be read again is not shown: its rows and Stop buttons would pass for current -->
+                {#if listRead && pageUses && pageUses.length > 0}
+                    <AppSection title={text.pages.title()} testId="appPages" />
+                    {#each pageUses as one (one.id)}
+                        <AppRow title={one.title} hint={pageLine(one)} icon={IconFileText} testId="appPageUse">
+                            {#if one.active}
+                                <PageButton
+                                    tall
+                                    disabled={busy}
+                                    testId="appPageStop"
+                                    on:click={() => void stopPage(one.id)}>{text.pages.stop()}</PageButton
+                                >
+                            {/if}
+                        </AppRow>
+                    {/each}
+                    <PageNote>{text.pages.note({ app: app.name })}</PageNote>
+                {/if}
+                {#if pageUsesFailed && !loadFailed}
+                    <p class="pg-bad" data-testid="appPagesFailed">{text.pages.loadFailed()}</p>
+                    <div class="pg-pad">
+                        <PageButton tall testId="appPagesTryAgain" on:click={() => void load()}
+                            >{text.tryAgain()}</PageButton
+                        >
+                    </div>
+                {/if}
+            {/if}
+
             <AppSection title={text.otherPeople()} />
             {#if !app.lendable}
                 <AppRow
@@ -629,7 +872,13 @@
                     testId="appDisconnect"
                     on:click={() => (sheet = { kind: "disconnect" })}>{text.disconnect({ app: app.name })}</PageButton
                 >
-                <span class="pg-cn">{github ? gitText.disconnectLine() : text.disconnectLine({ app: app.name })}</span>
+                <span class="pg-cn"
+                    >{github
+                        ? gitText.disconnectLine()
+                        : livePages > 0
+                        ? text.pages.disconnectFoot()
+                        : text.disconnectLine({ app: app.name })}</span
+                >
             </div>
         {/if}
     </AppsShell>
@@ -706,18 +955,7 @@
 {:else if app && sheet?.kind === "disconnect"}
     <ConfirmSheet
         title={text.disconnectTitle({ app: app.name })}
-        lines={[
-            {
-                text:
-                    losers(app).length > 0
-                        ? text.directory.disconnectWho({
-                              names: namesLine(losers(app), text.and(), (count) => text.more({ count })),
-                              app: app.name,
-                          })
-                        : text.directory.disconnectNoOne({ app: app.name }),
-                bold: [],
-            },
-        ]}
+        lines={disconnectLines(app, listed, livePages, hadPages, !listRead)}
         cancelLabel={text.directory.keepIt()}
         confirmLabel={text.disconnectConfirm()}
         onCancel={() => (sheet = undefined)}
