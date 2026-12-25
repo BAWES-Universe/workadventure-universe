@@ -12,6 +12,7 @@
         type FileViewerKind,
     } from "../../FileViewer/fileKinds";
     import type { ViewerController, ViewerView } from "../../FileViewer/viewerController";
+    import { MAX_PAGE_BYTES, isPageFile } from "../../FileViewer/htmlPage";
     import { MAX_SPREADSHEET_BYTES } from "../../FileViewer/spreadsheet";
     import { MAX_WORD_BYTES } from "../../FileViewer/wordDocument";
     import OpenHereRow from "../EmbedScreens/OpenHereRow.svelte";
@@ -25,7 +26,18 @@
     import FileViewerText from "./FileViewer/FileViewerText.svelte";
     import FileViewerWord from "./FileViewer/FileViewerWord.svelte";
     import FileViewerAudio from "./FileViewer/FileViewerAudio.svelte";
-    import { IconDots, IconDownload, IconLayoutSidebar, IconMinus, IconPlus, IconSearch, IconSend } from "@wa-icons";
+    import FileViewerPage from "./FileViewer/FileViewerPage.svelte";
+    import {
+        IconCode,
+        IconDots,
+        IconDownload,
+        IconEye,
+        IconLayoutSidebar,
+        IconMinus,
+        IconPlus,
+        IconSearch,
+        IconSend,
+    } from "@wa-icons";
 
     export let actualCowebsite: FileViewerCoWebsite;
     export let visible: boolean;
@@ -61,6 +73,8 @@
     let rowCount: number | undefined;
     let sheetCount = 0;
     let menuOpen = false;
+    /** An HTML file runs as a page; the person can turn to its code and back. */
+    let codeOn = actualCowebsite.source.showCode === true;
     let findOpen = false;
     let findQuery = "";
     let findTimer: ReturnType<typeof setTimeout> | undefined;
@@ -70,6 +84,7 @@
     const abort = new AbortController();
 
     $: compact = panelWidth > 0 && panelWidth < COMPACT_WIDTH;
+    $: isPage = kind === "code" && isPageFile(source.name) && bytes !== undefined && bytes.byteLength <= MAX_PAGE_BYTES;
 
     /** Left the front before its file was read: see below. */
     let abandoned = false;
@@ -407,6 +422,21 @@
             </div>
         {/if}
 
+        {#if isPage}
+            <button
+                type="button"
+                class="open-here-action"
+                class:picked={codeOn}
+                title={codeOn ? $LL.chat.artifacts.preview() : $LL.chat.artifacts.code()}
+                aria-label={codeOn ? $LL.chat.artifacts.preview() : $LL.chat.artifacts.code()}
+                aria-pressed={codeOn}
+                on:click={() => (codeOn = !codeOn)}
+                data-testid="fileViewerCode"
+            >
+                {#if codeOn}<IconEye font-size="20" />{:else}<IconCode font-size="20" />{/if}
+            </button>
+        {/if}
+
         {#if source.sendTo}
             <button
                 type="button"
@@ -529,6 +559,8 @@
             on:failed={onReaderFailed}
             on:download={download}
         />
+    {:else if bytes && isPage && !codeOn}
+        <FileViewerPage {bytes} name={source.name} />
     {:else if bytes && kind && TEXT_KINDS.has(kind)}
         <FileViewerText
             {bytes}

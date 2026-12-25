@@ -127,6 +127,9 @@
         messageId: id,
         sentAt: date ?? undefined,
         brickDirect: message.brickDirect === true,
+        chatId: sender?.chatId,
+        uuid: sender?.uuid,
+        nearby: message instanceof ProximityChatMessage,
     });
 
     $: senderPicture = personPicture($wokaByChatId, sender?.chatId, sender?.pictureStore) ?? readable(undefined);

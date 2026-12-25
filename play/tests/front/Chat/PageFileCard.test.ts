@@ -1,0 +1,307 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+import type * as SvelteRuntime from "svelte";
+import { readable } from "svelte/store";
+
+// Vitest's Node conditions select Svelte's SSR no-op lifecycle; use the browser ones the compiled component runs on.
+vi.mock("svelte", async (importOriginal) => {
+    const svelte = await importOriginal<typeof SvelteRuntime>();
+    // eslint-disable-next-line svelte/no-svelte-internal
+    const { onMount, onDestroy } = await import("svelte/internal");
+    return { ...svelte, onMount, onDestroy };
+});
+
+const actions = vi.hoisted(() => ({
+    openChatFileInViewer: vi.fn(),
+    openChatFileInNewTab: vi.fn(),
+}));
+
+vi.mock("../../../src/front/Chat/Components/Room/MessageActions/availableActions", () => ({
+    saveMessageFiles: vi.fn(() => Promise.resolve()),
+}));
+vi.mock("../../../src/front/FileViewer/openFileViewer", async () => {
+    const { writable } = await import("svelte/store");
+    return { ...actions, openFileViewerKeys: writable(new Set<string>()) };
+});
+vi.mock("../../../src/front/FileViewer/ownFiles", () => ({
+    isOurFile: vi.fn((address: string) => Promise.resolve(!address.startsWith("https://elsewhere.test/"))),
+}));
+// Every text is the key it comes from, so the test reads the buttons by their test ids.
+vi.mock("../../../src/i18n/i18n-svelte", () => {
+    const deep = (): unknown => new Proxy(() => "", { get: () => deep() });
+    return { default: readable(deep()) };
+});
+
+import PageFileCard from "../../../src/front/Chat/Components/Room/Message/PageFileCard.svelte";
+import {
+    MESSAGE_SENDER_CONTEXT,
+    type MessageSenderInfo,
+} from "../../../src/front/Chat/Components/Room/Message/messageSenderContext";
+import { blackListManager } from "../../../src/front/WebRtc/BlackListManager";
+import { PAGE_AUTO_BYTES, PAGE_SANDBOX } from "../../../src/front/FileViewer/htmlPage";
+
+const find = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+/** What `fetch` answers: a file of `size` bytes holding `text`, and the length its server announces. */
+function answer(text: string, size = text.length, announced?: number) {
+    const blob = vi.fn(() =>
+        Promise.resolve({ size, arrayBuffer: () => Promise.resolve(new TextEncoder().encode(text).buffer) })
+    );
+    global.fetch = vi.fn(() =>
+        Promise.resolve({
+            ok: true,
+            headers: { get: () => (announced === undefined ? null : String(announced)) },
+            blob,
+        })
+    ) as unknown as typeof fetch;
+    return blob;
+}
+
+describe("a web page file in the chat", () => {
+    let target: HTMLElement;
+    let component: PageFileCard | undefined;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        localStorage.clear();
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+
+    afterEach(() => {
+        component?.$destroy();
+        component = undefined;
+        target.remove();
+    });
+
+    function mount(props: Record<string, unknown> = {}): void {
+        component = new PageFileCard({ target, props: { url: "blob:http://play/week", name: "week.html", ...props } });
+    }
+
+    it("runs a small one by itself, in the locked box", async () => {
+        answer("<h1>Orders this week</h1>");
+        mount();
+
+        await vi.waitFor(() => expect(find("pageCardFrame")).not.toBeNull());
+
+        const frame = find("pageCardFrame");
+        expect(frame?.getAttribute("sandbox")).toBe(PAGE_SANDBOX);
+        expect(frame?.getAttribute("srcdoc")).toContain("Orders this week");
+        expect(find("pageCardLoad")).toBeNull();
+    });
+
+    it("opens the window on the page or on its code", async () => {
+        answer("<p>hi</p>");
+        mount();
+        await vi.waitFor(() => expect(find("pageCardCode")).not.toBeNull());
+
+        find("pageCardCode")?.click();
+        find("pageCardOpen")?.click();
+
+        expect(actions.openChatFileInViewer.mock.calls.map(([file]) => file.showCode)).toEqual([true, false]);
+    });
+
+    it("waits for a tap before running a big one, whatever size its sender wrote", async () => {
+        answer("<p>big</p>", PAGE_AUTO_BYTES + 1);
+        mount();
+
+        await vi.waitFor(() => expect(find("pageCardLoad")).not.toBeNull());
+        expect(find("pageCardFrame")).toBeNull();
+
+        find("pageCardLoad")?.click();
+        await vi.waitFor(() => expect(find("pageCardFrame")).not.toBeNull());
+    });
+
+    it("leaves a big one on its server until asked", async () => {
+        const blob = answer("<p>big</p>", PAGE_AUTO_BYTES + 1, PAGE_AUTO_BYTES + 1);
+        mount();
+
+        await vi.waitFor(() => expect(find("pageCardLoad")).not.toBeNull());
+        expect(blob).not.toHaveBeenCalled();
+    });
+
+    it("asks the chat for a file it is holding back", async () => {
+        answer("<p>x</p>");
+        const load = vi.fn();
+        mount({ url: undefined, deferred: { size: PAGE_AUTO_BYTES * 2, address: "later-file:$a", load } });
+        await tick();
+
+        expect(global.fetch).not.toHaveBeenCalled();
+        find("pageCardLoad")?.click();
+        expect(load).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops on Stop, stays stopped, and runs again on Run", async () => {
+        answer("<p>pulling the chat about</p>");
+        mount();
+        await vi.waitFor(() => expect(find("pageCardStop")).not.toBeNull());
+
+        find("pageCardStop")?.click();
+        await tick();
+        expect(find("pageCardFrame")).toBeNull();
+
+        component?.$destroy();
+        mount();
+        await vi.waitFor(() => expect(find("pageCardLoad")).not.toBeNull());
+        expect(find("pageCardFrame")).toBeNull();
+
+        find("pageCardLoad")?.click();
+        await vi.waitFor(() => expect(find("pageCardFrame")).not.toBeNull());
+    });
+
+    it("lets a page go once it has been out of view for a while, and starts it again on return", async () => {
+        let see: (seen: boolean) => void = () => {};
+        vi.stubGlobal(
+            "IntersectionObserver",
+            class {
+                constructor(report: (entries: { isIntersecting: boolean }[]) => void) {
+                    see = (seen) => report([{ isIntersecting: seen }]);
+                }
+                observe() {}
+                disconnect() {}
+            }
+        );
+        vi.useFakeTimers();
+        answer("<p>hi</p>");
+        mount();
+        await tick();
+        expect(global.fetch).not.toHaveBeenCalled();
+
+        see(true);
+        await vi.waitFor(() => expect(find("pageCardFrame")).not.toBeNull());
+        see(false);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(find("pageCardFrame")).toBeNull();
+        see(true);
+        await vi.waitFor(() => expect(find("pageCardFrame")).not.toBeNull());
+
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
+
+    it("shows the plain file card for a file that is not text", async () => {
+        answer("PK\u0003\u0004\u0000\u0000");
+        mount();
+
+        await vi.waitFor(() => expect(find("fileCard")).not.toBeNull());
+        expect(find("pageCardFrame")).toBeNull();
+    });
+});
+
+describe("when a web page file in the chat waits instead", () => {
+    let target: HTMLElement;
+    const cards: PageFileCard[] = [];
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        localStorage.clear();
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+
+    afterEach(() => {
+        cards.splice(0).forEach((card) => card.$destroy());
+        target.remove();
+        blackListManager.cancelBlackList("sara");
+        vi.unstubAllGlobals();
+    });
+
+    function mount(sender?: Partial<MessageSenderInfo>): void {
+        const context = sender
+            ? new Map([[MESSAGE_SENDER_CONTEXT, { name: "Sara", isMine: false, ...sender }]])
+            : undefined;
+        cards.push(
+            new PageFileCard({ target, context, props: { url: "https://elsewhere.test/week.html", name: "week.html" } })
+        );
+    }
+
+    const frames = () => document.querySelectorAll('[data-testid="pageCardFrame"]').length;
+
+    it("stops when you block its sender, and runs again when you lift the block", async () => {
+        answer("<p>hi</p>");
+        mount({ uuid: "sara", messageId: "$one" });
+        await vi.waitFor(() => expect(frames()).toBe(1));
+
+        blackListManager.blackList("sara");
+        await tick();
+        expect(frames()).toBe(0);
+        expect(find("pageCardLoad")).not.toBeNull();
+
+        blackListManager.cancelBlackList("sara");
+        await vi.waitFor(() => expect(frames()).toBe(1));
+    });
+
+    it("does not fetch a blocked sender's page until asked", async () => {
+        answer("<p>hi</p>");
+        blackListManager.blackList("sara");
+        mount({ uuid: "sara", messageId: "$one" });
+        await vi.waitFor(() => expect(find("pageCardLoad")).not.toBeNull());
+
+        expect(global.fetch).not.toHaveBeenCalled();
+        find("pageCardLoad")?.click();
+        await vi.waitFor(() => expect(frames()).toBe(1));
+    });
+
+    it("leaves a nearby file that is not on our uploader until asked", async () => {
+        answer("<p>hi</p>");
+        mount({ nearby: true, messageId: "$one" });
+        await vi.waitFor(() => expect(find("pageCardLoad")).not.toBeNull());
+
+        expect(frames()).toBe(0);
+        find("pageCardLoad")?.click();
+        await vi.waitFor(() => expect(frames()).toBe(1));
+    });
+
+    it("runs two at once on a touch screen, and the next on a tap or a free place", async () => {
+        vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+        answer("<p>hi</p>");
+        mount({ messageId: "$one" });
+        mount({ messageId: "$two" });
+        await vi.waitFor(() => expect(frames()).toBe(2));
+        mount({ messageId: "$three" });
+        await vi.waitFor(() => expect(find("pageCardLoad")).not.toBeNull());
+        expect(frames()).toBe(2);
+
+        find("pageCardStop")?.click();
+        await vi.waitFor(() => expect(frames()).toBe(2));
+    });
+
+    it("keeps a blocked person's page stopped when it comes back into view after giving up its place", async () => {
+        const see: ((seen: boolean) => void)[] = [];
+        vi.stubGlobal(
+            "IntersectionObserver",
+            class {
+                constructor(report: (entries: { isIntersecting: boolean }[]) => void) {
+                    see.push((seen) => report([{ isIntersecting: seen }]));
+                }
+                observe() {}
+                disconnect() {}
+            }
+        );
+        vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+        answer("<p>hi</p>");
+        mount({ uuid: "sara", messageId: "$one" });
+        mount({ messageId: "$two" });
+        see[0](true);
+        see[1](true);
+        await vi.waitFor(() => expect(frames()).toBe(2));
+        see[0](false);
+        const first = () => document.querySelector(".page-card")?.querySelector("iframe") ?? null;
+        mount({ messageId: "$three" });
+        see[2](true);
+        await vi.waitFor(() => expect(first()).toBeNull());
+        await vi.waitFor(() => expect(frames()).toBe(2));
+
+        blackListManager.blackList("sara");
+        await tick();
+        // A place is there to take: another card has left the view.
+        see[1](false);
+        see[0](true);
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 20);
+        });
+
+        expect(first()).toBeNull();
+        expect(frames()).toBe(2);
+    });
+});

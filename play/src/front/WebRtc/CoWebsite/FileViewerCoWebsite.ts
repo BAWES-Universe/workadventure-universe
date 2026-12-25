@@ -26,6 +26,8 @@ export interface FileViewerSource {
     senderName?: string;
     /** The file was sent by the person looking at it ("From you"). */
     sentByMe?: boolean;
+    /** An HTML file opens on its code instead of running (the chat card's Code button). */
+    showCode?: boolean;
     /** Set for an audio file, which the window plays instead of reading. */
     audio?: FileViewerAudio;
     /** Fetches the file's bytes. Rejects when the file cannot be read. */
