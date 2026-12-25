@@ -1,0 +1,669 @@
+/**
+ * Messages the chat server does not take, against the real matrix-js-sdk (a real client, room, send queue and chat room; only the
+ * network is faked), with pending events detached as the chat runs it.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ClientEvent, EventType, MatrixEvent, PendingEventOrdering, Room, createClient } from "matrix-js-sdk";
+import type { MatrixClient } from "matrix-js-sdk";
+import { get } from "svelte/store";
+
+vi.hoisted(() => {
+    (window as unknown as { env: Record<string, unknown> }).env = {};
+});
+vi.mock("../../../Stores/ChatStore", async () => {
+    const { writable } = await import("svelte/store");
+    return {
+        isAChatRoomIsVisible: () => true,
+        navChat: writable("chat"),
+        selectedChatMessageToReply: writable(null),
+        botsChatIds: writable([]),
+    };
+});
+vi.mock("../../../Stores/SelectRoomStore", async () => {
+    const { writable } = await import("svelte/store");
+    return { selectedRoomStore: writable(undefined) };
+});
+vi.mock("../../../../Phaser/Game/GameManager", () => ({ gameManager: {} }));
+vi.mock("../../../../Connection/LocalUserStore", () => ({ localUserStore: {} }));
+vi.mock("../../../../Notification/MessageNotification", () => ({ MessageNotification: class {} }));
+vi.mock("../../../../Notification/NotificationManager", () => ({ notificationManager: {} }));
+vi.mock("../MatrixMedia", () => ({
+    holdMatrixMedia: vi.fn(() => ({ url: Promise.resolve(undefined), release: () => {} })),
+    changingMatrixAvatarStore: () => ({ subscribe: () => () => {} }),
+}));
+vi.mock("../MatrixSecurity", () => ({
+    matrixSecurity: { restoreRoomsMessages: () => Promise.resolve() },
+}));
+vi.mock("../MatrixChatRoomMember", () => ({ MatrixChatRoomMember: class {} }));
+vi.mock("../MatrixChatUser", () => ({ chatUserFactory: () => undefined }));
+vi.mock("../MatrixChatMessageReaction", () => ({ MatrixChatMessageReaction: class {} }));
+
+import { MatrixChatRoom } from "../MatrixChatRoom";
+import { SLOW_SEND_MS } from "../NotSentOutbox";
+import { forgetNotSentMessages } from "../notSentStorage";
+import type { ForwardMaterial } from "../../../Forward/forwardWire";
+
+const ROOM_ID = "!dm:hs.test";
+const USER_ID = "@me:hs.test";
+
+interface Sent {
+    txnId: string;
+    content: Record<string, unknown>;
+}
+
+/** Every send request made, in order. */
+let requests: Sent[] = [];
+/** What the server says to a send: taken, refused, or no answer at all. */
+let answer: (content: Record<string, unknown>) => "take" | "refuse" | "offline" | "trouble" = () => "take";
+
+function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const sending = /\/(send|redact)\/[^/]+\/([^/?]+)/.exec(url);
+    let said: ReturnType<typeof answer> = "take";
+    if (sending) {
+        const content = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>;
+        requests.push({ txnId: decodeURIComponent(sending[2]), content });
+        said = answer(content);
+    }
+    if (said === "offline") return Promise.reject(new TypeError("Failed to fetch"));
+    if (said === "trouble") return Promise.resolve(new Response("{}", { status: 502 }));
+    return Promise.resolve(
+        new Response(
+            JSON.stringify(said === "refuse" ? { errcode: "M_FORBIDDEN" } : { event_id: `$sent${requests.length}` }),
+            { status: said === "refuse" ? 403 : 200, headers: { "Content-Type": "application/json" } }
+        )
+    );
+}
+
+const refuseWords = (words: string) => (content: Record<string, unknown>) => content.body === words ? "refuse" : "take";
+
+const chats: MatrixChatRoom[] = [];
+
+/** A page: a new client and room, as after a load. `prepare` runs before the SDK reads back what it had saved. */
+function open(options: { encrypted?: boolean; savedBySdk?: object[]; prepare?: (client: MatrixClient) => void } = {}) {
+    const client = createClient({
+        baseUrl: "https://hs.test",
+        userId: USER_ID,
+        accessToken: "token",
+        fetchFn: fakeFetch as unknown as typeof fetch,
+    });
+    options.prepare?.(client);
+    client.uploadContent = (file) => Promise.resolve({ content_uri: `mxc://hs.test/${(file as File).name}` });
+    if (options.encrypted) {
+        const crypto = {
+            isEncryptionEnabledInRoom: () => Promise.resolve(true),
+            encryptEvent: (event: MatrixEvent) => {
+                event.makeEncrypted(EventType.RoomMessageEncrypted, { ciphertext: "sealed" }, "key", "key");
+                return Promise.resolve();
+            },
+            decryptEvent: () =>
+                Promise.resolve({
+                    clearEvent: { type: "m.room.message", content: { msgtype: "m.text", body: "opened" } },
+                }),
+        };
+        (client as unknown as { cryptoBackend: unknown }).cryptoBackend = crypto;
+    }
+    if (options.savedBySdk) void client.store.setPendingEvents(ROOM_ID, options.savedBySdk);
+    const room = new Room(ROOM_ID, client, USER_ID, { pendingEventOrdering: PendingEventOrdering.Detached });
+    if (options.encrypted) {
+        room.currentState.setStateEvents([
+            new MatrixEvent({
+                type: EventType.RoomEncryption,
+                state_key: "",
+                room_id: ROOM_ID,
+                sender: USER_ID,
+                event_id: "$encryption",
+                content: { algorithm: "m.megolm.v1.aes-sha2" },
+            }),
+        ]);
+    }
+    client.store.storeRoom(room);
+    client.emit(ClientEvent.Room, room);
+    const chat = new MatrixChatRoom(room, vi.fn() as never);
+    chats.push(chat);
+    return { client, room, chat };
+}
+
+const rows = (chat: MatrixChatRoom) => get(chat.notSentMessages);
+const words = (chat: MatrixChatRoom) => rows(chat).map((row) => get(row.content).body);
+const bodies = () => requests.map((request) => request.content.body);
+const listed = (chat: MatrixChatRoom) => Array.from(get(chat.messages), (message) => get(message.content).body);
+const sendingNow = (chat: MatrixChatRoom) => rows(chat).map((row) => get(row.sending!));
+
+/** The server's own copy of a send, as sync brings it. */
+async function echo(room: Room, request: Sent) {
+    await room.addLiveEvents(
+        [
+            new MatrixEvent({
+                type: "m.room.message",
+                content: request.content,
+                sender: USER_ID,
+                room_id: ROOM_ID,
+                event_id: `$real-${request.txnId}`,
+                origin_server_ts: Date.now(),
+                unsigned: { transaction_id: request.txnId, age: 0 },
+            }),
+        ],
+        { addToState: false } as never
+    );
+}
+
+/** Everything the device keeps. */
+const onDevice = () =>
+    Object.keys(localStorage)
+        .map((key) => `${key} ${localStorage.getItem(key)}`)
+        .join();
+
+/** Lets the sends under way (and what follows them) finish. */
+const settle = () =>
+    new Promise<void>((resolve) => {
+        setTimeout(resolve, 30);
+    });
+
+const files = (...names: string[]) =>
+    names.map((name) => new File([new Uint8Array(8)], name, { type: "image/png" })) as unknown as FileList;
+
+describe("a message the chat server does not take", () => {
+    beforeEach(() => {
+        requests = [];
+        answer = () => "take";
+        localStorage.clear();
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+    afterEach(() => {
+        chats.splice(0).forEach((chat) => chat.destroy());
+    });
+
+    it.each(["refuse", "offline"] as const)(
+        "stays as one Not sent (%s), and the next one is asked for and goes",
+        async (how) => {
+            const { chat, room } = open();
+            answer = (content) => (content.body === "first" ? how : "take");
+            chat.sendMessage("first");
+            await settle();
+            expect(words(chat)).toEqual(["first"]);
+            expect(sendingNow(chat)).toEqual([false]);
+            expect(get(rows(chat)[0].canReply)).toBe(false);
+            expect(get(rows(chat)[0].canDelete)).toBe(false);
+            expect(room.getPendingEvents()).toHaveLength(0);
+
+            chat.sendMessage("second");
+            await settle();
+            expect(bodies()).toEqual(["first", "second"]);
+            await echo(room, requests[1]);
+            await settle();
+            expect(listed(chat)).toEqual(["second"]);
+            expect(words(chat)).toEqual(["first"]);
+        }
+    );
+
+    it("does not take the one queued behind it along: two in flight, the first refused, the second still goes", async () => {
+        const { chat, room } = open();
+        answer = refuseWords("first");
+        chat.sendMessage("first");
+        chat.sendMessage("second");
+        await settle();
+        expect(bodies()).toEqual(["first", "second"]);
+        expect(words(chat)).toEqual(["first"]);
+        await echo(room, requests[1]);
+        await settle();
+        expect(listed(chat)).toEqual(["second"]);
+    });
+
+    it("shows a message the server is slow to take as on its way, then as sent, never as both", async () => {
+        const { chat, room } = open();
+        answer = () => "trouble";
+        chat.sendMessage("slow");
+        await settle();
+        expect(words(chat)).toEqual([]);
+        await vi.waitFor(() => expect(words(chat)).toEqual(["slow"]), { timeout: SLOW_SEND_MS + 1_000 });
+        expect(sendingNow(chat)).toEqual([true]);
+        answer = () => "take";
+        // The SDK's own next try
+        await vi.waitFor(() => expect(requests.length).toBeGreaterThan(1), { timeout: 6_000 });
+        await settle();
+        await echo(room, requests[requests.length - 1]);
+        await settle();
+        expect(new Set(requests.map((request) => request.txnId)).size).toBe(1);
+        expect(words(chat)).toEqual([]);
+        expect(listed(chat)).toEqual(["slow"]);
+    }, 15_000);
+
+    it("turns a slow message that is refused in the end into Not sent, and keeps it over a reload", async () => {
+        const { chat, room } = open();
+        answer = () => "trouble";
+        chat.sendMessage("slow");
+        await vi.waitFor(() => expect(sendingNow(chat)).toEqual([true]), { timeout: SLOW_SEND_MS + 1_000 });
+        answer = () => "refuse";
+        await vi.waitFor(() => expect(sendingNow(chat)).toEqual([false]), { timeout: 6_000 });
+        expect(room.getPendingEvents()).toHaveLength(0);
+        chat.destroy();
+        const again = open();
+        await settle();
+        expect(words(again.chat)).toEqual(["slow"]);
+    }, 15_000);
+
+    it("is kept for each refused file of a send, while the others go", async () => {
+        const { chat } = open();
+        answer = refuseWords("b.png");
+        await chat.sendFiles(files("a.png", "b.png", "c.png"));
+        expect(bodies()).toEqual(["a.png", "b.png", "c.png"]);
+        expect(words(chat)).toEqual(["b.png"]);
+    });
+
+    it("is kept for a file with words, and words typed after it go", async () => {
+        const { chat } = open();
+        answer = refuseWords("the new sign");
+        await chat.sendFilesWithWords(files("sign.png"), "the new sign");
+        expect(words(chat)).toEqual(["the new sign"]);
+        chat.sendMessage("keys please");
+        await settle();
+        expect(bodies()).toEqual(["the new sign", "keys please"]);
+    });
+
+    it("goes again on Try again as the same event under the same transaction id, once", async () => {
+        const { chat, room } = open();
+        answer = () => "refuse";
+        chat.sendMessage("hello");
+        await settle();
+        const row = rows(chat)[0];
+
+        row.unsent!.retry();
+        await settle();
+        // Refused again: the line comes back
+        expect(sendingNow(chat)).toEqual([false]);
+
+        answer = () => "take";
+        row.unsent!.retry();
+        // A second tap while it goes does nothing
+        expect(sendingNow(chat)).toEqual([true]);
+        row.unsent!.retry();
+        await settle();
+        expect(requests).toHaveLength(3);
+        expect(new Set(requests.map((request) => request.txnId)).size).toBe(1);
+        // Taken, its copy not back yet: still drawn, faded
+        expect(sendingNow(chat)).toEqual([true]);
+        await echo(room, requests[2]);
+        await settle();
+        expect(rows(chat)).toEqual([]);
+        expect(listed(chat)).toEqual(["hello"]);
+    });
+
+    it("is gone on Delete, with no request to the server, also after a reload", async () => {
+        const { chat } = open();
+        answer = () => "refuse";
+        chat.sendMessage("hello");
+        await settle();
+        rows(chat)[0].unsent!.discard();
+        await settle();
+        expect(rows(chat)).toEqual([]);
+        expect(requests).toHaveLength(1);
+        const after = open();
+        await settle();
+        expect(rows(after.chat)).toEqual([]);
+    });
+
+    it("turns into the normal message when the server had it after all, never both", async () => {
+        const { chat, room } = open();
+        answer = () => "offline";
+        chat.sendMessage("hello");
+        await settle();
+        expect(words(chat)).toEqual(["hello"]);
+        await echo(room, requests[0]);
+        await settle();
+        expect(rows(chat)).toEqual([]);
+        expect(listed(chat)).toEqual(["hello"]);
+    });
+
+    it("is still there after a reload, and Try again sends it under its old transaction id", async () => {
+        const first = open();
+        answer = () => "refuse";
+        first.chat.sendMessage("hello");
+        await settle();
+        first.chat.destroy();
+
+        const { chat, room } = open();
+        await settle();
+        expect(words(chat)).toEqual(["hello"]);
+        expect(sendingNow(chat)).toEqual([false]);
+        expect(room.getPendingEvents()).toHaveLength(0);
+        expect(requests).toHaveLength(1);
+        answer = () => "take";
+        rows(chat)[0].unsent!.retry();
+        await settle();
+        expect(requests[1].txnId).toBe(requests[0].txnId);
+        // Taken by the server: nothing is left to come back at the next load
+        expect(onDevice()).not.toContain("hello");
+        const after = open();
+        await settle();
+        expect(rows(after.chat)).toEqual([]);
+    });
+
+    it("is kept when the page was closed on it mid-send and sending it again on load fails", async () => {
+        const saved = {
+            type: "m.room.message",
+            content: { msgtype: "m.text", body: "half way" },
+            sender: USER_ID,
+            room_id: ROOM_ID,
+            event_id: `~${ROOM_ID}:m1.1`,
+            origin_server_ts: Date.now(),
+            txn_id: "m1.1",
+        };
+        answer = () => "refuse";
+        const { chat, room } = open({ savedBySdk: [saved] });
+        await settle();
+        expect(requests.map((request) => request.txnId)).toEqual(["m1.1"]);
+        expect(words(chat)).toEqual(["half way"]);
+        expect(room.getPendingEvents()).toHaveLength(0);
+    });
+
+    it("keeps what each of two tabs could not send, and what one deletes does not come back from the other", async () => {
+        answer = () => "refuse";
+        const one = open();
+        const two = open();
+        one.chat.sendMessage("from one");
+        await settle();
+        two.chat.sendMessage("from two");
+        await settle();
+        one.chat.sendMessage("also from one");
+        await settle();
+        rows(two.chat)[0].unsent!.discard();
+        one.chat.sendMessage("last from one");
+        await settle();
+
+        const { chat } = open();
+        await settle();
+        expect(words(chat)).toEqual(["from one", "also from one", "last from one"]);
+    });
+
+    describe("kept in two tabs", () => {
+        /** One refused message, seen in two tabs. */
+        async function inTwoTabs() {
+            answer = () => "refuse";
+            const one = open();
+            one.chat.sendMessage("hello");
+            await settle();
+            const two = open();
+            await settle();
+            expect(words(two.chat)).toEqual(["hello"]);
+            return { one, two };
+        }
+        async function afterReload() {
+            const { chat } = open();
+            await settle();
+            return words(chat);
+        }
+
+        it("does not come back when one deletes it while the other tries again and is refused", async () => {
+            const { one, two } = await inTwoTabs();
+            rows(two.chat)[0].unsent!.retry();
+            rows(one.chat)[0].unsent!.discard();
+            await settle();
+            expect(requests).toHaveLength(2);
+            expect(rows(two.chat)).toEqual([]);
+            expect(await afterReload()).toEqual([]);
+        });
+
+        it("is not sent by Try again in one after the other deleted it", async () => {
+            const { one, two } = await inTwoTabs();
+            const row = rows(two.chat)[0];
+            rows(one.chat)[0].unsent!.discard();
+            row.unsent!.retry();
+            await settle();
+            expect(requests).toHaveLength(1);
+            expect(rows(two.chat)).toEqual([]);
+        });
+
+        it("leaves the other tab as soon as one deletes it", async () => {
+            const { one, two } = await inTwoTabs();
+            const [key] = Object.keys(localStorage);
+            rows(one.chat)[0].unsent!.discard();
+            window.dispatchEvent(new StorageEvent("storage", { key }));
+            expect(rows(two.chat)).toEqual([]);
+        });
+
+        it("is not sent twice: once one tab's went, the other lets it go", async () => {
+            const { one, two } = await inTwoTabs();
+            const row = rows(two.chat)[0];
+            answer = () => "take";
+            rows(one.chat)[0].unsent!.retry();
+            await settle();
+            row.unsent!.retry();
+            await settle();
+            expect(requests).toHaveLength(2);
+            expect(rows(two.chat)).toEqual([]);
+        });
+
+        it("is not read back when it is deleted while another tab is still opening it", async () => {
+            const { one } = await inTwoTabs();
+            const opening = open({
+                prepare: (client) => {
+                    client.decryptEventIfNeeded = () => {
+                        rows(one.chat)[0]?.unsent!.discard();
+                        return Promise.resolve();
+                    };
+                },
+            });
+            await settle();
+            expect(rows(opening.chat)).toEqual([]);
+            expect(await afterReload()).toEqual([]);
+        });
+
+        it("leaves only a mark without words, which goes after a week", async () => {
+            const { one } = await inTwoTabs();
+            rows(one.chat)[0].unsent!.discard();
+            expect(onDevice()).not.toContain("hello");
+            expect(Object.keys(localStorage)).toHaveLength(1);
+            vi.spyOn(Date, "now").mockReturnValue(Date.now() + 8 * 24 * 60 * 60 * 1000);
+            await afterReload();
+            expect(Object.keys(localStorage)).toHaveLength(0);
+            vi.restoreAllMocks();
+        });
+    });
+
+    it("leaves the SDK's send queue alone when it is not built as expected", () => {
+        const scheduler = createClient({ baseUrl: "https://hs.test" }).scheduler as unknown as Record<string, unknown>;
+        const { client } = open({ prepare: (made) => Object.assign(made.scheduler!, { removeNextEvent: undefined }) });
+        expect((client.scheduler as unknown as Record<string, unknown>).clearQueue).toBe(scheduler.clearQueue);
+        const usual = open();
+        expect((usual.client.scheduler as unknown as Record<string, unknown>).clearQueue).not.toBe(
+            scheduler.clearQueue
+        );
+    });
+
+    it("writes only the sealed form to the device in an encrypted chat", async () => {
+        const first = open({ encrypted: true });
+        answer = () => "refuse";
+        first.chat.sendMessage("a secret");
+        await settle();
+        expect(words(first.chat)).toEqual(["a secret"]);
+        const written = Object.keys(localStorage)
+            .map((key) => localStorage.getItem(key))
+            .join();
+        expect(written).toContain("sealed");
+        expect(written).not.toContain("a secret");
+        first.chat.destroy();
+
+        const { chat } = open({ encrypted: true });
+        await settle();
+        expect(words(chat)).toEqual(["opened"]);
+    });
+
+    it("leaves nothing on the device after signing out", async () => {
+        const { chat } = open();
+        answer = () => "refuse";
+        chat.sendMessage("hello");
+        await settle();
+        forgetNotSentMessages();
+        expect(onDevice()).not.toContain("hello");
+        // Nor does a send that fails while signing out
+        chat.sendMessage("late");
+        await settle();
+        expect(onDevice()).not.toContain("late");
+        expect(onDevice()).not.toContain(USER_ID);
+    });
+
+    it("keeps nothing more in a tab whose person signed out in another", async () => {
+        const { chat } = open();
+        answer = () => "refuse";
+        // What the other tab's sign-out leaves
+        localStorage.setItem("universe-chat-not-sent-signed-out", "elsewhere");
+        chat.sendMessage("late");
+        await settle();
+        expect(words(chat)).toEqual(["late"]);
+        expect(onDevice()).not.toContain("late");
+    });
+
+    it("keeps chatting when the device's storage is full", async () => {
+        const { chat } = open();
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+            throw new Error("full");
+        });
+        answer = refuseWords("first");
+        chat.sendMessage("first");
+        await settle();
+        chat.sendMessage("second");
+        await settle();
+        expect(words(chat)).toEqual(["first"]);
+        expect(bodies()).toEqual(["first", "second"]);
+        vi.restoreAllMocks();
+    });
+
+    it("stays when the chat's list is built again after a gap", async () => {
+        const { chat, room } = open();
+        answer = () => "refuse";
+        chat.sendMessage("hello");
+        await settle();
+        room.resetLiveTimeline("back", undefined);
+        await settle();
+        expect(words(chat)).toEqual(["hello"]);
+    });
+
+    const forward: ForwardMaterial = { kind: "text", words: "passed on", files: [] };
+    const [note] = files("voice.png") as unknown as File[];
+    it.each([
+        ["a voice note", (chat: MatrixChatRoom) => chat.sendVoiceNote(note, { duration: 1, waveform: [1] })],
+        ["words that must be confirmed", (chat: MatrixChatRoom) => chat.sendMessageConfirmed("hi")],
+        ["a forward", (chat: MatrixChatRoom) => chat.sendForwardOrThrow(forward, "")],
+        ["a file from Send to", (chat: MatrixChatRoom) => chat.sendFileOrThrow(note)],
+        ["a Brick's starter", (chat: MatrixChatRoom) => chat.sendStarter("hi", "ideas")],
+        ["an App signal", (chat: MatrixChatRoom) => chat.sendAppConnected({ app: "a", name: "A" })],
+    ])("shows no Not sent for %s, which says so itself, and blocks nothing", async (_what, send) => {
+        const { chat, room } = open();
+        answer = () => "refuse";
+        await expect(send(chat)).rejects.toThrow("403");
+        expect(rows(chat)).toEqual([]);
+        expect(room.getPendingEvents()).toHaveLength(0);
+        answer = () => "take";
+        chat.sendMessage("next");
+        await settle();
+        expect(bodies()[bodies().length - 1]).toBe("next");
+    });
+
+    it("tries a refused forward again as the same event", async () => {
+        const { chat } = open();
+        const material: ForwardMaterial = { kind: "text", words: "passed on", files: [] };
+        answer = () => "refuse";
+        await expect(chat.sendForwardOrThrow(material, "")).rejects.toThrow("403");
+        answer = () => "take";
+        await chat.sendForwardOrThrow(material, "");
+        expect(requests).toHaveLength(2);
+        expect(requests[1].txnId).toBe(requests[0].txnId);
+    });
+
+    it("tries a voice note again as the same event, without a second upload, once the answer was lost", async () => {
+        const { chat, client } = open();
+        const upload = vi.spyOn(client, "uploadContent");
+        const [recorded] = files("voice.png") as unknown as File[];
+        const send = () => chat.sendVoiceNote(recorded, { duration: 1, waveform: [1] });
+        answer = () => "offline";
+        await expect(send()).rejects.toThrow();
+        await expect(send()).rejects.toThrow();
+        answer = () => "take";
+        await send();
+        expect(requests).toHaveLength(3);
+        expect(new Set(requests.map((request) => request.txnId)).size).toBe(1);
+        expect(upload).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not send a voice note again when its copy came back after the failure", async () => {
+        const { chat, room } = open();
+        const [recorded] = files("voice.png") as unknown as File[];
+        const send = () => chat.sendVoiceNote(recorded, { duration: 1, waveform: [1] });
+        answer = () => "offline";
+        await expect(send()).rejects.toThrow();
+        await echo(room, requests[0]);
+        await settle();
+        answer = () => "take";
+        await send();
+        expect(requests).toHaveLength(1);
+        expect(listed(chat)).toEqual(["Voice message"]);
+    });
+
+    it("sends the same confirmed words again as a new message once the first went", async () => {
+        const { chat } = open();
+        await chat.sendMessageConfirmed("yes");
+        await chat.sendMessageConfirmed("yes");
+        expect(new Set(requests.map((request) => request.txnId)).size).toBe(2);
+    });
+
+    it.each([
+        [
+            "edit",
+            (client: ReturnType<typeof open>["client"]) =>
+                client.sendEvent(ROOM_ID, EventType.RoomMessage, {
+                    msgtype: "m.text",
+                    body: "* new",
+                    "m.relates_to": { rel_type: "m.replace", event_id: "$old" },
+                } as never),
+        ],
+        [
+            "reaction",
+            (client: ReturnType<typeof open>["client"]) =>
+                client.sendEvent(ROOM_ID, EventType.Reaction, {
+                    "m.relates_to": { rel_type: "m.annotation", event_id: "$old", key: "+" },
+                } as never),
+        ],
+        ["deletion", (client: ReturnType<typeof open>["client"]) => client.redactEvent(ROOM_ID, "$old")],
+    ])("lets a refused %s block nothing and keeps no row for it", async (_what, send) => {
+        const { chat, room, client } = open();
+        answer = () => "refuse";
+        await expect(send(client)).rejects.toThrow("403");
+        expect(rows(chat)).toEqual([]);
+        expect(room.getPendingEvents()).toHaveLength(0);
+        answer = () => "take";
+        chat.sendMessage("next");
+        await settle();
+        expect(bodies()[bodies().length - 1]).toBe("next");
+    });
+
+    it("from a Brick's card waits for Try again and resolves when that goes", async () => {
+        const { chat, room } = open();
+        answer = () => "refuse";
+        const notSent = vi.fn();
+        let done = false;
+        const sending = chat.sendMessageTracked("carry on", notSent).then(() => (done = true));
+        await settle();
+        expect(notSent).toHaveBeenCalledTimes(1);
+        expect(words(chat)).toEqual(["carry on"]);
+        expect(done).toBe(false);
+        answer = () => "take";
+        rows(chat)[0].unsent!.retry();
+        await sending;
+        await echo(room, requests[1]);
+        await settle();
+        expect(rows(chat)).toEqual([]);
+    });
+
+    it("from a Brick's card rejects when the person deletes it", async () => {
+        const { chat } = open();
+        answer = () => "refuse";
+        const sending = chat.sendMessageTracked("carry on");
+        const outcome = expect(sending).rejects.toThrow("403");
+        await settle();
+        rows(chat)[0].unsent!.discard();
+        await outcome;
+        expect(rows(chat)).toEqual([]);
+    });
+});

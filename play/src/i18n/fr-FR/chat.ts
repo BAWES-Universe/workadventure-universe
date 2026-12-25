@@ -182,6 +182,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "Impossible de supprimer {failed} fichier{{failed:|s}} sur {total}. {{failed:Il est|Ils sont}} toujours dans la discussion.",
     deleteRetry: "Réessayer",
+    messageNotSent: "Non envoyé.",
     emoji: {
         icon: "Emojis",
         search: "Chercher un emoji...",
@@ -500,11 +501,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     reconnect: "Se reconnecter",
     failedToJoinRoom: "Impossible de rejoindre la room",
     failedToLeaveRoom: "Impossible de quitter la room",
-    refreshChat: "Rafraichir le chat",
-    dismiss: "Ignorer",
-    whoops: "Oups ! une erreur est survenue",
     failedToOpenRoom: "Impossible d'ouvrir la room : {roomId}",
-    refreshChatError: "Impossible de rafraichir le chat",
     discord: {
         chatBand: {
             configure: "Configurer",
