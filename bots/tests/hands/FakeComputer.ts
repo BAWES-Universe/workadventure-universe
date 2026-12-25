@@ -48,6 +48,10 @@ export class FakeComputer implements StepComputer {
         return answer;
     }
 
+    /** The mark of the paying button as the page stands, and how often it was really pressed. */
+    mark = 'a'.repeat(64);
+    paid = 0;
+
     private async perform(id: string, action: StepAction): Promise<ComputerStep> {
         switch (action.kind) {
             case 'setup':
@@ -87,6 +91,16 @@ export class FakeComputer implements StepComputer {
                 return { state: 'done', size: bytes.length, data: bytes.subarray(from, from + (action.length ?? bytes.length)).toString('base64') };
             }
             case 'browser':
+                // '#pay' is a button that pays: it is held until the click carries the mark of what it showed
+                if (action.action === 'click' && action.selector === '#pay') {
+                    if (action.approved !== this.mark)
+                        return {
+                            state: 'done',
+                            exitCode: 3,
+                            stdout: JSON.stringify({ ask: 'pay', what: 'Pay $5', where: 'https://shop.test/', mark: this.mark }),
+                        };
+                    this.paid++;
+                }
                 return { state: 'done', exitCode: 0, stdout: action.action === 'look' ? 'aGVsbG8=' : 'a page', stderr: '' };
         }
     }

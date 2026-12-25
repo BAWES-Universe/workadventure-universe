@@ -128,13 +128,26 @@ export function unsupported(text: string, songs: Measured[], options: Backing = 
     return backing(text, songs, options).wrong;
 }
 
-/** The same words without the sentences that nothing backs. */
+/** The same words without the sentences that nothing backs, cut out of the text as it was so that lists and lines stay. */
 export function backedOnly(text: string, songs: Measured[], options: Backing = {}): string {
     const { left } = backing(text, songs, options);
-    return sentences(text)
-        .filter((s) => !left.has(s.from))
-        .map((s) => s.text)
-        .join(' ')
+    const all = sentences(text);
+    return text
+        .split('\n')
+        .reduce<{ lines: string[]; from: number }>(
+            ({ lines, from }, line) => {
+                const to = from + line.length;
+                const cut = all.filter((s) => left.has(s.from) && s.from >= from && s.from < to);
+                let kept = line;
+                for (const s of [...cut].reverse()) kept = kept.slice(0, s.from - from) + kept.slice(s.to - from);
+                // A line of which only its list mark is left goes whole
+                if (cut.length === 0) lines.push(line);
+                else if (/[\p{L}\p{N}]/u.test(kept.replace(/^\s*\d+[.)]/, ''))) lines.push(kept.replace(/ {2,}/g, ' ').trimEnd());
+                return { lines, from: to + 1 };
+            },
+            { lines: [], from: 0 },
+        )
+        .lines.join('\n')
         .trim();
 }
 

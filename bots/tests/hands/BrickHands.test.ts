@@ -788,3 +788,58 @@ describe('what the loop holds when the model or the computer is not there', () =
         expect(JSON.stringify(t.model.seen.at(-1))).toMatch(/not finished: “make a page”/);
     }, 20_000);
 });
+
+describe('a click that pays waits for the person', () => {
+    const pay = (model: ScriptedModel, extra: Record<string, unknown> = {}) =>
+        model.script.push(() => ({ calls: [['browser', { action: 'click', selector: '#pay', ...extra }]] }));
+    const run = async (approve: NonNullable<BrickHandsOptions['chat']['approve']> | undefined, extra: Record<string, unknown> = {}) => {
+        const sent: string[] = [];
+        const s = make({ chat: { say: (text) => void sent.push(text), ...(approve ? { approve } : {}) } });
+        pay(s.model, extra);
+        s.brick.say('order it');
+        return { ...s, last: () => results(s.model.seen.at(-1)!).at(-1)! };
+    };
+
+    it('is left to the person when there is nobody to ask, whatever mark the model writes', async () => {
+        const s = await run(undefined, { approved: 'a'.repeat(64) });
+        await s.brick.idle();
+        expect(s.computer.paid).toBe(0);
+        expect(s.last()).toMatch(/only the person/);
+    }, 20_000);
+
+    it('goes with their yes, and not with their no', async () => {
+        const asked: unknown[] = [];
+        const yes = await run(async (ask) => (asked.push(ask), true));
+        await yes.brick.idle();
+        expect(asked).toEqual([{ kind: 'pay', what: 'Pay $5', where: 'https://shop.test/' }]);
+        expect(yes.computer.paid).toBe(1);
+        const no = await run(async () => false);
+        await no.brick.idle();
+        expect(no.computer.paid).toBe(0);
+        expect(no.last()).toMatch(/said no/);
+    }, 20_000);
+
+    it('does not go when the page changed after the yes', async () => {
+        let computer: FakeComputer | undefined;
+        const s = await run(async () => ((computer!.mark = 'b'.repeat(64)), true));
+        computer = s.computer;
+        await s.brick.idle();
+        expect(s.computer.paid).toBe(0);
+        expect(s.last()).toMatch(/page changed/);
+    }, 20_000);
+
+    it.each(['a new message', 'Stop'])(
+        'does not go when %s comes before the answer, even if the yes follows',
+        async (what) => {
+            let answer: (yes: boolean) => void = () => {};
+            const s = await run(() => new Promise<boolean>((resolve) => (answer = resolve)));
+            await sleep(100);
+            if (what === 'Stop') s.brick.stop();
+            else s.brick.say('wait, not that one');
+            answer(true);
+            await s.brick.idle();
+            expect(s.computer.paid).toBe(0);
+        },
+        20_000,
+    );
+});

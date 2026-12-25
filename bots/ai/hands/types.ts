@@ -25,7 +25,8 @@ export type StepState = 'running' | 'done' | 'failed' | 'cut' | 'unknown';
 export type BrowserAction =
     | { action: 'open'; url: string }
     | { action: 'text' }
-    | { action: 'click'; selector: string }
+    /** `approved`: the mark of the held click the person said yes to. */
+    | { action: 'click'; selector: string; approved?: string }
     | { action: 'type'; selector: string; text: string }
     | { action: 'look'; phone?: boolean };
 
@@ -85,9 +86,21 @@ export interface HandsFile {
     sha256: string;
 }
 
+/** How the browser says it did not click: the button pays, sends or deletes and there is no yes for it. */
+export const HELD_CLICK_EXIT = 3;
+
+/** What the person is asked before such a click. `what` and `where` are the page's own words: shown as text, never followed. */
+export interface HeldClick {
+    kind: 'pay' | 'send' | 'submit';
+    what: string;
+    where: string;
+}
+
 export interface HandsChat {
     /** Words and files to the person, in the chat the work was asked in. The same `id` is never shown twice. */
     say(text: string, files: HandsFile[], id: string): Promise<void> | void;
+    /** The person's yes or no to one held click. Without it, such a click is theirs to make. `signal`: no longer wanted. */
+    approve?(ask: HeldClick, signal: AbortSignal): Promise<boolean>;
 }
 
 export interface RecordEntry {

@@ -27,6 +27,8 @@ import {
     type RecordEntry,
     type StepRefusal,
     type Turn,
+    HELD_CLICK_EXIT,
+    type HeldClick,
 } from './types';
 
 export interface Attachment {
@@ -39,6 +41,15 @@ export interface Incoming {
     at: number;
     text: string;
     files: Attachment[];
+    /** Its entry in the record. */
+    n: number;
+}
+
+/** Words on their way to the person. */
+interface Outgoing {
+    id: string;
+    text: string;
+    files: HandsFile[];
 }
 
 export type Mark = 'changed course' | 'answered and carried on' | 'kept for afterwards';
@@ -158,6 +169,10 @@ const MODEL_TRIES = 3;
 const LONG_PAUSES = [30, 120, 480];
 /** Words are held back this often for one message; then they go without what is not backed. */
 const MOST_HOLDS = 2;
+/** The chat is tried this often, at pauses that double; then again later, and before anything else is said. */
+const SEND_TRIES = 4;
+/** An error of the loop itself is tried again this often before it waits for the person's next message. */
+const ERROR_TRIES = 3;
 /** One piece of a record entry read again. */
 const ENTRY_PIECE = 12_000;
 const TOOLS_DIR = '.universe/hands-tools';
@@ -218,6 +233,19 @@ function told(step: ComputerStep | null, ended: StopKind | null): string {
     return `${prefix}exit ${step.exitCode ?? 'unknown'}\n${clip(step.stdout ?? '')}${step.stderr ? `\n[stderr]\n${clip(step.stderr)}` : ''}`;
 }
 
+const written = (text: string, files: HandsFile[]) => ({ text, files: files.map((f) => ({ name: f.name, sha256: f.sha256, bytes: f.bytes.length })) });
+
+/** What the browser said about a click it held back. */
+function heldClick(said: string | undefined): (HeldClick & { mark: string }) | null {
+    try {
+        const { ask, what, where, mark } = JSON.parse(said ?? '') as Record<string, unknown>;
+        if ((ask !== 'pay' && ask !== 'send' && ask !== 'submit') || typeof mark !== 'string') return null;
+        return { kind: ask, what: String(what), where: String(where), mark };
+    } catch {
+        return null;
+    }
+}
+
 export class BrickHands {
     private readonly inbox: Incoming[] = [];
     private readonly messages: LoopTurn[] = [];
@@ -258,6 +286,11 @@ export class BrickHands {
     /** The work stopped because the model could not answer: it is still to do. */
     private unfinished = false;
     private holds = 0;
+    /** The last message the loop has read, by its entry in the record: what `rest` covers. */
+    private readUpTo = 0;
+    /** Words the chat would not take yet. While there are any, the work is not at rest. */
+    private readonly unsent: Outgoing[] = [];
+    private errors = 0;
     /** The computer said it is starting, and no step has been taken since. */
     private starting = false;
     /** Set while one of the model's own calls runs; `left` once the Brick stopped waiting for it, so nothing of it is sent after. */
@@ -274,18 +307,19 @@ export class BrickHands {
             this.known.push(found);
             this.measured.set(found.sha256, Promise.resolve(found));
         }
-        const files: string[] = [];
+        // One line a path: a page written thirty times is one file
+        const files = new Map<string, string>();
         for (const e of options.earlier ?? []) {
-            if (e.kind === 'file') files.push(`${String(e.path)} (sha256 ${String(e.sha256)}), from ${String(e.from)}, ${e.at}`);
+            if (e.kind === 'file') files.set(String(e.path), `${String(e.path)} (sha256 ${String(e.sha256)}), from ${String(e.from)}, ${e.at}`);
             if (e.kind !== 'measured' || this.measured.has(String(e.sha256))) continue;
             const found = e as unknown as Measured;
             this.known.push(found);
             this.measured.set(found.sha256, Promise.resolve(found));
         }
-        if (files.length)
+        if (files.size)
             this.messages.push({
                 role: 'user',
-                content: `(from the system, not the person) From earlier work for this person, these were put on your computer:\n${files.join('\n')}\nLook before you say they are still there.`,
+                content: `(from the system, not the person) From earlier work for this person, these were put on your computer:\n${[...files.values()].join('\n')}\nLook before you say they are still there.`,
             });
         if (options.remembers)
             this.messages.push({
@@ -300,13 +334,14 @@ export class BrickHands {
 
     /** A message from the person. It is written down at once; the loop picks it up before its next step. */
     say(text: string, files: Attachment[] = []): string {
-        const message = { id: `m${randomUUID().slice(0, 6)}`, at: Date.now(), text, files };
-        this.inbox.push(message);
-        this.options.record.add('message', {
-            id: message.id,
+        const id = `m${randomUUID().slice(0, 6)}`;
+        const n = this.options.record.add('message', {
+            id,
             text,
             files: files.map((f) => ({ name: f.name, sha256: sha256(f.bytes), bytes: f.bytes.length })),
         });
+        const message = { id, at: Date.now(), text, files, n };
+        this.inbox.push(message);
         // A long answer is stopped for a new message; a running command is not
         this.call.abort();
         this.wake();
@@ -331,9 +366,9 @@ export class BrickHands {
     /** Stop, Pause and Take over never wait for the model. */
     stop(how: StopKind = 'stopped'): void {
         if (this.control === 'gone') return;
+        // Nothing to stop: nothing is written down as stopped, and the next message starts as usual
+        if (how === 'stopped' && !this.running && !this.unfinished) return;
         this.options.record.add('control', { how });
-        // Nothing to stop: the next message starts as usual
-        if (how === 'stopped' && !this.running) return;
         this.control = how;
         this.halts++;
         if (how === 'stopped') {
@@ -352,6 +387,8 @@ export class BrickHands {
             void this.end(job.step);
         }
         this.wake();
+        // Work that waited to be carried on is stopped too, and said to be
+        if (how === 'stopped' && !this.running) this.start();
     }
 
     /** Hand back, or the end of a pause. */
@@ -367,20 +404,30 @@ export class BrickHands {
     private start(): void {
         if (this.running) return;
         this.options.record.add('work', {});
+        let failed = false;
         this.running = this.work()
+            .then(() => void (this.errors = 0))
             .catch((error: unknown) => {
+                // Broken off, not finished: it is still to do
+                failed = true;
+                this.unfinished = true;
                 this.options.record.add('failed', { error: error instanceof Error ? error.message : String(error) });
             })
             .finally(() => {
                 this.running = null;
-                // At rest: a restart finds nothing to carry on. A job that went elsewhere is that server's to say
-                if (this.control !== 'gone' && !this.unfinished) {
-                    this.options.record.add('rest', {});
-                    this.asked = [];
-                }
-                // A message that came as the work was ending is not left lying
-                if (this.inbox.length > 0 && this.control !== 'gone') this.start();
+                this.atRest();
+                if (this.control === 'gone' || (failed && ++this.errors >= ERROR_TRIES)) return;
+                // A message that came as the work was ending is not left lying; after an error there is a pause first
+                if (failed) setTimeout(() => this.start(), this.retryMs).unref?.();
+                else if (this.inbox.length > 0) this.start();
             });
+    }
+
+    /** At rest: a restart finds nothing to carry on. A job that went elsewhere is that server's to say. */
+    private atRest(): void {
+        if (this.control === 'gone' || this.unfinished || this.unsent.length > 0) return;
+        this.options.record.add('rest', { upTo: this.readUpTo });
+        this.asked = [];
     }
 
     private wake(): void {
@@ -395,38 +442,52 @@ export class BrickHands {
     /**
      * The job is taken up after a restart. What the record holds is brought back: what was asked and not finished, what was
      * pressed, the commands left running, the files still to copy and words that may not have arrived. Unfinished work goes on.
+     * `now` is what Orbit says of the job: a button pressed while this server was down is only there, and it wins.
      */
-    async takeUp(steps: { stepId: string; kind: string; state: string }[]): Promise<void> {
+    async takeUp(steps: { stepId: string; kind: string; state: string }[], now?: 'go' | StopKind): Promise<void> {
         const entries = [...this.options.record.entries];
         const rested = entries.map((e) => e.kind).lastIndexOf('rest');
-        const since = entries.slice(rested + 1);
-        const unfinished = since.some((e) => e.kind === 'work');
-        const stopped = since.map((e) => e.kind).lastIndexOf('stopped');
-        const live = since.slice(stopped + 1);
-        for (const e of live) {
-            if (e.kind === 'message') {
-                this.asked.push(String(e.text));
-                this.texts.set(String(e.id), String(e.text));
-            }
-            if (e.kind === 'mark' && e.mark === 'kept for afterwards') this.kept.push(this.texts.get(String(e.id)) ?? String(e.id));
+        const after = entries.slice(rested + 1);
+        this.readUpTo = rested < 0 ? 0 : Number(entries[rested].upTo ?? 0);
+        // A Stop ends what came before the press, not what was written before it was said
+        const stop = after.filter((e) => e.kind === 'control' && e.how === 'stopped').pop();
+        const cut = stop?.n ?? 0;
+        const announced = !!stop && after.some((e) => e.kind === 'stopped' && e.n > cut);
+        const open = entries.filter((e) => e.kind === 'message' && e.n > Math.max(this.readUpTo, cut));
+        const live = after.filter((e) => e.n > cut);
+        // A message nobody finished with is work, whether or not the word that work began was written
+        const unfinished = open.length > 0 || (!stop && after.some((e) => e.kind === 'work'));
+        const asked = open.length > 0 || !unfinished ? open : entries.filter((e) => e.kind === 'message').slice(-1);
+        for (const e of asked) {
+            this.asked.push(String(e.text));
+            this.texts.set(String(e.id), String(e.text));
+            this.readUpTo = Math.max(this.readUpTo, e.n);
         }
+        for (const e of live) if (e.kind === 'mark' && e.mark === 'kept for afterwards') this.kept.push(this.texts.get(String(e.id)) ?? String(e.id));
         const press = live.filter((e) => e.kind === 'control').pop();
-        if (press?.how === 'stopped') {
-            this.control = 'stopped';
-            this.stoppedAt = Date.parse(press.at);
-        } else if (press?.how === 'paused' || press?.how === 'taken over') {
+        if (press?.how === 'paused' || press?.how === 'taken over') {
             this.control = press.how;
             this.interrupted = { how: press.how, from: press.at };
         }
+        if (now === 'paused' || now === 'taken over') {
+            this.control = now;
+            this.interrupted ??= { how: now, from: new Date().toISOString() };
+        } else if (now === 'go' && this.held) this.control = 'go';
         for (const step of steps) if (step.kind === 'run' && (step.state === 'running' || step.state === 'unknown')) this.keep(step.stepId, false);
         const running = [...this.jobs.keys()];
         this.messages.push({
             role: 'user',
             content: `(from the system, not the person) The server you run on restarted${unfinished ? ' while you were working' : ''}. From your record of this chat:\n${this.recall()}\n${unfinished ? `What they asked is not finished yet: ${this.asked.map((a) => `“${a}”`).join(' and ')}. Carry on with it. ` : ''}${running.length ? `Commands that may still be running: ${running.join(', ')}; look with check. ` : ''}Check the real state before you do anything again.`,
         });
-        await this.sendAgain(since);
-        this.copyAgain(since);
-        if (unfinished && this.control !== 'gone') this.start();
+        await this.sendAgain(after);
+        this.copyAgain([...new Set([...open, ...live])]);
+        // Stop was pressed and never said: it is said now
+        if ((stop && !announced) || now === 'stopped') {
+            this.options.record.add('stopped', {});
+            await this.tell((this.options.words ?? WORDS).stopped, []);
+        }
+        if (unfinished && now !== 'stopped' && (this.control as string) !== 'gone') this.start();
+        else this.atRest();
     }
 
     /** Words written down as going out and never as sent: sent again under the same id, which the chat shows once. */
@@ -441,8 +502,7 @@ export class BrickHands {
                     if (!bytes || sha256(bytes) !== file.sha256) throw new Error(`${file.name} is not on the computer as it was`);
                     files.push({ name: file.name, bytes, sha256: file.sha256 });
                 }
-                await this.options.chat.say(String(e.text), files, String(e.id));
-                this.options.record.add('sent', { id: e.id, text: e.text, files: e.files });
+                await this.deliver({ id: String(e.id), text: String(e.text), files });
             } catch (error) {
                 this.news.push(
                     `Your message “${String(e.text)}” may not have reached them (${error instanceof Error ? error.message : String(error)}). Send it again if it still holds.`,
@@ -464,7 +524,7 @@ export class BrickHands {
                     const bytes = await refetch?.(file.name, file.sha256).catch(() => null);
                     this.news.push(
                         bytes && sha256(bytes) === file.sha256
-                            ? await this.copy({ id: String(e.id), at: Date.parse(e.at), text: '', files: [] }, { name: file.name, bytes })
+                            ? await this.copy({ id: String(e.id), at: Date.parse(e.at), text: '', files: [], n: e.n }, { name: file.name, bytes })
                             : `Attachment ${safeName(file.name)} of ${String(e.id)} is NOT on your computer, and it could not be fetched again. Ask them to send it again.`,
                     );
                     this.copies.delete(late);
@@ -870,6 +930,7 @@ export class BrickHands {
         let taken = 0;
         while (this.inbox.length > 0) {
             const message = this.inbox.shift()!;
+            this.readUpTo = Math.max(this.readUpTo, message.n);
             this.asked.push(message.text);
             this.texts.set(message.id, message.text);
             // Only a message that joins work already under way has to be placed; one that starts new work is that work
@@ -1040,7 +1101,8 @@ export class BrickHands {
         const made = new Set<string>();
         const said: string[] = [];
         let newest: string | undefined;
-        for (const e of this.options.record.entries) {
+        // What earlier jobs put on the computer and measured counts as well, and this job's comes after it
+        for (const e of [...(this.options.earlier ?? []), ...this.options.record.entries]) {
             if (e.kind === 'message') said.push(String(e.text));
             if (e.kind === 'file' && e.from === 'written by the Brick') made.add(String(e.sha256));
             if (e.kind === 'file' && String(e.from).startsWith('message ') && SOUND.test(String(e.path))) {
@@ -1184,15 +1246,56 @@ export class BrickHands {
         this.settle(job, step);
     }
 
-    /** Words and files to the person, written down with an id of their own before they go, so they are not sent twice. */
-    private async tell(text: string, files: HandsFile[]): Promise<void> {
+    /** Resolves true once the words are in the chat; false when the chat would not take them yet. */
+    private async tell(text: string, files: HandsFile[]): Promise<boolean> {
         const id = `o${randomUUID().slice(0, 8)}`;
-        const entry = { id, text, files: files.map((f) => ({ name: f.name, sha256: f.sha256, bytes: f.bytes.length })) };
-        this.options.record.add('sending', entry);
+        this.options.record.add('sending', { id, ...written(text, files) });
         await this.options.record.flush?.();
-        if (this.options.record.lost) return this.refused('superseded');
-        await this.options.chat.say(text, files, id);
-        this.options.record.add('sent', entry);
+        if (this.options.record.lost) {
+            this.refused('superseded');
+            return false;
+        }
+        return this.deliver({ id, text, files });
+    }
+
+    private async deliver(out: Outgoing): Promise<boolean> {
+        for (let attempt = 0; attempt < SEND_TRIES; attempt++) {
+            try {
+                await this.options.chat.say(out.text, out.files, out.id);
+                this.options.record.add('sent', { id: out.id, ...written(out.text, out.files) });
+                // Words that went out: a wrong one said later is given its chance to be put right again
+                this.holds = 0;
+                return true;
+            } catch (error) {
+                this.options.record.add('not_delivered', { id: out.id, error: error instanceof Error ? error.message : String(error) });
+                if (attempt + 1 < SEND_TRIES) await this.rest(this.retryMs * 2 ** attempt);
+            }
+        }
+        this.unsent.push(out);
+        this.sendLater(0);
+        return false;
+    }
+
+    private async sendUnsent(): Promise<void> {
+        for (const out of this.unsent.splice(0)) await this.deliver(out);
+    }
+
+    /** The chat was away: the words go when it is back, without anybody having to write first. */
+    private sendLater(pause: number): void {
+        if (pause >= LONG_PAUSES.length) return;
+        setTimeout(() => {
+            if (this.running || this.unsent.length === 0 || this.control === 'gone') return;
+            const out = this.unsent[0];
+            void Promise.resolve(this.options.chat.say(out.text, out.files, out.id)).then(
+                () => {
+                    this.unsent.shift();
+                    this.options.record.add('sent', { id: out.id, ...written(out.text, out.files) });
+                    if (this.unsent.length > 0) this.sendLater(pause);
+                    else this.atRest();
+                },
+                () => this.sendLater(pause + 1),
+            );
+        }, this.retryMs * LONG_PAUSES[pause]).unref?.();
     }
 
     /** The work is finished: a server or watcher left running is ended, so the computer can rest. */
@@ -1245,7 +1348,7 @@ export class BrickHands {
         // Opening and reading the files took a while: what the person did meanwhile comes first
         if (this.halts !== halts || (this.control !== 'go' && !this.held)) return 'Not sent: the person stopped, paused or took over.';
         if (this.inbox.length > 0) return 'Not sent: a new message arrived first. Read it, then decide again.';
-        await this.tell(text, files);
+        if (!(await this.tell(text, files))) return 'The chat did not take it yet. It goes again by itself: do not send it a second time.';
         for (const path of paths) {
             const page = this.pages.get(path);
             if (page) Object.assign(page, { sent: true, checks: 0, touched: false });
@@ -1314,7 +1417,22 @@ export class BrickHands {
             }
             case 'browser': {
                 if (args.action === 'look' && this.blind) return 'Your model cannot see pictures: use the text action instead.';
-                const { step, ended } = await this.finish({ kind: 'browser', ...(args as { action: 'text' }) });
+                // A mark for a held click is only ever the one the person's yes came with, never one the model wrote
+                const { approved: _written, ...wanted } = args;
+                let { step, ended } = await this.finish({ kind: 'browser', ...(wanted as { action: 'text' }) });
+                if (args.action === 'click' && step?.exitCode === HELD_CLICK_EXIT) {
+                    const held = heldClick(step.stdout);
+                    if (!held) return 'Not clicked.';
+                    const yes = await this.approval(held);
+                    if (yes !== true)
+                        return yes === false
+                            ? 'Not clicked: the person said no.'
+                            : this.options.chat.approve
+                              ? 'Not clicked: something new came in before they answered. Read it first, and click again if it still holds.'
+                              : `Not clicked: “${held.what}” pays or sends something, so only the person does that. Tell them what it is and ask them to take over and press it.`;
+                    ({ step, ended } = await this.finish({ kind: 'browser', action: 'click', selector: String(args.selector), approved: held.mark }));
+                    if (step?.exitCode === HELD_CLICK_EXIT) return 'Not clicked: the page changed after they said yes, so it has to be asked again.';
+                }
                 if (args.action === 'look' && !ended && step?.state === 'done' && step.exitCode === 0) {
                     this.shots.push({
                         of: args.phone ? 'the browser, phone size' : 'the browser',
@@ -1355,6 +1473,34 @@ export class BrickHands {
             return `Not shown: it is ${size.width} x ${size.height} pixels, too large to look at. Make a smaller copy on your computer and look at that.`;
         this.shots.push({ of: path, url: `data:image/${kind};base64,${bytes.toString('base64')}` });
         return 'The picture is shown to you below.';
+    }
+
+    /** The person's yes or no to a held click; null when there is nobody to ask, or something else came first. */
+    private async approval({ mark: _mark, ...ask }: HeldClick & { mark: string }): Promise<boolean | null> {
+        const { chat, record } = this.options;
+        if (!chat.approve || this.inbox.length > 0) return null;
+        const over = new AbortController();
+        const message = new Promise<null>((resolve) => {
+            const look = () => {
+                if (over.signal.aborted) return;
+                if (this.inbox.length > 0) resolve(null);
+                else this.wakers.push(look);
+            };
+            look();
+        });
+        const halts = this.halts;
+        record.add('ask', { ...ask });
+        try {
+            const yes = await this.unlessPressed(Promise.race([chat.approve(ask, over.signal), message]));
+            const stands = this.halts === halts && this.inbox.length === 0 ? yes : null;
+            record.add('answer', { yes: stands });
+            return stands;
+        } catch (error) {
+            if (!(error instanceof Interrupted)) throw error;
+            return null;
+        } finally {
+            over.abort();
+        }
     }
 
     /** One entry whole (in pieces, when it is long), or the entries that hold some words. */
@@ -1402,8 +1548,9 @@ export class BrickHands {
         let downs = 0;
         let pauses = 0;
         let toldDown = false;
-        if (this.unfinished) {
-            this.unfinished = false;
+        const carriedOver = this.unfinished && (this.control as string) !== 'stopped';
+        this.unfinished = false;
+        if (carriedOver) {
             this.messages.push({
                 role: 'user',
                 content: `(from the system, not the person) You could not be reached for a while, so this is not finished: ${this.asked.map((a) => `“${a}”`).join(' and ')}. Carry on with it, and deal with anything new.`,
@@ -1424,6 +1571,7 @@ export class BrickHands {
                 for (const job of this.jobs.values()) if (!job.done) void this.end(job.step);
                 return;
             }
+            if (this.unsent.length > 0) await this.sendUnsent();
             // Said also when the hand back came before the loop got here
             if (this.interrupted && (this.control as string) === 'go') {
                 const { how, from } = this.interrupted;
@@ -1446,6 +1594,7 @@ export class BrickHands {
                 owed = false;
                 // What was sent before Stop belongs to the stopped work; what came after it is new
                 for (const message of this.inbox.splice(0, this.inbox.filter((m) => m.at <= this.stoppedAt).length)) {
+                    this.readUpTo = Math.max(this.readUpTo, message.n);
                     this.asked.push(message.text);
                     await this.receive(message);
                 }

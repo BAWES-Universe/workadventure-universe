@@ -88,6 +88,10 @@ const ENTRY_BYTES = 60_000;
 /** Work is wrapped up here, well before Orbit takes no more entries (5,000), so the end of it is still kept. */
 const NEARLY_FULL = 4_800;
 const SHORTENED = ' [shortened]';
+
+/** Orbit's own word that this job's record is no longer this server's to add to. A bare 404 is a proxy during a deploy. */
+const isOver = ({ status, data }: OrbitAnswer): boolean =>
+    (status === 409 && ['superseded', 'not_running', 'full'].includes(String(data.reason))) || (status === 404 && data.reason === 'not_found');
 const WRITE_TRIES = 5;
 
 /** A command, its output and a file's content are never kept in Orbit; nor is an error text, which can quote them. */
@@ -123,6 +127,8 @@ export class OrbitRecord implements HandsRecord {
     /** Orbit takes no more: the job is another server's, it is over, or its record is full. */
     private closed = false;
     lost = false;
+    private again: ReturnType<typeof setTimeout> | undefined;
+    private pause = 0;
     /** How many entries Orbit holds or is about to. */
     private held: number;
 
@@ -162,24 +168,49 @@ export class OrbitRecord implements HandsRecord {
 
     private async write(): Promise<void> {
         let failed = 0;
+        let size = BATCH;
         while (this.waiting.length > 0 && !this.closed) {
-            const batch = this.waiting.slice(0, BATCH);
+            const batch = this.waiting.slice(0, size);
             try {
-                const { status, data } = await this.orbit.computerHands(this.job.jobId, 'record', { body: { epoch: this.job.epoch, entries: batch } });
-                if (status >= 500) throw new Error(`Orbit answered ${status}`);
-                if (data.reason === 'superseded') this.lost = true;
-                if (status === 409 || status === 404) this.closed = true;
-                else this.waiting.splice(0, batch.length);
-                if (status === 400) console.warn('[BrickHands] Orbit could not read a part of a record; it is left out');
-                failed = 0;
+                const answer = await this.orbit.computerHands(this.job.jobId, 'record', { body: { epoch: this.job.epoch, entries: batch } });
+                if (isOver(answer)) {
+                    if (answer.data.reason === 'superseded') this.lost = true;
+                    this.closed = true;
+                } else if (answer.status === 400 || answer.status === 413) {
+                    // One entry Orbit cannot read: the batch is halved until it is alone, and only it is left out
+                    if (batch.length > 1) size = Math.ceil(batch.length / 2);
+                    else {
+                        console.warn('[BrickHands] Orbit could not read an entry of a record; it is left out');
+                        this.waiting.shift();
+                        size = BATCH;
+                    }
+                } else {
+                    // Only Orbit's yes means kept
+                    if (answer.status !== 200 || answer.data.ok !== true) throw new Error(`Orbit answered ${answer.status}`);
+                    this.waiting.splice(0, batch.length);
+                    failed = 0;
+                    this.pause = 0;
+                }
             } catch (error) {
                 if (++failed >= WRITE_TRIES) {
                     console.warn('[BrickHands] A record could not be written yet:', error instanceof Error ? error.message : error);
+                    this.later();
                     return;
                 }
                 await new Promise((resolve) => setTimeout(resolve, this.retryMs * failed));
             }
         }
+    }
+
+    /** Orbit is away: what waits is tried again at longer pauses, so the end of the work is written although nothing new is. */
+    private later(): void {
+        if (this.again) return;
+        this.pause = Math.min(this.pause * 2 || this.retryMs * 5, this.retryMs * 60);
+        this.again = setTimeout(() => {
+            this.again = undefined;
+            void this.flush();
+        }, this.pause);
+        this.again.unref?.();
     }
 }
 
@@ -197,8 +228,9 @@ const entryOf = (e: Wire): RecordEntry => ({ ...e.data, n: e.n, at: new Date(e.a
 export async function readRecord(orbit: HandsOrbit, job: OrbitJobRef): Promise<TakenUp | null> {
     const taken: TakenUp = { entries: [], steps: [], earlier: [] };
     for (let after: number | null = 0; after !== null;) {
-        const { status, data }: OrbitAnswer = await orbit.computerHands(job.jobId, 'record', { epoch: job.epoch, after });
-        if (status === 409 || status === 404) return null;
+        const answer: OrbitAnswer = await orbit.computerHands(job.jobId, 'record', { epoch: job.epoch, after });
+        if (isOver(answer)) return null;
+        const { status, data } = answer;
         if (status !== 200 || data.ok !== true) throw new Error(`Orbit answered ${status} to the record`);
         taken.entries.push(...(data.entries as Wire[]).map(entryOf));
         if (after === 0) {
