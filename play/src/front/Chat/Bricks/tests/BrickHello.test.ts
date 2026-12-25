@@ -76,7 +76,7 @@ describe("the fixed words of a person's own Brick", () => {
         expect(card.question?.choices.slice(0, 4).map((choice) => choice.line)).toEqual([
             "Your day and the weather, at 7:30 on workdays",
             "Tell me what, and I'll say when it drops",
-            "Tell me which, and I'll do it on my computer",
+            "I do the typing, on my own computer",
             "Like a visa sorted before your trip",
         ]);
         expect(brickIdeaWords("brief", LL)).toBe("Brief me every morning.");

@@ -1153,7 +1153,7 @@ const chat: BaseTranslation = {
             watchAsk: "Keep watch on a price for me.",
             // Needs its computer: without one the Brick says where to give it one
             form: "Do a form or a booking for you",
-            formLine: "Tell me which, and I'll do it on my computer",
+            formLine: "I do the typing, on my own computer",
             formAsk: "Do a form or a booking for me.",
             goal: "Work toward a goal with you",
             goalLine: "Like a visa sorted before your trip",
