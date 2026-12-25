@@ -1,0 +1,728 @@
+import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import type { Server } from "node:http";
+import os from "node:os";
+import path from "node:path";
+import archiver from "archiver";
+import express from "express";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { S3 } from "@aws-sdk/client-s3";
+import {
+    CopyObjectCommand,
+    DeleteObjectCommand,
+    DeleteObjectsCommand,
+    HeadObjectCommand,
+    ListObjectsV2Command,
+    PutObjectCommand,
+    S3ServiceException,
+} from "@aws-sdk/client-s3";
+
+vi.hoisted(() => {
+    process.env.API_URL = "localhost:50051";
+    process.env.PUSHER_URL = "http://localhost";
+    process.env.MAP_STORAGE_API_TOKEN = "test";
+    process.env.AUTHENTICATION_TOKEN = "test";
+    process.env.USE_DOMAIN_NAME_IN_PATH = "false";
+});
+vi.mock("../../Services/Authentication", () => ({
+    passportAuthenticator: (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh: () => Promise.resolve() } }));
+
+import { MapsCacheFileFormat } from "@workadventure/map-editor";
+import { fileSystem } from "../../fileSystem";
+import { mapsManager } from "../../MapsManager";
+import { editionLocks, editionLocksFor, withDirectoryChange, withEditionLocks } from "../../Services/EditionLocks";
+import { MapListService } from "../../Services/MapListService";
+import { WebHookService } from "../../Services/WebHookService";
+import { UploadController } from "../UploadController";
+import { DiskFileSystem } from "../DiskFileSystem";
+import type { FileSystemInterface } from "../FileSystemInterface";
+import { S3FileSystem } from "../S3FileSystem";
+
+const key = "rooms/a/map.wam";
+const sibling = "rooms/a2/map.wam";
+const blank = JSON.stringify({ version: "2.0.0", mapUrl: "./map.tmj", areas: [], entities: {}, entityCollections: [] });
+
+describe("folder changes and unsaved edits", () => {
+    let server: Server;
+    let directory: string;
+    let disk: DiskFileSystem;
+    let mapList: MapListService;
+    let url: string;
+    const updateWAMFileInCache = vi.fn().mockResolvedValue(undefined);
+    beforeEach(async () => {
+        updateWAMFileInCache.mockClear().mockResolvedValue(undefined);
+        directory = await mkdtemp(path.join(os.tmpdir(), "wam-folders-"));
+        disk = new DiskFileSystem(directory);
+        vi.spyOn(fileSystem, "readFileAsString").mockImplementation(disk.readFileAsString.bind(disk));
+        vi.spyOn(fileSystem, "writeStringAsFile").mockImplementation(disk.writeStringAsFile.bind(disk));
+        vi.spyOn(fileSystem, "isFile").mockImplementation(disk.isFile.bind(disk));
+        const app = express();
+        app.use(express.json());
+        mapList = new MapListService(disk, new WebHookService(undefined));
+        vi.spyOn(mapList, "updateWAMFileInCache").mockImplementation(updateWAMFileInCache);
+        new UploadController(app, disk, mapList);
+        server = app.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Missing server address");
+        url = `http://127.0.0.1:${address.port}`;
+    });
+    afterEach(async () => {
+        for (const loaded of mapsManager.getLoadedMaps()) mapsManager.clearAfterUpload(loaded);
+        server.close();
+        server.closeAllConnections();
+        vi.restoreAllMocks();
+        await rm(directory, { recursive: true, force: true });
+    });
+
+    /* eslint-disable no-await-in-loop -- each case reuses the same files */
+    it.each(["disk", "s3"])("leaves recovery copies in place when a ZIP replaces the folder (%s)", async (store) => {
+        const copies = ["unsaved", "replaced"].map((reason) => `rooms/a/map.wam.${reason}-${"0".repeat(64)}.bak`);
+        const names = [key, ...copies, "rooms/a/old.png", "rooms/a/map.wam.bak"];
+        const removed: string[] = [];
+        // The new ZIP holds the room's map, and then not even that.
+        for (const zip of [["map.tmj"], []]) {
+            removed.length = 0;
+            if (store === "disk") {
+                for (const name of names) await disk.writeStringAsFile(name, blank);
+                await disk.deleteFilesExceptWAM("rooms/a", zip, (name) => removed.push(name));
+                for (const copy of copies) expect(await disk.readFileAsString(copy)).toBe(blank);
+            } else {
+                const send = vi.fn((command: unknown) =>
+                    Promise.resolve(
+                        command instanceof ListObjectsV2Command ? { Contents: names.map((Key) => ({ Key })) } : {}
+                    )
+                );
+                const s3 = new S3FileSystem({ send } as unknown as S3, "bucket");
+                await s3.deleteFilesExceptWAM("rooms/a", zip, (name) => removed.push(name));
+            }
+            const kept = zip.length ? [key] : [];
+            expect(removed.sort()).toEqual(names.filter((name) => ![...copies, ...kept].includes(name)).sort());
+        }
+    });
+    /* eslint-enable no-await-in-loop */
+
+    // The disk store drops a "/" at the end of an entry's name.
+    it.each(["", "/", "//"])("never changes a recovery copy from a ZIP entry ending in '%s'", async (end) => {
+        const [kept, missing] = ["unsaved", "replaced"].map(
+            (reason) => `rooms/a/map.wam.${reason}-${"0".repeat(64)}.bak`
+        );
+        await disk.writeStringAsFile(kept, "the kept edit");
+        const chunks: Buffer[] = [];
+        const archive = archiver("zip");
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        const finished = once(archive, "end");
+        archive.append("other bytes", { name: path.basename(kept) + end });
+        archive.append("a copy from a download", { name: path.basename(missing) + end });
+        await archive.finalize();
+        await finished;
+        const body = new FormData();
+        body.append("directory", "rooms/a");
+        body.append("file", new Blob([Buffer.concat(chunks)]), "rooms.zip");
+
+        const upload = await fetch(url + "/upload", { method: "POST", body });
+
+        expect(upload.status).toBe(200);
+        expect(await disk.readFileAsString(kept)).toBe("the kept edit");
+        expect(await disk.readFileAsString(missing)).toBe("a copy from a download");
+    });
+
+    it("says which recovery copies a ZIP left unchanged, and only those", async () => {
+        const [different, same, missing] = ["0", "1", "2"].map(
+            (hash) => `rooms/a/<b>.wam.unsaved-${hash.repeat(64)}.bak`
+        );
+        await disk.writeStringAsFile(different, "the kept edit");
+        await disk.writeStringAsFile(same, "the same edit");
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const upload = async (entries: [string, string][]) => {
+            const chunks: Buffer[] = [];
+            const archive = archiver("zip");
+            archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+            const finished = once(archive, "end");
+            for (const [name, content] of entries) archive.append(content, { name: path.basename(name) });
+            await archive.finalize();
+            await finished;
+            const body = new FormData();
+            body.append("directory", "rooms/a");
+            body.append("file", new Blob([Buffer.concat(chunks)]), "rooms.zip");
+            return fetch(url + "/upload", { method: "POST", body });
+        };
+
+        const quiet = await upload([
+            [same, "the same edit"],
+            [missing, "a copy from a download"],
+        ]);
+        expect(quiet.status).toBe(200);
+        expect(await quiet.text()).toBe("File successfully uploaded.");
+        expect(warn).not.toHaveBeenCalled();
+
+        const skipped = await upload([
+            [different, "other bytes"],
+            [same, "the same edit"],
+        ]);
+        expect(skipped.status).toBe(200);
+        expect(skipped.headers.get("content-type")).toMatch(/^text\/plain/);
+        expect(await skipped.text()).toBe(
+            `File successfully uploaded. Left unchanged, a different recovery copy already exists: ${path.basename(
+                different
+            )}`
+        );
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][1]).toContain(path.basename(different));
+        expect(warn.mock.calls[0][1]).not.toContain(path.basename(same));
+        expect(await disk.readFileAsString(different)).toBe("the kept edit");
+    });
+
+    const copy = `rooms/a/map.wam.unsaved-${"0".repeat(64)}.bak`;
+    const newCopy = `rooms/a/map.wam.replaced-${"0".repeat(64)}.bak`;
+    // A PUT of a new file, and one that may replace a file, as JSON and as a form.
+    function put(name: string, headers: Record<string, string> = {}, form = false) {
+        const body = new FormData();
+        body.append("file", new Blob(["other bytes"]), "file.bak");
+        return fetch(`${url}/${name}`, {
+            method: "PUT",
+            headers: form ? headers : { "Content-Type": "application/json", ...headers },
+            body: form ? body : JSON.stringify({ other: "bytes" }),
+        });
+    }
+    function post(route: "move" | "copy", source: string, destination: string) {
+        return fetch(`${url}/${route}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source, destination }),
+        });
+    }
+
+    // The disk store resolves all of these to the copy itself.
+    it.each(["", "/", "/.", "//."])("refuses every write to a recovery copy, named with '%s' after it", async (end) => {
+        await disk.writeStringAsFile(copy, "the kept edit");
+        await disk.writeStringAsFile("rooms/a/other.txt", "other bytes");
+        // fetch() resolves a last "." itself, so send it encoded in URLs; request bodies arrive as they are.
+        const inUrl = copy + end;
+        const writes = [
+            () => put(inUrl),
+            () => put(inUrl, {}, true),
+            () => put(inUrl, { "If-None-Match": "*" }),
+            () => fetch(`${url}/${inUrl}`, { method: "DELETE" }),
+            () => post("move", "rooms/a/other.txt", copy + end),
+            () => post("move", copy + end, "rooms/a/moved.txt"),
+            () => post("copy", "rooms/a/other.txt", copy + end),
+        ];
+
+        for (const write of writes) {
+            // eslint-disable-next-line no-await-in-loop
+            expect((await write()).status).toBe(403);
+        }
+
+        expect(await disk.readFileAsString(copy)).toBe("the kept edit");
+        expect(await disk.readFileAsString("rooms/a/other.txt")).toBe("other bytes");
+        expect(await disk.exist("rooms/a/moved.txt")).toBe(false);
+    });
+
+    /* eslint-disable no-await-in-loop -- each case reuses the same files */
+    it("refuses to create a file under a recovery copy's name", async () => {
+        await disk.writeStringAsFile("rooms/a/other.txt", "other bytes");
+        for (const name of [copy, newCopy, newCopy.toUpperCase()]) {
+            await disk.deleteFiles(name);
+            for (const write of [
+                () => put(name),
+                () => put(name, { "If-None-Match": "*" }, true),
+                () => post("move", "rooms/a/other.txt", name),
+                () => post("copy", "rooms/a/other.txt", name),
+            ]) {
+                expect((await write()).status).toBe(403);
+            }
+            expect(await disk.exist(name)).toBe(false);
+        }
+    });
+    /* eslint-enable no-await-in-loop */
+
+    it("still copies out of a recovery copy, writes other .bak files and moves a folder with copies", async () => {
+        await disk.writeStringAsFile(copy, "the kept edit");
+
+        expect((await post("copy", copy, "rooms/a/recovered.wam")).status).toBe(201);
+        expect((await put("rooms/a/map.wam.bak")).status).toBe(200);
+        expect((await post("move", "rooms/a", "rooms/b")).status).toBe(200);
+
+        expect(await disk.readFileAsString("rooms/b/recovered.wam")).toBe("the kept edit");
+        expect(await disk.readFileAsString(copy.replace("rooms/a", "rooms/b"))).toBe("the kept edit");
+    });
+
+    async function edit(name: string) {
+        await disk.writeStringAsFile(name, blank);
+        const map = await mapsManager.getOrLoadGameMap(name);
+        map.updateLastCommandIdProperty("unsaved");
+    }
+
+    it.each(["absent", "present", "unknown"])(
+        "rechecks an ambiguous DELETE before conditional PUT (%s)",
+        async (state) => {
+            await edit(key);
+            if (state === "absent") await disk.deleteFiles(key);
+            vi.mocked(fileSystem.isFile).mockRejectedValueOnce(new Error("unavailable"));
+            await expect(mapsManager.recheckRemoval(key)).rejects.toThrow("unavailable");
+            if (state === "unknown") vi.mocked(fileSystem.isFile).mockRejectedValueOnce(new Error("still unavailable"));
+            const put = await fetch(url + "/" + key, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json", "If-None-Match": "*" },
+                body: blank,
+            });
+            expect(put.status).toBe(state === "absent" ? 200 : state === "present" ? 412 : 500);
+            expect(fileSystem.isFile).toHaveBeenCalledTimes(2);
+            expect(Boolean(mapsManager.getGameMap(key))).toBe(state !== "absent");
+            await mapsManager.flushLoadedMaps();
+            expect((await disk.readFileAsString(key)).includes("unsaved")).toBe(state !== "absent");
+        }
+    );
+
+    it.each(["immediate", "deferred", "on save", "retry", "unrelated"])(
+        "verifies a PATCH whose S3 reply was lost (%s)",
+        async (scenario) => {
+            // The HTTP handler and the editor use the same versioned store.
+            const store: FileSystemInterface = disk;
+            let stored = blank;
+            let etag = "original";
+            let loseConfirmation = false;
+            const writes: (string | undefined)[] = [];
+            vi.spyOn(store, "readFileAsString").mockImplementation((_name, version) => {
+                if (loseConfirmation) {
+                    loseConfirmation = false;
+                    return Promise.reject(new Error("confirmation unavailable"));
+                }
+                if (version) version.etag = etag;
+                return Promise.resolve(stored);
+            });
+            vi.spyOn(store, "writeStringAsFile").mockImplementation((_name, bytes, version) => {
+                writes.push(version?.etag);
+                if (!version || version.etag !== etag) return Promise.reject(new Error("stale ETag"));
+                stored = bytes;
+                if (writes.length === 1) {
+                    if (scenario === "unrelated") stored = bytes + " ";
+                    etag = "committed";
+                    loseConfirmation = ["deferred", "on save", "retry"].includes(scenario);
+                    return Promise.reject(new Error("lost response"));
+                }
+                etag = "saved";
+                version.etag = etag;
+                return Promise.resolve();
+            });
+            vi.mocked(fileSystem.readFileAsString).mockImplementation(store.readFileAsString.bind(store));
+            vi.mocked(fileSystem.writeStringAsFile).mockImplementation(store.writeStringAsFile.bind(store));
+            const old = await mapsManager.getOrLoadGameMap(key);
+            old.updateLastCommandIdProperty("unsaved");
+            const patch = () =>
+                fetch(url + "/" + key, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "./next.tmj" }]),
+                });
+            expect((await patch()).status).toBe(scenario === "immediate" ? 200 : 500);
+            expect(writes).toEqual(["original"]);
+            if (scenario === "unrelated") {
+                expect((await patch()).status).toBe(500);
+                expect(writes).toEqual(["original"]);
+                expect(mapsManager.getGameMap(key)).toBe(old);
+                expect(updateWAMFileInCache).not.toHaveBeenCalled();
+                return;
+            }
+            if (scenario === "retry") {
+                expect((await patch()).status).toBe(200);
+                expect(writes).toEqual(["original", "committed"]);
+                expect(JSON.parse(stored)).toMatchObject({ lastCommandId: "unsaved", mapUrl: "./next.tmj" });
+                return;
+            }
+            if (scenario === "on save") {
+                await mapsManager.saveMapNow(key);
+                expect(writes).toEqual(["original"]);
+                expect(mapsManager.getGameMap(key)).toBeUndefined();
+            }
+            const next = await mapsManager.getOrLoadGameMap(key);
+            expect(next.getWam()).toMatchObject({ lastCommandId: "unsaved", mapUrl: "./next.tmj" });
+            expect(updateWAMFileInCache).toHaveBeenCalledOnce();
+            next.updateLastCommandIdProperty("later");
+            await mapsManager.saveMapNow(key);
+            expect(writes).toEqual(["original", "committed"]);
+            expect(JSON.parse(stored)).toMatchObject({ lastCommandId: "later", mapUrl: "./next.tmj" });
+        }
+    );
+
+    it.each(["PUT", "ZIP"])("reconciles an ambiguous %s replacement before another edit", async (method) => {
+        await disk.writeStringAsFile(key, blank);
+        const old = await mapsManager.getOrLoadGameMap(key);
+        old.updateLastCommandIdProperty("unsaved");
+        const replacement = JSON.stringify({
+            ...JSON.parse(blank),
+            areas: [
+                {
+                    id: "replacement",
+                    name: "new",
+                    x: 0,
+                    y: 0,
+                    width: 32,
+                    height: 32,
+                    visible: true,
+                    properties: [],
+                },
+            ],
+        });
+        let stored = blank;
+        let loseConfirmation = true;
+        vi.spyOn(disk, "writeStringAsFile").mockImplementation((_name, bytes) => {
+            stored = bytes;
+            return Promise.reject(new Error("lost replacement response"));
+        });
+        vi.spyOn(disk, "readFileAsString").mockImplementation(() => {
+            if (loseConfirmation) {
+                loseConfirmation = false;
+                return Promise.reject(new Error("confirmation unavailable"));
+            }
+            return Promise.resolve(stored);
+        });
+        vi.mocked(fileSystem.readFileAsString).mockImplementation(() => Promise.resolve(stored));
+
+        let response: Response;
+        if (method === "PUT") {
+            response = await fetch(url + "/" + key, {
+                method,
+                headers: { "Content-Type": "application/json" },
+                body: replacement,
+            });
+        } else {
+            const archive = archiver("zip");
+            const chunks: Buffer[] = [];
+            archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+            archive.append(replacement, { name: "map.wam" });
+            await archive.finalize();
+            const body = new FormData();
+            body.append("directory", "/rooms/a");
+            body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+            response = await fetch(url + "/upload", { method: "POST", body });
+        }
+
+        expect(response.status).toBe(500);
+        expect(mapsManager.getGameMap(key)).toBe(old);
+        const next = await mapsManager.getOrLoadGameMap(key);
+        expect(next).not.toBe(old);
+        expect(next.getWam()?.areas?.[0]).toMatchObject({ id: "replacement" });
+    });
+
+    it("evicts nested maps and keeps new loads waiting until the directory has been deleted", async () => {
+        await edit(key);
+        await edit(sibling);
+        const late = "rooms/a/nested/edit.wam";
+        const remove = disk.deleteFiles.bind(disk);
+        let after!: Promise<void>;
+        let existedDuringLoad: boolean | undefined;
+        vi.spyOn(disk, "deleteFiles").mockImplementationOnce(async (folder, removed) => {
+            after = editionLocks.waitForLock(late, async () => {
+                existedDuringLoad = await disk.exist(late);
+            });
+            await remove(folder, removed);
+        });
+        await edit(late);
+        expect((await fetch(url + "/rooms//a", { method: "DELETE" })).status).toBe(204);
+        await after;
+        expect(existedDuringLoad).toBe(false);
+        expect(mapsManager.getLoadedMaps()).toEqual([sibling]);
+        await mapsManager.flushLoadedMaps();
+        expect(await disk.exist("rooms/a")).toBe(false);
+        expect(await disk.readFileAsString(sibling)).toContain("unsaved");
+    });
+
+    it("repairs only confirmed WAM removals after a partial S3 batch failure", async () => {
+        const retained = "rooms/a/retained.wam";
+        await edit(retained);
+        await disk.writeStringAsFile(key, blank);
+        const list = async () => {
+            const response = await fetch(url + "/maps");
+            expect(response.status).toBe(200);
+            return Object.keys(MapsCacheFileFormat.parse(await response.json()).maps).sort();
+        };
+        expect(await list()).toEqual([key, retained]);
+
+        const remove = disk.deleteFiles.bind(disk);
+        const send = async (command: unknown) => {
+            if (command instanceof ListObjectsV2Command) return { Contents: [{ Key: key }, { Key: retained }] };
+            if (command instanceof DeleteObjectsCommand) {
+                await remove(key);
+                return { Deleted: [{ Key: key }], Errors: [{ Key: retained, Code: "AccessDenied" }] };
+            }
+            throw new Error("Unexpected S3 command");
+        };
+        const s3 = new S3FileSystem({ send } as unknown as S3, "bucket");
+        vi.spyOn(disk, "deleteFiles").mockImplementationOnce(s3.deleteFiles.bind(s3));
+        const queueRemovalRepairs = vi.spyOn(mapList, "queueRemovalRepairs");
+        expect(
+            (
+                await fetch(url + "/rooms/a/", {
+                    method: "DELETE",
+                    headers: { "X-Forwarded-Host": "maps.example.test" },
+                })
+            ).status
+        ).toBe(500);
+        expect(queueRemovalRepairs).toHaveBeenCalledWith("maps.example.test", [key]);
+        expect(mapsManager.getLoadedMaps()).toEqual([retained]);
+        vi.spyOn(disk, "writeStringAsFile").mockRejectedValueOnce(new Error("list offline"));
+        const read = vi.spyOn(disk, "readFileAsString");
+        expect(await list()).toEqual([key, retained]);
+        expect(await list()).toEqual([retained]);
+        expect(read.mock.calls.map(([path]) => path)).not.toContain(retained);
+    });
+
+    it.each([
+        { target: "rooms/a", stage: "immediate" },
+        { target: "rooms/a", stage: "empty retry" },
+        { target: "rooms/a", stage: "shutdown" },
+        { target: key, stage: "immediate" },
+        { target: key, stage: "shutdown" },
+    ])("checks for a lost DELETE reply at $target ($stage)", async ({ target, stage }) => {
+        await edit(key);
+        const remove = disk.deleteFiles.bind(disk);
+        vi.spyOn(disk, "deleteFiles").mockImplementationOnce(async (requestedPath) => {
+            await remove(requestedPath);
+            throw new Error("lost response");
+        });
+        if (stage !== "immediate") vi.mocked(fileSystem.isFile).mockRejectedValueOnce(new Error("unavailable"));
+        const request = () => fetch(url + "/" + target, { method: "DELETE" });
+        expect((await request()).status).toBe(500);
+        expect(Boolean(mapsManager.getGameMap(key))).toBe(stage !== "immediate");
+        if (stage === "empty retry") {
+            expect((await request()).status).toBe(204);
+            expect(mapsManager.getGameMap(key)).toBeUndefined();
+        }
+        await mapsManager.flushLoadedMaps();
+        expect(mapsManager.getGameMap(key)).toBeUndefined();
+        expect(await disk.exist(key)).toBe(false);
+    });
+
+    it.each(["rooms/a", key])(
+        "keeps the pending edit if DELETE %s failed and its presence check was inconclusive",
+        async (target) => {
+            await edit(key);
+            vi.spyOn(disk, "deleteFiles").mockRejectedValueOnce(new Error("delete failed"));
+            vi.mocked(fileSystem.isFile).mockRejectedValueOnce(new Error("unavailable"));
+            expect((await fetch(url + "/" + target, { method: "DELETE" })).status).toBe(500);
+            expect(fileSystem.isFile).toHaveBeenCalledWith(key);
+            expect(mapsManager.getGameMap(key)).toBeDefined();
+            await mapsManager.flushLoadedMaps();
+            expect(await disk.readFileAsString(key)).toContain("unsaved");
+        }
+    );
+
+    it("does not evict a newer editor instance on a late absence result", async () => {
+        await edit(key);
+        vi.mocked(fileSystem.isFile).mockImplementationOnce(async () => {
+            mapsManager.clearAfterUpload(key);
+            await edit(key);
+            return false;
+        });
+        await mapsManager.recheckRemoval(key);
+        expect(mapsManager.getGameMap(key)).toBeDefined();
+        await mapsManager.flushLoadedMaps();
+        expect(await disk.readFileAsString(key)).toContain("unsaved");
+    });
+
+    it.each(["rooms/a", key])(
+        "moves the latest edits from %s without touching a similarly named sibling",
+        async (source) => {
+            await edit(key);
+            await edit(sibling);
+            const response = await fetch(url + "/move", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ source, destination: source.replace("rooms/a", "other") }),
+            });
+            expect(response.status).toBe(200);
+            expect(mapsManager.getLoadedMaps()).toEqual([sibling]);
+            await mapsManager.flushLoadedMaps();
+            expect(await disk.exist(key)).toBe(false);
+            expect(await disk.readFileAsString("other/map.wam")).toContain("unsaved");
+            expect(await disk.readFileAsString(sibling)).toContain("unsaved");
+        }
+    );
+
+    it("answers 404, not success, for a move that would move nothing", async () => {
+        await disk.writeStringAsFile(key, blank);
+        const response = await fetch(url + "/move", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source: "rooms/my room/map.wam", destination: "other/map.wam" }),
+        });
+        expect(response.status).toBe(404);
+        expect(await disk.exist(key)).toBe(true);
+    });
+
+    it.each(["removed", "changed"])(
+        "switches the map with an unsaved setting %s beside an old Jitsi setting",
+        async (change) => {
+            const setting = (id: string) => ({ id, type: "openWebsite", link: "https://example.test/" + id });
+            const jitsi = { id: "j", type: "jitsiRoomProperty", roomName: "old", jitsiRoomConfig: {} };
+            const area = { id: "area", name: "area", x: 0, y: 0, width: 32, height: 32, visible: true };
+            await disk.writeStringAsFile(
+                key,
+                JSON.stringify({
+                    ...(JSON.parse(blank) as object),
+                    areas: [{ ...area, custom: "kept", properties: [jitsi, setting("s1"), setting("s2")] }],
+                })
+            );
+            const map = await mapsManager.getOrLoadGameMap(key);
+            const properties = map.getWam()?.areas[0].properties;
+            if (!properties) throw new Error("Missing properties");
+            if (change === "removed") properties.splice(1, 1);
+            else if (properties[1].type === "openWebsite") properties[1].link = "https://example.test/new";
+            const response = await fetch(url + "/" + key, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "./next.tmj" }]),
+            });
+            expect(response.status).toBe(200);
+            const stored = JSON.parse(await disk.readFileAsString(key)) as {
+                mapUrl: string;
+                areas: { custom: string; properties: { id: string; link?: string }[] }[];
+            };
+            expect(stored.mapUrl).toBe("./next.tmj");
+            expect(stored.areas[0].custom).toBe("kept");
+            expect(stored.areas[0].properties.map(({ id, link }) => [id, link])).toEqual(
+                change === "removed"
+                    ? [
+                          ["j", undefined],
+                          ["s1", "https://example.test/s1"],
+                      ]
+                    : [
+                          ["j", undefined],
+                          ["s1", "https://example.test/s1"],
+                          ["s2", "https://example.test/new"],
+                      ]
+            );
+        }
+    );
+
+    it("keeps a dirty WAM paired with a ZIP's TMJ and evicts only omitted WAMs", async () => {
+        await edit(key);
+        const omitted = "rooms/a/deleted.wam";
+        await edit(omitted);
+        const archive = archiver("zip");
+        const chunks: Buffer[] = [];
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        const map = await readFile(
+            path.join(__dirname, "../../../tests/assets/maps/tests/entity_open_tab_interaction.tmj"),
+            "utf8"
+        );
+        archive.append(map.replace("../../assets/tileset1.png", "tileset1.png"), { name: "map.tmj" });
+        archive.append("tiles", { name: "tileset1.png" });
+        await archive.finalize();
+        const body = new FormData();
+        body.append("directory", "/rooms/a");
+        body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+        const upload = await fetch(url + "/upload", { method: "POST", body });
+        expect(upload.status).toBe(200);
+        expect(mapsManager.getLoadedMaps()).toEqual([key]);
+        await mapsManager.flushLoadedMaps();
+        expect(await disk.exist(omitted)).toBe(false);
+        expect(await disk.readFileAsString(key)).toContain("unsaved");
+    });
+
+    it("creates the room's file from a ZIP on S3 although a recovery copy starts with its name", async () => {
+        const objects = new Set([`${key}.unsaved-${"0".repeat(64)}.bak`]);
+        const send = (command: unknown) => {
+            if (command instanceof ListObjectsV2Command) {
+                const found = [...objects].filter((name) => name.startsWith(command.input.Prefix ?? ""));
+                return Promise.resolve({ Contents: found.map((Key) => ({ Key })) });
+            }
+            if (command instanceof HeadObjectCommand && !objects.has(command.input.Key ?? "")) {
+                const missing = { name: "NotFound", $fault: "client" as const, $metadata: { httpStatusCode: 404 } };
+                return Promise.reject(new S3ServiceException(missing));
+            }
+            if (command instanceof PutObjectCommand) objects.add(command.input.Key ?? "");
+            return Promise.resolve({});
+        };
+        const app = express();
+        new UploadController(app, new S3FileSystem({ send } as unknown as S3, "bucket"), mapList);
+        const bucket = app.listen(0, "127.0.0.1");
+        await once(bucket, "listening");
+        const address = bucket.address();
+        if (!address || typeof address === "string") throw new Error("Missing server address");
+
+        const archive = archiver("zip");
+        const chunks: Buffer[] = [];
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        const map = await readFile(
+            path.join(__dirname, "../../../tests/assets/maps/tests/entity_open_tab_interaction.tmj"),
+            "utf8"
+        );
+        archive.append(map.replace("../../assets/tileset1.png", "tileset1.png"), { name: "map.tmj" });
+        archive.append("tiles", { name: "tileset1.png" });
+        await archive.finalize();
+        const body = new FormData();
+        body.append("directory", "/rooms/a");
+        body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+        const upload = await fetch(`http://127.0.0.1:${address.port}/upload`, { method: "POST", body });
+        bucket.close();
+        bucket.closeAllConnections();
+
+        expect(upload.status).toBe(200);
+        expect([...objects]).toContain(key);
+    });
+});
+
+it("lets an admitted whole-upload delete finish its nested locks ahead of a folder change and a new edit", async () => {
+    const order: string[] = [];
+    const upload = editionLocksFor(true, "host/rooms/world").waitForLock("rooms/world/entry/map.wam", async () => {
+        await Promise.resolve();
+        await withEditionLocks(["rooms/world/a/map.wam"], () => Promise.resolve(order.push("edit")));
+    });
+    const removing = withDirectoryChange(["rooms/world/a"], () => {
+        order.push("remove");
+        return Promise.resolve();
+    });
+    const next = editionLocks.waitForLock("rooms/world/a/new.wam", () => {
+        order.push("new");
+        return Promise.resolve();
+    });
+    await Promise.all([upload, removing, next]);
+    expect(order).toEqual(["edit", "remove", "new"]);
+});
+
+it("blocks a move's descendants and ancestors while an unrelated directory and its edits stay available", async () => {
+    const completed: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    const moving = withDirectoryChange(["rooms/a", "other/b"], () => gate);
+    const change = (root: string) =>
+        withDirectoryChange([root], () => {
+            completed.push(root);
+            return Promise.resolve();
+        });
+    const nested = change("rooms/a/deeper");
+    const parent = change("other");
+    const unrelated = change("rooms/a2");
+    const edit = editionLocks.waitForLock(sibling, () => {
+        completed.push("edit");
+        return Promise.resolve();
+    });
+    await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+    });
+    const beforeRelease = [...completed];
+    release();
+    await Promise.all([moving, nested, parent, unrelated, edit]);
+    expect(beforeRelease).toEqual(["rooms/a2", "edit"]);
+    expect(completed).toHaveLength(4);
+});
+
+it("moves only the S3 keys covered by the source lock", async () => {
+    const changed: string[] = [];
+    const send = (command: unknown) => {
+        if (command instanceof ListObjectsV2Command)
+            return Promise.resolve({ Contents: [{ Key: key }, { Key: sibling }] });
+        if (command instanceof CopyObjectCommand || command instanceof DeleteObjectCommand)
+            changed.push(String(command.input.Key));
+        return Promise.resolve({});
+    };
+    await new S3FileSystem({ send } as unknown as S3, "bucket").move("rooms/a", "other/");
+    expect(changed).toEqual(["other/map.wam", key]);
+});

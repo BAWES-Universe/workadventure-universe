@@ -1,0 +1,214 @@
+import { once } from "node:events";
+import type { Server } from "node:http";
+import { S3, S3ServiceException } from "@aws-sdk/client-s3";
+import express from "express";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fileSystem } from "../../fileSystem";
+import { mapsManager } from "../../MapsManager";
+import { FileNotFoundError } from "../FileNotFoundError";
+import type { FileSystemInterface, FileVersion } from "../FileSystemInterface";
+import { S3FileSystem } from "../S3FileSystem";
+
+vi.hoisted(() => {
+    process.env.API_URL = "localhost:50051";
+    process.env.PUSHER_URL = "http://localhost";
+    process.env.MAP_STORAGE_API_TOKEN = "test";
+});
+
+type Flaw = "none" | "ignores conditions" | "rejects If-Match" | "rejects If-None-Match" | "no ETag" | "403 if missing";
+
+let server: Server;
+let s3: S3;
+const puts: { key: string; ifMatch?: string; ifNoneMatch?: string }[] = [];
+const objects = new Map<string, string>();
+
+async function bucket(flaw: Flaw) {
+    const app = express();
+    app.use((req, res) => {
+        const key = req.path.replace("/bucket/", "");
+        req.resume();
+        req.on("end", () => {
+            if (req.method === "PUT") {
+                const ifMatch = req.header("If-Match");
+                const ifNoneMatch = req.header("If-None-Match");
+                puts.push({ key, ifMatch, ifNoneMatch });
+                if (flaw === "rejects If-Match" && ifMatch) return void res.status(501).end();
+                if (flaw === "rejects If-None-Match" && ifNoneMatch) return void res.status(501).end();
+                if (flaw !== "ignores conditions") {
+                    if (ifNoneMatch && objects.has(key)) return void res.status(412).end();
+                    if (ifMatch && ifMatch !== objects.get(key)) return void res.status(412).end();
+                }
+                objects.set(key, '"current"');
+                if (flaw !== "no ETag") res.set("ETag", '"current"');
+                return void res.status(200).end();
+            }
+            if (req.method === "DELETE") {
+                objects.delete(key);
+                return void res.status(204).end();
+            }
+            if (!objects.has(key)) return void res.status(flaw === "403 if missing" ? 403 : 404).end();
+            // Express would add its own ETag.
+            res.writeHead(200, flaw === "no ETag" ? {} : { ETag: '"current"' }).end(req.method === "HEAD" ? "" : "{}");
+        });
+    });
+    server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test server address");
+    s3 = new S3({
+        endpoint: `http://127.0.0.1:${address.port}`,
+        region: "us-east-1",
+        credentials: { accessKeyId: "test", secretAccessKey: "test" },
+        forcePathStyle: true,
+        maxAttempts: 1,
+    });
+    return new S3FileSystem(s3, "bucket");
+}
+
+describe("the startup bucket check", () => {
+    beforeEach(() => {
+        puts.length = 0;
+        objects.clear();
+        vi.spyOn(console, "info").mockImplementation(() => undefined);
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+        s3.destroy();
+        server.close();
+        server.closeAllConnections();
+        vi.restoreAllMocks();
+    });
+
+    async function update(files: S3FileSystem) {
+        const version: FileVersion = {};
+        objects.set("map.wam", '"current"');
+        await files.readFileAsString("map.wam", version);
+        await files.writeStringAsFile("map.wam", "{}", version);
+        return puts[puts.length - 1];
+    }
+
+    it("keeps both conditions on a bucket that honours them, and removes its scratch key", async () => {
+        const files = await bucket("none");
+        await files.checkBucket();
+        expect(objects.size).toBe(0);
+        expect(console.error).not.toHaveBeenCalled();
+        expect(await update(files)).toMatchObject({ ifMatch: '"current"' });
+        await files.writeStringAsFileIfAbsent("new.wam", "{}");
+        expect(puts[puts.length - 1].ifNoneMatch).toBe("*");
+    });
+
+    it.each(["rejects If-Match", "no ETag"] as const)(
+        "goes on saving, and reports it, when the bucket %s",
+        async (flaw) => {
+            const files = await bucket(flaw);
+            await files.checkBucket();
+            expect((await update(files)).ifMatch).toBeUndefined();
+            expect(console.error).toHaveBeenCalledWith(
+                expect.stringContaining("Saving continues with less protection")
+            );
+        }
+    );
+
+    it("still creates maps when the bucket rejects If-None-Match", async () => {
+        const files = await bucket("rejects If-None-Match");
+        await files.checkBucket();
+        await expect(files.writeStringAsFileIfAbsent("new.wam", "{}")).resolves.toBe(true);
+        expect(console.error).toHaveBeenCalledWith(expect.stringContaining("rejects If-None-Match"));
+    });
+
+    it("reports a bucket that ignores conditions", async () => {
+        const files = await bucket("ignores conditions");
+        await files.checkBucket();
+        expect(console.error).toHaveBeenCalledWith(expect.stringContaining("ignores If-None-Match, ignores If-Match"));
+    });
+
+    it("does not take 403 for missing after a check that failed on credentials", async () => {
+        const files = await bucket("none");
+        // Credentials fail during the check: every request answers 403.
+        let failing = true;
+        s3.middlewareStack.add(
+            (next) => (args) =>
+                failing
+                    ? Promise.reject(
+                          new S3ServiceException({
+                              name: "Forbidden",
+                              $fault: "client",
+                              $metadata: { httpStatusCode: 403 },
+                          })
+                      )
+                    : next(args),
+            { step: "initialize" }
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await files.checkBucket();
+        await expect(files.isFile("absent.wam")).rejects.toMatchObject({ name: "Forbidden" });
+        failing = false;
+    });
+
+    it("does not take 403 for missing once credentials are revoked after the check", async () => {
+        const files = await bucket("403 if missing");
+        await files.checkBucket();
+        objects.set("map.wam", '"current"');
+        s3.middlewareStack.add(
+            () => () =>
+                Promise.reject(
+                    new S3ServiceException({
+                        name: "Forbidden",
+                        $fault: "client",
+                        $metadata: { httpStatusCode: 403 },
+                    })
+                ),
+            { step: "initialize" }
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await expect(files.isFile("map.wam")).rejects.toMatchObject({ name: "Forbidden" });
+        await expect(files.readFileAsString("map.wam")).rejects.toMatchObject({ name: "Forbidden" });
+    });
+
+    it.each(["confirmation", "refresh"])(
+        "writes nothing to the bucket when a resident map's %s is refused",
+        async (check) => {
+            const files = await bucket("403 if missing");
+            await files.checkBucket();
+            const blank = { version: "2.0.0", mapUrl: "./map.tmj", areas: [], entities: {}, entityCollections: [] };
+            vi.spyOn(fileSystem as FileSystemInterface, "readFileAsString")
+                .mockImplementation(files.readFileAsString.bind(files))
+                .mockImplementationOnce((_key, version) => {
+                    if (version) version.etag = '"current"';
+                    return Promise.resolve(JSON.stringify(blank));
+                });
+            vi.spyOn(console, "info").mockImplementation(() => undefined);
+            await mapsManager.getOrLoadGameMap("gone.wam");
+            const before = puts.length;
+            try {
+                if (check === "confirmation") {
+                    await expect(mapsManager.confirmWithStore("gone.wam")).rejects.toMatchObject({
+                        $metadata: { httpStatusCode: 403 },
+                    });
+                } else {
+                    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+                    mapsManager.refreshFromStore("gone.wam");
+                    await vi.waitFor(() =>
+                        expect(console.error).toHaveBeenCalledWith(
+                            "Could not check gone.wam for changes",
+                            expect.anything()
+                        )
+                    );
+                }
+                expect(puts).toHaveLength(before);
+            } finally {
+                mapsManager.clearAfterUpload("gone.wam");
+            }
+        }
+    );
+
+    it("reads 403 as missing when that is how the bucket answers for a missing key", async () => {
+        const files = await bucket("403 if missing");
+        await files.checkBucket();
+        await expect(files.isFile("absent.wam")).resolves.toBe(false);
+        await expect(files.readFileAsString("absent.wam")).rejects.toBeInstanceOf(FileNotFoundError);
+        await expect(files.writeStringAsFileIfAbsent("absent.wam", "{}")).resolves.toBe(true);
+        // The keys written to tell a missing file from a refused one are removed again.
+        expect([...objects.keys()]).toEqual(["absent.wam"]);
+    });
+});

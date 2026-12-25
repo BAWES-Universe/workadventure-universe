@@ -9,16 +9,16 @@ import bodyParser from "body-parser";
 import { setErrorHandler } from "@workadventure/shared-utils/src/ErrorHandler";
 import { mapStorageServer } from "./MapStorageServer";
 import { mapsManager } from "./MapsManager";
-import { noStoreOnError, noStoreWhenNotServed, proxyFiles } from "./FileFetcher/FileFetcher";
+import { DRAIN_LIMIT_MS, registerShutdown } from "./Shutdown";
+import { checkWam, noStoreOnError, noStoreWhenNotServed, proxyFiles, serveWam } from "./FileFetcher/FileFetcher";
 import { UploadController } from "./Upload/UploadController";
 import { fileSystem } from "./fileSystem";
 import { passportStrategies } from "./Services/Authentication";
-import { mapPathUsingDomain } from "./Services/PathMapper";
+import { S3FileSystem } from "./Upload/S3FileSystem";
 import { ValidatorController } from "./Upload/ValidatorController";
 import {
     SENTRY_DSN,
     RELEASE_VERSION,
-    WEB_HOOK_URL,
     SENTRY_TRACES_SAMPLE_RATE,
     SENTRY_ENVIRONMENT,
     GRPC_MAX_MESSAGE_SIZE,
@@ -48,8 +48,6 @@ if (SENTRY_DSN != undefined) {
         console.error(`[${new Date().toISOString()}] Error while initializing Sentry`, e);
     }
 }
-import { MapListService } from "./Services/MapListService";
-import { WebHookService } from "./Services/WebHookService";
 import { PingController } from "./Upload/PingController";
 import { ResourceUrlModule } from "./Modules/ResourceUrlModule";
 import { hookManager } from "./Modules/HookManager";
@@ -99,38 +97,25 @@ for (const passportStrategy of passportStrategies) {
 }
 app.use(passport.initialize());
 
-app.get(/.*\.wam$/, (req, res, next) => {
-    const wamPath = req.path;
-    const domain = req.hostname;
-    if (wamPath.includes("..") || domain.includes("..")) {
-        res.status(400).send("Invalid request");
-        return;
-    }
-    const key = mapPathUsingDomain(wamPath, domain);
-
-    res.setHeader("Content-Type", "application/json");
-    // Let's disable any kind of cache (we allow for a 5 seconds cache just to avoid spamming the server and
-    // to allow a CDN to take over the load). 5 seconds is ok, because it is lower than the 30 seconds of
-    // the command queue.
-    res.setHeader("Cache-Control", "max-age=5");
-
-    // Maybe the map is already in memory (in case this map is edited by the current map storage)
-    const gameMap = mapsManager.getGameMap(key);
-    if (gameMap) {
-        res.send(gameMap.getWam());
-    } else {
-        // Let's load the map, but do not put it in memory (because it might become outdated if another map-storage
-        // changes the map)
-        fileSystem.serveStaticFile(key, res, next);
-    }
-});
+app.get(
+    /.*\.wam$/,
+    checkWam(fileSystem),
+    serveWam(
+        fileSystem,
+        (key) => {
+            const gameMap = mapsManager.getGameMap(key);
+            if (gameMap) mapsManager.refreshFromStore(key);
+            return gameMap?.getWam();
+        },
+        (key) => mapsManager.confirmWithStore(key)
+    )
+);
 
 app.get("/ping", (req, res) => {
     res.send("pong");
 });
 
-const mapListService = new MapListService(fileSystem, new WebHookService(WEB_HOOK_URL));
-new UploadController(app, fileSystem, mapListService);
+new UploadController(app, fileSystem, mapsManager.mapListService);
 new ValidatorController(app);
 new PingController(app);
 
@@ -157,6 +142,26 @@ if (fs.existsSync("dist-ui")) {
 app.use(noStoreWhenNotServed);
 app.use(noStoreOnError);
 
-app.listen(3000, () => {
+const httpServer = app.listen(3000, () => {
     console.info(`[${new Date().toISOString()}] Application is running on port 3000`);
+});
+
+// Find out at startup whether the bucket can refuse a stale write, and report it if not.
+if (fileSystem instanceof S3FileSystem) void fileSystem.checkBucket();
+
+registerShutdown(async () => {
+    // Stop whatever has not finished in time, so no edit is accepted after the last save.
+    const force = setTimeout(() => {
+        server.forceShutdown();
+        httpServer.closeAllConnections();
+    }, DRAIN_LIMIT_MS);
+    await Promise.all([
+        new Promise<void>((resolve) => {
+            httpServer.close(() => resolve());
+        }),
+        new Promise<void>((resolve) => {
+            server.tryShutdown(() => resolve());
+        }),
+    ]);
+    clearTimeout(force);
 });

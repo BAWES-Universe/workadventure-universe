@@ -1,17 +1,19 @@
 import path from "path";
+import { randomUUID } from "node:crypto";
 import type { Archiver } from "archiver";
 import type { NextFunction, Response } from "express";
 import * as fs from "fs-extra";
 import type * as unzipper from "unzipper";
 import { MapListService } from "../Services/MapListService";
 import { FileNotFoundError } from "./FileNotFoundError";
-import type { FileSystemInterface } from "./FileSystemInterface";
+import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { NodeError } from "./NodeError";
+import { RECOVERY_COPY } from "./RecoveryCopy";
 
 export class DiskFileSystem implements FileSystemInterface {
     public constructor(private baseDirectory: string) {}
 
-    async deleteFiles(path: string): Promise<void> {
+    async deleteFiles(path: string, removed?: (key?: string) => void): Promise<void> {
         const fullPath = this.getFullPath(path);
         if (await fs.pathExists(fullPath)) {
             if (path === "/" || path === "" || path === "./") {
@@ -20,26 +22,38 @@ export class DiskFileSystem implements FileSystemInterface {
             } else {
                 await fs.rm(fullPath, { recursive: true, force: true });
             }
+            removed?.();
         }
     }
 
-    async deleteFilesExceptWAM(directory: string, filesFromZip: string[]): Promise<void> {
+    async deleteFilesExceptWAM(
+        directory: string,
+        filesFromZip: string[],
+        removed?: (key: string) => void
+    ): Promise<void> {
         try {
             const fullPath = this.getFullPath(directory);
             if (await fs.pathExists(fullPath)) {
                 const files = await this.getAllFilesWithin(fullPath, fullPath);
                 const promises: Promise<void>[] = [];
                 for (const file of files) {
+                    if (RECOVERY_COPY.test(file)) continue;
                     if (file.includes(".wam")) {
                         const tmjKey = file.slice().replace(".wam", ".tmj");
-                        // do not delete existing .wam file if there's no new version in zip and .tmj file with the same name exists
-                        if (filesFromZip.includes(tmjKey) && !filesFromZip.includes(file)) {
+                        // Keep the old WAM until its replacement is published under the edit lock.
+                        if (filesFromZip.includes(tmjKey) || filesFromZip.includes(file)) {
                             continue;
                         }
                     }
-                    promises.push(fs.promises.unlink(path.resolve(fullPath, file)));
+                    promises.push(
+                        fs.promises.unlink(path.resolve(fullPath, file)).then(() => {
+                            removed?.(path.posix.join(directory, file).replace(/^\/+/, ""));
+                        })
+                    );
                 }
-                await Promise.all(promises);
+                // Keep the directory lock until every unlink has finished, even on a partial failure.
+                const results = await Promise.allSettled(promises);
+                for (const result of results) if (result.status === "rejected") throw result.reason;
             }
         } catch (error) {
             console.error(`[${new Date().toISOString()}]`, error);
@@ -49,6 +63,15 @@ export class DiskFileSystem implements FileSystemInterface {
     async exist(virtualPath: string): Promise<boolean> {
         const fullPath = this.getFullPath(virtualPath);
         return await fs.pathExists(fullPath);
+    }
+
+    async isFile(virtualPath: string): Promise<boolean> {
+        try {
+            return (await fs.promises.stat(this.getFullPath(virtualPath))).isFile();
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+            throw error;
+        }
     }
 
     async move(virtualPath: string, newVirtualPath: string): Promise<void> {
@@ -111,7 +134,7 @@ export class DiskFileSystem implements FileSystemInterface {
         });
     }
 
-    async readFileAsString(virtualPath: string): Promise<string> {
+    async readFileAsString(virtualPath: string, _version?: FileVersion, _readOnly?: boolean): Promise<string> {
         const fullPath = this.getFullPath(virtualPath);
         try {
             return await fs.readFile(fullPath, {
@@ -128,13 +151,46 @@ export class DiskFileSystem implements FileSystemInterface {
         }
     }
 
-    async writeStringAsFile(virtualPath: string, content: string): Promise<void> {
+    async writeStringAsFile(virtualPath: string, content: string, _version?: FileVersion): Promise<void> {
         const fullPath = this.getFullPath(virtualPath);
         const dir = path.dirname(fullPath);
         await fs.mkdirp(dir);
         return fs.writeFile(fullPath, content, {
             encoding: "utf-8",
         });
+    }
+
+    async writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean> {
+        const fullPath = this.getFullPath(virtualPath);
+        // Refuse an existing file even when the disk is full or read-only.
+        try {
+            await fs.promises.lstat(fullPath);
+            return false;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        const dir = path.dirname(fullPath);
+        await fs.mkdirp(dir);
+        // Publish a complete file in one step. Unlike rename, link cannot replace the winner of a race.
+        // On a filesystem without hard links, fail safely instead of exposing a partial or overwritten WAM.
+        const temporary = path.join(dir, `.wam-create-${randomUUID()}.tmp`);
+        const handle = await fs.promises.open(temporary, "wx");
+        try {
+            try {
+                await handle.writeFile(content);
+            } finally {
+                await handle.close();
+            }
+            try {
+                await fs.promises.link(temporary, fullPath);
+                return true;
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+                throw error;
+            }
+        } finally {
+            await fs.promises.unlink(temporary).catch((error) => console.error("Failed to clean up", temporary, error));
+        }
     }
 
     async writeByteArrayAsFile(virtualPath: string, content: Uint8Array): Promise<void> {
@@ -155,6 +211,8 @@ export class DiskFileSystem implements FileSystemInterface {
             let results: string[] = [];
             const list = await fs.promises.readdir(dir);
             for (let file of list) {
+                // A concurrent create may unlink its temporary file before stat, invalidating this whole listing.
+                if (/^\.wam-create-[0-9a-f-]{36}\.tmp$/.test(file)) continue;
                 file = path.resolve(dir, file);
                 // TODO: Optimize this by using a Promise.all
                 // eslint-disable-next-line no-await-in-loop

@@ -2,14 +2,21 @@ import type { Archiver } from "archiver";
 import type { NextFunction, Response } from "express";
 import type * as unzipper from "unzipper";
 
-export interface FileSystemInterface {
-    deleteFiles(path: string): Promise<void>;
+/** Opaque S3 validator for read-modify-write. Disk uses the in-process edit lock. */
+export type FileVersion = { etag?: string };
 
-    deleteFilesExceptWAM(directory: string, filesFromZip: string[]): Promise<void>;
+export interface FileSystemInterface {
+    /** Report each deleted key, or no argument for a successfully removed disk tree. */
+    deleteFiles(path: string, removed?: (key?: string) => void): Promise<void>;
+
+    deleteFilesExceptWAM(directory: string, filesFromZip: string[], removed?: (key: string) => void): Promise<void>;
 
     writeFile(zipEntry: unzipper.File, targetFilePath: string): Promise<void>;
 
     exist(virtualPath: string): Promise<boolean>;
+
+    /** Exact key only. A storage failure must reject, never count as absence. */
+    isFile(virtualPath: string): Promise<boolean>;
 
     move(virtualPath: string, newVirtualPath: string): Promise<void>;
 
@@ -17,11 +24,18 @@ export interface FileSystemInterface {
 
     serveStaticFile(virtualPath: string, res: Response, next: NextFunction): void;
 
-    readFileAsString(virtualPath: string): Promise<string>;
+    /**
+     * With readOnly, nothing is written to tell a missing file from a refused one: a refusal is thrown as it is.
+     * For reads that anyone's request can start.
+     */
+    readFileAsString(virtualPath: string, version?: FileVersion, readOnly?: boolean): Promise<string>;
 
     listFiles(virtualDirectory: string, extension?: string): Promise<string[]>;
 
-    writeStringAsFile(virtualPath: string, content: string): Promise<void>;
+    writeStringAsFile(virtualPath: string, content: string, version?: FileVersion): Promise<void>;
+
+    /** The store decides at write time. Returns false if another copy already exists. */
+    writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean>;
 
     archiveDirectory(archiver: Archiver, virtualPath: string): Promise<void>;
 
