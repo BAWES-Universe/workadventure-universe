@@ -388,7 +388,7 @@ async function setupMatrix(): Promise<void> {
     brickRunner = new BrickRunner(
         {
             claimDue: (kinds) => adminApiService.claimDueItems(kinds),
-            checkRun: (runId, attempt) => adminApiService.checkItemRun(runId, attempt),
+            checkRun: (runId, attempt, paidBy) => adminApiService.checkItemRun(runId, attempt, paidBy),
             keepDelivered: (runId, eventId, report) => adminApiService.keepItemDelivered(runId, eventId, report),
             report: (runId, report) => adminApiService.reportItemRun(runId, report),
             keepTold: (runId) => adminApiService.keepItemTold(runId),
@@ -397,8 +397,8 @@ async function setupMatrix(): Promise<void> {
         },
         {
             // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
-            say: async (brickId, matrixUserId, text, transactionId) => {
-                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId);
+            say: async (brickId, matrixUserId, text, transactionId, extra) => {
+                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
                 return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
             },
         },
