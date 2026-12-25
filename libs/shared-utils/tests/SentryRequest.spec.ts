@@ -287,6 +287,24 @@ describe("credentials and what was handed in", () => {
     });
 });
 
+describe("edge cases", () => {
+    it("reads a String object wherever it is, and the Bearer scheme in any case", () => {
+        const event = cleanSentryRequest({ extra: { said: [new String("bEARER abcdefgh12345678")] } });
+        expect(JSON.stringify(event)).toBe('{"extra":{"said":["bEARER [Filtered]"]}}');
+    });
+
+    it("takes a name written against a chat id with it", () => {
+        expect(withoutPeople("sara@localhost:443 and sara@192.0.2.1:443")).toBe("[chat id] and [chat id]");
+    });
+
+    it("cleans a copy of the trace name, not the one the SDK holds", () => {
+        const metadata = { dynamicSamplingContext: { transaction: "GET /x?token=QUERYSECRET" } };
+        const event = cleanSentryRequest({ sdkProcessingMetadata: metadata });
+        expect(event.sdkProcessingMetadata.dynamicSamplingContext.transaction).toBe("GET /x");
+        expect(metadata.dynamicSamplingContext.transaction).toBe("GET /x?token=QUERYSECRET");
+    });
+});
+
 describe("withoutConsoleLines", () => {
     it("drops console lines and keeps every other breadcrumb", () => {
         const request = { category: "http", data: { method: "GET" } };

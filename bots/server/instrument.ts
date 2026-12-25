@@ -1,6 +1,6 @@
 import * as Sentry from "@sentry/node";
 import { cleanSentryRequest } from "../../libs/shared-utils/src/SentryRequest";
-import { withoutProviderWords } from "../utils/sanitizedError";
+import { withProviderFrames, withoutProviderWords } from "../utils/sanitizedError";
 import { withoutConsoleBreadcrumbs } from "../utils/sentryBreadcrumbs";
 
 const SENTRY_DSN = process.env.SENTRY_DSN_BOT;
@@ -39,7 +39,7 @@ if (SENTRY_DSN) {
             // A provider's error words can quote what was asked, so only its status is sent
             beforeSend: (event) => withoutProviderWords(cleanSentryRequest(event)),
             beforeSendTransaction: (event) => withoutProviderWords(cleanSentryRequest(event)),
-            beforeSendLog: (log) => withoutProviderWords(cleanSentryRequest(log)),
+            beforeSendLog: (log) => withProviderFrames(log, withoutProviderWords(cleanSentryRequest(log))),
             integrations: [
                 Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
                 Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" }),

@@ -1837,6 +1837,7 @@ export class BotClient {
             });
 
             if (!uploadResponse.ok) {
+                void uploadResponse.body?.cancel().catch(() => undefined);
                 throw new Error(`[BotClient] Upload failed: ${uploadResponse.status}`);
             }
         } finally {

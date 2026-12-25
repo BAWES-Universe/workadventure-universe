@@ -27,6 +27,7 @@ export async function uploadAttachmentWithLink(data: Buffer, mimeType: string, f
             signal: controller.signal,
         });
         if (!response.ok) {
+            void response.body?.cancel().catch(() => undefined);
             throw new Error(`Upload failed: ${response.status}`);
         }
         const result = await response.json();

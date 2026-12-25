@@ -8309,6 +8309,7 @@ ${toolsOffClosing()}`;
                 }
 
                 if (!uploadResponse.ok) {
+                    void uploadResponse.body?.cancel().catch(() => undefined);
                     console.warn(`[AIService] MCP resource blob upload failed (${uploadResponse.status})`);
                     // Keep the original item on failure — better than silently dropping
                     processed.push(item);

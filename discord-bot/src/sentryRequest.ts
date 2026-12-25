@@ -87,9 +87,14 @@ export function withoutQueries(value: string): string {
 function masked(text: string): string {
     // Objects, not tuples: the uploader lints with a parser too old for a tuple type
     const found: { start: number; end: number; mask: string }[] = [];
+    let taken = 0;
     for (const match of text.matchAll(CHAT_ID)) {
-        const at = match.index ?? 0;
-        found.push({ start: at, end: at + match[0].length, mask: "[chat id]" });
+        let start = match.index ?? 0;
+        const end = start + match[0].length;
+        // A name written against it goes too: sara@localhost:443 is no chat id, and sara must not be left behind
+        while (start > taken && NAME_CHAR.test(text[start - 1])) start--;
+        found.push({ start, end, mask: "[chat id]" });
+        taken = end;
     }
     let read = 0;
     for (const match of text.matchAll(EMAIL)) {
@@ -101,7 +106,8 @@ function masked(text: string): string {
         read = end;
     }
     if (found.length === 0) return text;
-    found.sort((a, b) => a.start - b.start);
+    // Where both begin together it is an email, and is named one
+    found.sort((a, b) => a.start - b.start || Number(a.mask === "[chat id]") - Number(b.mask === "[chat id]"));
     let out = "";
     let done = 0;
     for (const { start, end, mask } of found) {
@@ -172,11 +178,7 @@ type Sent = {
  * are written. Error text, stack traces and route names stay. What is handed in is not changed.
  */
 export function cleanSentryRequest<E extends object>(event: E): E {
-    // A log's message can be a String object, which a copy would take apart letter by letter
-    const { message } = event as { message?: unknown };
-    const record = withoutCredentials(
-        message instanceof String ? { ...event, message: String(message) } : event
-    ) as Sent;
+    const record = withoutCredentials(event) as Sent;
     if (record.request) {
         const { method, url, headers } = record.request;
         record.request = {
@@ -185,9 +187,13 @@ export function cleanSentryRequest<E extends object>(event: E): E {
             ...(headers === undefined ? {} : { headers: keptHeaders(headers) }),
         };
     }
-    // The trace's name also travels in the envelope's header, which is written from here
-    const trace = record.sdkProcessingMetadata?.dynamicSamplingContext;
-    if (trace?.transaction) trace.transaction = withoutPeople(withoutQueries(trace.transaction));
+    // The trace's name also travels in the envelope's header, which is written from here. A copy: the SDK holds the other
+    const metadata = record.sdkProcessingMetadata;
+    const trace = metadata?.dynamicSamplingContext;
+    if (trace?.transaction) {
+        const transaction = withoutPeople(withoutQueries(trace.transaction));
+        record.sdkProcessingMetadata = { ...metadata, dynamicSamplingContext: { ...trace, transaction } };
+    }
     clean(record as Record<string, unknown>, 0, new WeakSet());
     return record as E;
 }
