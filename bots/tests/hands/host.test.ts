@@ -140,3 +140,15 @@ describe('the host of the Brick’s own work', () => {
         expect(JSON.stringify(b.model.seen[0])).toMatch(/build it/);
     }, 30_000);
 });
+
+describe('a job’s end Orbit did not take', () => {
+    it('is owed until Orbit says yes, or that the job is over or another’s', async () => {
+        const { host: made } = host({} as HostOrbit);
+        const inner = made as unknown as { settle(job: string, send: () => Promise<unknown>): Promise<void>; owed: Map<string, unknown> };
+        await inner.settle('a', () => Promise.resolve({ ok: false, reason: 'stale' }));
+        await inner.settle('b', () => Promise.resolve({ ok: false, reason: 'stale', run: 'superseded' }));
+        await inner.settle('c', () => Promise.resolve({ ok: false, reason: 'stale', job: { status: 'done' } }));
+        await inner.settle('d', () => Promise.resolve({ job: { status: 'done' } }));
+        expect([...inner.owed.keys()]).toEqual(['a']);
+    });
+});

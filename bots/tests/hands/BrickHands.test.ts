@@ -938,7 +938,12 @@ describe('what it can do besides its computer', () => {
         expect(offered[0]).toContain('calendar_events');
         expect(results(made.model.seen.at(-1)!)).toContain('two events today');
         expect(made.sent.at(-1)!.text).toBe('Two today.');
-        expect(made.record.entries.some((entry) => entry.kind === 'used')).toBe(true);
+        // Written down before it went out and after, without what it answered
+        const kept = made.record.entries.filter((entry) => entry.kind.startsWith('app_'));
+        expect(kept.map((entry) => [entry.kind, entry.tool ?? entry.how])).toEqual([
+            ['app_started', 'calendar_events'],
+            ['app_done', 'done'],
+        ]);
     });
 
     it('a name it was not offered is not run', async () => {

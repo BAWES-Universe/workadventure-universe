@@ -34,6 +34,7 @@ import {
     CLICK_DOES,
     type ClickDoes,
     type HandsExtras,
+    type AppAnswer,
 } from './types';
 
 export interface Attachment {
@@ -91,6 +92,8 @@ export interface BrickHandsOptions {
     chat: HandsChat;
     /** What it can do besides its computer (Apps, memory), as in a reply. */
     extra?: HandsExtras;
+    /** The tools, notes and instructions made again for a new message: an App connected or turned off and the time of day are seen. */
+    refresh?: () => Promise<{ extra?: HandsExtras; instructions?: string }>;
     /** The Brick's own instructions; the computer's rules follow them. */
     instructions?: string;
     words?: LoopWords;
@@ -254,6 +257,8 @@ function told(step: ComputerStep | null, ended: StopKind | null): string {
     return `${prefix}exit ${step.exitCode ?? 'unknown'}\n${clip(step.stdout ?? '')}${step.stderr ? `\n[stderr]\n${clip(step.stderr)}` : ''}`;
 }
 
+const MAY_HAVE = 'It may have gone through: look before you do it again.';
+
 const written = (text: string, files: HandsFile[]) => ({ text, files: files.map((f) => ({ name: f.name, sha256: f.sha256, bytes: f.bytes.length })) });
 
 /** What the browser said about a click it held back. */
@@ -287,6 +292,13 @@ export class BrickHands {
     private control: 'go' | StopKind | 'gone' = 'go';
     /** How often Stop, Pause or Take over was pressed: what was decided or begun before a press does not run after it. */
     private halts = 0;
+    /** Stops and closes alone: a call outside the computer goes on while the person holds the screen or has paused. */
+    private stops = 0;
+    private extra: HandsExtras | undefined;
+    private instructions: string | undefined;
+    /** Something has been taken in since this loop was made: what it was made with is no longer the newest. */
+    private taken = false;
+    private readonly apps = new Set<AbortController>();
     /** A pause or take over the model has not been told the end of yet. */
     private interrupted: { how: 'paused' | 'taken over'; from: string; why?: string } | null = null;
     /** Why the stop or pause that holds now is not the person's button. */
@@ -335,6 +347,8 @@ export class BrickHands {
 
     constructor(private readonly options: BrickHandsOptions) {
         this.blind = options.model.sees === false;
+        this.extra = options.extra;
+        this.instructions = options.instructions;
         // Step ids are never used twice, also after a restart: they are counted from the record
         this.steps = options.record.entries.filter((e) => e.kind === 'step').length;
         // What was measured before is still known, by checksum
@@ -387,10 +401,23 @@ export class BrickHands {
         return message.id;
     }
 
+    /**
+     * Word from the system: what became of a card, or that an App was connected. `kept` is all the record keeps of it. `wake`: the
+     * Brick has something to say or do about it now; otherwise it is read with the next thing.
+     */
+    hear(text: string, kept: string, wake: boolean): void {
+        this.options.record.add('news', { text: kept });
+        this.news.push(text);
+        if (!wake) return;
+        this.wake();
+        this.start();
+    }
+
     /** This server lets the job go: nothing more is said or done here, and nothing is written as finished. */
     close(): void {
         this.control = 'gone';
         this.call.abort();
+        this.cutApps();
         for (const wait of this.waits) wait.abort('gone');
         this.wake();
         this.options.model.settle?.();
@@ -447,6 +474,7 @@ export class BrickHands {
         this.why = why;
         this.halts++;
         if (how === 'stopped') {
+            this.cutApps();
             this.stoppedAt = Date.now();
             this.interrupted = null;
         } else this.interrupted ??= { how, from: new Date().toISOString(), why: why?.told };
@@ -627,10 +655,20 @@ export class BrickHands {
 
     private recall(): string {
         const how: Record<string, string> = { stopped: 'Stop: that work is over', 'taken over': 'Take over', paused: 'Pause' };
+        const unknown = 'it may have gone through: look before you do it again';
+        const ends: Record<string, string> = {
+            done: 'it answered',
+            not_sent: 'nothing was done',
+            asked: 'a card asked them first, and nothing was done then',
+            unknown,
+        };
+        const done = new Map(this.options.record.entries.filter((e) => e.kind === 'app_done').map((e) => [String(e.id), String(e.how)]));
         return this.options.record.entries
             .flatMap((e) => {
+                if (e.kind === 'app_started') return [`${e.at} you called ${e.tool}: ${ends[done.get(String(e.id)) ?? 'unknown'] ?? unknown}`];
                 if (e.kind === 'message') return [`${e.at} the person: ${e.text} ${JSON.stringify(e.files)}`];
                 if (e.kind === 'sent') return [`${e.at} you: ${e.text} ${JSON.stringify(e.files)}`];
+                if (e.kind === 'news') return [`${e.at} ${e.text}`];
                 if (e.kind === 'file') return [`${e.at} file ${e.path} (sha256 ${e.sha256}) from ${e.from}`];
                 if (e.kind === 'control') return [`${e.at} the person pressed ${how[String(e.how)] ?? 'Hand back'}`];
                 return [];
@@ -676,6 +714,7 @@ export class BrickHands {
             // Another server has the work now, or it is over: this loop does nothing more
             this.control = 'gone';
             this.call.abort();
+            this.cutApps();
             for (const wait of this.waits) wait.abort('gone');
             this.wake();
         }
@@ -1019,7 +1058,23 @@ export class BrickHands {
         this.messages.push({ role: 'user', content: lines.join('\n') });
     }
 
+    private async remake(): Promise<void> {
+        if (this.inbox.length === 0 && this.news.length === 0) return;
+        const first = !this.taken;
+        this.taken = true;
+        if (first || !this.options.refresh) return;
+        try {
+            // Stop is not kept waiting for it
+            const made = await this.unlessPressed(this.options.refresh());
+            this.extra = made.extra;
+            this.instructions = made.instructions;
+        } catch (error) {
+            if (!(error instanceof Interrupted)) console.warn('[BrickHands] Its tools could not be made again; the last ones stay');
+        }
+    }
+
     private async takeInbox(joining: boolean): Promise<number> {
+        await this.remake();
         let taken = 0;
         while (this.inbox.length > 0) {
             const message = this.inbox.shift()!;
@@ -1100,8 +1155,8 @@ export class BrickHands {
         this.shorten();
         const turns: Turn[] = this.messages.map(({ record: _record, picture: _picture, ...turn }) => turn);
         const length = this.messages.length;
-        const { extra } = this.options;
-        const system = [this.options.instructions, extra?.notes, HANDS_RULES].filter(Boolean).join('\n\n');
+        const { extra } = this;
+        const system = [this.instructions, extra?.notes, HANDS_RULES].filter(Boolean).join('\n\n');
         // Its own tools come first: an App's tool of one of their names is not offered beside them
         const own = new Set<string>(HANDS_TOOLS.map((tool) => tool.function.name));
         const offered = extra ? [...HANDS_TOOLS, ...extra.tools.filter((tool) => !own.has(tool.function.name))] : HANDS_TOOLS;
@@ -1295,7 +1350,7 @@ export class BrickHands {
 
     /** The loop's own rule for building: build once, check once, repair what is broken, deliver. Null when the call may run. */
     private notNow(name: string, args: Record<string, unknown>): string | null {
-        if (['send', 'mark_message', 'read_record'].includes(name)) return null;
+        if (['send', 'mark_message', 'read_record'].includes(name) || (this.held && this.outside(name))) return null;
         // A page that works and was not sent yet goes to the person before anything else is done
         const ready = [...this.pages.values()].find((p) => !p.sent && p.problems.length === 0);
         if (ready) {
@@ -1579,14 +1634,57 @@ export class BrickHands {
                 record.add('mark', { id: String(args.id), mark: String(args.mark) });
                 if (args.mark === 'kept for afterwards') this.kept.push(this.texts.get(String(args.id)) ?? String(args.id));
                 return 'marked';
-            default: {
-                const { extra } = this.options;
-                if (!extra?.tools.some((tool) => tool.function.name === name)) return 'no such tool';
-                const result = await extra.run(name, args, this.call.signal);
-                record.add('used', { tool: name, result: result.slice(0, 2000) });
-                return result;
-            }
+            default:
+                return this.outside(name) ? this.app(name, args) : 'no such tool';
         }
+    }
+
+    /** An App's tool, the memory or another of the Brick's own that does not touch the computer. */
+    private outside(name: string): boolean {
+        return !HANDS_TOOLS.some((tool) => tool.function.name === name) && !!this.extra?.tools.some((tool) => tool.function.name === name);
+    }
+
+    /**
+     * A call outside the computer may send something, so it is treated like a step: written down and kept before it goes out, then how
+     * it ended. One with no end written may have gone through. What it answered is not kept.
+     */
+    private async app(name: string, args: Record<string, unknown>): Promise<string> {
+        const { record } = this.options;
+        const stops = this.stops;
+        const id = `a${randomUUID().slice(0, 8)}`;
+        const started = record.add('app_started', { id, tool: name });
+        await record.flush?.();
+        if (record.lost) this.refused('superseded');
+        const stopped = this.stops !== stops || (this.control as string) === 'gone';
+        if (stopped || record.unwritten?.(started)) {
+            record.add('app_done', { id, how: 'not_sent' });
+            return stopped ? this.notRun() : 'Not run: it could not be written down just now, so nothing was sent. Try again in a moment.';
+        }
+        const cut = new AbortController();
+        this.apps.add(cut);
+        // Raced, so Stop is at once although the App does not listen
+        const pressed = new Promise<never>((_resolve, reject) => cut.signal.addEventListener('abort', () => reject(new Interrupted()), { once: true }));
+        try {
+            const answered = await Promise.race([this.extra!.run(name, args, cut.signal), pressed]);
+            const { text, how } = typeof answered === 'string' ? { text: answered, how: 'done' as const } : answered;
+            record.add('app_done', { id, how });
+            return how === 'unknown' ? `${text}\n${MAY_HAVE}` : text;
+        } catch (error) {
+            // Closed: the end stays unwritten, which reads as unknown to whoever takes the job up
+            if ((this.control as string) !== 'gone') record.add('app_done', { id, how: 'unknown' });
+            const why =
+                error instanceof Interrupted || cut.signal.aborted
+                    ? 'STOPPED by the person before it answered.'
+                    : `failed: ${error instanceof Error ? error.message : String(error)}.`;
+            return `${why} ${MAY_HAVE}`;
+        } finally {
+            this.apps.delete(cut);
+        }
+    }
+
+    private cutApps(): void {
+        this.stops++;
+        for (const app of this.apps) app.abort();
     }
 
     /** A picture goes into the talk only when a model will take it: one it refuses would spoil every later message. */
@@ -1780,6 +1878,7 @@ export class BrickHands {
             }
             if ((this.control as string) !== 'go' && !(this.held && owed)) continue;
             const halts = this.halts;
+            const stops = this.stops;
             const askedHeld = this.held;
             this.doing = purpose.replace(/ /g, '_');
             const answer = await this.ask(purpose);
@@ -1860,12 +1959,18 @@ export class BrickHands {
                 // Before every tool call: newer input, Stop, Pause and Take over come first. The loop does this, not the model
                 let result: string;
                 // While the person holds the computer, only what does not touch it
+                const outside = this.outside(call.name);
                 const wordsOnly =
                     this.held &&
-                    (call.name === 'mark_message' ||
+                    (outside ||
+                        call.name === 'mark_message' ||
                         call.name === 'read_record' ||
                         (call.name === 'send' && parses(call.arguments) && !(JSON.parse(call.arguments || '{}') as { files?: string[] }).files?.length));
-                if (this.halts !== halts || ((this.control as string) !== 'go' && !wordsOnly)) result = this.notRun();
+                // Taking the screen or pausing holds the computer, not an App or the memory: only Stop ends those
+                const blocked = outside
+                    ? this.stops !== stops || (this.control as string) === 'stopped' || (this.control as string) === 'gone'
+                    : this.halts !== halts || ((this.control as string) !== 'go' && !wordsOnly);
+                if (blocked) result = this.notRun();
                 else if (this.inbox.length > 0 && call.name !== 'mark_message') result = 'Not run: a new message arrived first. Read it, then decide again.';
                 else if (!parses(call.arguments)) result = 'Not run: the call was cut off and its input could not be read.';
                 else {

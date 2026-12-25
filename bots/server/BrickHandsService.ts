@@ -170,6 +170,26 @@ export class BrickHandsService {
         }
     }
 
+    /**
+     * A line from the system for a direct chat: how an approved action ended, an App that was connected. It is not the person's
+     * message. Null: the chat is not the loop's.
+     */
+    async hear(botId: string, person: HandsPerson, room: string, text: string): Promise<{ taken: true } | null> {
+        const playerId = await this.deps.people.ready(botId, person);
+        if (!this.host.holds(botId, room) && !(await this.deps.ai.handsOn(botId, playerId))) return null;
+        this.persons.set(`${botId}:${room}`, person);
+        const where: HandsWhere = { botId, matrixUserId: person.matrixUserId, room, userId: person.uuid, isGuest: person.isGuest };
+        // The record never keeps what an App answered
+        const [kept] = text.split(' What the tool said');
+        return (await this.host.hear(where, text, kept, true)) ? { taken: true } : null;
+    }
+
+    /** A card ended without its action running: read with what comes next, never a turn of its own. */
+    cardUnused(botId: string, room: string, title: string): void {
+        const news = `[The card "${title.replace(/"/g, "'")}" ended without a yes, so nothing of it was done.]`;
+        void this.host.hear({ botId, room, matrixUserId: '' }, news, news, false);
+    }
+
     private async brick(where: HandsWhere, jobId: () => string | undefined): Promise<HandsBrick | null> {
         const { botId, matrixUserId, room } = where;
         const key = `${botId}:${room}`;
@@ -190,6 +210,11 @@ export class BrickHandsService {
             model,
             extra,
             instructions: config.instructions,
+            refresh: async () => {
+                const now = await this.deps.people.config(botId);
+                if (!now) throw new Error('the Brick could not be read');
+                return { extra: await ai.handsExtras(botId, playerId, now.providerId, 'matrix-dm', now.toolTimeoutSeconds), instructions: now.instructions };
+            },
             history: people.history(botId, playerId),
             chat: {
                 say: async (text, files, id) => {

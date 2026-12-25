@@ -182,6 +182,10 @@ export class OrbitRecord implements HandsRecord {
         void this.flush();
     }
 
+    unwritten(n: number): boolean {
+        return !this.closed && this.waiting.some((entry) => entry.n === n);
+    }
+
     /** Resolves when what was added before it is in Orbit, or Orbit cannot be reached for now. */
     flush(): Promise<void> {
         this.writing = this.writing.then(() => this.write());

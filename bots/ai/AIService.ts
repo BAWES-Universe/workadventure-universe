@@ -136,7 +136,7 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 // PostHog LLM Analytics — captures $ai_trace + $ai_generation events alongside Sentry
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
-import type { HandsExtras } from './hands/types';
+import type { AppAnswer, HandsExtras } from './hands/types';
 import { HandsUse, type HandsAsk } from './hands/use';
 import { ModelResting } from './hands/types';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
@@ -383,6 +383,18 @@ function shortText(value: unknown, max: number): value is string {
 const SHARED_LINE = 'sharedLine';
 /** With it, the cards whose "the bot asks" line this is, so what comes after is said after it. */
 const SHARED_LINE_ID = 'sharedLineId';
+
+/** How a call a Brick's own loop made ended, for its record: it answered, nothing was done, a card waits, or it is not known. */
+export function appCallEnd(results: readonly unknown[]): AppAnswer['how'] {
+    const ends = results.map((result): AppAnswer['how'] => {
+        const { status, outcome, error } = (result ?? {}) as { status?: unknown; outcome?: unknown; error?: unknown };
+        if (status === 'waiting_for_ok') return 'asked';
+        // No answer came back, or the App said no partway: it may have run
+        if (outcome === 'uncertain' || toolErrorMayHaveRun(result) || (typeof error === 'string' && error.startsWith('MCP tool error:'))) return 'unknown';
+        return outcome === 'not_sent' || outcome === 'failed' ? 'not_sent' : 'done';
+    });
+    return (['unknown', 'asked', 'done'] as const).find((end) => ends.includes(end)) ?? (ends.length ? 'not_sent' : 'done');
+}
 
 export function sharedLineIdsOf(toolResults: ReadonlyArray<{ result?: unknown }>): string[] {
     const ids = toolResults.map((tr) => (tr.result as Record<string, unknown> | undefined)?.[SHARED_LINE_ID]).filter((id): id is string => typeof id === 'string' && !!id);
@@ -1238,12 +1250,13 @@ export class AIService {
                 const uuid = this.conversationMemory?.getMemory(botId, playerId)?.userUuid;
                 const results = await this.executeToolCalls(
                     [call], undefined, admin, toolServerMap, uuid, spaceName, botId, playerId, signal, toolTimeoutSeconds,
-                    false, undefined, [], undefined, !!tasks, false, false, new Set(), 'dm',
+                    false, undefined, [], undefined, !!tasks, false, false, new Set(), 'dm', undefined, undefined, undefined, undefined, true,
                 );
                 // Media and files the call made wait with the person's memory and go out with what the Brick says next
                 this.noteMadeMedia([call], results);
                 this.preQueueToolResults(results, new Set(), botId, playerId, true, playerId);
-                return results.map((result) => this.formatToolResult(result, botId, toolServerMap.has(result.name))).join('\n') || 'done';
+                const text = results.map((result) => this.formatToolResult(result, botId, toolServerMap.has(result.name))).join('\n') || 'done';
+                return { text, how: appCallEnd(results.map((result) => result.result)) };
             },
         };
     }
@@ -6312,7 +6325,9 @@ ${toolsOffClosing()}`;
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources,
-        computerTurn?: ComputerRequest
+        computerTurn?: ComputerRequest,
+        /** The calls of a Brick's own loop on its computer: no word rule for starting a computer job judges them (there is no second agent to start). */
+        fromHands = false
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -6358,7 +6373,7 @@ ${toolsOffClosing()}`;
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
                 const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
                 let acceptedTask: string | undefined;
-                if (!forOthers && !botClient && this.ownBricks?.has(botId ?? '') && playerId !== undefined &&
+                if (!fromHands && !forOthers && !botClient && this.ownBricks?.has(botId ?? '') && playerId !== undefined &&
                     (isComputerTool(toolCall.name) || toolCall.name === 'make_artifact' || toolCall.name === 'change_artifact')) {
                     const memory = this.conversationMemory?.getMemory(botId!, playerId);
                     const args = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments;

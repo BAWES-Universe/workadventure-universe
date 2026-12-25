@@ -28,7 +28,14 @@ export interface HandsExtras {
     tools: { type: 'function'; function: { name: string; description?: string; parameters?: unknown } }[];
     /** What the Brick is told about them. */
     notes?: string;
-    run(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<string>;
+    /** A plain string is an answer. `signal` ends at Stop and when the loop is closed, never at a new message. */
+    run(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<string | AppAnswer>;
+}
+
+/** How a call outside the computer ended. `unknown`: it may have gone through. `asked`: a card waits and nothing was done. */
+export interface AppAnswer {
+    text: string;
+    how: 'done' | 'not_sent' | 'asked' | 'unknown';
 }
 
 export type StepState = 'running' | 'done' | 'failed' | 'cut' | 'unknown';
@@ -153,6 +160,8 @@ export interface HandsRecord {
     add(kind: string, data: Record<string, unknown>): number;
     /** Where the record is kept elsewhere: resolves when what was added is there. */
     flush?(): Promise<void>;
+    /** Entry `n` is still on its way to where the record is kept. */
+    unwritten?(n: number): boolean;
     /** Another server has the job: what this one still had to say is that server's now. */
     readonly lost?: boolean;
     /** Nearly no room is left: the work is wrapped up while its end can still be kept. */

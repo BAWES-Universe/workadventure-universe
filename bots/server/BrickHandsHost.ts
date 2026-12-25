@@ -35,6 +35,7 @@ export interface HandsWhere {
 export interface HandsBrick {
     model: HandsModel;
     extra?: BrickHandsOptions['extra'];
+    refresh?: BrickHandsOptions['refresh'];
     chat: HandsChat;
     instructions?: string;
     words?: BrickHandsOptions['words'];
@@ -158,6 +159,7 @@ const WAITING: Record<string, string> = {
     pool: 'every computer is busy just now, so this has not started and will not start by itself: tell them to ask again a little later',
 };
 
+const GONE = ['over', 'superseded', 'not_running', 'not_found'];
 const ended = (status: string): boolean => status === 'done' || status === 'failed' || status === 'stopped';
 
 function causeOf(job: OrbitJob): Cause {
@@ -211,6 +213,10 @@ class LaterRecord implements HandsRecord {
 
     get lost(): boolean {
         return this.inner instanceof OrbitRecord && this.inner.lost;
+    }
+
+    unwritten(n: number): boolean {
+        return this.inner instanceof OrbitRecord && this.inner.unwritten(n);
     }
 
     get full(): boolean {
@@ -277,6 +283,17 @@ export class BrickHandsHost {
         });
     }
 
+    /** Word from the system for a chat's loop. `wake` false: only a loop that is there hears it, with what comes next. */
+    hear(where: HandsWhere, text: string, kept: string, wake: boolean): Promise<boolean> {
+        return this.inOrder(`${where.botId}:${where.room}`, async (key) => {
+            const session = wake ? await this.live(key, where) : this.sessions.get(key);
+            if (!session || session.brick.over) return false;
+            session.idleSince = Date.now();
+            session.brick.hear(text, kept, wake);
+            return true;
+        });
+    }
+
     /** The chat's loop, or a new one for one that is over. Null when this Brick cannot be served here. */
     private async live(key: string, where: HandsWhere): Promise<Session | null> {
         const old = this.sessions.get(key);
@@ -307,7 +324,10 @@ export class BrickHandsHost {
     private async settle(jobId: string, send: () => Promise<unknown>): Promise<void> {
         this.owed.set(jobId, send);
         try {
-            await send();
+            const answer = (await send()) as { ok?: unknown; reason?: unknown; run?: unknown; job?: OrbitJob } | undefined;
+            // Only Orbit's yes closes it, or its word that the job is over or another server's
+            const gone = answer?.run === 'superseded' || GONE.includes(String(answer?.reason)) || (!!answer?.job && ended(answer.job.status));
+            if (answer?.ok === false && !gone) return;
             this.owed.delete(jobId);
         } catch (error) {
             this.warn('Orbit did not take the end of a job yet', error);

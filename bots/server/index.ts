@@ -236,6 +236,7 @@ const approvals = new ToolApprovals({
     declined: (toolName, serverId, args) => {
         if (isHandsClick(toolName, serverId)) handsClicks.answer(args, false);
     },
+    unused: ({ botId, roomId, title }) => brickHands?.cardUnused(botId, roomId, title),
     roomStillTheirs: (botId, roomId, matrixUserId) => matrixBridge?.roomStillTheirs(botId, roomId, matrixUserId) ?? false,
     roomIsOnlyTheirs: (botId, roomId, personUuid) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId, personUuid) ?? false,
     directRoomIs: async (botId, roomId, matrixUserId) => (await matrixBridge?.isDirectRoomOf(botId, roomId, matrixUserId)) ?? false,

@@ -119,6 +119,8 @@ export interface ApprovalDeps {
      * be closed: any server asked for that step shows the card instead of joining a card nobody has. Without it only this process knows.
      */
     unshownCards?: { mark(actionId: string): Promise<void>; marked(actionId: string): Promise<boolean>; clear(actionId: string): Promise<void> };
+    /** A card ended without its action running: said no, closed, left unanswered or closed by what they wrote next. */
+    unused?: (card: { botId: string; roomId: string; title: string }) => void;
     /** The person said no to a card, or closed it. */
     declined?: (toolName: string, serverId: string | null | undefined, args: Record<string, unknown>) => void;
     /** The bot tells the person how an approved action ended. Never throws. */
@@ -700,6 +702,7 @@ export class ToolApprovals {
                     if (option === 'decline') {
                         this.deps.declined?.(answer.action.toolName, answer.action.connectionRef, answer.action.arguments);
                         await this.redraw(id, card, answer.action, { option: 'decline' });
+                        this.notUsed(card);
                         return void (await this.endLine(card, 'notDone'));
                     }
                     const allowedMore = option === 'approveAndRemember' && answer.grantId ? allowedMoreLine(times) : undefined;
@@ -714,6 +717,7 @@ export class ToolApprovals {
                     if (answer.outcome === 'changed') {
                         this.deps.declined?.(answer.action.toolName, answer.action.connectionRef, answer.action.arguments);
                         await this.redraw(id, card, answer.action, { closed: true });
+                        this.notUsed(card);
                         await this.endLine(card, 'notDone');
                     } else if (answer.action) await this.redrawFor(id, card, answer.action);
                     return;
@@ -994,6 +998,10 @@ export class ToolApprovals {
         else if (outcome.state === 'failed') await this.endLine(card, 'notDone');
     }
 
+    private notUsed(card: Card): void {
+        if (!isClickCard(card)) this.deps.unused?.({ botId: card.botId, roomId: card.roomId, title: card.facts.title });
+    }
+
     /** The line that says the bot asks was said: what comes after it may be said now. */
     askLineSaid(ids: readonly string[]): void {
         for (const id of ids) this.cards.get(id)?.askLineSaid?.();
@@ -1034,6 +1042,7 @@ export class ToolApprovals {
             }
             card.waiting = false;
             await this.redraw(id, card, { ...action, revision: action.revision + 1 }, { expired: true });
+            this.notUsed(card);
             await this.endLine(card, 'notDone');
         } catch (error) {
             console.warn(`[ToolApprovals] Could not end the card ${id} that nobody answered:`, errorText(error));
@@ -1182,6 +1191,7 @@ export class ToolApprovals {
                     continue;
                 }
                 card.waiting = false;
+                this.notUsed(card);
                 // In a bubble, a new card for the same tool soon after is a change, and everyone reads it as one (#1658)
                 if (nearby) this.changing.set(changeKey(botId, roomId, person.uuid, card.facts.action.toolName), this.now());
                 await this.redraw(id, card, { ...card.facts.action, status: 'closed', closedReason: 'superseded', revision: card.facts.action.revision + 1 }, { typed: true });

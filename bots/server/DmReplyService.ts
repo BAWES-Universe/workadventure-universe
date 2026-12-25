@@ -737,7 +737,9 @@ export class DmReplyService extends BaseBehavior {
         // A Brick with a computer does the work itself: its own loop takes the message and says what there is to say
         const taken =
             this.hands && hooks.roomId && !hooks.newJobAsked
-                ? await this.hands.take(botId, person, hooks.roomId, augmented, () => this.handsFiles(attachments))
+                ? hooks.note
+                    ? await this.hands.hear(botId, person, hooks.roomId, augmented)
+                    : await this.hands.take(botId, person, hooks.roomId, augmented, () => this.handsFiles(attachments))
                 : null;
         if (taken) {
             if ('replyLimit' in taken) return { text: '', media: [], replyLimit: taken.replyLimit };
