@@ -944,6 +944,18 @@ const chat: BaseTranslation = {
         nowIn: "Now in",
         inThisRoom: "You're in this room",
     },
+    answersCard: {
+        title: "Answers: {how:string}",
+        topicTitle: "{topic:string} answers: {how:string}",
+        detailed: "detailed",
+        short: "short",
+        match: "match me",
+        rest: "like the rest",
+        undo: "Undo",
+        undone: "Undone",
+        changed: "Changed again since",
+        failed: "Couldn't undo. Try again.",
+    },
     botSteps: {
         doneCount: "{done} of {total} done",
         failed: "{count} didn't work",

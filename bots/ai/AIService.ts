@@ -138,7 +138,8 @@ import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClie
 import { priceCall } from './pricing/costing';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
-import { answersShort } from './answerLength';
+import { answerRule, answerSettingOf } from './answerLength';
+import { ANSWER_LENGTH_TOOL, answerToolDefinition, isAnswerTool, runAnswerTool } from './AnswerTools';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
 import { KeyFailureRuns } from './keyFailureRuns';
@@ -2322,8 +2323,9 @@ export class AIService {
                 // A direct message with a bot that lives in no room, a Brick (#1995)
                 noRoom: channel === 'dm' && !roomUrl,
                 brick: brickChat,
-                // The Brick's "Answer length": on the map what its running client holds, in a direct message what was last read for it
-                shortAnswers: botClient?.getFullConfig?.() ? answersShort(botClient.getFullConfig()?.behaviorConfig) : !!botId && this.shortAnswerBots.has(botId),
+                // How much the Brick says: on the map what its running client holds, in a direct message what was last read for it. The subjects
+                // its owner asked about in chat go in only when it is the owner alone who is answered
+                answerRule: answerRule(botClient?.getFullConfig?.() ? botClient.getFullConfig()?.behaviorConfig : botId ? this.answerSettings.get(botId) : undefined, { subjects: brickChat }),
                 recentFiles: await recentFiles,
                 // A voice bot with others in the bubble tells, by its own judgement, when this person is done talking with it (#1670)
                 endFollowUp: channel === 'world' && !!spaceName && playerId !== undefined && !!botClient?.mayEndFollowUp?.(spaceName, playerId),
@@ -2369,7 +2371,7 @@ export class AIService {
                         tools[at] = narrowedToInputs(tools[at], sharedJob.inputs);
                         continue;
                     }
-                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name) || isShowCardsTool(name)) tools.splice(at, 1);
+                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name) || isShowCardsTool(name) || isAnswerTool(name)) tools.splice(at, 1);
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
@@ -4617,6 +4619,9 @@ ${toolsOffClosing()}`;
         // Tools: make another Brick, and suggest one (game #1996). Only a person's own first Brick has them, in its owner's direct messages.
         if (channel === 'dm' && this.brickToolsOn(botId, botClient, adminApiService)) tools.push(...brickToolDefinitions());
 
+        // Tool: save how much the person wants it to say, when they tell it in chat. Any of a person's own Bricks, in its owner's direct messages.
+        if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(answerToolDefinition());
+
         // Tool: offer to connect an App from the chat (game #2001). Any of a person's own Bricks, in its owner's direct messages.
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...appToolDefinitions());
         // Tools: lead the owner to add a key for a service, and make a page take a payment (game #2044). The same Bricks, in the same chats.
@@ -4977,12 +4982,13 @@ ${toolsOffClosing()}`;
      */
     private helperBricks = new Set<string>();
 
-    /** The Bricks whose "Answer length" is Short, as last read with their settings before a direct message. */
-    private shortAnswerBots = new Set<string>();
+    /** How much each Brick is set to say, as last read with its settings before a direct message (ai/answerLength.ts). */
+    private answerSettings = new Map<string, { answerLength?: unknown; answerTopics?: unknown }>();
 
     noteAnswerLength(botId: string, behaviorConfig: unknown): void {
-        if (answersShort(behaviorConfig)) this.shortAnswerBots.add(botId);
-        else this.shortAnswerBots.delete(botId);
+        const { length, topics } = answerSettingOf(behaviorConfig);
+        if (length || topics.length) this.answerSettings.set(botId, { answerLength: length, answerTopics: topics });
+        else this.answerSettings.delete(botId);
     }
 
     noteBrick(botId: string, brick: { isDefault: boolean; deleted?: boolean; ownerId?: string; ownerUuid?: string } | undefined, name?: string): void {
@@ -5592,6 +5598,16 @@ ${toolsOffClosing()}`;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
         return runBrickTool(name, args, { admin, botId: where.botId, userId: memory.userUuid, notes: (memory.pendingBricks ??= []) });
+    }
+
+    /** Saves how much the person asked this Brick to say, and holds it for the next message's words to the model. */
+    private async runAnswerToolCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+        const admin = where.adminApiService ?? this.adminApiService;
+        const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
+        if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
+        const { saved, ...result } = await runAnswerTool(args, { admin, botId: where.botId, userId: memory.userUuid, notes: (memory.pendingBricks ??= []) as { kind: string }[] });
+        if (saved) this.noteAnswerLength(where.botId, { answerLength: saved.length, answerTopics: saved.topics });
+        return result;
     }
 
     /** Whether this reply has offer_app: any of a person's own Bricks (one that lives in no room), in a direct message, with Orbit to ask. */
@@ -6228,7 +6244,7 @@ ${toolsOffClosing()}`;
                 // never offered next to it (the Instant App is), so a name that is in the server map is that server's alone
                 const instantRun = isInstantTool(toolCall.name) && !toolServerMap?.has(toolCall.name);
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
-                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
+                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isAnswerTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
                 let acceptedTask: string | undefined;
                 if (!forOthers && !botClient && this.ownBricks?.has(botId ?? '') && playerId !== undefined &&
                     (isComputerTool(toolCall.name) || toolCall.name === 'make_artifact' || toolCall.name === 'change_artifact')) {
@@ -6255,7 +6271,7 @@ ${toolsOffClosing()}`;
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6610,6 +6626,13 @@ ${toolsOffClosing()}`;
                     case SUGGEST_BRICK_TOOL:
                         result = await this.runBrickToolCall(
                             toolCall.name,
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            { adminApiService, botId, playerId }
+                        );
+                        break;
+
+                    case ANSWER_LENGTH_TOOL:
+                        result = await this.runAnswerToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId }
                         );

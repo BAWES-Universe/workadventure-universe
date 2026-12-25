@@ -982,12 +982,21 @@ const mapEditor: BaseTranslation = {
                 say: {
                     title: "Personality",
                     none: "None yet",
-                    answerLength: "Answer length",
-                    answerShort: "Short",
-                    answerAny: "Any length",
-                    answerShortHint:
-                        "Answers in one to three short sentences, more when asked. Warnings and costs are never cut, and your words above win.",
-                    answerAnyHint: "As long as a chat message needs to be.",
+                    howMuch: "How much should {name:string} say?",
+                    orInChat: "You can also tell {name:string} in chat, at any time.",
+                    answerMatch: "Match me",
+                    answerMatchTag: "New Bricks start here",
+                    answerMatchHint: "Starts short, then learns how much you like to read.",
+                    answerShort: "Keep it short",
+                    answerShortHint: "One to three sentences. More when you ask.",
+                    answerFull: "Explain everything",
+                    answerFullHint: "The full answer, with reasons and steps.",
+                    exampleWith: 'Example with "{choice:string}"',
+                    exampleQuestion: "Is the museum open on Monday?",
+                    exampleMatch: "No, it's closed on Mondays. It opens Tuesday at 10 AM. Want me to plan it for then?",
+                    exampleShort: "No, it's closed on Mondays. It opens Tuesday at 10.",
+                    exampleFull:
+                        "No, it's closed on Mondays, when the halls are cleaned. It opens Tuesday at 10 AM and closes at 6 PM. To go: pick a day from Tuesday to Sunday, arrive by 4 PM to see it all, and check holiday hours before you leave.",
                 },
                 voice: {
                     title: "Voice",

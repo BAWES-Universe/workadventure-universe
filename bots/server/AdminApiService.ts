@@ -18,6 +18,7 @@ import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
+import { parseAnswerSetting, type AnswerLength, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 
 // Optional Sentry integration (uncomment if @sentry/node is installed)
 // import * as Sentry from '@sentry/node';
@@ -1562,6 +1563,27 @@ export class AdminApiService {
         const brick = brickCardOf(response.data?.brick);
         if (!brick) throw new Error('Orbit answered without a Brick');
         return { made: response.data?.made === true, brick };
+    }
+
+    /** Told when a Brick's settings were just saved from its chat, so no copy read before the change answers the next message. */
+    onBrickSaved?: (botId: string) => void;
+
+    /** The owner told their Brick how much to say, in its chat: saved, answered with the setting as it was and as it is (POST /api/bots/:id/answer-length). */
+    async changeAnswerLength(botId: string, userId: string, set: { length: AnswerLength; topic?: string }): Promise<{ before: AnswerSetting; after: AnswerSetting }> {
+        const response = await this.brickCall<{ before?: unknown; after?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, set });
+        const before = parseAnswerSetting(response.data?.before);
+        const after = parseAnswerSetting(response.data?.after);
+        if (!before || !after) throw new Error('Orbit answered without the setting');
+        this.onBrickSaved?.(botId);
+        return { before, after };
+    }
+
+    /** "Undo" on that change's card: `changed` when it was changed again since, and then left as it is. */
+    async undoAnswerLength(botId: string, userId: string, from: AnswerSetting, to: AnswerSetting): Promise<'undone' | 'changed'> {
+        const response = await this.brickCall<{ state?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, undo: { from, to } });
+        if (response.data?.state !== 'undone' && response.data?.state !== 'changed') throw new Error('Orbit answered without a state');
+        this.onBrickSaved?.(botId);
+        return response.data.state;
     }
 
     /** How often a job has to come back before a Brick is suggested for it, and every topic already suggested to this person (#1996). */

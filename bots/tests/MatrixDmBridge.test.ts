@@ -5597,3 +5597,60 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         expect(keep).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('how much a Brick says: the card and its Undo', () => {
+    let client: any;
+    let deps: any;
+    let bridge: MatrixDmBridge;
+    const before = { length: 'match' as const, topics: [] };
+    const after = { length: 'match' as const, topics: [{ topic: 'travel', length: 'full' as const }] };
+    const card = { v: 1, length: 'full', topic: 'travel', before, after, state: 'set' };
+    const tap = (sender = ALICE): MatrixEvent => ({
+        type: 'universe.answers.undo', room_id: ROOM, sender, event_id: `$u${Math.random()}`, content: { v: 1, 'm.relates_to': { rel_type: 'm.reference', event_id: '$card' } },
+    });
+    const sentContents = () => client.sendMessage.mock.calls.map((call: any[]) => call[2]);
+
+    beforeEach(async () => {
+        client = makeClient();
+        deps = makeDeps();
+        deps.undoAnswers = vi.fn(async () => 'undone');
+        bridge = new MatrixDmBridge(config, client as never, deps);
+        await bridge.onEvent(invite());
+    });
+
+    it('puts the card under the words that confirm the change', async () => {
+        deps.reply.mockResolvedValue({ text: 'Full details for travel from now on.', media: [], bricks: [{ kind: 'answers', length: 'full', topic: 'travel', before, after }] });
+        await bridge.onEvent(message("you're too brief about travel"));
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Full details for travel from now on.');
+        expect(sentContents()).toContainEqual({ msgtype: 'm.notice', body: 'Travel answers: detailed', 'universe.answers': card });
+    });
+
+    it('sends no card into a chat someone else joined while the Brick wrote: it names what the Brick was asked about', async () => {
+        deps.reply.mockImplementation(async () => {
+            await bridge.onEvent(invite({ state_key: '@mallory:matrix.test', sender: '@mallory:matrix.test', event_id: '$j' }, { membership: 'join' }));
+            return { text: 'Full details for travel from now on.', media: [], bricks: [{ kind: 'answers', length: 'full', topic: 'travel', before, after }] };
+        });
+        await bridge.onEvent(message("you're too brief about travel"));
+        expect(sentContents().filter((content: any) => content?.['universe.answers'])).toEqual([]);
+    });
+
+    it('puts back what was there when the owner taps Undo, and says so on the card', async () => {
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
+        await bridge.onEvent(tap());
+        expect(deps.undoAnswers).toHaveBeenCalledWith(BOT, 'uuid-alice', after, before);
+        const edit = sentContents().find((content: any) => content?.['m.new_content']);
+        expect(edit['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card' });
+        expect(edit['m.new_content']).toEqual({ msgtype: 'm.notice', body: 'Travel answers: detailed (undone)', 'universe.answers': { ...card, state: 'undone' } });
+    });
+
+    it("takes a card only from the bot itself, and does nothing when the save doesn't answer", async () => {
+        client.getEvent = vi.fn(async () => ({ sender: ALICE, content: { 'universe.answers': card } }));
+        await bridge.onEvent(tap());
+        expect(deps.undoAnswers).not.toHaveBeenCalled();
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
+        deps.undoAnswers.mockRejectedValue(new Error('down'));
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        await bridge.onEvent(tap());
+        expect(sentContents().filter((content: any) => content?.['m.new_content'])).toEqual([]);
+    });
+});

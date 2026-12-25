@@ -72,7 +72,8 @@ export interface BotData {
         minTimeBetweenConversations?: number; // For social bots
         showToolCalls?: boolean; // "Show app use": which app the bot used, in chat; on when missing, off only when its owner turned it off
         vision?: VisionPick | null; // Where its images go (the Vision row); nothing = the owner picked nothing
-        answerLength?: "short" | "any"; // "Answer length": short answers first; nothing = as long as a chat message, as before the setting
+        // How much it says: "match" follows how much you read, "short", "full" reasons and steps. Nothing (or "any", saved before) = as long as a chat message, as before the setting
+        answerLength?: "match" | "short" | "full" | "any";
         [key: string]: unknown;
     };
     chatInstructions?: string;

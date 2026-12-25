@@ -4,6 +4,11 @@ import type { Readable, Writable } from "svelte/store";
 import { derived, get, writable } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
 import { MapStore } from "@workadventure/store-utils";
+import {
+    ANSWERS_UNDO_EVENT,
+    answersUndoContent,
+    type AnswersCard,
+} from "@workadventure/shared-utils/src/AnswerSetting";
 import { CARD_PICTURES_EVENT, REPLY_BLOCKS_FIELD, type ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
@@ -32,6 +37,7 @@ import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
+import { readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type {
     ChatMessage,
@@ -251,6 +257,8 @@ export class MatrixChatMessage implements ChatMessage {
     readonly ask: Writable<BotAsk | undefined>;
     /** A bot's steps line (#1545): the bot server updates this one message while the bot works. */
     readonly steps: Writable<BotSteps | undefined>;
+    /** The card of a change to how much a Brick says; the bot server edits it once it is taken back. */
+    readonly answers: Writable<AnswersCard | undefined>;
     /** What a bot heard in a voice note, when this message is the notice that carries it (never drawn). */
     readonly transcriptOf: NoteTranscriptNotice | undefined;
     readonly transcriptNotice: boolean;
@@ -298,6 +306,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.newJobOffer = cards.newJobOffer;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
+        this.answers = writable(readBotAnswers(event.getSender(), this.stepsContent()));
         this.transcriptOf = readNoteTranscript(event.getSender(), this.stepsContent());
         this.transcriptNotice = this.transcriptOf !== undefined;
         this.ask = writable(readBotAsk(event.getSender(), this.stepsContent(), this.latestContentReceivedAt()));
@@ -766,6 +775,7 @@ export class MatrixChatMessage implements ChatMessage {
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
             get(this.steps) ||
+            get(this.answers) ||
             get(this.ask)
         );
     }
@@ -1142,6 +1152,22 @@ export class MatrixChatMessage implements ChatMessage {
         if (!sender || sender !== this.event.getSender()) return;
         const steps = readBotSteps(sender, newContent);
         if (steps) this.steps.set(steps);
+    }
+
+    /** An update of the card of a change to how much a Brick says: only its own sender can change it. */
+    public modifyAnswers(sender: string | undefined, newContent: Record<string, unknown> | undefined) {
+        if (!sender || sender !== this.event.getSender()) return;
+        const answers = readBotAnswers(sender, newContent);
+        if (answers) this.answers.set(answers);
+    }
+
+    /** "Undo" on that card: the event names the card and nothing else; the bot server reads what to put back from it. */
+    async undoAnswers(): Promise<void> {
+        await this.room.client.sendEvent(
+            this.room.roomId,
+            ANSWERS_UNDO_EVENT as never,
+            answersUndoContent(this.id) as never
+        );
     }
 
     /**

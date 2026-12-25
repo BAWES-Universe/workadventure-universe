@@ -10,25 +10,26 @@ import { setLocale } from "../../../../../i18n/i18n-svelte";
 import type { BotData } from "../../types";
 import SayGroup from "./SayGroup.svelte";
 
-const bot = (answerLength?: "short" | "any") =>
+const bot = (answerLength?: "match" | "short" | "full" | "any") =>
     ({
         id: "b1",
-        name: "Brick",
+        name: "Scout",
         characterTexture: "",
         behaviorConfig: { showToolCalls: false, ...(answerLength ? { answerLength } : {}) },
         chatInstructions: "Be kind.",
     } as unknown as BotData);
 
-function open(of: BotData) {
+function open(of: BotData, brick = true) {
     const target = document.createElement("div");
     document.body.appendChild(target);
     const onChange = vi.fn();
-    new SayGroup({ target, props: { bot: of, open: true, onToggle: () => {}, onChange } });
-    const pill = (id: string) => target.querySelector(`[data-testid=${id}]`) as HTMLButtonElement;
-    return { target, onChange, short: () => pill("bot-answer-short"), any: () => pill("bot-answer-any") };
+    new SayGroup({ target, props: { bot: of, open: true, onToggle: () => {}, onChange, brick } });
+    const choice = (id: string) => target.querySelector(`[data-testid=bot-answer-${id}]`) as HTMLButtonElement;
+    const picked = () => ["match", "short", "full"].filter((id) => choice(id).getAttribute("aria-checked") === "true");
+    return { target, onChange, choice, picked };
 }
 
-describe("answer length on the Personality group", () => {
+describe("how much a Brick says, on the Personality group", () => {
     beforeAll(() => {
         loadLocale("en-US");
         setLocale("en-US");
@@ -37,24 +38,44 @@ describe("answer length on the Personality group", () => {
         document.body.innerHTML = "";
     });
 
-    it("shows a Brick that never had the setting as any length, and saves Short when picked, keeping the rest", async () => {
-        const page = open(bot());
+    it("asks by the Brick's name and offers the three choices", async () => {
+        const page = open(bot("match"));
         await tick();
-        expect(page.any().getAttribute("aria-checked")).toBe("true");
-        expect(page.short().getAttribute("aria-checked")).toBe("false");
-        page.short().click();
-        expect(page.onChange).toHaveBeenCalledWith(
-            expect.objectContaining({ behaviorConfig: { showToolCalls: false, answerLength: "short" } }),
-            false
+        expect(page.target.textContent).toContain("How much should Scout say?");
+        expect(page.target.textContent).toContain("You can also tell Scout in chat, at any time.");
+        expect(page.choice("match").textContent).toContain("New Bricks start here");
+        expect(page.picked()).toEqual(["match"]);
+        expect(page.target.querySelector("[data-testid=bot-answer-example]")?.textContent).toContain(
+            'Example with "Match me"'
         );
     });
 
-    it("shows a short Brick with what short means, and saves nothing for the choice already picked", async () => {
+    it("does not offer to take it in chat for a room's bot, which has no such thing", async () => {
+        const page = open(bot("match"), false);
+        await tick();
+        expect(page.target.textContent).toContain("How much should Scout say?");
+        expect(page.target.textContent).not.toContain("in chat");
+    });
+
+    it.each([undefined, "any" as const])(
+        "has none picked on a Brick that never had the setting, or had any length (%s)",
+        async (saved) => {
+            const page = open(bot(saved));
+            await tick();
+            expect(page.picked()).toEqual([]);
+            expect(page.target.querySelector("[data-testid=bot-answer-example]")).toBeNull();
+        }
+    );
+
+    it("saves the choice tapped, keeping the rest, and nothing when it is tapped again", async () => {
         const page = open(bot("short"));
         await tick();
-        expect(page.short().getAttribute("aria-checked")).toBe("true");
-        expect(page.target.textContent).toContain("Warnings and costs are never cut");
-        page.short().click();
+        page.choice("short").click();
         expect(page.onChange).not.toHaveBeenCalled();
+        page.choice("full").click();
+        expect(page.onChange).toHaveBeenCalledWith(
+            expect.objectContaining({ behaviorConfig: { showToolCalls: false, answerLength: "full" } }),
+            false
+        );
     });
 });

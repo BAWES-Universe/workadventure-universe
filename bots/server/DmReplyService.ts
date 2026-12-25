@@ -92,6 +92,8 @@ export const brickMadeText = (name: string, id?: string, made = true): string =>
         ? `Done. ${name} is ready and knows its job. ${open}, or find it in Chats any time.`
         : `You already have ${name}, so I didn't make another. ${open}, or find it in Chats any time.`;
 };
+export const ANSWERS_SAVED_TEXT = 'Done. I saved that.';
+export const ANSWERS_SAVED_UNFINISHED_TEXT = "I saved that, but I couldn't finish my answer. Ask me again if you need more.";
 export const BRICK_NOT_MADE_TEXT = "I couldn't make it just now. Ask me again in a moment.";
 /** A direct message after this long counts as a new conversation, like walking up to the bot again. */
 /** How much of a line the system wrote in the person's turn (an approved action's answer) the history keeps. */
@@ -308,6 +310,16 @@ export class DmReplyService extends BaseBehavior {
     }
 
     /**
+     * This Brick's settings were just saved from its chat (how much it says): read again before its next answer, here and,
+     * told with its owner as a change on its page is, on every other bot server.
+     */
+    brickSaved(botId: string, tellEverywhere?: (botId: string, ownerId: string) => unknown): void {
+        const ownerId = this.configCache.get(botId)?.config.brick?.ownerId;
+        this.forgetConfig(botId);
+        if (ownerId) tellEverywhere?.(botId, ownerId);
+    }
+
+    /**
      * The same, when the owner says their Brick changed: only a Brick this server holds as theirs is read again, so
      * nobody else can make it ask Orbit for bots. One it does not hold is read fresh anyway when it is next needed.
      */
@@ -401,7 +413,6 @@ export class DmReplyService extends BaseBehavior {
         return next;
     }
 
-    /** A stable negative player id per Matrix user. Map players have positive ids and tests use 999999. */
     /** The languages a person writes to this bot in, from what it remembers of their chat: what their voice notes are expected in. */
     async typedLanguagesFor(botId: string, person: { matrixUserId: string; uuid: string; isGuest: boolean }): Promise<string[]> {
         const memory = this.conversationMemory;
@@ -413,6 +424,7 @@ export class DmReplyService extends BaseBehavior {
         return typedLanguages(memory.getMemory(botId, playerId)?.conversationHistory ?? []);
     }
 
+    /** A stable negative player id per Matrix user. Map players have positive ids and tests use 999999. */
     playerIdFor(matrixUserId: string): number {
         let id = this.playerIds.get(matrixUserId);
         if (id === undefined) id = this.nextPlayerId--;
@@ -801,13 +813,13 @@ export class DmReplyService extends BaseBehavior {
             await stopSteps();
             // The reply failed before the card could go with it: it is shown at a later reply
             toolSignInDelivery?.(false);
-            return { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
+            return this.savedAnyway(memory, botId, playerId) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
         if (providerFailed) {
             console.error(`[DmReplyService] AI provider failed for bot ${botId}; the answer so far is dropped`);
             await stopSteps();
             toolSignInDelivery?.(false);
-            return { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
+            return this.savedAnyway(memory, botId, playerId) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
 
         let replyText = '';
@@ -955,6 +967,8 @@ export class DmReplyService extends BaseBehavior {
         // its chat one tap away instead of a "couldn't answer" note
         const madeOne = bricks.find((note) => note.kind === 'made');
         if (!replyText.trim() && madeOne?.kind === 'made') replyText = brickMadeText(madeOne.name, madeOne.id, madeOne.made);
+        // A change to how much it says, with no words around it: a fixed line, so its card (with Undo) still shows
+        if (!replyText.trim() && bricks.some((note) => note.kind === 'answers')) replyText = ANSWERS_SAVED_TEXT;
         // A note sent to the Universe team with no words around it: the fixed line, so the chat still shows what was sent and Take it back under it
         const reports = bricks.filter((note): note is ReportSentNote => note.kind === 'report');
         if (!replyText.trim() && reports.length > 0) replyText = reportSentText(reports);
@@ -1041,6 +1055,21 @@ export class DmReplyService extends BaseBehavior {
      * Tells Orbit that the receipts of this reply's notes to the Universe team reached the chat (mock "Brick reports inbox"): once, asked a
      * second time if the first try is lost. Without it Orbit withdraws them after 15 minutes; the chat reading a note proves it as well.
      */
+    /**
+     * A reply that failed after how much it says was already saved: the person is told it was saved, and gets the card with
+     * Undo, never "couldn't answer" over a change they cannot see. Nothing when no change was made.
+     */
+    private savedAnyway(memory: NonNullable<DmReplyService['conversationMemory']>, botId: string, playerId: number): DmReply | undefined {
+        const held = memory.getMemory(botId, playerId);
+        const bricks = held?.pendingBricks?.filter((note) => note.kind === 'answers') ?? [];
+        if (!held || bricks.length === 0) return undefined;
+        held.pendingBricks = [];
+        const keep = (eventId?: string) => {
+            if (eventId) memory.addMessage(botId, playerId, ANSWERS_SAVED_UNFINISHED_TEXT, 'bot', DM_SPACE_NAME);
+        };
+        return { text: ANSWERS_SAVED_UNFINISHED_TEXT, media: [], bricks, keep };
+    }
+
     private reportReceipts(bricks: BrickNote[], botId: string): (() => Promise<void>) | undefined {
         const ids = bricks.filter((note): note is ReportSentNote => note.kind === 'report').map((note) => note.id);
         const admin = this.adminApiService;

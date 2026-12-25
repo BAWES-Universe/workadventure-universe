@@ -17,7 +17,6 @@
  */
 
 import { fileNote, type FileKind } from '../services/ChatFiles';
-import { SHORT_ANSWERS_RULE } from './answerLength';
 import { BRICK_CLOSING_REMINDER, CARDS_RULE, BRICK_PERSONALITY_WRAPPER, BRICK_WORK_RULES, brickInRoomRules, brickNoRoomRules } from './brickRules';
 
 const PERSONALITY_WRAPPER = `\n\n**YOUR PERSONALITY:**
@@ -217,8 +216,8 @@ export interface SystemPromptParts {
     recentFiles?: string;
     /** Only a voice bot with other people in the bubble (#1670): how the bot tells that this person is done talking with it. */
     endFollowUp?: boolean;
-    /** The Brick's "Answer length" is Short (ai/answerLength.ts). The same for every message of that Brick. */
-    shortAnswers?: boolean;
+    /** How much the Brick says, as words to the model (ai/answerLength.ts). The same for every message of that Brick. */
+    answerRule?: string;
 }
 
 /**
@@ -348,7 +347,7 @@ export function buildSystemPromptWithEnds(parts: SystemPromptParts): BuiltSystem
         systemPrompt += HUMAN_LIKE_RULES;
         systemPrompt += naturalConversationRules(channel, channel === 'dm' && noRoom === true);
     }
-    if (parts.shortAnswers) systemPrompt += SHORT_ANSWERS_RULE;
+    if (parts.answerRule) systemPrompt += parts.answerRule;
     const cacheEnds = [systemPrompt.length];
 
     if (mapContextInfo) {

@@ -36,6 +36,7 @@ import { tidyTranscript } from '../voice/NoteHearing';
 import { askAgainLine } from '../voice/NoteWords';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
+import { ANSWERS_FIELD, ANSWERS_UNDO_EVENT, ANSWERS_VERSION, answersTitle, parseAnswersCard, parseAnswersUndo, type AnswersCard, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
@@ -225,7 +226,14 @@ export interface MatrixDmApprovals {
     newRequest?(botId: string, roomId: string, person: Asker): void;
 }
 
+/** The notice that carries the card of a change to how much a Brick says; its plain words are for other chat apps. */
+function answersNotice(card: AnswersCard): { msgtype: 'm.notice'; body: string; [ANSWERS_FIELD]: AnswersCard } {
+    return { msgtype: 'm.notice', body: answersTitle(card), [ANSWERS_FIELD]: card };
+}
+
 export interface MatrixDmBridgeDeps {
+    /** "Undo" on the card of a change to how much the Brick says (Orbit saves it): `changed` when it was changed again since. */
+    undoAnswers?(botId: string, userUuid: string, from: AnswerSetting, to: AnswerSetting): Promise<'undone' | 'changed'>;
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
     getBotConfig(botId: string, fresh?: boolean): Promise<BotConfiguration | null>;
     checkAccess(botId: string, chatId: string): Promise<DmAccessResult>;
@@ -872,6 +880,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await this.onTap(event, hooks);
             return;
         }
+        if (event.type === ANSWERS_UNDO_EVENT) {
+            await this.onAnswersUndo(event, hooks);
+            return;
+        }
         if (event.type === APP_CONNECTED_EVENT) {
             await this.onAppConnected(event, hooks);
         }
@@ -978,6 +990,45 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // The tap is about to run what it approves (the card says what that is, and it can cost): this event is never handled a second time
         await hooks?.paid();
         await this.deps.approvals.handleTap(botId, event.room_id, { uuid: user.uuid, name: user.name, matrixUserId: event.sender, isGuest: user.isGuest }, tap);
+    }
+
+    /**
+     * "Undo" on the card of a change to how much the Brick says: the setting goes back to what it was, unless it was changed
+     * again since. The tap names only the card; what to put back is read from the bot's own card. Orbit lets only the owner.
+     */
+    private async onAnswersUndo(event: MatrixEvent, hooks?: EventHooks): Promise<void> {
+        const undo = this.deps.undoAnswers;
+        if (!undo || botIdFromMatrixId(this.config.domain, event.sender)) return;
+        const tap = parseAnswersUndo(event.content);
+        if (!tap) return;
+        await this.handledOnce(event.event_id, hooks, async () => {
+            const botId = await this.botForRoom(event.room_id);
+            if (!botId) return;
+            const members = this.roomMembers.get(event.room_id);
+            if (members && (members.size !== 2 || !members.has(event.sender))) return;
+            const access = await this.access(botId, event.sender);
+            if (!mayChat(access)) return;
+            const botUserId = this.botUserId(botId);
+            try {
+                const sent = await this.client.getEvent(botUserId, event.room_id, tap.cardEventId);
+                if (!sent || sent.sender !== botUserId) return;
+                const card = parseAnswersCard(sent.content?.[ANSWERS_FIELD]);
+                if (!card || card.state !== 'set') return;
+                const state = await undo(botId, access.user!.uuid, card.after, card.before);
+                const content = answersNotice({ ...card, state });
+                await this.say(botId, () =>
+                    this.client.sendMessage(botUserId, event.room_id, {
+                        msgtype: 'm.notice',
+                        body: `* ${content.body}`,
+                        'm.new_content': content,
+                        'm.relates_to': { rel_type: 'm.replace', event_id: tap.cardEventId },
+                    })
+                );
+            } catch (error: any) {
+                // The card stays as it was, with its button: tapping again is the retry
+                console.warn(`[MatrixDmBridge] Could not undo how much bot ${botId} says:`, error?.message ?? error);
+            }
+        });
     }
 
     /**
@@ -3142,6 +3193,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         // The card never reached the person: Orbit takes the claim back, so the topic is not spent on a card nobody saw
                         await reply.releaseOffer?.().catch(() => undefined);
                     });
+            }
+            // The card of a change to how much the Brick says, under the words that confirm it, with "Undo". A notice: it never notifies on its own
+            for (const note of reply.text ? reply.bricks ?? [] : []) {
+                // It carries what the Brick was asked about, so it goes only into a chat that is still the person's and the Brick's alone
+                if (note.kind !== 'answers' || !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) continue;
+                const content = answersNotice({ v: ANSWERS_VERSION, length: note.length, ...(note.topic ? { topic: note.topic } : {}), before: note.before, after: note.after, state: 'set' });
+                const txnId = randomUUID();
+                await out
+                    .sendMessage(botUserId, event.room_id, content, txnId)
+                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not show what bot ${botId} saved about its answers:`, error?.message ?? error));
             }
             // The button to start a job afresh that Orbit would not carry on (finding 6), after the answer like the one above. The words are already under the answer, so the card
             // carries only its title: the game draws the button from that
