@@ -77,6 +77,7 @@
     import LazyEmote from "../../../Components/EmoteMenu/LazyEmote.svelte";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
     import { draftMessageService } from "../../Services/DraftMessageService";
+    import { composerStarterStore } from "../../Stores/ComposerStarterStore";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import { MatrixChatRoom } from "../../Connection/Matrix/MatrixChatRoom";
@@ -304,6 +305,19 @@
     let draftLoaded = false;
     let restoredDraftFor: string | undefined;
     $: restoreContinuedDraft($proximitySessions, draftLoaded);
+    $: takeStarter($composerStarterStore, draftLoaded);
+
+    // Words the game started for this chat ("Take me to "), once the box is ready: never over something typed.
+    function takeStarter(starter: { roomId: string; words: string } | undefined, loaded: boolean) {
+        if (!loaded || starter?.roomId !== room.id) return;
+        composerStarterStore.set(undefined);
+        if (!isEmptyMessage(message)) return;
+        // A plain trailing space would not show in the box
+        message = starter.words.replace(/ $/, "\u00a0");
+        tick()
+            .then(focusMessageInputAtEnd)
+            .catch((error) => console.warn(error));
+    }
 
     function restoreContinuedDraft(sessions: ProximitySession<ChatMessage>[], loaded: boolean) {
         if (!loaded || !(room instanceof ProximityChatRoom)) return;

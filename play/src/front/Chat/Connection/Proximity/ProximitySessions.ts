@@ -29,6 +29,7 @@ export interface ProximitySessionMarker {
 }
 
 export interface SessionTimelineMessage {
+    guideOffer?: object;
     id: string;
     date: Date | null;
     session?: ProximitySessionMarker;
@@ -330,7 +331,8 @@ export function buildProximitySessions<M extends SessionTimelineMessage>(
         session.entries.push({ message, role, sessionIndex: session.index, isCurrentSession: false });
         if (role === "message" && !NOTICE_TYPES.has(message.type ?? "")) {
             session.messages.push(message);
-            session.lastMessage = message;
+            // An offer's card has no words: the line that shows the last thing said keeps the words before it
+            if (!message.guideOffer) session.lastMessage = message;
         }
     };
 

@@ -3,6 +3,8 @@ import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import type { BrickVisitDid } from "../Bricks/BrickVisitField";
+import type { GuideOffer } from "../../Stores/GuideOfferStore";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
@@ -265,6 +267,10 @@ export interface ChatMessage {
     brickIdeas?: boolean;
     /** The Bricks a Brick made while writing this answer (#1996): each is one tap from its chat, under the answer. */
     brickMade?: MadeBrick[];
+    /** A visiting Brick offering the room's Brick (game #2406), in nearby chat: the card under its words. */
+    guideOffer?: GuideOffer;
+    /** A Brick's direct message about its visit: it left the room, or it is asked to come (game #2406). */
+    brickVisit?: BrickVisitDid;
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"): "Sent to the Universe team" under it. */
     brickReports?: BrickReport[];
     /**

@@ -2472,6 +2472,43 @@ export class BotApiService {
         }
     }
 
+    /**
+     * A room host's "Ask to leave": the bot server ends this visiting Brick's visit to the room the person is in and
+     * takes it off the map. Orbit decides whether they host the room. Throws when the bot server can't be asked.
+     */
+    async askBrickToLeave(botId: string): Promise<{ left: boolean; reason?: string }> {
+        const roomId = this.roomId;
+        if (!this.botServerUrl || !roomId) throw new Error("No room to ask a Brick to leave");
+        return await this.withDeadline(
+            "The Brick server did not answer in time",
+            BRICK_WRITE_TIMEOUT_MS,
+            async (signal) => {
+                const response = await this.fetchBotServer("/api/bricks/visit/leave", {
+                    method: "POST",
+                    signal,
+                    body: JSON.stringify({ roomId, botId }),
+                });
+                const answer = (await response.json()) as { left?: unknown; reason?: unknown } | null;
+                return {
+                    left: answer?.left === true,
+                    reason: typeof answer?.reason === "string" ? answer.reason : undefined,
+                };
+            }
+        );
+    }
+
+    /** Whether this person hosts the room they are in: Orbit lists a room's Bricks only to those who manage them. */
+    async hostsThisRoom(): Promise<boolean> {
+        const roomUrl = this.getRoomId();
+        if (!roomUrl) return false;
+        try {
+            await this.getRoomBricks(roomUrl);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     /** Where the player stands now, for a Brick that has to be put back beside them (the game's own, set once). */
     setOwnPlaceProvider(provider: (() => { x: number; y: number } | undefined) | undefined): void {
         this.ownPlaceProvider = provider;

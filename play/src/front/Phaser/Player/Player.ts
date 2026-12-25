@@ -72,7 +72,7 @@ export class Player extends Character {
         if (followKeyDown && !this.followKeyDown) {
             const state = get(followStateStore);
             const trip = get(guideTripStore)?.state;
-            if (state !== "requesting" && (trip === "going" || trip === "waiting")) {
+            if (state !== "requesting" && (trip === "coming" || trip === "going" || trip === "waiting")) {
                 endGuide();
             } else if (state === "off") {
                 if (get(bubbleMatesStore).length > 0) {

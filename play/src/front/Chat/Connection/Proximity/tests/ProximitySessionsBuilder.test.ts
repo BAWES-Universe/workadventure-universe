@@ -374,3 +374,14 @@ describe("buildProximitySessions: carrying on a conversation", () => {
         expect(sessions.map((session) => session.id)).toEqual(["a", "b"]);
     });
 });
+
+describe("a session's last message", () => {
+    it("stays the words when an offer's card follows them (game #2406)", () => {
+        const sessions = buildProximitySessions(
+            [start("in", 0, "s", ["Sami"]), message("words", 1), { ...message("card", 1), guideOffer: {} }],
+            undefined,
+            NO_CONTINUATION
+        );
+        expect(sessions.find((session) => session.messages.length > 0)?.lastMessage?.id).toBe("words");
+    });
+});

@@ -1121,6 +1121,31 @@ const chat: BaseTranslation = {
     // A person's own Brick (#1995): a bot that lives in their chats. Its hello and ideas are fixed words, shown by the
     // game, so they cost nothing and nothing is sent to anyone.
     brick: {
+        // A visiting Brick's card, the line its chat shows when it leaves, and the card offering the room's Brick
+        yourVisiting: "Your Brick, visiting this room with you",
+        ownersVisiting: "{name}'s Brick, visiting this room",
+        ownersVisitingYours: "{name}'s Brick, visiting your room",
+        chatWith: "Chat with {name}",
+        takeMe: "Take me somewhere",
+        takeMeLine: "{name} walks ahead of you",
+        takeMeStart: "Take me to ",
+        sendHome: "Send home",
+        sendHomeLine: "{name} leaves the room. Call it back any time.",
+        sendingHome: "Heading home…",
+        sendHomeFailed: "Couldn't send {name} home. Try again.",
+        tellIt: 'Or just tell it: "{name}, go home."',
+        askLeave: "Ask {name} to leave",
+        askLeaveLine: "You host this room, so {name} goes right away. {owner} is told.",
+        askingLeave: "Asking {name} to leave…",
+        askLeaveFailed: "Couldn't ask {name} to leave. Try again.",
+        leftPlace: "{name} left {place}",
+        leftRoom: "{name} left the room",
+        roomBrick: "This room's Brick",
+        goWith: "Go with {name}",
+        goingWith: "You're going with {name}",
+        askingGuide: "Asking {name}…",
+        guideCant: "{name} can't come right now",
+        offerEnded: "This offer has ended",
         hello: "Hi {name}, I'm {brick}, your own helper in Universe. Ask me anything, hand me a job, or give me a goal and I'll keep at it while you're away.",
         helloNoName:
             "Hi, I'm {brick}, your own helper in Universe. Ask me anything, hand me a job, or give me a goal and I'll keep at it while you're away.",
@@ -1294,9 +1319,6 @@ const chat: BaseTranslation = {
         // The Brick's page opened from its chat: Back returns there
         backToChat: "Chat with {name}",
         visitingWith: "Visiting with {name}",
-        madeBy: "Made by {name}",
-        visitingCardLine:
-            "You chat with it on your own usage. It never uses {name}'s apps for you, and it keeps what {name} told it to itself.",
         // A Brick that lives in a room (#2005): the map editor's list, the sheet, and the Brick's page
         addOwn: "Add one of your Bricks",
         addOwnLine: "It gets a home in this room and stays yours",

@@ -45,11 +45,13 @@
     import { streamableCollectionStore } from "../Stores/StreamableCollectionStore";
     import { inputFormFocusStore } from "../Stores/UserInputStore";
     import { isExploringTheRoom, leaveExploreTheRoom } from "../Phaser/Game/MapEditor/ExploreTheRoom";
+    import { guideTripStore } from "../Stores/FollowStore";
     import RingOverlay from "../Chat/Components/UserList/RingOverlay.svelte";
     import CallFloatingBar from "../Chat/Bricks/Call/CallFloatingBar.svelte";
     import CallWalkUpHost from "../Chat/Bricks/Call/CallWalkUpHost.svelte";
     import { botCallStore } from "../Chat/Bricks/Call/CallStore";
     import { expressTrayStore } from "../Stores/ExpressStore";
+    import GuideCard from "./Guide/GuideCard.svelte";
     import ActionBar from "./ActionBar/ActionBar.svelte";
     import EditMode from "./MapEditor/EditMode/EditMode.svelte";
     import HelpWebRtcSettingsPopup from "./HelpSettings/HelpWebRtcSettingsPopup.svelte";
@@ -336,6 +338,10 @@
             <CallWalkUpHost />
 
             <ExternalComponents zone="popup" />
+            <!-- Before the person card in the page, so that card is drawn over it where a small screen has both. -->
+            {#if $guideTripStore}
+                <GuideCard />
+            {/if}
             {#if $requestVisitCardsStore || $wokaMenuStore || $actionsMenuStore}
                 <div
                     transition:fly={{ x: 210, duration: 500 }}

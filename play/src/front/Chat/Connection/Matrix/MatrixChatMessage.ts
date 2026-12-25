@@ -27,6 +27,7 @@ import {
     type GuestChatLine,
     type MadeBrick,
 } from "../../Bricks/Brick";
+import { readBrickVisit, type BrickVisitDid } from "../../Bricks/BrickVisitField";
 import { readBrickReports, type BrickReport } from "../../Bricks/BrickReport";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
@@ -235,6 +236,7 @@ export class MatrixChatMessage implements ChatMessage {
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
     brickMade: MadeBrick[];
+    brickVisit: BrickVisitDid | undefined;
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
     /** A Brick's suggestion of a Brick for a job that keeps coming back (#1996). */
@@ -289,6 +291,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.answeredNearby = cards.answeredNearby;
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
+        this.brickVisit = cards.brickVisit;
         this.brickReports = cards.brickReports;
         this.brickOffer = cards.brickOffer;
         this.appOffer = cards.appOffer;
@@ -624,6 +627,7 @@ export class MatrixChatMessage implements ChatMessage {
             answeredNearby: readAnsweredNearby(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
+            brickVisit: readBrickVisit(sender, content),
             brickReports: readBrickReports(sender, content),
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
@@ -673,6 +677,7 @@ export class MatrixChatMessage implements ChatMessage {
             answeredNearby: this.answeredNearby,
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
+            brickVisit: this.brickVisit,
             brickReports: this.brickReports,
             brickOffer: this.brickOffer,
             appOffer: this.appOffer,

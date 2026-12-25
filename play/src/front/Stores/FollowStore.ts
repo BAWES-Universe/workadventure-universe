@@ -7,6 +7,7 @@ import { gameManager } from "../Phaser/Game/GameManager";
 import PopUpFollow from "../Components/PopUp/PopUpFollow.svelte";
 import { popupStore } from "./PopupStore";
 import { bubbleMatesStore } from "./CurrentPlayerGroupStore";
+import { clearGuideOffers, guideOfferAnswered } from "./GuideOfferStore";
 
 /**
  * - off: nothing going on.
@@ -249,7 +250,7 @@ function createFollowUsersStore() {
             if (get(followRoleStore) !== "follower" || state === "off" || get({ subscribe })[0] !== leader) {
                 return;
             }
-            // A guide's own trip says how it goes on its bar: no note about the follow that came with it
+            // A guide's own trip says how it goes on its card: no note about the follow that came with it
             if (isGuide(leader)) {
                 reset();
                 return;
@@ -317,7 +318,7 @@ export interface GuideTrip {
     guide: number;
     name: string;
     tripId: string;
-    state: "going" | "waiting" | "arrived" | "left";
+    state: "coming" | "going" | "waiting" | "arrived" | "left";
     reason: GuideTripReason;
     place: string;
     x: number;
@@ -349,16 +350,24 @@ function setGuideTrip(trip: GuideTrip | undefined): void {
 }
 
 export function receiveGuideTrip(message: GuideTripMessage, guideName: string): void {
+    // A refusal of an offer just taken is said on the offer card, not on a card of its own
+    if (guideOfferAnswered(message)) {
+        return;
+    }
     if (message.tripId === closedTripId) {
         return;
     }
     const current = get(guideTripStore);
     // Only a new trip setting off replaces the one on screen.
-    if (current && current.tripId !== message.tripId && message.state !== GuideTripState.GUIDE_GOING) {
+    const settingOff = message.state === GuideTripState.GUIDE_GOING || message.state === GuideTripState.GUIDE_COMING;
+    if (current && current.tripId !== message.tripId && !settingOff) {
         return;
     }
     let state: GuideTrip["state"];
     switch (message.state) {
+        case GuideTripState.GUIDE_COMING:
+            state = "coming";
+            break;
         case GuideTripState.GUIDE_GOING:
             state = "going";
             break;
@@ -402,7 +411,7 @@ export function endGuide(): void {
     setGuideTrip(undefined);
 }
 
-/** The bar is closed on a trip that is already over. */
+/** The card is closed on a trip that is already over. */
 export function closeGuide(): void {
     closedTripId = get(guideTripStore)?.tripId;
     setGuideTrip(undefined);
@@ -410,15 +419,25 @@ export function closeGuide(): void {
 
 /** Leaving the room. */
 export function clearGuide(): void {
+    clearGuideOffers();
     closedTripId = undefined;
     setGuideTrip(undefined);
     goneGuide = undefined;
 }
 
+/** Following the Brick that takes us somewhere: its card at the top says it, so there is no follow pill about it. */
+const followingGuide = derived(
+    [followStateStore, followRoleStore, followUsersStore, guideTripStore],
+    ([$followStateStore, $followRoleStore, $followUsersStore, $guideTripStore]) =>
+        $followStateStore === "active" &&
+        $followRoleStore === "follower" &&
+        $followUsersStore[0] === $guideTripStore?.guide
+);
+
 export const suscriptionFollowStore = derived(
-    [followStateStore, followNoteStore, guideTripStore],
-    ([$followStateStore, $followNoteStore, $guideTripStore]) =>
-        $followStateStore !== "off" || $followNoteStore !== undefined || $guideTripStore !== undefined
+    [followStateStore, followNoteStore, followingGuide],
+    ([$followStateStore, $followNoteStore, $followingGuide]) =>
+        ($followStateStore !== "off" && !$followingGuide) || $followNoteStore !== undefined
 ).subscribe((visible) => {
     if (visible) {
         popupStore.addPopup(PopUpFollow, {}, "popupFollow");

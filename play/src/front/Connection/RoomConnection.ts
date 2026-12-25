@@ -1149,7 +1149,17 @@ export class RoomConnection implements RoomConnection {
         this.send({
             message: {
                 $case: "guideAnswerMessage",
-                guideAnswerMessage: { guide, tripId, answer: GuideAnswer.GUIDE_STOP },
+                guideAnswerMessage: { guide, tripId, answer: GuideAnswer.GUIDE_STOP, person: 0 },
+            },
+        });
+    }
+
+    /** "Go with" on a guide's offer card (game #2406): the server says who is asking. */
+    public emitGuideCome(guide: number, offerId: string): void {
+        this.send({
+            message: {
+                $case: "guideAnswerMessage",
+                guideAnswerMessage: { guide, tripId: offerId, answer: GuideAnswer.GUIDE_COME, person: 0 },
             },
         });
     }

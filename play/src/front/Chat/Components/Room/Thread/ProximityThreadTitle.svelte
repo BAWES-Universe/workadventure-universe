@@ -10,6 +10,7 @@
     import { chatSheetLayoutStore } from "../../../ChatSheetStore";
     import { openRoomDetailsIdStore } from "../../../Stores/ChatDetailsStore";
     import { PERSON_COLOUR_CONTEXT, type PersonColourOf } from "../../../Stores/ChatUserWokaStore";
+    import { myBricksStore } from "../../../Bricks/MyBricksStore";
     import { nearbyTitleLines } from "./nearbyTitle";
     import { IconMessageCircle2 } from "@wa-icons";
 
@@ -44,7 +45,12 @@
         { two: $LL.chat.topRow.twoNames, more: $LL.chat.topRow.moreNames }
     );
     // The title always says what this chat is; who is in it right now goes on the line underneath.
-    $: ({ title, subtitle, isLive } = nearbyTitleLines(state, names, $LL));
+    $: ({ title, subtitle, isLive } = nearbyTitleLines(
+        state,
+        names,
+        $LL,
+        ($myBricksStore ?? []).map((brick) => brick.id)
+    ));
 </script>
 
 <div class="flex min-w-0 max-w-full items-center justify-start gap-2.5" data-testid="threadNow" data-state={state.kind}>
