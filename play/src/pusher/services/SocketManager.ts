@@ -793,7 +793,7 @@ export class SocketManager implements ZoneEventListener {
                 );
                 Sentry.captureException(
                     new Error(
-                        `User ${socketData.name} thinks he is in space ${spaceName} but this space does not exist anymore.`
+                        `User ${socketData.userId} thinks he is in space ${spaceName} but this space does not exist anymore.`
                     )
                 );
             }
@@ -899,7 +899,7 @@ export class SocketManager implements ZoneEventListener {
                 );
                 Sentry.captureException(
                     new Error(
-                        `User ${socketData.name} thinks he is in space ${spaceName} but this space does not exist anymore.`
+                        `User ${socketData.userId} thinks he is in space ${spaceName} but this space does not exist anymore.`
                     )
                 );
                 return { space: null, spaceName, success: false };
@@ -1283,7 +1283,10 @@ export class SocketManager implements ZoneEventListener {
         const socketData = client.getUserData();
         if (!socketData.canEdit) {
             Sentry.captureException(
-                new Error(`Security exception, the client tried to update the map: ${JSON.stringify(socketData)}`)
+                // The ids only: the socket data holds the sign-in token, the email and the IP address.
+                new Error(
+                    `Security exception, user ${socketData.userId} tried to update the map in ${socketData.roomId}`
+                )
             );
             // Emit error message
             socketData.emitInBatch({

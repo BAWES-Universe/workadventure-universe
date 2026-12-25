@@ -41,8 +41,7 @@ export class RedisPlayersVariablesRepository implements PlayersVariablesReposito
                     entry[1]
                 );
                 Sentry.captureException(
-                    `Invalid value stored in Redis. Expecting the value to be in the "ttl:0|1:value" format. Got: 
-                    ${entry[1]}`
+                    'Invalid value stored in Redis. Expecting the value to be in the "ttl:0|1:value" format.'
                 );
                 continue;
             }

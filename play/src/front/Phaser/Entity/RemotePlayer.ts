@@ -361,12 +361,8 @@ export class RemotePlayer extends Character implements ActivatableInterface {
                 openDirectChatRoom(chatID).catch((error) => {
                     console.error("Error opening direct chat room:", error);
                     Sentry.captureException(error, {
-                        extra: {
-                            userId: this.userUuid,
-                            chatId: chatID,
-                            playUri: this.scene.roomUrl,
-                            username: this.playerName,
-                        },
+                        // Where it happened only: not who the other person is.
+                        extra: { playUri: this.scene.roomUrl },
                     });
                 });
             },

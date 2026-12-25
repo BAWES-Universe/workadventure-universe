@@ -221,7 +221,7 @@ export class Space implements SpaceForSpaceConnectionInterface {
                             Sentry.captureException(
                                 new Error(
                                     `Space cleanup: space not found in socket spaces for ${this.name} / ${
-                                        socket.getUserData().name
+                                        socket.getUserData().userId
                                     }`
                                 )
                             );

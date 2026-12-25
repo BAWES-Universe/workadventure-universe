@@ -122,7 +122,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
                         .record(z.string(), z.unknown())
                         .safeParse(JSON.parse(updateSpaceMetadataMessage.metadata));
                     if (!isMetadata.success) {
-                        Sentry.captureException(`Invalid metadata received. ${updateSpaceMetadataMessage.metadata}`);
+                        Sentry.captureException("Invalid metadata received.");
                         console.error("Invalid metadata received.", updateSpaceMetadataMessage.metadata);
                         return;
                     }

@@ -234,7 +234,8 @@ const roomManager = {
             // Note: it seems "end" is called before "error" and therefore, user is null
             console.error("An error occurred in joinRoom stream for user", user?.name, ":", err);
             Sentry.captureException(err, {
-                user: user ?? undefined,
+                // The id in the room only: the user object holds their name, address and IP.
+                user: user ? { id: user.id } : undefined,
             });
             closeConnection();
         });
