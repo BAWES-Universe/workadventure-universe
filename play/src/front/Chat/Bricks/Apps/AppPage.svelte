@@ -34,6 +34,8 @@
     import LendSheet from "./LendSheet.svelte";
     import ShareBlock from "./ShareBlock.svelte";
     import { reconnectApp } from "./Reconnect";
+    import { checkApp } from "./CheckApp";
+    import { appPayer } from "./AppPayer";
     import {
         IconAlertTriangle,
         IconBrandGithub,
@@ -209,7 +211,10 @@
         signingIn = true;
         let result: Awaited<ReturnType<typeof reconnectApp>>;
         try {
-            result = await reconnectApp(appId);
+            if (app?.source === "listed" || app?.source === "link") {
+                const check = await checkApp({ connectionId: appId });
+                result = check.status === "connected" ? "done" : check.status === "blocked" ? "blocked" : "stopped";
+            } else result = await reconnectApp(appId);
         } catch (error) {
             console.warn("The sign-in did not finish", error);
             result = "blocked";
@@ -373,6 +378,9 @@
                     >
                 </div>
             </div>
+            <p class="pg-cn" data-testid="appPayer">
+                {appPayer($LL, app.name, app.kind === "direct" ? "direct" : app.source, app.keyed)}
+            </p>
             {#if app.kind === "direct"}
                 <div class="pg-pad pg-wide">
                     <PageButton tall disabled={openingKey} testId="appReplaceKey" on:click={() => void replaceTheKey()}

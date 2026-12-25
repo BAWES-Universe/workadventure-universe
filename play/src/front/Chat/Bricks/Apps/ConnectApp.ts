@@ -3,6 +3,7 @@ import { botApiService } from "../../../external-modules/bots/services/BotApiSer
 import { loadMyApps, myAppsFailed, myAppsStore } from "./AppsStore";
 import type { Connectable } from "./Connectable";
 import { newPopupName, signInInPopup } from "./Reconnect";
+import { checkApp } from "./CheckApp";
 
 /**
  * "Connect" on an app of "Connect another" (game #2001): the app's own sign-in page opens in a window, the way a bot's app signs
@@ -76,6 +77,8 @@ const text = (value: unknown): string | undefined => (typeof value === "string" 
 
 /** An app of the list a super admin keeps: the connection is made while its window is already open. */
 async function connectListed(app: Connectable): Promise<ConnectResult> {
+    // GitHub signs in through Universe's native GitHub App. Other catalog entries require address consent.
+    if (app.key !== "github") return checkApp({ catalogKey: app.key });
     // Made only once the window is open: a window the browser blocks never leaves a connection behind that nobody signs in to
     let made: Promise<string> | undefined;
     const result = await signInInPopup(() => {
