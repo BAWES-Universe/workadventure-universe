@@ -179,7 +179,7 @@ export function createMatrixAppServiceRouter(
         }
         const events: MatrixEvent[] = Array.isArray(req.body?.events) ? req.body.events : [];
         // Read now, before anything waits (events taken up again after a restart never come this way)
-        for (const event of events) noteServerTime(event?.origin_server_ts, event?.unsigned?.age);
+        noteServerTime(events);
         const intake = intakes.then(() => takeIn(events, res, txnId)).catch(() => false);
         intakes = intake;
         pendingTxns.set(txnId, intake);

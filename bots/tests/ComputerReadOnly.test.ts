@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { acceptedOfferArgs, blockedComputerCall, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, settleQuestion, SYSTEM_TURN_NOTE, UNSEEN_YES_NOTE, unavailableForRequest } from '../ai/ComputerRequest';
 import { JOB_FIRST_TOOL, RESUME_JOB_TOOL } from '../ai/ComputerControlTools';
-import { noteServerTime, serverNow } from '../utils/chatServerClock';
+import { noteServerTime, READINGS_TO_TRUST, serverNow } from '../utils/chatServerClock';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
 import { finalCommand, mentionsResume, mentionsRetry, plainWords, retryCommand, reportsSomeoneElse } from '../ai/ComputerTryAgain';
@@ -502,25 +502,35 @@ describe('an order starts, whatever is on record (their messages of 23 Dec)', ()
     });
 
     it('a second early yes is still early: their own unanswered one between does not make the question seen', () => {
-        const line = { sender: 'bot' as const, message: 'Shall I go on with the laptops', timestamp: 0 };
-        rememberComputerOffer(line, 'dm', toldAt + 10);
-        const asked = (dmEventTs: number) => {
-            const memory = { dmRoomId: 'dm', dmEventTs, conversationHistory: [line, { sender: 'person' as const, message: 'ok', timestamp: 1 }, { sender: 'person' as const, message: 'ok', timestamp: 2 }] };
+        const line = { sender: 'bot' as const, message: 'Shall I go on with the laptops', timestamp: toldAt + 10 };
+        const asked = (dmEventTs: number, question = line) => {
+            const memory = { dmRoomId: 'dm', dmEventTs, conversationHistory: [question, { sender: 'person' as const, message: 'ok', timestamp: 1 }, { sender: 'person' as const, message: 'ok', timestamp: 2 }] };
             return computerRequest(memory as never, '', true).unseenYes;
         };
         expect(asked(toldAt + 9)).toBe(true);
         expect(asked(toldAt + 11)).toBe(false);
+        // the line read back after a restart is another object with the same time: the early yes is early still
+        expect(asked(toldAt + 9, JSON.parse(JSON.stringify(line)))).toBe(true);
     });
 
     it('a line is timed on the chat server’s clock, so a server clock that is ahead refuses no quick yes', () => {
+        const read = (originTs: number, age: number, now: number) => noteServerTime([{ origin_server_ts: originTs, unsigned: { age } }], now);
         expect(serverNow(50_000)).toBe(50_000);
-        // an event of theirs: the chat server said it was 200 ms old when this server, 30 s ahead of it, read it
-        noteServerTime(70_000, 200, 100_200);
+        // an event of theirs: the chat server said it was 200 ms old when this server, 30 s ahead of it, read it. One reading may only be a slow one, so the clock is not set back for it
+        read(70_000, 200, 100_200);
+        expect(serverNow(200_000)).toBe(200_000);
+        for (let i = 1; i < READINGS_TO_TRUST; i++) read(70_000 + i, 200, 100_200 + i);
         expect(serverNow(200_000)).toBe(170_000);
         // a slower one, and one kept for hours: neither moves the reading
-        noteServerTime(80_000, 0, 113_000);
-        noteServerTime(1_000, 0, 9_000_000);
+        read(80_000, 0, 113_000);
+        read(1_000, 0, 9_000_000);
         expect(serverNow(200_000)).toBe(170_000);
+        // a server that is behind the chat server is set forward at once: that times a line later, which only asks again
+        read(120_000, 0, 110_000);
+        expect(serverNow(200_000)).toBe(210_000);
+        // the clock is shared by the tests of this file: enough level readings push these out again
+        for (let i = 0; i < 20; i++) read(1_000, 0, 1_000);
+        expect(serverNow(200_000)).toBe(200_000);
     });
 
     it('a bare yes sent after a question that is no offer is theirs: it starts', async () => {

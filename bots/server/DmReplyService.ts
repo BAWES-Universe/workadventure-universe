@@ -15,7 +15,7 @@ import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
-import { noteDelivered, rememberComputerOffer } from '../ai/ComputerRequest';
+import { rememberComputerOffer } from '../ai/ComputerRequest';
 import { fileIdsInNotes } from '../ai/ComputerFiles';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
@@ -540,7 +540,6 @@ export class DmReplyService extends BaseBehavior {
                 if (said) return;
                 said = true;
                 memory.addMessage(botId, playerId, BRICK_IDEAS_TEXT, 'bot', DM_SPACE_NAME);
-                noteDelivered(memory.getMemory(botId, playerId)?.conversationHistory.at(-1));
             };
             return { text: BRICK_IDEAS_TEXT, media: [], ideas: true, keep };
         }
@@ -555,7 +554,6 @@ export class DmReplyService extends BaseBehavior {
                 if (said) return;
                 said = true;
                 memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
-                noteDelivered(memory.getMemory(botId, playerId)?.conversationHistory.at(-1));
             };
             if (!admin) return { text: BRICK_NOT_MADE_TEXT, media: [], keep: keepAs(BRICK_NOT_MADE_TEXT) };
             try {
@@ -954,7 +952,6 @@ export class DmReplyService extends BaseBehavior {
             if (kept || !replyText) return;
             kept = true;
             memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
-            noteDelivered(memory.getMemory(botId, playerId)?.conversationHistory.at(-1));
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed
@@ -962,7 +959,6 @@ export class DmReplyService extends BaseBehavior {
             if (!eventId || kept) return;
             kept = true;
             memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
-            noteDelivered(memory.getMemory(botId, playerId)?.conversationHistory.at(-1));
         };
 
         // The line folds into its summary as the answer arrives

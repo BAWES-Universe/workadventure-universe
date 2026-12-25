@@ -73,27 +73,19 @@ function asksForWork(command: string): boolean {
 
 // Only the DM delivery callback can tag an offer. Reconstructed history, tool output and pasted text have no tag.
 const deliveredOffers = new WeakMap<ConversationMessage, { room: string; task: string; at: number; answeredBy?: string }>();
-// When each of the Brick's lines first reached their chat: a message sent before a line arrived is no answer to it
-const deliveredAt = new WeakMap<ConversationMessage, number>();
-
-/** A line of the Brick's was sent to their chat. */
-export function noteDelivered(line: ConversationMessage | undefined, at = serverNow()): void {
-    if (line?.sender === 'bot' && !deliveredAt.has(line)) deliveredAt.set(line, at);
-}
-
-/** A line that reached their chat only after they sent the message being answered: they had not seen it. With no delivery on record (a restart) nothing is claimed. */
+/**
+ * A line of the Brick's that reached their chat only after they sent the message being answered: they had not seen it. A line of a direct chat is kept once it was sent, so its
+ * own time says when it arrived, and says it still after a restart.
+ */
 export function unseenByThem(memory: Pick<BotPlayerMemory, 'dmEventTs'> | undefined, line: ConversationMessage | undefined): boolean {
-    const at = line && deliveredAt.get(line);
-    if (at === undefined) return false;
+    if (line?.sender !== 'bot' || !Number.isFinite(line.timestamp)) return false;
     const sent = memory?.dmEventTs;
-    return typeof sent !== 'number' || !Number.isFinite(sent) || sent <= at;
+    return typeof sent !== 'number' || !Number.isFinite(sent) || sent <= serverNow(line.timestamp);
 }
 
 /** `at`: when the offer reached the person's chat (see `serverNow`); only a yes sent after it can accept it. */
 export function rememberComputerOffer(line: ConversationMessage | undefined, room: string | undefined, at = serverNow()): void {
-    if (!room || line?.sender !== 'bot') return;
-    noteDelivered(line, at);
-    if (line.fromReview) return;
+    if (!room || line?.sender !== 'bot' || line.fromReview) return;
     const text = line.message.trim();
     if (/["“”«»`>]|[?؟][\s\S]+[?؟]/.test(text)) return;
     const offer = text.split(/(?:[.!]\s+|\n+)/).at(-1)?.trim() ?? '';
