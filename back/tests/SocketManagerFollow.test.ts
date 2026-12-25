@@ -67,10 +67,12 @@ async function createRoom(): Promise<GameRoom> {
     );
 }
 
-/** Three people standing together: one bubble. */
-async function createBubble(): Promise<{ room: GameRoom; leader: User; first: User; second: User }> {
+/** Three standing together: one bubble. A trip's guide is a bot, so those tests name their leader as one. */
+async function createBubble(
+    leaderUuid = "leader"
+): Promise<{ room: GameRoom; leader: User; first: User; second: User }> {
     const room = await createRoom();
-    const leader = await room.join(createMockUserSocket(), createJoinRoomMessage("leader", 100, 100));
+    const leader = await room.join(createMockUserSocket(), createJoinRoomMessage(leaderUuid, 100, 100));
     const first = await room.join(createMockUserSocket(), createJoinRoomMessage("first", 101, 100));
     const second = await room.join(createMockUserSocket(), createJoinRoomMessage("second", 100, 101));
     expect(leader.group).toBeDefined();
@@ -231,7 +233,7 @@ describe("SocketManager guide trips", () => {
     const stop = (guide: User) => ({ guide: guide.id, tripId: "trip", answer: GuideAnswer.GUIDE_STOP, person: 0 });
 
     async function createTrip() {
-        const bubble = await createBubble();
+        const bubble = await createBubble("bot-leader");
         const stranger = await bubble.room.join(createMockUserSocket(), createJoinRoomMessage("stranger", 900, 900));
         socketManager.handleGuideTripMessage(bubble.room, bubble.leader, trip(bubble.first));
         return { ...bubble, stranger };
@@ -246,6 +248,15 @@ describe("SocketManager guide trips", () => {
                 guideTripMessage: { ...trip(first), guide: leader.id, place: "x".repeat(100) },
             },
         ]);
+    });
+
+    it("takes a trip only from a bot: a person cannot pose as a guide", async () => {
+        const { room, leader, first } = await createBubble();
+
+        socketManager.handleGuideTripMessage(room, leader, trip(first));
+
+        expect(sent(first, "guideTripMessage")).toHaveLength(0);
+        expect(leader.guideTrip).toBeUndefined();
     });
 
     it("drops a message to someone outside the bubble, and a stranger's answer", async () => {

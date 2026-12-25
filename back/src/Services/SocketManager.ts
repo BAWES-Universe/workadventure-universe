@@ -1291,12 +1291,13 @@ export class SocketManager {
     }
 
     /**
-     * How a trip is going, from the one guiding to the one guided. It reaches only someone in the sender's bubble, or
-     * someone this same trip already guides (they may have fallen behind).
+     * How a trip is going, from the one guiding to the one guided. Only a Brick guides: a person's trip would let their
+     * follow request past "Ignore follow requests". It reaches only someone in the sender's bubble, or someone this same
+     * trip already guides (they may have fallen behind).
      */
     handleGuideTripMessage(room: GameRoom, user: User, message: GuideTripMessage) {
         const person = room.getUserById(message.person);
-        if (!person || person === user) {
+        if (!isBot(user) || !person || person === user) {
             return;
         }
         const sameTrip = user.guideTrip?.person === person.id && user.guideTrip.tripId === message.tripId;
