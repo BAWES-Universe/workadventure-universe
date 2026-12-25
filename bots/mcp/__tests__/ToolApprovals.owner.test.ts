@@ -231,7 +231,24 @@ describe('an Ask on an App shared on a map Brick', () => {
         expect(s.said).toContainEqual({ room: ROOM, text: ENDED });
     });
 
-    it('gives nothing back when the check cannot be made, and tells the asker of a card Orbit closed', async () => {
+    const UNCHECKED = 'I can’t check that App right now, so I can’t pass anything on about that request.';
+
+    it('gives nothing back when the check cannot be made, without telling the asker they lost the App', async () => {
+        const s = setup();
+        await s.propose();
+        s.run.mockImplementation(async () => {
+            s.appUse.mockResolvedValue({ allowed: false, reason: 'unavailable' });
+            return [{ type: 'text', text: 'Sent' }];
+        });
+        await s.tap('approve');
+        await settle();
+        await settle();
+        expect(s.followUp).not.toHaveBeenCalled();
+        expect(s.said).toContainEqual({ room: ROOM, text: UNCHECKED });
+        expect(s.said).not.toContainEqual({ room: ROOM, text: ENDED });
+    });
+
+    it('runs nothing when the check cannot be made, also for a card Orbit closed', async () => {
         const s = setup();
         await s.propose();
         s.appUse.mockRejectedValue(new Error('down'));
@@ -241,7 +258,7 @@ describe('an Ask on an App shared on a map Brick', () => {
         await settle();
         expect(s.run).not.toHaveBeenCalled();
         expect(s.followUp).not.toHaveBeenCalled();
-        expect(s.said).toContainEqual({ room: ROOM, text: ENDED });
+        expect(s.said).toContainEqual({ room: ROOM, text: UNCHECKED });
     });
 
     it('takes what came back to the own chat of someone who asked in a bubble, and says so to them alone', async () => {

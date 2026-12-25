@@ -255,6 +255,8 @@ const OWNER_ONLY_ACCOUNTS_RESULT = { error: 'Only people with an account can do 
 const OWNER_SAID_NO = 'The owner said no, so nothing was done.';
 const OWNER_NO_ANSWER = 'The owner did not answer in time, so nothing was done. You can ask me again.';
 const ASK_ENDED_LINE = 'You can’t use that App here any more, so I can’t pass anything on about that request.';
+// The check could not be made (Orbit not reached, or Apps paused): nothing is passed on, and nobody is told they lost the App
+const ASK_UNCHECKED_LINE = 'I can’t check that App right now, so I can’t pass anything on about that request.';
 
 /** The same, in a bubble: the line everyone reads is the bot's whole reply, and nothing from the card goes in it. */
 const WAITING_NEARBY_RESULT = {
@@ -569,18 +571,20 @@ export class ToolApprovals {
 
     /**
      * Whether the person a card was asked for may still ask this owner for this App, read afresh: their role, or who the App is
-     * shared with, can change while the card waits or while it runs. A check that cannot be made is not passed.
+     * shared with, can change while the card waits or while it runs. Null when they may; else the line they are told, which only
+     * says they lost the App when Orbit said so. A check that cannot be made is not passed.
      */
-    private async askerStillMay(card: Card): Promise<boolean> {
-        if (!card.asker) return true;
+    private async askerEndedLine(card: Card): Promise<string | null> {
+        if (!card.asker) return null;
         const { connectionRef, heading } = card.facts.action;
-        if (!this.deps.appUse || !connectionRef) return false;
+        if (!this.deps.appUse || !connectionRef) return ASK_ENDED_LINE;
         try {
             const use = await this.deps.appUse(card.botId, connectionRef, { requesterKey: card.asker.person.uuid, callId: randomKey(), heading });
-            return use.allowed && use.askOwner?.ownerUuid === card.person.uuid;
+            if (!use.allowed && (use.reason === 'unavailable' || use.reason === 'paused')) return ASK_UNCHECKED_LINE;
+            return use.allowed && use.askOwner?.ownerUuid === card.person.uuid ? null : ASK_ENDED_LINE;
         } catch (error) {
             console.warn(`[ToolApprovals] Could not check who asked for ${card.facts.action.id}:`, errorText(error));
-            return false;
+            return ASK_UNCHECKED_LINE;
         }
     }
 
@@ -946,7 +950,8 @@ export class ToolApprovals {
                 // Nobody started it in time (or another dispatcher did): the card shows what it is now
                 if (claim.action) await this.redrawFor(id, card, claim.action);
                 // Orbit closed it because the person it was for may no longer ask: they are told, not left waiting
-                if (claim.action?.status === 'closed' && !(await this.askerStillMay(card))) await this.tellAsker(card, ASK_ENDED_LINE);
+                const ended = claim.action?.status === 'closed' ? await this.askerEndedLine(card) : null;
+                if (ended) await this.tellAsker(card, ended);
                 return;
             }
             const action = claim.action;
@@ -982,7 +987,8 @@ export class ToolApprovals {
             }
 
             // The tool runs as the owner, so whoever they said yes to is checked here too, as the very last thing before it
-            if (!(await this.askerStillMay(card))) return void (await finish('notSent', { result: ASK_ENDED_LINE }, 'failed'));
+            const ended = await this.askerEndedLine(card);
+            if (ended) return void (await finish('notSent', { result: ended }, 'failed'));
 
             started = true;
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
@@ -1120,7 +1126,8 @@ export class ToolApprovals {
             const { person, roomId, tell } = card.asker;
             if (!tell) return;
             // Checked once more before anything of the run goes back: someone who may no longer ask hears only that
-            if (!(await this.askerStillMay(card))) return void (await this.tellAsker(card, ASK_ENDED_LINE));
+            const ended = await this.askerEndedLine(card);
+            if (ended) return void (await this.tellAsker(card, ended));
             const theirs: Outcome = { ...outcome, roomId, person, byOwner: true };
             if (person.playerId === undefined) return void (await this.deps.followUp?.(theirs).catch(() => undefined));
             // In a bubble the line is private but says no more than how it ended: what came back goes to their own chat, when they have one
