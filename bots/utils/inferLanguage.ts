@@ -1,6 +1,12 @@
 export type NoteLanguage = 'en' | 'ar' | 'ca' | 'de' | 'es' | 'fr' | 'it' | 'ja' | 'ko' | 'nl' | 'pt' | 'zh';
 
-/** Frequent short words per Latin-script language. A message needs at least one to count. */
+/**
+ * Letters Persian or Urdu write and Arabic does not (ی ک ے ٹ ڈ ڑ ں): text with one is not Arabic, and which of the two it is isn't
+ * guessed. چ and گ are not here: Gulf Arabic writes them.
+ */
+export const PERSIAN_URDU_LETTERS = /[\u06CC\u06A9\u06D2\u0679\u0688\u0691\u06BA]/;
+
+/** Frequent short words per Latin-script language. A message needs two different ones to count: one is too often another language's. */
 const COMMON_WORDS: Record<'en' | 'ca' | 'de' | 'es' | 'fr' | 'it' | 'nl' | 'pt', string[]> = {
     en: ['the', 'and', 'you', 'are', 'is', 'what', 'where', 'how', 'hello', 'hi', 'hey', 'please', 'thanks', 'can', 'do', 'my', 'me', 'i', 'it', 'this', 'there', 'around', 'yes', 'no'],
     ca: ['hola', 'bon', 'dia', 'gràcies', 'amb', 'per', 'i', 'el', 'els', 'què', 'ets', 'estàs', 'molt', 'si', 'jo', 'tu', 'aquí', 'ara', 'com', 'on', 'puc'],
@@ -24,32 +30,22 @@ const TELLTALE_LETTERS: Array<[RegExp, keyof typeof COMMON_WORDS]> = [
 /** Recognition hints must not turn an unknown message into evidence of English. */
 export function inferLanguage(text: string): NoteLanguage | undefined {
     const sample = (text || '').slice(0, 500);
-    if (/[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/.test(sample)) return 'ar';
+    if (/[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/.test(sample)) return PERSIAN_URDU_LETTERS.test(sample) ? undefined : 'ar';
     if (/[぀-ヿ]/.test(sample)) return 'ja';
     if (/[가-힯ᄀ-ᇿ]/.test(sample)) return 'ko';
     if (/[一-鿿]/.test(sample)) return 'zh';
 
-    const words = sample.toLowerCase().match(/[\p{L}·']+/gu) ?? [];
+    const words = new Set(sample.toLowerCase().match(/[\p{L}·']+/gu) ?? []);
     const scores = new Map<keyof typeof COMMON_WORDS, number>();
     for (const [language, list] of Object.entries(COMMON_WORDS) as Array<[keyof typeof COMMON_WORDS, string[]]>) {
-        const set = new Set(list);
-        scores.set(language, words.filter((word) => set.has(word)).length);
+        const matched = list.filter((word) => words.has(word)).length;
+        if (matched > 1) scores.set(language, matched);
     }
+    // A telltale letter only weighs between languages the words already point to
     for (const [pattern, language] of TELLTALE_LETTERS) {
-        if (pattern.test(sample)) scores.set(language, (scores.get(language) ?? 0) + 2);
+        const score = scores.get(language);
+        if (score !== undefined && pattern.test(sample)) scores.set(language, score + 2);
     }
-    let best: keyof typeof COMMON_WORDS = 'en';
-    let bestScore = scores.get('en') ?? 0;
-    let tie = false;
-    for (const [language, score] of scores) {
-        if (language === 'en') continue;
-        if (score > bestScore) {
-            best = language;
-            bestScore = score;
-            tie = false;
-        } else if (score === bestScore && score > 0) {
-            tie = true;
-        }
-    }
-    return tie || bestScore === 0 ? undefined : best;
+    const [first, second] = [...scores].sort((a, b) => b[1] - a[1]);
+    return first && first[1] !== second?.[1] ? first[0] : undefined;
 }
