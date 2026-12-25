@@ -1,0 +1,356 @@
+/**
+ * A Brick on its owner's own website, on the bot server: the replies visitors get there, and "Talk to a person".
+ *
+ * A visitor has no account and no game token; their browser holds a token only Orbit can read. Orbit keeps the chat, the
+ * files and the limits. This service asks Orbit before a model runs, runs it with no tool and nothing of the owner's beyond
+ * what Orbit hands over for visitors, reports what it took as the owner's usage, and hands a request for a person to the
+ * owner's own chat with their Brick, saying "received" only once it is there.
+ */
+import { randomUUID } from 'node:crypto';
+import { availableParallelism } from 'node:os';
+import { AIProviderRegistry } from '../ai/AIProviderRegistry';
+import { readBotLimits, type AIProviderConfig } from '../ai/types';
+import { priceMetadata } from '../ai/pricing/ledger';
+import { hideSecrets } from './hideSecretsInChat';
+import { GUEST_REPLY_CEILING_MS } from './GuestBrickService';
+import type { AdminApiService, WebsiteClaim, WebsiteDelivery, WebsiteTurnClaimed } from './AdminApiService';
+import { missedText, type AttachedFile, type ComputerSpoke } from './ComputerReports';
+
+/** What a visitor's bubble sends for one reply. */
+export interface WebsiteAsk {
+    key: string;
+    token: string;
+    turnId: string;
+    message: string;
+    files: string[];
+    /** The address the request came from: Orbit counts limits against it (kept there only as a keyed hash). */
+    ip: string;
+}
+
+export interface WebsiteHandoffAsk {
+    key: string;
+    token: string;
+    requestId: string;
+    question: string;
+    email: string;
+    includeChat: boolean;
+    files: string[];
+    ip: string;
+}
+
+/** What the bubble is answered: an HTTP status and its body. */
+export interface WebsiteAnswer {
+    status: number;
+    body: Record<string, unknown>;
+}
+
+/** Says something in the owner's own chat with their Brick; null where direct messages are off on this server. */
+export type WebsiteSay = (botId: string, matrixUserId: string, text: string, transactionId: string, extra?: { files?: AttachedFile[] }) => Promise<ComputerSpoke>;
+
+export interface WebsiteBrickDeps {
+    say: WebsiteSay | null;
+    /** The text every bot reads for files, from bytes already in hand, and the pictures for a model that sees them. */
+    readFiles(text: string, files: { url: string; type: string; bytes: ArrayBuffer }[], readChars: number): Promise<{ text: string; images: string[] }>;
+    providers?: Pick<AIProviderRegistry, 'getOrCreateProvider'>;
+    clock?: () => Date;
+    /** How many visitors' turns with files this server takes at once; one more is "busy", never queued. */
+    uploadsAtOnce?: number;
+}
+
+type Orbit = Pick<
+    AdminApiService,
+    'claimWebsiteTurn' | 'finishWebsiteTurn' | 'askWebsitePerson' | 'reportWebsiteDelivery' | 'websiteFile' | 'websiteOutbox' | 'keepWebsiteOwnerTold' | 'trackAIUsage'
+>;
+
+const AI_FAILED = 'The AI did not answer';
+/** The most of each thing kept to be told again, while Orbit cannot be told: replies to close, usage to record, files already in a chat. */
+const UNCLOSED_MAX = 500;
+const FAILED: WebsiteAnswer = { status: 502, body: { error: 'Could not answer just now' } };
+
+type ReplyResult = { failed: boolean; text: string; called: boolean; attempt?: string };
+type UsageReport = Parameters<AdminApiService['trackAIUsage']>[0];
+
+/** Sets one entry and drops the oldest past the bound. */
+function keepBounded<T>(map: Map<string, T>, key: string, value: T): void {
+    map.set(key, value);
+    if (map.size > UNCLOSED_MAX) map.delete(map.keys().next().value!);
+}
+
+export class WebsiteBrickService {
+    private withUploads = 0;
+    private readonly uploadsAtOnce: number;
+    private readonly providers: Pick<AIProviderRegistry, 'getOrCreateProvider'>;
+    private readonly clock: () => Date;
+    private timer: ReturnType<typeof setInterval> | undefined;
+    private ticking = false;
+    /** What came of replies Orbit could not be told about yet, by attempt: closing one twice changes nothing there. */
+    private readonly unclosed = new Map<string, { turnId: string; result: ReplyResult }>();
+    /** Usage Orbit did not acknowledge, under the report's own id: Orbit records one id once, however often it is sent. */
+    private readonly unreported = new Map<string, UsageReport>();
+    /** The files of a request already in the owner's chat, by request, so another try neither fetches nor misses them. */
+    private readonly arrived = new Map<string, Set<string>>();
+
+    constructor(
+        private readonly admin: Orbit,
+        private readonly deps: WebsiteBrickDeps
+    ) {
+        this.providers = deps.providers ?? new AIProviderRegistry();
+        this.clock = deps.clock ?? (() => new Date());
+        this.uploadsAtOnce = Math.max(1, deps.uploadsAtOnce ?? Math.max(4, 2 * availableParallelism()));
+    }
+
+    async reply(ask: WebsiteAsk): Promise<WebsiteAnswer> {
+        const uploads = ask.files.length > 0;
+        if (uploads && this.withUploads >= this.uploadsAtOnce) return { status: 200, body: { busy: true } };
+        if (uploads) this.withUploads++;
+        try {
+            return await this.turn(ask);
+        } finally {
+            if (uploads) this.withUploads--;
+        }
+    }
+
+    private async turn(ask: WebsiteAsk): Promise<WebsiteAnswer> {
+        let claim: WebsiteClaim;
+        try {
+            claim = await this.admin.claimWebsiteTurn(ask);
+        } catch (error) {
+            console.warn('[WebsiteBrick] Could not ask Orbit:', error instanceof Error ? error.message : error);
+            return FAILED;
+        }
+        // Orbit turned the request down (the chat is gone, files are off): its own answer goes back as it is
+        if ('refused' in claim) return claim.refused;
+        const answer = claim.claim;
+        if (answer.allowed === false) {
+            if ('limit' in answer) return { status: 200, body: { limit: answer.limit } };
+            if ('answered' in answer) return { status: 200, body: { reply: answer.answered } };
+            return { status: 200, body: { busy: true } };
+        }
+        let called = false;
+        // Names this attempt at the try, so a late close of an earlier one never closes this one
+        const attempt = answer.attempt ? { attempt: answer.attempt } : {};
+        try {
+            const reply = await this.generate(answer, () => (called = true));
+            await this.close(answer.turnId, { failed: false, text: reply, called, ...attempt });
+            return { status: 200, body: { reply } };
+        } catch (error) {
+            console.warn('[WebsiteBrick] The reply failed:', error instanceof Error ? error.message : error);
+            // The visitor can send the same try again. It stops counting only if the AI was never called
+            await this.close(answer.turnId, { failed: true, text: '', called, ...attempt });
+            return FAILED;
+        }
+    }
+
+    private async close(turnId: string, result: ReplyResult): Promise<void> {
+        if ((await this.admin.finishWebsiteTurn(turnId, result)) !== false) return;
+        keepBounded(this.unclosed, result.attempt ?? turnId, { turnId, result });
+    }
+
+    /** One report; kept to be sent again, under the same id, until Orbit says it has it. */
+    private async record(report: UsageReport): Promise<void> {
+        if ((await this.admin.trackAIUsage(report)) === false) keepBounded(this.unreported, report.eventId!, report);
+    }
+
+    /** What Orbit could not be told: the next round tries again, and one that keeps failing goes to the back, behind the others. */
+    private async retry<T>(waiting: Map<string, T>, send: (one: T) => Promise<boolean | void>): Promise<void> {
+        for (const [id, one] of [...waiting]) {
+            const told = await send(one);
+            waiting.delete(id);
+            if (told === false) {
+                waiting.set(id, one);
+                return;
+            }
+        }
+    }
+
+    private async generate(claim: WebsiteTurnClaimed, calling: () => void): Promise<string> {
+        const { credentials } = claim;
+        const limits = readBotLimits(credentials.limits);
+        const config = {
+            ...credentials,
+            maxTokens: typeof credentials.maxTokens === 'number' ? credentials.maxTokens : limits.replyTokens,
+            settings: { ...(credentials.settings ?? {}), timeout: Math.min(limits.waitSeconds * 1000, GUEST_REPLY_CEILING_MS) },
+            limits,
+            // A person's own key is called through the address guard unless Orbit says they did not type its address
+            ...(credentials.source === 'own-key' ? { ownKey: { addressTyped: credentials.keyAddressTyped !== false } } : {}),
+        } as unknown as AIProviderConfig;
+
+        let message = claim.message;
+        let images: string[] = [];
+        if (claim.files.length > 0) {
+            const files: { url: string; type: string; bytes: ArrayBuffer }[] = [];
+            for (const file of claim.files) {
+                const bytes = await this.admin.websiteFile(file.id);
+                if (!bytes) throw new Error('A file of this message is gone');
+                files.push({
+                    // A name for the reader only: nothing is ever fetched from it
+                    url: `https://website-file.invalid/${file.id}/${encodeURIComponent(file.name)}`,
+                    type: file.type,
+                    bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+                });
+            }
+            const read = await this.deps.readFiles(message, files, limits.readChars);
+            message = read.text;
+            images = read.images;
+        }
+
+        const before = claim.history.map((line) => `${line.from === 'visitor' ? 'Visitor' : 'You'}: ${line.text}`).join('\n');
+        const turn = before ? `The chat so far:\n${before}\n\nThe visitor now writes:\n${message}` : message;
+        const sentAt = this.clock();
+        const provider = this.providers.getOrCreateProvider(config);
+        if (!provider.isReady()) throw new Error(AI_FAILED);
+        // The owner pays, from their allowance or their own key, so the usage of every call is theirs, answered or not.
+        // Told before the turn is closed, so the next claim already sees it.
+        const report = (
+            used: { tokensUsed: number; latency: number; failed: boolean },
+            metadata: Parameters<typeof priceMetadata>[1]
+        ) => {
+            const priced = priceMetadata(config, metadata, sentAt);
+            return this.record({
+                eventId: `web:${randomUUID()}`,
+                timestamp: this.clock().toISOString(),
+                botId: claim.botId,
+                providerId: credentials.providerId,
+                tokensUsed: used.tokensUsed,
+                latency: used.latency,
+                price: {
+                    ...priced.usage,
+                    costMicros: priced.cost.micros,
+                    costBasis: priced.cost.basis,
+                    priceSource: priced.cost.source,
+                    priceVersion: priced.cost.version,
+                },
+                channel: 'website',
+                userId: claim.usageUserId,
+                isGuest: false,
+                ...(used.failed ? { error: true } : {}),
+            });
+        };
+        calling();
+        // One deadline for the whole call: a provider's own timer can stop at the headers and leave the answer's body unbounded
+        const deadline = new AbortController();
+        const timer = setTimeout(() => deadline.abort(), (config.settings as { timeout: number }).timeout);
+        const late = new Promise<never>((_, reject) => deadline.signal.addEventListener('abort', () => reject(new Error(AI_FAILED))));
+        let response;
+        try {
+            response = await Promise.race([
+                images.length
+                    ? provider.generate(claim.system, turn, config, undefined, deadline.signal, images)
+                    : provider.generate(claim.system, turn, config, undefined, deadline.signal),
+                late,
+            ]);
+        } catch (error) {
+            // A call that ran out of time may still have been billed: it is kept with its cost not known, never as free
+            await report({ tokensUsed: 0, latency: this.clock().getTime() - sentAt.getTime(), failed: true }, {});
+            throw error;
+        } finally {
+            clearTimeout(timer);
+        }
+        const failed = Boolean(response.error) || !response.content?.trim();
+        await report(
+            { tokensUsed: response.tokensUsed, latency: response.latency, failed },
+            {
+                tokensUsed: response.tokensUsed,
+                promptTokens: response.usage?.promptTokens,
+                completionTokens: response.usage?.completionTokens,
+                cachedPromptTokens: response.usage?.cachedPromptTokens,
+                cacheWriteTokens: response.usage?.cacheWriteTokens,
+                reasoningTokens: response.usage?.reasoningTokens,
+                costUsd: response.usage?.costUsd,
+                error: response.error,
+            }
+        );
+        // What a visitor reads is cleaned like any chat: no part of a key, token or login code
+        const said = failed ? '' : hideSecrets(response.content).trim();
+        if (!said) throw new Error(AI_FAILED);
+        return said;
+    }
+
+    /** "Talk to a person": Orbit records the request once, and it is received only when the owner's chat has it. */
+    async handoff(ask: WebsiteHandoffAsk): Promise<WebsiteAnswer> {
+        let answer;
+        try {
+            answer = await this.admin.askWebsitePerson(ask);
+        } catch (error) {
+            console.warn('[WebsiteBrick] Could not ask Orbit:', error instanceof Error ? error.message : error);
+            // Orbit may have recorded it: the bubble says it is not sure, and asks again with the same request
+            return { status: 502, body: { state: 'pending' } };
+        }
+        if ('refused' in answer) return answer.refused;
+        if (answer.handoff.state !== 'deliver') return { status: 200, body: { state: answer.handoff.state } };
+        return { status: 200, body: { state: await this.deliver(answer.handoff.delivery) } };
+    }
+
+    private async deliver(delivery: WebsiteDelivery): Promise<'received' | 'refused' | 'pending'> {
+        let outcome: 'sent' | 'refused' | 'unsure';
+        let eventId: string | undefined;
+        if (!this.deps.say) outcome = 'refused';
+        else {
+            const there = this.arrived.get(delivery.requestId) ?? new Set<string>();
+            const spoke = await this.deps.say(delivery.botId, delivery.matrixUserId, delivery.text, delivery.transactionId, {
+                files: delivery.files
+                    .filter((file) => !there.has(file.id))
+                    .map((file) => ({
+                        id: file.id,
+                        name: file.name,
+                        mime: file.type,
+                        bytes: 0,
+                        load: () => this.admin.websiteFile(file.id),
+                        delivered: async () => {
+                            keepBounded(this.arrived, delivery.requestId, there.add(file.id));
+                        },
+                    })),
+            });
+            if (spoke.ok === true) {
+                // A file that may still go is tried again with the same ids, so nothing already there goes twice
+                const missed = spoke.files?.missed ?? [];
+                outcome = missed.some((file) => file.again) ? 'unsure' : 'sent';
+                eventId = spoke.eventId;
+                // One that will never go is said once, so the owner knows something of the request is not there
+                if (outcome === 'sent' && missed.length > 0) {
+                    const noted = await this.deps.say(delivery.botId, delivery.matrixUserId, missedText(missed, false), `${delivery.transactionId}:missed`);
+                    if (noted.ok === false && noted.reason === 'unsure') outcome = 'unsure';
+                }
+            } else outcome = spoke.reason === 'unsure' ? 'unsure' : 'refused';
+        }
+        try {
+            await this.admin.reportWebsiteDelivery(delivery.requestId, { outcome, ...(eventId ? { eventId } : {}) });
+        } catch (error) {
+            console.warn('[WebsiteBrick] Could not tell Orbit what became of a request:', error instanceof Error ? error.message : error);
+            // Not kept yet: asked again, the same message under the same id is the one already there
+            return 'pending';
+        }
+        if (outcome !== 'unsure') this.arrived.delete(delivery.requestId);
+        return outcome === 'sent' ? 'received' : outcome === 'refused' ? 'refused' : 'pending';
+    }
+
+    /** What is still to be said: requests whose first send never finished, and owners whose extra replies were added. */
+    async tick(): Promise<void> {
+        if (this.ticking) return;
+        this.ticking = true;
+        try {
+            await this.retry(this.unreported, (report) => this.admin.trackAIUsage(report));
+            await this.retry(this.unclosed, ({ turnId, result }) => this.admin.finishWebsiteTurn(turnId, result));
+            if (!this.deps.say) return;
+            const outbox = await this.admin.websiteOutbox();
+            for (const delivery of outbox.handoffs) await this.deliver(delivery);
+            for (const note of outbox.told) {
+                const spoke = await this.deps.say(note.botId, note.matrixUserId, note.text, note.transactionId);
+                if (spoke.ok === true || (spoke.ok === false && (spoke.reason === 'refused' || spoke.reason === 'not_allowed'))) await this.admin.keepWebsiteOwnerTold(note.botId);
+            }
+        } catch (error) {
+            console.warn('[WebsiteBrick] Could not send what is waiting:', error instanceof Error ? error.message : error);
+        } finally {
+            this.ticking = false;
+        }
+    }
+
+    start(everyMs: number): void {
+        this.timer = setInterval(() => void this.tick(), everyMs);
+        this.timer.unref?.();
+    }
+
+    stop(): void {
+        if (this.timer) clearInterval(this.timer);
+    }
+}
