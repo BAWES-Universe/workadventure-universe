@@ -148,7 +148,7 @@ describe("AIService – why a reply on a person's own key failed", () => {
 
     it.each([
         [401, "key_turned_down"],
-        [403, "key_turned_down"],
+        [403, "request_blocked"],
         [402, "out_of_credit"],
         [404, "model_not_found"],
         [400, "model_refused"],

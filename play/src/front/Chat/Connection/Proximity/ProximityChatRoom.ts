@@ -55,8 +55,16 @@ import {
     type BotVoiceDraft,
     type SpokenLine,
 } from "../../Bots/BotVoiceDraft";
-import { msUntilStale, parseBotSteps, stoppedIfStale, workKindOf, type BotSteps } from "../../Bots/BotSteps";
-import { forgetBotFeelings, setBotMood, setBotWork, WAVE_MOOD } from "../../Bots/BotMood";
+import { msUntilStale, parseBotSteps, stoppedIfStale, type BotSteps } from "../../Bots/BotSteps";
+import {
+    clearBotWork,
+    cutBotSpeech,
+    finishBotReply,
+    forgetBotFeelings,
+    noteBotError,
+    noteBotSteps,
+    WAVE_MOOD,
+} from "../../Bots/BotMood";
 import { isVoiceBotUser, voiceBotCount } from "../../Bots/TwoVoiceBots";
 import { gameManager } from "../../../Phaser/Game/GameManager";
 import { availabilityStatusStore, requestedCameraState, requestedMicrophoneState } from "../../../Stores/MediaStore";
@@ -360,6 +368,8 @@ export class ProximityChatRoom implements ChatRoom {
     readonly voiceWordsForComposer = new Subject<string>();
     // Expiry timers of the typing entries, by spaceUserId of the sender
     private typingExpiryTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
+    // Set only while `quoting` runs: the reply the composer took before an upload
+    private heldReply: { message: ChatMessage | undefined } | undefined;
     private spaceStreamMessageSubscription: Subscription | undefined;
     // Active stream messages by responseId — updated incrementally as tokens arrive
     private streamMessages: Map<string, ProximityChatMessage> = new Map();
@@ -685,7 +695,11 @@ export class ProximityChatRoom implements ChatRoom {
         }
 
         // A reply quotes the message picked in this chat, then the composer stops replying to it.
-        const quotedMessage = broadcast ? this.takeMessageToReplyTo() : undefined;
+        const quotedMessage = broadcast
+            ? this.heldReply
+                ? this.heldReply.message
+                : this.takeMessageToReplyTo()
+            : undefined;
 
         // Create message. Its id goes to the others too, so reactions and replies can point at it.
         const newMessage = new ProximityChatMessage(
@@ -1018,10 +1032,23 @@ export class ProximityChatRoom implements ChatRoom {
     }
 
     /**
+     * Sends with a reply the composer took before an upload: that one is quoted (or none), whatever is picked by now.
+     * `send` runs at once.
+     */
+    quoting(reply: ChatMessage | undefined, send: () => void): void {
+        this.heldReply = { message: reply };
+        try {
+            send();
+        } finally {
+            this.heldReply = undefined;
+        }
+    }
+
+    /**
      * The message the composer is replying to, when it is one of this chat's, and stops replying to it. A reply picked
      * in another chat stays for that chat.
      */
-    private takeMessageToReplyTo(): ChatMessage | undefined {
+    takeMessageToReplyTo(): ChatMessage | undefined {
         const selected = get(selectedChatMessageToReply);
         if (!selected || this.messages.get(selected.id) !== selected) return undefined;
         selectedChatMessageToReply.set(null);
@@ -1093,7 +1120,7 @@ export class ProximityChatRoom implements ChatRoom {
         // The emoji beside the bot's Woka while it works (#1667): only this nearby chat's steps line drives it
         // A line left "working" for over an hour is stopped (it is drawn so), so the emoji ends with it
         const checked = stoppedIfStale(steps, Date.now());
-        setBotWork(senderId, workKindOf(checked.steps));
+        noteBotSteps(senderId, responseId, checked.steps);
         this.workReplyOf.set(senderId, responseId);
         const earlier = this.staleWorkTimers.get(responseId);
         if (earlier) clearTimeout(earlier);
@@ -1104,7 +1131,7 @@ export class ProximityChatRoom implements ChatRoom {
                 responseId,
                 setTimeout(() => {
                     this.staleWorkTimers.delete(responseId);
-                    if (this.workReplyOf.get(senderId) === responseId) setBotWork(senderId, undefined);
+                    if (this.workReplyOf.get(senderId) === responseId) clearBotWork(senderId);
                 }, wait)
             );
         }
@@ -1144,11 +1171,21 @@ export class ProximityChatRoom implements ChatRoom {
         this.workReplyOf.clear();
     }
 
-    /** How a bot feels as it says its reply (#1667), or nothing when the reply came without a mood. */
+    /**
+     * How a bot feels as it says its reply (#1667), or nothing when the reply came without a mood. Its tile also plays
+     * what fits the reply once (Living Bricks), from the steps line and the person's mood on the reply.
+     */
     private showBotMood(senderId: string, mood: string | undefined): void {
         const spaceUser = this.users?.get(senderId);
         if (!spaceUser || !isBotUser(spaceUser)) return;
-        setBotMood(senderId, mood);
+        finishBotReply(senderId, mood);
+    }
+
+    /** A bot's reply ended in an error: its tile looks concerned, once. */
+    private showBotError(senderId: string): void {
+        const spaceUser = this.users?.get(senderId);
+        if (!spaceUser || !isBotUser(spaceUser)) return;
+        noteBotError(senderId);
     }
 
     /**
@@ -1157,7 +1194,11 @@ export class ProximityChatRoom implements ChatRoom {
      */
     private markStoppedBySpeech(sender: string, responseId: string): void {
         const reply = this.botReplies.get(responseId);
-        if (reply && reply.sender === sender) reply.message.stoppedBySpeech.set(true);
+        if (reply && reply.sender === sender) {
+            reply.message.stoppedBySpeech.set(true);
+            // The Brick's tile ends its speaking pose at once
+            cutBotSpeech(sender);
+        }
     }
 
     /**
@@ -2145,6 +2186,7 @@ export class ProximityChatRoom implements ChatRoom {
                 }
                 // Whether a reply is being heard is for its Stop speaking button (see VoiceBots): the chat has nothing to add
                 if (stream.speaking !== undefined) return;
+                if (stream.isError) this.showBotError(event.sender);
                 // A wave comes with no words: the bot's answer to "stop" is its box, not a line (#1670)
                 if (
                     stream.isFinal &&

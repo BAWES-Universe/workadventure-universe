@@ -13,6 +13,7 @@ import { BotBusyError, BotUnavailableError } from '../utils/summonErrors';
 
 const SESSION = `orb_sess_v2_${'a'.repeat(64)}`;
 const SECRET_KEY = 'test-secret-key';
+const TEST_TOKEN = 't'.repeat(32);
 const GAME_TOKEN = jwt.sign({ identifier: 'guest-uuid' }, SECRET_KEY, { expiresIn: '1h' });
 
 const botManager = {
@@ -290,6 +291,10 @@ describe('bot server control routes', () => {
         ['DELETE', '/api/bots/conversations/cleanup', undefined],
         ['POST', '/api/bots/improve/cycle', {}],
         ['POST', '/api/bots/metrics', { metrics: [] }],
+        ['POST', '/api/test/run', { botId: 'b1' }],
+        ['POST', '/api/test/conversation', { botId: 'b1', messages: ['hi'] }],
+        ['GET', '/api/test/status', undefined],
+        ['GET', '/api/debug/env', undefined],
     ])('keeps operator tool %s %s from people, even bot managers', async (method, path, body) => {
         process.env.BOT_SERVICE_TOKEN = 'service-secret';
         expect((await call(method, path, body)).status).toBe(403);
@@ -302,6 +307,67 @@ describe('bot server control routes', () => {
         process.env.BOT_SERVICE_TOKEN = 'service-secret';
         const response = await call('POST', '/api/bots/metrics', { metrics: [] }, { 'x-bot-service-token': 'service-secret' });
         expect(response.status).not.toBe(403);
+    });
+
+    it.each([
+        ['POST', '/api/test/run', { botId: 'b1' }],
+        ['POST', '/api/test/conversation', { botId: 'b1', messages: ['hi'] }],
+        ['GET', '/api/test/status', undefined],
+    ])('takes the test token on %s %s', async (method, path, body) => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'service-secret');
+        vi.stubEnv('BOT_TEST_TOKEN', TEST_TOKEN);
+        expect((await call(method, path, body, { 'x-bot-service-token': TEST_TOKEN })).status).not.toBe(403);
+        vi.unstubAllEnvs();
+    });
+
+    it('ignores a test token under 32 characters', async () => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'service-secret');
+        vi.stubEnv('BOT_TEST_TOKEN', 't'.repeat(31));
+        const headers = { 'x-bot-service-token': 't'.repeat(31) };
+        expect((await call('GET', '/api/test/status', undefined, headers)).status).toBe(403);
+        vi.unstubAllEnvs();
+    });
+
+    it.each([
+        ['GET', '/api/debug/env', undefined],
+        ['GET', '/api/bots', undefined],
+        ['POST', '/api/bots/metrics', { metrics: [] }],
+    ])('does not take the test token on %s %s', async (method, path, body) => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'service-secret');
+        vi.stubEnv('BOT_TEST_TOKEN', TEST_TOKEN);
+        expect((await call(method, path, body, { 'x-bot-service-token': TEST_TOKEN })).status).toBe(403);
+        vi.unstubAllEnvs();
+    });
+});
+
+describe('movement routes (dev only)', () => {
+    let movement: Server;
+    let url: string;
+
+    beforeAll(async () => {
+        vi.stubEnv('ENABLE_MOVEMENT_LOGGING', 'true');
+        const api = new BotAPI(botManager as never, adminApiService as never, {} as never);
+        api.start(0);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        movement = (api as any).server;
+        await new Promise<void>((resolve) => (movement.listening ? resolve() : movement.once('listening', resolve)));
+        url = `http://127.0.0.1:${(movement.address() as AddressInfo).port}/dev/movement`;
+    });
+
+    afterAll(async () => {
+        vi.unstubAllEnvs();
+        await new Promise<void>((resolve) => movement.close(() => resolve()));
+    });
+
+    it.each(['/test', '/logs', '/analyze/b1', '/summary'])('asks for the operator token on %s', async (path) => {
+        process.env.BOT_SERVICE_TOKEN = 'service-secret';
+        expect((await fetch(`${url}${path}`)).status).toBe(403);
+        expect((await fetch(`${url}${path}`, { headers: { 'x-bot-service-token': 'wrong' } })).status).toBe(403);
+        expect((await fetch(`${url}${path}`, { headers: { 'x-bot-service-token': 'service-secret' } })).status).not.toBe(403);
+        process.env.BOT_TEST_TOKEN = TEST_TOKEN;
+        expect((await fetch(`${url}${path}`, { headers: { 'x-bot-service-token': TEST_TOKEN } })).status).not.toBe(403);
+        delete process.env.BOT_TEST_TOKEN;
+        expect((await fetch(`${url}${path}`, { headers: { 'x-bot-service-token': TEST_TOKEN } })).status).toBe(403);
     });
 });
 
