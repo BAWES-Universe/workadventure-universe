@@ -31,10 +31,10 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
 vi.mock("../BrickChat", () => ({ openBrickChat: game.open }));
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
 
-import { loadLocale } from "../../../../i18n/i18n-util.sync";
-import { setLocale } from "../../../../i18n/i18n-svelte";
 import { writable } from "svelte/store";
 import type { WakeOffer } from "@workadventure/shared-utils/src/WakeOffer";
+import { loadLocale } from "../../../../i18n/i18n-util.sync";
+import { setLocale } from "../../../../i18n/i18n-svelte";
 import { readBotAsk } from "../../Bots/BotAsk";
 import { readWakeCaption, readWakeOffer } from "../../Bots/BotWake";
 import BotWakeOfferCard from "../../Bots/BotWakeOfferCard.svelte";
