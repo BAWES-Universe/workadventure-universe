@@ -16,39 +16,54 @@ export interface UnsentRequestBlocks {
     sent(who: string, block: boolean): void;
 }
 
-/** A choice Orbit was never told of is not sent by a new page after this: by then another device may have chosen again. */
+/**
+ * An unblock Orbit was never told of is not sent by a new page after this: by then another device may have blocked again,
+ * and a late unblock would lift that. A Block is sent however late, as long as it is remembered.
+ */
 export const UNSENT_REQUEST_BLOCK_MS = 24 * 60 * 60 * 1000;
 /** How long any choice is remembered, for a tab that still has an older one waiting. */
 const KEPT_MS = 30 * UNSENT_REQUEST_BLOCK_MS;
 
 const Schema = z.record(z.object({ block: z.boolean(), at: z.number(), done: z.boolean().optional() }));
 
+function keyOf(uuid: string): string {
+    return `unsentRequestBlocks:${uuid}`;
+}
+
+function read(key: string): z.infer<typeof Schema> {
+    try {
+        const oldest = Date.now() - KEPT_MS;
+        const all = Schema.parse(JSON.parse(localStorage.getItem(key) ?? "{}"));
+        return Object.fromEntries(Object.entries(all).filter(([, choice]) => choice.at > oldest));
+    } catch (e) {
+        console.warn("Could not read the kept block choices", e);
+        return {};
+    }
+}
+
+function write(key: string, kept: z.infer<typeof Schema>): void {
+    try {
+        if (Object.keys(kept).length === 0) localStorage.removeItem(key);
+        else localStorage.setItem(key, JSON.stringify(kept));
+    } catch (e) {
+        // Storage full or refused: the choice is still sent from this page
+        console.warn("Could not keep a block choice", e);
+    }
+}
+
+/** Whether a new page still has this to send. */
+function waiting(choice: z.infer<typeof Schema>[string]): boolean {
+    return !choice.done && (choice.block || choice.at > Date.now() - UNSENT_REQUEST_BLOCK_MS);
+}
+
+/** Signing out leaves behind only what Orbit has still to be told: who was blocked before does not stay on the device. */
+export function forgetSentRequestBlocks(account: string | undefined): void {
+    if (!account) return;
+    const key = keyOf(account);
+    write(key, Object.fromEntries(Object.entries(read(key)).filter(([, choice]) => waiting(choice))));
+}
+
 export function unsentRequestBlocks(account: () => string | undefined): UnsentRequestBlocks {
-    function read(key: string): z.infer<typeof Schema> {
-        try {
-            const oldest = Date.now() - KEPT_MS;
-            const all = Schema.parse(JSON.parse(localStorage.getItem(key) ?? "{}"));
-            return Object.fromEntries(Object.entries(all).filter(([, choice]) => choice.at > oldest));
-        } catch (e) {
-            console.warn("Could not read the kept block choices", e);
-            return {};
-        }
-    }
-
-    function keyOf(uuid: string): string {
-        return `unsentRequestBlocks:${uuid}`;
-    }
-
-    function write(key: string, kept: z.infer<typeof Schema>): void {
-        try {
-            if (Object.keys(kept).length === 0) localStorage.removeItem(key);
-            else localStorage.setItem(key, JSON.stringify(kept));
-        } catch (e) {
-            // Storage full or refused: the choice is still sent from this page
-            console.warn("Could not keep a block choice", e);
-        }
-    }
-
     function kept(): z.infer<typeof Schema> {
         const uuid = account();
         return uuid ? read(keyOf(uuid)) : {};
@@ -56,9 +71,8 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
 
     return {
         all() {
-            const oldest = Date.now() - UNSENT_REQUEST_BLOCK_MS;
             return Object.entries(kept())
-                .filter(([, choice]) => !choice.done && choice.at > oldest)
+                .filter(([, choice]) => waiting(choice))
                 .map(([who, choice]) => [who, choice.block]);
         },
         latest(who) {

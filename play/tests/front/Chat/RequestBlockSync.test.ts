@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BlackListManager } from "../../../src/front/WebRtc/BlackListManager";
 import type { FriendsState } from "../../../src/front/Chat/Stores/FriendsStore";
 import { startRequestBlockSync } from "../../../src/front/Chat/Services/RequestBlockSync";
+import { forgetSentRequestBlocks } from "../../../src/front/Chat/Services/UnsentRequestBlocks";
 
 vi.mock("../../../src/front/Chat/Stores/FriendsStore", () => ({ friendsStore: {} }));
 vi.mock("../../../src/front/Connection/LocalUserStore", () => ({
@@ -210,6 +211,7 @@ describe("startRequestBlockSync", () => {
         const first = setup();
         first.act.mockRejectedValue(new Error("not connected"));
         first.blocks.blackList("omar");
+        first.blocks.cancelBlackList("omar");
         await settle();
         first.sync.stop();
 
@@ -487,6 +489,45 @@ describe("startRequestBlockSync", () => {
         expect(tabs.map(({ blocks }) => blocks.isBlackListed("omar"))).toEqual([true, true]);
         for (const subscription of watching) subscription.unsubscribe();
         for (const { sync } of tabs) sync.stop();
+    });
+
+    it("sends a Block days later, which an unblock is not", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const first = setup();
+        first.act.mockRejectedValue(new Error("not connected"));
+        first.blocks.blackList("omar");
+        await settle();
+        first.sync.stop();
+
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3 * 24 * 60 * 60 * 1000);
+        const next = setup();
+        await settle();
+        expect(next.act.mock.calls).toEqual([["omar", "block_requests"]]);
+        expect(next.blocks.isBlackListed("omar")).toBe(true);
+        next.sync.stop();
+        clock.mockRestore();
+    });
+
+    it("keeps only what Orbit has still to be told once the account signs out", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const { act, blocks, sync } = setup();
+        blocks.blackList("lina");
+        await settle();
+        act.mockImplementation(offline);
+        blocks.blackList("omar");
+        await settle();
+        sync.stop();
+
+        forgetSentRequestBlocks("me");
+        expect(Object.keys(JSON.parse(localStorage.getItem("unsentRequestBlocks:me") ?? "{}"))).toEqual(["omar"]);
+        localStorage.clear();
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const later = setup();
+        later.blocks.blackList("lina");
+        await settle();
+        later.sync.stop();
+        forgetSentRequestBlocks("me");
+        expect(localStorage.getItem("unsentRequestBlocks:me")).toBeNull();
     });
 
     it("sends nothing more once it is stopped", async () => {
