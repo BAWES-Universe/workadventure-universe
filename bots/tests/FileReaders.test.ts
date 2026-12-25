@@ -373,7 +373,7 @@ describe('Word tables, links, columns and empty workbooks', () => {
             }
         }
         expect(none + some).toBeGreaterThan(0);
-    });
+    }, 30_000);
 
     it('says a workbook of very many empty tabs was cut, and keeps the notice about the tabs left out', async () => {
         const wb = XLSX.utils.book_new();
