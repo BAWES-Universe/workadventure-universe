@@ -18,6 +18,8 @@ export interface MatrixEvent {
 
 /** What the router gives the handler with an event. */
 export interface EventHooks {
+    /** Admit messages read at join through the same inbox as live deliveries. Runs admitted history in the invite’s turn. */
+    enqueueHistory?(messages: MatrixEvent[]): Promise<void>;
     /** Called before something the person pays for begins; throws when that could not be written down (nothing paid for may begin then). */
     paid: () => void | Promise<void>;
     /**
@@ -41,6 +43,8 @@ export interface EventHooks {
 export interface NoticeDelivery {
     txnId: string;
     again: boolean;
+    /** Whether another event already has an outcome of its own (see `EventInbox.holds`). Throws when the store cannot say. */
+    holds?(eventId: string): Promise<boolean>;
 }
 /**
  * What came of one send of a notice: Matrix gave it an event id (`eventId`, the receipt), there is nobody to tell (`nothing`: not a person's message, or the Brick is gone), or it did not get
@@ -177,7 +181,7 @@ export function createMatrixAppServiceRouter(
             return;
         }
         const events: MatrixEvent[] = Array.isArray(req.body?.events) ? req.body.events : [];
-        const intake = intakes.then(() => takeIn(events, res, txnId)).catch(() => false);
+        const intake = intakes.then(() => takeIn(events, { res, txnId }, work)).catch(() => false);
         intakes = intake;
         pendingTxns.set(txnId, intake);
         void intake.finally(() => {
@@ -197,7 +201,7 @@ export function createMatrixAppServiceRouter(
      * An event the inbox already holds, or that was handled, is not handled again. A store that is connected but fails leaves Matrix unanswered with a 500, so it sends the transaction
      * again and nothing is lost; a store that is not connected at all is the fallback of before (handle it, remember nothing).
      */
-    const takeIn = async (events: MatrixEvent[], res: Response, txnId: string): Promise<boolean> => {
+    const takeIn = async (events: MatrixEvent[], transaction: { res: Response; txnId: string } | undefined, dispatch: (event: MatrixEvent, entry?: InboxEntry) => void): Promise<boolean> => {
         const mine: Array<{ event: MatrixEvent; entry?: InboxEntry }> = [];
         try {
             for (const event of events) {
@@ -211,6 +215,7 @@ export function createMatrixAppServiceRouter(
                 // Another server holds this event and the transaction it came in is still being taken in there: that intake can still fail and take it back out, and a duplicate answered as
                 // kept would then leave Matrix believing an event was kept that is gone. Synapse is asked to send the transaction again, by when that intake is over (admitted: skipped; taken back: taken in here)
                 if (taken === 'busy') throw new IntakeBusy(event.event_id);
+                if (!transaction && taken.durable === false) throw new Error('Could not keep join history in the shared inbox');
                 mine.push({ event, entry: taken });
             }
             // The transaction is kept whole: from now on a duplicate of its events (at any server) is skipped. Not answered before this. Every admit is over before anything is decided, so
@@ -219,24 +224,48 @@ export function createMatrixAppServiceRouter(
             const refused = admits.find((one): one is PromiseRejectedResult => one.status === 'rejected');
             if (refused) throw refused.reason;
         } catch (error) {
-            if (error instanceof IntakeBusy) console.warn(`[MatrixAppService] Another server is still taking ${error.eventId} in; Synapse is asked to send the transaction again`);
+            if (!transaction) console.warn('[MatrixAppService] Could not admit join history, returning the invite for recovery');
+            else if (error instanceof IntakeBusy) console.warn(`[MatrixAppService] Another server is still taking ${error.eventId} in; Synapse is asked to send the transaction again`);
             else console.error('[MatrixAppService] Could not keep a transaction in the shared store; Synapse is asked to send it again:', error instanceof Error ? error.message : error);
             // What was already kept is taken back out as if never taken: the transaction that comes again holds those events too, and takes them in afresh in their order. An entry that
             // turns out ADMITTED (its admit committed and only the answer was lost) is never taken out (CodeRabbit on 24dea75c, finding 1): a duplicate of it is already skipped, so it is
             // handled HERE, in its order, and the resend skips it
             const undone = await Promise.all(mine.map((one) => (one.entry ? one.entry.undo().catch(() => 'unsure' as const) : Promise.resolve('undone' as const))));
-            if (!res.headersSent) res.status(500).json({ errcode: 'M_UNKNOWN', error: 'Could not take the transaction in' });
+            if (transaction && !transaction.res.headersSent) transaction.res.status(500).json({ errcode: 'M_UNKNOWN', error: 'Could not take the transaction in' });
             mine.forEach((one, index) => {
-                if (undone[index] === 'admitted') work(one.event, one.entry);
+                if (undone[index] === 'admitted') dispatch(one.event, one.entry);
             });
+            // History has no HTTP caller. A failed admission must release the invite for recovery.
+            if (!transaction) throw error;
             return false;
         }
         // Remembered BEFORE Matrix is answered: a copy that comes after the answer is a duplicate of events that are kept
-        rememberTxn(txnId);
+        if (transaction) rememberTxn(transaction.txnId);
         // Answer at once: Synapse holds later transactions until this one returns, and a reply can take a while.
-        res.json({});
-        for (const one of mine) work(one.event, one.entry);
+        transaction?.res.json({});
+        for (const one of mine) dispatch(one.event, one.entry);
         return true;
+    };
+
+    // The invite already owns this room's turn. Appending earlier messages to its tail would let a later
+    // live event overtake them. Only admission runs on the global chain. Keep each message's own paid fence.
+    const enqueueHistory = async (invite: MatrixEvent, messages: MatrixEvent[]): Promise<void> => {
+        if (messages.some((message) => message.type !== 'm.room.message' || message.room_id !== invite.room_id || message.sender !== invite.sender)) {
+            throw new Error('Unexpected message in join history');
+        }
+        const admitted: Array<{ event: MatrixEvent; entry?: InboxEntry }> = [];
+        const intake = intakes.then(() => takeIn(messages, undefined, (event, entry) => admitted.push({ event, entry })));
+        intakes = intake.catch(() => false);
+        try {
+            await intake;
+        } finally {
+            // Even on a partial failure an admit may already have committed. Finish those entries before
+            // handing the invite back for recovery. A duplicate held by another worker never reaches this list.
+            for (const one of admitted) {
+                // eslint-disable-next-line no-await-in-loop
+                await handle(one.event, one.entry);
+            }
+        }
     };
 
     /** The reports of events that will not be handled, while they are being made: shutdown waits for them (within its own limit), so a notice is not lost to an exit. */
@@ -266,7 +295,12 @@ export function createMatrixAppServiceRouter(
         if (!notice) return;
         let outcome: void | NoticeOutcome;
         try {
-            outcome = await handler.onGaveUp?.(notice.event as MatrixEvent, notice.why, { txnId: notice.txnId, again: notice.tries > 1 });
+            const inbox = options.inbox;
+            outcome = await handler.onGaveUp?.(notice.event as MatrixEvent, notice.why, {
+                txnId: notice.txnId,
+                again: notice.tries > 1,
+                ...(inbox?.holds ? { holds: (id: string) => inbox.holds!(id) } : {}),
+            });
         } catch (error) {
             console.error('[MatrixAppService] Could not send the notice of an event that will not be handled; it is sent again later:', error instanceof Error ? error.message : error);
             outcome = 'failed';
@@ -408,6 +442,9 @@ export function createMatrixAppServiceRouter(
                         paid = true;
                     },
                     durable: entry !== undefined && entry.durable !== false,
+                    ...(entry && entry.durable !== false && event.type === 'm.room.member' && event.content?.membership === 'invite'
+                        ? { enqueueHistory: (messages: MatrixEvent[]) => enqueueHistory(event, messages) }
+                        : {}),
                     ...(entry?.answered ? { answered: (replyId: string) => entry.answered!(replyId) } : {}),
                     ...(entry?.arrived === undefined ? {} : { arrived: entry.arrived }),
                 });
