@@ -467,6 +467,27 @@ describe("Opening Orbit on one of its pages", () => {
         // Counted as the game asking Orbit for a page.
         expect(mocks.orbitOpened).toHaveBeenLastCalledWith({ source: "link" });
     });
+
+    it("opens the invitation a signed-in player arrived with from an email, once", async () => {
+        const stored = new Map([["emailInvite", JSON.stringify({ token: "t".repeat(43), at: Date.now() })]]);
+        vi.stubGlobal("localStorage", {
+            getItem: (key: string) => stored.get(key) ?? null,
+            setItem: (key: string, value: string) => stored.set(key, value),
+            removeItem: (key: string) => stored.delete(key),
+        });
+        const index = await freshIndex();
+        index.default.init({}, makeOptions());
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(mocks.modalIframeSet).toHaveBeenCalledTimes(1);
+        const opened = mocks.modalIframeSet.mock.calls[0][0] as { src: string };
+        const url = new URL(opened.src);
+        expect(url.searchParams.get("redirect")).toBe("/admin/invitations/email");
+        // The token rides after the #, which no server sees
+        expect(url.hash).toBe(`#t=${"t".repeat(43)}`);
+        expect(url.search).not.toContain("t".repeat(43));
+        expect(stored.has("emailInvite")).toBe(false);
+    });
 });
 
 describe("The Orbit bridge", () => {
