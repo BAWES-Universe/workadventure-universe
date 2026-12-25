@@ -233,7 +233,7 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(saved.at(-1)?.userUuid).toBe('anna');
     });
 
-    it('takes a thing forgotten meanwhile out of the copy a running turn still reads', () => {
+    it('takes a thing forgotten meanwhile out of the copy a running turn still reads', async () => {
         annaSpeaks();
         memory.addMessage(BOT, NUMBER, 'my cat is called Miso', 'person', 'bubble');
         const held = memory.getMemory(BOT, NUMBER)!;
@@ -241,6 +241,8 @@ describe('PersistentMemory: a player number that was let go', () => {
         const annasTurn = memory.turnOf(BOT, NUMBER);
         memory.release(BOT, NUMBER);
         benArrives();
+        // Once the save on the way out is done, only the turn holds her copy
+        await vi.advanceTimersByTimeAsync(120_000);
         expect(annasTurn(() => memory.getMemory(BOT, NUMBER)?.personalInfo.name)).toBe('Anna');
 
         memory.forgetItems(BOT, [{ id: 'f1', userUuid: 'anna', itemKey: memoryItemKey('name', null, 'Anna'), at: 0 }]);
