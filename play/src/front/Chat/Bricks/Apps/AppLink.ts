@@ -23,8 +23,17 @@ export function takeAppPageStart(): void {
     wanted.set(undefined);
 }
 
+let wantedPageBrick: string | undefined;
+/** Which Brick the App's page should show first, read once by that page ("See both" on a chat card). */
+export function takeAppPageBrick(): string | undefined {
+    const brickId = wantedPageBrick;
+    wantedPageBrick = undefined;
+    return brickId;
+}
+
 /** Asks the Apps page to open this App; the caller opens the Apps page itself (kept apart so this file stays light). */
-export function requestAppPage(appId: string): void {
+export function requestAppPage(appId: string, brickId?: string): void {
+    wantedPageBrick = brickId;
     wanted.set(appId);
 }
 

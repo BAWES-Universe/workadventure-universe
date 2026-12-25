@@ -1318,6 +1318,36 @@ const chat: BaseTranslation = {
         showOnMap: "Show on map",
         takeItOutHere: "Take it out of this room",
         takeItOutOf: "Take it out of {room}",
+        // Two ways into one App: the card under the Brick's words, and the choice on the App's page
+        appRoute: {
+            question: "Which sign-in should {brick:string} use?",
+            yourSignIn: "Your own sign-in",
+            yourKey: "Your own key",
+            yourConnection: "Your own connection",
+            quick: "Quick connect",
+            best: "Best choice",
+            signedIn: "Signed in {day:string}",
+            added: "Added {day:string}",
+            readsOnly: "Reads only",
+            reads: "reads",
+            adds: "adds",
+            changes: "changes",
+            read: "read",
+            add: "add",
+            change: "change",
+            can: "Can {list:string}.",
+            cardYours: "Your {name:string}",
+            cardQuick: "{name:string}, quick connect",
+            use: "Use this one",
+            seeBoth: "See both",
+            // The person's own words after "Use this one", so the Brick carries on
+            useMySignIn: "Use my own {name:string} sign-in.",
+            useMyKey: "Use my own {name:string} key.",
+            useMyConnection: "Use my own {name:string} connection.",
+            useQuick: "Use quick connect for {name:string}.",
+            changed: "That changed just now. Open See both and pick again.",
+            failed: "That was not saved. Try again.",
+        },
         // A Brick leads you to connect an App (#2001), on the question card. The App is always called an App.
         appCard: {
             // "Connect Notion?" when they asked for it by name; the Brick's own question ("Connect your calendar?") otherwise

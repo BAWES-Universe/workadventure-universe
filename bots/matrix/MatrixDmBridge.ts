@@ -125,6 +125,8 @@ export function newJobOfferOf(value: unknown): { title: string } | null {
  */
 export const BRICK_REPORTS_KEY = 'universe.brick_reports';
 export const APP_OFFER_KEY = 'universe.app_offer';
+/** Two ways into one App and no pick yet: the card under the answer (bots/mcp/AppUse.ts). */
+export const APP_ROUTE_KEY = 'universe.app_route';
 /**
  * The event the game sends once the person connected an App from that card and the Brick may use it: `{ app, name }`. The
  * Brick carries on with what they asked, and then says what it may do with it. No message of the person's goes with it.
@@ -3182,6 +3184,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         // The card never reached the person, so Orbit takes the claim back
                         await reply.releaseApp?.().catch(() => undefined);
                     });
+            }
+            // Two ways into one App and no pick yet: the card the owner picks on, after the words that say which the Brick would use
+            const appRoute = reply.text ? reply.bricks?.find((note) => note.kind === 'appRoute') : undefined;
+            if (appRoute && appRoute.kind === 'appRoute' && alone()) {
+                const { kind: _kind, ...card } = appRoute;
+                const txnId = randomUUID();
+                const content = { msgtype: 'm.text', body: `Which sign-in for ${appRoute.appName}?`, [APP_ROUTE_KEY]: card, [NOTICE_TXN_KEY]: txnId };
+                await out
+                    .sendMessage(botUserId, event.room_id, content, txnId)
+                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not send the two ways into an App from bot ${botId}:`, error?.message ?? error));
             }
             // Once the Brick carried on after an App was connected, what it may do with it (fixed words)
             const justConnected = reply.text ? connectedApp : null;

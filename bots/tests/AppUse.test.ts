@@ -6,7 +6,7 @@
 import axios from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIService, SETTLE_RETRY_MS } from '../ai/AIService';
-import { appNotUsedLine, askOrbitAboutAppUse, orbitBase, orbitHeadingOf, settleWithOrbit, useBody, type AppUseCheck, type AppUseSettle } from '../mcp/AppUse';
+import { appNotUsedLine, appRouteLine, appRouteWords, askOrbitAboutAppUse, orbitBase, orbitHeadingOf, settleWithOrbit, useBody, type AppRouteChoice, type AppUseCheck, type AppUseSettle } from '../mcp/AppUse';
 import { APP_BATCH_TOOL } from '../mcp/AppActions';
 import { MCPConnector } from '../mcp/MCPConnector';
 
@@ -833,5 +833,29 @@ describe('a ready-made App', () => {
         const ai = service(async () => ({ allowed: true }));
         const [result] = await ai['executeToolCalls']([{ id: 'c', name: 'send_email', arguments: '{}' }], signedIn as never, undefined, READY as never, undefined, 'room', 'bot-x', 7);
         expect(result.result.outcome).toBe('not_sent');
+    });
+});
+
+describe('two ways into one App', () => {
+    const choose = { appName: 'Linear', serverId: 'srv-own', connectionId: 'conn-own', signIn: 'signIn', signedInAt: '2026-12-22T10:00:00.000Z', can: ['reads', 'adds'], why: 'othersOnlyRead' };
+    const ask = () => askOrbitAboutAppUse(() => SIDE)('b', 's', { callId: 'c', canAsk: true });
+
+    it('says it can show a card only when it can, and reads the question Orbit puts', async () => {
+        expect(useBody({ callId: 'c' })).not.toHaveProperty('canAsk');
+        const post = vi.spyOn(axios, 'post').mockResolvedValueOnce({ status: 200, data: { allowed: false, reason: 'choose', viaConnection: true, choose } });
+        expect(await ask()).toEqual({ allowed: false, reason: 'choose', choose });
+        expect(post.mock.calls[0][1]).toMatchObject({ canAsk: true });
+    });
+
+    it('treats a question with no card to show as not checked', async () => {
+        vi.spyOn(axios, 'post').mockResolvedValueOnce({ status: 200, data: { allowed: false, reason: 'choose', choose: { ...choose, serverId: '' } } });
+        expect(await ask()).toEqual({ allowed: false, reason: 'unavailable' });
+    });
+
+    it('has the Brick say which it would use and why', () => {
+        expect(appRouteWords(choose as AppRouteChoice)).toBe("You have two ways into Linear. I'd use your own sign-in, because the other one can only read.");
+        expect(appRouteWords({ ...choose, signIn: 'quick' } as AppRouteChoice)).toBe("You have two ways into Linear. I'd use quick connect, because your own sign-in can only read.");
+        expect(appRouteWords({ ...choose, why: 'own' } as AppRouteChoice)).toContain('uses none of your monthly allowance');
+        expect(appRouteLine(choose as AppRouteChoice)).toContain('have not picked one yet');
     });
 });

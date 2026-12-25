@@ -1675,6 +1675,19 @@ export class BotApiService {
         return (answer as { sent?: unknown } | null)?.sent === true;
     }
 
+    /** The ways one of the person's Bricks has into its Apps, and which is in use. */
+    async getAppRoutes(botId: string): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/connections?botId=${encodeURIComponent(botId)}`);
+    }
+
+    /** "Use this one": the way this Brick takes into that App from now on. `revision` is from the list it was picked on. */
+    async pickAppRoute(botId: string, serverId: string, revision: string): Promise<unknown> {
+        return await this.appsCall("/api/me/apps/connections", {
+            method: "POST",
+            body: JSON.stringify({ botId, serverId, revision }),
+        });
+    }
+
     /** The apps the person connected, with the Bricks of theirs that use each, and the Bricks they have. */
     async getMyApps(): Promise<unknown> {
         return await this.appsCall("/api/me/apps");

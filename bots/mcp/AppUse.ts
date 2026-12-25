@@ -28,7 +28,24 @@ export type AppUseRefusal =
     | 'unavailable'
     | 'not_shared'
     | 'busy'
-    | 'already_asked';
+    | 'already_asked'
+    | 'choose';
+
+/**
+ * For `choose`: the owner has two ways into one App (quick connect and their own sign-in) and has not picked one. Orbit says which
+ * it suggests and why; the card under the Brick's answer lets them pick.
+ */
+export interface AppRouteChoice {
+    appName: string;
+    /** The suggested way: this Brick's grant of it, and the person's connection behind it. */
+    serverId: string;
+    connectionId: string;
+    signIn: 'quick' | 'signIn' | 'key' | 'link';
+    signedInAt: string | null;
+    /** What it can do today; empty when that is not known. */
+    can: Array<'reads' | 'adds' | 'changes'>;
+    why: 'othersOnlyRead' | 'canMore' | 'own' | 'quick';
+}
 
 /** `reason` is set whenever `allowed` is false. */
 export interface AppUseAnswer {
@@ -47,6 +64,8 @@ export interface AppUseAnswer {
     earlier?: string;
     /** For an allowed ask that took the day's last use: who to tell once, and what to tell (see `OwnerNote`). */
     ownerNote?: OwnerNote;
+    /** For `choose`: what the card shows. */
+    choose?: AppRouteChoice;
 }
 
 /** Orbit says, once a day, that the day's uses for other people ran out: the owner is told in their own chat with the Brick. */
@@ -85,6 +104,8 @@ export interface AppUseRequest {
     requesterKey?: string;
     /** The Brick works for its owner on its own (a goal they set): no one else is asking. */
     forOwner?: boolean;
+    /** A card can be put to the owner in this chat: Orbit may answer `choose` instead of letting the call run. */
+    canAsk?: boolean;
     /** This call's id: the same call asked again counts once. */
     callId: string;
     /** What the tool falls under. Orbit refuses a lent App without it. */
@@ -97,7 +118,7 @@ export interface AppUseRequest {
 /** Asks Orbit. Never throws: when Orbit can't be asked the answer is `unavailable`. */
 export type AppUseCheck = (botId: string, serverId: string, request: AppUseRequest) => Promise<AppUseAnswer>;
 
-const REASONS: readonly AppUseRefusal[] = ['gone', 'off', 'not_owner', 'not_lent', 'limit_reached', 'incomplete', 'paused', 'not_shared', 'busy', 'already_asked'];
+const REASONS: readonly AppUseRefusal[] = ['gone', 'off', 'not_owner', 'not_lent', 'limit_reached', 'incomplete', 'paused', 'not_shared', 'busy', 'already_asked', 'choose'];
 const TIMEOUT_MS = 8_000;
 
 export function validAppUseId(value: unknown): value is string {
@@ -133,6 +154,7 @@ export function useBody(request: AppUseRequest): Record<string, unknown> {
         ...(request.attemptId ? { attemptId: request.attemptId } : {}),
         ...(request.requesterKey ? { requesterKey: request.requesterKey } : {}),
         ...(request.forOwner === true ? { forOwner: true } : {}),
+        ...(request.canAsk === true ? { canAsk: true } : {}),
         ...(heading ? { heading } : {}),
         ...(request.tool ? { tool: request.tool } : {}),
         ...(request.argumentNames ? { argumentNames: request.argumentNames } : {}),
@@ -162,6 +184,38 @@ function ownerNoteOf(value: unknown): OwnerNote | undefined {
     if (typeof note.limit !== 'number' || !Number.isFinite(note.limit)) return undefined;
     const day = typeof note.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(note.day) ? note.day : undefined;
     return { matrixUserId: note.matrixUserId, appName: note.appName, botName: note.botName, limit: note.limit, connectionId: note.connectionId, ...(day ? { day } : {}) };
+}
+
+const WAYS: readonly string[] = ['quick', 'signIn', 'key', 'link'];
+const CAN: readonly string[] = ['reads', 'adds', 'changes'];
+const WHYS: readonly string[] = ['othersOnlyRead', 'canMore', 'own', 'quick'];
+
+function routeChoiceOf(value: unknown): AppRouteChoice | undefined {
+    if (!value || typeof value !== 'object') return undefined;
+    const choice = value as Record<string, unknown>;
+    if (typeof choice.appName !== 'string' || !choice.appName || !validAppUseId(choice.serverId) || !validAppUseId(choice.connectionId)) return undefined;
+    if (typeof choice.signIn !== 'string' || !WAYS.includes(choice.signIn) || typeof choice.why !== 'string' || !WHYS.includes(choice.why)) return undefined;
+    const signedInAt = typeof choice.signedInAt === 'string' && !Number.isNaN(Date.parse(choice.signedInAt)) ? choice.signedInAt : null;
+    const can = Array.isArray(choice.can) ? (choice.can.filter((one) => CAN.includes(one as string)) as AppRouteChoice['can']) : [];
+    return {
+        appName: choice.appName.slice(0, 60), serverId: choice.serverId, connectionId: choice.connectionId,
+        signIn: choice.signIn as AppRouteChoice['signIn'], signedInAt, can, why: choice.why as AppRouteChoice['why'],
+    };
+}
+
+/** What the Brick says above the card: which way it would use, and why. */
+export function appRouteWords(choice: AppRouteChoice): string {
+    const way = choice.signIn === 'quick' ? 'quick connect' : choice.signIn === 'key' ? 'your own key' : choice.signIn === 'link' ? 'your own connection' : 'your own sign-in';
+    const other = choice.signIn === 'quick' ? 'your own sign-in' : 'the other one';
+    const why = choice.why === 'othersOnlyRead' ? `because ${other} can only read`
+        : choice.why === 'canMore' ? 'because it can do more'
+        : choice.why === 'own' ? 'because it uses none of your monthly allowance' : 'because it is the one that works here';
+    return `You have two ways into ${choice.appName}. I'd use ${way}, ${why}.`;
+}
+
+/** What the Brick is told when the owner has not picked a way into an App yet. */
+export function appRouteLine(choice: AppRouteChoice): string {
+    return `Nothing ran: they have two ways into ${choice.appName} and have not picked one yet. A card under your answer lets them pick. Answer with only these words, in their language: "${appRouteWords(choice)}" Do not use that App again until they pick.`;
 }
 
 /** The question to Orbit, with BOT_SERVICE_TOKEN. A 404 is an answer (this bot has no such App: refused), a failure is `unavailable`. */
@@ -210,9 +264,13 @@ export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceTo
             const resetsAt = typeof response.data?.resetsAt === 'string' ? response.data.resetsAt : undefined;
             const earlier = typeof response.data?.earlier === 'string' ? response.data.earlier : undefined;
             const note = ownerNoteOf(response.data?.ownerNote);
+            const choose = reason === 'choose' ? routeChoiceOf(response.data?.choose) : undefined;
+            // A question with no card to show would leave the person stuck: it is not one
+            if (reason === 'choose' && !choose) return { allowed: false, reason: 'unavailable' };
             return {
                 allowed: false,
                 reason,
+                ...(choose ? { choose } : {}),
                 ...(resetsAt ? { resetsAt } : {}),
                 ...(earlier ? { earlier } : {}),
                 ...(note ? { ownerNote: note } : {}),
@@ -257,6 +315,8 @@ export function appNotUsedLine(reason: AppUseRefusal, context: AppUseContext = {
             return `That App is only for its owner, so it cannot be used for this request.${tail}`;
         case 'off':
             return `That App is switched off for this bot.${tail}`;
+        case 'choose':
+            return `Nothing ran: they have two ways into that App and have not picked one yet.${tail}`;
         case 'paused':
             // The team paused Apps for a while: nothing is lost, and it is back by itself when they resume it
             return `Apps are paused for a while.${tail}`;

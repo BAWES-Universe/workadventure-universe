@@ -9,6 +9,7 @@
  */
 import type { AdminApiService } from '../server/AdminApiService';
 import { BrickLimitReached } from './BrickLimit';
+import type { AppRouteChoice } from '../mcp/AppUse';
 
 export const MAKE_BRICK_TOOL = 'make_brick';
 export const SUGGEST_BRICK_TOOL = 'suggest_brick';
@@ -95,7 +96,10 @@ export interface ReportSentNote {
     sentAt: number;
 }
 
-export type BrickNote = MadeBrickNote | BrickOfferNote | AppOfferNote | ReportSentNote;
+/** Two ways into one App and no pick yet: the card the game draws under the answer (bots/mcp/AppUse.ts). */
+export type AppRouteNote = { kind: 'appRoute' } & AppRouteChoice;
+
+export type BrickNote = MadeBrickNote | BrickOfferNote | AppOfferNote | AppRouteNote | ReportSentNote;
 
 const NAME_MAX = 40;
 const LINE_MAX = 120;
