@@ -115,7 +115,9 @@ const SOUND = /\.(mp3|wav|m4a|ogg|flac|aac)$/i;
 const LOOK_SECONDS = 20;
 /** One piece of a file that is read, and the most one written file may be: what the computer's step door takes. */
 const GET_PIECE = 360_000;
-export const PUT_MOST = 5 * 1024 * 1024;
+export const PUT_MOST = 25 * 1024 * 1024;
+/** The most one step may write; a larger file goes in several. */
+export const PUT_PART = 1024 * 1024;
 const TOOLS_DIR = '.universe/hands-tools';
 /** Calls that can change what a look shows. */
 const CHANGES = new Set(['run', 'write_file', 'make_page', 'repair_page', 'browser']);
@@ -145,11 +147,13 @@ function told(step: ComputerStep | null, ended: StopKind | null): string {
                 ? 'STOPPED by the person before it finished. '
                 : step?.timedOut
                   ? 'It ran out of the time given and was ended. For something longer, use background. '
-                  : step?.state === 'unknown'
-                    ? 'Whether this ran to its end could not be told. Check the real state before doing it again. '
-                    : step?.state === 'cut'
-                      ? 'ENDED before it finished. '
-                      : '';
+                  : step?.never
+                    ? 'It never ran: nothing of it reached the computer. It can be done again. '
+                    : step?.state === 'unknown'
+                      ? 'Whether this ran to its end could not be told. Check the real state before doing it again. '
+                      : step?.state === 'cut'
+                        ? 'ENDED before it finished. '
+                        : '';
     if (!step) return prefix.trim();
     return `${prefix}exit ${step.exitCode ?? 'unknown'}\n${clip(step.stdout ?? '')}${step.stderr ? `\n[stderr]\n${clip(step.stderr)}` : ''}`;
 }
@@ -404,8 +408,17 @@ export class BrickHands {
 
     private async put(path: string, bytes: Buffer): Promise<string> {
         if (bytes.length > PUT_MOST) throw new Error('the file is too large to write this way');
-        const step = await this.step({ kind: 'put', path, data: bytes.toString('base64') });
         const want = sha256(bytes);
+        const upload = `u${randomUUID().slice(0, 8)}`;
+        let step: ComputerStep;
+        let offset = 0;
+        do {
+            const data = bytes.subarray(offset, offset + PUT_PART);
+            const last = offset + data.length >= bytes.length;
+            const part = bytes.length > PUT_PART ? { upload, offset, ...(last ? { sha256: want } : {}) } : {};
+            step = await this.step({ kind: 'put', path, data: data.toString('base64'), ...part });
+            offset += data.length;
+        } while (step.state === 'done' && offset < bytes.length);
         if (step.state !== 'done' || step.sha256 !== want) throw new Error('the copy does not match what was sent');
         return want;
     }

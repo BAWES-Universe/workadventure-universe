@@ -33,7 +33,8 @@ export type StepAction =
     | { kind: 'run'; command: string; background?: boolean; timeoutSeconds?: number }
     | { kind: 'check'; of: string; waitSeconds?: number }
     | { kind: 'end'; of: string }
-    | { kind: 'put'; path: string; data: string }
+    /** `upload`, `offset` and `sha256`: one step's part of a larger file; only the last carries the whole file's checksum. */
+    | { kind: 'put'; path: string; data: string; upload?: string; offset?: number; sha256?: string }
     | { kind: 'get'; path: string; offset?: number; length?: number }
     | ({ kind: 'browser' } & BrowserAction);
 
@@ -47,6 +48,8 @@ export interface ComputerStep {
     size?: number;
     data?: string;
     missing?: boolean;
+    /** A command: it is proven that nothing of it ran, and nothing ever will. */
+    never?: boolean;
 }
 
 /** Why the computer did not take a step. */

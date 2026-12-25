@@ -23,6 +23,7 @@ export class FakeComputer implements StepComputer {
     /** Every step asked for, in order. */
     readonly steps: { id: string; action: StepAction }[] = [];
     private readonly runs = new Map<string, Run>();
+    private readonly uploads = new Map<string, Buffer[]>();
 
     path(path: string): string {
         return resolve(this.home, path);
@@ -48,7 +49,16 @@ export class FakeComputer implements StepComputer {
                 return { state: 'done' };
             }
             case 'put': {
-                const bytes = Buffer.from(action.data, 'base64');
+                let bytes = Buffer.from(action.data, 'base64');
+                if (action.upload !== undefined) {
+                    const parts = this.uploads.get(action.upload) ?? [];
+                    if (Buffer.concat(parts).length !== action.offset) return { state: 'failed' };
+                    parts.push(bytes);
+                    this.uploads.set(action.upload, parts);
+                    if (action.sha256 === undefined) return { state: 'done', size: Buffer.concat(parts).length };
+                    bytes = Buffer.concat(parts);
+                    if (createHash('sha256').update(bytes).digest('hex') !== action.sha256) return { state: 'failed' };
+                }
                 mkdirSync(dirname(this.path(action.path)), { recursive: true });
                 writeFileSync(this.path(action.path), bytes);
                 return { state: 'done', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length };

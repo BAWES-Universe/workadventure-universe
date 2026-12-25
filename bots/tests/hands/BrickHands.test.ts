@@ -344,6 +344,15 @@ describe('the Brick with its computer: the loop', () => {
         expect(t.sent.at(-1)!.files[0].bytes.toString()).toBe('nicer');
     }, 30_000);
 
+    it('writes a large file in several steps and checks the whole', async () => {
+        const t = make();
+        const bytes = Buffer.alloc(2 * 1024 * 1024 + 7, 3);
+        t.brick.say('keep this', [{ name: 'big.bin', bytes }]);
+        await t.brick.idle();
+        expect(t.computer.steps.filter((s) => s.action.kind === 'put').length).toBe(3);
+        expect(readFileSync(t.at(/inbox\/m\w+\/big\.bin/.exec(JSON.stringify(t.model.seen.at(-1)))![0])).equals(bytes)).toBe(true);
+    }, 20_000);
+
     it('holds what may be said about a song against what was measured', () => {
         const song = [measured as any];
         const cases: [string, boolean][] = [
