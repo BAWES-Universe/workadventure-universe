@@ -132,6 +132,8 @@
         if (!(await change(() => botApiService.markSale(sale.id, sent)))) return;
         // A part refund is still said as one; anything else is now sent, or paid again
         const state = sale.state === "partly_refunded" ? sale.state : sent ? "sent" : "paid";
+        // One change at a time (`busy`); a filter picked meanwhile has cleared `chosen`, so this is then not shown
+        // eslint-disable-next-line require-atomic-updates
         marked = { sale: { ...sale, sent, state }, test };
         if (sent) justSent.add(sale.id);
         else justSent.delete(sale.id);
