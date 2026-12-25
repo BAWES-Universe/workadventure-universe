@@ -165,6 +165,44 @@ describe('the review cards in a direct chat', () => {
         }
     });
 
+    it('does not try a waiting message again when the reply failed after its finished card went out', async () => {
+        for (const catchUp of [true, false]) {
+            const client = makeClient();
+            const deps = makeDeps();
+            // As the reply service does when the provider fails after every file was read: the finished card is handed over, then the reply reads as failed
+            deps.reply = vi.fn(async (_bot: string, _person: unknown, _text: string, _files: unknown, hooks: any) => {
+                const reviews = new ReplyReviews();
+                reviews.heard({ kind: 'end', review: view({ status: 'finished', reviewed: 2, notYet: [] }) });
+                for (const update of reviews.end(true).done!.cards) await hooks.onReviewCard(update);
+                return { text: '', media: [], failed: true };
+            });
+            const bridge = new MatrixDmBridge(config, client, deps);
+            const again = vi.spyOn(bridge as any, 'rememberWaiting').mockResolvedValue(undefined);
+            await (bridge as any).handleMessage(message('check all of these'), catchUp);
+            const done = contents(client).filter((content) => content['universe.review']?.card === 'finished');
+            expect(done).toHaveLength(1);
+            expect(done[0]['universe.review'].alone).toBe(catchUp ? true : undefined);
+            expect(again).not.toHaveBeenCalled();
+            // A live message is still told its words did not come
+            expect(client.sendText.mock.calls.length + contents(client).length).toBeGreaterThan(catchUp ? 0 : 1);
+        }
+    });
+
+    it('still sends the finished card and the notes when the words after an approved action cannot be sent', async () => {
+        const client = makeClient();
+        client.sendText.mockRejectedValue(new Error('refused'));
+        const deps = makeDeps();
+        deps.reply = vi.fn(reviewing(true));
+        const bridge = new MatrixDmBridge(config, client, deps);
+        await (bridge as any).botForRoom(ROOM, true);
+        (bridge as any).roomMembers.set(ROOM, new Set([ALICE, BOT_USER]));
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        const done = contents(client).filter((content) => content['universe.review']?.card === 'finished');
+        expect(done).toHaveLength(1);
+        expect(done[0]['universe.review'].alone).toBe(true);
+        expect(contents(client).filter((content) => content['universe.review.notes'])).toHaveLength(1);
+    });
+
     it('shows the cards of a review carried on while saying how an approved action ended', async () => {
         for (const words of ['Created it. Here is the review.', '']) {
             const client = makeClient();

@@ -1116,11 +1116,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 [],
                 { roomId, note: true, ...(outcome.namesFile ? { namesFile: true } : {}), onReviewCard: async (update) => void (await sendReviewCard(update)), onReviewNotes: sendNotes }
             );
-            const sendReviews = async (): Promise<void> => {
+            const sendReviews = async (noWords = !reply?.text): Promise<void> => {
                 const cards = reply?.reviewDone?.cards ?? [];
                 for (const [index, update] of cards.entries()) {
                     // With no words from the Brick, the last card is what tells the person
-                    await sendReviewCard(!reply?.text && index === cards.length - 1 ? { ...update, card: { ...update.card, alone: true } } : update);
+                    await sendReviewCard(noWords && index === cards.length - 1 ? { ...update, card: { ...update.card, alone: true } } : update);
                 }
                 for (const notes of reply?.reviewDone?.notes ?? []) await sendNotes(notes);
             };
@@ -1136,7 +1136,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     words = SOMEONE_JOINED_REVIEW_LINE;
                     keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
                 }
-                const sent = await this.say(botId, () => this.client.sendText(botUserId, roomId, words));
+                const sent = await this.say(botId, () => this.client.sendText(botUserId, roomId, words)).catch(async (error: unknown) => {
+                    // What a finished review found still goes when the words cannot
+                    if (words === reply.text) await sendReviews(true);
+                    throw error;
+                });
                 if (!sent) return;
                 // The id Matrix gave the event: the job this reply names is confirmed (and a control question counted as asked) by that event, as in an ordinary reply
                 keep?.(typeof sent === 'string' ? sent : undefined);
@@ -3023,6 +3027,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
         let stepsSent: Promise<void> = Promise.resolve();
         let stepsEventId: string | undefined;
         const sendReviewCard = this.reviewCardSender(botUserId, event.room_id, person.matrixUserId, out.sendMessage);
+        // A reply that fails after its review finished hands the finished card over while it is still running. For a message that waited, that card is its answer
+        let finishedCardOut = false;
+        const sendHandedCard = async (update: ReviewCardUpdate): Promise<void> => {
+            const finished = update.card.card === 'finished';
+            // No note follows a message that waited once its card is in, so the card is what tells the person
+            const id = await sendReviewCard(finished && catchUp ? { ...update, card: { ...update.card, alone: true } } : update);
+            if (finished && id) finishedCardOut = true;
+        };
         // Where this request came in among the messages and "Stop" taps (a pick on a card is not `seen`: it came in now)
         const askedAt = this.askedMoments.get(event.event_id) ?? reviewMoment();
         const sentAt = event.origin_server_ts ?? Date.now();
@@ -3107,7 +3119,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 askedAt,
                 onReviewNotes: async (notes) => void (await this.sendReviewNotes(botId, botUserId, event.room_id, person.matrixUserId, notes, out)),
                 onReviewCard: async (update) => {
-                    await sendReviewCard(update);
+                    await sendHandedCard(update);
                     if (typing) startTyping();
                 },
             });
@@ -3162,7 +3174,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // A failed call is logged where it failed; these two were not logged anywhere (#1498)
                 if (!reply) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: no AI service here`);
                 else if (!reply.failed) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: the answer was empty`);
-                await couldNotAnswer(config, reply?.keyFailure);
+                // A message that waited would go back in line: with its finished card in the chat, trying it again would run and charge the review again
+                if (catchUp && finishedCardOut) answered = true;
+                else await couldNotAnswer(config, reply?.keyFailure);
                 // An empty answer does not take the manager's Reconnect card (or the GitHub card) with it
                 if (reply && !reply.failed) {
                     await sendSignIn();
@@ -3463,7 +3477,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const sendUnsent = async (): Promise<boolean> =>
                 (await reviewUnsent?.().catch((failed: any) => void console.warn(`[MatrixDmBridge] Could not send a finished review from bot ${botId}:`, failed?.message ?? failed))) === true;
             // A message that waited would go back in line when its words fail. Once its finished review is in the chat it must not: trying it again starts the review again, with a second card
-            if (catchUp && (await sendUnsent())) {
+            if (catchUp && (finishedCardOut || (await sendUnsent()))) {
                 answered = true;
             } else {
                 await couldNotAnswer(config);
