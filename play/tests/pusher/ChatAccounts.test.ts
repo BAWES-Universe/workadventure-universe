@@ -1,11 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
     ChatAccountJobs,
+    chatJobRecords,
     ChatAccounts,
     NotTheirChatAccount,
     storedFileLink,
 } from "../../src/pusher/services/ChatAccounts";
-import type { ChatServerCall } from "../../src/pusher/services/ChatAccounts";
+import type { ChatServerCall, JobRecord, JobRecords } from "../../src/pusher/services/ChatAccounts";
 
 /** A small stand-in for the chat server. The steps were also run against a real Synapse 1.140.0. */
 function chatServer(users: Record<string, Record<string, unknown>>) {
@@ -15,11 +16,14 @@ function chatServer(users: Record<string, Record<string, unknown>>) {
         { members: string[]; events: Record<string, unknown>[]; openToAll?: boolean; runners?: string[] }
     > = {};
     const joined = new Map<string, Set<string>>();
+    /** Parts of paths this chat server answers with a fault. */
+    const refuses: string[] = [];
     const call: ChatServerCall = (method, path, body, token) => {
         calls.push({ method, path, body, token });
         const url = decodeURIComponent(path.split("?")[0]);
         const ok = (data: unknown) => Promise.resolve({ status: 200, data });
         const no = (status: number) => Promise.resolve({ status, data: {} });
+        if (refuses.some((part) => url.includes(part))) return no(500);
         let match: RegExpMatchArray | null;
         if ((match = url.match(/threepid\/email\/users\/(.+)$/))) {
             const found = Object.entries(users).find(([, user]) =>
@@ -81,7 +85,7 @@ function chatServer(users: Record<string, Record<string, unknown>>) {
     };
     const chat = new ChatAccounts(call, "chat", { pollMs: 1, now: () => 1_000_000 });
     const did = (part: string) => calls.filter((c) => decodeURIComponent(c.path).includes(part));
-    return { chat, calls, did, rooms, joined };
+    return { chat, calls, did, rooms, joined, refuses };
 }
 
 const me = () => ({
@@ -113,6 +117,15 @@ describe("the chat side of deleting an account", () => {
             { locked: true },
             { locked: false },
         ]);
+    });
+
+    it("locks the account again when the chat server does not close it", async () => {
+        const users = { "@sam:chat": me() };
+        const { chat, did, refuses } = chatServer(users);
+        refuses.push("/deactivate/");
+        await expect(chat.remove(person, true)).rejects.toThrow("500");
+        const locks = did("admin/v2/users/@sam:chat").flatMap((c) => (c.method === "put" ? [c.body] : []));
+        expect(locks.at(-1)).toEqual({ locked: true });
     });
 
     it("erases, closes and cuts the sign-in link", async () => {
@@ -301,30 +314,125 @@ describe("the chat part of Download my data", () => {
 });
 
 describe("a long job", () => {
-    it("is working until it finishes, then says so once", async () => {
-        const jobs = new ChatAccountJobs();
-        let finish = () => {};
-        const work = () =>
-            new Promise<void>((resolve) => {
-                finish = resolve;
-            });
-        expect(jobs.ask("a", work)).toBe("working");
-        expect(jobs.ask("a", work)).toBe("working");
-        finish();
-        await new Promise((resolve) => {
+    const tick = () =>
+        new Promise<void>((resolve) => {
             setTimeout(resolve, 0);
         });
-        expect(jobs.ask("a", work)).toBe("done");
+
+    /** What every game server sees. */
+    function shared() {
+        const notes = new Map<string, JobRecord>();
+        const records: JobRecords = {
+            read: (key) => Promise.resolve(notes.get(key)),
+            write: (key, note) => {
+                if (note) notes.set(key, note);
+                else notes.delete(key);
+                return Promise.resolve();
+            },
+        };
+        const clock = { now: 1_000 };
+        const server = () => new ChatAccountJobs(records, { beatMs: 5, staleMs: 100, now: () => clock.now });
+        return { notes, server, clock };
+    }
+
+    function held() {
+        let finish = () => {};
+        const work = vi.fn(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                })
+        );
+        return { work, finish: () => finish() };
+    }
+
+    it("is working until it finishes, then says so once", async () => {
+        const jobs = shared().server();
+        const { work, finish } = held();
+        expect(await jobs.ask("a", work)).toBe("working");
+        expect(await jobs.ask("a", work)).toBe("working");
+        finish();
+        await tick();
+        expect(await jobs.ask("a", work)).toBe("done");
+        expect(work).toHaveBeenCalledTimes(1);
     });
 
-    it("hands on a failure, and can be asked again", async () => {
-        const jobs = new ChatAccountJobs();
-        jobs.ask("a", () => Promise.reject(new Error("down")));
-        await new Promise((resolve) => {
-            setTimeout(resolve, 0);
+    it("is done by one game server, and another one says what became of it", async () => {
+        const { server } = shared();
+        const [first, second] = [server(), server()];
+        const one = held();
+        const other = held();
+        expect(await first.ask("a", one.work)).toBe("working");
+        expect(await second.ask("a", other.work)).toBe("working");
+        one.finish();
+        await tick();
+        expect(await second.ask("a", other.work)).toBe("done");
+        expect(other.work).not.toHaveBeenCalled();
+    });
+
+    it("is started once when two servers are asked at the same moment", async () => {
+        const { server } = shared();
+        const work = held().work;
+        await Promise.all([server().ask("a", work), server().ask("a", work)]);
+        expect(work).toHaveBeenCalledTimes(1);
+    });
+
+    it("is taken over once the server doing it has gone quiet, and not before", async () => {
+        const { server, notes, clock } = shared();
+        notes.set("a", { state: "working", owner: "gone", beat: clock.now });
+        const { work } = held();
+        const jobs = server();
+        clock.now += 99;
+        expect(await jobs.ask("a", work)).toBe("working");
+        expect(work).not.toHaveBeenCalled();
+        clock.now += 1;
+        expect(await jobs.ask("a", work)).toBe("working");
+        expect(work).toHaveBeenCalledTimes(1);
+    });
+
+    it("says it is still at it while it runs", async () => {
+        const { server, notes, clock } = shared();
+        const { work, finish } = held();
+        await server().ask("a", work);
+        clock.now += 1_000;
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 20);
         });
-        expect(() => jobs.ask("a", () => Promise.resolve())).toThrow("down");
-        expect(jobs.ask("a", () => Promise.resolve())).toBe("working");
+        expect(notes.get("a")).toMatchObject({ state: "working", beat: clock.now });
+        finish();
+        await tick();
+    });
+
+    it("hands on a failure to whichever server is asked, and can be asked again", async () => {
+        const { server } = shared();
+        const [first, second] = [server(), server()];
+        await first.ask("a", () => Promise.reject(new Error("down")));
+        await first.ask("b", () => Promise.reject(new NotTheirChatAccount()));
+        await tick();
+        await expect(second.ask("a", () => Promise.resolve())).rejects.toThrow("down");
+        await expect(second.ask("b", () => Promise.resolve())).rejects.toBeInstanceOf(NotTheirChatAccount);
+        expect(await second.ask("a", () => Promise.resolve())).toBe("working");
+    });
+
+    it("is noted on the chat server, under a key that does not show whose it is", async () => {
+        const kept = new Map<string, unknown>();
+        const call: ChatServerCall = (method, path, body) => {
+            if (path.endsWith("whoami")) return Promise.resolve({ status: 200, data: { user_id: "@admin:chat" } });
+            if (method === "put") kept.set(path, body);
+            const found = kept.get(path);
+            return Promise.resolve({ status: found ? 200 : 404, data: found ?? {} });
+        };
+        const records = chatJobRecords(call);
+        const key = JSON.stringify(["erase", "sam@corp.com", 5]);
+        expect(await records.read(key)).toBeUndefined();
+        await records.write(key, { state: "done", owner: "me", beat: 1 });
+        expect(await records.read(key)).toEqual({ state: "done", owner: "me", beat: 1 });
+        await records.write(key, undefined);
+        expect(await records.read(key)).toBeUndefined();
+        const [path] = kept.keys();
+        expect(decodeURIComponent(path)).toMatch(
+            /^_matrix\/client\/v3\/user\/@admin:chat\/account_data\/universe\.chat_removal\.[0-9a-f]{64}$/
+        );
     });
 });
 

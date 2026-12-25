@@ -10,7 +10,13 @@ import { socketManager } from "../services/SocketManager";
 import { adminToken } from "../middlewares/AdminToken";
 import { validatePostQuery } from "../services/QueryValidator";
 import { toRoomDetails } from "../services/RoomDetails";
-import { ChatAccountJobs, ChatAccounts, NotTheirChatAccount, storedFileLink } from "../services/ChatAccounts";
+import {
+    ChatAccountJobs,
+    chatJobRecords,
+    ChatAccounts,
+    NotTheirChatAccount,
+    storedFileLink,
+} from "../services/ChatAccounts";
 import { matrixProvider } from "../services/MatrixProvider";
 import { FRONT_URL, MATRIX_API_URI, MATRIX_DOMAIN, PUSHER_URL, UPLOADER_URL } from "../enums/EnvironmentVariable";
 import { BaseHttpController } from "./BaseHttpController";
@@ -48,7 +54,9 @@ function roomPath(roomId: string): string {
 }
 
 export class AdminController extends BaseHttpController {
-    private readonly chatAccountJobs = new ChatAccountJobs();
+    private readonly chatAccountJobs = new ChatAccountJobs(
+        chatJobRecords((method, path, data, token) => matrixProvider.call(method, path, data, token))
+    );
 
     constructor(app: Application, private readonly GRPC_MAX_MESSAGE_SIZE: number) {
         super(app);
@@ -485,8 +493,10 @@ export class AdminController extends BaseHttpController {
                 } else if (action === "files") {
                     res.json({ state: "done", files: await accounts.files(person) });
                 } else {
-                    const state = this.chatAccountJobs.ask(JSON.stringify([action, person.subject]), () =>
-                        accounts.remove(person, action === "erase")
+                    // A later erasure of the same sign-in has its own moment, so it is another job
+                    const state = await this.chatAccountJobs.ask(
+                        JSON.stringify([action, person.subject, person.createdBefore ?? null]),
+                        () => accounts.remove(person, action === "erase")
                     );
                     res.json({ state });
                 }

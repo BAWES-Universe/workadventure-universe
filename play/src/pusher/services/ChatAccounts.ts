@@ -1,4 +1,5 @@
 /* eslint-disable no-await-in-loop -- one call at a time on purpose: the chat server is shared with everyone chatting */
+import { createHash, randomUUID } from "crypto";
 /**
  * The chat side of deleting an account (Orbit #509): lock it while the person can still change their mind, and at the end
  * close it on the chat server. Orbit asks, the game server does it, because the chat server's admin sign-in lives here.
@@ -332,7 +333,8 @@ export class ChatAccounts {
             devices: list(devices.devices).map((device) => record(device).device_id),
         });
 
-        // A locked account cannot act, and the last steps are taken as the account itself
+        // A locked account cannot act, and the last steps are taken as the account itself. Whatever fails from here, the
+        // closing included, locks it again
         await this.setLocked(userId, false);
         try {
             await this.expect("post", `_synapse/admin/v1/users/${encode(userId)}/override_ratelimit`, {
@@ -357,11 +359,11 @@ export class ChatAccounts {
                 await this.call("post", "_matrix/client/v3/logout", {}, token);
             }
             if (failed > 0) throw new Error(`${failed} messages could not be erased`);
+            await this.expect("post", `_synapse/admin/v1/deactivate/${encode(userId)}`, { erase });
         } catch (error) {
             await this.setLocked(userId, true).catch(() => {});
             throw error;
         }
-        await this.expect("post", `_synapse/admin/v1/deactivate/${encode(userId)}`, { erase });
     }
 
     private async rooms(): Promise<Room[]> {
@@ -622,30 +624,137 @@ export class ChatAccounts {
     }
 }
 
+/** Where a long job stands, for every game server to see. */
+export interface JobRecord {
+    state: "working" | "done" | "failed";
+    /** The game server doing it. */
+    owner: string;
+    /** When that server last said it was still at it (ms). */
+    beat: number;
+    error?: string;
+    /** It failed because the account could not be shown to be theirs. */
+    notTheirs?: boolean;
+}
+
+export interface JobRecords {
+    read(key: string): Promise<JobRecord | undefined>;
+    write(key: string, record: JobRecord | undefined): Promise<void>;
+}
+
+/**
+ * Kept on the chat server, which every game server shares, as account data of its own admin. The key is hashed: it names
+ * a person's sign-in.
+ */
+export function chatJobRecords(call: ChatServerCall): JobRecords {
+    const path = async (key: string) => {
+        const who = await call("get", "_matrix/client/v3/account/whoami");
+        const admin = record(who.data).user_id;
+        if (who.status !== 200 || typeof admin !== "string") {
+            throw new Error(`The chat server answered ${who.status} to whoami`);
+        }
+        const type = `universe.chat_removal.${createHash("sha256").update(key).digest("hex")}`;
+        return `_matrix/client/v3/user/${encode(admin)}/account_data/${type}`;
+    };
+    return {
+        async read(key) {
+            const answer = await call("get", await path(key));
+            if (answer.status === 404) return undefined;
+            if (answer.status !== 200) throw new Error(`Looking up a job answered ${answer.status}`);
+            const data = record(answer.data);
+            // Account data cannot be removed, only emptied
+            return typeof data.state === "string" ? (data as unknown as JobRecord) : undefined;
+        },
+        async write(key, job) {
+            const answer = await call("put", await path(key), job ?? {});
+            if (answer.status !== 200) throw new Error(`Noting a job answered ${answer.status}`);
+        },
+    };
+}
+
+/** How often a running job says so, and after how long of silence another server takes it over. */
+const BEAT_MS = 30_000;
+const STALE_MS = 4 * BEAT_MS;
+
 /**
  * Closing an account can take minutes, longer than a request should wait: it runs here, and Orbit asks again until it is
- * done. A restart loses nothing, because asking again starts it again.
+ * done. The next ask may reach another game server, so where the job stands is kept where they all see it: one of them
+ * does it, and only its finishing says "done". A server that stops half way goes quiet, and the next ask starts it again.
  */
 export class ChatAccountJobs {
-    private readonly jobs = new Map<string, { finished: boolean; error?: Error }>();
+    /** The jobs running in this process. */
+    private readonly running = new Set<string>();
+    private readonly owner = randomUUID();
 
-    ask(key: string, work: () => Promise<void>): "working" | "done" {
-        const job = this.jobs.get(key);
-        if (job) {
-            if (!job.finished) return "working";
-            this.jobs.delete(key);
-            if (job.error) throw job.error;
-            return "done";
+    constructor(
+        private readonly records: JobRecords,
+        private readonly options: { beatMs: number; staleMs: number; now: () => number } = {
+            beatMs: BEAT_MS,
+            staleMs: STALE_MS,
+            now: () => Date.now(),
         }
-        const started: { finished: boolean; error?: Error } = { finished: false };
-        this.jobs.set(key, started);
-        work()
-            .catch((error: unknown) => {
-                started.error = error instanceof Error ? error : new Error("Unknown failure");
-            })
-            .finally(() => {
-                started.finished = true;
-            });
+    ) {}
+
+    async ask(key: string, work: () => Promise<void>): Promise<"working" | "done"> {
+        if (this.running.has(key)) return "working";
+        const job = await this.records.read(key);
+        if (job && job.state !== "working") {
+            await this.records.write(key, undefined);
+            if (job.state === "done") return "done";
+            if (job.notTheirs) throw new NotTheirChatAccount();
+            throw new Error(job.error ?? "Unknown failure");
+        }
+        if (job && this.options.now() - job.beat < this.options.staleMs) return "working";
+        // Asked twice at once
+        if (this.running.has(key)) return "working";
+        this.running.add(key);
+        try {
+            await this.records.write(key, this.note("working"));
+            // Another server claimed it at the same moment, and noted it last: it is theirs
+            if ((await this.records.read(key))?.owner !== this.owner) {
+                this.running.delete(key);
+                return "working";
+            }
+        } catch (error) {
+            this.running.delete(key);
+            throw error;
+        }
+        this.run(key, work).catch((error: unknown) => {
+            // Nothing is noted as done: the record goes quiet, and a later ask starts the job again
+            console.warn("A chat account job could not be noted:", error instanceof Error ? error.message : "unknown");
+        });
         return "working";
+    }
+
+    private note(state: JobRecord["state"], error?: unknown): JobRecord {
+        return {
+            state,
+            owner: this.owner,
+            beat: this.options.now(),
+            ...(error === undefined ? {} : { error: error instanceof Error ? error.message : "Unknown failure" }),
+            ...(error instanceof NotTheirChatAccount ? { notTheirs: true } : {}),
+        };
+    }
+
+    private async run(key: string, work: () => Promise<void>): Promise<void> {
+        let beating: Promise<void> = Promise.resolve();
+        const beat = setInterval(() => {
+            beating = this.records.write(key, this.note("working")).catch(() => {});
+        }, this.options.beatMs);
+        let ended: JobRecord;
+        try {
+            await work();
+            ended = this.note("done");
+        } catch (error) {
+            ended = this.note("failed", error ?? "Unknown failure");
+        } finally {
+            clearInterval(beat);
+        }
+        try {
+            // A beat on its way must not land on top of the end
+            await beating;
+            await this.records.write(key, ended);
+        } finally {
+            this.running.delete(key);
+        }
     }
 }
