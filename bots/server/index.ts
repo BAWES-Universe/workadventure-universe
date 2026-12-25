@@ -46,8 +46,6 @@ import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './Compu
 import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { linkOfStore } from '../services/ChatFiles';
-import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, fileJobEntry, fileJobVerdict, isBuiltInFileAction } from '../mcp/ComputerFileCard';
-import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
 import { createMatrixAppServiceRouter, type MatrixAppServiceRouter } from '../matrix/MatrixAppServiceRouter';
 import { createEventInbox, RECOVER_EVERY_MS } from '../matrix/MatrixEventInbox';
 import { uploadAttachment } from '../matrix/uploadAttachment';
@@ -196,28 +194,15 @@ const approvals = new ToolApprovals({
     cards: cardSurface,
     nearby: nearbyAsks,
     questions,
-    // The two cards of a chat file going to the Brick's computer are asked and run here, never through a tool server: the gate always says "ask" for them
-    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : aiService.gate.decide(call)) },
+    gate: { decide: (call) => aiService.gate.decide(call) },
     tools: {
-        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
+        find: (botId, toolName, serverId) => aiService.findToolEntry(botId, toolName, serverId),
         run: async (botId, entry, toolName, args, playerUuid, use) => {
-            // The tap on "Start on the computer": the job starts from the arguments the card was saved with
-            if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId, Date.now(), use.afterCard, use.approvedAt);
-            // The tap on "It's on, ask me again": the first card is asked again, only if the computer is on
-            if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_OFF_TOOL) {
-                return askAgainWhenOn(adminApiService, botId, playerUuid, args, async (shown) => {
-                    const first = fileJobEntry(botId, COMPUTER_FILE_JOB_TOOL);
-                    if (!first) return { error: 'That could not be asked.' };
-                    const proposed = await approvals.propose({ botId, roomId: shown.room, person: { uuid: playerUuid }, toolName: COMPUTER_FILE_JOB_TOOL, toolTitle: first.title, entry: first, args: { ...shown }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL) });
-                    return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
-                });
-            }
             const config = botManager.getBot(botId)?.getFullConfig() ?? (await dmReplies?.getBotConfig(botId).catch(() => null));
             return aiService.runApprovedTool(botId, entry, toolName, args, playerUuid, config?.toolTimeoutSeconds, use);
         },
     },
     roomStillTheirs: (botId, roomId, matrixUserId) => matrixBridge?.roomStillTheirs(botId, roomId, matrixUserId) ?? false,
-    roomIsOnlyTheirs: (botId, roomId, personUuid) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId, personUuid) ?? false,
     directRoomIs: async (botId, roomId, matrixUserId) => (await matrixBridge?.isDirectRoomOf(botId, roomId, matrixUserId)) ?? false,
     unshownCards: {
         mark: (actionId) => botRegistry.markTaskCardUnshown(actionId),
