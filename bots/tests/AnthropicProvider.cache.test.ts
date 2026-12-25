@@ -256,7 +256,9 @@ describe("Claude's cache figures", () => {
     it("puts the cache figures on the Sentry span of a whole (not streamed) answer, with the cached tokens inside input_tokens", async () => {
         const json = { content: [{ type: "text", text: "Hi" }], stop_reason: "end_turn", usage: { input_tokens: 20, cache_read_input_tokens: 3000, cache_creation_input_tokens: 40, output_tokens: 4 }, model: "claude-sonnet-5-5" };
         global.fetch = vi.fn().mockImplementation(async () => ({ ok: true, status: 200, json: async () => json, text: async () => "" })) as unknown as typeof fetch;
-        await new AnthropicProvider().generate("s", "hi", config());
+        const whole = await new AnthropicProvider().generate("s", "hi", config());
+        // The split goes back to the caller too: it is what the call is priced from
+        expect(whole.usage).toEqual({ promptTokens: 3060, completionTokens: 4, cachedPromptTokens: 3000, cacheWriteTokens: 40 });
         const attributes = Object.fromEntries(span.setAttribute.mock.calls);
         expect(attributes).toMatchObject({
             "gen_ai.usage.input_tokens": 3060,

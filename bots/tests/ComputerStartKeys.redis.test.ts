@@ -117,6 +117,24 @@ describe.skipIf(!REAL_REDIS)('the start key of a computer job, on a real Redis (
         expect(answer).toEqual([JSON.stringify({ key: 'caller-key-00002', at }), 1]);
     });
 
+    it('marks the words held under a key as cleared, only for that key, and leaves the record its life', async () => {
+        const store = new RedisStartKeys(() => client as never);
+        const at = Date.now();
+        const s = scope('checked');
+        await store.claim(s, { key: 'caller-key-00001', at, payload: { title: 'Visa form', files: ['f3'] } }, 60_000, LIFE);
+        await store.checked(s, 'another-key-0001');
+        expect((await store.claim(s, { key: 'caller-key-00002', at }, 60_000, LIFE))?.payload).toEqual({ title: 'Visa form', files: ['f3'] });
+        await store.checked(s, 'caller-key-00001');
+        expect(await store.claim(s, { key: 'caller-key-00002', at }, 60_000, LIFE)).toEqual({ key: 'caller-key-00001', at, payload: { title: 'Visa form', files: ['f3'], checked: true }, mine: false });
+        // A server from before files reads only `title`: it finds none here, so it looks the key up and never sends the start again without the file
+        const written = JSON.parse((await client.get(startKeyNameOf(s))) ?? 'null') as { payload: Record<string, unknown> };
+        expect(written.payload).not.toHaveProperty('title');
+        expect(written.payload).toMatchObject({ fileTitle: 'Visa form', files: ['f3'] });
+        const left = await client.pTTL(startKeyNameOf(s));
+        expect(left).toBeGreaterThan(0);
+        expect(left).toBeLessThanOrEqual(60_000);
+    });
+
     it('leaves a held entry whose key is of the shape alone, at both ends of it (8 and 64 characters, with _ and -)', async () => {
         const store = new RedisStartKeys(() => client as never);
         const at = Date.now();

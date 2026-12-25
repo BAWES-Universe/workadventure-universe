@@ -16,6 +16,9 @@
  *  - An answer that did not come back whole is never told as done or as failed, and is not sent again.
  *  - No price, no count of time, no machine reaches the model or the chat.
  */
+import { attachedIds, fileRefs, FILES_ARG, filesInOrder, type MessageFiles } from './ComputerFiles';
+import type { OrderCheck } from './ComputerOrderCheck';
+import { FILE_NOT_ARRIVED_NOTE, NOT_ASKED_NOTE, NOT_CHECKED_NOTE } from './ComputerTools';
 import { randomUUID } from 'node:crypto';
 import { v5 as uuidv5 } from 'uuid';
 import type { ComputerControlAnswer, ComputerControlAsk, ComputerControlJob, ComputerControlView, AdminApiService } from '../server/AdminApiService';
@@ -65,11 +68,12 @@ export function computerControlToolDefinitions(): { type: 'function'; function: 
         tool(STOP_COMPUTER_TOOL, 'Stop everything on your computer: every job ends, paused ones too, and their files are kept. It always asks them first, with a line under your reply: call it when they ask to stop everything, and again when they say yes in their next message. For one job use cancel_computer_job.'),
         tool(
             TELL_JOB_TOOL,
-            "Pass the person's words on to a job: a change to a job that is working (\"use 12 March instead\", \"skip the hotel\"), or their answer when a job is waiting for their answer. It reaches the job at once and it carries on with it. Decide from their words whether it is a change to a job or a new job; if you truly cannot tell, ask one short question first. Never pass something on silently: this tool says it under your reply.",
+            "Pass the person's words, and a file they send for it, on to a job: a change to a job that is working (\"use 12 March instead\", \"skip the hotel\"), or their answer when a job is waiting for their answer. It reaches the job at once and it carries on with it. Decide from their words whether it is a change to a job or a new job; if you truly cannot tell, ask one short question first. Never pass something on silently: this tool says it under your reply.",
             {
                 job: JOB_ARG,
                 pick: PICK_ARG,
                 message: { type: 'string', description: "What to tell the job, in the person's own words with what the job needs to act on it." },
+                files: FILES_ARG,
             },
             ['message']
         ),
@@ -392,6 +396,12 @@ export interface ComputerControlContext {
      * again, an answer that was lost, the whole event delivered again) is done once. Without it a control has a random id, as before: it is done once per request only.
      */
     inbound?: { eventId: string };
+    /** The files attached to the message this reply answers: one goes into the running job without the model naming it. */
+    attached?: MessageFiles;
+    /** Asks, apart from the reply, whether they asked for this file to go into this job (see `ComputerOrderCheck`). Without a yes no file is passed on. */
+    asked?: OrderCheck;
+    /** Their message was sent before the Brick's last line reached them: carrying a paused job on is then held against their words, without that line. */
+    sentAhead?: boolean;
     /**
      * The jobs of this person on this Brick that ended lately, newest first, read fresh from Orbit (the Brick chat audit, 26 Nov): `computer_jobs` lists them beside the live ones, so a job that
      * finished is never read as "no job". Null when Orbit could not say; without it the list is only the live jobs, as before.
@@ -478,7 +488,7 @@ const COMMON = new Set(['the', 'job', 'jobs', 'one', 'that', 'this', 'for', 'and
 
 /** How a job stands, in plain words for the model to put in its own (never a price, a count of time or a machine). */
 function standingOf(job: ComputerControlJob, view: ComputerControlView): string {
-    if (job.status === 'running') return job.control === 'person' && job.screenHeldByPerson === true ? 'they have its screen' : 'working';
+    if (job.status === 'running') return job.control === 'person' && job.screenHeldByPerson === true ? 'they have its screen' : job.starting ? 'starting up: the computer is still waking and nothing has run yet' : 'working';
     if (job.status === 'waiting') return job.control === 'person' && job.screenHeldByPerson === true ? 'they have its screen' : `waiting for them${job.waitingFor ? ` (${WAITING_WORDS[job.waitingFor] ?? 'their step'})` : ''}`;
     if (isPaused(job)) return job.pausedWhy === 'allowance' ? "paused: this month's computer time is used up" : job.pausedWhy === 'rule' ? 'paused: it reached the spending limit they set' : 'paused by them';
     const first = view.queued.find((other) => !isPaused(other));
@@ -562,8 +572,11 @@ function pickedJob(args: Record<string, unknown>, words: string, jobs: ComputerC
     return job;
 }
 
+/** One message for one job, with the file that goes with it (never just the one the model named): the same again in a turn sends nothing, and the same words with a further file are a further message. */
+const noteKey = (jobId: string, message: string, file: string | undefined): string => `note|${jobId}|${JSON.stringify(message)}|${file ?? ''}`;
+
 /** The key this turn already holds for the control being asked (the job it first went to, and the control it sent), when it was sent. */
-function recordedControl(name: string, args: Record<string, unknown>, state: ControlState): string | null {
+function recordedControl(name: string, args: Record<string, unknown>, state: ControlState, attached: boolean): string | null {
     if (name === STOP_COMPUTER_TOOL) return [...state.calls.keys()].find((one) => one.startsWith('stop|')) ?? null;
     const job = state.resolved.get(resolvedKeyOf(name, clean(args.job, JOB_WORDS_MAX), args));
     if (!job) return null;
@@ -573,8 +586,9 @@ function recordedControl(name: string, args: Record<string, unknown>, state: Con
     else if (name === JOB_FIRST_TOOL) key = `first|${job.id}|${args.pause_running === true}`;
     else if (name === CANCEL_JOB_TOOL) key = `cancel|${job.id}`;
     else if (name === TELL_JOB_TOOL) {
-        const message = cleanMessage(args.message);
-        key = message ? `note|${job.id}|${message}` : null;
+        // With files on their message, which one goes is known only once Orbit has given them ids: decided there (`TELL_JOB_TOOL` below)
+        const message = attached ? null : cleanMessage(args.message);
+        key = message ? noteKey(job.id, message, fileRefs(args.files)[0]) : null;
     }
     return key && state.calls.has(key) ? key : null;
 }
@@ -588,7 +602,7 @@ async function control(name: string, args: Record<string, unknown>, context: Com
         door({ ...ask, commandId: commandIdOf(context.state, context.inbound?.eventId, ask.action, ask.jobId ?? '', extra) });
     // A control this turn already sent (a reply written again) says what it did from the record of it, BEFORE the list is read: a list that cannot be read now must not make an accepted
     // cancel read as "nothing changed"
-    const recorded = recordedControl(name, args, context.state);
+    const recorded = recordedControl(name, args, context.state, !!context.attached?.count);
     if (recorded) return once(context, recorded, () => Promise.reject(new Error('unused')));
     const listed = await door({ action: 'list' });
     if (!listed.ok || !listed.view) {
@@ -639,6 +653,14 @@ async function control(name: string, args: Record<string, unknown>, context: Com
     }
     const job = found.job;
     context.state.resolved.set(resolvedKey, job);
+
+    // A go-ahead sent before the Brick's line reached them must not carry a paused job on: its time is paid for. Their words are checked without that line
+    const resumes = name === RESUME_JOB_TOOL || name === JOB_FIRST_TOOL;
+    if (resumes && context.sentAhead && context.asked && isPaused(job)) {
+        const answered = await context.asked({ job: `Carry on with the paused job "${job.title}"`, files: [] }).catch(() => 'unchecked' as const);
+        if (context.state.turn !== turn) return STALE_CALL;
+        if (answered !== 'yes') return { done: false, note: answered === 'no' ? NOT_ASKED_NOTE : NOT_CHECKED_NOTE };
+    }
 
     switch (name) {
         case PAUSE_JOB_TOOL: {
@@ -712,14 +734,35 @@ async function control(name: string, args: Record<string, unknown>, context: Com
         case TELL_JOB_TOOL: {
             const message = cleanMessage(args.message);
             if (!message) return { error: 'Say what to tell the job.' };
-            return once(context, `note|${job.id}|${message}`, async () => {
-                const answer = await acting({ action: 'note', jobId: job.id, text: message }, message);
+            // One file goes with a message: one attached to the message being answered, else one the model names
+            const sentNow = await attachedIds(context.attached);
+            // Waiting for an id (and for the check below) takes a while: a call overtaken by a newer message of theirs sends nothing
+            if (context.state.turn !== turn) return STALE_CALL;
+            if ((context.attached?.count ?? 0) > sentNow.length) return { done: false, note: FILE_NOT_ARRIVED_NOTE };
+            const wanted = filesInOrder(sentNow, fileRefs(args.files), context.attached?.given);
+            const file = wanted[0];
+            // The same message again with no further file to give (a reply written again after its file went) is the one already sent
+            const sent = file ? noteKey(job.id, message, file) : [...context.state.calls.keys()].find((one) => one.startsWith(noteKey(job.id, message, undefined)));
+            if (sent && context.state.calls.has(sent)) return once(context, sent, () => Promise.reject(new Error('unused')));
+            // Every message to a job is held against their words, with a file or without: the job may already hold their files
+            if (context.asked) {
+                const answered = await context.asked({ job: job.title, details: message, files: file ? [file] : [], toRunningJob: { waitingFor: job.waitingFor ?? null } }).catch(() => 'unchecked' as const);
+                if (context.state.turn !== turn) return STALE_CALL;
+                if (answered !== 'yes') return { done: false, note: answered === 'no' ? NOT_ASKED_NOTE : NOT_CHECKED_NOTE };
+            }
+            return once(context, noteKey(job.id, message, file), async () => {
+                // A message has no control characters (`cleanMessage`), so no words of theirs can read as the one that goes with a file
+                const answer = await acting({ action: 'note', jobId: job.id, text: message, ...(file ? { files: [{ ref: file }] } : {}) }, file ? `\u0000${file}\u0000${message}` : message);
                 if (!answer.ok) return refused(reasonOf(answer), job, view);
+                if (file && sentNow.includes(file)) (context.attached!.given ??= new Set()).add(file);
                 // A note can be accepted during a hand-back transition. Only confirmed control
                 // warrants asking the person to give the screen back.
                 const current = answer.view ? jobsOf(answer.view).find((row) => row.id === job.id) : job;
                 const delivery = answer.delivery === 'after_hand_back' && current?.screenHeldByPerson !== true ? 'unknown' : answer.delivery;
-                return { result: { done: true }, lines: [toldLine(current ?? job, delivery)] };
+                const given = file
+                    ? { file_given: file, ...(wanted.length > 1 ? { files_not_given: wanted.slice(1), more: 'Only one file goes with a message: call again with files for each of the others.' } : {}) }
+                    : { file_given: null };
+                return { result: { done: true, ...given }, lines: [toldLine(current ?? job, delivery)] };
             });
         }
         default:
@@ -781,6 +824,13 @@ function refused(reason: string, job: ComputerControlJob, view: ComputerControlV
             return no(lineOf(CONTROL_WORDS.stillPausedRule, job.title));
         case 'not_queued':
             return no(view.job?.id === job.id ? lineOf(CONTROL_REFUSALS.alreadyRunning, job.title) : lineOf(CONTROL_REFUSALS.over, job.title));
+        case 'file_gone':
+            return no(CONTROL_REFUSALS.fileGone);
+        case 'file_not_yours':
+        case 'file_not_dm':
+            return no(CONTROL_REFUSALS.fileNotHere);
+        case 'file_too_big':
+            return no(CONTROL_REFUSALS.fileTooBig);
         case 'not_found':
             return no(CONTROL_REFUSALS.noSuchJob(quotedTitles(jobsOf(view).filter((one) => one.id !== job.id).map((one) => one.title))));
         case 'unknown':
@@ -994,6 +1044,8 @@ async function seeJobs(words: string, args: Record<string, unknown>, context: Co
     // The jobs that ended lately are listed too: a job that ran and finished is not "no job" (the Brick chat audit, 26 Nov). Never in the way of the live list
     // Read apart from `jobs`: a job that may have ended in between is kept out of the ended list, so no job is told as both going and ended (CodeRabbit on 4ad0f165)
     const snapshot = await context.jobsNow?.().catch(() => null);
+    // A job whose computer is still waking is never called working: the jobs read says so, the controls list does not
+    jobs = jobs.map((job) => (snapshot?.live.some((one) => one.id === job.id && one.starting) ? { ...job, starting: true } : job));
     // The read after the controls list can already see a different attempt. Never claim idle from the older
     // list, attach its activity to the new attempt or guess a replacement from the title.
     const changed = snapshot?.live.some((one) => {

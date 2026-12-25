@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { bringFailureWhy, copiesLines, continuePrompt, createComputerRunner, jobPrompt, resumedPrompt, runnerOrbitFor, type BringAnswer, type RunnableJob, type RunnerEvent, type RunnerOrbit, type TurnOpened } from '../server/ComputerRunner';
 
@@ -324,5 +325,145 @@ describe('the bot server’s call to Orbit for a file', () => {
         expect(await runnerOrbitFor(adminWith(409, { reason: 'stale', run: 'superseded' }) as never).bring!('j')).toEqual({ ok: false, reason: 'superseded' });
         expect(await runnerOrbitFor(adminWith(500, {}) as never).bring!('j')).toEqual({ ok: false, reason: 'failed' });
         expect(await runnerOrbitFor(adminWith(409, { reason: 'taken_over' }) as never).bring!('j')).toEqual({ ok: false, reason: 'taken_over' });
+    });
+});
+
+describe('a file the person gave a job that is already running', () => {
+    const NOTED: RunnableJob = { ...FILE_JOB, files: undefined };
+    const withNote = (bringAnswers: Parameters<typeof orbitWith>[0]) =>
+        orbitWith(bringAnswers, { job: async () => ({ status: 'running', control: 'brick', notes: [{ seq: 1, text: 'use this song' }] }) });
+    const ADDED_PENDING: BringAnswer = { ok: true, ready: [], pending: [{ id: 'row2', name: 'song.mp3', bytes: 5, store: { bucket: 'chat', fileId: 'song' }, added: true }] };
+    const ADDED_COPIED: BringAnswer = { ok: true, ready: [{ name: 'song.mp3', path: 'Inputs/job-1/song.mp3' }], pending: [] };
+    const link = async () => 'https://files.example.test/signed';
+
+    it('is on the computer before the agent reads the message, and the agent is told where', async () => {
+        const { orbit, seen } = withNote([ADDED_PENDING, ADDED_COPIED]);
+        await run(orbit, NOTED, link);
+        expect(seen.brings).toEqual([undefined, { row2: 'https://files.example.test/signed' }]);
+        expect(seen.turns[0]).toContain('use this song');
+        expect(seen.turns[0]).toContain('Inputs/job-1/song.mp3');
+        expect(finishes(seen)).toMatchObject([{ outcome: 'done' }]);
+    });
+
+    it('that cannot be copied is left out: the job goes on and the agent is told it does not have it', async () => {
+        const { orbit, seen } = withNote([{ ok: false, reason: 'file_failed', file: 'song.mp3', why: 'gone', added: true }, { ok: true, ready: [], pending: [] }]);
+        await run(orbit, NOTED, link);
+        expect(seen.turns[0]).toContain('could not be put on the computer (song.mp3)');
+        expect(seen.turns[0]).toContain('use this song');
+        expect(finishes(seen)).toMatchObject([{ outcome: 'done' }]);
+    });
+
+    it('with no link for it is left out the same way, never ending the job', async () => {
+        const { orbit, seen } = withNote([ADDED_PENDING]);
+        await run(orbit, NOTED, async () => null);
+        expect(seen.turns[0]).toContain('could not be put on the computer (song.mp3)');
+        expect(finishes(seen)).toMatchObject([{ outcome: 'done' }]);
+    });
+
+    it('when Orbit cannot say what files the job has, the job goes on and the agent is told one may be missing', async () => {
+        const { orbit, seen } = withNote([{ ok: false, reason: 'failed' }]);
+        await run(orbit, NOTED, link);
+        expect(seen.turns[0]).toContain('could not be put on the computer');
+        expect(finishes(seen)).toMatchObject([{ outcome: 'done' }]);
+    });
+
+    it('is copied even for a job that already had a turn (only a lost starting file stops it)', async () => {
+        const { orbit, seen } = withNote([{ ok: true, ready: [], pending: [] }, ADDED_PENDING, ADDED_COPIED]);
+        await run(orbit, { ...NOTED, hasTurn: true, files: ['old.txt'] }, link);
+        expect(seen.turns.join('\n')).toContain('Inputs/job-1/song.mp3');
+    });
+
+    it('whose copy is still running when the time is up is left out: the job goes on', async () => {
+        const COPYING: BringAnswer = { ok: true, ready: [], pending: [], copying: ['song.mp3'], copyingAdded: ['song.mp3'] };
+        const { orbit, seen } = withNote([COPYING]);
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0], bringPollMs: 0, bringWaitMs: 0 } });
+        orbit.running = async () => [NOTED];
+        await runner.tick();
+        await runner.idle();
+        expect(seen.turns[0]).toContain('could not be put on the computer (song.mp3)');
+        expect(finishes(seen)).toMatchObject([{ outcome: 'done' }]);
+    });
+
+    it('that Orbit names as never copied is told to the agent (an answer that was lost loses nothing)', async () => {
+        const { orbit, seen } = withNote([{ ok: true, ready: [], pending: [], skipped: ['song.mp3'] }]);
+        await run(orbit, NOTED, link);
+        expect(seen.turns[0]).toContain('could not be put on the computer (song.mp3)');
+    });
+
+    it('copied by the look a job taken up again makes: its place goes with the next words', async () => {
+        const HEARD: BringAnswer = { ok: true, ready: [{ name: 'song.mp3', path: 'Inputs/job-1/song.mp3', added: true }], pending: [] };
+        const { orbit, seen } = withNote([ADDED_PENDING, HEARD, HEARD]);
+        await run(orbit, { ...NOTED, hasTurn: true, files: ['song.mp3'] }, link);
+        expect(seen.turns.join('\n').split('Inputs/job-1/song.mp3')).toHaveLength(2);
+    });
+
+    it('a file whose one ask with a link did not copy it is not linked again for the next batch, and is named', async () => {
+        const rows = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, name: `${id}.txt`, bytes: 1, store: { bucket: 'chat', fileId: id }, added: true as const }));
+        const left = (ids: string[]): BringAnswer => ({ ok: true, ready: rows.filter((row) => !ids.includes(row.id)).map((row) => ({ name: row.name, path: `Inputs/job-1/${row.name}`, added: true })), pending: rows.filter((row) => ids.includes(row.id)) });
+        const { orbit, seen } = withNote([{ ok: true, ready: [], pending: rows }, left(['a', 'e']), left(['a', 'e']), left(['a'])]);
+        await run(orbit, NOTED, link);
+        expect(seen.brings.filter(Boolean).map((links) => Object.keys(links!))).toEqual([['a', 'b', 'c', 'd'], ['e']]);
+        expect(seen.turns[0]).toContain('could not be put on the computer (a.txt)');
+    });
+
+    it('a worker that did not copy it does not tell the agent again of a file that was left out', async () => {
+        const mark = createHash('sha256').update('job-1\nout:song.mp3').digest('hex');
+        const toldStore = { read: vi.fn(async () => [mark]), add: vi.fn(async () => undefined), drop: vi.fn(async () => undefined) };
+        const { orbit, seen } = withNote([{ ok: true, ready: [], pending: [], skipped: ['song.mp3'] }]);
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, toldStore, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0] } });
+        orbit.running = async () => [NOTED];
+        await runner.tick();
+        await runner.idle();
+        expect(toldStore.read).toHaveBeenCalledWith('job-1');
+        expect(seen.turns[0]).toContain('use this song');
+        expect(seen.turns[0]).not.toContain('could not be put on the computer');
+    });
+
+    it('keeps what was told where the next worker reads it', async () => {
+        const toldStore = { read: vi.fn(async () => []), add: vi.fn(async (_jobId: string, _marks: string[]) => undefined), drop: vi.fn(async () => undefined) };
+        const { orbit } = withNote([{ ok: true, ready: [], pending: [], skipped: ['song.mp3'] }]);
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, toldStore, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0] } });
+        orbit.running = async () => [NOTED];
+        await runner.tick();
+        await runner.idle();
+        expect(toldStore.add).toHaveBeenCalledWith('job-1', [expect.stringMatching(/^[0-9a-f]{64}$/)]);
+        // no name of the person's file is kept, and the mark goes when the job ends
+        expect(JSON.stringify(toldStore.add.mock.calls)).not.toContain('song');
+        expect(toldStore.drop).toHaveBeenCalledWith('job-1');
+    });
+
+    it('a file named in first words the agent never took is named again with the next words, and only then counts as told', async () => {
+        const toldStore = { read: vi.fn(async () => []), add: vi.fn(async (_jobId: string, _marks: string[]) => undefined), drop: vi.fn(async () => undefined) };
+        const turns: string[] = [];
+        const marksWhenBusy: number[] = [];
+        const { orbit } = orbitWith([PENDING, COPIED], {
+            turn: async (_jobId, input) => {
+                turns.push(input);
+                if (turns.length === 1) {
+                    marksWhenBusy.push(toldStore.add.mock.calls.length);
+                    return { ok: false, reason: 'busy' } as TurnOpened;
+                }
+                return finishWords('Done. [[done]]');
+            },
+            stream: async () => finishWords('Still looking.'),
+        });
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, toldStore, fileLink: async () => 'https://x.example.test/a', timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0] } });
+        orbit.running = async () => [FILE_JOB];
+        await runner.tick();
+        await runner.idle();
+        expect(marksWhenBusy).toEqual([0]);
+        expect(turns.length).toBeGreaterThan(1);
+        expect(turns[1]).toContain(PATH);
+        expect(toldStore.add).toHaveBeenCalled();
+    });
+
+    it('many files are brought a few links at a time', async () => {
+        const rows = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, name: `${id}.txt`, bytes: 1, store: { bucket: 'chat', fileId: id }, added: true as const }));
+        const copied = (names: typeof rows): BringAnswer => ({ ok: true, ready: names.map((row) => ({ name: row.name, path: `Inputs/job-1/${row.name}`, added: true })), pending: rows.filter((row) => !names.includes(row)) });
+        const { orbit, seen } = withNote([{ ok: true, ready: [], pending: rows }, copied(rows.slice(0, 4)), copied(rows.slice(0, 4)), copied(rows)]);
+        await run(orbit, NOTED, link);
+        expect(seen.brings.filter(Boolean).map((links) => Object.keys(links!))).toEqual([['a', 'b', 'c', 'd'], ['e', 'f']]);
+        for (const row of rows) expect(seen.turns[0]).toContain(`Inputs/job-1/${row.name}`);
+        expect(seen.turns[0]).not.toContain('could not be put on the computer');
     });
 });

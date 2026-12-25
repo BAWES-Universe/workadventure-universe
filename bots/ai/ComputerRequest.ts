@@ -1,125 +1,17 @@
-import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, restartsFromScratch, retryCommand, retryDescription, saysGoOn, talksOfCarryingOn, heldCondition, STOPPING, CONDITION_START } from './ComputerTryAgain';
-import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
+import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, restartsFromScratch, retryCommand, retryDescription, saysGoOn, heldCondition, STOPPING, CONDITION_START } from './ComputerTryAgain';
+import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
-import { NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, stillRunningLine } from './ComputerTryAgainWords';
-import { quotedTitle } from './JobStatusLine';
 import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
+import { serverNow } from '../utils/chatServerClock';
 
-export const CARRY_ON_NOTE = 'They wrote about carrying on but did not ask to try the failed job again. No new computer job was started. Pass their words to a waiting job, answer from the record, ask whether to try it again, or offer to start a new job.';
-// The person's own words for “not the old job”: an ORDER for a new job, and only one that OPENS its sentence (“Start a new job and continue the booking”, “Forget the old one. Book…”, ابدأ مهمة جديدة…), or that
-// ends it (“Book a hotel and continue to checkout as a new task”). A question, a quote, a condition, a refusal, a plan or a mention anywhere earlier in the sentence is no order: “I don't want you to go and
-// start a new job, continue the booking”, “Continue the booking. If it fails, start a new job”, “Continue it, as a new task is too expensive”, كمل الحجز مو مهمة جديدة.
-const NEW_JOB_CORE = '(?:(?:start|make|open|create|begin|launch|kick off|set up|do|run|give me) (?:me )?(?:a |an |one more )?(?:new|another) (?:computer )?(?:job|task)(?! (?:list|lists|step|steps|item|items|board|app|manager|in my|on my|from my))|start (?:a )?new one|forget (?:the|that) old (?:one|job|task)(?! s)|(?:ابدا|سو|سوي|اعمل|افتح|شغل|ابغي|ابي|اريد) (?:لي )?(?:مهم[ةه]|شغل[ةه]?) (?:جديد[ةه]?|ثاني[ةه])|انسي (?:المهم[ةه] )?القديم[ةه]?)';
-const NEW_JOB_OPENS = new RegExp(`^(?:(?:and|then|also|please|so|but|ok|okay|just|go ahead and|i want you to|i need you to|i d like you to|(?:can|could|would|will) you|و|ثم|بعدين|وبعدين|لو سمحت|فضلا) )*${NEW_JOB_CORE}(?: |$)`);
-const NEW_JOB_ENDS = /(?:^| )as (?:a |an )?new (?:computer )?(?:job|task)(?: please)?$/;
-const REFUSAL = / (?:not|no|never|without|don t|dont|do not|didn t|won t|wouldn t|shouldn t|instead of|rather than|need for|want|think|should|reason|ask|asked|if|would|i ll|myself|ignore|مو|مش|لا|ما|بدون|غير|بلا|اذا|لو) /;
-
-// The order for a new job overrides the carry-on refusal only when it and the carry-on words sit in ONE clause, joined directly (“Start a new job to book a hotel and continue to checkout”, “Continue the
-// booking as a new task”, ابدا مهمة جديدة وكمل الحجز). A comma, period, colon, dash or “…” between them (“Start a new job, no, continue the booking”, “Start a new job. Just kidding, continue…”) is a clause
-// break: the order is then no order for this work, whatever the words after it say, and the carry-on refusal stands.
-const CLAUSE_BREAK = /[,;:،؛…—–]|\.{2,}|\s-\s/;
-
-/** Words about a new job that are no clear order for one (“…, not a new job”, “no new task please”): the person has spoken to it, so the card is not asked on top of their answer. */
-const mentionsNewJob = (words: string): boolean => /(?:^| )(?:new|another) (?:computer )?(?:job|task)(?: |$)|مهم[ةه] (?:جديد|ثاني)/.test(words) && !NEW_JOB_OPENS.test(words + ' ');
-
-// An order for a new job is CLEAR only when everything after it is task content or a known safety clause (“don't pay without asking”, “wait for my OK before paying”). Anything else (a retraction, a
-// hedge, a timing, a question, “forget about it”, “maybe”, “when the old one finishes”) makes it no clear order: nothing starts on it, and with a job on record the card asks (the card costs little).
-const STRICT = /(?:^| )(?:if|unless|only|would|could|should|too|not|never|without|do not|don t|dont|didn t|won t|can t|no|nope|nah|forget|forgot|leave|bother|skip|ignore|kidding|kid|joking|jk|lol|maybe|perhaps|probably|possibly|later|tomorrow|tonight|today|soon|now|yet|when|once|after|before|until|till|or|wait|actually|instead|think|sorry|mistake|stop|cancel|hold|pause|anyway|اذا|لو|ما|لا|بدون|انسي|انسى|بلاش|يمكن|ممكن|بعدين|لاحقا|بكره|بكرة|باجر|الليلة|لما|عندما|بعد|قبل|او|لحظة|استني|استنى|اقصد|غلطت|مزح|امزح|خلاص|مو|old|previous|existing|current|nothing|none|rid|scrap|disregard|belay|nvm|undo|hang|changed|oops|my bad|القديمه|القديمة|القديم|القديمة|خلها|غيرت)(?= |$)/;
-const SAFETY = [
-    /(?:^| )(?:and |but |just )?(?:don t|do not|never) (?:pay|buy|purchase|book|charge|spend|send|submit|confirm)(?: \S+){0,4} (?:without|before|until|unless) (?:asking me|asking|checking with me|checking|confirming|my (?:ok|okay|approval|confirmation|go ahead|yes)|i (?:say|confirm|approve|ok))(?= |$)/g,
-    /(?:^| )(?:and |but )?wait for my (?:ok|okay|approval|confirmation|go ahead|yes)(?: before (?:paying|buying|booking|spending|charging|submitting))?(?= |$)/g,
-    /(?:^| )(?:and |but )?ask me before (?:paying|buying|booking|spending|charging|submitting)(?= |$)/g,
-    /(?:^| )(?:بس |و)?لا (?:تدفع|تشتري|تحجز|تصرف)(?: \S+){0,3} قبل ما (?:تسالني|تاخذ موافقتي|اوافق|اقول)(?= |$)/g,
-    /(?:^| )(?:و)?انتظر موافقتي(?: قبل \S+)?(?= |$)/g,
-];
-const withoutSafety = (words: string): string => SAFETY.reduce((rest, pattern) => rest.replace(pattern, ' '), ' ' + words + ' ');
-const WEAK_FILLER = /(?:^| )(?:please|then|just|so|well|ok|okay|uh|um|ah|طيب|بس|يعني|والله)(?= |$)/g;
-const STRONG_FILLER = /(?:^| )(?:no|nope|nah|wait|hmm+|oh|sorry|actually|hold on|i mean|on second thought|lol|لا|لحظة|استني|استنى|اقصد)(?= |$)/g;
-const BARE_NEGATION = /^(?:don t|dont|do not|not|never mind|nevermind|kidding|jk|joking|forget it|forget that|cancel that|scratch that|مزح|امزح|غلطت|خلاص)$/;
-/** A clause that is only a retraction (“Wait, don't.”, “No.”, “Nope”, “Just kidding”, “jk”, “I mean, don't”, لا لا), however it is dressed. */
-function takesItBack(clause: string): boolean {
-    const bare = clause.replace(WEAK_FILLER, ' ').replace(/\s+/g, ' ').trim();
-    if (!bare) return false;
-    const rest = bare.replace(STRONG_FILLER, ' ').replace(/\s+/g, ' ').trim();
-    return rest === '' || BARE_NEGATION.test(rest);
-}
-
-type Clause = { words: string; question: boolean; blank: boolean; sentence: number };
-/** The person's own clauses, in order, with quoted words left out and split at the clause breaks; `question` marks the ones that ended a question. */
-function orderClauses(message: string): Clause[] {
-    const own = message.replace(/["“”«»][^"“”«»]*["“”«»]/g, ' ');
-    const out: Clause[] = [];
-    let number = 0;
-    for (const sentence of own.split(/(?<=[.!?؟])\s+|\n+/)) {
-        const raw = sentence.trim();
-        if (!raw) continue;
-        number += 1;
-        const question = /[?؟]$/.test(raw);
-        for (const clause of raw.replace(/[.!?؟]+$/, '').split(CLAUSE_BREAK)) {
-            const words = plainWords(clause).trim();
-            // A clause with no words but something in it (an emoji: 🤔 🙃 🙅) says something, and nothing says it is task content; a thumbs up or a folded-hands emoji is a courtesy
-            const blank = words === '' && /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(clause.replace(COURTESY_EMOJI, ''));
-            out.push({ words, question, blank, sentence: number });
-        }
-    }
-    return out;
-}
-
-// What may follow an order and leave it CLEAR is an ALLOWLIST (Opus read #16, F1: a list of banned words always misses one more retraction). After the order, everything must be one of
-//  (a) a courtesy (thanks, please, ok, cheers, شكرا), (b) a recognised SAFETY clause, or (c) task content: a clause that opens with a task verb (with “and / then / also / to / so” before it), or with “with / for / from /
-//  using / including / via” or a number. Anything else (“Scrap that”, “Hang on”, “Eventually”, “🤔”, “خلها”, a name of a thing) makes it no clear order: with a job on record the card asks, which costs one tap.
-const COURTESY_EMOJI = /[👍🙏😊🙂❤️👌✅]/gu;
+// “Thanks”, “please”, “ok”: says nothing about the work, so it never takes a retraction back
 const COURTESY = /(?:^| )(?:thanks|thank you|thx|ty|cheers|please|pls|ok|okay|appreciated|much appreciated|a lot|so much|very much|many thanks|لو سمحت|من فضلك|شكرا|شكرا لك|شكرا جزيلا|مشكور|مشكورين|يعطيك العافيه|يعطيك العافية|الله يعطيك العافيه|الله يعطيك العافية|تسلم)(?= |$)/g;
-const TASK_VERBS = [
-    'book', 'find', 'search', 'look', 'use', 'pay', 'email', 'mail', 'send', 'open', 'compare', 'fill', 'enter', 'choose', 'pick', 'select', 'add', 'create', 'buy', 'order', 'reserve', 'download', 'upload', 'save',
-    'copy', 'write', 'read', 'list', 'research', 'gather', 'collect', 'summarize', 'summarise', 'schedule', 'submit', 'register', 'call', 'check', 'tell', 'show', 'notify', 'message', 'text', 'continue', 'carry',
-    'resume', 'finish', 'complete', 'process', 'get', 'make', 'fetch', 'extract', 'translate', 'convert', 'compile', 'prepare', 'draft', 'apply', 'renew', 'visit', 'navigate', 'type', 'click', 'log', 'sign', 'track', 'monitor', 'report',
-    'احجز', 'احجزلي', 'تحجز', 'ابحث', 'تبحث', 'دور', 'تدور', 'افتح', 'تفتح', 'ادفع', 'تدفع', 'ارسل', 'ترسل', 'ابعث', 'تبعث', 'اكتب', 'تكتب', 'قارن', 'تقارن', 'اختار', 'تختار', 'ادخل', 'تدخل', 'حمل', 'تحمل',
-    'نزل', 'تنزل', 'اشتر', 'تشتري', 'جيب', 'تجيب', 'لاقي', 'تلاقي', 'شوف', 'تشوف', 'رتب', 'ترتب', 'حط', 'تحط', 'استخدم', 'تستخدم', 'املا', 'تملا', 'كمل', 'تكمل', 'استمر', 'تستمر', 'قولي', 'خبرني', 'اعطني', 'لاقيلي',
-];
-const JOIN = '(?:(?:and|then|also|plus|to|so|in order to|after that|please|ثم|بعدين|وبعدين) )*(?:و)?';
-const TASK_OPENS = new RegExp(`^${JOIN}(?:${TASK_VERBS.join('|')})(?= |$)`);
-// “with / for / from / using / including / via / a number” only CONTINUE the order's own sentence (“…to book the Hilton, with breakfast for two adults”); a sentence of its own that opens with one
-// (“For the record I changed my mind.”, “Using the old one is fine.”, “2 seconds.”) is not task content
-const CONTINUES = new RegExp(`^${JOIN}(?:with|for|from|using|including|via|مع|[0-9٠-٩]+)(?= |$)`);
-/** Whether a stretch of the person's words, after an order for a new job, is only courtesy, a known safety clause or task content (the allowlist above); it is never a question, a retraction or a hedge. `continues`: it is part of the order's own sentence. */
-function isTaskContent(words: string, blank = false, continues = true): boolean {
-    if (blank) return false;
-    const rest = withoutSafety(words).replace(COURTESY, ' ').replace(/\s+/g, ' ').trim();
-    if (rest === '') return true;
-    return (TASK_OPENS.test(rest + ' ') || (continues && CONTINUES.test(rest + ' '))) && !STRICT.test(' ' + rest + ' ') && !takesItBack(rest);
-}
-
-/** An order given at clause `at`, with `rest` of that clause after it, stands only if the rest and EVERYTHING after it is courtesy, a known safety clause or task content: no question, retraction, hedge or timing, and nothing the list does not know. */
-const stands = (clauses: Clause[], at: number, rest: string): boolean =>
-    isTaskContent(rest) && clauses.slice(at + 1).every((next) => !next.question && isTaskContent(next.words, next.blank, next.sentence === clauses[at].sentence));
-
-/** Whether the message holds a CLEAR order for a new job: a clause of its own that opens with it (“Start a new job: find flights to Dubai”), not a question, quote or refusal, and not taken back or hedged. */
-function ordersNewJob(message: string): boolean {
-    const clauses = orderClauses(message);
-    return clauses.some(({ words, question }, at) => {
-        if (question) return false;
-        const opens = NEW_JOB_OPENS.exec(words + ' ');
-        if (opens) return stands(clauses, at, words.slice(opens[0].length));
-        return NEW_JOB_ENDS.test(words) && !REFUSAL.test(' ' + words.replace(NEW_JOB_ENDS, '') + ' ') && stands(clauses, at, '');
-    });
-}
-
-function asksForNewJob(message: string): boolean {
-    const clauses = orderClauses(message);
-    return clauses.some(({ words, question }, at) => {
-        if (question || !talksOfCarryingOn(' ' + words + ' ')) return false;
-        // The order is followed by what it is for or by the carry-on words, joined by “to” / “and” / و: not by a statement about the order (“Start a new job costs money so continue…”)
-        const opens = NEW_JOB_OPENS.exec(words + ' ');
-        const after = opens ? words.slice(opens[0].length) : '';
-        if (opens && /^(?:(?:to|and|then|for|with|in order to|ثم) |و)/.test(after.trim() + ' ')) return stands(clauses, at, after);
-        return NEW_JOB_ENDS.test(words) && !REFUSAL.test(' ' + words.replace(NEW_JOB_ENDS, '') + ' ') && stands(clauses, at, '');
-    });
-}
-
 export const CONDITIONAL_NOTE = 'They asked to stop, pause or cancel only if something holds. Nothing was stopped, paused or cancelled. Read the job with computer_jobs, say what it shows, and ask whether to do it now.';
 export const READ_ONLY_NOTE =
-    'This is a question about existing work. Use computer_jobs and the current job record only. Do not start, retry, change jobs, pass on a message or make a substitute artifact.';
+    'Their message does not ask to stop, pause, cancel or re-order a job, so no job was changed. Read it with computer_jobs if you need to. Everything else they asked for is open to you: answer it, or do it.';
+export const UNSEEN_YES_NOTE = 'They sent that before your last message reached them, so it answers nothing in it. Nothing was started or passed on: ask again in one short line.';
+export const SYSTEM_TURN_NOTE =
+    'This reply answers a line from the system, not a message of theirs: nothing on your computer is started, resumed or told from it, and no file goes to it. Say what you have to say; their next message can ask.';
 
 // These forms ask for evidence. They are not permission to change the job, even
 // when they quote a command. Match the person's words, never file or tool text.
@@ -181,9 +73,18 @@ function asksForWork(command: string): boolean {
 
 // Only the DM delivery callback can tag an offer. Reconstructed history, tool output and pasted text have no tag.
 const deliveredOffers = new WeakMap<ConversationMessage, { room: string; task: string; at: number; answeredBy?: string }>();
+/**
+ * A line of the Brick's that reached their chat only after they sent the message being answered: they had not seen it. A line of a direct chat is kept once it was sent, so its
+ * own time says when it arrived, and says it still after a restart.
+ */
+export function unseenByThem(memory: Pick<BotPlayerMemory, 'dmEventTs'> | undefined, line: ConversationMessage | undefined): boolean {
+    if (line?.sender !== 'bot' || !Number.isFinite(line.timestamp)) return false;
+    const sent = memory?.dmEventTs;
+    return typeof sent !== 'number' || !Number.isFinite(sent) || sent <= serverNow(line.timestamp);
+}
 
-/** `at`: when the offer reached the person's chat (the delivery callback's own clock); only a yes sent after it can accept it. */
-export function rememberComputerOffer(line: ConversationMessage | undefined, room: string | undefined, at = Date.now()): void {
+/** `at`: when the offer reached the person's chat (see `serverNow`); only a yes sent after it can accept it. */
+export function rememberComputerOffer(line: ConversationMessage | undefined, room: string | undefined, at = serverNow()): void {
     if (!room || line?.sender !== 'bot' || line.fromReview) return;
     const text = line.message.trim();
     if (/["“”«»`>]|[?؟][\s\S]+[?؟]/.test(text)) return;
@@ -193,13 +94,6 @@ export function rememberComputerOffer(line: ConversationMessage | undefined, roo
     if (task && !asksToTryAgain(task) && !/ (?:retry|try again|again|or|او|عيدها|مرة ثانية) /.test(plainWords(task))) {
         deliveredOffers.set(line, { room, task, at });
     }
-}
-
-/** The card that asks “Start a new job?” was delivered with this line: a typed yes after it (sent after it, as always) starts that job, like the tap. The job is the card's own title. */
-export function rememberAskedNewJob(line: ConversationMessage | undefined, room: string | undefined, task: string, at = Date.now()): void {
-    // The card's title is the model's own name for a FRESH job (“Retry policy review”): only the person's words can ask to try something again, never a title, so it is no reason to leave the offer out
-    if (!room || line?.sender !== 'bot' || line.fromReview || !task.trim()) return;
-    deliveredOffers.set(line, { room, task: task.trim(), at });
 }
 
 function acceptedOffer(memory: BotPlayerMemory | undefined): string | undefined {
@@ -214,6 +108,13 @@ function acceptedOffer(memory: BotPlayerMemory | undefined): string | undefined 
     if (offer.answeredBy && offer.answeredBy !== memory.dmEventId) return;
     offer.answeredBy = memory.dmEventId;
     return offer.task;
+}
+
+/** Their message was sent before the Brick's last line had reached them (the room's queue held it). Their own earlier messages that got no line are passed over. */
+export function sentBeforeItArrived(memory: BotPlayerMemory | undefined): boolean {
+    const history = memory?.conversationHistory ?? [];
+    const answering = history.map((line) => line.sender).lastIndexOf('person');
+    return unseenByThem(memory, history.slice(0, Math.max(answering, 0)).filter((line) => line.sender === 'bot').at(-1));
 }
 
 function browserDestination(words: string): boolean {
@@ -314,7 +215,11 @@ export function acceptedOfferArgs(task: string, args: Record<string, unknown> | 
     return { ...routing, job: task, details: task };
 }
 
-/** Take the person's own words before tool rounds, never appended file contents or model arguments. */
+/**
+ * Take the person's own words before tool rounds, never appended file contents or model arguments.
+ * No word of theirs stands between an order and a start (their choice of 23 Dec): whether to start is the model's to judge, from the tool's own description and the jobs' record. What the
+ * words still decide is what may STOP, pause or cancel a job, and what a bare question may change.
+ */
 export function computerRequest(memory: BotPlayerMemory | undefined, fallback = '', computerOn = true) {
     const message = memory?.conversationHistory?.filter((line) => line.sender === 'person').at(-1)?.message ?? fallback;
     const words = plainWords(message).trim();
@@ -323,39 +228,27 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
     const requestedArtifact = /^(?:please )?(?:make|create|build|edit|change|update) (?:an? |the |my )?artifact\b/.test(words);
     const yes = !fresh && assent.test(words);
     const command = finalCommand(message);
-    // Repeating an artifact request may still use the artifact tools. It cannot authorize a paid computer start.
     const readOnly = !fresh && (rejected || statusOnly(message, command));
     const control = !fresh && !readOnly ? (interrupt(command) ?? leadingInterrupt(message, command)) : undefined;
     // “Pause it if the upload is complete”: the person has not said to stop now. No stop, pause or cancel runs on that sentence; the job is read and they are asked.
     const conditionalControl = !fresh && !control && !!interruptVerb(command) && conditionalInterrupt(' ' + command + ' ');
-    // A carry-on word anywhere that is not a retry: no computer job starts (a fresh one could pay for the same work twice), but the turn is no read-only talk, so artifacts and chat go on
-    // ...unless the person says it is a NEW job (“Start a new job to book a hotel and continue to checkout”): that is the explicit word for a fresh start, and it leaves the old job alone
-    const carryWords = !fresh && !readOnly && !control && !retryCommand(command) && talksOfCarryingOn(' ' + words + ' ') && !asksForNewJob(message);
     const offer = yes && computerOn ? acceptedOffer(memory) : undefined;
-    const clearNewJob = fresh || (ordersNewJob(message) && (!talksOfCarryingOn(' ' + words + ' ') || asksForNewJob(message)));
     return {
         computerOn, control, conditionalControl, offer, requestedArtifact,
+        // The newest line is the system's (an approved card's outcome, which carries what a tool answered): nothing on the computer is set going from it
+        systemTurn: !!memory?.dmSystemTurn,
         reply: memory?.computerConfirmations,
         readOnly,
-        // The words only: whether there is something to carry on is settled once the person's jobs are read (`settleCarryOn`); until then it is assumed, the safe side
-        carryWords, carriesOn: carryWords,
-        // Only questions: read-only once the person's jobs are read and there is work on record to ask about (`settleCarryOn`)
+        // Only questions: read-only once the person's jobs are read and there is work on record to ask about (`settleQuestion`)
         askWords: !fresh && !readOnly && !control && !retryCommand(command) && askedOnly(message),
         askText: ' ' + words + ' ',
         decline: !fresh && /^(?:no|nope|no thanks|no thank you|no need|not now|لا|لا شكرا|مو الحين)$/.test(words),
-        // A clear order for a new job (“Start a new job: find flights”): one step, no card. With carry-on words in the message the order must sit in their clause (`asksForNewJob`)
-        clearNewJob,
-        // They spoke to a new job without ordering one (“Don’t start a new job, search flights”): no card on top of their answer, and with a job on record no fresh paid start either (`settleCarryOn`)
-        refusedNewJob: !fresh && !clearNewJob && !yes && !retryCommand(command) && mentionsNewJob(words),
-        // Whether the words could start a paid job at all: no stop, pause, retry, bare yes, decline or offer answer (the ask below is settled once the jobs are read, `settleCarryOn`)
-        canAsk: !fresh && !mentionsNewJob(words) && !control && !conditionalControl && !offer && !yes && !retryCommand(command) && !(!fresh && /^(?:no|nope|no thanks|no thank you|no need|not now|لا|لا شكرا|مو الحين)$/.test(words)),
-        askFirst: false as boolean,
-        runningTitle: undefined as string | undefined,
         rejected,
         destination: computerOn && !requestedArtifact && browserDestination(' ' + words + ' '),
         retry: !fresh && !readOnly && retryCommand(command),
         assent: yes,
-        selection: words.match(/^(?:number |option |رقم )?([0-9٠-٩]+)$/)?.[1]?.replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - '٠'.charCodeAt(0))),
+        // A yes that cannot be an answer to the line before it, so it starts and tells nothing
+        unseenYes: yes && !offer && sentBeforeItArrived(memory),
     };
 }
 
@@ -365,17 +258,12 @@ export type ComputerRequest = ReturnType<typeof computerRequest>;
 const RESEARCH_OPENER = /^ (?:what|which|who|whose|where|how much|how many|how do|how can|how to|is there|are there|can i|do you know|why|when) /;
 const ABOUT_RECORD = / (?:coming along|sorted|reserved|placed|secured|set|good|ok|okay|got|how s|it|its|it s|they|them|that|the (?:job|task|booking|report|search|upload|download|file|files|result|results|order|payment|computer|attempt|hotel|flight)|my (?:job|task|booking|report|search)|arranged|handled|squared away|taken care of|my stay|stay at|check in|booking|bookings|reservation|reservations|purchase|payment|tickets?|report|reports|job|jobs|search|results?|did|does|was|were|has|have|had|went through|done|yet|finished|booked|confirmed|made|submitted|arrived|ready|anything|success|successful|luck|joy|well|shall i|صار|بموضوع|طلبته|طلبت|عندي غرفة|locked in|staying|what about|الحجز|التقرير|المهمة|الشغل|البحث|تم|تمت|انحجز|انحجزت|حجزت|قدرت|خلصت|خلص|العملية|العمليه|الوضع|تمام|محجوز|محجوزه|محجوزة|وصل|وصلت|ضبطت|جاهزة|جاهزه|جاهز)(?: |$)/;
 
-/**
- * Carry-on words refuse a fresh paid start only when there is a job to carry on: a failed one Orbit names for a retry or lists among the ended ones, or one working, waiting or in line. With none, “Resume templates please”
- * or “Book a hotel and continue to checkout” is ordinary new work. When the jobs could not be read, the words alone decide (the safe side: one rephrase, no second payment).
- */
-export function settleCarryOn(
+/** A message that only asks is read-only once there is work on record for it to be asking about. */
+export function settleQuestion(
     request: ComputerRequest,
-    state: { on: boolean; read?: boolean; retry?: unknown; jobs?: { live: readonly unknown[]; ended?: readonly unknown[] } | null } | undefined
+    state: { read?: boolean; retry?: unknown; jobs?: { live: readonly unknown[]; ended?: readonly unknown[] } | null } | undefined
 ): void {
     const known = state?.read === true && state.jobs != null;
-    // A job that ended and did not finish is one to carry on too, whether or not Orbit names it for a retry: whether an object follows “continue” must not decide it
-    const unfinished = known && (state!.jobs!.ended ?? []).some((job) => (job as { status?: unknown } | null)?.status !== 'done');
     // A question that is about the work on record (a job is live, or it says “it”, “the booking”, “the report”, a job's own title…), or whose jobs could not be read, is never a start, a stop or a message to a job.
     // A question that asks for new facts (“What's the cheapest flight to Dubai?”) with nothing live is an ordinary message
     if (request.askWords) {
@@ -388,78 +276,40 @@ export function settleCarryOn(
         const short = request.askText.trim().split(' ').length <= 4 && !RESEARCH_OPENER.test(request.askText);
         if (!known || on!.live.length > 0 || ((!!state!.retry || (on!.ended ?? []).length > 0) && (about || short || !!state!.retry || !everyJobDone))) request.readOnly = true;
     }
-    request.carriesOn = request.carryWords && (!known || (state!.on && (!!state!.retry || state!.jobs!.live.length > 0 || unfinished)));
-    // “Start a new job?”: with a job of theirs on record (running, waiting or paused; or one that ended without finishing) their words are no order for a paid start unless they are a CLEAR order for a new job.
-    // The model's start is not made: a fixed line and a card ask first, and nothing is lined up or paid until a tap or a typed yes. Carry-on words (continue, resume, كمل…) never get this card: they keep the old refusal of a fresh start, and the jobs unreadable keep the words in charge as before.
-    const live = known && state!.jobs!.live.length > 0;
-    // The jobs could not be read (Orbit is down, an older Orbit): a job may be on record, and a paid start is the one thing that cannot be taken back, so it is treated as one is (the card asks unless the order is clear)
-    const exists = state?.on === true && (!known || live || unfinished || !!state!.retry);
-    // Only a job that is RUNNING is said to be running: a waiting, paused or queued one stays in the decision to ask, with no line of its own
-    const running = live ? (state!.jobs!.live.find((job) => (job as { status?: unknown } | null)?.status === 'running') as { title?: unknown } | undefined) : undefined;
-    request.runningTitle = String(running?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120) || undefined;
-    request.carriesOn = request.carriesOn || (request.refusedNewJob && !request.control && !request.conditionalControl && !request.offer && exists);
-    request.askFirst = request.canAsk && !request.readOnly && !request.clearNewJob && !request.carriesOn && exists;
 }
-
-/**
- * The start the model made while their words are no clear order for a new job and a job of theirs is on record: not made. What is asked instead: the job's title (from the model's call) and the running job's title, and which
- * words to use. `undefined` when this call is no such start (a retry, a message to a job, an accepted offer, a clear order, nothing on record).
- */
-export function askBeforeNewJob(request: ComputerRequest, name: string, args: Record<string, unknown>): { title: string | undefined; running: string | undefined; line: string | undefined } | undefined {
-    if (!request.askFirst || name !== COMPUTER_TOOL || args.try_again === true || request.offer) return undefined;
-    const title = typeof args.job === 'string' ? args.job.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
-    const running = request.runningTitle;
-    // A job is running: the fixed line the mock shows. With only an ended job on record there is no line of its own (the card asks alone, and the model says in a sentence that nothing started);
-    // with no job title either there is nothing to ask about, and the carry-on words, if any, keep their refusal
-    if (!title) return undefined;
-    const line = running ? stillRunningLine(quotedTitle(running), /\p{Script=Arabic}/u.test(request.askText)) : undefined;
-    return { title: title || undefined, running, line };
-}
-
-export { NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid };
 
 /** Withhold the same known-invalid tools and their speculative progress before arguments arrive. */
-export function unavailableForRequest(request: ComputerRequest, name: string, offeredRetry = false): boolean {
+export function unavailableForRequest(request: ComputerRequest, name: string): boolean {
+    if (request.systemTurn && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL;
     // A negative reply can still answer a waiting question. It never starts work.
     if (request.decline && name !== TELL_JOB_TOOL && name !== COMPUTER_JOBS_TOOL && isComputerTool(name)) return true;
     if (request.conditionalControl && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== TELL_JOB_TOOL;
     if (request.offer && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== COMPUTER_TOOL;
     if (request.control && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== request.control;
-    if (name === COMPUTER_TOOL && request.assent && !request.offer && !offeredRetry) return true;
-    if (name === 'make_artifact' || name === 'change_artifact') return request.rejected || request.destination || (request.computerOn && request.readOnly && !request.requestedArtifact) || request.decline;
-    // A carry-on message is no talk about the job: the tool that passes the person's words to a waiting job (a code, a password) must still work. Only a fresh start is withheld.
-    if (request.carriesOn && name === COMPUTER_TOOL) return true;
-    return request.readOnly && isComputerTool(name) && name !== COMPUTER_JOBS_TOOL && !interruptTools.includes(name);
+    // Making a page is held only by their own plain words against it (“no”, “stop making artifacts”) or by a browser tab they named instead: never by a word check on whether they asked a question
+    if (name === 'make_artifact' || name === 'change_artifact') return request.rejected || request.destination || request.decline;
+    // A question never hides the start or the message to a job: the model judges those. The other controls that set a job going again stay out of a question
+    return request.readOnly && isComputerTool(name) && name !== COMPUTER_TOOL && name !== TELL_JOB_TOOL && name !== COMPUTER_JOBS_TOOL && !interruptTools.includes(name);
 }
 
-/** A model's choice of tool is never itself evidence of a request to retry. This also covers the ended-job lookup fallback. */
+/** A call the person's message does not allow. */
 export function blockedComputerCall(
     request: ComputerRequest, name: string, args: Record<string, unknown>, memory: BotPlayerMemory | undefined
 ): string | undefined {
     if (name === 'make_artifact' || name === 'change_artifact') {
         if (request.decline || request.rejected) return 'They declined. Do not create or modify an artifact.';
-        if (request.computerOn && request.readOnly && !request.requestedArtifact) return READ_ONLY_NOTE;
         if (request.destination) return 'Keep the requested browser destination. An artifact cannot substitute for the requested tab.';
         return;
     }
     if (!isComputerTool(name) || name === COMPUTER_JOBS_TOOL) return;
     if (request.reply && request.reply !== memory?.computerConfirmations) return 'That reply is over. No action was taken.';
+    if (request.systemTurn) return SYSTEM_TURN_NOTE;
+    if (request.unseenYes && [COMPUTER_TOOL, TELL_JOB_TOOL, RESUME_JOB_TOOL, JOB_FIRST_TOOL].includes(name)) return UNSEEN_YES_NOTE;
     if (request.conditionalControl && name !== TELL_JOB_TOOL) return CONDITIONAL_NOTE;
-    if (request.readOnly) return READ_ONLY_NOTE;
-    if (request.carriesOn && name === COMPUTER_TOOL) return CARRY_ON_NOTE;
+    if (request.readOnly && name !== COMPUTER_TOOL && name !== TELL_JOB_TOOL) return READ_ONLY_NOTE;
     if (request.offer && name !== COMPUTER_TOOL) return 'They accepted only the offered task.';
     if (request.control && name !== request.control) return 'Only the requested control is allowed.';
     if (request.decline && name !== TELL_JOB_TOOL) return 'They declined. Nothing was started or changed.';
-    if (name !== COMPUTER_TOOL) return;
-    if (request.offer) {
-        if (args.try_again === true || memory?.computerRetry || acceptedOffer(memory) !== request.offer) return 'This answer cannot authorize that job.';
-        return;
-    }
-    if (args.try_again === true) {
-        if (request.retry) return;
-        if (request.assent && memory?.computerRetry && args.pick == null) return;
-        if (request.selection && memory?.computerEndedShown?.ids?.length && Number(request.selection) === args.pick) return;
-        return 'No retry was requested. Answer from the record only.';
-    }
-    if (request.assent || request.retry) return 'No new job was requested. Do not turn a retry or an answer into a fresh start.';
+    if (name === COMPUTER_TOOL && request.offer && (args.try_again === true || memory?.computerRetry || acceptedOffer(memory) !== request.offer)) return 'This answer cannot authorize that job.';
+    return;
 }

@@ -34,6 +34,10 @@ export interface StoredStartPayload {
     origin?: { kind: 'dm'; ref: string };
     /** "Try again" (piece 8): the ended job this start carries on, as Orbit named it. Part of the start's identity: sent again with it, never with another ask's. */
     continues?: string;
+    /** The short id of the chat file that goes with the job (`f12`), at most one. */
+    files?: string[];
+    /** Set once these words were cleared to be sent (held against the person's own). A record without it, however it was taken up, is checked before it is sent. Never sent to Orbit. */
+    checked?: true;
 }
 
 /** What is kept for one ask: the key sent, when it was first sent (ms), and what it said. */
@@ -51,7 +55,9 @@ export interface StoredStartKey {
 /** A payload as it is read back: only one of the shape `runComputerTool` sends, with nothing else in it. */
 export function startPayloadOf(raw: unknown): StoredStartPayload | undefined {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
-    const one = raw as Record<string, unknown>;
+    const stored = raw as Record<string, unknown>;
+    // A record with a file keeps its title under another name (`asStored`)
+    const one = stored.title === undefined && stored.files !== undefined ? { ...stored, title: stored.fileTitle } : stored;
     if (typeof one.title !== 'string' || one.title === '' || one.title.length > 1000) return undefined;
     const out: StoredStartPayload = { title: one.title };
     if (one.brief !== undefined) {
@@ -78,7 +84,22 @@ export function startPayloadOf(raw: unknown): StoredStartPayload | undefined {
         if (typeof one.continues !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(one.continues)) return undefined;
         out.continues = one.continues;
     }
+    if (one.files !== undefined) {
+        if (!Array.isArray(one.files) || one.files.length !== 1 || typeof one.files[0] !== 'string' || !/^f[1-9][0-9]{0,8}$/.test(one.files[0])) return undefined;
+        out.files = [one.files[0]];
+    }
+    if (one.checked === true) out.checked = true;
     return out;
+}
+
+/**
+ * A payload as it is written. One with a file keeps its title as `fileTitle`, so a server from before files (after a roll back) finds no words it can read in the record: it only
+ * looks the key up and never sends the start again without the file.
+ */
+function asStored(payload: StoredStartPayload): object {
+    if (!payload.files) return payload;
+    const { title, ...rest } = payload;
+    return { fileTitle: title, ...rest };
 }
 
 /** What `runComputerTool` asks of the place the keys are kept. Every call answers or fails within a short time and never throws to its caller. */
@@ -93,6 +114,8 @@ export interface StartKeyStore {
      * not take back a reservation another server may be using.
      */
     delete(scope: string, key: string, options?: { unlessRead?: boolean }): Promise<void>;
+    /** Marks the words kept under this key as cleared to be sent (`StoredStartPayload.checked`), leaving its life as it is. */
+    checked?(scope: string, key: string): Promise<void>;
     /**
      * Whether a shared store is expected to hold the keys of this server's asks (one is set up). A store that is expected and did not answer a claim means a key of this ask may
      * be held there that this process cannot see: nothing new is sent then. A server with no shared store at all (one machine, no Redis) has only its own memory. Taken as true when absent.
@@ -135,6 +158,21 @@ if ok and type(entry) == 'table' and entry.key == ARGV[1] then
   end
   redis.call('DEL', KEYS[1])
   redis.call('DEL', KEYS[2])
+  return 1
+end
+return 0
+`;
+
+/** Marks the words held under the key ARGV[1] as cleared to be sent, only while the store still holds exactly that key. Its life stays as it was. */
+export const CHECKED_START_KEY = `
+local held = redis.call('GET', KEYS[1])
+if not held then return 0 end
+local ok, entry = pcall(cjson.decode, held)
+if ok and type(entry) == 'table' and entry.key == ARGV[1] and type(entry.payload) == 'table' then
+  local left = redis.call('PTTL', KEYS[1])
+  if left < 1 then return 0 end
+  entry.payload.checked = true
+  redis.call('SET', KEYS[1], cjson.encode(entry), 'PX', left)
   return 1
 end
 return 0
@@ -185,7 +223,7 @@ export class RedisStartKeys implements StartKeyStore {
             const held = await this.within(
                 this.client().eval(CLAIM_START_KEY, {
                     keys: [startKeyNameOf(scope), startKeyPeerNameOf(scope)],
-                    arguments: [JSON.stringify({ key: entry.key, at: entry.at, ...(entry.payload ? { payload: entry.payload } : {}) }), String(Math.max(1000, Math.round(keepMs))), String(oldestGood)],
+                    arguments: [JSON.stringify({ key: entry.key, at: entry.at, ...(entry.payload ? { payload: asStored(entry.payload) } : {}) }), String(Math.max(1000, Math.round(keepMs))), String(oldestGood)],
                 })
             );
             // The answer is the entry and whether this call stored it; a bare string (an older script, a fake) says only the entry
@@ -202,6 +240,14 @@ export class RedisStartKeys implements StartKeyStore {
             return { key, at, ...(said ? { payload: said } : {}), ...(mine === undefined ? {} : { mine }) };
         } catch {
             return undefined;
+        }
+    }
+
+    async checked(scope: string, key: string): Promise<void> {
+        try {
+            await this.within(this.client().eval(CHECKED_START_KEY, { keys: [startKeyNameOf(scope)], arguments: [key] }));
+        } catch {
+            /* not marked: the words are checked again before they are sent again */
         }
     }
 

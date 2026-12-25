@@ -111,14 +111,24 @@ export class ChatFileKeeper {
     ) {}
 
     /**
-     * Keep the files of one message, one after the other, so their notes get their ids in the order they were sent.
+     * Keep the files of one message. First each goes on their list, one after the other, so their notes get their ids in the order they were sent, and `listed` is called: a
+     * computer job ordered with them waits for that. Their text is written after, so a long document holds no id back.
      * Never throws; resolves with the ids given (null for a file that wasn't kept).
      */
-    keepAll(admin: AdminApiService, jobs: FileJob[]): Promise<(string | null)[]> {
+    keepAll(admin: AdminApiService, jobs: FileJob[], listed?: () => void): Promise<(string | null)[]> {
+        // A Forget from here on stops what is kept of every file of this message
+        const asked = jobs.map((job) => ({ job, epoch: this.epochOf(job.call.botId, job.personRef) }));
         return (async () => {
-            const refs: (string | null)[] = [];
-            for (const job of jobs) refs.push(await this.keep(admin, job));
-            return refs;
+            const added: Array<{ job: FileJob; ref: string | null; wanted: () => boolean }> = [];
+            for (const { job, epoch } of asked) {
+                const wanted = () => this.epochOf(job.call.botId, job.personRef) === epoch;
+                const ref = (await this.add(admin, job))?.ref ?? null;
+                added.push({ job, ref, wanted });
+                if (ref && wanted()) job.onRef?.(ref);
+            }
+            listed?.();
+            for (const { job, ref, wanted } of added) if (ref && wanted()) await this.keepContent(admin, job, ref, wanted);
+            return added.map((one) => one.ref);
         })();
     }
 
@@ -163,15 +173,10 @@ export class ChatFileKeeper {
         return `${this.forgets.get(`${botId}|*`) ?? 0}:${personRef ? (this.forgets.get(`${botId}|${personRef}`) ?? 0) : 0}`;
     }
 
-    private async keep(admin: AdminApiService, job: FileJob): Promise<string | null> {
-        const epoch = this.epochOf(job.call.botId, job.personRef);
-        const wanted = () => this.epochOf(job.call.botId, job.personRef) === epoch;
-        const added = await this.add(admin, job);
-        if (!added || !wanted()) return added?.ref ?? null;
-        job.onRef?.(added.ref);
+    private async keepContent(admin: AdminApiService, job: FileJob, ref: string, wanted: () => boolean): Promise<void> {
         // A file with text to keep (null: it could not be read, which Orbit is told)
         if (job.text !== undefined) {
-            await this.keepText(admin, job, added.ref, job.text, wanted);
+            await this.keepText(admin, job, ref, job.text, wanted);
         } else if (job.readAgain) {
             const readAgain = job.readAgain;
             const flightKey = `${job.call.botId}|${job.personRef ?? ''}`;
@@ -228,11 +233,10 @@ export class ChatFileKeeper {
                         return;
                     }
                     if (busy) return;
-                    await this.keepText(admin, job, added.ref, text, wanted);
+                    await this.keepText(admin, job, ref, text, wanted);
                 });
             attempt(0);
         }
-        return added.ref;
     }
 
     private async add(admin: AdminApiService, job: FileJob): Promise<BotFileSummary | null> {
