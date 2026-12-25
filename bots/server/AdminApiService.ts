@@ -591,6 +591,8 @@ export interface WebsiteTurnClaimed {
     credentials: AIProviderCredentials & { source: 'universe-ai' | 'own-key'; keyAddressTyped?: boolean };
     /** Who the usage report names: the owner, whose allowance or key pays. */
     usageUserId: string;
+    /** This attempt at the try, sent back when it is closed. */
+    attempt?: string;
 }
 export type WebsiteTurnAnswer =
     | WebsiteTurnClaimed
@@ -1819,7 +1821,7 @@ export class AdminApiService {
      * Closes a claimed reply: the words are kept for the visitor; a failed one whose AI call was never made is given back.
      * False when Orbit could not be told and may be on another try. Never throws.
      */
-    async finishWebsiteTurn(turnId: string, result: { failed: boolean; text: string; called: boolean }): Promise<boolean> {
+    async finishWebsiteTurn(turnId: string, result: { failed: boolean; text: string; called: boolean; attempt?: string }): Promise<boolean> {
         try {
             await this.brickCall('put', `api/website-brick/turns/${encodeURIComponent(turnId)}`, result);
             return true;
@@ -3757,18 +3759,19 @@ export class AdminApiService {
         greeting?: boolean;
         /** A look Universe AI's vision took at an image (G7): the person's Universe AI use, never counted as a reply. */
         imageRead?: boolean;
-    }): Promise<void> {
+    }): Promise<boolean> {
+        // false only when Orbit may take this same report later, so a caller that keeps reports knows to send it again
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.warn('[AdminApiService] Admin API not configured, skipping AI usage tracking');
             }
-            return;
+            return true;
         }
 
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!botServiceToken) {
             console.warn('[AdminApiService] BOT_SERVICE_TOKEN not set, skipping AI usage tracking');
-            return;
+            return true;
         }
 
         try {
@@ -3818,6 +3821,7 @@ export class AdminApiService {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[AdminApiService] Usage tracking response:`, response.status, JSON.stringify(response.data, null, 2));
             }
+            return true;
         } catch (error: any) {
             // Fire-and-forget: don't throw, just log
             console.error('[AdminApiService] Error tracking AI usage:', error);
@@ -3827,6 +3831,9 @@ export class AdminApiService {
             } else if (error.message) {
                 console.error('[AdminApiService] Error message:', error.message);
             }
+            // A report Orbit will not take (unknown provider, bad shape) will not be taken later either
+            const status = error?.response?.status;
+            return status === 400 || status === 404 || status === 413;
         }
     }
 

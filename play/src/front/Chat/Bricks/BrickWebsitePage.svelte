@@ -245,7 +245,8 @@
         save({ sites: [...before, typed] })
             .then((answer) => {
                 if (!answer) return;
-                newSite = "";
+                // What was typed while this was being saved stays in the field
+                if (newSite.trim() === typed) newSite = "";
                 // Looked at once as it is added: a site that already has the line says so at once
                 for (const added of answer.sites.filter((one) => !before.includes(one.site))) {
                     check(added.site).catch((error) => console.error(error));
@@ -354,6 +355,8 @@
                         >{$LL.chat.brick.website.retry()}</PageButton
                     >
                 </div>
+            {:else if $data.state === "hidden"}
+                <p class="bkg-lead" data-testid="websiteUnavailable">{$LL.chat.brick.website.unavailable()}</p>
             {:else}
                 <p class="bkg-lead" data-testid="websiteLoading">{$LL.chat.brick.loading()}</p>
             {/if}

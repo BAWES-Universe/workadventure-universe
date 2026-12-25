@@ -1373,6 +1373,7 @@ const chat: BaseTranslation = {
             usageRow: "Usage",
             usageUsedUp: "Universe AI · used up",
             lead: "Visitors to your sites talk to {name} from a bubble, with no account. They only reach what you put here.",
+            unavailable: "A website can't be set up here yet.",
             loadFailed: "Your website settings couldn't be loaded.",
             retry: "Try again",
             saveFailed: "That wasn't saved. Try again.",

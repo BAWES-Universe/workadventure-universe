@@ -157,26 +157,39 @@ export function brickWebsite(brickId: string): BrickWebsite {
         current = next;
         store.set(next);
     };
-    // Only the answer to the latest question is shown: a slow read never puts back what a later save changed
+    // Only the answer to the latest question is shown: a slow read never puts back what a later save changed. A read
+    // never hides a save's answer either: one that crossed a save is asked again once the saving is done
     let asked = 0;
-    const take = (mine: number, answer: unknown): WebsiteView => {
+    let saved = 0;
+    let saving = 0;
+    let readAgain = false;
+    const checked = (answer: unknown): WebsiteView => {
         if (!isWebsiteView(answer)) throw new Error("Orbit answered with no website settings");
-        if (mine === asked) put({ state: "ready", view: answer });
         return answer;
     };
 
-    const load = async () => {
+    const load = async (): Promise<void> => {
         const mine = ++asked;
+        const savedBefore = saved;
+        let view: WebsiteView | null = null;
+        let failure: unknown;
         try {
-            take(mine, await botApiService.getBrickWebsite(brickId));
+            view = checked(await botApiService.getBrickWebsite(brickId));
         } catch (error) {
-            if (mine !== asked) return;
-            if (refusalStatus(error) === 404) put({ state: "hidden", view: null });
-            else {
-                console.warn("Could not read a Brick's website", error);
-                // What was read before stays on screen
-                if (!current.view) put({ state: "failed", view: null });
-            }
+            failure = error;
+        }
+        if (mine !== asked) return;
+        if (saving > 0) {
+            readAgain = true;
+            return;
+        }
+        if (saved !== savedBefore) return load();
+        if (view) put({ state: "ready", view });
+        else if (refusalStatus(failure) === 404) put({ state: "hidden", view: null });
+        else {
+            console.warn("Could not read a Brick's website", failure);
+            // What was read before stays on screen
+            if (!current.view) put({ state: "failed", view: null });
         }
     };
 
@@ -184,8 +197,19 @@ export function brickWebsite(brickId: string): BrickWebsite {
         data: { subscribe: store.subscribe },
         load,
         save: async (change) => {
-            const mine = ++asked;
-            return take(mine, await botApiService.saveBrickWebsite(brickId, change));
+            const mine = ++saved;
+            saving += 1;
+            try {
+                const view = checked(await botApiService.saveBrickWebsite(brickId, change));
+                if (mine === saved) put({ state: "ready", view });
+                return view;
+            } finally {
+                saving -= 1;
+                if (saving === 0 && readAgain) {
+                    readAgain = false;
+                    load().catch((error) => console.error(error));
+                }
+            }
         },
         check: async (site) => {
             await botApiService.checkBrickWebsiteSite(brickId, site);

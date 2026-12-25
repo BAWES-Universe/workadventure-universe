@@ -157,3 +157,30 @@ describe("a Brick's website", () => {
         await expect(brickWebsite("b1").askForMore("en")).rejects.toThrow("refused");
     });
 });
+
+describe("a read that crosses a save", () => {
+    beforeEach(() => {
+        vi.resetAllMocks();
+        forgetBrickWebsites();
+    });
+
+    it("does not hide what was saved, and is asked again once the save is done", async () => {
+        const website = brickWebsite("b1");
+        let finishSave: (view: WebsiteView) => void = () => {};
+        game.saveBrickWebsite.mockReturnValue(
+            new Promise((resolve) => {
+                finishSave = resolve;
+            })
+        );
+        game.getBrickWebsite.mockResolvedValueOnce(websiteView({ companyName: "before" }));
+        const saving = website.save({ companyName: "after" });
+        await website.load();
+        expect(get(website.data).view).toBeNull();
+        game.getBrickWebsite.mockResolvedValueOnce(websiteView({ companyName: "after", hello: "checked" }));
+        finishSave(websiteView({ companyName: "after" }));
+        await saving;
+        await vi.waitFor(() => expect(get(website.data).view?.hello).toBe("checked"));
+        expect(get(website.data).view?.companyName).toBe("after");
+        expect(game.getBrickWebsite).toHaveBeenCalledTimes(2);
+    });
+});

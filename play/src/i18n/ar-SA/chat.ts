@@ -653,6 +653,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             usageRow: "الاستخدام",
             usageUsedUp: "Universe AI · انتهى الرصيد",
             lead: "يتحدث زوار مواقعك مع {name} من فقاعة، دون حساب. لا يصلون إلا إلى ما تضعه هنا.",
+            unavailable: "لا يمكن إعداد موقع هنا بعد.",
             loadFailed: "تعذر تحميل إعدادات موقعك.",
             retry: "حاول مرة أخرى",
             saveFailed: "لم يُحفظ ذلك. حاول مرة أخرى.",

@@ -6,6 +6,7 @@
  * what Orbit hands over for visitors, reports what it took as the owner's usage, and hands a request for a person to the
  * owner's own chat with their Brick, saying "received" only once it is there.
  */
+import { randomUUID } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { AIProviderRegistry } from '../ai/AIProviderRegistry';
 import { readBotLimits, type AIProviderConfig } from '../ai/types';
@@ -62,9 +63,18 @@ type Orbit = Pick<
 >;
 
 const AI_FAILED = 'The AI did not answer';
-/** The most replies kept to be closed again, while Orbit cannot be told. */
+/** The most of each thing kept to be told again, while Orbit cannot be told: replies to close, usage to record, files already in a chat. */
 const UNCLOSED_MAX = 500;
 const FAILED: WebsiteAnswer = { status: 502, body: { error: 'Could not answer just now' } };
+
+type ReplyResult = { failed: boolean; text: string; called: boolean; attempt?: string };
+type UsageReport = Parameters<AdminApiService['trackAIUsage']>[0];
+
+/** Sets one entry and drops the oldest past the bound. */
+function keepBounded<T>(map: Map<string, T>, key: string, value: T): void {
+    map.set(key, value);
+    if (map.size > UNCLOSED_MAX) map.delete(map.keys().next().value!);
+}
 
 export class WebsiteBrickService {
     private withUploads = 0;
@@ -73,8 +83,12 @@ export class WebsiteBrickService {
     private readonly clock: () => Date;
     private timer: ReturnType<typeof setInterval> | undefined;
     private ticking = false;
-    /** What came of replies Orbit could not be told about yet, by try: closing one twice changes nothing there. */
-    private readonly unclosed = new Map<string, { failed: boolean; text: string; called: boolean }>();
+    /** What came of replies Orbit could not be told about yet, by attempt: closing one twice changes nothing there. */
+    private readonly unclosed = new Map<string, { turnId: string; result: ReplyResult }>();
+    /** Usage Orbit did not acknowledge, under the report's own id: Orbit records one id once, however often it is sent. */
+    private readonly unreported = new Map<string, UsageReport>();
+    /** The files of a request already in the owner's chat, by request, so another try neither fetches nor misses them. */
+    private readonly arrived = new Map<string, Set<string>>();
 
     constructor(
         private readonly admin: Orbit,
@@ -113,22 +127,40 @@ export class WebsiteBrickService {
             return { status: 200, body: { busy: true } };
         }
         let called = false;
+        // Names this attempt at the try, so a late close of an earlier one never closes this one
+        const attempt = answer.attempt ? { attempt: answer.attempt } : {};
         try {
             const reply = await this.generate(answer, () => (called = true));
-            await this.close(answer.turnId, { failed: false, text: reply, called });
+            await this.close(answer.turnId, { failed: false, text: reply, called, ...attempt });
             return { status: 200, body: { reply } };
         } catch (error) {
             console.warn('[WebsiteBrick] The reply failed:', error instanceof Error ? error.message : error);
             // The visitor can send the same try again. It stops counting only if the AI was never called
-            await this.close(answer.turnId, { failed: true, text: '', called });
+            await this.close(answer.turnId, { failed: true, text: '', called, ...attempt });
             return FAILED;
         }
     }
 
-    private async close(turnId: string, result: { failed: boolean; text: string; called: boolean }): Promise<void> {
+    private async close(turnId: string, result: ReplyResult): Promise<void> {
         if ((await this.admin.finishWebsiteTurn(turnId, result)) !== false) return;
-        this.unclosed.set(turnId, result);
-        if (this.unclosed.size > UNCLOSED_MAX) this.unclosed.delete(this.unclosed.keys().next().value!);
+        keepBounded(this.unclosed, result.attempt ?? turnId, { turnId, result });
+    }
+
+    /** One report; kept to be sent again, under the same id, until Orbit says it has it. */
+    private async record(report: UsageReport): Promise<void> {
+        if ((await this.admin.trackAIUsage(report)) === false) keepBounded(this.unreported, report.eventId!, report);
+    }
+
+    /** What Orbit could not be told: the next round tries again, and one that keeps failing goes to the back, behind the others. */
+    private async retry<T>(waiting: Map<string, T>, send: (one: T) => Promise<boolean | void>): Promise<void> {
+        for (const [id, one] of [...waiting]) {
+            const told = await send(one);
+            waiting.delete(id);
+            if (told === false) {
+                waiting.set(id, one);
+                return;
+            }
+        }
     }
 
     private async generate(claim: WebsiteTurnClaimed, calling: () => void): Promise<string> {
@@ -174,7 +206,9 @@ export class WebsiteBrickService {
             metadata: Parameters<typeof priceMetadata>[1]
         ) => {
             const priced = priceMetadata(config, metadata, sentAt);
-            return this.admin.trackAIUsage({
+            return this.record({
+                eventId: `web:${randomUUID()}`,
+                timestamp: this.clock().toISOString(),
                 botId: claim.botId,
                 providerId: credentials.providerId,
                 tokensUsed: used.tokensUsed,
@@ -252,15 +286,20 @@ export class WebsiteBrickService {
         let eventId: string | undefined;
         if (!this.deps.say) outcome = 'refused';
         else {
+            const there = this.arrived.get(delivery.requestId) ?? new Set<string>();
             const spoke = await this.deps.say(delivery.botId, delivery.matrixUserId, delivery.text, delivery.transactionId, {
-                files: delivery.files.map((file) => ({
-                    id: file.id,
-                    name: file.name,
-                    mime: file.type,
-                    bytes: 0,
-                    load: () => this.admin.websiteFile(file.id),
-                    delivered: async () => undefined,
-                })),
+                files: delivery.files
+                    .filter((file) => !there.has(file.id))
+                    .map((file) => ({
+                        id: file.id,
+                        name: file.name,
+                        mime: file.type,
+                        bytes: 0,
+                        load: () => this.admin.websiteFile(file.id),
+                        delivered: async () => {
+                            keepBounded(this.arrived, delivery.requestId, there.add(file.id));
+                        },
+                    })),
             });
             if (spoke.ok === true) {
                 // A file that may still go is tried again with the same ids, so nothing already there goes twice
@@ -281,6 +320,7 @@ export class WebsiteBrickService {
             // Not kept yet: asked again, the same message under the same id is the one already there
             return 'pending';
         }
+        if (outcome !== 'unsure') this.arrived.delete(delivery.requestId);
         return outcome === 'sent' ? 'received' : outcome === 'refused' ? 'refused' : 'pending';
     }
 
@@ -289,11 +329,8 @@ export class WebsiteBrickService {
         if (this.ticking) return;
         this.ticking = true;
         try {
-            for (const [turnId, result] of this.unclosed) {
-                // Orbit still cannot be told: the next round tries again
-                if ((await this.admin.finishWebsiteTurn(turnId, result)) === false) break;
-                this.unclosed.delete(turnId);
-            }
+            await this.retry(this.unreported, (report) => this.admin.trackAIUsage(report));
+            await this.retry(this.unclosed, ({ turnId, result }) => this.admin.finishWebsiteTurn(turnId, result));
             if (!this.deps.say) return;
             const outbox = await this.admin.websiteOutbox();
             for (const delivery of outbox.handoffs) await this.deliver(delivery);

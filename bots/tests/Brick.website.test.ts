@@ -174,6 +174,52 @@ describe('A reply that stalls, and an Orbit that cannot be told', () => {
     });
 });
 
+describe('What Orbit did not take is sent again', () => {
+    it('keeps a usage report under one id until Orbit has it', async () => {
+        const { service, admin, generate } = make();
+        admin.trackAIUsage.mockResolvedValueOnce(false as never);
+        expect((await service.reply(ask())).status).toBe(200);
+        admin.websiteOutbox.mockResolvedValue({ handoffs: [], told: [] });
+        await service.tick();
+        await service.tick();
+        expect(admin.trackAIUsage).toHaveBeenCalledTimes(2);
+        const [first, again] = admin.trackAIUsage.mock.calls.map((call) => call[0] as { eventId: string; timestamp: string });
+        expect(first.eventId).toMatch(/^web:/);
+        expect(again).toEqual(first);
+        expect(generate).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes each attempt by its own name, and one that keeps failing does not hold the others back', async () => {
+        const { service, admin } = make();
+        admin.websiteOutbox.mockResolvedValue({ handoffs: [], told: [] });
+        admin.finishWebsiteTurn.mockResolvedValue(false as never);
+        admin.claimWebsiteTurn.mockResolvedValueOnce({ claim: { ...CLAIMED, attempt: 'a1' } });
+        await service.reply(ask());
+        admin.claimWebsiteTurn.mockResolvedValueOnce({ claim: { ...CLAIMED, attempt: 'a2' } });
+        await service.reply(ask());
+        admin.finishWebsiteTurn.mockClear();
+        admin.finishWebsiteTurn.mockImplementation((async (_turnId: string, result: { attempt?: string }) => result.attempt !== 'a1') as never);
+        await service.tick();
+        await service.tick();
+        expect(admin.finishWebsiteTurn.mock.calls.map((call) => (call[1] as { attempt: string }).attempt)).toEqual(['a1', 'a2', 'a1']);
+    });
+
+    it('neither fetches nor misses a file that already reached the chat', async () => {
+        const files = [{ id: FILE, name: 'a.pdf', type: 'application/pdf' }];
+        const delivery = { ...DELIVERY, files };
+        const say = vi.fn(async (...args: Parameters<WebsiteSay>) => {
+            for (const file of args[4]?.files ?? []) await file.delivered();
+            return { ok: true as const, eventId: '$1' };
+        });
+        const { service, admin } = make({ say, handoff: { handoff: { state: 'deliver', delivery } } });
+        admin.reportWebsiteDelivery.mockRejectedValueOnce(new Error('down'));
+        expect(await service.handoff(person())).toEqual({ status: 200, body: { state: 'pending' } });
+        expect(await service.handoff(person())).toEqual({ status: 200, body: { state: 'received' } });
+        expect(say.mock.calls[0][4]?.files).toHaveLength(1);
+        expect(say.mock.calls[1][4]?.files).toHaveLength(0);
+    });
+});
+
 describe('Talk to a person', () => {
     it('tells the owner once when a file of the request will never arrive', async () => {
         const say = vi.fn(async (..._args: Parameters<WebsiteSay>) => ({ ok: true as const, eventId: '$1', files: { attached: [], missed: [{ id: FILE, name: 'report.pdf', again: false }] } }));
