@@ -242,4 +242,33 @@ describe("touch on the computer screen of a phone", () => {
         touch(screen.canvas, "touchend");
         expect(screen.mouse).toEqual(["mousemove", "mousedown", "mouseup"]);
     });
+    it("does not carry a finger held in control over a dropped and returned connection: no drag, click or scroll on the new one", async () => {
+        const first = await open(true);
+        touch(first.canvas, "touchstart", [50, 60]);
+        vi.advanceTimersByTime(HOLD_MS + 10);
+        touch(first.canvas, "touchmove", [120, 60]);
+        first.mouse.length = 0;
+        // The connection drops while the finger is still down, and the screen opens again
+        first.fire("disconnect");
+        // The viewer takes its picture away with the connection
+        first.canvas.remove();
+        await settle();
+        vi.advanceTimersByTime(60_000);
+        await settle();
+        const second = fakes.FakeRfb.all[1];
+        expect(second).toBeDefined();
+        second.fire("connect");
+        await settle();
+        expect(piece?.getInput()).toBeDefined();
+        touch(second.canvas, "touchmove", [160, 60]);
+        touch(second.canvas, "touchmove", [160, 140]);
+        touch(second.canvas, "touchend");
+        await settle();
+        expect(first.mouse).toEqual([]);
+        expect(second.mouse).toEqual([]);
+        // The next touch is the person's own
+        touch(second.canvas, "touchstart", [50, 60]);
+        touch(second.canvas, "touchend");
+        expect(second.mouse).toEqual(["mousemove", "mousedown", "mouseup"]);
+    });
 });

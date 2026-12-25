@@ -325,6 +325,9 @@
             },
             target,
             (isLive) => {
+                // A finger held down belongs to the connection it began on: when the screen drops or comes back, the touch ends with nothing sent
+                // and the finger is ignored until it lifts, so it can never start a drag or a click on the new connection
+                gestures?.reset();
                 live = isLive;
                 if (isLive) lookAtPicture();
             }
