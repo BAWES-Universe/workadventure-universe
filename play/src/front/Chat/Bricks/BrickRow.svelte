@@ -19,6 +19,9 @@
     import { brickHello } from "./BrickHello";
     import { openBrickChat, openingBrickChats, unopenedBricksOf } from "./BrickChat";
     import { brickPicture } from "./MyBricksStore";
+    import { brickComputers } from "./Computer/BrickComputerStore";
+    import { jobUnderName } from "./Computer/JobPill";
+    import { screenShared } from "./Computer/JobOnScreen";
     import { GUEST_BRICK_ID } from "./GuestBrick";
     import { guestBrickOnline, guestBrickRoom } from "./GuestBrickStore";
 
@@ -48,6 +51,7 @@
     $: preview = forGuest
         ? $guestLast?.text ?? $LL.chat.brick.guest.hello()
         : brickHello(brick.name, $LL, gameManager.getPlayerName(), brick.hello);
+    $: job = jobUnderName($LL, $brickComputers.get(brick.id), $screenShared);
     $: chunks = highlightWords({ text: brick.name, query: $chatSearchBarValue });
     $: timeLabel = formatRowTime(brickMadeAt(brick), $minuteClock, $locale, {
         justNow: $LL.chat.oneList.justNow(),
@@ -106,7 +110,16 @@
             {/if}
         </div>
         <div class="flex min-w-0 items-center gap-2 text-xs text-white/60">
-            <span class="min-w-0 grow truncate" data-testid="roomRowPreview">{preview}</span>
+            <span class="min-w-0 grow truncate" data-testid="roomRowPreview">
+                {#if job}
+                    <span
+                        class="font-semibold {job.needsYou ? 'text-[#f5a524]' : 'text-[#c4b5fd]'}"
+                        data-testid="roomRowJob">{job.words}</span
+                    >
+                {:else}
+                    {preview}
+                {/if}
+            </span>
             {#if isNew}
                 <span
                     class="shrink-0 min-w-5 h-5 px-1.5 rounded-full u-badge text-white text-[11px] font-bold flex items-center justify-center"

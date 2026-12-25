@@ -8,14 +8,22 @@
     import LL from "../../../../i18n/i18n-svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { brickComputerJobAction, brickComputers } from "./BrickComputerStore";
-    import { endQuestion, holdsComputer, isPaused, jobsStopEnds, type EndQuestion } from "./BrickComputer";
+    import {
+        endQuestion,
+        holdsComputer,
+        isPaused,
+        jobsStopEnds,
+        type EndQuestion,
+        type EndWhat,
+    } from "./BrickComputer";
     import { jobTitle, refusalWords } from "./ComputerJobWords";
     import { checkStopped, stopJobs, stopTroubleWords, type StopResult } from "./EndComputerJobs";
     import type { BrickRef } from "./BrickScreenStore";
+    import { screenShared } from "./JobOnScreen";
     import { IconLoader2 } from "@wa-icons";
 
     export let brick: BrickRef;
-    export let what: { stop: true } | { cancel: string };
+    export let what: EndWhat;
     /** Called once the question is over: `ended` is true when something was stopped or cancelled, false when kept. */
     export let onDone: (ended: boolean) => void;
 
@@ -139,6 +147,8 @@
                     ? remaining.map((each) => each.id)
                     : asked?.kind === "all"
                     ? asked.jobs.map((each) => each.id)
+                    : asked?.kind === "stop"
+                    ? [asked.job.id]
                     : [];
             if (ids.length > 0) stopThem(ids);
         } else if (asked?.kind === "one") {
@@ -204,10 +214,10 @@
                 {#each shown.jobs as job (job.id)}
                     <li>
                         {holdsComputer(job)
-                            ? $LL.chat.brick.computer.askStopsNow({ title: jobTitle($LL, job) })
+                            ? $LL.chat.brick.computer.askStopsNow({ title: jobTitle($LL, job, $screenShared) })
                             : isPaused(job)
-                            ? $LL.chat.brick.computer.askEndsTooPaused({ title: jobTitle($LL, job) })
-                            : $LL.chat.brick.computer.askEndsTooWaiting({ title: jobTitle($LL, job) })}
+                            ? $LL.chat.brick.computer.askEndsTooPaused({ title: jobTitle($LL, job, $screenShared) })
+                            : $LL.chat.brick.computer.askEndsTooWaiting({ title: jobTitle($LL, job, $screenShared) })}
                     </li>
                 {/each}
                 <li>{$LL.chat.brick.computer.askFilesKept()}</li>
@@ -229,9 +239,32 @@
                     on:click={end}>{$LL.chat.brick.computer.stopAll({ count: shown.jobs.length })}</button
                 >
             </div>
+        {:else if shown.kind === "stop"}
+            <h2 id="computer-end-ask" class="ea-title">
+                {$screenShared || !shown.job.title
+                    ? $LL.chat.brickJob.stopAskUnnamed()
+                    : $LL.chat.brickJob.stopAsk({ title: shown.job.title })}
+            </h2>
+            <p class="ea-line">{$LL.chat.brickJob.stopAskLine()}</p>
+            <div class="ea-btns">
+                <button
+                    type="button"
+                    class="ea-btn"
+                    disabled={busy}
+                    data-testid="computerEndAskKeep"
+                    on:click={() => finish(false)}>{$LL.chat.brickJob.keepIt()}</button
+                >
+                <button
+                    type="button"
+                    class="ea-btn coral"
+                    disabled={busy}
+                    data-testid="computerEndAskEnd"
+                    on:click={end}>{$LL.chat.brickJob.stop()}</button
+                >
+            </div>
         {:else}
             <h2 id="computer-end-ask" class="ea-title">
-                {$LL.chat.brick.computer.askCancelOne({ title: jobTitle($LL, shown.job) })}
+                {$LL.chat.brick.computer.askCancelOne({ title: jobTitle($LL, shown.job, $screenShared) })}
             </h2>
             <p class="ea-line">{$LL.chat.brick.computer.askEndsHere()}</p>
             <div class="ea-btns">

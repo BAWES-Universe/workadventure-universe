@@ -4,7 +4,7 @@
     // for a computer that is working. Its line opens every job on the computer, Stop asks first, and a paused job shows Resume
     // (steering mock, approved 23 Nov).
     import { onDestroy } from "svelte";
-    import LL from "../../../../i18n/i18n-svelte";
+    import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import {
         brickComputerJobAction,
@@ -17,6 +17,9 @@
     import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
     import { refusalWords, stepLine, waitingWhat } from "./ComputerJobWords";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
+    import { screenShared, showingJobBar } from "./JobOnScreen";
+    import { unnamedStep } from "./JobPill";
+    import { dismissStopped, stoppedJobsStore, stoppedLine } from "./StoppedJobs";
     import { IconChevronRight, IconDeviceDesktop } from "@wa-icons";
 
     export let brick: BrickRef;
@@ -40,34 +43,42 @@
         ? $LL.chat.brick.computer.noticeUnanswered({ name: brick.name })
         : $LL.chat.brick.computer.noticeMonth({ name: brick.name });
 
-    $: step = job ? stepLine($LL, job) : "";
+    // While the screen is shared the bar says where the job is, never what it is
+    $: step = !job ? "" : $screenShared ? unnamedStep($LL, job) : stepLine($LL, job);
+    $: jobName = $screenShared ? "" : job?.title ?? "";
+    $: pausedName = $screenShared ? "" : pausedJob?.title ?? "";
+    $: nextName = $screenShared ? "" : comesBack?.title ?? "";
     // A job "Do this first" put back in line carries on by itself right after: the bar names it ("· Visa form next")
     $: comesBack = holdsComputer(job) && waitingInLine[0]?.pausedBefore ? waitingInLine[0] : null;
     // The person chose "Restart first" (a program was still running before their take over): the bar says the computer is restarting, under the job's name
     $: restarting = view?.check?.state === "restarting" && !!job;
     $: line =
         restarting && job
-            ? $LL.chat.brick.computer.restartingBar({ job: job.title || step })
+            ? $LL.chat.brick.computer.restartingBar({ job: jobName || step })
             : state === "waking"
             ? $LL.chat.brick.computer.wakingUp()
             : state === "waiting"
             ? $LL.chat.brick.computer.barAskYou({ what: waitingWhat($LL, job?.waitingFor ?? null) })
             : state === "working" && job
-            ? job.title
-                ? $LL.chat.brick.computer.barJob({ job: job.title, step })
+            ? jobName
+                ? $LL.chat.brick.computer.barJob({ job: jobName, step })
                 : step
             : state === "queued"
             ? waitingInLine[0]?.queuedFor === "allowance"
                 ? $LL.chat.brick.computer.barUsedUp()
                 : $LL.chat.brick.computer.barInLine()
             : state === "paused" && pausedJob
-            ? pausedJob.title
-                ? $LL.chat.brick.computer.barJob({ job: pausedJob.title, step: pausedWords })
+            ? pausedName
+                ? $LL.chat.brick.computer.barJob({ job: pausedName, step: pausedWords })
                 : sentenceStart(pausedWords)
             : "";
+    // What Stop stopped: while a job it named is still there the bar says so; after that one line stays until dismissed
+    $: stopped = stoppedLine($LL, $locale, $stoppedJobsStore.get(brick.id), view, $screenShared);
     $: fullLine =
-        comesBack && (state === "working" || state === "waiting")
-            ? $LL.chat.brick.computer.barNext({ line, title: comesBack.title || $LL.chat.brick.computer.untitledJob() })
+        stopped?.kind === "partly"
+            ? stopped.line
+            : comesBack && (state === "working" || state === "waiting")
+            ? $LL.chat.brick.computer.barNext({ line, title: nextName || $LL.chat.brick.computer.untitledJob() })
             : queued > 0 && (state === "working" || state === "waiting")
             ? $LL.chat.brick.computer.barJobsWaiting({
                   line,
@@ -87,6 +98,18 @@
     $: brickId = brick.id;
     $: follow(brickId);
     onDestroy(() => stopFollowing?.());
+
+    // While this bar is on screen the status pill says nothing about this Brick
+    let hideBar: (() => void) | undefined;
+    let barFor: string | undefined;
+    function sayShown(id: string) {
+        if (id === barFor) return;
+        hideBar?.();
+        barFor = id;
+        hideBar = showingJobBar(id);
+    }
+    $: sayShown(brickId);
+    onDestroy(() => hideBar?.());
 
     let busy = false;
     function dismiss() {
@@ -171,6 +194,18 @@
             disabled={busy}
             data-testid="brickComputerBarNoticeDismiss"
             on:click={dismiss}>{$LL.chat.brick.computer.noticeDismiss()}</button
+        >
+    </div>
+{/if}
+{#if stopped?.kind === "stopped"}
+    <div class="cb" role="status" data-testid="brickComputerBarStopped">
+        <span class="cb-ic"><IconDeviceDesktop font-size="24" /></span>
+        <span class="cb-tx"><span class="cb-l cb-n">{stopped.line}</span></span>
+        <button
+            type="button"
+            class="cb-quiet"
+            data-testid="brickComputerBarStoppedDismiss"
+            on:click={() => dismissStopped(brick.id)}>{$LL.chat.brickJob.dismiss()}</button
         >
     </div>
 {/if}

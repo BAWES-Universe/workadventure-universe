@@ -153,6 +153,9 @@
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
+    import { brickComputers } from "../../Bricks/Computer/BrickComputerStore";
+    import { jobUnderName } from "../../Bricks/Computer/JobPill";
+    import { screenShared } from "../../Bricks/Computer/JobOnScreen";
     import Message from "./Message.svelte";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
     import KeptQuietNote from "./KeptQuietNote.svelte";
@@ -1565,6 +1568,9 @@
                             bot={partnerBotId !== undefined}
                             botState={shownBotState}
                             botDotState={botState}
+                            job={ownBrick
+                                ? jobUnderName($LL, $brickComputers.get(ownBrick.id), $screenShared)
+                                : undefined}
                             on:openProfile={() => openProfileRoomIdStore.set(room.id)}
                         />
                     {:else}

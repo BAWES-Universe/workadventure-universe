@@ -19,6 +19,7 @@
     import { checkStopped, stopTroubleWords } from "./EndComputerJobs";
     import { askToEnd } from "./OpenComputerJobs";
     import type { BrickRef } from "./BrickScreenStore";
+    import { screenShared } from "./JobOnScreen";
     import BrickScreenView from "./BrickScreenView.svelte";
     import { IconAlertTriangle, IconCircleCheck, IconHandFinger, IconId, IconLoader2 } from "@wa-icons";
 
@@ -389,9 +390,9 @@
                 <div class="bs-now" data-testid="brickScreenNow">
                     <span class="bs-spin"><IconLoader2 font-size="22" /></span>
                     <span class="bs-tx"
-                        ><span class="bs-h">{job?.stepLabel ?? job?.title}</span><span class="bs-l"
-                            >{$LL.chat.brick.computer.screenWatchLine({ name: brick.name })}</span
-                        ></span
+                        ><span class="bs-h"
+                            >{$screenShared ? $LL.chat.brickJob.working() : job?.stepLabel ?? job?.title}</span
+                        ><span class="bs-l">{$LL.chat.brick.computer.screenWatchLine({ name: brick.name })}</span></span
                     >
                 </div>
             {/if}
