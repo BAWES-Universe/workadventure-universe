@@ -10,7 +10,7 @@
 import type { RememberScope, SavedAction } from './OrbitActions';
 import type { ToolHeading } from './ToolCatalog';
 import { fitAppAnswer, RUN_ANSWER_MAX } from '../server/BrickAppAnswer';
-import { fileCardWords, isBuiltInFileAction } from './ComputerFileCard';
+import { handsClickWords, isHandsClick } from './HandsClickCard';
 import { batchCalls, batchExtras, describeBatch, plainLabel, plainList, plainWords, readsAsWords, withoutProvider } from './AppBatch';
 
 export const ASK_KEY = 'universe.ask';
@@ -145,9 +145,8 @@ export interface CardWords {
  * which is dropped from the front of each action ("GMAIL_FETCH_EMAILS" with "Gmail" is "Fetch emails").
  */
 export function cardWords(toolName: string, toolTitle: string | undefined, args: Record<string, unknown>, inputSchema?: unknown, appName?: string, serverId?: string | null): CardWords {
-    // The cards of a chat file going to the Brick's computer have their own words (file reading, steps 6 and 7): only when the action is ours (an App's tool of the same name is read as that App's)
-    const file = isBuiltInFileAction(toolName, serverId) ? fileCardWords(toolName, args) : null;
-    if (file) return file;
+    // A button the Brick is about to press on its own computer has its own words too
+    if (isHandsClick(toolName, serverId)) return handsClickWords(args);
     const batch = describeBatch(args, appName);
     if (!batch) return { title: cardTitle(toolName, toolTitle), lines: argumentLines(args, inputSchema) };
     const title = clip(batch.title, TITLE_MAX);

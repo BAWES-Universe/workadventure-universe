@@ -18,21 +18,6 @@ function service(answer: () => Promise<unknown>) {
     return { orbit, call };
 }
 
-describe('asking Orbit at 20 app steps', () => {
-    it('sends the person, the App and the steps to the Brick, and reads only a plain yes as one', async () => {
-        const yes = service(async () => ({ data: { review: true } }));
-        expect(await yes.orbit.reviewAppSteps('brick 1', 'u1', 'Notion', 20)).toBe(true);
-        expect(yes.call).toHaveBeenCalledWith('post', 'api/bots/brick%201/computer-route-review', { userId: 'u1', app: 'Notion', steps: 20 });
-        expect(await service(async () => ({ data: { review: false } })).orbit.reviewAppSteps('b', 'u', 'Notion', 20)).toBe(false);
-        expect(await service(async () => ({ data: { review: 'yes' } })).orbit.reviewAppSteps('b', 'u', 'Notion', 20)).toBe(false);
-        expect(await service(async () => ({ data: undefined })).orbit.reviewAppSteps('b', 'u', 'Notion', 20)).toBe(false);
-    });
-
-    it('throws when Orbit cannot be reached, so the caller adds nothing', async () => {
-        await expect(service(async () => { throw new Error('down'); }).orbit.reviewAppSteps('b', 'u', 'Notion', 20)).rejects.toThrow('down');
-    });
-});
-
 describe('what Orbit answers to a job that did not start', () => {
     it('S2: an `earlier` answer names the older start: with a job it is told by that job\'s state; with NO job yet (id and status null, state `starting`) it is `setting_up`, never a job that is running, and the older start\'s key is kept', async () => {
         const attempt = 'mx_older00000000000000000000000001';
@@ -49,14 +34,14 @@ describe('what Orbit answers to a job that did not start', () => {
     it('reads a refusal that comes back with the answer (Orbit says no in the body of a 200), and keeps the app it names', async () => {
         const refused = service(async () => ({ data: { ok: false, reason: 'cheaper_route', app: 'Notion' } }));
         expect(await refused.orbit.startComputerJob('b', 'u', { title: 'Add a page', plan: { app: 'Notion', steps: 3 } })).toEqual({ ok: false, reason: 'cheaper_route', app: 'Notion' });
-        expect(refused.call).toHaveBeenCalledWith('post', 'api/bots/b/computer-jobs', { userId: 'u', title: 'Add a page', plan: { app: 'Notion', steps: 3 } }, undefined, COMPUTER_START_TIMEOUT_MS, { 'X-Computer-Start-Attempt': expect.stringMatching(UUID), 'X-Computer-Start-Acks': '1' });
+        expect(refused.call).toHaveBeenCalledWith('post', 'api/bots/b/computer-jobs', { userId: 'u', title: 'Add a page', plan: { app: 'Notion', steps: 3 } }, undefined, COMPUTER_START_TIMEOUT_MS, { 'X-Computer-Start-Attempt': expect.stringMatching(UUID), 'X-Computer-Hands': '1' });
         expect(await service(async () => ({ data: { ok: false, reason: 'off' } })).orbit.startComputerJob('b', 'u', { title: 'x' })).toEqual({ ok: false, reason: 'off' });
     });
 
     it('sends whether the person is a guest with the id when it is known, and leaves it out when it is not', async () => {
         const known = service(async () => ({ data: { ok: true, job: { id: 'j', status: 'queued', queuedFor: null } } }));
         await known.orbit.startComputerJob('b', 'u', { title: 'x', isGuest: false });
-        expect(known.call).toHaveBeenCalledWith('post', 'api/bots/b/computer-jobs', { userId: 'u', isGuest: false, title: 'x' }, undefined, COMPUTER_START_TIMEOUT_MS, { 'X-Computer-Start-Attempt': expect.stringMatching(UUID), 'X-Computer-Start-Acks': '1' });
+        expect(known.call).toHaveBeenCalledWith('post', 'api/bots/b/computer-jobs', { userId: 'u', isGuest: false, title: 'x' }, undefined, COMPUTER_START_TIMEOUT_MS, { 'X-Computer-Start-Attempt': expect.stringMatching(UUID), 'X-Computer-Hands': '1' });
         const guest = service(async () => ({ data: { ok: true, job: { id: 'j', status: 'queued', queuedFor: null } } }));
         await guest.orbit.startComputerJob('b', 'u', { title: 'x', isGuest: true });
         expect((guest.call.mock.calls[0] as unknown[])[2]).toMatchObject({ isGuest: true });
@@ -576,21 +561,3 @@ describe('the control door sends the confirmed jobs with a stop', () => {
 });
 
 // CodeRabbit item 4: `start-retire` goes through the same door as `start-ack`
-describe('retiring a start that Orbit never saw', () => {
-    it('posts `start-retire` with the key (and the guest flag only when known), and reads Orbit\'s answer exactly', async () => {
-        const gone = service(async () => ({ data: { ok: true, retired: true } }));
-        expect(await gone.orbit.retireComputerStart('brick 1', 'u1', { attempt: 'tabc-123', isGuest: false })).toEqual({ retired: true });
-        expect(gone.call.mock.calls[0].slice(0, 3)).toEqual(['post', 'api/bots/brick%201/computer-jobs', { action: 'start-retire', userId: 'u1', isGuest: false, attempt: 'tabc-123' }]);
-        const happened = service(async () => ({ data: { ok: true, retired: false } }));
-        expect(await happened.orbit.retireComputerStart('b', 'u1', { attempt: 'k' })).toEqual({ retired: false });
-        expect((happened.call.mock.calls[0] as unknown[])[2]).toEqual({ action: 'start-retire', userId: 'u1', attempt: 'k' });
-    });
-    it('an answer that is not exactly `{ ok: true, retired: boolean }`, or a failed call, says nothing (undefined), and never throws', async () => {
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        for (const data of [{ ok: false, reason: 'unknown_action' }, { ok: true }, { ok: true, retired: 'yes' }, null]) {
-            expect(await service(async () => ({ data })).orbit.retireComputerStart('b', 'u', { attempt: 'k' }), JSON.stringify(data)).toBeUndefined();
-        }
-        expect(await service(async () => { throw new Error('down'); }).orbit.retireComputerStart('b', 'u', { attempt: 'k' })).toBeUndefined();
-        warn.mockRestore();
-    });
-});

@@ -20,7 +20,6 @@ import {
     readBrickIdeas,
     readBrickMade,
     readBrickOffer,
-    readNewJobOffer,
     readGuestChat,
     type AppOffer,
     type BrickOffer,
@@ -32,6 +31,12 @@ import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
+import {
+    NOT_MEASURED_BODY,
+    readBotComputerLine,
+    readBotComputerWords,
+    type BotComputerLine,
+} from "../../Bots/BotComputerLine";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type {
     ChatMessage,
@@ -241,14 +246,14 @@ export class MatrixChatMessage implements ChatMessage {
     brickOffer: BrickOffer | undefined;
     /** A Brick's offer to connect an App (#2001): "Connect your calendar?". */
     appOffer: AppOffer | undefined;
-    /** The job Orbit would not carry on (finding 6): the card under the answer offers starting it afresh. */
-    newJobOffer: { title: string; ask?: true; running?: string } | undefined;
     /** The chat someone had with the Brick for guests, brought along when they signed in (#1997). */
     guestChat: GuestChatLine[];
     /** A card a bot's notice asks one answer with (#1657): the bot server edits the same notice as the card ends. */
     readonly ask: Writable<BotAsk | undefined>;
     /** A bot's steps line (#1545): the bot server updates this one message while the bot works. */
     readonly steps: Writable<BotSteps | undefined>;
+    /** A line about the Brick's computer: its work is done, or what the person pressed. Said once, never changed. */
+    readonly computerLine: BotComputerLine | undefined;
     /** What a bot heard in a voice note, when this message is the notice that carries it (never drawn). */
     readonly transcriptOf: NoteTranscriptNotice | undefined;
     readonly transcriptNotice: boolean;
@@ -292,9 +297,9 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickReports = cards.brickReports;
         this.brickOffer = cards.brickOffer;
         this.appOffer = cards.appOffer;
-        this.newJobOffer = cards.newJobOffer;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
+        this.computerLine = readBotComputerLine(event.getSender(), this.stepsContent());
         this.transcriptOf = readNoteTranscript(event.getSender(), this.stepsContent());
         this.transcriptNotice = this.transcriptOf !== undefined;
         this.ask = writable(readBotAsk(event.getSender(), this.stepsContent(), this.latestContentReceivedAt()));
@@ -627,7 +632,6 @@ export class MatrixChatMessage implements ChatMessage {
             brickReports: readBrickReports(sender, content),
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
-            newJobOffer: readNewJobOffer(sender, content),
             guestChat: readGuestChat(sender, content),
         };
     }
@@ -676,7 +680,6 @@ export class MatrixChatMessage implements ChatMessage {
             brickReports: this.brickReports,
             brickOffer: this.brickOffer,
             appOffer: this.appOffer,
-            newJobOffer: this.newJobOffer,
             guestChat: this.guestChat,
         };
     }
@@ -757,9 +760,9 @@ export class MatrixChatMessage implements ChatMessage {
             this.toolSignIn ||
             this.brickOffer ||
             this.appOffer ||
-            this.newJobOffer ||
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
+            this.computerLine ||
             get(this.steps) ||
             get(this.ask)
         );
@@ -832,7 +835,8 @@ export class MatrixChatMessage implements ChatMessage {
         return {
             // The fixed answer is the same sentence for everyone: shown in this person's language, like the ideas under
             // it. The words it was sent with stand in while no language is loaded.
-            body: (this.brickIdeas && get(LL).chat.brick.ideasLine()) || content.body,
+            body:
+                (this.brickIdeas && get(LL).chat.brick.ideasLine()) || this.computerWordsBody(content) || content.body,
             // A reply whose quoted message is not loaded, or that has no HTML form, still has the earlier sender's quoted lines in its plain text: Forward sends on only the reply's own words
             plainBody: this.event.replyEventId ? this.withoutQuote(content.body) : undefined,
             url: undefined,
@@ -840,6 +844,21 @@ export class MatrixChatMessage implements ChatMessage {
             filename: undefined,
             fileNames: undefined,
         };
+    }
+
+    /** A fixed sentence about a Brick's computer, in this person's language; nothing when the message is none. */
+    private computerWordsBody(content: IContent): string | undefined {
+        const said = readBotComputerWords(this.senderId, content);
+        const body: unknown = content.body;
+        if (!said || typeof body !== "string") return undefined;
+        const words = get(LL).chat.brick.computer.said;
+        // Only the end of the model's own words is the fixed sentence
+        if (said.words === "notMeasured") {
+            return body.endsWith(NOT_MEASURED_BODY)
+                ? body.slice(0, -NOT_MEASURED_BODY.length) + words.notMeasured()
+                : undefined;
+        }
+        return (words[said.words] as (values: { name: string }) => string)({ name: said.name });
     }
 
     /** Whether the message is a voice message, and the length and shape its sender wrote with it (MSC1767). */

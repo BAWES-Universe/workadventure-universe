@@ -21,6 +21,7 @@
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard } from "../../LinkPreview/ChatLinkKind";
+    import { dateLocale } from "../../../Utils/dateLocale";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
     import MessageText from "./Message/MessageText.svelte";
@@ -135,7 +136,7 @@
     $: showLabel = runStart && replyDepth === 0 && !isQuotedMessage && !messageFromSystem;
     $: shownTime = date ? chatTime(date, $locale) : "";
     $: fullDate =
-        date?.toLocaleString($locale, {
+        date?.toLocaleString(dateLocale($locale), {
             weekday: "long",
             day: "numeric",
             month: "long",
@@ -284,7 +285,7 @@
         style={replyDepth === 0 ? "max-width: calc( 100% - 50px );" : "padding-left: 0"}
         class="message-grid container-grid justify-start overflow-visible relative {replyDepth === 0
             ? 'max-w-[calc(100% - 100px)]'
-            : ''} {isMyMessage ? 'justify-end grid-container-inverted pr-4' : 'justify-start pl-3'}"
+            : ''} {isMyMessage ? 'justify-end grid-container-inverted pe-4' : 'justify-start ps-3'}"
     >
         {#if showLabel}
             <div class="messageHeader" class:mine={isMyMessage} data-testid="messageLabel">

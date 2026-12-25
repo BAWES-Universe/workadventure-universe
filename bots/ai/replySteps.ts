@@ -21,6 +21,14 @@ export interface ReplyStep {
 export interface ReplySteps {
     steps: ReplyStep[];
     after?: string;
+    /** A loop that keeps its own conversation (ai/hands): everything after the system prompt, sent in place of the message and the steps. */
+    conversation?: Record<string, unknown>[];
+}
+
+/** What follows the system prompt: the person's message and the reply's steps, or the whole conversation a loop keeps. */
+export function messagesAfterSystem(userContent: unknown, steps: ReplySteps | undefined, options: { reasoning?: boolean } = {}): Record<string, unknown>[] {
+    if (steps?.conversation) return options.reasoning ? steps.conversation : steps.conversation.map(({ reasoning_content: _reasoning, ...message }) => message);
+    return [{ role: 'user', content: userContent }, ...stepMessages(steps, options)];
 }
 
 /**

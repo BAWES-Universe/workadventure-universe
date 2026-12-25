@@ -19,11 +19,17 @@ const game = vi.hoisted(() => ({
     screenTicketForBrick: vi.fn<(brickId: string, mode: string) => Promise<unknown>>(),
     screenSocketUrl: vi.fn<(ticket: string) => string | null>(),
     warn: vi.fn<(message: string) => void>(),
+    onIdentityChange: () => () => undefined,
 }));
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
+// "Ask for more" on the card goes through the Usage store, which only needs to know someone is signed in
+vi.mock("../../../Stores/MenuStore", async () => {
+    const store = await import("svelte/store");
+    return { userIsConnected: store.writable(true) };
+});
 // The sheets that are open: each is destroyed at teardown (removing the host alone would leave its component, and its read of the computer, running into the next test)
 const modals = vi.hoisted(() => new Set<{ $destroy: () => void }>());
 vi.mock("svelte-modals", () => ({
@@ -186,8 +192,9 @@ describe("the job controls on a Brick's computer", () => {
         expect(words(row("visa"))).toContain("Paused · progress kept · not using computer time");
         expect(inRow("visa", "computerJobResume")).not.toBeNull();
         expect(inRow("visa", "computerJobCancel")).not.toBeNull();
-        // The bar says it and offers Resume instead of Watch
-        expect(words(one("brickComputerBar"))).toContain("Visa form · paused");
+        // The card says it and offers Resume instead of Watch. With one job it says what is so, not what the job is called
+        expect(words(one("brickComputerBar"))).toContain("Paused");
+        expect(words(one("brickComputerBar"))).not.toContain("Visa form");
         expect(one("brickComputerBarResume")).not.toBeNull();
         expect(one("brickComputerBarWatch")).toBeNull();
     });
@@ -201,12 +208,13 @@ describe("the job controls on a Brick's computer", () => {
             commandId: expect.any(String),
         });
         expect(one("brickComputerBarResume")).toBeNull();
-        expect(words(one("brickComputerBar"))).toContain("Visa form");
+        expect(words(one("brickComputerBar"))).toContain("getting it ready");
     });
 
     it("says why a Resume could not carry on yet, and the job stays paused", async () => {
         await showBar(computer({ machine: "resting", queued: [{ ...visaPaused, pausedWhy: "allowance" }] }));
-        expect(words(one("brickComputerBar"))).toContain("Visa form · paused · this month's computer time is used up");
+        expect(words(one("brickComputerBar"))).toContain("Paused");
+        expect(words(one("brickComputerBar"))).not.toContain("used up");
         game.brickComputerJobAction.mockRejectedValue(
             Object.assign(new Error("no"), { status: 409, reason: "allowance" })
         );

@@ -24,7 +24,7 @@ import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } 
 import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
-import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
+import { HANDS_CLICK_FINGERPRINT } from './HandsClickCard';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
@@ -118,6 +118,10 @@ export interface ApprovalDeps {
      * be closed: any server asked for that step shows the card instead of joining a card nobody has. Without it only this process knows.
      */
     unshownCards?: { mark(actionId: string): Promise<void>; marked(actionId: string): Promise<boolean>; clear(actionId: string): Promise<void> };
+    /** A card ended without its action running: said no, closed, left unanswered or closed by what they wrote next. */
+    unused?: (card: { botId: string; roomId: string; title: string }) => void;
+    /** The person said no to a card, or closed it. */
+    declined?: (toolName: string, serverId: string | null | undefined, args: Record<string, unknown>) => void;
     /** The bot tells the person how an approved action ended. Never throws. */
     followUp?: (outcome: Outcome) => Promise<void>;
     /**
@@ -196,8 +200,12 @@ interface Card {
     lineTitle?: string;
 }
 
-/** A card of the built-in file actions (a job that uses the person's file, the computer being off for it): its words name the file, the job and the brief. */
-const isFileCard = (card: Card): boolean => card.facts.action.toolFingerprint === COMPUTER_FILE_JOB_FINGERPRINT || card.facts.action.toolFingerprint === COMPUTER_FILE_OFF_FINGERPRINT;
+/** Cards an older version showed for a chat file going to the computer. Nothing makes one now, but one still in a chat names the file, so where it may be sent stays ruled. */
+const OLD_FILE_CARDS: ReadonlySet<string> = new Set(['universe-computer-file-job-v1', 'universe-computer-file-off-v1']);
+const isFileCard = (card: Card): boolean => OLD_FILE_CARDS.has(card.facts.action.toolFingerprint);
+const isClickCard = (card: Card): boolean => card.facts.action.toolFingerprint === HANDS_CLICK_FINGERPRINT;
+/** A card that shows the person's own things (their file, job, or what is filled in on a page): only for a chat still only theirs. */
+const isPrivateCard = (card: Card): boolean => isFileCard(card) || isClickCard(card);
 
 const WAITING_RESULT = {
     status: 'waiting_for_ok',
@@ -279,6 +287,19 @@ export class ToolApprovals {
     }
 
     /* ------------------------------------ the card ------------------------------------ */
+
+    /** A card whose yes or no somebody is waiting for on this server: how to take it down again. Null: no card was shown. */
+    async ask(input: ProposeInput): Promise<(() => Promise<void>) | null> {
+        const { botId, roomId, person, entry, toolName, args, decision } = input;
+        const proposed = await this.propose(input);
+        if (proposed.kind !== 'waiting') return null;
+        const card = this.findWaiting(botId, roomId, person.uuid, entry.serverId, toolName, args, decision, conversationKeyOf(roomId, person.playerId !== undefined));
+        if (!card) return null;
+        const { id } = card.facts.action;
+        return async () => {
+            if (card.waiting) await this.handleTap(botId, roomId, card.person, { ask: id, revision: card.facts.action.revision, tap: { action: 'close' } });
+        };
+    }
 
     /** A call the gate says needs an OK: a remembered approval that covers it, or a card. Never throws. */
     async propose(input: ProposeInput): Promise<Proposed> {
@@ -679,7 +700,9 @@ export class ToolApprovals {
                     if (answer.outcome !== 'decided') return void (await this.redrawFor(id, card, answer.action));
                     card.waiting = false;
                     if (option === 'decline') {
+                        this.deps.declined?.(answer.action.toolName, answer.action.connectionRef, answer.action.arguments);
                         await this.redraw(id, card, answer.action, { option: 'decline' });
+                        this.notUsed(card);
                         return void (await this.endLine(card, 'notDone'));
                     }
                     const allowedMore = option === 'approveAndRemember' && answer.grantId ? allowedMoreLine(times) : undefined;
@@ -692,7 +715,9 @@ export class ToolApprovals {
                     const answer = await orbit.cancel(botId, id, { actorKey, revision: tap.revision });
                     card.waiting = false;
                     if (answer.outcome === 'changed') {
+                        this.deps.declined?.(answer.action.toolName, answer.action.connectionRef, answer.action.arguments);
                         await this.redraw(id, card, answer.action, { closed: true });
+                        this.notUsed(card);
                         await this.endLine(card, 'notDone');
                     } else if (answer.action) await this.redrawFor(id, card, answer.action);
                     return;
@@ -889,7 +914,7 @@ export class ToolApprovals {
     private async sendCard(card: Card, ask: AskField, edit: boolean): Promise<string> {
         // A card that names the person's own file, job or brief goes into a direct chat only while it is still only theirs and the Brick's, asked again right
         // before EVERY send of it (the first, a change, how it ended, and the new notice after a failed change): someone who joined meanwhile reads none of it
-        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) {
+        if (!card.nearby && isPrivateCard(card) && !this.fileRoomIsTheirs(card)) {
             throw new Error('The chat is not only theirs any more: a card that names their file is not sent');
         }
         if (card.nearby) {
@@ -964,11 +989,17 @@ export class ToolApprovals {
 
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
+        // A button the Brick pressed for them needs no second word: the loop that pressed it says what happened
+        if (isClickCard(card)) return;
         if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
         if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
         else if (outcome.state === 'failed') await this.endLine(card, 'notDone');
+    }
+
+    private notUsed(card: Card): void {
+        if (!isClickCard(card)) this.deps.unused?.({ botId: card.botId, roomId: card.roomId, title: card.facts.title });
     }
 
     /** The line that says the bot asks was said: what comes after it may be said now. */
@@ -1011,6 +1042,7 @@ export class ToolApprovals {
             }
             card.waiting = false;
             await this.redraw(id, card, { ...action, revision: action.revision + 1 }, { expired: true });
+            this.notUsed(card);
             await this.endLine(card, 'notDone');
         } catch (error) {
             console.warn(`[ToolApprovals] Could not end the card ${id} that nobody answered:`, errorText(error));
@@ -1159,6 +1191,7 @@ export class ToolApprovals {
                     continue;
                 }
                 card.waiting = false;
+                this.notUsed(card);
                 // In a bubble, a new card for the same tool soon after is a change, and everyone reads it as one (#1658)
                 if (nearby) this.changing.set(changeKey(botId, roomId, person.uuid, card.facts.action.toolName), this.now());
                 await this.redraw(id, card, { ...card.facts.action, status: 'closed', closedReason: 'superseded', revision: card.facts.action.revision + 1 }, { typed: true });

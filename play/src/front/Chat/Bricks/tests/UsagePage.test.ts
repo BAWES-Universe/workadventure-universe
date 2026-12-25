@@ -1063,7 +1063,7 @@ describe("the Usage page (#1999)", () => {
 
         it("never reads a failed task as done: Orbit's headline, each step, and Orbit's note", async () => {
             await openTask(failedTask());
-            expect(text()).toMatch(/Today, .+ · Didn't finish · \$0\.03 · Computer/);
+            expect(text()).toMatch(/Today, .+ · Didn't finish · Computer · \$0\.03/);
             expect(stepRows()).toEqual(["Gmail · didn't work Nothing taken"]);
             expect(byId("usageReceiptWhy")?.textContent).toBe(
                 "The message wasn't sent. Computer time used $0.03. Gmail charged $0."
@@ -1401,6 +1401,99 @@ describe("the Usage page (#1999)", () => {
             expect(text()).not.toContain("3:40 PM");
         } finally {
             vi.useRealTimers();
+            setLocale("en-US");
+        }
+    });
+
+    const computerTask = (over: Record<string, unknown> = {}) =>
+        task({
+            id: "act_computer",
+            title: "Compare stall fees",
+            category: "computer",
+            payer: "universe",
+            spentMicros: 80_000,
+            lines: [
+                {
+                    label: "Computer, 6 minutes",
+                    amountMicros: 50_000,
+                    say: { what: "computer", seconds: 360 },
+                },
+                {
+                    label: "Teal Brick's own thinking",
+                    amountMicros: 30_000,
+                    say: { what: "thinking", name: "Teal Brick" },
+                },
+                { label: "Chat replies", note: "2", say: { what: "replies", replies: 2 } },
+                {
+                    label: "Waiting for you, 11 minutes",
+                    note: "Not counted",
+                    say: { what: "waiting", seconds: 660, note: "not_counted" },
+                },
+            ],
+            ...over,
+        });
+    const receiptRows = () =>
+        [...target.querySelectorAll('[data-testid="usageReceipt"] .rl')].map((row) =>
+            row.textContent
+                ?.replace(/[\u2068\u2069]/g, "")
+                .replace(/\s+/g, " ")
+                .trim()
+        );
+
+    it("says what computer time took on its closed line, whoever paid, and who paid inside", async () => {
+        game.getMyUsage.mockResolvedValue(live({}, { activity: [computerTask()] }));
+        await open({ receiptId: "act_computer" });
+        expect(byId("usageActivity")?.textContent).toContain("Computer · $0.08");
+        expect(byId("usageActivity")?.textContent).not.toContain("Paid by");
+        expect(byId("usageReceipt")?.textContent).toContain("Paid by Universe");
+        // In English the lines are Orbit's own words
+        expect(receiptRows()[0]).toBe("Computer, 6 minutes$0.05");
+    });
+
+    it("words a receipt's lines in Arabic from what Orbit says each one is, in one kind of digits", async () => {
+        game.getMyUsage.mockResolvedValue(live({}, { activity: [computerTask()] }));
+        try {
+            loadLocale("ar-SA");
+            setLocale("ar-SA");
+            await open({ receiptId: "act_computer" });
+            const rows = receiptRows();
+            expect(rows[0]).toContain("الحاسوب، بالدقائق: 6");
+            expect(rows[1]).toContain("تفكير Teal Brick");
+            expect(rows[2]).toBe("ردود الدردشة2");
+            expect(rows[3]).toBe("في انتظارك، بالدقائق: 11لا يُحسب");
+            expect(text()).not.toMatch(/minutes|Not counted|Paid by/);
+            expect(text()).not.toMatch(/[\u0660-\u0669]/);
+        } finally {
+            setLocale("en-US");
+        }
+    });
+
+    it("words a stopped job's headline and sentences in Arabic, and holds every amount and size left to right", async () => {
+        const moved = computerTask({
+            state: "refunded",
+            outcome: "stopped",
+            spentMicros: null,
+            outcomeText: "Stopped by our update, and its time was given back",
+            outcomeSay: { stoppedBy: "updated", givenBack: true },
+            outcomeNote:
+                "It stopped before it finished, and nothing was confirmed as done. Computer cost of $0.02 was given back.",
+            noteSay: [{ s: "stopped_nothing_done" }, { s: "computer_given_back", micros: 20_000 }],
+        });
+        game.getMyUsage.mockResolvedValue(
+            live({}, { activity: [moved], storage: { bytes: 52_400_000, payer: "universe" } })
+        );
+        try {
+            loadLocale("ar-SA");
+            setLocale("ar-SA");
+            await open({ receiptId: "act_computer" });
+            expect(byId("usageActivity")?.textContent).toContain("أوقفه تحديثنا، وأُعيد وقته");
+            expect(byId("usageReceiptWhy")?.textContent?.trim()).toBe(
+                "توقفت قبل أن تكتمل، ولم يتأكد إنجاز شيء. أُعيدت تكلفة الحاسوب (\u2066$0.02\u2069)."
+            );
+            expect(text()).toContain("\u206652.4 MB\u2069");
+            expect(text()).not.toContain("US$");
+            expect(text()).not.toMatch(/Stopped|given back/);
+        } finally {
             setLocale("en-US");
         }
     });

@@ -12,6 +12,7 @@ import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
 import type { BotGitHubAccess } from "../Bots/BotGitHubAccess";
 import type { BotSteps } from "../Bots/BotSteps";
+import type { BotComputerLine } from "../Bots/BotComputerLine";
 import type { NoteTranscript } from "../Bots/BotTranscript";
 import type { ArtifactCard } from "../../Artifacts/artifactCard";
 import type { BotAsk, BotAskTap } from "../Bots/BotAsk";
@@ -285,16 +286,13 @@ export interface ChatMessage {
     brickOffer?: BrickOffer;
     /** Set on a Brick's offer to connect an App (#2001): while it is the newest message it is a card above the message box. */
     appOffer?: AppOffer;
-    /**
-     * Set on a Brick's offer of a new computer job, after an answer that says Orbit would not carry one on (GPT's sixth answer, finding 6): while it is the newest message it is a
-     * card above the message box with one button, "Start a new job". Nothing was started.
-     */
-    newJobOffer?: { title: string; ask?: true; running?: string };
     /** Set when a bot's direct message is a card that waits for one answer (#1657): pinned above the message box while
      * it waits, then drawn in the chat as it ended. The bot server edits the same notice. */
     ask?: Readable<BotAsk | undefined>;
     /** Set when a bot's notice is the steps line of its reply (#1545): drawn as a quiet line that updates in place. */
     steps?: Readable<BotSteps | undefined>;
+    /** Set when a bot's notice is a line about its computer (done, or what the person pressed): drawn as a quiet line. */
+    computerLine?: BotComputerLine;
     /** Set when a bot's notice only carries what it heard in a voice note: never drawn, its words show in the note's bubble. */
     transcriptNotice?: boolean;
     /**

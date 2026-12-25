@@ -23,8 +23,9 @@
  */
 
 import type { StepsField } from '../ai/ToolSteps';
+import type { ComputerWords } from '../ai/hands/computerLine';
 
-export type ReportKind = 'done' | 'failed' | 'needs' | 'unanswered' | 'month' | 'rule' | 'late' | 'paused' | 'carried_on' | 'can_carry_on' | 'back_in_line';
+export type ReportKind = 'done' | 'failed' | 'needs' | 'unanswered' | 'month' | 'rule' | 'late' | 'paused' | 'carried_on' | 'can_carry_on' | 'back_in_line' | 'month_low' | 'moved';
 /** Why Orbit paused a job by itself (computers plan, piece 3): the person's month of computer time is used up, or a spending limit they set was reached. */
 export type PausedWhy = 'allowance' | 'rule';
 export type Waiting = 'details' | 'signin' | 'upload' | 'pay' | 'submit' | 'answer';
@@ -73,6 +74,8 @@ export interface ComputerReport {
     outward: boolean;
     /** Whole micros of a refund Orbit has promised and not paid yet (0 when none, or from an older Orbit): said as pending, never as given back. */
     refundPendingMicros: number;
+    /** Only for `moved`: the job was still in line and never began. */
+    notStarted: boolean;
     /** Only for `late`: the Apps (display names, in the order they were confirmed) that went out after all. Empty for every other kind. */
     apps: string[];
     /** Only for `late`: how many distinct Apps Orbit named in all (the whole of them, before `apps` keeps the few that are said), so "and N more" counts every one. 0 for every other kind. */
@@ -89,7 +92,7 @@ export interface ComputerReport {
     heldScreen: boolean;
 }
 
-const KINDS: readonly ReportKind[] = ['done', 'failed', 'needs', 'unanswered', 'month', 'rule', 'late', 'paused', 'carried_on', 'can_carry_on', 'back_in_line'];
+const KINDS: readonly ReportKind[] = ['done', 'failed', 'needs', 'unanswered', 'month', 'rule', 'late', 'paused', 'carried_on', 'can_carry_on', 'back_in_line', 'month_low', 'moved'];
 
 /** The longest an App's name is said, and how many are named before "and N more": a follow-up is one short message. */
 const APP_NAME_MAX = 40;
@@ -173,7 +176,7 @@ export function computerReportOf(raw: unknown): ComputerReport | null {
     const pausedWhy = kind === 'paused' && (report.pausedWhy === 'allowance' || report.pausedWhy === 'rule') ? (report.pausedWhy as PausedWhy) : null;
     if (kind === 'paused' && (seq === null || pausedWhy === null)) return null;
     // Carrying on by itself, and "it can carry on now" (something changed while it waited, so it asks): each told once, by its number, the way Orbit names them
-    if ((kind === 'carried_on' || kind === 'can_carry_on' || kind === 'back_in_line') && seq === null) return null;
+    if ((kind === 'carried_on' || kind === 'can_carry_on' || kind === 'back_in_line' || kind === 'month_low') && seq === null) return null;
     return {
         key: report.key,
         jobId: report.jobId,
@@ -195,6 +198,7 @@ export function computerReportOf(raw: unknown): ComputerReport | null {
         givenBack: report.givenBack === true,
         outward: report.outward !== false,
         refundPendingMicros: typeof report.refundPendingMicros === 'number' && Number.isFinite(report.refundPendingMicros) && report.refundPendingMicros > 0 ? Math.round(report.refundPendingMicros) : 0,
+        notStarted: report.notStarted === true,
         apps,
         appsTotal,
         searchApps,
@@ -297,6 +301,34 @@ const NEEDS_NEXT: Record<Waiting, string> = {
 };
 
 /** What Brick says, in its own voice. The first sentence is the news: a locked phone shows it as the title. */
+/** The name of a report's fixed sentence, so the game words it in the person's language; none for words made from what happened. */
+export function reportWords(report: ComputerReport): ComputerWords | undefined {
+    const name = nameOf(report.title);
+    switch (report.kind) {
+        case 'month_low':
+            return { words: 'monthLow' };
+        case 'paused': {
+            const rule = report.pausedWhy === 'rule';
+            if (report.heldScreen) return { words: rule ? 'pausedRuleScreen' : 'pausedMonthScreen', name };
+            return { words: rule ? 'pausedRule' : 'pausedMonth', name };
+        }
+        case 'carried_on':
+            return { words: 'carriedOn', name };
+        case 'back_in_line':
+            return { words: 'backInLine', name };
+        case 'can_carry_on':
+            return { words: 'canCarryOn', name };
+        case 'moved':
+            // With something on record to add, the whole message goes as written: the fixed sentence alone would drop it
+            return movedRecord(report) ? undefined : { words: report.notStarted ? 'movedNotStarted' : 'moved', name };
+        default:
+            return undefined;
+    }
+}
+
+/** What a moved job's record has to add: what reached a site or might have, and a refund still owed. Nothing otherwise. */
+const movedRecord = (report: ComputerReport): string => (report.effects.length > 0 || report.refundPendingMicros > 0 ? receiptOf(report) : '');
+
 export function reportText(report: ComputerReport): string {
     const name = nameOf(report.title);
     switch (report.kind) {
@@ -342,16 +374,23 @@ export function reportText(report: ComputerReport): string {
             }
             return report.pausedWhy === 'rule'
                 ? `I paused “${name}”: it reached the spending limit you set. Nothing is lost. Raise the limit or say resume.`
-                : `I paused “${name}”: this month's computer time is used up. Nothing is lost. Tap Ask for more in [Usage](#usage) and it carries on by itself.`;
+                : `This month's computer time is used up, so I paused “${name}”. What's done is saved.`;
         // And once when it carries on by itself
         case 'carried_on':
             return `I'm carrying on with “${name}”.`;
         // More time arrived and the pause is over, but another job has the computer (or every computer is busy): it is in line, not running. One line for either reason: "when its turn comes" is true for both (GPT's sixth answer, finding 5)
+        // Once a month, after finished work (the usage screens approved 25 Dec): no amount, and no job is named
+        case 'month_low':
+            return "One thing to know: most of this month's computer time is used. If it runs out, I'll pause that work and keep it. We can still chat. [See usage](#usage)";
         case 'back_in_line':
             return `“${name}” is back in line. It carries on by itself when its turn comes.`;
         // More time arrived, but something about the job changed while it waited (or the person held its screen), so it asks: a yes is the person's own resume
         case 'can_carry_on':
             return `“${name}” can carry on now. Want me to?`;
+        // A job an agent was working when the Brick began to do its work itself: where it stands, and how to go on
+        case 'moved':
+            if (report.notStarted) return `“${name}” hadn’t started when I was updated, so I took it off the list.${thenReceipt(movedRecord(report))} Say carry on and I’ll pick it up.`;
+            return `“${name}” wasn’t finished when I was updated, so I stopped it.${thenReceipt(movedRecord(report))} Anything it made is still on my computer. Say carry on and I’ll pick it up.`;
         case 'late': {
             // Only what Orbit's record proves: the provider's log confirmed it later, nothing was ever charged for it. Said once, as one message, whatever the number of Apps
             // The count of ALL the distinct Apps Orbit named (the names kept are only the first few): "and N more" is how many were left out, whatever the limit of names kept
@@ -432,8 +471,10 @@ export interface ComputerSpeaker {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; words?: ComputerWords }
     ): Promise<ComputerSpoke>;
+    /** Keeps what was said in the Brick's memory of the chat, so what they answer is understood. */
+    remember?(brickId: string, matrixUserId: string, text: string): Promise<void>;
 }
 
 /** How many times a file that keeps failing to reach the chat is tried before it is given up on (the message says it did not go). Each try is a round, 10 seconds apart. */
@@ -524,12 +565,15 @@ export class ComputerReports {
                       .filter((file) => !sent.has(file.id) && !this.givenUp.get(report.key)?.has(file.id))
                       .map((file) => ({ ...file, load: () => this.api.file(report.jobId, file.id), delivered: async () => void (await this.api.keepFileDelivered(report.jobId, file.id)) }))
                 : [];
+        const fixed = reportWords(report);
         const spoke = await this.speaker.say(report.botId, report.matrixUserId, reportText(report), report.key, {
             // Back to the conversation the job began in: never a chat made or picked for it
             ...(report.origin ? { room: report.origin.ref } : {}),
             ...(report.kind === 'done' ? { steps: workedLine(report), ...(files.length > 0 ? { files } : {}) } : {}),
+            ...(fixed ? { words: fixed } : {}),
         });
         if ('eventId' in spoke) {
+            if (report.kind === 'moved') await this.speaker.remember?.(report.botId, report.matrixUserId, reportText(report)).catch(() => undefined);
             for (const id of spoke.files?.attached ?? []) sent.add(id);
             this.attached.set(report.key, sent);
             const missed = spoke.files?.missed ?? [];

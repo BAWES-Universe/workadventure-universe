@@ -592,3 +592,32 @@ describe("a size", () => {
         expect(storageSize(2_000_000_000)).toBe("2 GB");
     });
 });
+
+describe("what Orbit sends beside its English for a receipt", () => {
+    const receipt = (over: Record<string, unknown>) =>
+        parseUsage(
+            answer({
+                activity: [
+                    { id: "act_1", title: "Look it up", at: "2026-12-25T10:00:00.000Z", state: "done", ...over },
+                ],
+            })
+        )?.activity[0];
+
+    it("keeps which App was a search, so it is never said to have delivered", () => {
+        const item = receipt({
+            outcome: "unconfirmed",
+            actions: [{ label: "exa", outcome: "unknown", text: "Exa · couldn’t confirm it finished", search: true }],
+        });
+        expect(item?.actions[0].search).toBe(true);
+    });
+
+    it("keeps Orbit's sentence whole when one piece of it is not known", () => {
+        const item = receipt({
+            outcome: "failed",
+            outcomeNote: "It didn’t finish. Something new.",
+            noteSay: [{ s: "didnt_finish" }, { s: "something_new" }],
+        });
+        expect(item?.noteSay).toBeUndefined();
+        expect(item?.outcomeNote).toBe("It didn’t finish. Something new.");
+    });
+});

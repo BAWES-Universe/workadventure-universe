@@ -34,20 +34,16 @@ import { QuestionCards } from '../mcp/QuestionCards';
 import { verifyMatrixRegistration } from '../matrix/verifyMatrixRegistration';
 import { MatrixAppServiceClient } from '../matrix/MatrixAppServiceClient';
 import { MatrixDmBridge, type CarriedPart, type DirectChatAnswer, type GuestChatNote } from '../matrix/MatrixDmBridge';
-import { createComputerModelRelay, relayOrbitFor } from './ComputerModelRelay';
 import { createFaultReplayRoute } from './ComputerFaultReplayRoute';
 import { createRefusalNotes, FAULT_EVIDENCE_MESSAGES, startAgedEvidence } from './ComputerRefusals';
 import { RedisEvidenceStore, RedisSharedCalls } from './ComputerEvidenceStore';
-import { wireComputerStartKeys } from './ComputerStartKeys';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { RedisToolCallsSettingStore, type ToolCallsRedis } from './ToolCallsSettingStore';
-import { createComputerRunner, probeRelay, relayUrlFromEnv, runnerOrbitFor, type ComputerRunner } from './ComputerRunner';
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
-import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
-import { linkOfStore } from '../services/ChatFiles';
-import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, fileJobEntry, fileJobVerdict, isBuiltInFileAction } from '../mcp/ComputerFileCard';
-import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
+import { BrickHandsService } from './BrickHandsService';
+import { handsOrbitFor } from './BrickHandsHost';
+import { handsClickEntry, handsClickVerdict, HandsClicks, isHandsClick } from '../mcp/HandsClickCard';
 import { createMatrixAppServiceRouter, type MatrixAppServiceRouter } from '../matrix/MatrixAppServiceRouter';
 import { createEventInbox, RECOVER_EVERY_MS } from '../matrix/MatrixEventInbox';
 import { uploadAttachment } from '../matrix/uploadAttachment';
@@ -102,23 +98,16 @@ let dmCards: CardSurface | undefined;
 // bubble to the person who asked alone, with one plain line for everyone (#1658). Built before direct messages, so a bubble
 // has its cards with or without them.
 const aiService = botManager.getAIService();
-// The key of a computer job's start waits in the shared store while its outcome is open, so a restart between a start and its answer never makes a second job (a second charge)
-wireComputerStartKeys(aiService, () => botRegistry.evidenceClient(), () => botRegistry.sharedStoreExpected());
 // A bot whose owner turned "Show app use" off stays off through a restart of this server while Orbit does not answer (game #2173)
 BaseBehavior.setToolCallsSettingStore(new RedisToolCallsSettingStore(() => botRegistry.evidenceClient() as unknown as ToolCallsRedis | null));
-// The address a Brick's computer calls for its AI (OpenAI format, /v1): Orbit checks the key and the room, the provider's key stays here
-// The relay notes what it refused for a person's allowance or rules, and the runner of the same job reads it to tell whose failure a turn was
-// and records how each model call ended in Orbit's durable fault record, which Orbit judges a failed job's refund by (never held up for it)
-// The rows Orbit has not taken yet are also kept in the shared store (Redis), so a restart of this server does not lose the evidence a failed job's
-// refund rests on: they are sent again, unchanged, when the server is back (see resumeEvidence)
+// The evidence of failed computer jobs that an older bot server kept and Orbit has not taken yet is still sent: a refund rests on it. Nothing new is noted.
 const computerRefusals = createRefusalNotes(Date.now, {
     sink: (botId, jobId, rows) => adminApiService.computerJobFaults(botId, jobId, rows as unknown as Array<Record<string, unknown>>),
     store: new RedisEvidenceStore(() => botRegistry.evidenceClient()),
     // A machine's calls reach whichever bot server the load balancer picks (a rolling deploy runs two for a while), the runner of its job lives on one:
     // the servers tell each other where a call arrived, so a runner never concludes "no call reached the relay" from its own notes alone
     shared: new RedisSharedCalls(() => botRegistry.evidenceClient(), randomUUID()),
-    // Whether this process's runner is working the job this moment (a server that lost the job to another one, or has no runner, runs nothing)
-    runsHere: (jobId) => computerRunner?.active().includes(jobId) === true,
+    runsHere: () => false,
     // Told once: a row the shared store could not keep (it is still in memory and still sent), a row Orbit has not taken for an hour, and a row Orbit
     // refused alone while it took others (set aside, kept 30 days), and one Orbit refused with none taken lately (kept, sent again). Ids only.
     report: (what, info) =>
@@ -128,7 +117,6 @@ const computerRefusals = createRefusalNotes(Date.now, {
             extra: info,
         }),
 });
-preRouters.push(createComputerModelRelay({ orbit: relayOrbitFor(adminApiService), routeFor: (botId) => aiService.relayRoute(botId), refusals: computerRefusals }));
 // The operator's way to send the dead letters of the fault record again now (bot service token; counts only)
 preRouters.push(createFaultReplayRoute({ token: () => process.env.BOT_SERVICE_TOKEN, replay: (jobId) => computerRefusals.replayDeadLetters(jobId) }));
 // Every bot hears voice notes (plan v3): what a bot's reply would run on decides whether the note is checked against the person's
@@ -196,26 +184,23 @@ const approvals = new ToolApprovals({
     cards: cardSurface,
     nearby: nearbyAsks,
     questions,
-    // The two cards of a chat file going to the Brick's computer are asked and run here, never through a tool server: the gate always says "ask" for them
-    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : aiService.gate.decide(call)) },
+    // The button a Brick waits to press on its computer is asked and pressed here, never through a tool server: the gate always says "ask" for it
+    gate: {
+        decide: async (call) => (isHandsClick(call.toolName, call.serverId) ? handsClickVerdict() : aiService.gate.decide(call)),
+    },
     tools: {
-        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
+        find: async (botId, toolName, serverId) => (isHandsClick(toolName, serverId) ? handsClickEntry(botId) : aiService.findToolEntry(botId, toolName, serverId)),
         run: async (botId, entry, toolName, args, playerUuid, use) => {
-            // The tap on "Start on the computer": the job starts from the arguments the card was saved with
-            if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId, Date.now(), use.afterCard, use.approvedAt);
-            // The tap on "It's on, ask me again": the first card is asked again, only if the computer is on
-            if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_OFF_TOOL) {
-                return askAgainWhenOn(adminApiService, botId, playerUuid, args, async (shown) => {
-                    const first = fileJobEntry(botId, COMPUTER_FILE_JOB_TOOL);
-                    if (!first) return { error: 'That could not be asked.' };
-                    const proposed = await approvals.propose({ botId, roomId: shown.room, person: { uuid: playerUuid }, toolName: COMPUTER_FILE_JOB_TOOL, toolTitle: first.title, entry: first, args: { ...shown }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL) });
-                    return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
-                });
-            }
+            // The tap on a button the Brick is waiting to press on its computer
+            if (isHandsClick(toolName, entry.serverId)) return handsClicks.answer(args, true) ? { success: true } : { error: 'That question is no longer open, so nothing was pressed.' };
             const config = botManager.getBot(botId)?.getFullConfig() ?? (await dmReplies?.getBotConfig(botId).catch(() => null));
             return aiService.runApprovedTool(botId, entry, toolName, args, playerUuid, config?.toolTimeoutSeconds, use);
         },
     },
+    declined: (toolName, serverId, args) => {
+        if (isHandsClick(toolName, serverId)) handsClicks.answer(args, false);
+    },
+    unused: ({ botId, roomId, title }) => brickHands?.cardUnused(botId, roomId, title),
     roomStillTheirs: (botId, roomId, matrixUserId) => matrixBridge?.roomStillTheirs(botId, roomId, matrixUserId) ?? false,
     roomIsOnlyTheirs: (botId, roomId, personUuid) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId, personUuid) ?? false,
     directRoomIs: async (botId, roomId, matrixUserId) => (await matrixBridge?.isDirectRoomOf(botId, roomId, matrixUserId)) ?? false,
@@ -232,6 +217,7 @@ const approvals = new ToolApprovals({
     },
 });
 aiService.useApprovals(approvals);
+const handsClicks = new HandsClicks(() => approvals);
 aiService.useNearbyAsks(nearbyAsks);
 let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;
 let directChat: ((botId: string, chatId: string) => Promise<DirectChatAnswer>) | undefined;
@@ -242,11 +228,10 @@ let carryBrick: ((botId: string) => Promise<boolean>) | undefined;
 const BRICK_SWEEP_EVERY_MS = 60 * 60 * 1000;
 // A job that stopped renewing its room is stopped safely and jobs in line are tried again (#2000)
 const COMPUTER_SWEEP_EVERY_MS = 60 * 1000;
-const COMPUTER_RUNNER_EVERY_MS = 10 * 1000;
 let brickSweepInterval: NodeJS.Timeout | undefined;
 let matrixRecoverInterval: NodeJS.Timeout | undefined;
 let computerSweepInterval: NodeJS.Timeout | undefined;
-let computerRunner: ComputerRunner | undefined;
+let brickHands: BrickHandsService | undefined;
 /** Clears the chat rooms of Bricks Orbit purged for good (register R29). */
 let chatPurges: ChatPurgeSweeper | undefined;
 /** Ends the retries of listening for Brick changes from other bot servers, at shutdown. */
@@ -259,7 +244,6 @@ let computerReports: ComputerReports | undefined;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
 
 /** Turns direct messages on once Synapse accepts this bot server's registration; leaves them off otherwise. */
-/** Real computers: Orbit's sweep, and the runner that works the jobs Orbit says are running. They need no Matrix, so they start whether or not direct messages are set up. */
 /** Replays the evidence of failed computer jobs that Orbit has not taken, kept in the shared store, every 5 minutes (and at start). */
 const EVIDENCE_REPLAY_EVERY_MS = 5 * 60 * 1000;
 /** Dead letters are offered again once a day. */
@@ -277,6 +261,7 @@ function resumeEvidence(attempt = 0): void {
     });
 }
 
+/** Real computers: Orbit's sweep. It needs no Matrix, so it starts whether or not direct messages are set up. */
 function startComputers(): void {
     resumeEvidence();
     // Again every 5 minutes: only evidence is sent (under the same call ids, Orbit keeps one row per job and call); nothing is ever run again
@@ -287,20 +272,10 @@ function startComputers(): void {
     deadLetterReplay.unref?.();
     // Rows close to the end of the time they are kept are told to the operators (Sentry) in time to replay them: at start (the store may not be up yet) and then every hour
     startAgedEvidence(computerRefusals);
+    // And once now: someone who writes in the first minute after an update must not be ahead of the word that their job was moved
+    void adminApiService.sweepComputers();
     computerSweepInterval = setInterval(() => void adminApiService.sweepComputers(), COMPUTER_SWEEP_EVERY_MS);
     computerSweepInterval.unref?.();
-    // A development server that pretends (COMPUTER_PRETEND_RUNNER=yes) has no runner
-    if (pretendRunnerOn()) return;
-    const relayUrl = relayUrlFromEnv();
-    // The host only: never a path, a token or anything after it
-    console.log(`[BotServer] Computer model address for machines: ${relayUrl ? new URL(relayUrl).host : 'none (a job will end with a clear line)'}`);
-    computerRunner = createComputerRunner({ orbit: runnerOrbitFor(adminApiService), relayUrl, refusals: computerRefusals, relayProbe: (relay) => probeRelay(relay), fileLink: async (store) => {
-            const link = await linkOfStore(store);
-            // Orbit copies over https only: say which kind of store gave a plain http link (never the link itself, it carries its key)
-            if (link && !/^https:\/\//i.test(link)) console.warn(`[BotServer] A chat file's link for a computer is not https (store kind: ${'url' in store ? 'kept link' : 'bucket'}); Orbit will refuse it.`);
-            return link;
-        } });
-    computerRunner.start(COMPUTER_RUNNER_EVERY_MS);
 }
 
 async function setupMatrix(): Promise<void> {
@@ -337,9 +312,26 @@ async function setupMatrix(): Promise<void> {
         uploadAttachment,
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
+        hurry: (botId, roomId, eventId) => dmReplyService.hurry(botId, roomId, eventId),
         waiting: botRegistry,
         wokaPicture: (config) => botWokaPicture(config, { wokaList: (roomUrl, botId) => adminApiService.getBotWokaList(roomUrl, botId) }),
     });
+    // Direct messages with a Brick that has a computer: the Brick does the work itself (server/BrickHandsService). After a restart it
+    // takes up what was left, so it starts with the chat it answers in.
+    const handsBridge = matrixBridge;
+    brickHands = new BrickHandsService({
+        orbit: handsOrbitFor(adminApiService),
+        ai: aiService,
+        people: dmReplyService.handsPeople(),
+        surface: {
+            deliver: (brickId, matrixUserId, roomId, reply, transactionId, files) => handsBridge.deliverHands(brickId, matrixUserId, roomId, reply, transactionId, files),
+            approve: (place, click, signal) => handsClicks.approve(place, click, signal),
+            mark: (brickId, matrixUserId, roomId, line, transactionId) => handsBridge.markComputer(brickId, matrixUserId, roomId, line, transactionId),
+        },
+        run: `hands-${randomUUID()}`,
+    });
+    dmReplyService.useHands(brickHands);
+    brickHands.start();
     // An answer one person got in nearby chat, with others around, is found again in their direct messages (#1993)
     const answersBridge = matrixBridge;
     aiService.keepPrivateAnswersIn({
@@ -429,7 +421,10 @@ async function setupMatrix(): Promise<void> {
     // A computer job that ended or waits for its person: Brick says so in the same chat, as it says a goal's news. Nothing to switch on.
     computerReports = new ComputerReports(
         { reports: () => adminApiService.computerReports(), keepTold: (report) => adminApiService.keepComputerReportTold(report), keepUndeliverable: (report, why) => adminApiService.keepComputerReportUndeliverable(report, why), keepFileDelivered: (jobId, fileId) => adminApiService.keepComputerFileDelivered(jobId, fileId), file: (jobId, fileId) => adminApiService.computerReportFile(jobId, fileId) },
-        { say: (brickId, matrixUserId, text, transactionId, extra) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra) },
+        {
+            say: (brickId, matrixUserId, text, transactionId, extra) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra),
+            remember: (brickId, matrixUserId, text) => dmReplyService.noteSaid(brickId, matrixUserId, text),
+        },
         console
     );
     computerReports.start(COMPUTER_REPORTS_EVERY_MS);
@@ -479,6 +474,8 @@ async function shutdown(signal: string) {
         stopBrickListening?.();
         brickRunner?.stop();
         computerReports?.stop();
+        // The Brick's own work: what it has to write down is written, and the next server takes its jobs up
+        await brickHands?.stop();
         
         // Stop movement analysis
         stopMovementAnalysis();
@@ -701,7 +698,6 @@ function stopGameLoop(): void {
         if (brickSweepInterval) clearInterval(brickSweepInterval);
         if (matrixRecoverInterval) clearInterval(matrixRecoverInterval);
         if (computerSweepInterval) clearInterval(computerSweepInterval);
-        computerRunner?.stop();
         screenGateway?.close();
         gameLoopInterval = null;
         console.log('[BotServer] Game loop stopped');

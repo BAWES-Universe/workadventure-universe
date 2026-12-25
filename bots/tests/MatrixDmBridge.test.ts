@@ -7,7 +7,6 @@ import { createMatrixAppServiceRouter, type MatrixEvent } from '../matrix/Matrix
 import { botIdFromMatrixId, botMatrixId, readMatrixConfig } from '../matrix/MatrixConfig';
 import { PaidFenceError } from '../matrix/MatrixEventInbox';
 import { KEY_REDACTED_FIELD, keyInChatReply } from '../matrix/KeyInChat';
-import { JOB_STATUS_WORDS, jobLine, withJobLines } from '../ai/JobStatusLine';
 import { BOT_STATUS_KEY, REPLY_LIMIT_KEY, availabilityOf, detectLanguage, replyLimitContent, statusNoteContent } from '../matrix/BotStatusNotes';
 
 const config = { homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as-secret', hsToken: 'hs-secret' };
@@ -99,6 +98,20 @@ describe('MatrixDmBridge', () => {
         client = makeClient();
         deps = makeDeps();
         bridge = new MatrixDmBridge(config, client as never, deps);
+    });
+
+    it('lets a tap on a card release an answer still waiting for first words, as a new message does', async () => {
+        deps.hurry = vi.fn();
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('build it'));
+        deps.hurry.mockClear();
+        const tap: MatrixEvent = { ...message('yes'), type: 'universe.ask.answer', event_id: '$tap', content: {} };
+        bridge.seen(tap);
+        expect(deps.hurry).toHaveBeenCalledWith(BOT, ROOM, '$tap');
+        // The Brick's own events never do
+        deps.hurry.mockClear();
+        bridge.seen({ ...tap, sender: BOT_USER });
+        expect(deps.hurry).not.toHaveBeenCalled();
     });
 
     it('shows the fixed reply limit card instead of an answer, and does not try the message again (#1159)', async () => {
@@ -573,320 +586,6 @@ describe('MatrixDmBridge', () => {
         await bridge.onEvent(message('a clock please'));
         expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ 'universe.artifact': card }));
         expect(client.sendText).not.toHaveBeenCalled();
-    });
-
-    describe('GPT fourth note, R1b-2: a start is confirmed only once Matrix accepted an event that names the job', () => {
-        const card = { id: 'art-1', version: 1, title: 'Clock', kind: 'page', maker: 'Guide' };
-        /** A reply the way DmReplyService makes it: `keep` drains the computer confirmations the answer queued. */
-        const replyWith = async (over: Record<string, unknown>) => {
-            const { ConfirmationQueue } = await import('../ai/ComputerTools');
-            const queue = new ConfirmationQueue();
-            const acks: string[] = [];
-            queue.add('job-key-0001', async () => void acks.push('job-key-0001'), { state: 'started', title: 'Visa form' });
-            // the reply service puts the lines of the queued jobs into the reply's text (`tell`) and keeps the queue for the event that carries them
-            queue.tell();
-            return { acks, reply: { text: '', media: [], artifacts: [card], keep: (eventId?: string) => void queue.deliver(eventId), ...over } };
-        };
-        const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
-
-        it('GPT\'s repro: the reply is only an artifact card with no text and Matrix rejects the card: 0 confirmations', async () => {
-            await bridge.onEvent(invite());
-            const { acks, reply } = await replyWith({});
-            deps.reply.mockResolvedValueOnce(reply);
-            client.sendMessage.mockRejectedValueOnce(new Error('Matrix said no'));
-            await bridge.onEvent(message('a clock please'));
-            await settle();
-            expect(acks).toEqual([]);
-        });
-
-        /** The production reply service over a model answer that queues a job confirmation (as the tool does) and says nothing, with a card made in the same turn. */
-        const realReply = async (words: string) => {
-            const { DmReplyService } = await import('../server/DmReplyService');
-            const { ConversationMemory } = await import('../memory/ConversationMemory');
-            const { ConfirmationQueue } = await import('../ai/ComputerTools');
-            const service = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
-            const memory = new ConversationMemory();
-            const acks: string[] = [];
-            const answering = vi.fn(async function* () {
-                const chat = memory.getMemory(BOT, service.playerIdFor(ALICE))!;
-                chat.computerConfirmations?.drop();
-                chat.computerConfirmations = new ConfirmationQueue();
-                chat.computerConfirmations.add('job-key-0001', async () => void acks.push('job-key-0001'), { state: 'started', title: 'Visa form' });
-                chat.pendingArtifacts = [card as never];
-                yield { content: words, done: true };
-            });
-            Object.assign(service, {
-                playerIds: new Map(),
-                nextPlayerId: -1,
-                loadedBots: new Set([BOT]),
-                botManager: { getBot: () => null },
-                getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p' }),
-                aiService: { generateBotResponseStream: answering },
-                conversationMemory: memory,
-                conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
-            });
-            const person = { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false };
-            deps.reply.mockImplementationOnce(async () => (service as any).replyNow(BOT, person, 'a clock please', [], {}));
-            return acks;
-        };
-
-        it('production reply service and bridge: the model made only a card; the reply carries the fixed job sentence, and when Matrix rejects it nothing is confirmed (the next ask is told of the SAME job)', async () => {
-            await bridge.onEvent(invite());
-            const acks = await realReply('');
-            client.sendText.mockRejectedValueOnce(new Error('Matrix said no'));
-            await bridge.onEvent(message('a clock please'));
-            await settle();
-            expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, jobLine({ state: 'started', title: 'Visa form' }));
-            expect(acks).toEqual([]);
-        });
-
-        it('production reply service and bridge: the same reply, accepted: the person got the job sentence, then the card, and the start is confirmed once; if the card then fails the confirmation still stands', async () => {
-            await bridge.onEvent(invite());
-            const acks = await realReply('');
-            client.sendMessage.mockRejectedValueOnce(new Error('card failed'));
-            await bridge.onEvent(message('a clock please'));
-            await settle();
-            expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, jobLine({ state: 'started', title: 'Visa form' }));
-            expect(acks).toEqual(['job-key-0001']);
-        });
-
-        it('(d) a reply that is only media behaves the same: it carries the job sentence as its text, and the confirmation waits for that text', async () => {
-            const { DmReplyService } = await import('../server/DmReplyService');
-            const { ConversationMemory } = await import('../memory/ConversationMemory');
-            const { ConfirmationQueue } = await import('../ai/ComputerTools');
-            const service = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
-            const memory = new ConversationMemory();
-            const acks: string[] = [];
-            const answering = vi.fn(async function* () {
-                const chat = memory.getMemory(BOT, service.playerIdFor(ALICE))!;
-                chat.computerConfirmations?.drop();
-                chat.computerConfirmations = new ConfirmationQueue();
-                chat.computerConfirmations.add('job-key-0001', async () => void acks.push('job-key-0001'), { state: 'recovered', title: 'Visa form', earlier: true });
-                chat.pendingMedia = [{ url: 'https://files.test/a.png', mediaType: 'image', mimeType: 'image/png', createdAt: Date.now(), retryCount: 0 }];
-                yield { content: '', done: true };
-            });
-            Object.assign(service, {
-                playerIds: new Map(),
-                nextPlayerId: -1,
-                loadedBots: new Set([BOT]),
-                botManager: { getBot: () => null },
-                getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p' }),
-                aiService: { generateBotResponseStream: answering },
-                conversationMemory: memory,
-                conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
-            });
-            const person = { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false };
-            const made = await (service as any).replyNow(BOT, person, 'a picture please', [], {});
-            expect(made.text).toBe(jobLine({ state: 'recovered', title: 'Visa form', earlier: true }));
-            expect(made.media).toHaveLength(1);
-            expect(acks).toEqual([]);
-            made.keep('$evt');
-            await settle();
-            expect(acks).toEqual(['job-key-0001']);
-        });
-
-        it('keep() with no text at all confirms nothing (a reply that told the person of nothing)', async () => {
-            const { ConfirmationQueue } = await import('../ai/ComputerTools');
-            const { DmReplyService } = await import('../server/DmReplyService');
-            const { ConversationMemory } = await import('../memory/ConversationMemory');
-            const service = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
-            const memory = new ConversationMemory();
-            const acks: string[] = [];
-            const answering = vi.fn(async function* () {
-                const chat = memory.getMemory(BOT, service.playerIdFor(ALICE))!;
-                chat.computerConfirmations?.drop();
-                // a queued start whose note says nothing the reply could carry (no note): the reply stays empty
-                chat.computerConfirmations = new ConfirmationQueue();
-                chat.computerConfirmations.add('job-key-0001', async () => void acks.push('job-key-0001'));
-                yield { content: '', done: true };
-            });
-            Object.assign(service, {
-                playerIds: new Map(),
-                nextPlayerId: -1,
-                loadedBots: new Set([BOT]),
-                botManager: { getBot: () => null },
-                getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p' }),
-                aiService: { generateBotResponseStream: answering },
-                conversationMemory: memory,
-                conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
-            });
-            const person = { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false };
-            const empty = await (service as any).replyNow(BOT, person, 'hi', [], {});
-            expect(empty.text ?? '').toBe('');
-            empty.keep?.('$evt');
-            await settle();
-            expect(acks).toEqual([]);
-        });
-
-        it('a reply with words of its own sends those, not the fixed sentence', async () => {
-            await bridge.onEvent(invite());
-            const acks = await realReply('Your computer is on it.');
-            await bridge.onEvent(message('a clock please'));
-            await settle();
-            // GPT fifth note, S1: the fixed line of the job is APPENDED to the reply's own words, in the same event
-            expect(client.sendText).toHaveBeenCalledTimes(1);
-            expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, withJobLines('Your computer is on it.', [jobLine({ state: 'started', title: 'Visa form' })]));
-            expect(acks).toEqual(['job-key-0001']);
-        });
-
-        it('a reply with text: the text is accepted, then the card fails: the start is confirmed (a later attachment failure does not block it)', async () => {
-            await bridge.onEvent(invite());
-            const { acks, reply } = await replyWith({ text: 'Your job started.' });
-            deps.reply.mockResolvedValueOnce(reply);
-            client.sendMessage.mockRejectedValueOnce(new Error('Matrix said no'));
-            await bridge.onEvent(message('a clock please'));
-            await settle();
-            expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Your job started.');
-            expect(acks).toEqual(['job-key-0001']);
-        });
-
-        it('a reply with text whose send fails: 0 confirmations', async () => {
-            await bridge.onEvent(invite());
-            const { acks, reply } = await replyWith({ text: 'Your job started.' });
-            deps.reply.mockResolvedValueOnce(reply);
-            client.sendText.mockRejectedValueOnce(new Error('Matrix said no'));
-            await bridge.onEvent(message('a clock please'));
-            await settle();
-            expect(acks).toEqual([]);
-        });
-    });
-
-    describe('GPT fifth note, S1: a start is confirmed only by the event that carries its job line, and only with that event\'s id', () => {
-        /** The production reply service, over a model answer that says `words` and queues the given job notes the way the tool does. */
-        const answeredWith = async (words: string, jobs: Array<{ key: string; note: Record<string, unknown> }>) => {
-            const { DmReplyService } = await import('../server/DmReplyService');
-            const { ConversationMemory } = await import('../memory/ConversationMemory');
-            const { ConfirmationQueue } = await import('../ai/ComputerTools');
-            const service = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
-            const memory = new ConversationMemory();
-            const acks: string[] = [];
-            const answering = vi.fn(async function* () {
-                const chat = memory.getMemory(BOT, service.playerIdFor(ALICE))!;
-                chat.computerConfirmations?.drop();
-                chat.computerConfirmations = new ConfirmationQueue();
-                for (const job of jobs) chat.computerConfirmations.add(job.key, async () => void acks.push(job.key), job.note as never);
-                yield { content: words, done: true };
-            });
-            Object.assign(service, {
-                playerIds: new Map(),
-                nextPlayerId: -1,
-                loadedBots: new Set([BOT]),
-                botManager: { getBot: () => null },
-                getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p' }),
-                aiService: { generateBotResponseStream: answering },
-                conversationMemory: memory,
-                conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
-            });
-            const person = { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false };
-            deps.reply.mockImplementationOnce(async () => (service as any).replyNow(BOT, person, 'a clock please', [], {}));
-            return acks;
-        };
-        const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
-        const visa = { key: 'job-key-0001', note: { state: 'started', title: 'Visa form' } };
-
-        it('GPT\'s repro: unrelated text ("The clock is ready.") while "Visa form" is queued: the visa line is in the SAME event, and the job is confirmed once, after the event id', async () => {
-            await bridge.onEvent(invite());
-            // the send is held open: nothing is confirmed while Matrix has not answered with the event id
-            let answer!: (eventId: string) => void;
-            const sending = new Promise<string>((resolve) => (answer = resolve));
-            const order: string[] = [];
-            client.sendText.mockImplementationOnce(async () => (order.push('sent'), sending));
-            const acks = await answeredWith('The clock is ready.', [{ key: 'job-key-0001', note: { state: 'queued', title: 'Visa form' } }]);
-            const handled = bridge.onEvent(message('a clock please'));
-            await vi.waitFor(() => expect(order).toEqual(['sent']));
-            await settle();
-            expect(acks).toEqual([]);
-            answer('$clock');
-            await handled;
-            await vi.waitFor(() => expect(acks).toEqual(['job-key-0001']));
-            await settle();
-            expect(client.sendText).toHaveBeenCalledTimes(1);
-            expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, withJobLines('The clock is ready.', [jobLine({ state: 'queued', title: 'Visa form' })]));
-            expect(acks).toEqual(['job-key-0001']);
-            expect(order).toEqual(['sent']);
-        });
-
-        it('a job waiting for credit is told as waiting, never as "working on"; one that started is told as started; one found again is told as found (see JobStatusLine.test for every state)', async () => {
-            const lines = (['started', 'queued', 'recovered', 'done', 'ended'] as const).map((state) => jobLine({ state, title: 'Visa form' }));
-            expect(new Set(lines).size).toBe(5);
-            expect(jobLine({ state: 'queued', title: 'Visa form', queuedFor: 'allowance' })).toBe(JOB_STATUS_WORDS.queued.allowance.titled('\u201cVisa form\u201d'));
-            expect(jobLine({ state: 'started', title: 'Visa form' })).toBe(JOB_STATUS_WORDS.started.titled('\u201cVisa form\u201d'));
-            expect(jobLine({ state: 'recovered', title: 'Visa form', earlier: true })).toBe(JOB_STATUS_WORDS.recovered.earlier.titled('\u201cVisa form\u201d'));
-        });
-
-        it('the wording and the placement live in `JobStatusLine` alone: replace them and the person gets exactly those words in that place, the same one event, the same confirmation', async () => {
-            const { JOB_STATUS_PLACEMENT } = await import('../ai/JobStatusLine');
-            const words = JOB_STATUS_WORDS.started as { titled: (title: string) => string };
-            const placement = JOB_STATUS_PLACEMENT as unknown as { afterWords: string };
-            const [titled, afterWords] = [words.titled, placement.afterWords];
-            words.titled = (title) => `REPLACED ${title}`;
-            placement.afterWords = ' || ';
-            try {
-                await bridge.onEvent(invite());
-                const acks = await answeredWith('Your computer is on it.', [visa]);
-                await bridge.onEvent(message('a clock please'));
-                await settle();
-                expect(client.sendText).toHaveBeenCalledTimes(1);
-                expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Your computer is on it. || REPLACED \u201cVisa form\u201d');
-                expect(acks).toEqual(['job-key-0001']);
-            } finally {
-                words.titled = titled;
-                placement.afterWords = afterWords;
-            }
-        });
-
-        it('a SUPPRESSED send (another DM of the same Brick is being cleared): no text event goes out and nothing is confirmed', async () => {
-            await bridge.onEvent(invite());
-            const acks = await answeredWith('Your computer is on it.', [visa]);
-            // another DM of this Brick is being cleared: every send of this Brick answers nothing (the reply was still made)
-            (bridge as any).clearingRooms.set(BOT, 1);
-            await bridge.onEvent(message('a clock please'));
-            await settle();
-            expect(deps.reply).toHaveBeenCalled();
-            expect(client.sendText).not.toHaveBeenCalled();
-            expect(acks).toEqual([]);
-            (bridge as any).clearingRooms.delete(BOT);
-        });
-
-        it('a send that returns NO event id confirms nothing; the same send with an id confirms', async () => {
-            await bridge.onEvent(invite());
-            const none = await answeredWith('Your computer is on it.', [visa]);
-            client.sendText.mockResolvedValueOnce(undefined);
-            await bridge.onEvent(message('a clock please'));
-            await settle();
-            expect(client.sendText).toHaveBeenCalledTimes(1);
-            expect(none).toEqual([]);
-            const blank = await answeredWith('Your computer is on it.', [visa]);
-            client.sendText.mockResolvedValueOnce('');
-            await bridge.onEvent(message('a clock please again'));
-            await settle();
-            expect(blank).toEqual([]);
-            const ok = await answeredWith('Your computer is on it.', [visa]);
-            await bridge.onEvent(message('a clock please once more'));
-            await settle();
-            expect(ok).toEqual(['job-key-0001']);
-        });
-
-        it('a send that THROWS confirms nothing', async () => {
-            await bridge.onEvent(invite());
-            const acks = await answeredWith('Your computer is on it.', [visa]);
-            client.sendText.mockRejectedValueOnce(new Error('Matrix said no'));
-            await bridge.onEvent(message('a clock please'));
-            await settle();
-            expect(acks).toEqual([]);
-        });
-
-        it('several jobs in one reply: every line is in the one event and each job is confirmed once, with its own line', async () => {
-            await bridge.onEvent(invite());
-            const acks = await answeredWith('On it.', [
-                { key: 'job-key-0001', note: { state: 'queued', title: 'Visa form' } },
-                { key: 'job-key-0002', note: { state: 'started', title: 'Taxi' } },
-            ]);
-            await bridge.onEvent(message('a clock please'));
-            await settle();
-            expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, withJobLines('On it.', [jobLine({ state: 'queued', title: 'Visa form' }), jobLine({ state: 'started', title: 'Taxi' })]));
-            expect(acks).toEqual(['job-key-0001', 'job-key-0002']);
-        });
     });
 
     it('tells the reply which artifact a replied-to card holds, so a bot that did not make it may open it (game #1781)', async () => {
@@ -4802,50 +4501,6 @@ describe('DmReplyService history', () => {
         expect(history()).toEqual(['hi', 'Hello Alice!']);
         expect(storage.addMessage).not.toHaveBeenCalled();
     });
-
-    it('the computer jobs a reply names are confirmed to Orbit only once the reply is sent (the bridge calls keep after a send without error), never before, and never for a reply that was not sent', async () => {
-        const { DmReplyService } = await import('../server/DmReplyService');
-        const { ConversationMemory } = await import('../memory/ConversationMemory');
-        const { ConfirmationQueue } = await import('../ai/ComputerTools');
-        const service = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
-        const memory = new ConversationMemory();
-        const storage = { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) };
-        const confirmed: string[] = [];
-        // each answer names a job of its own: the first reply's key and the second's differ, so a confirmation of the wrong reply shows
-        let answered = 0;
-        // the answer being written names a job: the tool queued its confirmation in the chat's memory (as AIService does for each answer)
-        const answering = vi.fn(async function* () {
-            answered += 1;
-            const key = `job-key-000${answered}`;
-            const chat = memory.getMemory(BOT, service.playerIdFor(ALICE))!;
-            chat.computerConfirmations?.drop();
-            chat.computerConfirmations = new ConfirmationQueue();
-            chat.computerConfirmations.add(key, async () => void confirmed.push(key), { state: 'started', title: 'Visa form' });
-            yield { content: 'Your computer is on it.', done: true };
-        });
-        Object.assign(service, {
-            playerIds: new Map(),
-            nextPlayerId: -1,
-            loadedBots: new Set([BOT]),
-            botManager: { getBot: () => null },
-            getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p' }),
-            aiService: { generateBotResponseStream: answering },
-            conversationMemory: memory,
-            conversationStorage: storage,
-        });
-        const person = { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false };
-        // the reply is made but its send fails (keep is never called), and a newer message's answer drops what it queued: nothing is confirmed
-        await (service as any).replyNow(BOT, person, 'hi', [], {});
-        expect(confirmed).toEqual([]);
-        // the next answer is sent: keep is called, and its confirmation goes, once
-        const sent = await (service as any).replyNow(BOT, person, 'hi again', [], {});
-        expect(confirmed).toEqual([]);
-        sent.keep('$evt');
-        sent.keep('$evt');
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        // only the reply that was sent is confirmed (the first, whose send failed, never was)
-        expect(confirmed).toEqual(['job-key-0002']);
-    });
 });
 
 describe('Bot status notes', () => {
@@ -5513,9 +5168,9 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
 
     it('still sends the cards of a reply that is not made from a review\'s notes, whoever is in the room', async () => {
         await bridge.onEvent(invite());
-        deps.reply.mockResolvedValueOnce({ text: 'Done.', media: [], newJob: { title: 'Start again' } });
+        deps.reply.mockResolvedValueOnce({ text: 'Done.', media: [], bricks: [appNote], claimApp: vi.fn(async () => 'topic'), releaseApp: vi.fn(async () => undefined) });
         await bridge.onEvent(message('go'));
-        expect(sentWith('universe.computer_new_job_offer')).toHaveLength(1);
+        expect(sentWith('universe.app_offer')).toHaveLength(1);
     });
 
     it('does not say a line before a tool that came from a review\'s notes once someone joined, and says it while alone', async () => {
