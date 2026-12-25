@@ -67,16 +67,32 @@ if (!link || event.defaultPrevented || WEB.test(link.href) || /^javascript:/i.te
 event.preventDefault();
 if (link.href.charAt(0) === "#") location.replace("about:srcdoc" + link.href);
 });
+var shift = function (align, from, to, low, high) {
+if (align === "start") return from - low;
+if (align === "end") return to - high;
+if (align === "center") return (from + to - low - high) / 2;
+if ((from >= low && to <= high) || (from <= low && to >= high)) return 0;
+return (from < low) === (to - from < high - low) ? from - low : to - high;
+};
 var here = function (where) {
-var block = where === false ? "end" : (where && where.block) || "start";
-var gap = function (of, inside) { return block === "end" ? of.bottom - inside.bottom : block === "center" ? (of.top + of.bottom - inside.top - inside.bottom) / 2 : of.top - inside.top; };
-for (var box = this.parentElement; box && box !== document.body && box !== document.documentElement; box = box.parentElement) {
-var of = this.getBoundingClientRect(), inside = box.getBoundingClientRect();
-box.scrollTop += gap(of, inside);
-box.scrollLeft += of.left - inside.left;
+if (!this.getClientRects().length) return;
+var options = typeof where === "object" && where ? where : { block: where === false ? "end" : "start" };
+var block = options.block || "start", inline = options.inline || "nearest";
+var root = document.documentElement, own = document.scrollingElement, style = getComputedStyle(this);
+var el = this, nested = false;
+var spot = function () {
+var r = el.getBoundingClientRect(), m = function (side) { return parseFloat(style["scrollMargin" + side]) || 0; };
+return { top: r.top - m("Top"), bottom: r.bottom + m("Bottom"), left: r.left - m("Left"), right: r.right + m("Right") };
+};
+for (var box = el.parentElement; box; box = box.parentElement) {
+if (box === own || box === root || (box === document.body && getComputedStyle(root).overflow === "visible")) continue;
+var at = spot(), edge = box.getBoundingClientRect(), top = edge.top + box.clientTop, left = edge.left + box.clientLeft;
+var x = box.scrollLeft, y = box.scrollTop;
+box.scrollTo({ behavior: "instant", top: y + shift(block, at.top, at.bottom, top, top + box.clientHeight), left: x + shift(inline, at.left, at.right, left, left + box.clientWidth) });
+if (box.scrollTop !== y || box.scrollLeft !== x) nested = true;
 }
-var last = this.getBoundingClientRect();
-scrollBy(last.left, gap(last, { top: 0, bottom: innerHeight }));
+var last = spot();
+scrollTo({ behavior: nested ? "instant" : options.behavior || "auto", top: scrollY + shift(block, last.top, last.bottom, 0, root.clientHeight), left: scrollX + shift(inline, last.left, last.right, 0, root.clientWidth) });
 };
 Element.prototype.scrollIntoView = here;
 if (Element.prototype.scrollIntoViewIfNeeded) Element.prototype.scrollIntoViewIfNeeded = here;

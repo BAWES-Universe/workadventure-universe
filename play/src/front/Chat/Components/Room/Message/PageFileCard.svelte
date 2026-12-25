@@ -176,8 +176,8 @@
 
     /**
      * A page the person has clicked may pull the keyboard back for a few seconds, while they are typing in the chat:
-     * the field they went to gets it again. Only with a mouse: a touch inside a frame cannot be told from the page's
-     * own doing.
+     * the field they went to gets it again. Only where there is no touch screen: a touch inside a frame cannot be told
+     * from the page's own doing.
      */
     function keepTyping(frame: HTMLIFrameElement) {
         let over = false;
@@ -197,7 +197,10 @@
         };
         const onBlur = () => {
             setTimeout(() => {
-                if (over || document.activeElement !== frame || !window.matchMedia?.("(pointer: fine)").matches) return;
+                const mouseOnly =
+                    window.matchMedia?.("(pointer: fine)").matches &&
+                    !window.matchMedia("(any-pointer: coarse)").matches;
+                if (over || document.activeElement !== frame || !mouseOnly) return;
                 if (Date.now() - leftAt < 200 && Date.now() - tabbedAt > 500) field?.focus();
             }, 0);
         };
