@@ -47,6 +47,7 @@ import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { linkOfStore } from '../services/ChatFiles';
 import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, fileJobEntry, fileJobVerdict, isBuiltInFileAction } from '../mcp/ComputerFileCard';
+import { handsClickEntry, handsClickVerdict, HandsClicks, isHandsClick } from '../mcp/HandsClickCard';
 import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
 import { createMatrixAppServiceRouter, type MatrixAppServiceRouter } from '../matrix/MatrixAppServiceRouter';
 import { createEventInbox, RECOVER_EVERY_MS } from '../matrix/MatrixEventInbox';
@@ -197,10 +198,24 @@ const approvals = new ToolApprovals({
     nearby: nearbyAsks,
     questions,
     // The two cards of a chat file going to the Brick's computer are asked and run here, never through a tool server: the gate always says "ask" for them
-    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : aiService.gate.decide(call)) },
+    gate: {
+        decide: async (call) =>
+            isBuiltInFileAction(call.toolName, call.serverId)
+                ? fileJobVerdict(call.toolName)
+                : isHandsClick(call.toolName, call.serverId)
+                  ? handsClickVerdict()
+                  : aiService.gate.decide(call),
+    },
     tools: {
-        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
+        find: async (botId, toolName, serverId) =>
+            isBuiltInFileAction(toolName, serverId)
+                ? fileJobEntry(botId, toolName)
+                : isHandsClick(toolName, serverId)
+                  ? handsClickEntry(botId)
+                  : aiService.findToolEntry(botId, toolName, serverId),
         run: async (botId, entry, toolName, args, playerUuid, use) => {
+            // The tap on a button the Brick is waiting to press on its computer
+            if (isHandsClick(toolName, entry.serverId)) return handsClicks.answer(args, true) ? { success: true } : { error: 'That question is no longer open, so nothing was pressed.' };
             // The tap on "Start on the computer": the job starts from the arguments the card was saved with
             if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId, Date.now(), use.afterCard, use.approvedAt);
             // The tap on "It's on, ask me again": the first card is asked again, only if the computer is on
@@ -215,6 +230,9 @@ const approvals = new ToolApprovals({
             const config = botManager.getBot(botId)?.getFullConfig() ?? (await dmReplies?.getBotConfig(botId).catch(() => null));
             return aiService.runApprovedTool(botId, entry, toolName, args, playerUuid, config?.toolTimeoutSeconds, use);
         },
+    },
+    declined: (toolName, serverId, args) => {
+        if (isHandsClick(toolName, serverId)) handsClicks.answer(args, false);
     },
     roomStillTheirs: (botId, roomId, matrixUserId) => matrixBridge?.roomStillTheirs(botId, roomId, matrixUserId) ?? false,
     roomIsOnlyTheirs: (botId, roomId, personUuid) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId, personUuid) ?? false,
@@ -232,6 +250,7 @@ const approvals = new ToolApprovals({
     },
 });
 aiService.useApprovals(approvals);
+const handsClicks = new HandsClicks(() => approvals);
 aiService.useNearbyAsks(nearbyAsks);
 let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;
 let directChat: ((botId: string, chatId: string) => Promise<DirectChatAnswer>) | undefined;

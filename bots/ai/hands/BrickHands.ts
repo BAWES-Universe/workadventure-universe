@@ -1546,7 +1546,7 @@ export class BrickHands {
                     if (yes !== true)
                         return yes === false
                             ? 'Not clicked: the person said no.'
-                            : this.options.chat.approve
+                            : this.options.chat.approve && yes !== 'no_card'
                               ? 'Not clicked: something new came in before they answered. Read it first, and click again if it still holds.'
                               : `Not clicked: “${held.what}” pays or sends something, so only the person does that. Tell them what it is and ask them to take over and press it.`;
                     ({ step, ended } = await this.finish({
@@ -1609,7 +1609,7 @@ export class BrickHands {
     }
 
     /** The person's yes or no to a held click; null when there is nobody to ask, or something else came first. */
-    private async approval({ mark: _mark, ...ask }: HeldClick & { mark: string }): Promise<boolean | 'unanswered' | null> {
+    private async approval({ mark: _mark, ...ask }: HeldClick & { mark: string }): Promise<boolean | 'unanswered' | 'no_card' | null> {
         const { chat, record } = this.options;
         if (!chat.approve || this.inbox.length > 0) return null;
         const over = new AbortController();
@@ -1628,9 +1628,10 @@ export class BrickHands {
             (resolve) => (timer = setTimeout(() => resolve('unanswered'), this.options.answerWithin?.() ?? ANSWER_WITHIN_MS)),
         );
         try {
-            const yes = await this.unlessPressed(Promise.race([chat.approve(ask, over.signal), message, late]));
+            const answer = chat.approve(ask, over.signal).then((said) => said ?? ('no_card' as const));
+            const yes = await this.unlessPressed(Promise.race([answer, message, late]));
             const stands = this.halts === halts && this.inbox.length === 0 ? yes : null;
-            record.add('answer', { yes: stands });
+            record.add('answer', { yes: stands === 'no_card' ? null : stands });
             return stands;
         } catch (error) {
             if (!(error instanceof Interrupted)) throw error;

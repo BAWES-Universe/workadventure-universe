@@ -136,8 +136,8 @@ export interface HeldClick {
 export interface HandsChat {
     /** Words and files to the person, in the chat the work was asked in. The same `id` is never shown twice. */
     say(text: string, files: HandsFile[], id: string): Promise<void> | void;
-    /** The person's yes or no to one held click. Without it, such a click is theirs to make. `signal`: no longer wanted. */
-    approve?(ask: HeldClick, signal: AbortSignal): Promise<boolean>;
+    /** The person's yes or no to one held click; null when nobody could be asked. Without it, such a click is theirs to make. `signal`: no longer wanted. */
+    approve?(ask: HeldClick, signal: AbortSignal): Promise<boolean | null>;
 }
 
 export interface RecordEntry {
