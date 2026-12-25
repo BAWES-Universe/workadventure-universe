@@ -4,6 +4,7 @@ import { SearchableArrayStore } from "@workadventure/store-utils";
 import {
     BOT_ASK_ANSWER_EVENT,
     askBarFits,
+    askPin,
     botAskAnswerContent,
     chatAsks,
     closesSoon,
@@ -180,6 +181,43 @@ describe("which waiting card is on show", () => {
         expect(shownAskPosition(["a", "b"], undefined, [false, true])).toBe(1);
         expect(shownAskPosition(["a", "b"], "a", [false, true])).toBe(0);
         expect(shownAskPosition(["a", "b"], "gone", [false, false])).toBe(0);
+    });
+});
+
+describe("a card shown because it was asked aloud", () => {
+    it('stays when its "say yes" is taken off, rather than giving way to an older one', () => {
+        const at = askPin();
+        expect(at(["a", "b"], undefined, [false, true])).toBe(1);
+        expect(at(["a", "b"], undefined, [false, false])).toBe(1);
+        // Nor to a newer one that only waits for a tap, or when an older card before it ends
+        expect(at(["a", "b", "c"], undefined, [false, false, false])).toBe(1);
+        expect(at(["b", "c"], undefined, [false, false])).toBe(0);
+    });
+
+    it("stays when another still says yes from before", () => {
+        const at = askPin();
+        expect(at(["a", "b"], undefined, [true, true])).toBe(1);
+        expect(at(["a", "b"], undefined, [true, false])).toBe(1);
+    });
+
+    it("gives way to a card asked aloud after it, older or newer", () => {
+        const at = askPin();
+        expect(at(["a", "b"], undefined, [false, true])).toBe(1);
+        expect(at(["a", "b"], undefined, [true, true])).toBe(0);
+        expect(at(["a", "b"], undefined, [true, false])).toBe(0);
+        expect(at(["a", "b", "c"], undefined, [false, false, true])).toBe(2);
+    });
+
+    it("gives way when it ends, and when the person pages away", () => {
+        const ended = askPin();
+        ended(["a", "b"], undefined, [false, true]);
+        expect(ended(["a"], undefined, [false])).toBe(0);
+
+        const paged = askPin();
+        paged(["a", "b", "c"], undefined, [false, true, false]);
+        expect(paged(["a", "b", "c"], "c", [false, true, false])).toBe(2);
+        // The card paged to ended: the one still asked aloud, not the one they paged away from before
+        expect(paged(["a", "b"], "c", [false, false])).toBe(0);
     });
 });
 

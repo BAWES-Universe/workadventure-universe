@@ -353,18 +353,45 @@ export function nextAskChange(asks: readonly BotAsk[], now: number): number | un
 }
 
 /**
- * Which waiting card is on show: the one the person paged to while it still waits, otherwise the newest one that says a yes
- * answers it (`saysYes`, in the same order), since that is what was just asked, otherwise the oldest. Kept by the card, not
- * its place in the line, so a card that ends never leaves the next one that arrives in the wrong place.
+ * Which waiting card is on show: the one the person paged to while it still waits, otherwise the one on show because it was
+ * asked aloud (`heldId`, see `askPin`), otherwise the newest one that says a yes answers it (`saysYes`, in the same order),
+ * since that is what was just asked, otherwise the oldest. Kept by the card, not its place in the line, so a card that ends
+ * never leaves the next one that arrives in the wrong place.
  */
 export function shownAskPosition(
     waitingIds: readonly string[],
     pagedToId: string | undefined,
-    saysYes: readonly boolean[] = []
+    saysYes: readonly boolean[] = [],
+    heldId?: string
 ): number {
-    const paged = pagedToId === undefined ? -1 : waitingIds.indexOf(pagedToId);
-    if (paged >= 0) return paged;
+    for (const id of [pagedToId, heldId]) {
+        const at = id === undefined ? -1 : waitingIds.indexOf(id);
+        if (at >= 0) return at;
+    }
     return Math.max(saysYes.lastIndexOf(true), 0);
+}
+
+/**
+ * `shownAskPosition` for one timeline, remembering the card it shows because it was asked aloud: it stays on show when it no
+ * longer says so ("Check the card and tap"), so it never gives way under the person's finger to another one. It gives way
+ * when it ends, when the person pages away, and to a card that is asked aloud after it.
+ */
+export function askPin(): (
+    waitingIds: readonly string[],
+    pagedToId: string | undefined,
+    saysYes: readonly boolean[]
+) => number {
+    let held: string | undefined;
+    let saidYes = new Set<string>();
+    return (waitingIds, pagedToId, saysYes) => {
+        const saying = waitingIds.filter((_, i) => saysYes[i]);
+        held = saying.filter((id) => !saidYes.has(id)).pop() ?? held;
+        saidYes = new Set(saying);
+        const paged = pagedToId !== undefined && waitingIds.includes(pagedToId);
+        const at = shownAskPosition(waitingIds, pagedToId, saysYes, held);
+        held = !paged && (saysYes[at] || waitingIds[at] === held) ? waitingIds[at] : undefined;
+        return at;
+    };
 }
 
 /** A phone's chat sheet that does not cover the screen: one slim bar instead of the whole card. */

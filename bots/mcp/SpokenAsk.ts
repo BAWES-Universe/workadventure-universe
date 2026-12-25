@@ -14,8 +14,7 @@ import { plainWords } from '../ai/ComputerTryAgain';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { spokenVersion } from '../voice/SpokenText';
 import { argumentLines, type AskLine } from './ApprovalCard';
-import type { HashStore } from './PrivateWords';
-import { asksForMoney, buysAtAShop, priceOf, saysThePrice, spendKind, textsOf, wordsOf } from './SaidBack';
+import { asksForMoney, buysAtAShop, priceOf, saysThePrice, spendKind, textsOf, tooBigToRead, wordsOf } from './SaidBack';
 import { isIdInput, kindLabel, kindOfInput, saidItem, type KnownItem } from './KnownItems';
 
 /* -------------------------------------- the question -------------------------------------- */
@@ -259,7 +258,7 @@ export function payKey(facts: Pick<QuestionFacts, 'toolName' | 'title' | 'actsAs
  */
 export function composeQuestion(facts: QuestionFacts, arabic: boolean): string | null {
     if (facts.notReviewed || facts.lines.length > MAX_LINES) return null;
-    if (textsOf(facts.args).some((text) => COMPANY_URN.test(text))) return null;
+    if (tooBigToRead(facts.args) || textsOf(facts.args).some((text) => COMPANY_URN.test(text))) return null;
     const ids = nameIds(facts, arabic);
     if (!ids) return null;
     const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();
@@ -669,37 +668,4 @@ export class SpokenAsks {
         ask.heardAt = undefined;
         return { kind: 'again', question: ask.question };
     }
-}
-
-/* ------------------------------------- cards that say so ------------------------------------- */
-
-/** A card in a direct chat that says a yes answers it: what it takes to draw it again without that, after a restart. None of its words. */
-export interface SaidYesCard {
-    id: string;
-    botId: string;
-    roomId: string;
-    eventId: string;
-    person: { uuid: string; name?: string | null; matrixUserId?: string; isGuest?: boolean };
-}
-
-export interface SaidYesStore {
-    keep(card: SaidYesCard): Promise<void>;
-    drop(id: string): Promise<void>;
-    list(): Promise<SaidYesCard[]>;
-}
-
-const SAID_YES_KEY = 'bots:said-yes-cards';
-
-/** `expected`: a shared store is set up, so one that is away is asked again later; without one nothing is written down. */
-export function saidYesStore(client: () => HashStore | null, expected: () => boolean): SaidYesStore {
-    const up = (): HashStore | null => {
-        const store = client();
-        if (!store && expected()) throw new Error('shared store not connected');
-        return store;
-    };
-    return {
-        keep: async (card) => void (await up()?.hSet(SAID_YES_KEY, card.id, JSON.stringify(card))),
-        drop: async (id) => void (await up()?.hDel(SAID_YES_KEY, id)),
-        list: async () => Object.values((await up()?.hGetAll(SAID_YES_KEY)) ?? {}).map((value) => JSON.parse(value) as SaidYesCard),
-    };
 }

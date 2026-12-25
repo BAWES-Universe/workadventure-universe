@@ -64,9 +64,13 @@
     // A sent tap waits for the bot server's edit of the card. If none comes (the bot is resting, the tap was refused),
     // the card lets the person try again rather than staying shut.
     const EDIT_WAIT_MS = 10_000;
+    // A pinned card that changes to another one takes no tap for a moment: the tap was meant for the one before
+    const CHANGED_WAIT_MS = 500;
+    let deafUntil = 0;
     let editTimer: ReturnType<typeof setTimeout> | undefined;
     onDestroy(() => clearTimeout(editTimer));
     $: if (ask !== seen) {
+        if (docked && seen && seen.id !== ask.id) deafUntil = Date.now() + CHANGED_WAIT_MS;
         seen = ask;
         clearTimeout(editTimer);
         // Folded unless the card says its lines are what the person decides on
@@ -103,7 +107,7 @@
 
     /** One tap on a choice: a single choice is the answer; with more than one allowed it ticks, and Continue sends them. */
     function choose(id: string) {
-        if (!question) return;
+        if (!question || Date.now() < deafUntil) return;
         if (!question.multiple) return tap({ action: "pick", choices: [id] });
         ticked = ticked.includes(id) ? ticked.filter((other) => other !== id) : [...ticked, id];
     }
@@ -114,7 +118,7 @@
         : [];
 
     function tap(action: BotAskTap) {
-        if (sending) return;
+        if (sending || Date.now() < deafUntil) return;
         sending = true;
         failed = false;
         const tapped = ask;

@@ -12,7 +12,7 @@ import { actionName } from '../AppBatch';
 import { argumentLines, ASK_KEY, cardWords, type AskField } from '../ApprovalCard';
 import { KnownItems, type ItemScope } from '../KnownItems';
 import { priceOf } from '../SaidBack';
-import { composeQuestion, payKey, type SaidYesCard } from '../SpokenAsk';
+import { composeQuestion, payKey } from '../SpokenAsk';
 import { ToolApprovals, type ProposeInput } from '../ToolApprovals';
 import { ToolGate, type GateCall, type GateDecision } from '../ToolGate';
 import type { ToolServerEntry } from '../MCPConnector';
@@ -29,9 +29,8 @@ const OMAR = { to: 'Omar', amount: 50, currency: 'KWD' };
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function setup(shared: { orbit?: FakeOrbit; kept?: Map<string, SaidYesCard> } = {}) {
-    const orbit = shared.orbit ?? new FakeOrbit();
-    const kept = shared.kept ?? new Map<string, SaidYesCard>();
+function setup() {
+    const orbit = new FakeOrbit();
     const sent: Array<Record<string, any>> = [];
     const clock = { now: 10_000 };
     const run = vi.fn(async () => [{ type: 'text', text: 'Sent' }]);
@@ -46,11 +45,6 @@ function setup(shared: { orbit?: FakeOrbit; kept?: Map<string, SaidYesCard> } = 
         },
         gate: { decide: async () => ASK } as never,
         tools: { find: async () => ENTRY, run },
-        saidYesCards: {
-            keep: async (card) => void kept.set(card.id, card),
-            drop: async (id) => void kept.delete(id),
-            list: async () => [...kept.values()],
-        },
         now: () => clock.now,
     });
     const propose = (args: Record<string, unknown>, overrides: Partial<ProposeInput> = {}) =>
@@ -68,7 +62,7 @@ function setup(shared: { orbit?: FakeOrbit; kept?: Map<string, SaidYesCard> } = 
         });
         return [...cards.values()];
     };
-    return { approvals, orbit, kept, sent, run, clock, propose, heard, drawn };
+    return { approvals, orbit, sent, run, clock, propose, heard, drawn };
 }
 
 const question = (proposed: unknown) => (proposed as { line: string }).line;
@@ -113,22 +107,6 @@ describe('a card says a yes answers it only while one does', () => {
         expect(s.drawn()[0].sayYes).toBeUndefined();
     });
 
-    it('stops saying so after a restart, which forgot the question', async () => {
-        const before = setup();
-        await before.propose(ALI);
-        expect([...before.kept.values()]).toEqual([expect.objectContaining({ id: 'act_1', roomId: ROOM, eventId: '$card1' })]);
-        const after = setup({ orbit: before.orbit, kept: before.kept });
-        await after.approvals.takeBackSaidYes();
-        expect(after.sent).toHaveLength(1);
-        expect(after.sent[0]['m.relates_to']).toMatchObject({ event_id: '$card1' });
-        const card = after.sent[0]['m.new_content'][ASK_KEY] as AskField;
-        expect(card.id).toBe('act_1');
-        expect(card.sayYes).toBeUndefined();
-        expect(card.pay).toBeUndefined();
-        expect(card.answer).toBeUndefined();
-        expect(after.kept.size).toBe(0);
-    });
-
     const JOB = { question: 'Start “Find flights” as a new job?', then: { kind: 'newJob' as const, title: 'Find flights' } };
     const UNSAID = { msgtype: 'm.text', body: '* Find flights', 'm.relates_to': { rel_type: 'm.replace', event_id: '$job' } };
 
@@ -163,15 +141,6 @@ describe('a card says a yes answers it only while one does', () => {
         expect(s.sent).toHaveLength(2);
         expect(s.drawn()).toHaveLength(1);
         expect(s.drawn()[0].sayYes).toBe(true);
-    });
-
-    it('keeps nothing to take back once the card has ended', async () => {
-        const s = setup();
-        s.heard(question(await s.propose(ALI)));
-        await s.approvals.spokenAnswer('b1', ROOM, SARA, 'yes', { startedAt: s.clock.now });
-        await tick();
-        expect(s.run).toHaveBeenCalledTimes(1);
-        expect(s.kept.size).toBe(0);
     });
 });
 

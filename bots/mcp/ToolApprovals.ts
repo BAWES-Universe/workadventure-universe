@@ -29,7 +29,7 @@ import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT, fileQuestion } from './ComputerFileCard';
 import { OWN_ACTION_FINGERPRINT, ownArgsOf } from './OwnActionCard';
 import { PRIVATE_WORDS_KEY, PrivateWords, stillShowsLine, type PrivateWordsChat, type PrivateWordsStore } from './PrivateWords';
-import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, payKey, refusesOrChanges, refusesSoFar, sayable, SpokenAsks, takesBack, type AskVerb, type ComputerYes, type Heard, type SaidYesCard, type SaidYesStore, type SpokenVerdict } from './SpokenAsk';
+import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, payKey, refusesOrChanges, refusesSoFar, sayable, SpokenAsks, takesBack, type AskVerb, type ComputerYes, type Heard, type SpokenVerdict } from './SpokenAsk';
 import { batchCalls } from './AppBatch';
 import { KnownItems } from './KnownItems';
 import { keptTimeZone } from '../ai/BrickTasks';
@@ -50,9 +50,9 @@ export const GRANT_IDLE_MINUTES = Math.max(1, Number(process.env.BOT_GRANT_IDLE_
 export const GRANT_ABSOLUTE_MINUTES = Math.max(GRANT_IDLE_MINUTES, Number(process.env.BOT_GRANT_ABSOLUTE_MINUTES) || 8 * 60);
 
 const MAX_CARDS = 2000;
-/** A card from before a restart that could not be drawn again is tried this often, this many times. */
-const TAKE_BACK_AGAIN_MS = 15_000;
-const TAKE_BACK_TRIES = 40;
+/** How long after an edit that takes "say yes" off a card failed it is sent again, longer each time, and how often. */
+const UNSAY_AGAIN_MS = 5_000;
+const UNSAY_TRIES = 5;
 /** The longest how a card ended waits for the line that says the bot asks (a reply that never says it must not hold it back). */
 const ASK_LINE_WAIT_MS = 20_000;
 
@@ -154,8 +154,6 @@ export interface ApprovalDeps {
     cardAudience?: { keep(actionId: string, audience: CardAudience): Promise<void>; read(actionId: string): Promise<string | null> };
     /** Where a direct chat's words that must not stay (ProposeInput.unsaved) are taken out again (PrivateWords). */
     privateWords?: { chat: PrivateWordsChat; store?: PrivateWordsStore };
-    /** Which cards in direct chats say a spoken yes answers them, kept so a restart, which forgets the questions, can take that back. */
-    saidYesCards?: SaidYesStore;
     now?: () => number;
 }
 
@@ -221,6 +219,8 @@ interface Card {
     eventId?: string;
     /** Whether the action still waits for a tap. */
     waiting: boolean;
+    /** Whether the card as the chat last took it says a yes answers it. */
+    showsYes?: boolean;
     /** When the card was on the person's screen: only what they write or say after that answers or closes it. */
     shownAt?: number;
     /** In a bubble (#1658): the card went to the person alone, and its ending is one line for everyone. */
@@ -351,8 +351,6 @@ export class ToolApprovals {
     private readonly calledOffSince = new Set<string>();
     /** The "Start a new job?" cards in direct chats that still say a yes starts it, by SpokenAsks.key. `takeBack`: the edit that stops one saying so. */
     private readonly jobCards = new Map<string, { cardId: string; takeBack: Record<string, unknown> }>();
-    /** The cards this process wrote down as saying a yes answers them (`saidYesCards`). */
-    private readonly writtenSayYes = new Set<string>();
     private readonly words?: PrivateWords;
     /** How long after the question a yes may begin. */
     private readonly yesWaitMs: number;
@@ -822,7 +820,11 @@ export class ToolApprovals {
         }
         // No yes counts for this card any more, so it stops saying that one does
         if (verdict.kind === 'no' || verdict.kind === 'tap' || verdict.kind === 'dropped') await this.unsay(botId, roomId, person);
-        if (verdict.kind === 'again') return { again: verdict.question };
+        if (verdict.kind === 'again') {
+            // Written again: a game offers "say yes" only on a card written during the call that is on, which may be a new one
+            if (card?.facts.sayYes) await this.redraw(asked.cardId, card, undefined);
+            return { again: verdict.question };
+        }
         if (verdict.kind === 'tap') return { again: verdict.line };
         if (verdict.kind === 'yes') {
             card.saidYes = true;
@@ -875,7 +877,7 @@ export class ToolApprovals {
         if (job && !this.yesCounts(job.cardId, 0, botId, roomId, person)) {
             this.jobCards.delete(key);
             if (this.spokenAsks.get(key)?.cardId === job.cardId) this.spokenAsks.drop(key);
-            await this.deps.cards.send(botId, roomId, job.takeBack).catch((error) => console.warn(`[ToolApprovals] Could not take "say yes" off a new job card:`, errorText(error)));
+            await this.sendTakeBack(botId, roomId, job.takeBack);
         }
         for (const [id, card] of [...this.cards]) {
             if (!card.facts.sayYes || !card.waiting || card.closing || card.saidYes || this.dispatching.has(id)) continue;
@@ -885,71 +887,27 @@ export class ToolApprovals {
         }
     }
 
+    /** Sends the edit that takes "say yes" off a "Start a new job?" card, and again a while later when it fails. Never throws. */
+    private async sendTakeBack(botId: string, roomId: string, takeBack: Record<string, unknown>, tries = 1): Promise<void> {
+        try {
+            if (!(await this.deps.cards.send(botId, roomId, takeBack))) throw new Error('The chat did not take it');
+        } catch (error) {
+            console.warn(`[ToolApprovals] Could not take "say yes" off a new job card:`, errorText(error));
+            if (tries < UNSAY_TRIES) setTimeout(() => void this.sendTakeBack(botId, roomId, takeBack, tries + 1), UNSAY_AGAIN_MS * tries).unref?.();
+        }
+    }
+
     /**
-     * At start-up: a card that said a yes answers it, before a restart forgot the question, is drawn again without saying so.
-     * One that cannot be drawn yet (the chat or the store is not up) is tried again for a while.
+     * The edit that should take "say yes" off a card failed, so the chat still shows it: the card is drawn again a while later, from
+     * what this process holds of it. Not when it was asked again or has ended meanwhile: what draws it then says what is right.
      */
-    async takeBackSaidYes(left?: SaidYesCard[], tries = 1): Promise<void> {
-        const store = this.deps.saidYesCards;
-        if (!store) return;
-        let again: SaidYesCard[] | undefined;
-        try {
-            again = [];
-            for (const kept of left ?? (await store.list())) if (!(await this.takeBack(kept))) again.push(kept);
-            if (again.length === 0) return;
-        } catch (error) {
-            console.warn('[ToolApprovals] Could not read the cards that still say a yes answers them:', errorText(error));
-            again = left;
-        }
-        if (tries < TAKE_BACK_TRIES) setTimeout(() => void this.takeBackSaidYes(again, tries + 1), TAKE_BACK_AGAIN_MS).unref?.();
-    }
-
-    /** True when there is nothing left to do for this card. */
-    private async takeBack(kept: SaidYesCard): Promise<boolean> {
-        const { id, botId, roomId, eventId, person } = kept;
-        const held = this.cards.get(id);
-        // Asked again since the restart: it says so rightly
-        if (held?.facts.sayYes) return true;
-        // Tapped since the restart: that draws it, without it
-        if (held && (!held.waiting || this.dispatching.has(id))) {
-            this.writtenSayYes.add(id);
-            await this.dropSaidYes(id);
-            return true;
-        }
-        try {
-            const card = held ?? (await this.rebuild(botId, roomId, person, id))?.card;
-            this.writtenSayYes.add(id);
-            if (!card) {
-                await this.dropSaidYes(id);
-                return true;
-            }
-            card.eventId ??= eventId;
-            const action = card.facts.action;
-            const shown = await this.redraw(id, card, action, action.status === 'waiting' ? undefined : answerFor(action));
-            // Not shown: built again next time, when the Brick and its Apps may be up
-            if (!shown && !held) this.cards.delete(id);
-            return shown;
-        } catch (error) {
-            console.warn(`[ToolApprovals] Could not take "say yes" off the card ${id}:`, errorText(error));
-            return false;
-        }
-    }
-
-    /** Writes down, or forgets, that a card sent to a direct chat says a yes answers it. Never throws. */
-    private async noteSaysYes(card: Card, ask: AskField, eventId: string): Promise<void> {
-        const store = this.deps.saidYesCards;
-        if (!store || card.nearby) return;
-        if (!ask.sayYes) return this.dropSaidYes(ask.id);
-        this.writtenSayYes.add(ask.id);
-        const { uuid, name, matrixUserId, isGuest } = card.person;
-        await store
-            .keep({ id: ask.id, botId: card.botId, roomId: card.roomId, eventId: card.eventId ?? eventId, person: { uuid, name, matrixUserId, isGuest } })
-            .catch((error) => console.warn(`[ToolApprovals] Could not write down that ${ask.id} says a yes answers it:`, errorText(error)));
-    }
-
-    private async dropSaidYes(id: string): Promise<void> {
-        if (!this.writtenSayYes.delete(id)) return;
-        await this.deps.saidYesCards?.drop(id).catch(() => void this.writtenSayYes.add(id));
+    private unsayAgain(id: string, card: Card, tries = 1): void {
+        setTimeout(() => {
+            if (this.cards.get(id) !== card || !card.waiting || !card.showsYes || card.facts.sayYes || this.dispatching.has(id)) return;
+            void this.draw(id, card, undefined).then((shown) => {
+                if (!shown && tries < UNSAY_TRIES) this.unsayAgain(id, card, tries + 1);
+            });
+        }, UNSAY_AGAIN_MS * tries).unref?.();
     }
 
     private findWaiting(
@@ -993,6 +951,7 @@ export class ToolApprovals {
     /** True when the card now shows its words (sent or changed); false when it could not be sent. */
     private async redraw(id: string, card: Card, action: SavedAction | undefined, answer?: AskAnswer): Promise<boolean> {
         const shown = await this.draw(id, card, action, answer);
+        if (!shown && !answer && card.showsYes && !card.facts.sayYes) this.unsayAgain(id, card);
         // It ended: what must not stay in the chat is taken out, and an ending that did not get there is drawn again
         if (answer && card.facts.action.toolFingerprint === OWN_ACTION_FINGERPRINT) void this.words?.end(id, shown ? undefined : () => this.draw(id, card, undefined, answer));
         return shown;
@@ -1362,8 +1321,7 @@ export class ToolApprovals {
     /** Shows the card, or the card as it ended: in a direct message the notice, in a bubble the person alone (#1658). */
     private async sendCard(card: Card, ask: AskField, edit: boolean): Promise<string> {
         const eventId = await this.postCard(card, ask, edit);
-        // Not waited for: the card must be held right after it is sent, so a tap at once finds it
-        void this.noteSaysYes(card, ask, eventId);
+        card.showsYes = ask.sayYes === true;
         return eventId;
     }
 

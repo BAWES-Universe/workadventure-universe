@@ -49,12 +49,12 @@
     import { closeGitHubAccess, isGitHubAccessClosed } from "../../Bots/BotGitHubAccess";
     import {
         askBarFits,
+        askPin,
         chatAsks,
         closesSoon,
         isWaiting,
         nextAskChange,
         offeredByVoice,
-        shownAskPosition,
         writtenInCall,
         type BotAsk,
         type BotAskApp,
@@ -646,9 +646,10 @@
         if (at === undefined) return;
         askTimer = setTimeout(tickAskClock, Math.min(at - Date.now() + 50, 2 ** 31 - 1));
     }
-    // Which waiting card is on show: the newest a spoken yes answers, else the oldest, unless the person paged to another
+    // Which waiting card is on show: the one last asked aloud, else the oldest, unless the person paged to another
     let pagedToAskId: string | undefined;
-    $: shownAskIndex = shownAskPosition(
+    const pinnedAsk = askPin();
+    $: shownAskIndex = pinnedAsk(
         waitingAsks.map((entry) => entry.message.id),
         pagedToAskId,
         waitingAsks.map((entry) => entry.ask.sayYes === true)

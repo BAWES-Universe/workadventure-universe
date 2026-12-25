@@ -106,6 +106,35 @@ describe("the card a bot shows before it changes something", () => {
         expect(onTap.mock.calls[0][1]).toEqual({ action: "decide", option: "approve" });
     });
 
+    it("takes no tap for a moment after the pinned card changes to another one", async () => {
+        vi.useFakeTimers();
+        try {
+            await show(ask(), { docked: true });
+            const approve = () => click(target.querySelector('[data-option="approve"]'));
+            shown?.$set({ ask: ask({ id: "act_2" }) });
+            await tick();
+            await approve();
+            await vi.advanceTimersByTimeAsync(400);
+            await approve();
+            await click(byId("botAskClose"));
+            expect(onTap).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(200);
+            await approve();
+            expect(onTap).toHaveBeenCalledTimes(1);
+            expect(onTap.mock.calls[0][0].id).toBe("act_2");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("takes a tap at once on the same card as the bot server changes it", async () => {
+        await show(ask(), { docked: true });
+        shown?.$set({ ask: ask({ revision: 4 }) });
+        await tick();
+        await click(target.querySelector('[data-option="approve"]'));
+        expect(onTap).toHaveBeenCalledTimes(1);
+    });
+
     it("ignores a second tap while the first is on its way", async () => {
         let finish: (sent: boolean) => void = () => undefined;
         onTap.mockReturnValue(

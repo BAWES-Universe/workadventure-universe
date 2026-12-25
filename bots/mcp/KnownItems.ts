@@ -261,10 +261,12 @@ function isFolder(item: Record<string, unknown>): boolean {
 /** What an item is beyond its name, that changes what deleting or changing it does. */
 function wholeOf(item: Record<string, unknown>, kind: string): Pick<KnownItem, 'repeats' | 'folder'> {
     const rule = item.recurrence;
-    // A repeating event itself (Google's rules, Outlook's series master), not one time of it; a task whose due date repeats
+    // A repeating event itself (Google's rules, Outlook's series master), not one time of it; a task whose due date repeats, or that
+    // carries a pattern (Microsoft To Do)
     const repeats =
         (kind === 'event' && (item.type === 'seriesMaster' || (Array.isArray(rule) ? rule.length > 0 : !!rule))) ||
         (Array.isArray(item.rrule) ? item.rrule.length > 0 : !!item.rrule) ||
+        (kind === 'task' && isObject(rule) && isObject(rule.pattern)) ||
         (isObject(item.due) && item.due.is_recurring === true);
     const folder = isFolder(item);
     return { ...(repeats ? { repeats } : {}), ...(folder ? { folder } : {}) };

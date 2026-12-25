@@ -28,13 +28,36 @@ const saysNo = (value: unknown): boolean => value === false || value === 0 || (t
 
 type Input = [key: string, value: unknown, written: string];
 
+/** How deep, and how many values, a call is read. One that is deeper or bigger is not read whole, so it is asked about. */
+const MAX_DEPTH = 64;
+const MAX_VALUES = 100_000;
+
+/** Whether a call is too deep or too big to be read whole, data written as text included. */
+export function tooBigToRead(args: unknown): boolean {
+    let left = MAX_VALUES;
+    const over = (value: unknown, depth: number): boolean => {
+        if (--left < 0 || depth > MAX_DEPTH) return true;
+        if (typeof value === 'string') {
+            if (!/^\s*[[{]/.test(value)) return false;
+            try {
+                return over(JSON.parse(value), depth + 1);
+            } catch {
+                // Words that start like data
+                return false;
+            }
+        }
+        return !!value && typeof value === 'object' && Object.values(value).some((inner) => over(inner, depth + 1));
+    };
+    return over(args, 0);
+}
+
 /**
  * Every input of a call, nested ones and those written as JSON text included: its name (lower case, letters and digits only), its
  * value, and the name as written.
  */
 function inputsOf(value: unknown, key = '', depth = 0, found: Input[] = [], written = key): Input[] {
     if (key) found.push([key, value, written]);
-    if (depth > 8) return found;
+    if (depth > MAX_DEPTH) return found;
     if (typeof value === 'string' && /^\s*[[{]/.test(value)) {
         try {
             const parsed = JSON.parse(value) as unknown;
@@ -86,7 +109,7 @@ export function holdsAnId(args: unknown): boolean {
 
 /** Every piece of text a call carries, however deep, in lists in lists and in data written as text. */
 export function textsOf(value: unknown, found: string[] = [], depth = 0): string[] {
-    if (depth > 8) return found;
+    if (depth > MAX_DEPTH) return found;
     if (typeof value === 'string') {
         found.push(value);
         if (/^\s*[[{]/.test(value)) {
@@ -102,8 +125,8 @@ export function textsOf(value: unknown, found: string[] = [], depth = 0): string
 
 /** Sheets functions that fetch from, or link to, somewhere outside the sheet: what its cells hold can go there with them. */
 const REACHES_OUT = /\b(IMPORT(DATA|XML|HTML|FEED|RANGE)|IMAGE|HYPERLINK)\s*\(/i;
-/** A cell that starts as a formula does, alone or in a row written as text. */
-const STARTS_A_FORMULA = /(^|[,;\t\n])[ \t\r"]*[=+-]/;
+/** A cell that starts as a formula does, alone or in a row written as text, as JSON or not. */
+const STARTS_A_FORMULA = /(^|[,;\t\n[{:'])[ \t\r"]*[=+-]/;
 
 /**
  * A Google Sheets append that writes over what is there, or any Sheets call that writes a formula that reaches outside. Other
@@ -531,6 +554,8 @@ function onlyMarksRead(name: string, args: unknown): boolean {
 
 /** Whether this call is said back and needs a yes when asked for aloud. A batch is when any of its actions is. */
 export function alwaysSaidBack(name: string, args?: unknown, title = ''): boolean {
+    // What can't be read whole could hold anything
+    if (tooBigToRead(args)) return true;
     // "Call service" is how a light is switched there: it calls nobody
     if (lightSwitch(name, args) || onlyMarksRead(name, args)) return false;
     const calls = batchCalls(args);
@@ -738,7 +763,7 @@ function riskyInput(name: string, args: unknown): boolean {
 export function knownPlain(name: string, args?: unknown, title = ''): boolean {
     const calls = batchCalls(args);
     if (calls) return calls.every((call) => knownPlain(call.slug, call.args));
-    if (isBatchTool(name)) return false;
+    if (isBatchTool(name) || tooBigToRead(args)) return false;
     if (lightSwitch(name, args) || onlyMarksRead(name, args)) return true;
     const spread = apart(name);
     if (alwaysSaidBack(name, args, title) || alwaysSaidBack(spread, args, title)) return false;
@@ -797,7 +822,7 @@ function runsAReading(words: readonly string[], args: unknown): boolean {
 export function knownLookUp(name: string, args?: unknown, title = ''): boolean {
     const calls = batchCalls(args);
     if (calls) return calls.every((call) => knownLookUp(call.slug, call.args));
-    if (isBatchTool(name) || lookUpActs(name, args, title)) return false;
+    if (isBatchTool(name) || tooBigToRead(args) || lookUpActs(name, args, title)) return false;
     const words = placeless(wordsOf(name));
     const read = words.findIndex((word) => READS.has(word) || READS_TOO.has(word) || READS_AT_THE_START.test(word));
     const about = ABOUT.has(words[words.length - 1] ?? '') || looksAt(words);
