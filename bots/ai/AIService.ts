@@ -5407,14 +5407,18 @@ ${toolsOffClosing()}`;
         tools: any[];
         maxSteps: number;
         signal?: AbortSignal;
-        permit: () => Promise<boolean>;
-        runTool: (name: string, args: Record<string, unknown>) => Promise<string>;
+        /** `paidBy` says Universe AI pays for the model reached, so Orbit can check the usage of a run it did not check for that. */
+        permit: (paidBy?: 'universe') => Promise<boolean>;
+        runTool: (name: string, args: Record<string, unknown>, last?: boolean) => Promise<string>;
         final: string;
         usage: { runId: string; attempt: number; userId?: string };
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
-        const resolved = await this.resolveProvider(opts.providerId, opts.botId);
+        // Asked as the owner, as their own reply is: a Brick that is out visiting is otherwise asked about for nobody, and would be served
+        // Universe AI for a check on its owner's own key
+        const resolved = await this.resolveProvider(opts.providerId, opts.botId, opts.usage.userId ? { asker: opts.usage.userId } : undefined);
         if (resolved.resting) return { ended: 'resting' };
         const config = resolved.config;
+        const paidBy = 'source' in resolved && resolved.source === 'own-key' ? undefined : ('universe' as const);
         // The rounds of a run keep the room a chat reply's steps have ("Room for tool results in one reply"): older results are set aside
         // to a line and what still passes the room together is cut from the newest answer, saying so, so eight rounds of long answers never outgrow the model's context
         const room = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars, true);
@@ -5424,7 +5428,7 @@ ${toolsOffClosing()}`;
         let nudged = false;
         for (let round = 1; round <= opts.maxSteps; round++) {
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
-            if (!(await opts.permit())) return { ended: 'not_permitted' };
+            if (!(await opts.permit(paidBy))) return { ended: 'not_permitted' };
             // One ledger for each call: each is a usage row of its own
             const ledger = new UsageLedger();
             const startedAt = Date.now();
@@ -5491,11 +5495,11 @@ ${toolsOffClosing()}`;
             const results: { id: string; name: string; text: string }[] = [];
             let finished = false;
             for (const call of pending) {
-                if (!(await opts.permit())) return { ended: 'not_permitted' };
+                if (!(await opts.permit(paidBy))) return { ended: 'not_permitted' };
                 const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
-                    text = await opts.runTool(call.name, args);
+                    text = await opts.runTool(call.name, args, round >= opts.maxSteps);
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
                     console.warn(`[AIService] A step of a goal or task failed (${call.name}):`, error instanceof Error ? error.message : error);

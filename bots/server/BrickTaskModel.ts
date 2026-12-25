@@ -9,8 +9,9 @@ import type { TaskApps, TaskAppsSession } from './BrickTaskApps';
 import { cutWithNote } from './BrickAppAnswer';
 import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
 import { CheckReads } from './BrickCheckReads';
-import { decideCheck } from './BrickCheckDecision';
-import { FINISH_CHECK_TOOL, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
+import { refOf } from './BrickCheckRecords';
+import { decideCheck, INCOMPLETE } from './BrickCheckDecision';
+import { FINISH_CHECK_TOOL, MESSAGE_MAX, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
 
 /** What the model of a Brick is told about the Brick itself. */
 export interface TaskBrick {
@@ -36,7 +37,7 @@ const ASK_TURNED_DOWN = 'The AI this Brick thinks with turned this check down';
 export class ModelTaskRunner implements BrickTaskModel {
     constructor(private readonly deps: TaskModelDeps) {}
 
-    async run(run: DueRun, permit: () => Promise<boolean>): Promise<TaskOutcome> {
+    async run(run: DueRun, permit: (paidBy?: 'universe') => Promise<boolean>): Promise<TaskOutcome> {
         let brick: TaskBrick | null;
         try {
             brick = await this.deps.brick(run.brickId);
@@ -57,7 +58,9 @@ export class ModelTaskRunner implements BrickTaskModel {
         let result: TaskResult | null = null;
         const reads = new CheckReads();
         let finish: Record<string, unknown> = {};
-        const runTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
+        let askedShorter = false;
+        // `last`: no round comes after this one, so a finish is judged as it is and nothing more is asked of it
+        const runTool = async (name: string, args: Record<string, unknown>, last = false): Promise<string> => {
             if (name === READ_PAGE_TOOL) {
                 try {
                     const page = await this.deps.readPage(run.brickId, typeof args.url === 'string' ? args.url : '');
@@ -70,7 +73,16 @@ export class ModelTaskRunner implements BrickTaskModel {
                 const read = readFinish(args, run.kind);
                 if ('error' in read) return JSON.stringify({ error: read.error });
                 if (read.result.kind !== 'cannot' && !apps?.waiting() && reads.needsReceiptLookup([...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])])) {
-                    return JSON.stringify({ error: 'Look again in that App for a later receipt or reversal for the same reference before reporting a bill. If you cannot check, use cannot.' });
+                    if (!last) return JSON.stringify({ error: 'Look again in that App for a later receipt or reversal for the same reference before reporting a bill. If you cannot check, use cannot.' });
+                    // No round is left to look in: the run ends saying it could not check, never as a failed one
+                    finish = args;
+                    result = { kind: 'cannot', reason: INCOMPLETE };
+                    return JSON.stringify({ ok: true });
+                }
+                // Asked once for a message that fits, so no end is cut off (decideCheck handles one that still does not)
+                if (!last && !askedShorter && read.result.kind !== 'cannot' && read.result.kind !== 'nothing_new' && typeof args.message === 'string' && args.message.trim().length > MESSAGE_MAX) {
+                    askedShorter = true;
+                    return JSON.stringify({ error: `The message is longer than ${MESSAGE_MAX} characters, so its end would be lost. Call finish_check again with a shorter one that keeps every item, and give every raised item a short name and detail.` });
                 }
                 finish = args;
                 result = read.result;

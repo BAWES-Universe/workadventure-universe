@@ -253,7 +253,7 @@ describe('a watch, a briefing or a goal runs on a model', () => {
             await runner.idle();
             expect(reports[0].report).toMatchObject({ state: 'done', outcome: 'waiting', ask: 'unsure', result: 'The site shows Pending, not Issued. Is the visa in hand?', progress: { statusLine: 'Waiting on the decision' } });
             expect(say).toHaveBeenCalledTimes(1);
-            expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', 'The site shows Pending, not Issued. Is the visa in hand?\n\nYou can tell me: close it, keep going, or change it.', 'brick-run:run-1');
+            expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', 'The site shows Pending, not Issued. Is the visa in hand?\n\nYou can tell me: close it, keep going, or change it.', 'brick-ask:run-1');
             expect(api.keepAsked).toHaveBeenCalledWith('run-1');
             const order = [(api.report as any).mock.invocationCallOrder[0], say.mock.invocationCallOrder[0], (api.keepAsked as any).mock.invocationCallOrder[0]];
             expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -528,6 +528,15 @@ describe('what waits for usage is said once', () => {
         expect(text).toContain('You can still chat with me as usual');
     });
 
+    it('for a person with no usage at all, names no time it carries on and says what to do', () => {
+        const notice = heldNoticeOf({ ...heldNotice(), noUsage: true })!;
+        expect(notice.noUsage).toBe(true);
+        expect(heldText(notice)).toBe(
+            '"Visa in hand before 12 Dec" can\'t run: your account has no Universe AI usage right now. Nothing is lost. To run it, switch me to your own AI key.'
+        );
+        expect(heldText(notice)).not.toMatch(/carries on|11:20/);
+    });
+
     it('does not keep it as told when it could not be said just now, so it is handed out again', async () => {
         const blip = setUp([], result({ kind: 'unsure' }), { held: [heldNotice()], say: async () => ({ ok: false, reason: 'unsure' }) });
         await blip.runner.tick();
@@ -712,6 +721,16 @@ describe('each model call of a run is on the books, one row each, under the runâ
         expect(seen[2][1].content.length).toBeLessThan(700);
     });
 
+    it('never takes more calls than a run has: a finish sent back on the last one ends the run there', async () => {
+        const finish = [{ content: '', done: false, toolCalls: [{ id: 'f', name: 'finish_check', arguments: '{"result":"nothing_new"}' }] }, done(50)];
+        const { ai, tracked } = service([finish, finish, finish]);
+        const last: (boolean | undefined)[] = [];
+        expect(await ai.runBrickTask({ ...base, maxSteps: 2, permit: async () => true, runTool: async (_tool, _args, isLast) => (last.push(isLast), '{"error":"Look again."}') })).toEqual({ ended: 'steps' });
+        expect(tracked).toHaveLength(2);
+        // Only the last round is told that nothing comes after it
+        expect(last).toEqual([false, true]);
+    });
+
     it('goes on after a tool, ends after finish_check ran, and books each call on the task channel with its own id', async () => {
         const { ai, tracked } = service([
             [{ content: '', done: false, toolCalls: [{ id: 'c1', name: 'read_web_page', arguments: '{"url":"https://x.test"}' }] }, done(100)],
@@ -832,7 +851,7 @@ describe('each model call of a run is on the books, one row each, under the runâ
         const runTool = vi.fn(async () => '{"ok":true}');
         expect(await ai.runBrickTask({ ...base, permit: async () => true, runTool })).toEqual({ ended: 'final' });
         expect(runTool).toHaveBeenCalledTimes(1);
-        expect(runTool.mock.calls[0]).toEqual(['finish_check', { result: 'tell_them', message: 'Price dropped' }]);
+        expect(runTool.mock.calls[0]).toEqual(['finish_check', { result: 'tell_them', message: 'Price dropped' }, false]);
     });
 
     it('books a call that failed as an error row, and says it did not finish', async () => {
