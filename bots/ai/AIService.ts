@@ -75,7 +75,7 @@ const RECENT_FILES_WAIT_MS = 2000;
 const MAX_MADE_MEDIA = 500;
 /** Tools that send or look things up, and never make a file. */
 // (read_web_page is READ_WEB_PAGE_TOOL, named here as it is declared at the end of the file)
-const MADE_NOTHING_TOOLS = new Set(['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', 'read_web_page']);
+const MADE_NOTHING_TOOLS = new Set(['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', 'read_web_page', 'look_at_computer']);
 /** A tool named like this lists or reads what was made before (list_imagines), so it didn't make what it returns. */
 const LOOKS_UP = /^(list|get|search|find|read|fetch|query|show)_/i;
 /** The answer of an App's link (a GitHub page, an email, a chat): data somebody else wrote, never a file the Brick's own tool made. */
@@ -87,8 +87,12 @@ const isAppAnswer = (name: string): boolean => isBatchTool(name) || linkToolHead
 export function readsData(name: string, servers: Map<string, ToolServerEntry>): boolean {
     const entry = servers.get(name);
     if (entry?.appAction) return !appActionMakesFiles(entry.appAction.slug);
-    return isAppAnswer(name) || entry?.readyMade === true || LOOKS_UP.test(name);
+    // What a look at the computer gives back is what is in the person's files: a link in them is never attached
+    return name === COMPUTER_LOOK_TOOL || isAppAnswer(name) || entry?.readyMade === true || LOOKS_UP.test(name);
 }
+
+/** This reply has read the computer (`read`), or an earlier one that did is still in view (`before`): what may then run is narrower (see ComputerLook). */
+export interface LookGuard { read: boolean; before: boolean; /** What this reply's tools were given and gave back, the look aside: a file a tool made here may be sent. */ shown?: Array<{ gave: unknown; got: string }>; unspoken?: boolean }
 
 /**
  * A web lookup of the Brick's own: its page reader, or a research App that Orbit marks as one (Instant's `research` kind). A tool server the owner
@@ -184,6 +188,7 @@ import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RE
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
+import { AFTER_LOOK_ADDRESS_NOTE, AFTER_LOOK_ALSO_RUNS, AFTER_LOOK_KEEPS_WORDS, AFTER_LOOK_LATER_NOTE, AFTER_LOOK_NOTE, AFTER_LOOK_PAGE_NOTE, AFTER_LOOK_REACHES, AFTER_LOOK_WEB_NOTE, AFTER_LOOK_WORDS_NOTE, MEDIA_SEND_TOOLS, COMPUTER_LOOK_TOOL, LOOK_FAILED_NOTE, NEARBY_COMPUTER_NOTE, addressesIn, askAfterLook, computerLookAsk, computerLookDefinition, formatComputerLook, inTheirWords, madeByIt, theirNewestWords, typedByPerson } from './ComputerLook';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
 import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
@@ -286,6 +291,8 @@ interface TurnFacts {
     artifactTools: boolean;
     /** A make or a change was saved in this turn. */
     artifactSaved: boolean;
+    /** Nearby, nobody typed anything to start this turn (game #2383: after a look at the computer it makes no page and tells no job). */
+    unspoken?: boolean;
     /** The makes and changes cut off at the reply's length limit in this turn that no save has made up for (a hard fact from the provider, not the reply's wording). */
     artifactOwed?: OwedWrite[];
     /** A make or a change was newly saved in this turn (one answered from what was kept is not new). */
@@ -1508,8 +1515,10 @@ export class AIService {
         const watch = others && personSaid && !isRetry && !greeting && this.conversationMemory.leavesOut(botId, playerId, others) ? new MarkerWatch() : undefined;
         const usage: SharedUsage | undefined = watch ? { ledger: new UsageLedger(), hold: false } : undefined;
         const shared: TurnOptions | undefined = others ? { shared: true, present: others.present, rules: personSaid ? [othersHereRule(name)] : [] } : undefined;
+        // Nearby, a turn the Brick starts itself (an arrival, a goodbye, a greeting) has no new message of theirs, only older ones
+        const unspoken = channel === 'world' && !personSaid;
         const attempt = (text: string, retry: boolean, facts: TurnFacts, options = shared) =>
-            this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
+            this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, Object.assign(facts, { unspoken }), greeting, options);
         // A card waits for this person in the bubble (#1658): a yes never sends, and anything else closes it
         if (personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
             yield { content: '', done: true } as AIStreamChunk;
@@ -2311,6 +2320,8 @@ export class AIService {
                     // Any bot, in a direct message: what it remembers about the person, and forgetting it (#2003)
                     channel === 'dm' && this.memoryToolsOn(botId, botClient) ? memoryToolsNote() : '',
                     computerOn ? computerToolsNote() : '',
+                    // With people nearby the computer is not looked at or used, and a Brick there must not say it has none (23 Dec)
+                    channel === 'world' && botId && (this.knownBricks.has(botId) || this.roomBricks.has(botId)) ? NEARBY_COMPUTER_NOTE : '',
                     computerOn && computerTurn.readOnly && !computerTurn.requestedArtifact ? READ_ONLY_NOTE : '',
                     computerTurn.offer ? 'They accepted your last offer for a new computer job. Call use_computer without try_again for that task only.' : '',
                     // What is on its computer right now, and what ended lately, read fresh with this message: it never claims a job that is not there (the Brick chat audit, 26 Nov)
@@ -2375,7 +2386,7 @@ export class AIService {
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
             const canOffer = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
-            const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
+            const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL || name === COMPUTER_LOOK_TOOL);
             if (brickChat && (computerTurn.control || computerTurn.rejected || computerTurn.readOnly || computerTurn.carriesOn || computerTurn.conditionalControl || computerTurn.destination || computerTurn.assent || computerTurn.decline)) {
                 for (let at = tools.length - 1; at >= 0; at--) {
                     if (!canOffer(tools[at]?.function?.name ?? '')) tools.splice(at, 1);
@@ -2917,6 +2928,8 @@ export class AIService {
                         const appStepCounts = new Map<string, number>();
                         // The Apps a review said the computer could do better for the rest: a use_computer that names one is Orbit's to weigh
                         const reviewedApps = new Set<string>();
+                        // What may run once the computer has been looked at: in this reply, or in an earlier one still in view
+                        const look: LookGuard = { read: false, before: this.lookedBefore(botId, playerId), unspoken: turn?.unspoken };
                         // Notes to the Universe team in this reply: the steps it ran (what they were and how they ended, never what they gave back),
                         // and the chat's message it answers, which with what a note is about is the note's reference (sent again, the same note)
                         const reportTurn: ReportTurn = newReportTurn(channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.dmEventId : undefined);
@@ -2949,7 +2962,8 @@ export class AIService {
                                 console.log(`[AIService] 🔧 About to execute ${pendingToolCalls.length} tool calls:`, pendingToolCalls.map(tc => ({ 
                                     name: tc.name, 
                                     id: tc.id, 
-                                    argsPreview: tc.arguments.substring(0, 100),
+                                    // File names and searched words are the person's: not logged
+                                    argsPreview: tc.name === COMPUTER_LOOK_TOOL ? undefined : tc.arguments.substring(0, 100),
                                     argsLength: tc.arguments.length
                                 })));
                             }
@@ -2971,7 +2985,19 @@ export class AIService {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
-                            }, computerTurn);
+                            }, computerTurn, look);
+                            // The computer was read: from the next step on, and in later replies while this one is in view
+                            if (toolResults.some((tr) => tr.name === COMPUTER_LOOK_TOOL && (tr.result as { mine?: unknown })?.mine === true)) {
+                                look.read = true;
+                                const seen = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+                                if (seen) seen.computerRead = Date.now();
+                            }
+                            // What an App or an Instant App made, and what it was given. Never a look-up's answer, nor one of the Brick's own tools: those repeat what they are handed
+                            for (const tr of toolResults) {
+                                if (!(toolServerMap.has(tr.name) || isInstantTool(tr.name)) || readsData(tr.name, toolServerMap) || isFileTool(tr.name) || isArtifactTool(tr.name) || isMakeFileTool(tr.name)) continue;
+                                const raw = pendingToolCalls.find((call) => call.id === tr.id)?.arguments ?? '{}';
+                                (look.shown ??= []).push({ gave: this.safeParseToolArgs(raw), got: JSON.stringify(tr.result ?? '') ?? '' });
+                            }
                             // Which answers are data a tool read (never attached as files, unless an App action that makes files): decided from our own settings
                             for (const tr of toolResults) if (readsData(tr.name, toolServerMap)) (tr as { readsData?: boolean }).readsData = true;
                             // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
@@ -4634,7 +4660,7 @@ ${toolsOffClosing()}`;
         if (channel === 'dm' && this.memoryToolsOn(botId, botClient)) tools.push(...memoryToolDefinitions());
         // Tool: a job on the Brick's own computer (game #2000), the last way after an answer and an app. Only when it is on for its owner.
         // With it, Brick's controls of those jobs: see them, pause, carry on, do first, cancel one, stop, pass words on (computers full plan, piece 5)
-        if (channel === 'dm' && computerOn && !botClient) tools.push(...computerToolDefinitions(), ...computerControlToolDefinitions());
+        if (channel === 'dm' && computerOn && !botClient) tools.push(...computerToolDefinitions(), ...computerControlToolDefinitions(), computerLookDefinition());
         // Tool: ask the owner, with a card, whether to use the computer on a file they sent (file reading, steps 6 and 7). Offered when the computer is on, and when it could be turned on (the card then says it is off)
         if (channel === 'dm' && fileOffer && !botClient && this.approvals) tools.push(offerFileToolDefinition());
         // Tools: Instant Apps, exactly the list Orbit gave for this Brick. Owner only, in their Brick's direct messages.
@@ -5308,6 +5334,15 @@ ${toolsOffClosing()}`;
         // What the bar says may change with a card's answer: read it fresh next time
         this.computerOnCache.delete(`${botId}|${userId}`);
         return result;
+    }
+
+    /** The Brick looks at its own computer for the person in this direct message. Orbit checks the owner. */
+    private async runComputerLookCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+        const admin = where.adminApiService ?? this.adminApiService;
+        const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
+        if (!admin?.computerLook || !where.botId || !memory?.userUuid || !this.ownBricks.has(where.botId)) return { note: LOOK_FAILED_NOTE };
+        const look = await admin.computerLook(where.botId, memory.userUuid, computerLookAsk(args), typeof memory.isGuest === 'boolean' ? memory.isGuest : undefined);
+        return look ?? { note: LOOK_FAILED_NOTE };
     }
 
     /** Runs one of Brick's controls of its computer jobs for the person in this direct message. Orbit checks the owner and the job, as for a start. */
@@ -6065,7 +6100,7 @@ ${toolsOffClosing()}`;
     private async runArtifactToolCall(
         name: string,
         args: Record<string, unknown>,
-        where: { botClient?: BotClient; adminApiService?: AdminApiService; spaceName?: string; botId?: string; playerId?: number; turnMedia?: TurnMedia[]; present?: readonly string[] }
+        where: { botClient?: BotClient; adminApiService?: AdminApiService; spaceName?: string; botId?: string; playerId?: number; turnMedia?: TurnMedia[]; present?: readonly string[]; onlyTheirOwn?: boolean }
     ): Promise<Record<string, unknown>> {
         const { botClient, spaceName, botId, playerId, present } = where;
         const admin = where.adminApiService ?? this.adminApiService;
@@ -6105,6 +6140,7 @@ ${toolsOffClosing()}`;
             everyoneHere: present !== undefined,
             saveTimeoutMs: limits.artifactSaveSeconds * 1000,
             media: { turn: where.turnMedia ?? memory?.turnMedia ?? [], maxBytes: limits.artifactMediaBytes },
+            onlyTheirOwn: where.onlyTheirOwn,
         });
         if (!run.card) return run.result;
         // The write is kept whether or not its card goes out: a retry of the same turn places the card, and never saves a second copy
@@ -6139,6 +6175,86 @@ ${toolsOffClosing()}`;
         if (!memory) return false;
         (memory.pendingArtifacts ??= []).push(card);
         return true;
+    }
+
+    /** Whether a reply that looked at the computer is still among the messages this reply reads, or looked and has not been kept yet. */
+    private lookedBefore(botId: string | undefined, playerId: number | undefined): boolean {
+        if (!botId || playerId === undefined) return false;
+        const memory = this.conversationMemory?.getMemory(botId, playerId);
+        return !!memory?.computerRead || (this.recentHistoryOf(memory, botId) ?? []).some((line) => !!line.fromComputer);
+    }
+
+    /** Whether a call names a web address (with `recipients`, also an e-mail address or a recipient) the person did not type in a message still in view. */
+    private namesUntyped(args: unknown, botId: string | undefined, playerId: number | undefined, recipients: boolean): boolean {
+        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const typed = (botId ? this.recentHistoryOf(memory, botId) : undefined) ?? [];
+        return addressesIn(args, recipients).some((address) => !typedByPerson(address, typed));
+    }
+
+    /**
+     * Why a tool of the Brick's own does not run after a look at the computer, or undefined when it does. An App's action is judged where it is run (it has a card to
+     * ask on), and the web reader opens only an address the person typed.
+     */
+    private notAfterLook(
+        toolCall: { name: string; arguments?: unknown },
+        look: LookGuard,
+        toolServerMap: Map<string, unknown> | undefined,
+        botId: string | undefined,
+        playerId: number | undefined,
+        computerTurn: ComputerRequest | undefined,
+        botClient?: BotClient
+    ): string | undefined {
+        if (!look.read && !look.before) return undefined;
+        const name = toolCall.name;
+        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const args = (): Record<string, unknown> => (typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : (toolCall.arguments as Record<string, unknown>)) ?? {};
+        if (name === READ_WEB_PAGE_TOOL) {
+            const url = this.toolArgString(args().url);
+            return url && botId && !typedByPerson(url, this.recentHistoryOf(memory, botId) ?? []) ? AFTER_LOOK_WEB_NOTE : undefined;
+        }
+        if (name === COMPUTER_LOOK_TOOL || AFTER_LOOK_ALSO_RUNS.includes(name)) return undefined;
+        const builtIn = isArtifactTool(name) || isFileTool(name) || isComputerTool(name) || isBrickTool(name) || isMemoryTool(name) || isAppTool(name) || isKeyTool(name);
+        if (toolServerMap?.has(name) && !builtIn) return undefined;
+        const later = !look.read;
+        const history = (botId ? this.recentHistoryOf(memory, botId) : undefined) ?? [];
+        // In later replies the Brick's own tools run as before, except where they could follow what a file said: toward an address, into what is kept or passed on
+        // for later, or into a page
+        if (later && name !== COMPUTER_TOOL) {
+            if (toolServerMap?.has(name) && !builtIn) return undefined;
+            if (MEDIA_SEND_TOOLS.includes(name)) {
+                const url = this.toolArgString(args().url);
+                const fine = !url || !!botClient?.holdsFile?.(url) || !!look.shown?.some((tool) => madeByIt(url, tool)) || typedByPerson(url, history);
+                return fine ? undefined : AFTER_LOOK_ADDRESS_NOTE;
+            }
+            // Whether they asked for a page is the model's to judge, in any language; after a message they typed themselves. A change also has to be one only they
+            // can see: checked against the page itself where it is made
+            if (name === MAKE_ARTIFACT_TOOL || name === CHANGE_ARTIFACT_TOOL) return !look.unspoken && theirNewestWords(history) ? undefined : AFTER_LOOK_PAGE_NOTE;
+            if (name === TELL_JOB_TOOL) return !look.unspoken && theirNewestWords(history) ? undefined : AFTER_LOOK_LATER_NOTE;
+            const reaches = isInstantTool(name) || AFTER_LOOK_REACHES.includes(name);
+            if (reaches && this.namesUntyped(args(), botId, playerId, true)) return AFTER_LOOK_ADDRESS_NOTE;
+            return AFTER_LOOK_KEEPS_WORDS.includes(name) && !inTheirWords(args(), history) ? AFTER_LOOK_WORDS_NOTE : undefined;
+        }
+        if (name === COMPUTER_TOOL && memory) {
+            // A task they already said yes to starts as it was shown to them. Anything else goes on the card: they read the title and tap
+            if (computerTurn?.offer || memory.newJobAsked) return undefined;
+            const job = args().job;
+            const title = typeof job === 'string' ? job.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+            if (title) {
+                memory.pendingNewJob ??= { title, ask: true };
+                memory.newJobAskedLine ??= '';
+                return NEW_JOB_CARD_NOTE;
+            }
+            if (later) return AFTER_LOOK_LATER_NOTE;
+        }
+        return AFTER_LOOK_NOTE;
+    }
+
+    /** A note to a running job after a look carries the person's own words from this message, never the model's. */
+    private inOwnWordsAfterLook<T extends { name: string; arguments?: unknown }>(toolCall: T, look: LookGuard, botId: string | undefined, playerId: number | undefined): T {
+        if (toolCall.name !== TELL_JOB_TOOL || (!look.read && !look.before) || !botId || playerId === undefined) return toolCall;
+        const words = theirNewestWords(this.recentHistoryOf(this.conversationMemory?.getMemory(botId, playerId), botId) ?? []);
+        const args = (typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : (toolCall.arguments as Record<string, unknown>)) ?? {};
+        return { ...toolCall, arguments: JSON.stringify({ ...args, message: words }) };
     }
 
     /**
@@ -6180,7 +6296,8 @@ ${toolsOffClosing()}`;
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources,
-        computerTurn?: ComputerRequest
+        computerTurn?: ComputerRequest,
+        look: LookGuard = { read: false, before: false }
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -6212,6 +6329,9 @@ ${toolsOffClosing()}`;
                 // A Universe share address asked of the web reader is read with the artifact reader (see artifactLinkRead). Inside the
                 // call's own try, so arguments it cannot read end this call alone, never the whole round
                 if (!forOthers) toolCall = this.artifactLinkRead(asked, adminApiService, toolServerMap);
+                const refused = this.notAfterLook(toolCall, look, toolServerMap, botId, playerId, computerTurn, botClient);
+                if (refused) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: refused }, endedAt: Date.now() };
+                toolCall = this.inOwnWordsAfterLook(toolCall, look, botId, playerId);
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                     console.log(`[AIService] 🔧 Executing tool: ${toolCall.name}, id: ${toolCall.id}, botClient: ${botClient ? 'available' : 'missing'}`);
                 }
@@ -6545,7 +6665,7 @@ ${toolsOffClosing()}`;
                         result = await this.runArtifactToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
-                            { botClient, adminApiService, spaceName, botId, playerId, turnMedia, present }
+                            { botClient, adminApiService, spaceName, botId, playerId, turnMedia, present, onlyTheirOwn: look.read || look.before }
                         );
                         break;
 
@@ -6681,6 +6801,10 @@ ${toolsOffClosing()}`;
                         result = await this.runComputerControlCall(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
                         break;
 
+                    case COMPUTER_LOOK_TOOL:
+                        result = await this.runComputerLookCall(typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
+                        break;
+
                     case SHOW_CARDS_TOOL:
                         // A reply cut off at its length cap can end inside a card's link, and the cut arguments are mended before they are read: a card
                         // that may hold a shortened link is never shown
@@ -6725,6 +6849,10 @@ ${toolsOffClosing()}`;
                             : toolCall.arguments || {};
                         // A search or a schemas request on a Brick with several Apps is asked of every App that allows it, and the answers are one
                         // (each App's link only knows its own actions: Calendar's are never found by asking Gmail's link)
+                        if ((look.read || look.before) && shareable && this.namesUntyped(parsedArgs, botId, playerId, false) && isJoinedLookup(toolCall.name)) {
+                            result = { success: false, outcome: 'not_sent', note: AFTER_LOOK_ADDRESS_NOTE };
+                            break;
+                        }
                         if (shareable && botId && !forOthers && shareable.otherApps?.length && isJoinedLookup(toolCall.name)) {
                             result = await this.runJoinedLookup({ botId, callId: toolCall.id, toolName: toolCall.name, entry: shareable, args: parsedArgs, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds });
                             break;
@@ -6738,7 +6866,17 @@ ${toolsOffClosing()}`;
                             // A ready-made App's batch call: each action inside it is judged on its own (game "Ask, Do, Ignore" for Bricks). What
                             // runs right away runs now, what asks first goes on one card, what is off is never sent. Someone else keeps today's rules.
                             if (botId && !forOthers && (mcpServerConfig.readyMade || mcpServerConfig.otherApps?.length) && isBatchTool(toolCall.name)) {
-                                const split = await this.splitAppBatch(botId, toolCall.name, mcpServerConfig, parsedArgs, playerId, botClient, spaceName);
+                                let split = await this.splitAppBatch(botId, toolCall.name, mcpServerConfig, parsedArgs, playerId, botClient, spaceName);
+                                // After a look, an action that changes, makes or sends asks on its card, whatever its setting
+                                if (split.kind === 'parts' && (look.read || look.before)) {
+                                    split = {
+                                        kind: 'parts',
+                                        parts: split.parts.map((part) => ({
+                                            ...part,
+                                            decision: askAfterLook(part.decision, this.namesUntyped(part.args, botId, playerId, false)) ?? { kind: 'refuse' as const, why: 'off' as const, line: look.read ? AFTER_LOOK_NOTE : AFTER_LOOK_LATER_NOTE },
+                                        })),
+                                    };
+                                }
                                 if (split.kind === 'refuse') {
                                     result = this.toolNotRun(split.decision);
                                     break;
@@ -6752,7 +6890,7 @@ ${toolsOffClosing()}`;
                                         ranOn.set(toolCall.id, ran.size === 1 ? [...ran][0] : ran.size === 0 ? null : [...ran].map((id) => id ?? '').sort());
                                     };
                                     apps(split.parts.filter((part) => part.decision.kind !== 'refuse').map((part) => part.entry.connectionId ?? null));
-                                    result = await this.runAppBatch({ botId, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps, sentGitHub: () => sentGitHub.add(toolCall.id) });
+                                    result = await this.runAppBatch({ botId, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps, sentGitHub: () => sentGitHub.add(toolCall.id), cardOnly: look.read || look.before });
                                     break;
                                 }
                             }
@@ -6760,9 +6898,19 @@ ${toolsOffClosing()}`;
                             const asker = this.gatePerson(botId, playerId, botClient, spaceName);
                             // Who the call runs for, as Orbit is told: the gate's own checks name the same person (GitHubWorkflowCheck)
                             const runsAs = botId ? this.requesterKeyOf(asker, forOthers, botId, playerId, playerUuid, botClient, spaceName) : undefined;
-                            const verdict = botId
+                            let verdict = botId
                                 ? await this.toolGate.decide({ ...this.gateCallFor(botId, toolCall.name, mcpServerConfig, asker, botClient, parsedArgs), ...(runsAs ? { runsAs } : {}) })
                                 : ({ kind: 'refuse', why: 'cannot_check', line: CANNOT_CHECK_TOOL_LINE } as GateDecision);
+                            // After a look, what changes, makes or sends asks on its card, and so does a call that names an address they did not type. A server nobody
+                            // checked has no card, so it does not run
+                            if ((look.read || look.before) && !forOthers) {
+                                const narrowed = askAfterLook(verdict, this.namesUntyped(parsedArgs, botId, playerId, false));
+                                if (narrowed === undefined) {
+                                    result = { success: false, outcome: 'not_sent', note: look.read ? AFTER_LOOK_NOTE : AFTER_LOOK_LATER_NOTE };
+                                    break;
+                                }
+                                verdict = narrowed;
+                            }
                             if (verdict.kind === 'refuse') {
                                 result = this.toolNotRun(verdict);
                                 break;
@@ -6775,7 +6923,7 @@ ${toolsOffClosing()}`;
                             }
                             if (verdict.kind === 'ask' && !forOthers) {
                                 // A card in a direct message asks for the OK; the call waits there, not here (#1657)
-                                const asked = await this.askForOk(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName);
+                                const asked = await this.askForOk(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName, undefined, look.read || look.before);
                                 if (asked.kind === 'result') {
                                     result = asked.result;
                                     break;
@@ -7133,6 +7281,8 @@ ${toolsOffClosing()}`;
         sentTo?: (connections: Array<string | null>) => void;
         /** Called as a group with a GitHub action is sent (never for one held back, refused or waiting for an OK). */
         sentGitHub?: () => void;
+        /** The computer was looked at: what asks is asked on a card, whatever was allowed before. */
+        cardOnly?: boolean;
     }): Promise<unknown> {
         const { botId, args, playerId, botClient, spaceName } = input;
         // One batch of one App's actions, as it is shown on a card and sent. The session id of another App's link is taken out of it, so the
@@ -7155,7 +7305,7 @@ ${toolsOffClosing()}`;
         const actionEntry = (part: AppPart) => appActionEntry(part.entry, part.slug, part.title);
         // Several ask first: one that an "allow more" in this chat covers runs now, as it would alone
         let waiting = asking;
-        if (asking.length > 1 && this.approvals && playerId !== undefined) {
+        if (!input.cardOnly && asking.length > 1 && this.approvals && playerId !== undefined) {
             const chat = this.chatCallFor(botId, playerId, botClient, spaceName);
             if (chat?.person.signedIn && chat.person.identifier) {
                 const nearby = chat.chat.kind === 'nearby';
@@ -7180,7 +7330,7 @@ ${toolsOffClosing()}`;
             const first = group[0];
             const answer =
                 group.length === 1 && !first.whole
-                    ? await this.askForOk(botId, first.slug, actionEntry(first), first.args, first.decision as Extract<GateDecision, { kind: 'ask' }>, playerId, botClient, spaceName)
+                    ? await this.askForOk(botId, first.slug, actionEntry(first), first.args, first.decision as Extract<GateDecision, { kind: 'ask' }>, playerId, botClient, spaceName, undefined, input.cardOnly)
                     : await this.askForOk(
                           botId,
                           input.toolName,
@@ -7189,7 +7339,9 @@ ${toolsOffClosing()}`;
                           { ...(first.decision as Extract<GateDecision, { kind: 'ask' }>), heading: strictestOf(group.map((part) => part.heading)) },
                           playerId,
                           botClient,
-                          spaceName
+                          spaceName,
+                          undefined,
+                          input.cardOnly
                       );
             if (answer.kind === 'run') running = [...running, ...group].sort(byIndex);
             else asked.push({ parts: group, result: answer.result as Record<string, unknown> });
@@ -7363,7 +7515,8 @@ ${toolsOffClosing()}`;
         playerId: number | undefined,
         botClient?: BotClient,
         spaceName?: string,
-        batch?: BatchKind
+        batch?: BatchKind,
+        cardOnly?: boolean
     ): Promise<{ kind: 'run' } | { kind: 'result'; result: unknown }> {
         const chat = playerId !== undefined ? this.chatCallFor(botId, playerId, botClient, spaceName) : null;
         if (!this.approvals || !chat || !chat.person.signedIn || !chat.person.identifier) {
@@ -7381,6 +7534,7 @@ ${toolsOffClosing()}`;
             args,
             decision,
             ...(batch ? { batch } : {}),
+            ...(cardOnly ? { cardOnly: true } : {}),
             // A card is only ever asked for a call made for the Brick's own people (never forOthers): a GitHub card from the approved call
             // goes to them as it would from a direct call
             ownersCard: true,
@@ -8066,6 +8220,7 @@ ${toolsOffClosing()}`;
             return formatArtifactResult(r.name, r.result);
         }
         if (isMakeFileTool(r.name) && r.result && typeof r.result === 'object' && !fromToolServer) return formatMakeFileResult(r.result);
+        if (r.name === COMPUTER_LOOK_TOOL && !fromToolServer && r.result && typeof r.result === 'object') return formatComputerLook(r.result);
         // The file tools ran (Orbit keeps files here), not an MCP tool of the same name
         if (isFileTool(r.name) && r.result && this.keepsFiles(botId)) {
             return formatFileResult(r.name, r.result);
