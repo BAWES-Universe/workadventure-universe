@@ -167,10 +167,10 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     // The model's own message can be longer than a chat message holds; it was cut when its finish was read
     const cut = typeof args.message === 'string' && hideSecrets(args.message).trim().length > MESSAGE_MAX;
     // The things as whole lines under the words, for a message cut short, and which of them went in
-    const withLines = (words: string, max = MESSAGE_MAX): { words: string; at: number[] } => {
+    const withLines = (words: string, max = MESSAGE_MAX, from = said): { words: string; at: number[] } => {
         const lines: string[] = [];
         const at: number[] = [];
-        for (const [index, text] of said.entries()) {
+        for (const [index, text] of from.entries()) {
             if (!text) continue;
             if ([...lines, text].join('\n').length > MESSAGE_MAX / 2) break;
             lines.push(text);
@@ -179,7 +179,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         const under = lines.join('\n');
         if (!under) return { words, at };
         const whole = hideSecrets(`${words.slice(0, max - under.length - 1)}\n${under}`).slice(0, max);
-        return { words: whole, at: at.filter((index) => whole.includes(said[index])) };
+        return { words: whole, at: at.filter((index) => whole.includes(from[index])) };
     };
     // What was cut off may have carried news: it is no complete look, whatever was listed
     if (cut) records.complete = false;
@@ -246,8 +246,9 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     while (rebuild && fit > 0 && message.length > MESSAGE_MAX) message = compose(--fit);
     // Which of the new things the message carries: those are told
     let at = untold ? [] : raised.map((_, index) => index).slice(0, rebuild ? fit : raised.length);
-    // What the cut words of a watch lost is written under them now, as far as it fits
-    if (untold && run.kind === 'watch') ({ words: message, at } = withLines(message));
+    // What the cut words of a watch lost is written under them now, as far as it fits. A watch that has spoken before lists a thing with no
+    // words of its own too, so it never says the same long message over and over
+    if (untold && run.kind === 'watch') ({ words: message, at } = withLines(message, MESSAGE_MAX, spokeBefore ? said.map((text, index) => text || changed[index]) : said));
     const carried = at.map((index) => raised[index]);
     if (carried.length < raised.length) {
         records.raised = carried;

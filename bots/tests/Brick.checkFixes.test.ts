@@ -266,7 +266,7 @@ describe('a long message', () => {
         expect(result.more).toBe(true);
     });
 
-    it('keeps a watch on while a cut message could carry none of its new things, also after it has spoken', async () => {
+    it('keeps a watch on when a cut message could carry none of its new things, and lists them the next time, so it never repeats for good', async () => {
         const bare = Array.from({ length: 6 }, (_one, index) => thing(`shp_1000${index}`, 'seen'));
         const all = { shipments: bare.map((row) => ({ id: row.ref })) };
         const finish = [tell(words(2000), bare), tell(words(2000), bare)];
@@ -275,8 +275,10 @@ describe('a long message', () => {
         expect(first.more).toBe(true);
         const history = { lastRun: { at: '2026-12-07T07:00:00.000Z', outcome: 'partial' as const, complete: false }, lastMessage: { at: '2026-12-07T08:00:00.000Z', result: 'x' } };
         const again = said((await ends(all, finish, { history })).outcome);
-        expect(again.records?.raised).toEqual([]);
-        expect(again.more).toBe(true);
+        expect(again.records?.raised.map((one) => one.ref)).toEqual(bare.map((one) => one.ref));
+        expect(again.message.endsWith('\nNew item · seen')).toBe(true);
+        expect(again.message.length).toBeLessThanOrEqual(1200);
+        expect(again).not.toHaveProperty('more');
     });
 
     it('keeps a watch on one more time when its cut message named nothing, and no longer', async () => {
