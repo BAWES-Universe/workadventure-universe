@@ -13,7 +13,7 @@ import { withNearbySteps } from './NearbySteps';
 import type { AdminApiService } from '../server/AdminApiService';
 import type { ToolCallsSettingStore } from '../server/ToolCallsSettingStore';
 import type { ConversationStorage } from '../memory/ConversationStorage';
-import type { ConversationMemory } from '../memory/ConversationMemory';
+import { ConversationMemory } from '../memory/ConversationMemory';
 import { copyHeard, namedOthers, viewFor, type Heard } from '../memory/Heard';
 import type { ResponseProcessor, ProcessedResponse } from '../ai/ResponseProcessor';
 import { parseEmotionsFromResponse, appendStreamedChunk, detectEmotionPrefixAtEnd } from '../ai/EmotionParser';
@@ -122,6 +122,19 @@ const FACING_DIRECTION: Record<BotFacing, PositionMessage_Direction> = {
     right: PositionMessage_Direction.RIGHT,
     up: PositionMessage_Direction.UP,
 };
+
+/** The same stream, each step of it taken inside the turn. */
+async function* eachInTurn<T>(source: AsyncGenerator<T>, inTurn: <R>(work: () => R) => R): AsyncGenerator<T> {
+    try {
+        for (;;) {
+            const step = await inTurn(() => source.next());
+            if (step.done) return;
+            yield step.value;
+        }
+    } finally {
+        await inTurn(() => source.return(undefined));
+    }
+}
 
 /** How many bots' last "Show app use" value one server keeps. */
 const MAX_TOOL_CALLS_SETTINGS = 500;
@@ -350,6 +363,26 @@ export abstract class BaseBehavior {
      */
     setConversationMemory(memory: ConversationMemory): void {
         this.conversationMemory = memory;
+    }
+
+    /** Runs work as this person's turn (ConversationMemory.turnOf). Undefined when there is no memory to hold it to. */
+    turnOf(playerId: number): (<T>(work: () => T) => T) | undefined {
+        const botId = this.bot?.getBotId?.();
+        return botId ? this.conversationMemory?.turnOf?.(botId, playerId) : undefined;
+    }
+
+    /**
+     * The connection ended (BotClient.leaveMemory): the numbers it alone held are let go, what waited its turn is dropped,
+     * and nothing more of this behaviour's goes into the shared memory.
+     */
+    leaveMemory(numbers: number[]): void {
+        for (const state of this.activeConversations?.values() ?? []) {
+            state.messageQueue = [];
+            state.pendingAnswers = [];
+        }
+        const botId = this.bot?.getBotId();
+        if (botId) for (const playerId of numbers) this.conversationMemory?.release?.(botId, playerId);
+        this.setConversationMemory(new ConversationMemory());
     }
     
     /**
@@ -1669,13 +1702,16 @@ export abstract class BaseBehavior {
         playerId: number,
         abortSignal?: AbortSignal
     ): AsyncGenerator<AIStreamChunk> {
-        return withNearbySteps(stream, {
+        const steps = withNearbySteps(stream, {
             shouldShow: () => this.shouldShowToolCalls(botId),
             send: (responseId, text, isFinal, field) =>
                 this.bot?.sendStreamMessage(spaceName, responseId, '', isFinal, text, false, undefined, false, JSON.stringify(field)),
             newResponseId: () => `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`,
             aborted: () => abortSignal?.aborted === true,
         });
+        // Every step of the reply is the person's turn: whatever the AI keeps while making it is kept for them
+        const inTurn = this.conversationMemory?.turnOf?.(botId, playerId);
+        return inTurn ? eachInTurn(steps, inTurn) : steps;
     }
 
     /**
@@ -2154,6 +2190,9 @@ export abstract class BaseBehavior {
             convState.pendingUpdateMessage = undefined;
         }
 
+        // The connection that heard this line has ended: no reply could reach them
+        if (ConversationMemory.turnIsOver()) return 'cancelled';
+
         this.startGeneration(senderId, spaceName, originalMessage);
         const started = this.activeConversations.get(senderId);
         if (started) started.heardAt = heardAt;
@@ -2245,19 +2284,21 @@ export abstract class BaseBehavior {
 
         const botId = this.bot?.getBotId() || '';
         this.bot?.startTyping(state.spaceName);
-        void this.safeGenerateResponse(
-            state.spaceName,
-            senderId,
-            queued.originalMessage,
-            queued.message,
-            botId,
-            (signal, images) => this.generateAIResponseStream(state.spaceName, senderId, queued.message, botId, signal, images),
-            queued.url,
-            queued.mediaType,
-            queued.mimeType,
-            queued.galleryUrls,
-            queued.timestamp,
-            queued.heard ?? [undefined]
+        void ConversationMemory.outsideTurns(() =>
+            this.safeGenerateResponse(
+                state.spaceName,
+                senderId,
+                queued.originalMessage,
+                queued.message,
+                botId,
+                (signal, images) => this.generateAIResponseStream(state.spaceName, senderId, queued.message, botId, signal, images),
+                queued.url,
+                queued.mediaType,
+                queued.mimeType,
+                queued.galleryUrls,
+                queued.timestamp,
+                queued.heard ?? [undefined]
+            )
         );
     }
 
