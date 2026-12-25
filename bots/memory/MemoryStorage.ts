@@ -8,6 +8,7 @@
 import type { BotPlayerMemory } from './ConversationMemory';
 import axios from 'axios';
 import { parseForgetNotice, parseItemForgets, type ItemForgetHandler, type MemoryForgetHandler } from './ForgetNotice';
+import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
 export type { MemoryForgetNotice, MemoryForgetHandler, ItemForgetNotice, ItemForgetHandler } from './ForgetNotice';
 
@@ -115,24 +116,28 @@ export class MemoryStorage {
     /**
      * Save memories for a bot
      * @param saveType - "immediate" for emotion-only updates, "periodic" for full memory saves
+     * @param stands - asked before every try: false once what is being saved was forgotten, and it is not sent
+     * @returns true only when Orbit took the save
      */
-    async saveMemories(botId: string, memories: BotPlayerMemory[], saveType: 'immediate' | 'periodic' = 'periodic'): Promise<void> {
+    async saveMemories(botId: string, memories: BotPlayerMemory[], saveType: 'immediate' | 'periodic' = 'periodic', stands?: () => boolean): Promise<boolean> {
         if (!this.isConfigured() || memories.length === 0) {
-            return;
+            return false;
         }
 
         if (!botId) {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.warn('[MemoryStorage] botId is required');
             }
-            return;
+            return false;
         }
 
         const authToken = this.botServiceToken;
-        if (!authToken) return;
+        if (!authToken) return false;
 
         let retries = 0;
         while (retries < this.maxRetries) {
+            // A Forget dropped and reported while this waited to try again: Orbit would take what is sent now for new
+            if (stands && !stands()) return false;
             try {
                 const serializedMemories = memories.map(mem => this.serializeMemory(mem));
                 
@@ -161,12 +166,15 @@ export class MemoryStorage {
                         headers: {
                             Authorization: `Bearer ${authToken}`,
                             'Content-Type': 'application/json',
+                            ...SAVED_IDS_HEADERS,
                         },
                     }
                 );
-                this.applyForgetNotice(botId, response?.data?.forget);
-                this.applyItemForgets(botId, response?.data?.forgetItems);
-                return; // Success
+                // Only Orbit's own answer counts: a proxy's page with a 200 stored nothing
+                if (response?.data?.status !== 'saved') throw new Error(`Not an answer to a save (status ${response?.status})`);
+                this.applyForgetNotice(botId, response.data.forget);
+                this.applyItemForgets(botId, response.data.forgetItems);
+                return true;
             } catch (error: any) {
                 retries++;
                 if (retries >= this.maxRetries) {
@@ -181,6 +189,7 @@ export class MemoryStorage {
                 }
             }
         }
+        return false;
     }
 
     /**
@@ -301,6 +310,7 @@ export class MemoryStorage {
             const response = await axios.get(url, {
                 headers: {
                     Authorization: `Bearer ${authToken}`,
+                    ...SAVED_IDS_HEADERS,
                 },
             });
 
@@ -348,8 +358,8 @@ export class MemoryStorage {
      * Save a single memory update (for immediate persistence)
      * @param saveType - "immediate" for emotion-only updates, "periodic" for full memory saves
      */
-    async saveMemory(botId: string, memory: BotPlayerMemory, saveType: 'immediate' | 'periodic' = 'periodic'): Promise<void> {
-        await this.saveMemories(botId, [memory], saveType);
+    async saveMemory(botId: string, memory: BotPlayerMemory, saveType: 'immediate' | 'periodic' = 'periodic', stands?: () => boolean): Promise<boolean> {
+        return this.saveMemories(botId, [memory], saveType, stands);
     }
 
     /**

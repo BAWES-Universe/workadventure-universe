@@ -7,6 +7,7 @@ import { MapStorageService } from "@workadventure/messages/src/ts-proto-generate
 import passport from "passport";
 import bodyParser from "body-parser";
 import { setErrorHandler } from "@workadventure/shared-utils/src/ErrorHandler";
+import { withoutCredentials } from "@workadventure/shared-utils/src/Sentry/withoutCredentials";
 import { mapStorageServer } from "./MapStorageServer";
 import { mapsManager } from "./MapsManager";
 import { noStoreOnError, noStoreWhenNotServed, proxyFiles } from "./FileFetcher/FileFetcher";
@@ -34,6 +35,10 @@ if (SENTRY_DSN != undefined) {
             environment: SENTRY_ENVIRONMENT,
             tracesSampleRate: SENTRY_TRACES_SAMPLE_RATE,
             attachStacktrace: true,
+            // Console lines are not kept as breadcrumbs: they travel with every error and can hold what should not
+            beforeBreadcrumb: (breadcrumb) => (breadcrumb.category === "console" ? null : breadcrumb),
+            beforeSend: withoutCredentials,
+            beforeSendTransaction: withoutCredentials,
         };
 
         Sentry.init(sentryOptions);
@@ -138,7 +143,12 @@ new PingController(app);
 app.get(
     ["/private/files/{*splat}", "/private/sounds/{*splat}"],
     (req, res, next) => {
-        Promise.resolve(verifyJWT(req, res, next)).catch(next);
+        Promise.resolve(
+            verifyJWT(req, res, (error?: unknown) => {
+                if (!error) res.locals.mapTokenChecked = true;
+                next(error);
+            })
+        ).catch(next);
     },
     proxyFiles(fileSystem)
 );
