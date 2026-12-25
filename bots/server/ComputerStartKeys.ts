@@ -55,7 +55,9 @@ export interface StoredStartKey {
 /** A payload as it is read back: only one of the shape `runComputerTool` sends, with nothing else in it. */
 export function startPayloadOf(raw: unknown): StoredStartPayload | undefined {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
-    const one = raw as Record<string, unknown>;
+    const stored = raw as Record<string, unknown>;
+    // A record with a file keeps its title under another name (`asStored`)
+    const one = stored.title === undefined && stored.files !== undefined ? { ...stored, title: stored.fileTitle } : stored;
     if (typeof one.title !== 'string' || one.title === '' || one.title.length > 1000) return undefined;
     const out: StoredStartPayload = { title: one.title };
     if (one.brief !== undefined) {
@@ -88,6 +90,16 @@ export function startPayloadOf(raw: unknown): StoredStartPayload | undefined {
     }
     if (one.checked === true) out.checked = true;
     return out;
+}
+
+/**
+ * A payload as it is written. One with a file keeps its title as `fileTitle`, so a server from before files (after a roll back) finds no words it can read in the record: it only
+ * looks the key up and never sends the start again without the file.
+ */
+function asStored(payload: StoredStartPayload): object {
+    if (!payload.files) return payload;
+    const { title, ...rest } = payload;
+    return { fileTitle: title, ...rest };
 }
 
 /** What `runComputerTool` asks of the place the keys are kept. Every call answers or fails within a short time and never throws to its caller. */
@@ -211,7 +223,7 @@ export class RedisStartKeys implements StartKeyStore {
             const held = await this.within(
                 this.client().eval(CLAIM_START_KEY, {
                     keys: [startKeyNameOf(scope), startKeyPeerNameOf(scope)],
-                    arguments: [JSON.stringify({ key: entry.key, at: entry.at, ...(entry.payload ? { payload: entry.payload } : {}) }), String(Math.max(1000, Math.round(keepMs))), String(oldestGood)],
+                    arguments: [JSON.stringify({ key: entry.key, at: entry.at, ...(entry.payload ? { payload: asStored(entry.payload) } : {}) }), String(Math.max(1000, Math.round(keepMs))), String(oldestGood)],
                 })
             );
             // The answer is the entry and whether this call stored it; a bare string (an older script, a fake) says only the entry
