@@ -367,6 +367,8 @@ export interface MadeBrick {
 }
 
 const MADE_MAX = 5;
+/** A personality longer than this never rides a chat message. */
+const PERSONALITY_MAX = 20_000;
 const text = (value: unknown, max: number): string =>
     typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
 
@@ -389,6 +391,53 @@ export function readBrickMade(sender: string | null | undefined, content: Record
         });
     }
     return made;
+}
+
+/** On a Brick's answer: what it changed about itself because its owner asked in the chat, for the card with Undo. */
+export const BRICK_CHANGED_KEY = "universe.brick_changed";
+
+/** One part of a Brick as it was and as it is now. */
+export interface ChangedPart {
+    before: string | null;
+    after: string;
+}
+
+export interface BrickChanged {
+    botId: string;
+    name?: ChangedPart;
+    look?: ChangedPart;
+    /** `long`: it changed, but the words are too long to carry in a message, so the card cannot put them back. */
+    personality?: ChangedPart | { long: true };
+}
+
+function changedPart(value: unknown, max: number): ChangedPart | undefined {
+    if (!value || typeof value !== "object") return undefined;
+    const { before, after } = value as Record<string, unknown>;
+    if (typeof after !== "string" || !after || after.length > max) return undefined;
+    return { before: typeof before === "string" && before.length <= max ? before : null, after };
+}
+
+/** What a bot's message says it changed about itself; nothing for anyone else's message or anything malformed. */
+export function readBrickChanged(
+    sender: string | null | undefined,
+    content: Record<string, unknown>
+): BrickChanged | undefined {
+    const botId = botIdFromChatId(sender);
+    const value = content[BRICK_CHANGED_KEY];
+    if (botId === undefined || content.msgtype !== "m.text" || !value || typeof value !== "object") return undefined;
+    const { name, look, personality } = value as Record<string, unknown>;
+    const changed: BrickChanged = { botId };
+    const namePart = changedPart(name, NAME_MAX * 3);
+    if (namePart?.before) changed.name = namePart;
+    const lookPart = changedPart(look, NAME_MAX * 3);
+    if (lookPart) changed.look = lookPart;
+    if (personality && typeof personality === "object" && (personality as { long?: unknown }).long === true) {
+        changed.personality = { long: true };
+    } else {
+        const part = changedPart(personality, PERSONALITY_MAX);
+        if (part) changed.personality = part;
+    }
+    return changed.name || changed.look || changed.personality ? changed : undefined;
 }
 
 /** A Brick's suggestion as the card shows it and as "Make it" sends it back. */
