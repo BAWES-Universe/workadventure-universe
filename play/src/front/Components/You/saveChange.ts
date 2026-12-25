@@ -18,14 +18,14 @@ interface Change {
 
 /**
  * Shows the change to the others here and on the player's own screen. False when the server could not.
- * keepName: asked once the answer is in, whether the device may still keep a new name (see deviceUser).
+ * stillTheirs: asked once the answer is in, whether the device may still keep the change (see samePersonAsNow).
  */
-async function show(change: Change, keepName: () => boolean = () => true): Promise<boolean> {
+async function show(change: Change, stillTheirs: () => boolean = () => true): Promise<boolean> {
     try {
         const scene = gameManager.getCurrentGameScene();
         const shown = await scene.connection?.changeAppearance(change);
         if (!shown) return false;
-        scene.applyOwnAppearance(change, shown, keepName());
+        scene.applyOwnAppearance(change, shown, stillTheirs());
         return true;
     } catch (error) {
         console.warn("The change could not be shown to the room", error);
@@ -33,14 +33,18 @@ async function show(change: Change, keepName: () => boolean = () => true): Promi
     }
 }
 
-/** Whose name the device would mark it as: another tab can sign someone else in while a change is on its way. */
-function deviceUser(): string | undefined {
-    return localUserStore.getLocalUser()?.uuid;
+/**
+ * Asks later whether the same person is still here: a sign-out, or a sign-in in another tab, can come while a change is
+ * on its way. Read from the device, which is what the tabs share.
+ */
+function samePersonAsNow(): () => boolean {
+    const who = () => `${localUserStore.getLocalUser()?.uuid} ${localUserStore.storedTokenIsAccounts()}`;
+    const before = who();
+    return () => who() === before;
 }
 
 export async function changeName(name: string): Promise<ChangeOutcome> {
-    const changedBy = deviceUser();
-    const stillTheirs = () => deviceUser() === changedBy;
+    const stillTheirs = samePersonAsNow();
     const saved = await connectionManager.saveAccountName(name);
     if (saved === "failed") return "failed";
     if (await show({ name }, stillTheirs)) return "saved";
@@ -66,9 +70,10 @@ export async function changeAvatar(textureIds: string[]): Promise<ChangeOutcome>
 }
 
 export async function changeCompanion(textureId: string | null): Promise<ChangeOutcome> {
+    const stillTheirs = samePersonAsNow();
     const saved = await connectionManager.saveCompanionTexture(textureId);
     if (saved !== "saved") return saved;
-    if (await show({ companionTextureId: textureId ?? "" })) return "saved";
+    if (await show({ companionTextureId: textureId ?? "" }, stillTheirs)) return "saved";
     if (!hasAccountToSaveTo()) return "failed";
     // For this page only: the account has it, and the device's own copy would stay for whoever uses it next
     gameManager.setCompanionTextureId(textureId);

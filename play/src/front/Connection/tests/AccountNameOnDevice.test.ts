@@ -162,8 +162,21 @@ describe("signing out", () => {
 
         mocks.me.mockResolvedValue(meAnswer("Khalid"));
         await openTheGame();
+        localUserStore.setCompanionTextureId("account-cat");
         connectionManager.logout();
         expect(localUserStore.getCompanionTextureId()).toBeNull();
+    });
+
+    it("gives the device back the companion the guest had before signing in", async () => {
+        // A guest again: the page forgets the account of the test before
+        (localUserStore as unknown as { jwt: unknown }).jwt = undefined;
+        localUserStore.setCompanionTextureId("dog1");
+        connectionManager.loadOpenIDScreen(true);
+        mocks.me.mockResolvedValue(meAnswer("Khalid"));
+        await openTheGame();
+        localUserStore.setCompanionTextureId("account-cat");
+        connectionManager.logout();
+        expect(localUserStore.getCompanionTextureId()).toBe("dog1");
     });
 
     it("keeps a guest's own name when a guest is logged out (a refused token)", () => {

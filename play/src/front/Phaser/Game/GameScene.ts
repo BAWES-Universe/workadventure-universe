@@ -1796,14 +1796,14 @@ export class GameScene extends DirtyScene {
             characterTextures: WokaTextureDescriptionInterface[];
             companionTexture: CompanionTextureDescriptionInterface | undefined;
         },
-        keepNameOnDevice = true
+        keepOnDevice = true
     ): void {
         if (change.name !== undefined) {
             this.playerName = shown.name;
             this.CurrentPlayer.changeName(shown.name);
             gameManager.setPlayerName(shown.name);
             // Also kept on this device, signed in or not: a device that kept an older name showed it again (#1192).
-            if (keepNameOnDevice) localUserStore.setName(shown.name, localUserStore.isLogged());
+            if (keepOnDevice) localUserStore.setName(shown.name, localUserStore.isLogged());
         }
         if (change.characterTextureIds) {
             gameManager.setCharacterTextureIds(change.characterTextureIds);
@@ -1813,7 +1813,7 @@ export class GameScene extends DirtyScene {
         }
         if (change.companionTextureId !== undefined) {
             const companionTextureId = change.companionTextureId || null;
-            localUserStore.setCompanionTextureId(companionTextureId);
+            if (keepOnDevice) localUserStore.setCompanionTextureId(companionTextureId);
             gameManager.setCompanionTextureId(companionTextureId);
             this.CurrentPlayer.changeCompanion(
                 shown.companionTexture

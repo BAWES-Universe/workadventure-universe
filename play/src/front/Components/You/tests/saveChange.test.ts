@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
     setName: vi.fn(),
     keepCompanion: vi.fn(),
     getLocalUser: vi.fn(),
+    storedTokenIsAccounts: vi.fn(),
     setPlayerName: vi.fn(),
     setCharacterTextureIds: vi.fn(),
     setCompanionTextureId: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock("../../../Connection/LocalUserStore", () => ({
         setName: mocks.setName,
         setCompanionTextureId: mocks.keepCompanion,
         getLocalUser: mocks.getLocalUser,
+        storedTokenIsAccounts: mocks.storedTokenIsAccounts,
     },
 }));
 vi.mock("../../../Connection/Capabilities", () => ({ hasCapability: () => "v1" }));
@@ -56,6 +58,7 @@ describe("saving a change made in the room", () => {
         mocks.changeAppearance.mockResolvedValue(shown);
         mocks.isLogged.mockReturnValue(true);
         mocks.getLocalUser.mockReturnValue({ uuid: "me" });
+        mocks.storedTokenIsAccounts.mockReturnValue(true);
     });
 
     it("shows the others only what was saved, then puts it on your own screen", async () => {
@@ -115,6 +118,15 @@ describe("saving a change made in the room", () => {
         });
         expect(await changeName("Sara")).toBe("notShown");
         expect(mocks.setName).not.toHaveBeenCalled();
+    });
+
+    it("keeps nothing on the device when you signed out before the room answered", async () => {
+        mocks.changeAppearance.mockImplementation(() => {
+            mocks.storedTokenIsAccounts.mockReturnValue(false);
+            return Promise.resolve(shown);
+        });
+        expect(await changeCompanion("dog1")).toBe("saved");
+        expect(mocks.applyOwnAppearance).toHaveBeenCalledWith({ companionTextureId: "dog1" }, shown, false);
     });
 
     it("tells a guest nothing changed when the room could not be told: they have nothing saved", async () => {

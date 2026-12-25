@@ -165,6 +165,7 @@ class ConnectionManager {
     public loadOpenIDScreen(manuallyTriggered: boolean, providerId?: string, providerScopes?: string[]): URL | null {
         // A guest's name is kept aside too, for when they sign out again (not an account's: see backupGuestName).
         localUserStore.backupGuestName();
+        localUserStore.backupGuestCompanion();
         // A guest's own id goes with them to the sign-in, so their visits can join the account (#1430).
         localUserStore.keepGuestTokenAside();
         localUserStore.setAuthToken(null);
@@ -214,6 +215,7 @@ class ConnectionManager {
      */
     public goToSignIn(): void {
         localUserStore.backupGuestName();
+        localUserStore.backupGuestCompanion();
         // The guest's token stays in place here, but the account's token replaces it on the way back: keep it aside (#1430).
         localUserStore.keepGuestTokenAside();
         if (!ENABLE_OPENID || !this._currentRoom) {
@@ -240,8 +242,8 @@ class ConnectionManager {
         localUserStore.setAuthToken(null);
         // The device kept the account's name: the next guest here gets their own back, or none, not this one (#1192).
         localUserStore.restoreGuestName(wasSignedIn);
-        // Nor the account's companion: the account has it, and the next person here would walk off with it.
-        if (wasSignedIn) localUserStore.setCompanionTextureId(null);
+        // Nor the account's companion: the guest's own comes back, or none.
+        if (wasSignedIn) localUserStore.restoreGuestCompanion();
         //user logout, set connected store for menu at false (actually don't do it because we are going to redirect and
         // it shortly displays the "sign in" button before redirect happens)
         //userIsConnected.set(false);
