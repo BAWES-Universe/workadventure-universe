@@ -217,7 +217,12 @@ export async function publishArtifact(
     chat: ArtifactChat | undefined
 ): Promise<OpenedArtifact["artifact"]> {
     return (
-        await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/publish`, { chat, version })
+        await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/publish`, {
+            chat,
+            version,
+            // The publish counts on the owner's own day
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        })
     ).artifact;
 }
 

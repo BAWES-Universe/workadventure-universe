@@ -18,6 +18,9 @@
     export let tab: (typeof tabs)[number] = "yours";
     export let savedExpanded = false;
     let me: Personal | undefined;
+    // Library is for a team's members only. Until the server has said so for this opening it is not offered at all (a visitor, a
+    // person with no team, an answer that failed or has not come yet), and it is gone once the server says they are in none.
+    let access: "unknown" | "member" | "none" = "unknown";
     let error = false;
     let starting = false;
     let chatError = false;
@@ -34,20 +37,30 @@
     const drafts = new Map<string, Draft>();
 
     $: words = wordsFor($locale);
-    $: hasTeam = signedIn && !!me?.teams.length;
-    // A failed reload keeps the last good view, so only an error with nothing to show sends the person elsewhere.
-    $: if (visible && tab === "library" && (!signedIn || (error && !me) || (me && !hasTeam))) tab = "yours";
     $: last = $list.artifacts[0];
     $: days = byDate(me?.days ?? []);
     $: selected = days.get(dayKey);
     $: weekly = me?.week.filter((key) => days.has(key)) ?? [];
+    // First: closing the window forgets who the person is for Library, and the two lines after it must see that in the same turn.
     $: if (visible) void refresh();
     else clear();
+    $: shown = tabs.filter(
+        (name) => (name !== "discover" || $$slots.discover) && (name !== "library" || access === "member")
+    );
+    $: if (access === "none" && tab === "library") leaveLibrary();
+
+    function leaveLibrary() {
+        tab = "yours";
+        dayKey = "";
+        profile = false;
+        share = undefined;
+    }
 
     function clear() {
         request++;
-        // Unsaved writing keeps the view it is written in, unless the person signed out.
+        // Unsaved writing keeps the view it is written in, unless the person signed out. Library is asked about afresh.
         if (!draft || !localUserStore.isLogged()) me = undefined;
+        access = "unknown";
         share = undefined;
         clearTimeout(timer);
         if (!localUserStore.isLogged()) drafts.clear();
@@ -63,6 +76,8 @@
         draft = value;
     }
 
+    // A reload keeps the last view, Library included, while it runs and if it fails: nothing half done is lost. Closing the
+    // window forgets the answer, and an answer that says they are in no team takes Library away.
     async function refresh() {
         clearTimeout(timer);
         const turn = ++request;
@@ -70,6 +85,7 @@
         error = false;
         if (!signedIn) {
             clear();
+            access = "none";
             return;
         }
         const now = new Date();
@@ -81,10 +97,16 @@
         }, midnight.getTime() - now.getTime());
         try {
             const result = await loadPersonal();
-            if (turn === request) me = result;
+            if (turn === request) {
+                me = result;
+                access = result.teams.length ? "member" : "none";
+            }
         } catch {
-            // The last good view stays, with the error beside it.
-            if (turn === request) error = true;
+            // The last good view stays, with the error beside it. Library is not offered to someone never confirmed.
+            if (turn === request) {
+                error = true;
+                if (access !== "member") access = "none";
+            }
         }
     }
     function focus() {
@@ -155,7 +177,7 @@
     dir={$locale.startsWith("ar") ? "rtl" : "ltr"}
 >
     <nav aria-label={words.activity}>
-        {#each tabs.filter((name) => (name !== "discover" || $$slots.discover) && (name !== "library" || hasTeam)) as name (name)}
+        {#each shown as name (name)}
             <button
                 type="button"
                 class:picked={tab === name}
@@ -182,9 +204,9 @@
     {#if tab === "discover"}
         <slot name="discover" />
     {:else if tab === "library"}
-        {#if me && hasTeam}
+        {#if access === "member"}
             <slot name="library" />
-            {#key me}<TeamActivity {me} {words} locale={$locale} {openTeamCopy} />{/key}
+            {#if me}{#key me}<TeamActivity {me} {words} locale={$locale} {openTeamCopy} />{/key}{/if}
         {/if}
     {:else if selected && me}
         <button class="back" type="button" on:click={() => (dayKey = "")}>{words.close}</button>

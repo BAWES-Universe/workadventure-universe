@@ -24,7 +24,10 @@
     import { changesSince, publishStateOf, publishWhen } from "../../Artifacts/publishState";
     import { mayOfferSendTo } from "../../Artifacts/sendTo";
     import { openSendTo } from "../../Artifacts/sendToStore";
-    import { codeKindOfArtifact, codeLinesOf, coloredCodeBlocks } from "../../FileViewer/codeHighlight";
+    import { codeKindOfArtifact, codeLinesOf } from "../../FileViewer/codeHighlight";
+    import DocumentText from "../../Artifacts/DocumentText.svelte";
+    import TeamCopyBar from "../../Artifacts/Library/TeamCopyBar.svelte";
+    import TeamCopyShare from "../../Artifacts/Library/TeamCopyShare.svelte";
     import { renderMarkdown } from "../../FileViewer/textFiles";
     import { versionMenuRoom, VERSION_MENU_MIN_ROOM } from "../../Artifacts/versionMenuRoom";
     import { chatOwnSheetHeightStore } from "../../Chat/ChatSheetStore";
@@ -851,6 +854,8 @@
         // A question waiting for a yes is answered with its own buttons, or by a tap on the dimmed page behind it
         if ((!menuOpen && !shareOpen && !downloadOpen && !sheetOpen) || confirm) return;
         const target = event.target;
+        // The Library's sheets are drawn over the whole window, outside the menu they were opened from
+        if (target instanceof Element && target.closest("[data-library-sheet]")) return;
         if (
             target instanceof Node &&
             (menu?.contains(target) ||
@@ -1491,6 +1496,16 @@
             onWhy={toggleShare}
         />
     {/if}
+    {#if phase === "ready" && opened?.you.owner && shown && isLatest && !shareOpen && !sheetOpen && !previewing && !menuOpen}
+        <TeamCopyBar
+            artifactId={id}
+            chat={actualCowebsite.chat}
+            version={shown.number}
+            title={shown.title ?? title}
+            kind={opened.artifact.kind}
+            {makerName}
+        />
+    {/if}
     {#if visitorView && link && linkOpens && copied === "failed" && !menuOpen}
         <div class="download-note" role="alert">{$LL.chat.artifacts.copyFailed()} <bdi>{link}</bdi></div>
     {/if}
@@ -1708,11 +1723,8 @@
                     {/if}
                 </div>
             {:else if kind === "markdown"}
-                <div class="document code-colors" data-testid="artifactDocument" use:coloredCodeBlocks={documentHtml}>
-                    {#if text}
-                        <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-                        {@html documentHtml}
-                    {:else if textFailed}
+                <DocumentText html={documentHtml} ready={!!text}>
+                    {#if textFailed}
                         <div class="state" role="alert">
                             <b>{$LL.chat.artifacts.cantReach()}</b>
                             <button type="button" class="quiet" on:click={retryText}
@@ -1722,7 +1734,7 @@
                     {:else}
                         <div class="state" role="status"><IconLoader font-size="28" class="spin" /></div>
                     {/if}
-                </div>
+                </DocumentText>
             {:else if opened.version.url === null || addressOver}
                 <!-- No address to draw it from yet: a new one is on its way. Never from anywhere else. -->
                 <div class="state" role="status"><IconLoader font-size="28" class="spin" /></div>
@@ -2073,6 +2085,17 @@
                         />
                     {/if}
                 </div>
+                {#if opened?.you.owner && shown}
+                    <TeamCopyShare
+                        artifactId={id}
+                        chat={actualCowebsite.chat}
+                        version={shown.number}
+                        title={shown.title ?? title}
+                        kind={opened.artifact.kind}
+                        {makerName}
+                        editedAt={shown.createdAt}
+                    />
+                {/if}
                 {#if sharedByLinkNow}
                     {#if publishState.kind === "published"}
                         <div class="publish-box" data-testid="artifactPublished">
@@ -2490,91 +2513,6 @@
         margin: 0 auto;
         padding: 12px;
         box-sizing: border-box;
-    }
-    .document {
-        padding: 16px;
-        font-size: 15px;
-        line-height: 1.55;
-        overflow-wrap: anywhere;
-    }
-    /* The game's own heading styles are big and capital; a document reads like a document. */
-    .document :global(h1),
-    .document :global(h2),
-    .document :global(h3),
-    .document :global(h4) {
-        margin: 1.2em 0 0.4em;
-        font-family: inherit;
-        font-weight: 700;
-        line-height: 1.25;
-        text-transform: none;
-        letter-spacing: 0;
-    }
-    .document :global(h1) {
-        font-size: 24px;
-    }
-    .document :global(h2) {
-        font-size: 20px;
-    }
-    .document :global(h3),
-    .document :global(h4) {
-        font-size: 16px;
-    }
-    .document :global(:first-child) {
-        margin-top: 0;
-    }
-    .document :global(p),
-    .document :global(ul),
-    .document :global(ol),
-    .document :global(blockquote),
-    .document :global(pre) {
-        margin: 0 0 0.8em;
-    }
-    .document :global(pre) {
-        padding: 10px 12px;
-        border-radius: 8px;
-        background: rgba(255, 255, 255, 0.06);
-        overflow: auto;
-    }
-    .document :global(code) {
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 13px;
-    }
-    .document :global(a) {
-        color: #c4b5fd;
-    }
-    /*
-     * A table: the document's "break anywhere" rule would shrink every column to one letter and make each row thousands of
-     * pixels tall, so a cell keeps to one line and a table wider than the window scrolls sideways inside the document. The
-     * page's own table style (outer space, stretched rows, centred headings) never applies.
-     */
-    .document :global(table) {
-        display: block;
-        max-width: 100%;
-        height: auto;
-        margin: 0 0 0.8em;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-        border: 0;
-        border-radius: 0;
-        border-collapse: collapse;
-        font-size: 13px;
-    }
-    .document :global(th),
-    .document :global(td) {
-        height: auto;
-        padding: 5px 10px;
-        border: 1px solid rgba(255, 255, 255, 0.18);
-        text-align: left;
-        text-transform: none;
-        letter-spacing: normal;
-        vertical-align: top;
-        white-space: nowrap;
-        overflow-wrap: normal;
-        word-break: normal;
-    }
-    .document :global(th) {
-        background: rgba(255, 255, 255, 0.08);
-        font-weight: 700;
     }
     .state {
         height: 100%;

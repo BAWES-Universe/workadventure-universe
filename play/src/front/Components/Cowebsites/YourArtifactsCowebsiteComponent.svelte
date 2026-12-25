@@ -3,6 +3,8 @@
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
     import { inDiscover } from "../../Artifacts/Discover/open";
+    import { libraryHeader } from "../../Artifacts/Library/state";
+    import { fill, libraryWords } from "../../../i18n/library";
     import type { ChatArtifact } from "../../Artifacts/ArtifactApi";
     import { YOUR_ARTIFACTS_ICON, YOUR_ARTIFACTS_ICON_BACKGROUND } from "../../Artifacts/artifactBadge";
     import { yourArtifactsList } from "../../Artifacts/chatArtifactsList";
@@ -81,11 +83,37 @@
 
 <div class="your-artifacts" class:hidden={!visible} data-testid="yourArtifacts">
     <OpenHereRow
-        name={$inDiscover ? discoverWords($locale).title : wordsFor($locale).yours}
-        line={$inDiscover ? discoverWords($locale).line : $LL.chat.artifacts.yoursLine({ count: $list.total })}
+        name={$libraryHeader
+            ? libraryWords($locale).title
+            : $inDiscover
+            ? discoverWords($locale).title
+            : wordsFor($locale).yours}
+        line={$libraryHeader
+            ? $libraryHeader.team
+                ? fill(libraryWords($locale).line, { team: $libraryHeader.team })
+                : undefined
+            : $inDiscover
+            ? discoverWords($locale).line
+            : $LL.chat.artifacts.yoursLine({ count: $list.total })}
     >
         <span slot="icon">
-            {#if $inDiscover}
+            {#if $libraryHeader}
+                <span class="discovery library">
+                    <svg
+                        width="22"
+                        height="22"
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    >
+                        <path d="M4 5h4v14H4zM10 5h4v14h-4zM16.5 5.5l3.5 13.3" />
+                    </svg>
+                </span>
+            {:else if $inDiscover}
                 <span class="discovery">
                     <svg
                         width="22"
@@ -161,6 +189,7 @@
         background: linear-gradient(120deg, #8128ff, #4654fa);
     }
     .your-artifacts {
+        position: relative;
         display: flex;
         flex-direction: column;
         width: 100%;

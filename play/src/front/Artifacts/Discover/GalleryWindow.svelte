@@ -4,6 +4,10 @@
     import type { ShareResult } from "../DailyPublishing/calendar";
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
+    import LibraryTab from "../Library/LibraryTab.svelte";
+    import LeftNote from "../Library/LeftNote.svelte";
+    import { openTeamCopy } from "../Library/open";
+    import { libraryDestination } from "../Library/state";
     import { destination, inDiscover } from "./open";
     import type { DiscoverCard } from "./api";
     import { openCard } from "./target";
@@ -31,6 +35,7 @@
     let shell: DailyPublishing;
     let tab: "yours" | "discover" | "library" = "yours";
     let focus: { artifactId?: string; maker?: string } | undefined;
+    let libraryTeam: string | undefined;
     export function shared(result: ShareResult) {
         return shell.shared(result);
     }
@@ -39,16 +44,28 @@
         tab = "discover";
         destination.set(undefined);
     }
+    $: if (visible && $libraryDestination) {
+        libraryTeam = $libraryDestination.teamId;
+        tab = "library";
+        libraryDestination.set(undefined);
+    }
     $: if (tab !== "discover") focus = undefined;
     $: if (tab !== "yours" || !visible) failure = undefined;
     $: inDiscover.set(tab === "discover");
     onDestroy(() => inDiscover.set(false));
 </script>
 
-<DailyPublishing bind:this={shell} {visible} bind:tab savedExpanded={expanded && tab === "yours"}>
+<DailyPublishing bind:this={shell} {visible} bind:tab savedExpanded={expanded && tab === "yours"} {openTeamCopy}>
     <svelte:fragment slot="saved">
+        <LeftNote visible={visible && tab === "yours"} />
         {#if failure}<p role="alert">{discoverWords($locale)[failure]}</p>{/if}
         <SavedTabs {visible} home yours onOpen={openSaved} bind:expanded />
     </svelte:fragment>
     <Discover slot="discover" {visible} {focus} />
+    <LibraryTab
+        slot="library"
+        visible={visible && tab === "library"}
+        teamId={libraryTeam}
+        on:yours={() => (tab = "yours")}
+    />
 </DailyPublishing>

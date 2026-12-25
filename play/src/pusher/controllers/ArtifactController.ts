@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 import Debug from "debug";
 import { galleryRequest } from "../../common/SavedGallery";
 import { browseRoutes, memberRoutes } from "../../common/Discover";
+import { libraryRoutes } from "../../common/Library";
 import type { ResponseWithUserIdentifier } from "../middlewares/Authenticated";
 import { authenticated } from "../middlewares/Authenticated";
 import { PerUserRateLimiter } from "../services/LinkPreviewService";
@@ -81,7 +82,13 @@ export function parsePayBody(
     return { chat, request };
 }
 const UnpublishBody = z.object({ chat: Chat.optional() }).strict();
-const PublishBody = z.object({ chat: Chat.optional(), version: z.number().int().min(1).optional() }).strict();
+const PublishBody = z
+    .object({
+        chat: Chat.optional(),
+        version: z.number().int().min(1).optional(),
+        timeZone: z.string().max(100).optional(),
+    })
+    .strict();
 const ShareBody = z
     .object({
         chat: Chat.optional(),
@@ -152,6 +159,32 @@ export class ArtifactController extends BaseHttpController {
                     true,
                     true,
                     action === "measure" ? impressionLimiter : artifactRateLimiter
+                );
+            });
+        }
+        for (const [action, route] of Object.entries(libraryRoutes)) {
+            const path = `/artifacts/library/${action}`;
+            this.app.options(path, (_req, res) => res.status(200).send(""));
+            this.app.post(path, [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(
+                    req,
+                    res,
+                    "open",
+                    async (viewer) => {
+                        // A team Library is for signed-in members: a guest is turned away here, and Orbit decides the rest
+                        const { person } = viewer(undefined);
+                        if (!person.signedIn) throw new ArtifactsError("unauthorized", 401);
+                        const body = route.body.safeParse(req.body ?? {});
+                        if (!body.success) throw new ArtifactsError("invalid_request", 400);
+                        return artifactsService.libraryRequest(
+                            route.path(body.data),
+                            route.send(body.data),
+                            person,
+                            route.answer
+                        );
+                    },
+                    true,
+                    true
                 );
             });
         }
@@ -405,7 +438,7 @@ export class ArtifactController extends BaseHttpController {
                 await this.answer(req, res, "publish", async (viewer, id) => {
                     const body = PublishBody.safeParse(req.body ?? {});
                     if (!body.success) throw new ArtifactsError("invalid_request", 400);
-                    return artifactsService.publish(id, body.data.version, viewer(body.data.chat));
+                    return artifactsService.publish(id, body.data.version, viewer(body.data.chat), body.data.timeZone);
                 });
             }
         );
