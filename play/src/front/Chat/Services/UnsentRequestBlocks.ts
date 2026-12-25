@@ -12,8 +12,10 @@ export interface UnsentRequestBlocks {
     latest(who: string): boolean | undefined;
     /** A choice made. `done`: a later page has nothing to send for it. */
     set(who: string, block: boolean, done?: boolean): void;
-    /** Orbit answered this choice. A newer one, made in another tab meanwhile, stays to be sent. */
-    sent(who: string, block: boolean): void;
+    /** Orbit answered this choice. A newer one, made in another tab meanwhile, stays to be sent. `forget`: keep nothing. */
+    sent(who: string, block: boolean, forget?: boolean): void;
+    /** Changes each time this account signs out on this device, in any tab. */
+    signOuts(): string;
 }
 
 /**
@@ -51,6 +53,10 @@ function write(key: string, kept: z.infer<typeof Schema>): void {
     }
 }
 
+function signedOutKey(uuid: string): string {
+    return `requestBlocksSignedOut:${uuid}`;
+}
+
 /** Whether a new page still has this to send. */
 function waiting(choice: z.infer<typeof Schema>[string]): boolean {
     return !choice.done && (choice.block || choice.at > Date.now() - UNSENT_REQUEST_BLOCK_MS);
@@ -61,6 +67,12 @@ export function forgetSentRequestBlocks(account: string | undefined): void {
     if (!account) return;
     const key = keyOf(account);
     write(key, Object.fromEntries(Object.entries(read(key)).filter(([, choice]) => waiting(choice))));
+    try {
+        // Names nobody: it tells every open page that what it still holds is for the next sign-in to send
+        localStorage.setItem(signedOutKey(account), `${Date.now()}-${Math.random()}`);
+    } catch (e) {
+        console.warn("Could not note the sign-out", e);
+    }
 }
 
 export function unsentRequestBlocks(account: () => string | undefined): UnsentRequestBlocks {
@@ -87,13 +99,18 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
             all[who] = { block, at: Date.now(), ...(done ? { done } : {}) };
             write(keyOf(uuid), all);
         },
-        sent(who, block) {
+        sent(who, block, forget = false) {
             const uuid = account();
             if (!uuid) return;
             const all = read(keyOf(uuid));
             if (all[who]?.block !== block) return;
-            all[who].done = true;
+            if (forget) delete all[who];
+            else all[who].done = true;
             write(keyOf(uuid), all);
+        },
+        signOuts() {
+            const uuid = account();
+            return (uuid ? localStorage.getItem(signedOutKey(uuid)) : null) ?? "";
         },
     };
 }

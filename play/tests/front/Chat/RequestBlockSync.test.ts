@@ -530,6 +530,47 @@ describe("startRequestBlockSync", () => {
         expect(localStorage.getItem("unsentRequestBlocks:me")).toBeNull();
     });
 
+    it("does not send an old unblock from one tab after another tab signed out", async () => {
+        vi.useFakeTimers();
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const first = setup();
+        first.act.mockImplementationOnce(offline);
+        first.blocks.blackList("omar");
+        await vi.advanceTimersByTimeAsync(5_000);
+        first.act.mockImplementationOnce(offline);
+        first.blocks.cancelBlackList("omar");
+        await vi.advanceTimersByTimeAsync(0);
+        const second = setup();
+        second.blocks.blackList("omar");
+        await vi.advanceTimersByTimeAsync(0);
+        forgetSentRequestBlocks("me");
+        const before = first.act.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect(first.act.mock.calls).toHaveLength(before);
+        first.sync.stop();
+        second.sync.stop();
+        vi.useRealTimers();
+    });
+
+    it("keeps nothing of a Block that Orbit answers while the account is signing out", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        let answer = () => {};
+        const { act, blocks, sync } = setup();
+        act.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    answer = () => resolve({ relationship: "none", error: "" });
+                })
+        );
+        blocks.blackList("omar");
+        await settle();
+        forgetSentRequestBlocks("me");
+        answer();
+        await settle();
+        expect(localStorage.getItem("unsentRequestBlocks:me")).toBeNull();
+        sync.stop();
+    });
+
     it("sends nothing more once it is stopped", async () => {
         const { act, blocks, sync } = setup();
         blocks.blackList("omar");

@@ -70,10 +70,13 @@ export function startRequestBlockSync(
     let limited = false;
     /** Counts the choices made per person, so an answer is only taken for the choice it was sent for. */
     const choices = new Map<string, number>();
+    /** The sign-outs there had been when each choice was taken up here. */
+    const madeUnder = new Map<string, string>();
 
     for (const [who, block] of device.all()) {
         chosen.set(who, block);
         unsent.add(who);
+        madeUnder.set(who, device.signOuts());
         // It holds here already, whether or not Orbit answers
         if (block) blocks.blackList(who);
     }
@@ -92,6 +95,11 @@ export function startRequestBlockSync(
         if (blocks.isBlackListed(who)) restored.add(who);
         outdated = listed;
         store.refresh();
+    }
+
+    /** The account signed out since, here or in another tab. What still waits is kept, and the next sign-in sends it. */
+    function signedOutSince(who: string): boolean {
+        return device.signOuts() !== madeUnder.get(who);
     }
 
     function sendLater(): void {
@@ -136,6 +144,12 @@ export function startRequestBlockSync(
             });
             if (who === undefined) break;
             const block = chosen.get(who) === true;
+            // Sending it now could undo a later choice whose note the sign-out took away
+            if (signedOutSince(who)) {
+                unsent.delete(who);
+                unsentSaved.delete(who);
+                continue;
+            }
             if (overtakenElsewhere(who, block)) {
                 leaveToList(who);
                 continue;
@@ -153,7 +167,7 @@ export function startRequestBlockSync(
                 const overtaken = overtakenElsewhere(who, block);
                 unsent.delete(who);
                 unsentSaved.delete(who);
-                device.sent(who, block);
+                device.sent(who, block, signedOutSince(who));
                 if (overtaken) leaveToList(who);
             } catch (e) {
                 failed.add(who);
@@ -170,6 +184,7 @@ export function startRequestBlockSync(
         unsentSaved.delete(who);
         (saved ? unsentSaved : unsent).add(who);
         choices.set(who, (choices.get(who) ?? 0) + 1);
+        madeUnder.set(who, device.signOuts());
         // A chat Block is read from the chat again by the next page, which also knows if it was lifted since
         device.set(who, block, block && who.startsWith("@"));
         sendAll();
