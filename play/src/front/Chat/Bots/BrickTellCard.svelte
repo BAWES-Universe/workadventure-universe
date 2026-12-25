@@ -32,6 +32,8 @@
         display: flex;
         flex-direction: column;
         gap: 4px;
+        /* As wide as its buttons side by side, so they wrap only when the chat is too narrow for both. */
+        width: max-content;
         max-width: calc(100% - 16px);
         margin: 2px 8px 8px;
     }
