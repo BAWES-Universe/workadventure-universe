@@ -46,7 +46,7 @@ function keptForThisAccount(): UnsentRequestBlocks {
  * and by chat address ("@...") from a chat.
  */
 export function startRequestBlockSync(
-    store: Pick<ReturnType<typeof createFriendsStore>, "subscribe" | "act"> = friendsStore,
+    store: Pick<ReturnType<typeof createFriendsStore>, "subscribe" | "act" | "refresh"> = friendsStore,
     blocks: BlackListManager = blackListManager,
     device: UnsentRequestBlocks = keptForThisAccount()
 ): RequestBlockSync {
@@ -60,40 +60,38 @@ export function startRequestBlockSync(
     /** Blocks put back here from Orbit's list. */
     const restored = new Set<string>();
     let restoring = false;
-    /** The last list from Orbit, and whether a choice was since left to it. */
-    let listed: Set<string> | undefined;
-    let leftOne = false;
+    /** The last list from Orbit, and one no longer to be followed: it was read before a choice was left to the next. */
+    let listed: string[] | undefined;
+    let outdated: string[] | undefined;
+    let stopped = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     /** Refused for asking too often: only the timer tries again. */
     let limited = false;
-    /** Choices this page knows are kept on the device: one gone from there was settled in another tab. */
-    const onDevice = new Set<string>();
     /** Counts the choices made per person, so an answer is only taken for the choice it was sent for. */
     const choices = new Map<string, number>();
 
     for (const [who, block] of device.all()) {
         chosen.set(who, block);
         unsent.add(who);
-        onDevice.add(who);
         // It holds here already, whether or not Orbit answers
         if (block) blocks.blackList(who);
     }
 
-    /** Another tab sent this choice, or the person chose again there: what is kept on the device is the last word. */
-    function settledElsewhere(who: string, block: boolean): boolean {
-        const kept = device.all().find(([one]) => one === who)?.[1];
-        return kept === undefined ? onDevice.has(who) : kept !== block;
+    /** The person chose the other way since, in another tab: what is kept on the device is the last word. */
+    function overtakenElsewhere(who: string, block: boolean): boolean {
+        const kept = device.latest(who);
+        return kept !== undefined && kept !== block;
     }
 
-    /** Nothing more to tell from here: the next list says whether the Block stays. */
+    /** Nothing more to tell from here: a list read from now on says whether the Block stays. */
     function leaveToList(who: string): void {
         unsent.delete(who);
         unsentSaved.delete(who);
-        onDevice.delete(who);
         chosen.delete(who);
         if (blocks.isBlackListed(who)) restored.add(who);
-        leftOne = true;
+        outdated = listed;
+        store.refresh();
     }
 
     function sendLater(): void {
@@ -113,10 +111,7 @@ export function startRequestBlockSync(
             .catch((e) => console.error(e))
             .finally(() => {
                 sending = false;
-                // The list that says so may have come while the choice still waited here
-                if (leftOne && listed) follow(listed);
-                leftOne = false;
-                if (unsent.size + unsentSaved.size > 0) sendLater();
+                if (!stopped && unsent.size + unsentSaved.size > 0) sendLater();
             });
     }
 
@@ -130,7 +125,8 @@ export function startRequestBlockSync(
             [...failed].some(
                 (one) => one.startsWith("@") !== who.startsWith("@") && chosen.get(one) !== chosen.get(who)
             );
-        for (;;) {
+        // Stopped (another account took over): nothing of this one goes out after that
+        while (!stopped) {
             const who = [...unsent, ...unsentSaved].find((one) => {
                 if (failed.has(one)) return false;
                 if (!overtakes(one)) return true;
@@ -140,7 +136,7 @@ export function startRequestBlockSync(
             });
             if (who === undefined) break;
             const block = chosen.get(who) === true;
-            if (settledElsewhere(who, block)) {
+            if (overtakenElsewhere(who, block)) {
                 leaveToList(who);
                 continue;
             }
@@ -154,11 +150,10 @@ export function startRequestBlockSync(
                 // Unless it was chosen again while this one was on its way
                 if (choices.get(who) !== sent) continue;
                 // Looked at before this answer takes it off the device: another tab may have had the later word meanwhile
-                const overtaken = settledElsewhere(who, block);
+                const overtaken = overtakenElsewhere(who, block);
                 unsent.delete(who);
                 unsentSaved.delete(who);
                 device.sent(who, block);
-                onDevice.delete(who);
                 if (overtaken) leaveToList(who);
             } catch (e) {
                 failed.add(who);
@@ -176,8 +171,7 @@ export function startRequestBlockSync(
         (saved ? unsentSaved : unsent).add(who);
         choices.set(who, (choices.get(who) ?? 0) + 1);
         // A chat Block is read from the chat again by the next page, which also knows if it was lifted since
-        if (device.set(who, block && who.startsWith("@") ? undefined : block)) onDevice.add(who);
-        else onDevice.delete(who);
+        device.set(who, block, block && who.startsWith("@"));
         sendAll();
     }
 
@@ -213,8 +207,8 @@ export function startRequestBlockSync(
     unsubscribers.push(
         store.subscribe((state) => {
             if (state.status !== "ready") return;
-            listed = new Set(state.list.requestBlocked);
-            follow(listed);
+            listed = state.list.requestBlocked;
+            if (listed !== outdated) follow(new Set(listed));
             // Orbit answers again: no need to wait for the timer
             if (retry === undefined || limited) return;
             clearTimeout(retry);
@@ -247,6 +241,7 @@ export function startRequestBlockSync(
             );
         },
         stop() {
+            stopped = true;
             for (const subscription of subscriptions) subscription.unsubscribe();
             for (const unsubscribe of unsubscribers) unsubscribe();
             clearTimeout(retry);

@@ -23,8 +23,9 @@ const settle = () =>
 function setup(act = vi.fn().mockResolvedValue({ relationship: "none", error: "" })) {
     const state = writable<FriendsState>({ status: "signedOut" });
     const blocks = new BlackListManager();
-    const sync = startRequestBlockSync({ subscribe: state.subscribe, act }, blocks);
-    return { state, act, blocks, sync };
+    const refresh = vi.fn();
+    const sync = startRequestBlockSync({ subscribe: state.subscribe, act, refresh }, blocks);
+    return { state, act, blocks, refresh, sync };
 }
 
 const pause = (ms: number) =>
@@ -367,7 +368,7 @@ describe("startRequestBlockSync", () => {
     it("drops a choice that did not get through once another tab has had the later word", async () => {
         localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
         const other = setup();
-        const { state, act, blocks, sync } = setup();
+        const { state, act, blocks, refresh, sync } = setup();
         blocks.blackList("omar");
         await settle();
         act.mockImplementationOnce(offline);
@@ -375,6 +376,10 @@ describe("startRequestBlockSync", () => {
         await settle();
         other.blocks.blackList("omar");
         await settle();
+        state.set(ready(["omar"]));
+        await settle();
+        // The list it had was read before: a new one is asked for, and that one is followed
+        expect(refresh).toHaveBeenCalled();
         state.set(ready(["omar"]));
         await settle();
         expect(act.mock.calls.map(([, action]) => action)).toEqual(["block_requests", "unblock_requests"]);
@@ -444,5 +449,52 @@ describe("startRequestBlockSync", () => {
         expect(Object.keys(localStorage).filter((key) => key.startsWith("unsentRequestBlocks:"))).toEqual([
             "unsentRequestBlocks:me",
         ]);
+    });
+
+    it("still sends a Block that could not be sent for more than a day, and keeps it", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000_000_000);
+        const { state, act, blocks, sync } = setup();
+        state.set(ready([]));
+        act.mockImplementationOnce(offline);
+        blocks.blackList("omar");
+        await settle();
+        now.mockReturnValue(1_000_000_000_000 + 25 * 60 * 60 * 1000);
+        state.set(ready([]));
+        await settle();
+        await settle();
+        expect(act.mock.calls).toEqual([
+            ["omar", "block_requests"],
+            ["omar", "block_requests"],
+        ]);
+        expect(blocks.isBlackListed("omar")).toBe(true);
+        now.mockRestore();
+        sync.stop();
+    });
+
+    it("never lifts a new Block in one tab because another tab sent it first", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const tabs = [setup(), setup()];
+        let lifted = 0;
+        for (const { state, blocks } of tabs) {
+            state.set(ready([]));
+            blocks.onUnBlockStream.subscribe(() => (lifted += 1));
+        }
+        for (const { blocks } of tabs) blocks.blackList("omar");
+        await settle();
+        await settle();
+        expect(lifted).toBe(0);
+        expect(tabs.map(({ blocks }) => blocks.isBlackListed("omar"))).toEqual([true, true]);
+        for (const { sync } of tabs) sync.stop();
+    });
+
+    it("sends nothing more once it is stopped", async () => {
+        const { act, blocks, sync } = setup();
+        blocks.blackList("omar");
+        blocks.blackList("lina");
+        sync.stop();
+        await settle();
+        await settle();
+        expect(act.mock.calls.map(([who]) => who)).toEqual(["omar"]);
     });
 });
