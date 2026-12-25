@@ -461,6 +461,21 @@ export class ConversationMemory {
         return undefined;
     }
 
+    /**
+     * Names the file behind a note in the person's newest line, once Orbit has given it its short id (#1508). Asked as the
+     * line is written and used later: it holds the line itself, so a reply added meanwhile doesn't move it.
+     */
+    fileNoteNamer(botId: string, playerId: number): (note: string, named: string) => void {
+        const line = this.lastPersonLine(botId, playerId);
+        return (note, named) => {
+            if (line) ConversationMemory.nameNote(line, note, named);
+        };
+    }
+
+    protected static nameNote(line: ConversationMessage, note: string, named: string): void {
+        if (line.message.includes(note)) line.message = line.message.replace(note, () => named);
+    }
+
     /** Whether a reply of the bot made from a file review's notes is still in the history this person's next reply reads (it leaves the history with the line itself). */
     holdsReviewWords(botId: string, playerId: number): boolean {
         return this.getMemory(botId, playerId)?.conversationHistory.some((line) => line.fromReview === true) === true;
