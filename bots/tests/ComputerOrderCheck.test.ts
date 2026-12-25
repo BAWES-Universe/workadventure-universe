@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { forwardedText } from '../matrix/Forwarded';
+import { noteDelivered } from '../ai/ComputerRequest';
 import { ORDER_CHECK_SYSTEM, orderAnswer, orderCheckPrompt, typedByThem, type OrderCheck } from '../ai/ComputerOrderCheck';
 import { FILE_NOT_ARRIVED_NOTE, NOT_ASKED_NOTE, NOT_CHECKED_NOTE, runComputerTool, type ComputerToolContext, type StartKeyEntry } from '../ai/ComputerTools';
 import { newControlState, runComputerControlTool, TELL_JOB_TOOL, type ComputerControlContext } from '../ai/ComputerControlTools';
@@ -183,6 +184,17 @@ describe('the check in AIService', () => {
         expect(down).toHaveBeenCalledTimes(2);
         const second = vi.fn().mockRejectedValueOnce(new Error('slow')).mockResolvedValue({ content: '{"asked":true}', tokensUsed: 1, latency: 1 });
         await expect(check(second)({ job: 'x', files: [] })).resolves.toBe('yes');
+    });
+    it('is not shown a reply that reached them after they sent this message: that is not what they were answering', async () => {
+        const offer = { sender: 'bot' as const, message: 'Shall I buy the tickets now?', timestamp: 5_000 };
+        const state = (dmEventTs: number) => ({ ...memory, dmEventTs, dmSaid: ['find tickets', 'go ahead'], conversationHistory: [{ sender: 'person', message: 'find tickets' }, offer, { sender: 'person', message: 'go ahead' }] });
+        noteDelivered(offer, 5_000);
+        const early = says('{"asked":false}');
+        await check(early, state(4_000))({ job: 'Buy the tickets', files: [] });
+        expect((early.mock.calls[0] as unknown as [string, string])[1]).not.toContain('Shall I buy');
+        const after = says('{"asked":true}');
+        await check(after, state(6_000))({ job: 'Buy the tickets', files: [] });
+        expect((after.mock.calls[0] as unknown as [string, string])[1]).toContain('"the_reply_they_were_answering":"Shall I buy the tickets now?"');
     });
     it('is a no, with no call, when they typed nothing with this message, whatever they ordered before', async () => {
         const generate = vi.fn();

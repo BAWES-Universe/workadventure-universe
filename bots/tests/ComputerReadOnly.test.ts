@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { acceptedOfferArgs, blockedComputerCall, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, settleQuestion, SYSTEM_TURN_NOTE, UNSEEN_YES_NOTE, unavailableForRequest } from '../ai/ComputerRequest';
+import { acceptedOfferArgs, blockedComputerCall, computerRequest, READ_ONLY_NOTE as READ_ONLY, noteServerTime, rememberComputerOffer, serverNow, settleQuestion, SYSTEM_TURN_NOTE, UNSEEN_YES_NOTE, unavailableForRequest } from '../ai/ComputerRequest';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
 import { finalCommand, mentionsResume, mentionsRetry, plainWords, retryCommand, reportsSomeoneElse } from '../ai/ComputerTryAgain';
@@ -496,6 +496,28 @@ describe('an order starts, whatever is on record (their messages of 23 Dec)', ()
         expect(admin.startComputerJob).not.toHaveBeenCalled();
         expect(admin.controlComputerJobs.mock.calls.filter(([, , ask]) => ask.action === 'note')).toEqual([]);
         expect(blockedComputerCall(computerRequest(memory as never, '', true), 'use_computer', {}, memory as never)).toBe(UNSEEN_YES_NOTE);
+    });
+
+    it('a second early yes is still early: their own unanswered one between does not make the question seen', () => {
+        const line = { sender: 'bot' as const, message: 'Shall I go on with the laptops', timestamp: 0 };
+        rememberComputerOffer(line, 'dm', toldAt + 10);
+        const asked = (dmEventTs: number) => {
+            const memory = { dmRoomId: 'dm', dmEventTs, conversationHistory: [line, { sender: 'person' as const, message: 'ok', timestamp: 1 }, { sender: 'person' as const, message: 'ok', timestamp: 2 }] };
+            return computerRequest(memory as never, '', true).unseenYes;
+        };
+        expect(asked(toldAt + 9)).toBe(true);
+        expect(asked(toldAt + 11)).toBe(false);
+    });
+
+    it('a line is timed on the chat server’s clock, so a server clock that is ahead refuses no quick yes', () => {
+        expect(serverNow(50_000)).toBe(50_000);
+        // an event of theirs: the chat server said it was 200 ms old when this server, 30 s ahead of it, read it
+        noteServerTime(70_000, 200, 100_200);
+        expect(serverNow(200_000)).toBe(170_000);
+        // a slower one, and one kept for hours: neither moves the reading
+        noteServerTime(80_000, 0, 113_000);
+        noteServerTime(1_000, 0, 9_000_000);
+        expect(serverNow(200_000)).toBe(170_000);
     });
 
     it('a bare yes sent after a question that is no offer is theirs: it starts', async () => {

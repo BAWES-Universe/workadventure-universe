@@ -72,13 +72,41 @@ function asksForWork(command: string): boolean {
 
 // Only the DM delivery callback can tag an offer. Reconstructed history, tool output and pasted text have no tag.
 const deliveredOffers = new WeakMap<ConversationMessage, { room: string; task: string; at: number; answeredBy?: string }>();
-// When each of the Brick's lines first reached their chat (the delivery callback's own clock): a yes sent before a line arrived is no answer to it
+// When each of the Brick's lines first reached their chat: a message sent before a line arrived is no answer to it
 const deliveredAt = new WeakMap<ConversationMessage, number>();
 
-/** `at`: when the offer reached the person's chat (the delivery callback's own clock); only a yes sent after it can accept it. */
-export function rememberComputerOffer(line: ConversationMessage | undefined, room: string | undefined, at = Date.now()): void {
+// The chat server's clock as this server reads it. Their event's time is the chat server's, so the Brick's lines are timed on the same clock. The least of the last few
+// readings: an event that was slow to arrive reads as more behind than the clocks are
+const behind: number[] = [];
+export function noteServerTime(originTs: unknown, age: unknown, now = Date.now()): void {
+    if (typeof originTs !== 'number' || typeof age !== 'number' || !Number.isFinite(originTs + age) || age < 0) return;
+    const reading = now - originTs - age;
+    // An event kept and answered later carries an old age: that is no reading of the clock
+    if (Math.abs(reading) > 5 * 60_000) return;
+    behind.push(reading);
+    if (behind.length > 20) behind.shift();
+}
+export function serverNow(now = Date.now()): number {
+    return behind.length ? now - Math.min(...behind) : now;
+}
+
+/** A line of the Brick's was sent to their chat. */
+export function noteDelivered(line: ConversationMessage | undefined, at = serverNow()): void {
+    if (line?.sender === 'bot' && !deliveredAt.has(line)) deliveredAt.set(line, at);
+}
+
+/** A line that reached their chat only after they sent the message being answered: they had not seen it. With no delivery on record (a restart) nothing is claimed. */
+export function unseenByThem(memory: Pick<BotPlayerMemory, 'dmEventTs'> | undefined, line: ConversationMessage | undefined): boolean {
+    const at = line && deliveredAt.get(line);
+    if (at === undefined) return false;
+    const sent = memory?.dmEventTs;
+    return typeof sent !== 'number' || !Number.isFinite(sent) || sent <= at;
+}
+
+/** `at`: when the offer reached the person's chat (see `serverNow`); only a yes sent after it can accept it. */
+export function rememberComputerOffer(line: ConversationMessage | undefined, room: string | undefined, at = serverNow()): void {
     if (!room || line?.sender !== 'bot') return;
-    if (!deliveredAt.has(line)) deliveredAt.set(line, at);
+    noteDelivered(line, at);
     if (line.fromReview) return;
     const text = line.message.trim();
     if (/["“”«»`>]|[?؟][\s\S]+[?؟]/.test(text)) return;
@@ -104,12 +132,11 @@ function acceptedOffer(memory: BotPlayerMemory | undefined): string | undefined 
     return offer.task;
 }
 
-/** Their yes was sent before the line it would answer had reached them (the room's queue held it). With no delivery on record (a restart) nothing is claimed. */
+/** Their yes was sent before the Brick's last line had reached them (the room's queue held it). Their own earlier messages that got no line are passed over. */
 function sentBeforeItArrived(memory: BotPlayerMemory | undefined): boolean {
-    const previous = memory?.conversationHistory?.at(-2);
-    const at = previous && deliveredAt.get(previous);
-    if (!at) return false;
-    return typeof memory!.dmEventTs !== 'number' || !Number.isFinite(memory!.dmEventTs) || memory!.dmEventTs <= at;
+    const history = memory?.conversationHistory ?? [];
+    const answering = history.map((line) => line.sender).lastIndexOf('person');
+    return unseenByThem(memory, history.slice(0, Math.max(answering, 0)).filter((line) => line.sender === 'bot').at(-1));
 }
 
 function browserDestination(words: string): boolean {
