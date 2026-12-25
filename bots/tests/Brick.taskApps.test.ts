@@ -10,7 +10,7 @@ import type { ToolHeading } from '../mcp/ToolCatalog';
 import type { PolicyTool, ServerPolicy, ToolSetting } from '../mcp/ToolPolicy';
 import type { DueRun } from '../server/BrickRunner';
 import { TaskApps, type TaskAppsDeps } from '../server/BrickTaskApps';
-import { ModelTaskRunner } from '../server/BrickTaskModel';
+import { ModelTaskRunner, namedInWords } from '../server/BrickTaskModel';
 import type { AIService } from '../ai/AIService';
 import { FINISH_CHECK_TOOL, READ_PAGE_TOOL, taskPrompt, type ToolDefinition } from '../server/BrickTaskRun';
 
@@ -343,6 +343,13 @@ describe('the model of a check with Apps', () => {
         readPage.mockClear();
         await runner.run(run({ kind: 'watch', words: 'Watch the news.' }), async () => true);
         expect(readPage).toHaveBeenCalledTimes(4);
+    });
+
+    it('takes a site in other letters as named, and never the site of an email address', () => {
+        expect(namedInWords('https://متجر.السعودية/order', 'Look it up on متجر.السعودية please')).toBe(true);
+        expect(namedInWords('https://bücher.de/x', 'Check bücher.de')).toBe(true);
+        expect(namedInWords('https://gmail.com/x', 'Watch mail from bob@gmail.com')).toBe(false);
+        expect(namedInWords('https://status.shop.com/x', 'Mail bob@gmail.com when shop.com is down.')).toBe(true);
     });
 
     it('speaks as usual when no card waits', async () => {

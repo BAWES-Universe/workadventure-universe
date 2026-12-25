@@ -78,7 +78,8 @@ export async function runWakeTool(
     args: Record<string, unknown>,
     context: { admin: Pick<AdminApiService, 'brickWakeChoices'>; botId: string; userId: string; notes: { kind: string }[]; readOutside?: boolean }
 ): Promise<Record<string, unknown>> {
-    // The job on the card runs as the person's own words from then on: words read from a page, a file or an App in this reply must not be able to write it
+    // The job on the card runs as the person's own words from then on: words read from a page, a file or an App in this reply must not be able to write it.
+    // Only this reply is held: the next one answers a new message of the person's, and a card starts nothing until they press it, with the whole job on it
     if (context.readOutside) {
         return { error: 'Not set up: this reply read something from outside this chat. Say that in one plain sentence and ask them to ask for the watch again on its own.' };
     }
