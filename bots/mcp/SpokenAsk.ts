@@ -28,6 +28,8 @@ export interface QuestionFacts {
     toolName: string;
     title: string;
     actsAs?: string;
+    /** How the question names what is done and in which App, when the title is written another way ("Exa: Search" on the card). The words only. */
+    said?: { action: string; app: string };
     lines: AskLine[];
     notReviewed: boolean;
     /** What the call runs with: the price of a spend is read from these, never from the card's words. */
@@ -242,9 +244,10 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
     ];
     if (spend && !price) details.push(arabic ? 'السعر غير معروف.' : "The price isn't known.");
     else if (price && !lines.some((line) => line.text === price)) details.push(arabic ? `السعر: ${price}.` : `Price: ${price}.`);
+    const { action, app: place } = facts.said ?? { action: title, app };
     const question = arabic
-        ? [`سأنفّذ هذا: ${title}${app ? ` في ${app}` : ''}.`, ...details, 'هل أتابع؟'].join(' ')
-        : [`I'll do this: ${title}${app ? ` in ${app}` : ''}.`, ...details, 'Shall I go ahead?'].join(' ');
+        ? [`سأنفّذ هذا: ${action}${place ? ` في ${place}` : ''}.`, ...details, 'هل أتابع؟'].join(' ')
+        : [`I'll do this: ${action}${place ? ` in ${place}` : ''}.`, ...details, 'Shall I go ahead?'].join(' ');
     return sayable(question);
 }
 

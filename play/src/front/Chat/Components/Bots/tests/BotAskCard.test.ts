@@ -709,3 +709,25 @@ describe("a card whose question is asked out loud (voice rule, 24 Dec 2026)", ()
         expect(say()).toBeUndefined();
     });
 });
+
+describe("the card's own words in Arabic", () => {
+    it("has every string the card and its slim bar show, with the same blanks to fill", async () => {
+        type Words = { botAsk: Record<string, string>; brick: Record<string, unknown> };
+        const en = (await import("../../../../../i18n/en-US/chat")).default as unknown as Words;
+        const ar = (await import("../../../../../i18n/ar-SA/chat")).default as unknown as Words;
+        const of = (words: Words) => ({
+            ...words.botAsk,
+            suggests: words.brick.suggests,
+            closeSuggestion: words.brick.closeCard,
+            cardLink: (words.brick as { apps: { control: { cardLink: string } } }).apps.control.cardLink,
+        });
+        // A translation names a blank without the type English gives it
+        const blanks = (text: unknown) =>
+            [...String(text).matchAll(/\{(\w+)(?::\w+)?\}/g)].map((found) => found[1]).sort();
+        const arabic: Record<string, unknown> = of(ar);
+        for (const [key, text] of Object.entries(of(en))) {
+            expect(arabic[key], key).toMatch(/[\u0600-\u06ff]/);
+            expect(blanks(arabic[key]), key).toEqual(blanks(text));
+        }
+    });
+});

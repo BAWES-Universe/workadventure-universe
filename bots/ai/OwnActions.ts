@@ -162,13 +162,16 @@ export async function prepareOwnAction(tool: string, args: Record<string, unknow
         const app = info.app ?? '';
         const startsWithApp = !!app && `${what} `.startsWith(`${app.toLowerCase()} `);
         const title = startsWithApp ? `${app}${what.slice(app.length)}` : app ? `${app}: ${capital(what)}` : capital(what);
+        // Said as any other App's question is, "<action> in <App>": the card's title keeps the App first
+        const action = startsWithApp ? what.slice(app.length).trim() : what;
+        const said = app && action ? { action: capital(action), app } : undefined;
         const { lines } = cardWords(info.name, title, args, info.inputSchema);
         // What a run costs is not known before it runs (InstantToolInfo.fromMicros is never a price), and the question says so
         // The price line says it, so the question does not add that the price isn't known. One that reads as moving money is left
         // to the usual rule: with no price and no one named it is not asked out loud, and the card is tapped
         const priceSaid = spendKind(info.name, title) !== 'money';
         const ask = (price: string, arabic: boolean) =>
-            composeQuestion({ toolName: info.name, title, lines: [...lines, { label: 'Price', text: price }], notReviewed: false, priceSaid }, arabic);
+            composeQuestion({ toolName: info.name, title, said, lines: [...lines, { label: 'Price', text: price }], notReviewed: false, priceSaid }, arabic);
         const en = 'not known before it runs, paid from your Instant Apps credit';
         const ar = 'غير معروف قبل التشغيل، ويُدفع من رصيد التطبيقات الفورية';
         return held('instant', tool, args, title, [...lines, line('price', en)], 'Run', ask(en, false), ask(ar, true));

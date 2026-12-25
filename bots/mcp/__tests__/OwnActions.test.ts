@@ -563,6 +563,19 @@ describe('an Instant App, said out loud', () => {
         expect((s.sent[0][ASK_KEY] as AskField).title).toBe('Example Studio: Generate image');
     });
 
+    it('words the question as other App questions, "<action> in <App>", with one colon before it', async () => {
+        for (const [name, app, said] of [
+            ['EXA_SEARCH', 'Exa', 'Search in Exa'],
+            ['GENERATE_IMAGE', 'Example Studio', 'Generate image in Example Studio'],
+        ]) {
+            const s = instant({ ...TOOL, name, app });
+            await s.call(`instant_app_${name.toLowerCase()}`, { query: 'hotels' });
+            const own = [...s.orbit.actions.values()][0] as unknown as { arguments: { say: { en: string; ar: string } } };
+            expect(own.arguments.say.en.startsWith(`I'll do this: ${said}. `)).toBe(true);
+            expect(own.arguments.say.ar.startsWith(`سأنفّذ هذا: ${said.replace(' in ', ' في ')}. `)).toBe(true);
+        }
+    });
+
     it('still is not asked out loud for one that reads as moving money', async () => {
         const s = instant({ ...TOOL, name: 'SEND_PAYMENT', app: 'Exa' });
         await s.call('instant_app_send_payment', { query: 'rent' });
