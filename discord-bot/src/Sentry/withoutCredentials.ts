@@ -47,8 +47,13 @@ const PARAM_VALUE = /(?:(?!\\{1,8}["'])[^&#;\s"'])+/y;
 const ENCODED_PARAM_VALUE = /(?:(?!%26(?:[\w.[\]-]|%(?!3[DF]|2[36])[0-9a-f]{2}){1,64}%3D|\\{1,8}["'])[^&#;\s"'])+/y;
 const SESSION_VALUE = /[^&#\s"']+/y;
 
+/** A `session_uri` first, as when its name is plain: it takes what follows a `;`, which a value read past a `%26` would leave. */
 function withoutEncodedSecrets(text: string): string {
     if (!text.includes("%")) return text;
+    return withoutEncodedNamed(withoutEncodedNamed(text, true), false);
+}
+
+function withoutEncodedNamed(text: string, sessions: boolean): string {
     let out = "";
     let from = 0;
     for (const found of text.matchAll(ENCODED_NAME)) {
@@ -57,7 +62,8 @@ function withoutEncodedSecrets(text: string): string {
         const session = name.toLowerCase() === "session_uri";
         const secret = session ? SESSION_VALUE : found[0].endsWith("=") ? PARAM_VALUE : ENCODED_PARAM_VALUE;
         secret.lastIndex = start;
-        if (start < from || !(session || NAMES_A_SECRET.test(name)) || !secret.test(text)) continue;
+        if (start < from || session !== sessions || !(session || NAMES_A_SECRET.test(name)) || !secret.test(text))
+            continue;
         out += text.slice(from, start) + FILTERED;
         from = secret.lastIndex;
     }
