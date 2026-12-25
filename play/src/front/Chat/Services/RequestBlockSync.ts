@@ -99,10 +99,22 @@ export function startRequestBlockSync(
 
     async function sendInTurn(): Promise<void> {
         limited = false;
-        // Strictly in the order chosen. One person can be named twice (chat address, account id), so a later choice must
-        // never overtake an earlier one that did not get through: its retry would undo the later one.
+        const failed = new Set<string>();
+        // In the order chosen. One person can be named twice (chat address, account id), so a later choice never overtakes
+        // an opposite one under the other kind of name that did not get through: its retry would undo the later one. The
+        // rest goes on, so one person Orbit keeps failing on does not hold up every Block after them.
+        const overtakes = (who: string): boolean =>
+            [...failed].some(
+                (one) => one.startsWith("@") !== who.startsWith("@") && chosen.get(one) !== chosen.get(who)
+            );
         for (;;) {
-            const who = [...unsent, ...unsentSaved][0];
+            const who = [...unsent, ...unsentSaved].find((one) => {
+                if (failed.has(one)) return false;
+                if (!overtakes(one)) return true;
+                // Held back, so what comes after it may not overtake it either
+                failed.add(one);
+                return false;
+            });
             if (who === undefined) break;
             const block = chosen.get(who) === true;
             if (settledElsewhere(who, block)) {
@@ -124,8 +136,9 @@ export function startRequestBlockSync(
                 // Chosen again in another tab, which tells Orbit itself
                 if (settledElsewhere(who, block)) leaveToList(who);
             } catch (e) {
+                failed.add(who);
                 limited = e instanceof Error && e.message === "rate_limited";
-                break;
+                if (limited) break;
             }
         }
     }

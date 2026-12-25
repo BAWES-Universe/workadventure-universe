@@ -330,4 +330,34 @@ describe("startRequestBlockSync", () => {
         ]);
         sync.stop();
     });
+
+    it("still sends the Blocks after one that Orbit keeps failing on", async () => {
+        const { act, blocks, sync } = setup();
+        act.mockImplementation((who: string) =>
+            who === "omar" ? Promise.reject(new Error("failed")) : Promise.resolve({ relationship: "none", error: "" })
+        );
+        blocks.blackList("omar");
+        blocks.blackList("lina");
+        await settle();
+        await settle();
+        expect(act).toHaveBeenCalledWith("lina", "block_requests");
+        sync.stop();
+    });
+
+    it("does not let a later choice overtake one that is itself held back", async () => {
+        const { act, blocks, sync } = setup();
+        act.mockImplementation((who: string) =>
+            who === "lina" ? Promise.reject(new Error("failed")) : Promise.resolve({ relationship: "none", error: "" })
+        );
+        blocks.blackList("@omar:chat");
+        await settle();
+        // Lina's Block fails, so lifting Omar's chat Block waits for it, and Omar's later Block waits for that
+        blocks.blackList("lina");
+        blocks.cancelBlackList("@omar:chat");
+        blocks.blackList("omar");
+        await settle();
+        await settle();
+        expect(act.mock.calls.map(([who]) => who)).not.toContain("omar");
+        sync.stop();
+    });
 });
