@@ -487,7 +487,9 @@ describe('PersistentMemory: Forget of one thing', () => {
         hoisted.axios.post.mockReset().mockRejectedValue({ isAxiosError: true, message: 'busy', response: { status: 503 } });
         await memory.forgetThingsReported(BOT, SARA, new Set([lofi]), new Map([[lofi, 'pref']]));
         const [entry] = [...memory.unreportedItemForgets.values()];
-        hoisted.axios.post.mockReset().mockImplementation(async () => {
+        hoisted.axios.post.mockReset().mockImplementation(async (url: string) => {
+            // A save still waiting its turn goes out here too, and is not the answer to this ask
+            if (!String(url).endsWith('/items')) return { data: { status: 'saved' } };
             // Another run keeps the same ask again (a new object, the same time) while Orbit is still answering this one
             memory.keepToReport({ ...entry });
             return { data: {} };
