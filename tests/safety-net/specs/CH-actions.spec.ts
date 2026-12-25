@@ -1,5 +1,5 @@
 import { test, expect, isPhone } from "../lib/game";
-import { alice, chat, clipboardText, inBubble, message, send, serveEmojiData, touchHold, touchSwipe } from "../lib/ch";
+import { alice, chat, clipboardText, inBubble, message, send, touchHold, touchSwipe } from "../lib/ch";
 
 test("CH-037 Desktop: hovering Bob's message shows 3 quick reactions, Add reaction, Reply and More, no Edit/Delete", async ({
     page,
@@ -62,7 +62,6 @@ test("CH-039 Desktop: Add reaction opens the full picker by the message; the pic
 }, testInfo) => {
     test.skip(isPhone(testInfo), "desktop only (hover)");
     const player = await alice(page, url);
-    await serveEmojiData(player);
     const bob = await inBubble(browser, testInfo, player, url);
     await send(bob, "first message");
     await send(bob, "second message");
@@ -72,7 +71,7 @@ test("CH-039 Desktop: Add reaction opens the full picker by the message; the pic
     for (let i = 0; i < 6; i++) {
         await msg.getByText("first message").hover();
         await msg.getByTestId("openEmojiPickerButton").click();
-        const picker = player.locator("emoji-picker");
+        const picker = player.getByTestId("emojiPicker");
         await expect(picker).toBeVisible();
         const emoji = picker.getByRole("menuitem").nth(i + 10);
         await expect(emoji).toBeVisible({ timeout: 30_000 });
