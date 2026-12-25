@@ -1,3 +1,4 @@
+import { noteServerTime } from '../utils/chatServerClock';
 import express, { type Request, type Response, type NextFunction, type Router } from 'express';
 import { timingSafeEqual } from 'crypto';
 import type { MatrixAppServiceConfig } from './MatrixConfig';
@@ -177,6 +178,8 @@ export function createMatrixAppServiceRouter(
             return;
         }
         const events: MatrixEvent[] = Array.isArray(req.body?.events) ? req.body.events : [];
+        // Read now, before anything waits (events taken up again after a restart never come this way)
+        for (const event of events) noteServerTime(event?.origin_server_ts, event?.unsigned?.age);
         const intake = intakes.then(() => takeIn(events, res, txnId)).catch(() => false);
         intakes = intake;
         pendingTxns.set(txnId, intake);

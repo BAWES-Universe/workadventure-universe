@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { createMatrixAppServiceRouter, type EventHooks, type MatrixEvent } from '../matrix/MatrixAppServiceRouter';
+import { serverNow } from '../utils/chatServerClock';
 import { createEventInbox, type ClosedEvent, type EventInbox, type InboxEntry, type Recovered } from '../matrix/MatrixEventInbox';
 
 const config = { homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as-secret', hsToken: 'hs-secret' };
@@ -56,6 +57,34 @@ describe('the notice of an event given up on, found by the recovery scan, is par
         const idle = createMatrixAppServiceRouter(config, { onEvent: async () => undefined, userExists: async () => true }, { inbox: closing([]) });
         await idle.recover();
         expect(await idle.settle(1000)).toBe(true);
+    });
+});
+
+// The chat server's clock is read when the transaction arrives: an event's age was fixed when it was sent, so a read made after it waited would put this server far ahead
+describe('the chat server’s clock is read as a transaction arrives', () => {
+    it('a first event that is slow to be handled moves nothing', async () => {
+        let finish: () => void = () => undefined;
+        const router = createMatrixAppServiceRouter(config, { onEvent: () => new Promise<void>((resolve) => (finish = resolve)), userExists: async () => true });
+        const app = express();
+        app.use(router);
+        const server = await new Promise<import('node:http').Server>((resolve) => {
+            const one = app.listen(0, () => resolve(one));
+        });
+        try {
+            const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+            // this server is a minute ahead of the chat server
+            const slow = { ...event('$slow'), origin_server_ts: Date.now() - 60_000 - 50, unsigned: { age: 50 } };
+            const res = await fetch(`${base}/_matrix/app/v1/transactions/clock`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer hs-secret' }, body: JSON.stringify({ events: [slow] }) });
+            expect(res.status).toBe(200);
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const ahead = Date.now() - serverNow();
+            expect(ahead).toBeGreaterThanOrEqual(60_000);
+            expect(ahead).toBeLessThan(60_250);
+            finish();
+            await router.settle(2000);
+        } finally {
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
     });
 });
 

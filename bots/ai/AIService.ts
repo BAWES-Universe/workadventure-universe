@@ -190,7 +190,7 @@ import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLink
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
-import { acceptedOfferArgs, blockedComputerCall, computerRequest, settleQuestion, unavailableForRequest, unseenByThem, type ComputerRequest } from './ComputerRequest';
+import { acceptedOfferArgs, blockedComputerCall, computerRequest, sentBeforeItArrived, settleQuestion, unavailableForRequest, unseenByThem, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
@@ -5372,6 +5372,7 @@ ${toolsOffClosing()}`;
             // A file attached to this message goes into the job it tells, once their own words are found to ask for it
             ...(memory.dmFiles ? { attached: memory.dmFiles } : {}),
             ...(memory.dmEventId ? { asked: where.asked ?? (async () => 'unchecked' as const) } : {}),
+            ...(sentBeforeItArrived(memory) ? { sentAhead: true } : {}),
             // The jobs that ended lately, so the jobs list never reads a finished job as "no job" (the Brick chat audit, 26 Nov)
             ...(admin.computerState ? { jobsNow: async () => (await admin.computerState(where.botId!, userId)).jobs ?? null } : {}),
         });

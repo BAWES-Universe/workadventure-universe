@@ -1,7 +1,8 @@
 import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, restartsFromScratch, retryCommand, retryDescription, saysGoOn, heldCondition, STOPPING, CONDITION_START } from './ComputerTryAgain';
-import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
+import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
+import { serverNow } from '../utils/chatServerClock';
 
 // “Thanks”, “please”, “ok”: says nothing about the work, so it never takes a retraction back
 const COURTESY = /(?:^| )(?:thanks|thank you|thx|ty|cheers|please|pls|ok|okay|appreciated|much appreciated|a lot|so much|very much|many thanks|لو سمحت|من فضلك|شكرا|شكرا لك|شكرا جزيلا|مشكور|مشكورين|يعطيك العافيه|يعطيك العافية|الله يعطيك العافيه|الله يعطيك العافية|تسلم)(?= |$)/g;
@@ -75,21 +76,6 @@ const deliveredOffers = new WeakMap<ConversationMessage, { room: string; task: s
 // When each of the Brick's lines first reached their chat: a message sent before a line arrived is no answer to it
 const deliveredAt = new WeakMap<ConversationMessage, number>();
 
-// The chat server's clock as this server reads it. Their event's time is the chat server's, so the Brick's lines are timed on the same clock. The least of the last few
-// readings: an event that was slow to arrive reads as more behind than the clocks are
-const behind: number[] = [];
-export function noteServerTime(originTs: unknown, age: unknown, now = Date.now()): void {
-    if (typeof originTs !== 'number' || typeof age !== 'number' || !Number.isFinite(originTs + age) || age < 0) return;
-    const reading = now - originTs - age;
-    // An event kept and answered later carries an old age: that is no reading of the clock
-    if (Math.abs(reading) > 5 * 60_000) return;
-    behind.push(reading);
-    if (behind.length > 20) behind.shift();
-}
-export function serverNow(now = Date.now()): number {
-    return behind.length ? now - Math.min(...behind) : now;
-}
-
 /** A line of the Brick's was sent to their chat. */
 export function noteDelivered(line: ConversationMessage | undefined, at = serverNow()): void {
     if (line?.sender === 'bot' && !deliveredAt.has(line)) deliveredAt.set(line, at);
@@ -132,8 +118,8 @@ function acceptedOffer(memory: BotPlayerMemory | undefined): string | undefined 
     return offer.task;
 }
 
-/** Their yes was sent before the Brick's last line had reached them (the room's queue held it). Their own earlier messages that got no line are passed over. */
-function sentBeforeItArrived(memory: BotPlayerMemory | undefined): boolean {
+/** Their message was sent before the Brick's last line had reached them (the room's queue held it). Their own earlier messages that got no line are passed over. */
+export function sentBeforeItArrived(memory: BotPlayerMemory | undefined): boolean {
     const history = memory?.conversationHistory ?? [];
     const answering = history.map((line) => line.sender).lastIndexOf('person');
     return unseenByThem(memory, history.slice(0, Math.max(answering, 0)).filter((line) => line.sender === 'bot').at(-1));
@@ -326,7 +312,7 @@ export function blockedComputerCall(
     if (!isComputerTool(name) || name === COMPUTER_JOBS_TOOL) return;
     if (request.reply && request.reply !== memory?.computerConfirmations) return 'That reply is over. No action was taken.';
     if (request.systemTurn) return SYSTEM_TURN_NOTE;
-    if (request.unseenYes && (name === COMPUTER_TOOL || name === TELL_JOB_TOOL)) return UNSEEN_YES_NOTE;
+    if (request.unseenYes && [COMPUTER_TOOL, TELL_JOB_TOOL, RESUME_JOB_TOOL, JOB_FIRST_TOOL].includes(name)) return UNSEEN_YES_NOTE;
     if (request.conditionalControl && name !== TELL_JOB_TOOL) return CONDITIONAL_NOTE;
     if (request.readOnly && name !== COMPUTER_TOOL && name !== TELL_JOB_TOOL) return READ_ONLY_NOTE;
     if (request.offer && name !== COMPUTER_TOOL) return 'They accepted only the offered task.';

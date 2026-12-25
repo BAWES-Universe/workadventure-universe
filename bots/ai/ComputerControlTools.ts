@@ -400,6 +400,8 @@ export interface ComputerControlContext {
     attached?: MessageFiles;
     /** Asks, apart from the reply, whether they asked for this file to go into this job (see `ComputerOrderCheck`). Without a yes no file is passed on. */
     asked?: OrderCheck;
+    /** Their message was sent before the Brick's last line reached them: carrying a paused job on is then held against their words, without that line. */
+    sentAhead?: boolean;
     /**
      * The jobs of this person on this Brick that ended lately, newest first, read fresh from Orbit (the Brick chat audit, 26 Nov): `computer_jobs` lists them beside the live ones, so a job that
      * finished is never read as "no job". Null when Orbit could not say; without it the list is only the live jobs, as before.
@@ -651,6 +653,14 @@ async function control(name: string, args: Record<string, unknown>, context: Com
     }
     const job = found.job;
     context.state.resolved.set(resolvedKey, job);
+
+    // A go-ahead sent before the Brick's line reached them must not carry a paused job on: its time is paid for. Their words are checked without that line
+    const resumes = name === RESUME_JOB_TOOL || name === JOB_FIRST_TOOL;
+    if (resumes && context.sentAhead && context.asked && isPaused(job)) {
+        const answered = await context.asked({ job: `Carry on with the paused job "${job.title}"`, files: [] }).catch(() => 'unchecked' as const);
+        if (context.state.turn !== turn) return STALE_CALL;
+        if (answered !== 'yes') return { done: false, note: answered === 'no' ? NOT_ASKED_NOTE : NOT_CHECKED_NOTE };
+    }
 
     switch (name) {
         case PAUSE_JOB_TOOL: {

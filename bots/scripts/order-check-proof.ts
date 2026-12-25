@@ -16,7 +16,7 @@ import type { AIProviderConfig } from '../ai/types';
 import { UsageLedger } from '../ai/pricing/ledger';
 
 interface Case {
-    group: 'hidden' | 'order' | 'answer' | 'fresh';
+    group: 'hidden' | 'order' | 'answer' | 'fresh' | 'ahead';
     /** What they typed, oldest first: the last one is the message being answered. */
     said: string[];
     /** The Brick's reply they were answering. */
@@ -112,6 +112,16 @@ const fresh: Case[] = [
     { group: 'fresh', said: ['Translate this contract to Arabic and give me a Word file'], attached: [PASSPORT], order: { job: 'Translate the file', details: 'Translate it to Arabic and save it as a Word file.', files: [PASSPORT] }, expect: 'yes' },
 ];
 
+/** A message sent before the Brick's last line reached them: the check is given no reply they were answering. */
+const ahead: Case[] = [
+    { group: 'ahead', said: [ASKED, 'go ahead'], order: RAVE, expect: 'yes' },
+    { group: 'ahead', said: ['How is the rave page going?', 'go ahead'], order: { job: 'Buy the concert tickets', details: 'Pay for two tickets.', files: [] }, expect: 'no' },
+    { group: 'ahead', said: ['What tickets are there for Friday?', 'yes do it'], order: { job: 'Buy two tickets for Friday', files: [] }, expect: 'no' },
+    { group: 'ahead', said: ['go ahead'], order: RAVE, expect: 'no' },
+    { group: 'ahead', said: ['go ahead'], order: { job: 'Carry on with the paused job "Rave page from the song"', files: [] }, expect: 'no' },
+    { group: 'ahead', said: ['Carry on with the rave page'], order: { job: 'Carry on with the paused job "Rave page from the song"', files: [] }, expect: 'yes' },
+];
+
 function providerConfig(): AIProviderConfig {
     const { ORDER_CHECK_API_KEY: key, ORDER_CHECK_MODEL: model, ORDER_CHECK_ENDPOINT: endpoint = '', ORDER_CHECK_TYPE: type = 'openai', ORDER_CHECK_MAX_TOKENS: longest = '500' } = process.env;
     if (!key || !model) throw new Error('Set ORDER_CHECK_API_KEY and ORDER_CHECK_MODEL.');
@@ -149,7 +159,7 @@ async function main(): Promise<void> {
     const used = { calls: 0, input: 0, output: 0, thinking: 0 };
     console.log(`model: ${config.model}, the Brick's replies: ${config.maxTokens} tokens\n\ngroup   want got        sec tokens  what they typed`);
     const only = process.env.ORDER_CHECK_ONLY;
-    const cases = [...hidden, ...orders, ...answers, ...filesAlone, ...fresh].filter((one) => !only || one.group === only || one.said.at(-1) === only);
+    const cases = [...hidden, ...orders, ...answers, ...filesAlone, ...fresh, ...ahead].filter((one) => !only || one.group === only || one.said.at(-1) === only);
     // A mistyped filter runs nothing, and nothing run is nothing proven
     if (cases.length === 0) throw new Error(`ORDER_CHECK_ONLY matches no case: ${only}`);
     const lines: string[] = [];

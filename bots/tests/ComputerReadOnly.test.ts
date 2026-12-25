@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { acceptedOfferArgs, blockedComputerCall, computerRequest, READ_ONLY_NOTE as READ_ONLY, noteServerTime, rememberComputerOffer, serverNow, settleQuestion, SYSTEM_TURN_NOTE, UNSEEN_YES_NOTE, unavailableForRequest } from '../ai/ComputerRequest';
+import { acceptedOfferArgs, blockedComputerCall, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, settleQuestion, SYSTEM_TURN_NOTE, UNSEEN_YES_NOTE, unavailableForRequest } from '../ai/ComputerRequest';
+import { JOB_FIRST_TOOL, RESUME_JOB_TOOL } from '../ai/ComputerControlTools';
+import { noteServerTime, serverNow } from '../utils/chatServerClock';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
 import { finalCommand, mentionsResume, mentionsRetry, plainWords, retryCommand, reportsSomeoneElse } from '../ai/ComputerTryAgain';
@@ -493,6 +495,7 @@ describe('an order starts, whatever is on record (their messages of 23 Dec)', ()
     ])('a bare yes starts and tells nothing after %s', async (_name, line) => {
         const { run, admin, memory } = await script('yes', toldAt - 1, 'error', true, line, 'dm', false, toldAt);
         for (const call of [{ name: 'use_computer', arguments: { job: 'Compare laptops' } }, { name: 'tell_computer_job', arguments: { job: 'current', message: 'yes' } }]) await run(call);
+        for (const name of [RESUME_JOB_TOOL, JOB_FIRST_TOOL]) expect(blockedComputerCall(computerRequest(memory as never, '', true), name, {}, memory as never), name).toBe(UNSEEN_YES_NOTE);
         expect(admin.startComputerJob).not.toHaveBeenCalled();
         expect(admin.controlComputerJobs.mock.calls.filter(([, , ask]) => ask.action === 'note')).toEqual([]);
         expect(blockedComputerCall(computerRequest(memory as never, '', true), 'use_computer', {}, memory as never)).toBe(UNSEEN_YES_NOTE);
