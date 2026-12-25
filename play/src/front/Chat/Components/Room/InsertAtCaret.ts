@@ -24,3 +24,15 @@ export function insertAtCaret(box: HTMLElement, caret: Range | undefined, text: 
     }
     return true;
 }
+
+/**
+ * The cursor to remember after a selection change. Only what the person does while in the box moves it: elsewhere the
+ * document can still hold the box's cursor from before an emoji was put in, and the next one would land before it.
+ */
+export function cursorToKeep(box: HTMLElement | undefined, kept: Range | undefined): Range | undefined {
+    const selection = window.getSelection();
+    if (!box || document.activeElement !== box || !selection?.rangeCount || !box.contains(selection.anchorNode)) {
+        return kept;
+    }
+    return selection.getRangeAt(0).cloneRange();
+}

@@ -617,6 +617,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "Jano ty wiźiš toś tu kórtku. {bot} słuša tebje.",
         close: "Zacyniś",
     },
+    emojiPicker: {
+        title: "Wuběrk emojijow",
+        search: "Emojije pytaś",
+        results: "Wuslědki",
+        noResults: "Žedne emojije namakane",
+        frequentlyUsed: "Cesto wužywane",
+        skinTone: "Barwa kóže",
+        loading: "Zacytujo se…",
+        loadError: "Emojije njedaju se zacytaś",
+        retry: "Hyšći raz wopytaś",
+        skinTones: {
+            default: "Standard",
+            light: "Swětła",
+            mediumLight: "Srjejźnje swětła",
+            medium: "Srjejźna",
+            mediumDark: "Srjejźnje śamna",
+            dark: "Śamna",
+        },
+        groups: {
+            smileysPeople: "Smejkotaki a luźe",
+            animalsNature: "Zwěrjeta a pśiroda",
+            foodDrink: "Jěźa a piśe",
+            travelPlaces: "Drogowanje a městna",
+            activities: "Aktiwity",
+            objects: "Objekty",
+            symbols: "Symbole",
+            flags: "Chórgoje",
+        },
+    },
 };
 
 export default chat;

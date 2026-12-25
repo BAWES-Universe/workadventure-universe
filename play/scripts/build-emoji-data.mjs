@@ -72,8 +72,13 @@ const rows = base.map((entry) => {
         [...words].join(" ").toLowerCase(),
     ];
     // The five skin tones, lightest first. An emoji with two people keeps the same tone for both.
-    const skins = [1, 2, 3, 4, 5].map((tone) => entry.skins?.find((skin) => skin.tone === tone)?.emoji);
-    if (skins.every(Boolean)) row.push(skins);
+    const skins = [1, 2, 3, 4, 5].map((tone) => entry.skins?.find((skin) => skin.tone === tone));
+    if (skins.every(Boolean)) {
+        row.push(skins.map((skin) => skin.emoji));
+        // The tones can be newer than the emoji itself (🤝 is old, 🤝🏽 is not): a device can have one without them.
+        const release = Math.max(...skins.map((skin) => skin.version));
+        if (release > entry.version) row.push(release);
+    }
     return row;
 });
 

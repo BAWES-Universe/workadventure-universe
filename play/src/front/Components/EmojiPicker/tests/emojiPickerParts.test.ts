@@ -37,6 +37,17 @@ describe("emoji the device can draw", () => {
         expect(old.some((emoji) => emoji.char === "😀")).toBe(true);
     });
 
+    it("offers no skin tones the device can't draw, only the emoji itself", () => {
+        const toned = (char: string, version: number) => {
+            const list = fromRows(rows as unknown as EmojiRow[], { version, joins: () => true });
+            return withTone(list.find((emoji) => emoji.char === char)!, 3);
+        };
+        expect(toned("👯", 16)).toBe("👯");
+        expect(toned("👯", 17)).toBe("👯🏽");
+        expect(toned("🤝", 13.1)).toBe("🤝");
+        expect(toned("🤝", 14)).toBe("🤝🏽");
+    });
+
     it("gives the chosen skin tone to emoji that have one", () => {
         const wave = all.find((emoji) => emoji.char === "👋")!;
         const grin = all.find((emoji) => emoji.char === "😀")!;
@@ -84,6 +95,19 @@ describe("often used emoji", () => {
         recordUse("💩");
         recordUse("🔥");
         expect(frequentEmojis(all, 3).map((emoji) => emoji.char)).toEqual(["💩", "🔥", "👍"]);
+    });
+
+    it("keeps counting for the visit when storage will not take the counts", () => {
+        const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+            throw new Error("QuotaExceededError");
+        });
+        recordUse("🚀");
+        recordUse("🚀");
+        expect(frequentEmojis(all, 1)[0].char).toBe("🚀");
+
+        full.mockRestore();
+        recordUse("🚀");
+        expect(JSON.parse(localStorage.getItem("emojiUses")!)).toEqual({ "🚀": 3 });
     });
 });
 

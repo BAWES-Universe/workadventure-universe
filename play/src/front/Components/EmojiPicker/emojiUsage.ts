@@ -40,7 +40,11 @@ export function chooseSkinTone(tone: SkinTone): void {
     write(TONE_KEY, String(tone));
 }
 
+/** The counts storage would not take: they last until the page closes. */
+let unsaved: Record<string, number> | undefined;
+
 function uses(): Record<string, number> {
+    if (unsaved) return { ...unsaved };
     try {
         const stored: unknown = JSON.parse(read(USES_KEY) ?? "{}");
         return typeof stored === "object" && stored !== null ? (stored as Record<string, number>) : {};
@@ -49,11 +53,18 @@ function uses(): Record<string, number> {
     }
 }
 
+/** False when storage would not take them. */
+function keepUses(counts: Record<string, number>): boolean {
+    const saved = write(USES_KEY, JSON.stringify(counts));
+    unsaved = saved ? undefined : counts;
+    return saved;
+}
+
 /** Counts a pick, by the emoji without a skin tone. */
 export function recordUse(char: string): void {
     const counts = uses();
     counts[char] = (counts[char] ?? 0) + 1;
-    write(USES_KEY, JSON.stringify(counts));
+    keepUses(counts);
 }
 
 /** The person's most picked emoji, then common ones, up to `limit`. */
@@ -115,7 +126,7 @@ async function copyOldChoices(database: IDBDatabase): Promise<boolean> {
     const merged = uses();
     // The higher count, not the sum: a second run must not count the old picks again.
     for (const [char, count] of Object.entries(old)) merged[char] = Math.max(merged[char] ?? 0, count);
-    return write(USES_KEY, JSON.stringify(merged));
+    return keepUses(merged);
 }
 
 /**

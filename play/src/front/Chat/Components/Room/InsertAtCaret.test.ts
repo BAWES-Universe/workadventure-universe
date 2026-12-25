@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { insertAtCaret } from "./InsertAtCaret";
+import { cursorToKeep, insertAtCaret } from "./InsertAtCaret";
 
 function box(html: string): HTMLDivElement {
     const element = document.createElement("div");
@@ -44,5 +44,21 @@ describe("insertAtCaret", () => {
     it("does not put it at the front after the box's words were replaced", () => {
         const input = box("a draft put back");
         expect(insertAtCaret(input, caretAt(input, 0), "😀")).toBe(false);
+    });
+});
+
+describe("cursorToKeep", () => {
+    it("moves only with what is done while in the box", () => {
+        const input = box("hello");
+        input.tabIndex = 0;
+        input.focus();
+        window.getSelection()!.collapse(input.firstChild, 2);
+        const kept = cursorToKeep(input, undefined)!;
+        expect(kept.startOffset).toBe(2);
+
+        // On an emoji button the document can still hold the box's old cursor.
+        input.blur();
+        window.getSelection()!.collapse(input.firstChild, 0);
+        expect(cursorToKeep(input, kept)).toBe(kept);
     });
 });

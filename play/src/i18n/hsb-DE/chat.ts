@@ -614,6 +614,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "Jenož ty widźiš tutu kartu. {bot} słuša tebi.",
         close: "Začinić",
     },
+    emojiPicker: {
+        title: "Wuběr emojijow",
+        search: "Emojije pytać",
+        results: "Wuslědki",
+        noResults: "Žane emojije namakane",
+        frequentlyUsed: "Husto wužiwane",
+        skinTone: "Barba kože",
+        loading: "Začituje so…",
+        loadError: "Emojije njedadźa so začitać",
+        retry: "Hišće raz spytać",
+        skinTones: {
+            default: "Standard",
+            light: "Swětła",
+            mediumLight: "Srjedźnje swětła",
+            medium: "Srjedźna",
+            mediumDark: "Srjedźnje ćmowa",
+            dark: "Ćmowa",
+        },
+        groups: {
+            smileysPeople: "Smějkotaki a ludźo",
+            animalsNature: "Zwěrjata a přiroda",
+            foodDrink: "Jědź a piće",
+            travelPlaces: "Pućowanje a městna",
+            activities: "Aktiwity",
+            objects: "Objekty",
+            symbols: "Symbole",
+            flags: "Chorhoje",
+        },
+    },
 };
 
 export default chat;

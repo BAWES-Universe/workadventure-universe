@@ -3,8 +3,11 @@
 import dataUrl from "./emojiData.json?url";
 import { detectEmojiSupport } from "./emojiSupport";
 
-/** One row of emojiData.json: emoji, group, release, English name, names, search words, the five skin tones. */
-export type EmojiRow = [string, number, number, string, string, string, string[]?];
+/**
+ * One row of emojiData.json: emoji, group, release, English name, names, search words, the five skin tones, and the
+ * release of those tones when it is later than the emoji's.
+ */
+export type EmojiRow = [string, number, number, string, string, string, string[]?, number?];
 
 export interface Emoji {
     char: string;
@@ -44,13 +47,14 @@ export function standardForm(char: string): string {
 export function fromRows(rows: EmojiRow[], support = detectEmojiSupport()): Emoji[] {
     return rows
         .filter(([char, , release]) => release <= support.version && support.joins(char))
-        .map(([char, group, , label, names, words, skins]) => ({
+        .map(([char, group, release, label, names, words, skins, skinRelease = release]) => ({
             char: standardForm(char),
             group,
             label,
             names: names.split(" "),
             words,
-            skins,
+            // Tones the device can't draw are left off, and the emoji is offered without them.
+            skins: skinRelease <= support.version && skins?.every(support.joins) ? skins : undefined,
         }));
 }
 

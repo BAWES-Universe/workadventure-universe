@@ -45,7 +45,7 @@
     import { typingExceptWorkingBots, workingBotIds } from "../../Bots/BotTyping";
     import { holdsKeys, uploadAvailability } from "./ComposerRules";
     import { appendEmoji } from "./AppendEmoji";
-    import { insertAtCaret } from "./InsertAtCaret";
+    import { cursorToKeep, insertAtCaret } from "./InsertAtCaret";
     import { withoutBlankEdges } from "./BlankEdges";
     import { withWordsAdded } from "./ComposerWords";
     import { canHover } from "./FocusAfterSend";
@@ -850,9 +850,7 @@
     let caret: Range | undefined;
 
     function keepCaret() {
-        const selection = window.getSelection();
-        if (!selection?.rangeCount || !messageInput?.contains(selection.anchorNode)) return;
-        caret = selection.getRangeAt(0).cloneRange();
+        caret = cursorToKeep(messageInput, caret);
     }
 
     function putEmoji(emoji: string) {
