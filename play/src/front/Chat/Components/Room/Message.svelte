@@ -387,7 +387,9 @@
                         <MessageForwarded forwarded={$content.forwarded} part="label" />
                     {/if}
                     {#if artifactCard}
-                        <ArtifactCardView card={artifactCard} makerName={sender?.username} />
+                        <div class="artifact-card-holder">
+                            <ArtifactCardView card={artifactCard} makerName={sender?.username} />
+                        </div>
                     {:else if cardsDrawn && replyCards}
                         <ReplyCards
                             segments={replyCards.segments}
@@ -707,6 +709,13 @@
     /* A bot's steps line is as wide as its words */
     .message.steps-line {
         min-width: 0;
+    }
+
+    /* A bot's artifact card sits inside its message like a link's preview: as wide, with the same edge (game #1494). */
+    .artifact-card-holder {
+        width: 300px;
+        max-width: calc(100% - 16px);
+        margin: 8px;
     }
 
     .message {

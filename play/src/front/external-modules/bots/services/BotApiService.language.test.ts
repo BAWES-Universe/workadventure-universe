@@ -90,6 +90,67 @@ describe("keeping the player's language in Orbit", () => {
         expect(fetchMock).toHaveBeenCalledTimes(3);
     });
 
+    it("sends the old language again when the reply for the new one was lost", async () => {
+        const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(ok()));
+        const api = service(SIGNED_IN);
+        await api.keepLanguage("en-US");
+        // Orbit may have stored it: only the reply is known to be lost
+        fetchMock.mockImplementationOnce(() => Promise.reject(new TypeError("Failed to fetch")));
+        await api.keepLanguage("ar-SA");
+        await api.keepLanguage("en-US");
+        expect(fetchMock.mock.calls.map(sent)).toEqual([
+            { key: "language", value: "en-US" },
+            { key: "language", value: "ar-SA" },
+            { key: "language", value: "en-US" },
+        ]);
+        // The lost send may still be on its way: the next ask sends the language once more, and then leaves it alone
+        await api.keepLanguage("en-US");
+        await api.keepLanguage("en-US");
+        expect(fetchMock.mock.calls.slice(3).map(sent)).toEqual([{ key: "language", value: "en-US" }]);
+    });
+
+    it("sends a change back made while the send that lost its reply was on its way", async () => {
+        const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(ok()));
+        const api = service(SIGNED_IN);
+        await api.keepLanguage("en-US");
+        let lose: (error: Error) => void = () => undefined;
+        fetchMock.mockImplementationOnce(
+            () =>
+                new Promise<Response>((_resolve, reject) => {
+                    lose = reject;
+                })
+        );
+        const arabic = api.keepLanguage("ar-SA");
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+        await api.keepLanguage("en-US");
+        lose(new TypeError("Failed to fetch"));
+        await arabic;
+        expect(fetchMock.mock.calls.map(sent)).toEqual([
+            { key: "language", value: "en-US" },
+            { key: "language", value: "ar-SA" },
+            { key: "language", value: "en-US" },
+        ]);
+    });
+
+    it("tries again when the player picks a language whose three tries had failed", async () => {
+        const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(ok()));
+        const api = service(SIGNED_IN);
+        await api.keepLanguage("en-US");
+        fetchMock.mockImplementation(() => Promise.resolve(refused()));
+        await api.keepLanguage("ar-SA");
+        await api.keepLanguage("ar-SA");
+        await api.keepLanguage("ar-SA");
+        await api.keepLanguage("ar-SA");
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+        fetchMock.mockImplementation(() => Promise.resolve(ok()));
+        await api.keepLanguage("en-US");
+        await api.keepLanguage("ar-SA");
+        expect(fetchMock.mock.calls.slice(4).map(sent)).toEqual([
+            { key: "language", value: "en-US" },
+            { key: "language", value: "ar-SA" },
+        ]);
+    });
+
     it("tells a new Orbit or account too", async () => {
         const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(ok()));
         const api = service(SIGNED_IN);
