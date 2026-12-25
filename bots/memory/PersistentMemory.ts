@@ -551,17 +551,23 @@ export class PersistentMemory extends ConversationMemory {
         if (!held) return undefined;
         const since = this.heldUpTo.get(held) ?? turn.forgets;
         if (since === this.forgetCount) return held;
-        const cut = turn.key.lastIndexOf('_');
-        const botId = turn.key.slice(0, cut);
+        const botId = turn.key.slice(0, turn.key.lastIndexOf('_'));
         const whole = ['*', playerIdOf(held.userUuid)].some((who) => (this.lastWholeForgetOf.get(`${botId}|${who}`) ?? 0) > since);
         // Replaced, not emptied: another turn holding the same copy finds it out for itself
-        if (whole) turn.held = this.blankMemory(Number(turn.key.slice(cut + 1)), turn.holder);
-        else if (this.forgottenSince(botId, held.userUuid, since)) {
+        if (whole) return this.beginHeld(turn);
+        if (this.forgottenSince(botId, held.userUuid, since)) {
             const { keys, at } = this.recordedForgetsOf(botId, held.userUuid);
             if (keys.size > 0) dropItems(held, keys, at);
         }
-        this.heldUpTo.set(turn.held!, this.forgetCount);
-        return turn.held;
+        this.heldUpTo.set(held, this.forgetCount);
+        return held;
+    }
+
+    /** It begins after every Forget so far: none of them takes what the turn writes into it. */
+    protected override beginHeld(turn: MemoryTurn): BotPlayerMemory {
+        const held = super.beginHeld(turn);
+        this.heldUpTo.set(held, this.forgetCount);
+        return held;
     }
 
     /** Whether this person, or everyone, has been forgotten (whole or one thing) since forgetsSoFar() answered `since`. */
