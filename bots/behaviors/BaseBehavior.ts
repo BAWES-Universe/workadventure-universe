@@ -126,6 +126,18 @@ const FACING_DIRECTION: Record<BotFacing, PositionMessage_Direction> = {
 /** How many bots' last "Show app use" value one server keeps. */
 const MAX_TOOL_CALLS_SETTINGS = 500;
 
+/**
+ * Passes a stream's chunks on, binding the reply id in use before each one the caller writes is handed over (#1993): the caller
+ * writes text, or its last piece, into the id it holds when it gets the chunk, so that id is bound before its first piece goes
+ * out. An id that is moved on from with nothing written (a tool round that opens the reply) is never bound, so it is never kept.
+ */
+async function* bindEachReply(stream: AsyncIterable<AIStreamChunk>, bind: () => void): AsyncGenerator<AIStreamChunk> {
+    for await (const chunk of stream) {
+        if (chunk.content || chunk.done) bind();
+        yield chunk;
+    }
+}
+
 export abstract class BaseBehavior {
     protected bot: BotClient | null = null;
     protected config: BehaviorConfig;
@@ -1667,15 +1679,30 @@ export abstract class BaseBehavior {
         spaceName: string,
         botId: string,
         playerId: number,
-        abortSignal?: AbortSignal
+        abortSignal?: AbortSignal,
+        /**
+         * The reply id the caller writes this stream's pieces into right now (it moves to a new one after a tool round). Each one is
+         * bound to who the stream's own turn said the reply is for before its first piece goes out (#1993), so a newer turn for the
+         * same person, or the person leaving, never changes who reads it.
+         */
+        currentReply?: () => string
     ): AsyncGenerator<AIStreamChunk> {
-        return withNearbySteps(stream, {
+        const turn = this.aiService?.replyTurnOf?.(stream);
+        const belongs = (responseId: string) => {
+            if (turn?.alone !== undefined) this.bot?.replyBelongsTo?.(spaceName, responseId, turn.alone);
+        };
+        const steps = withNearbySteps(stream, {
             shouldShow: () => this.shouldShowToolCalls(botId),
             send: (responseId, text, isFinal, field) =>
                 this.bot?.sendStreamMessage(spaceName, responseId, '', isFinal, text, false, undefined, false, JSON.stringify(field)),
-            newResponseId: () => `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`,
+            newResponseId: () => {
+                const responseId = `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`;
+                belongs(responseId);
+                return responseId;
+            },
             aborted: () => abortSignal?.aborted === true,
         });
+        return turn && currentReply ? bindEachReply(steps, () => belongs(currentReply())) : steps;
     }
 
     /**
@@ -1878,10 +1905,18 @@ export abstract class BaseBehavior {
 
             // BLOCK the duplicate - clear frontend buffer and start fresh
             this.bot?.sendStreamMessage(spaceName, responseId, '', false, undefined, false, undefined, true);
+            // The new try is built on who is here as it starts, not when the first one did (#1993): its reader is decided again, so a
+            // try made with the person alone is never sent to everyone the first try was for
+            this.bot?.replyStartsOver?.(responseId);
 
             // Instead, generate a new response with explicit anti-repetition instruction
             const urgency = regenerationAttempts > 1 ? `ATTEMPT ${regenerationAttempts} - ` : '';
-            const antiRepetitionPrompt = `${chatInstructions}\n\n${urgency}CRITICAL: You just said "${currentMessage.substring(0, 100)}". DO NOT repeat this. Give a COMPLETELY DIFFERENT response. Use different words and structure.`;
+            // What it just said is quoted only when the new try cannot reach anyone it was not sent to (#1993): with someone else here the new
+            // try is made for them too, and the first may have been for the asker alone. The stream decides it, from who is here as it
+            // starts, so the quoted version goes along and is used there only when nobody else reads the reply
+            const antiRepetition = (said: string) => `${chatInstructions}\n\n${urgency}CRITICAL: ${said}DO NOT repeat this. Give a COMPLETELY DIFFERENT response. Use different words and structure.`;
+            const antiRepetitionPrompt = antiRepetition('You just repeated yourself. ');
+            const quotedAntiRepetitionPrompt = antiRepetition(`You just said "${currentMessage.substring(0, 100)}". `);
 
             // Regenerate with anti-repetition prompt
             let regeneratedMessage = '';
@@ -1907,8 +1942,13 @@ export abstract class BaseBehavior {
                     params.toolTimeoutSeconds,
                     params.homeRoomUrl,
                     params.peopleInRoom,
-                    true
-                ), spaceName, botId, playerId, abortSignal)) {
+                    true,
+                    // A repeat is what a person said again, not a greeting; the stream puts in its own answer of who reads it
+                    false,
+                    false,
+                    undefined,
+                    quotedAntiRepetitionPrompt
+                ), spaceName, botId, playerId, abortSignal, () => responseId)) {
                     if (chunk.usedReviewNotes) {
                         usedReviewNotes = true;
                         continue;
@@ -2054,9 +2094,11 @@ export abstract class BaseBehavior {
             // full config — getFullConfig() can return null, silently disabling
             // the fallback when the bot is mid-config-update.
             if (aiProviderRef && this.aiService) {
+                // The line goes out on the reply as it is bound: what was said is quoted only into a reply for the asker alone (#1993)
+                const quoted = !this.bot || params.channel === 'dm' || typeof this.bot.replyReaderOf?.(responseId) === 'string' ? ` (${currentMessage.substring(0, 150)}...)` : '';
                 const fallbackPrompt =
                     `You keep catching yourself about to repeat the same thing you just said to ` +
-                    `the person you're talking to (${currentMessage.substring(0, 150)}...). ` +
+                    `the person you're talking to${quoted}. ` +
                     `Say one short, natural line that genuinely moves the conversation forward — ` +
                     `a new thought, a question, or a fresh angle. Do NOT repeat anything you already said. ` +
                     `No emojis, no apologies for repeating.`;
@@ -2104,7 +2146,8 @@ export abstract class BaseBehavior {
             // Drain LLM-generated answers first (one-shot, no new generation)
             while (state.pendingAnswers.length > 0) {
                 const answer = state.pendingAnswers.shift()!;
-                const answerId = `bot-answer-${senderId}-${crypto.randomUUID()}`;
+                // Named for the person, so it goes as the turn it answers went (to them alone when that turn was theirs alone), never to everyone by default (#1993)
+                const answerId = `bot-answer-player-${senderId}-${crypto.randomUUID()}`;
                 this.bot?.sendStreamMessage(state.spaceName, answerId, '', true, answer);
             }
             if (state.messageQueue.length > 0) {
@@ -2150,7 +2193,7 @@ export abstract class BaseBehavior {
         // Send update acknowledgment before starting new generation
         const convState = this.activeConversations.get(senderId);
         if (convState?.pendingUpdateMessage) {
-            this.sendStatusAck(spaceName, convState.pendingUpdateMessage);
+            this.sendStatusAck(spaceName, convState.pendingUpdateMessage, senderId);
             convState.pendingUpdateMessage = undefined;
         }
 
@@ -2321,7 +2364,7 @@ export abstract class BaseBehavior {
                 currentState.pendingAnswers = [];
                 currentState.pendingUpdateMessage = undefined;
                 if (result.message) {
-                    this.sendStatusAck(currentState.spaceName, result.message);
+                    this.sendStatusAck(currentState.spaceName, result.message, senderId);
                 }
                 return 'cancelled';
             }
@@ -2359,7 +2402,7 @@ export abstract class BaseBehavior {
             default: {
                 // Send the LLM-generated acknowledgment immediately
                 if (result.message) {
-                    this.sendStatusAck(currentState.spaceName, result.message);
+                    this.sendStatusAck(currentState.spaceName, result.message, senderId);
                 }
                 await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', false, heardAt, heard);
                 return 'queued';
@@ -2398,7 +2441,7 @@ export abstract class BaseBehavior {
 
         if (state.messageQueue.length >= this.MAX_QUEUED_MESSAGES) {
             // The busy line is fixed text, never an AI call (#1159): a burst of messages must not cost replies
-            if (!quiet) this.sendStatusAck(state.spaceName, BUSY_LINE);
+            if (!quiet) this.sendStatusAck(state.spaceName, BUSY_LINE, senderId);
             return;
         }
 
@@ -2441,10 +2484,11 @@ export abstract class BaseBehavior {
         this.bot?.sendReplyLimitCard(spaceName, playerId, limit);
     }
 
-    private sendStatusAck(spaceName: string, text: string): void {
+    private sendStatusAck(spaceName: string, text: string, playerId?: number): void {
         if (!this.bot) return;
         const botId = this.bot.getBotId();
-        const statusId = `bot-${botId}-status-${crypto.randomUUID()}`;
+        // An answer to what one person said is named for them, so it goes as their turn went (to them alone when it was theirs alone, #1993)
+        const statusId = playerId === undefined ? `bot-${botId}-status-${crypto.randomUUID()}` : `bot-${botId}-status-player-${playerId}-${crypto.randomUUID()}`;
         this.bot.sendStreamMessage(spaceName, statusId, '', true, text);
     }
 
