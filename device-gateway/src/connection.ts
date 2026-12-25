@@ -1,0 +1,458 @@
+// One device's connection. It passes the device's own proof to Orbit and tells the device what Orbit said.
+//
+//   hello ─▶ greeted ──start / again──▶ pairing ──press──▶ linked
+//                └──────────────signin────────────────────▶ linked
+//
+// A device forgets its link on `refused` and `unlinked`, so those are sent only for Orbit's own refusal. The token
+// Orbit gives stays here, in memory, and ends with the connection.
+import type { RawData, WebSocket } from "ws";
+import type { Counts } from "./log.ts";
+import { cleanBricks, cleanName, cleanSeats, type DeviceMessage, frame, readDeviceMessage } from "./messages.ts";
+import type { Orbit, OrbitAnswer, Route } from "./orbit.ts";
+
+export interface Timings {
+    /** For the first message. */
+    firstMessageMs: number;
+    /** For a device that is neither pairing nor linked to get there. */
+    signInMs: number;
+    /** Past a pairing's own life. */
+    pairingGraceMs: number;
+    /** How often a linked device's name and Bricks are asked for. */
+    linkedPollMs: number;
+    /** How long before a token ends the device is asked to sign in again. */
+    renewBeforeMs: number;
+    /** How long a sign-in that was asked for is waited for before it is asked again. */
+    askAgainMs: number;
+    /** How many seconds one of Orbit's seconds lasts here (tests shorten it). */
+    secondMs: number;
+}
+
+export const DEFAULT_TIMINGS: Timings = {
+    firstMessageMs: 15_000,
+    signInMs: 2 * 60_000,
+    pairingGraceMs: 30_000,
+    linkedPollMs: 30_000,
+    renewBeforeMs: 5 * 60_000,
+    askAgainMs: 2 * 60_000,
+    secondMs: 1000,
+};
+
+/** Stale challenges in a row before the device is told to wait. */
+const STALE_TRIES = 3;
+/** Messages waiting to be handled, and messages in a minute, before the connection is closed. */
+const MAX_WAITING = 4;
+const MAX_PER_MINUTE = 30;
+
+export interface Host {
+    readonly orbit: Orbit;
+    readonly counts: Counts;
+    readonly timings: Timings;
+    /**
+     * This connection now holds this device: an older one for the same key is closed. False when a newer one already
+     * holds it; then this one is closed instead.
+     */
+    hold(publicKey: string, connection: Connection): boolean;
+    release(publicKey: string, connection: Connection): void;
+}
+
+interface Pairing {
+    deviceCode: string;
+    interval: number;
+    shownApproval?: string;
+}
+
+interface Linked {
+    token: string;
+    tokenEnds: number;
+    /** What the device was last told, to send only changes. */
+    shown: string;
+    askedAt: number;
+}
+
+export class Connection {
+    private publicKey?: string;
+    private greeted = false;
+    private pairing?: Pairing;
+    private linked?: Linked;
+    private closed = false;
+    private stale = 0;
+    private waiting = 0;
+    private queue: Promise<void> = Promise.resolve();
+    private windowStart = Date.now();
+    private inWindow = 0;
+    private deadline?: NodeJS.Timeout;
+    private poll?: NodeJS.Timeout;
+    /** Called once, when the connection is linked or gone: it no longer counts against the unlinked limits. */
+    onSettled?: () => void;
+
+    constructor(
+        private readonly host: Host,
+        private readonly ws: WebSocket,
+        private readonly address: string | null,
+        /** Later connections count higher. */
+        readonly order: number
+    ) {
+        this.arm(host.timings.firstMessageMs);
+        ws.on("message", (data, isBinary) => this.receive(data, isBinary));
+        ws.on("close", () => this.gone());
+        ws.on("error", () => undefined);
+    }
+
+    /** Closed by the gateway. The device keeps what it holds and connects again. */
+    close(code: number): void {
+        if (this.closed) return;
+        this.gone();
+        this.ws.close(code);
+    }
+
+    private gone(): void {
+        if (this.closed) return;
+        this.closed = true;
+        clearTimeout(this.deadline);
+        clearTimeout(this.poll);
+        if (this.publicKey) this.host.release(this.publicKey, this);
+        this.linked = undefined;
+        this.settle();
+        this.host.counts.add("closed");
+    }
+
+    private settle(): void {
+        this.onSettled?.();
+        this.onSettled = undefined;
+    }
+
+    private arm(ms: number): void {
+        clearTimeout(this.deadline);
+        this.deadline = setTimeout(() => {
+            this.host.counts.add("timed_out");
+            this.close(1008);
+        }, ms);
+    }
+
+    private send(message: Record<string, unknown>): void {
+        if (!this.closed) this.ws.send(frame(message));
+    }
+
+    private reject(): void {
+        this.host.counts.add("rejected_message");
+        this.close(1008);
+    }
+
+    private receive(data: RawData, isBinary: boolean): void {
+        if (this.closed) return;
+        const now = Date.now();
+        if (now - this.windowStart >= 60_000) [this.windowStart, this.inWindow] = [now, 0];
+        const message = isBinary ? null : readDeviceMessage(data.toString());
+        if (!message || ++this.inWindow > MAX_PER_MINUTE || this.waiting >= MAX_WAITING) return this.reject();
+        if (!this.publicKey) {
+            if (message.t !== "hello") return this.reject();
+            this.publicKey = message.publicKey;
+            this.arm(this.host.timings.signInMs);
+        }
+        this.waiting++;
+        this.run(async () => {
+            this.waiting--;
+            await this.handle(message);
+        });
+    }
+
+    /** One thing at a time, so a poll never overtakes what the device asked. */
+    private run(work: () => Promise<void>): void {
+        this.queue = this.queue.then(async () => {
+            if (this.closed) return;
+            try {
+                await work();
+            } catch {
+                // Also how work ends whose connection closed while Orbit was answering
+                if (this.closed) return;
+                this.host.counts.add("failed");
+                this.close(1011);
+            }
+        });
+    }
+
+    /** Asks Orbit. An answer for a connection that has closed meanwhile is dropped: nothing more is done with it. */
+    private async ask(route: Route, body: Record<string, unknown>): Promise<OrbitAnswer> {
+        const answer = await this.host.orbit.call(route, body);
+        if (this.closed) throw new Error("closed");
+        return answer;
+    }
+
+    private async handle(message: DeviceMessage): Promise<void> {
+        switch (message.t) {
+            case "hello":
+                // Said again only after `busy`, by the same device
+                if (message.publicKey !== this.publicKey || this.greeted || this.pairing || this.linked)
+                    return this.reject();
+                return this.challenge();
+            case "start":
+                if (this.pairing || this.linked) return this.reject();
+                return this.start(message);
+            case "again":
+                if (this.pairing || this.linked) return this.reject();
+                return this.again(message.deviceCode);
+            case "answer":
+                return this.answer(message);
+            case "signin":
+                if (this.pairing) return this.reject();
+                return this.signIn(message);
+        }
+    }
+
+    /** `quiet`: the gateway's own idea, so the device hears nothing of trouble and it is tried again later. */
+    private async challenge(quiet = false): Promise<void> {
+        const answer = await this.ask("challenge", {
+            publicKey: this.publicKey,
+            address: this.address,
+        });
+        if (answer.kind === "ok" && typeof answer.data.challenge === "string") {
+            this.greeted = true;
+            this.host.counts.add("challenged");
+            return this.send({ t: "challenge", challenge: answer.data.challenge });
+        }
+        if (answer.kind === "refused") return this.refused();
+        if (!quiet) this.busy(answer.kind === "busy" ? answer.retryIn : undefined);
+    }
+
+    private busy(retryIn = 15): void {
+        this.host.counts.add("busy");
+        this.send({ t: "busy", retryIn });
+    }
+
+    private refused(): void {
+        const wasLinked = !!this.linked;
+        this.host.counts.add(wasLinked ? "unlinked" : "refused");
+        this.send({ t: wasLinked ? "unlinked" : "refused" });
+        this.close(1000);
+    }
+
+    /** Everything Orbit can say to `start` and `signin` but yes. */
+    private async turnedDown(answer: Exclude<OrbitAnswer, { kind: "ok" }>): Promise<void> {
+        switch (answer.kind) {
+            case "refused":
+                return this.refused();
+            case "stale":
+                if (++this.stale > STALE_TRIES) {
+                    this.stale = 0;
+                    return this.busy();
+                }
+                return this.challenge();
+            case "outdated":
+                this.host.counts.add("outdated");
+                this.stopBeingLinked();
+                return this.send({ t: "update" });
+            case "busy":
+                return this.busy(answer.retryIn);
+        }
+    }
+
+    private async start(message: Extract<DeviceMessage, { t: "start" }>): Promise<void> {
+        const { algorithm, model, firmwareVersion, challenge, signature } = message;
+        const answer = await this.ask("start", {
+            publicKey: this.publicKey,
+            algorithm,
+            model,
+            firmwareVersion,
+            challenge,
+            signature,
+            address: this.address,
+        });
+        if (answer.kind !== "ok") return this.turnedDown(answer);
+        const { deviceCode, code, link, expiresAt, interval } = answer.data;
+        if (typeof deviceCode !== "string" || typeof code !== "string" || typeof link !== "string") return this.busy();
+        this.stale = 0;
+        const expiresIn = Math.max(1, Math.round((Date.parse(String(expiresAt)) - Date.now()) / 1000) || 600);
+        this.host.counts.add("pairing_started");
+        this.send({ t: "pairing", deviceCode, code, link, expiresIn });
+        this.watch(
+            {
+                deviceCode,
+                interval: Math.min(60, Math.max(1, Number(interval) || 5)),
+            },
+            expiresIn * this.host.timings.secondMs
+        );
+    }
+
+    /** After a drop while pairing. */
+    private async again(deviceCode: string): Promise<void> {
+        const answer = await this.ask("state", { deviceCode });
+        if (answer.kind !== "ok") return this.busy(answer.kind === "busy" ? answer.retryIn : undefined);
+        const state = answer.data.state;
+        if (state !== "show_code" && state !== "confirm" && state !== "linked" && state !== "ended") return this.busy();
+        this.send({ t: "pairing_state", state });
+        if (state === "linked") return this.challenge();
+        if (state === "ended") return;
+        const pairing: Pairing = { deviceCode, interval: 5 };
+        this.watch(pairing, 600 * this.host.timings.secondMs);
+        if (state === "confirm") this.showConfirm(pairing, answer.data);
+    }
+
+    private watch(pairing: Pairing, lifeMs: number): void {
+        this.pairing = pairing;
+        this.arm(lifeMs + this.host.timings.pairingGraceMs);
+        this.pollPairingLater(pairing);
+    }
+
+    private pollPairingLater(pairing: Pairing): void {
+        clearTimeout(this.poll);
+        this.poll = setTimeout(
+            () =>
+                this.run(async () => {
+                    if (this.pairing !== pairing) return;
+                    await this.pollPairing(pairing);
+                    if (this.pairing === pairing) this.pollPairingLater(pairing);
+                }),
+            pairing.interval * this.host.timings.secondMs
+        );
+    }
+
+    private async pollPairing(pairing: Pairing): Promise<void> {
+        const answer = await this.ask("state", {
+            deviceCode: pairing.deviceCode,
+        });
+        if (answer.kind !== "ok") return;
+        if (answer.data.state === "confirm") this.showConfirm(pairing, answer.data);
+        // Linked by a press whose answer was lost: the device signs in with the secret it stored
+        if (answer.data.state === "linked") {
+            this.stopPairing();
+            this.send({ t: "pairing_state", state: "linked" });
+            await this.challenge(true);
+        }
+        if (answer.data.state === "ended") this.ended();
+    }
+
+    private showConfirm(pairing: Pairing, data: Record<string, unknown>): void {
+        const { owner, bricks, approval } = data;
+        if (typeof approval !== "string" || approval === pairing.shownApproval) return;
+        pairing.shownApproval = approval;
+        this.send({
+            t: "confirm",
+            owner: cleanName(owner) || "your account",
+            bricks: cleanBricks(bricks),
+            approval,
+        });
+    }
+
+    private stopPairing(): void {
+        this.pairing = undefined;
+        clearTimeout(this.poll);
+        this.arm(this.host.timings.signInMs);
+    }
+
+    private ended(): void {
+        this.stopPairing();
+        this.send({ t: "ended" });
+    }
+
+    private async answer(message: Extract<DeviceMessage, { t: "answer" }>): Promise<void> {
+        const { deviceCode, answer: pressed, approval, nextDigest, signature } = message;
+        if (this.linked) return this.reject();
+        // Sent again, or across the end of the pairing
+        if (!this.pairing) return this.notTaken(deviceCode);
+        if (deviceCode !== this.pairing.deviceCode) return this.reject();
+        const answer = await this.ask("confirm", {
+            deviceCode,
+            answer: pressed,
+            approval,
+            nextDigest,
+            signature,
+        });
+        if (answer.kind === "busy") return this.busy(answer.retryIn);
+        if (answer.kind === "ok") {
+            if (answer.data.linked === true) return this.enter(answer.data, "linked");
+            return this.ended();
+        }
+        return this.notTaken(deviceCode);
+    }
+
+    /** Orbit did not take the press. It may have taken it before, and the answer was lost. */
+    private async notTaken(deviceCode: string): Promise<void> {
+        const state = await this.ask("state", { deviceCode });
+        if (state.kind !== "ok") return this.busy();
+        if (state.data.state !== "linked") return this.ended();
+        this.stopPairing();
+        this.send({ t: "pairing_state", state: "linked" });
+        await this.challenge();
+    }
+
+    private async signIn(message: Extract<DeviceMessage, { t: "signin" }>): Promise<void> {
+        const { firmwareVersion, challenge, secret, nextDigest, signature } = message;
+        const answer = await this.ask("signin", {
+            publicKey: this.publicKey,
+            firmwareVersion,
+            challenge,
+            secret,
+            nextDigest,
+            signature,
+            address: this.address,
+        });
+        if (answer.kind !== "ok") return this.turnedDown(answer);
+        await this.enter(answer.data, "signed_in");
+    }
+
+    private async enter(data: Record<string, unknown>, event: "linked" | "signed_in"): Promise<void> {
+        const { token, expiresAt } = data;
+        if (typeof token !== "string") return this.busy();
+        const shown = { name: cleanName(data.name), seats: cleanSeats(data.seats) };
+        this.stale = 0;
+        this.pairing = undefined;
+        this.linked = {
+            token,
+            tokenEnds: Date.parse(String(expiresAt)) || Date.now() + 60 * 60_000,
+            shown: JSON.stringify(shown),
+            askedAt: 0,
+        };
+        this.greeted = true;
+        clearTimeout(this.deadline);
+        this.settle();
+        if (!this.host.hold(this.publicKey!, this)) return;
+        this.host.counts.add(event);
+        this.send({ t: "linked", ...shown });
+        this.pollLinkedLater(this.linked);
+    }
+
+    private stopBeingLinked(): void {
+        if (!this.linked) return;
+        this.linked = undefined;
+        clearTimeout(this.poll);
+        this.arm(this.host.timings.signInMs);
+    }
+
+    private pollLinkedLater(linked: Linked): void {
+        clearTimeout(this.poll);
+        this.poll = setTimeout(
+            () =>
+                this.run(async () => {
+                    if (this.linked !== linked) return;
+                    await this.pollLinked(linked);
+                    if (this.linked === linked) this.pollLinkedLater(linked);
+                }),
+            this.host.timings.linkedPollMs
+        );
+    }
+
+    private async pollLinked(linked: Linked): Promise<void> {
+        if (Date.now() > linked.tokenEnds - this.host.timings.renewBeforeMs) await this.askToSignIn(linked);
+        const answer = await this.ask("device", {
+            token: linked.token,
+        });
+        // A refused token is not the end of the link (a Brick taken off ends it too): only a refused sign-in is
+        if (answer.kind === "refused") return this.askToSignIn(linked);
+        if (answer.kind !== "ok") return;
+        const shown = {
+            name: cleanName(answer.data.name),
+            seats: cleanSeats(answer.data.seats),
+        };
+        const text = JSON.stringify(shown);
+        if (text === linked.shown) return;
+        linked.shown = text;
+        this.host.counts.add("bricks_changed");
+        this.send({ t: "bricks", ...shown });
+    }
+
+    private async askToSignIn(linked: Linked): Promise<void> {
+        if (Date.now() - linked.askedAt < this.host.timings.askAgainMs) return;
+        linked.askedAt = Date.now();
+        await this.challenge(true);
+    }
+}
