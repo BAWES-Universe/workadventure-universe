@@ -502,9 +502,14 @@ export class UploadController {
                                       )
                                     : this.fileSystem.writeStringAsFileIfAbsent(virtualPath, content);
                             if ((await mapsManager.hasResidentMap(virtualPath)) || !(await create())) {
-                                // The store's client retries by itself: the file it found can be the one this
-                                // request wrote before its reply was lost, and nothing else would list that room.
-                                if (extension === ".wam") this.queueMapListCheck(storageDomain(req), virtualPath);
+                                // The store's client retries by itself: a file holding exactly this content can be
+                                // the one this request wrote before its reply was lost, and nothing else would list it.
+                                if (
+                                    extension === ".wam" &&
+                                    (await this.fileSystem.readFileAsString(virtualPath).catch(() => undefined)) ===
+                                        content
+                                )
+                                    this.queueMapListCheck(storageDomain(req), virtualPath);
                                 res.status(412).send("File already exists.");
                                 return;
                             }

@@ -113,7 +113,14 @@ describe("WAM writes", () => {
         expect(await disk.readFileAsString(key)).toBe(edited);
         expect(refresh).not.toHaveBeenCalled();
         expect(updateWAMFileInCache).not.toHaveBeenCalled();
-        // The file found can be this request's own, its reply lost inside the store's client: the list is checked.
+        // Another room's content is in the way, so nothing of this request's can be missing from the list.
+        expect(queueRemovalRepairs).not.toHaveBeenCalled();
+    });
+
+    it("checks the map list when a refused create finds exactly its own content", async () => {
+        // As when the store's client retries a write whose reply it lost.
+        await disk.writeStringAsFile(key, JSON.stringify({ ...blank, mapUrl: "./blank.tmj" }));
+        expect((await put("./blank.tmj")).status).toBe(412);
         expect(queueRemovalRepairs).toHaveBeenCalledWith(expect.any(String), [key]);
     });
 
