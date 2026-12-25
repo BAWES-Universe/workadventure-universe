@@ -1,12 +1,14 @@
 import type { TranslationFunctions } from "../../../i18n/i18n-types";
-import { apart } from "../../Utils/dateLocale";
+import { apart, isRightToLeft } from "../../Utils/dateLocale";
 import {
     exactDollars,
     PRICE_NOT_KNOWN,
     spentLabel,
     type ActivityAction,
     type LineSay,
+    type NoteSay,
     type ReceiptLine,
+    type StopSay,
 } from "./Usage";
 
 type Words = TranslationFunctions["chat"]["brick"]["usage"];
@@ -54,7 +56,7 @@ export function lineLabel(line: ReceiptLine, text: Words, locale: string | undef
     return what;
 }
 
-function noteWords(note: NonNullable<LineSay["note"]>, text: Words): string {
+function lineNoteWords(note: NonNullable<LineSay["note"]>, text: Words): string {
     switch (note) {
         case "nothing":
             return text.noteNothing();
@@ -84,7 +86,7 @@ export function lineValue(line: ReceiptLine, text: Words, locale: string | undef
     if (note === PRICE_NOT_KNOWN) return text.amountUnavailable();
     const own = say && inOwnWords(locale);
     if (own && say.what === "replies" && say.replies !== undefined) return String(say.replies);
-    const word = own && say.note ? noteWords(say.note, text) : note;
+    const word = own && say.note ? lineNoteWords(say.note, text) : note;
     // A computer given back: the word for it ("Given back") and what it got back, said the way Orbit says amounts
     const back = note !== null && line.returnedMicros !== null ? exactDollars(line.returnedMicros) : null;
     if (word !== null && back) return `${word} ${apart(back, locale)}`;
@@ -104,7 +106,8 @@ export function actionText(action: ActivityAction, text: Words, locale: string |
     const app = apart(words.charAt(0).toUpperCase() + words.slice(1), locale);
     if (!app) return action.text;
     if (action.outcome === "worked") return text.actionWorked({ app });
-    return action.outcome === "failed" ? text.actionFailed({ app }) : text.actionUnknown({ app });
+    if (action.outcome === "failed") return text.actionFailed({ app });
+    return action.search ? text.actionUnknownSearch({ app }) : text.actionUnknown({ app });
 }
 
 /** What Orbit says a step took ("Nothing taken", "Hold being released"), in the reader's language where the words are known. */
@@ -115,3 +118,122 @@ export function takenWords(taken: string, text: Words, locale: string | undefine
     if (taken === "Hold released") return text.noteReleased();
     return taken;
 }
+
+/** A stopped headline: what stopped it, and that its time came back when it did. */
+export function stopWords(say: StopSay, text: Words): string {
+    switch (say.stoppedBy) {
+        case "rule":
+            return text.stoppedRule();
+        case "allowance":
+            return text.stoppedAllowance();
+        case "person":
+            return text.stoppedPerson();
+        case "pool":
+            return say.givenBack ? text.stoppedPoolGivenBack() : text.stoppedPool();
+        case "updated":
+            return say.givenBack ? text.stoppedUpdatedGivenBack() : text.stoppedUpdated();
+    }
+}
+
+function sentence(say: NoteSay, text: Words, locale: string | undefined): string {
+    const amount = spentLabel(say.micros ?? 0, locale, text.lessThanTenthOfCentInLine());
+    const list = (names: string[]) =>
+        names.map((name) => apart(name, locale)).join(isRightToLeft(locale) ? "، " : ", ");
+    const app = list(say.apps);
+    switch (say.s) {
+        case "unreachable_service":
+            return text.saidUnreachableService();
+        case "reached":
+            return text.saidReached();
+        case "computer_refund_pending":
+            return text.saidComputerRefundPending({ amount });
+        case "computer_given_back":
+            return text.saidComputerGivenBack({ amount });
+        case "computer_price_unknown":
+            return text.saidComputerPriceUnknown();
+        case "computer_for_now":
+            return text.saidComputerForNow({ amount });
+        case "computer_used":
+            return text.saidComputerUsed({ amount });
+        case "app_charged":
+            return text.saidAppCharged({ app, amount });
+        case "app_settling":
+            return text.saidAppSettling({ app });
+        case "app_price_unknown":
+            return text.saidAppPriceUnknown({ app });
+        case "releasing_hold":
+            return text.saidReleasingHold();
+        case "hold_released":
+            return text.saidHoldReleased({ amount });
+        case "nothing_for_failed":
+            return text.saidNothingForFailed();
+        case "nothing_for_them":
+            return text.saidNothingForThem();
+        case "you_pay":
+            return text.saidYouPay({ amount });
+        case "stopped_rule":
+            return text.saidStoppedRule();
+        case "stopped_allowance":
+            return text.saidStoppedAllowance();
+        case "stopped_person":
+            return text.saidStoppedPerson();
+        case "stopped_pool":
+            return text.saidStoppedPool();
+        case "stopped_other":
+            return text.saidStoppedOther();
+        case "part_unreachable_pending":
+            return text.saidPartUnreachablePending({ amount });
+        case "part_unreachable":
+            return say.micros === undefined ? text.saidPartUnreachable() : text.saidPartUnreachableAmount({ amount });
+        case "part_problem_pending":
+            return text.saidPartProblemPending({ amount });
+        case "part_problem":
+            return say.micros === undefined ? text.saidPartProblem() : text.saidPartProblemAmount({ amount });
+        case "app_worked_charged":
+            return text.saidAppWorkedCharged({ app, amount });
+        case "app_worked_settling":
+            return text.saidAppWorkedSettling({ app });
+        case "app_worked_price_unknown":
+            return text.saidAppWorkedPriceUnknown({ app });
+        case "holds_releasing":
+            return text.saidHoldsReleasing();
+        case "holds_released":
+            return text.saidHoldsReleased();
+        case "holds_mixed":
+            return text.saidHoldsMixed({ released: app, held: list(say.held) });
+        case "search_confirmed":
+            return text.saidSearchConfirmed({ app });
+        case "search_not_charged":
+            return text.saidSearchNotCharged();
+        case "delivered":
+            return text.saidDelivered({ app });
+        case "part_returning":
+            return text.saidPartReturning();
+        case "part_returned":
+            return text.saidPartReturned();
+        case "steps":
+            return [
+                text.saidStepsWorked({ count: say.worked ?? 0 }),
+                say.failed ? text.saidStepsFailed({ count: say.failed }) : "",
+                say.unknown ? text.saidStepsUnknown({ count: say.unknown }) : "",
+            ]
+                .filter(Boolean)
+                .join(" ");
+        case "still_checking":
+            return text.saidStillChecking();
+        case "didnt_finish":
+            return text.saidDidntFinish();
+        case "stopped_nothing_done":
+            return text.saidStoppedNothingDone();
+        case "service_unreached":
+            return text.saidServiceUnreached();
+        case "returning":
+            return text.saidReturning({ amount });
+        case "unconfirmed":
+            return app ? text.saidUnconfirmed({ app }) : text.saidUnconfirmedIt();
+    }
+}
+
+/** The sentences under a receipt, in the reader's language. */
+export const noteWords = (says: NoteSay[], text: Words, locale: string | undefined): string =>
+    says.map((say) => sentence(say, text, locale)).join(" ");

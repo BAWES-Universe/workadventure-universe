@@ -27,7 +27,16 @@
         type ReceiptLine,
     } from "./Usage";
     import UsageMoney from "./UsageMoney.svelte";
-    import { actionText, inOwnWords, lineLabel, lineValue, quietValue, takenWords } from "./UsageWording";
+    import {
+        actionText,
+        inOwnWords,
+        lineLabel,
+        lineValue,
+        noteWords,
+        quietValue,
+        stopWords,
+        takenWords,
+    } from "./UsageWording";
     import { askMyUsageForMore, loadMyUsage, myUsageFailed, myUsageSettled, myUsageStore } from "./UsageStore";
     import { IconChevronDown } from "@wa-icons";
 
@@ -170,14 +179,17 @@
      * Orbit also gives the word "Done", shows none).
      */
     function headline(item: ActivityItem, text: Words, locale: string | undefined): string {
-        if (item.state === "refunded" && item.outcome !== "unconfirmed") return "";
+        if (item.state === "refunded" && item.outcome !== "unconfirmed" && item.outcome !== "stopped") return "";
         // Orbit's own words for how a task ended are shown as Orbit says them in English; ours are for another language, and for
         // an Orbit that sent none. A stopped task keeps Orbit's, which say what stopped it
         const orbit = inOwnWords(locale) ? null : item.outcomeText;
         if (item.outcome === "partial") return orbit ?? text.activityPartly();
         if (item.outcome === "failed") return orbit ?? text.activityDidntFinish();
         if (item.outcome === "unconfirmed") return orbit ?? text.activityCouldntConfirm();
-        if (item.outcome === "stopped") return item.outcomeText ?? text.activityStopped();
+        if (item.outcome === "stopped") {
+            if (!inOwnWords(locale)) return item.outcomeText ?? text.activityStopped();
+            return item.outcomeSay ? stopWords(item.outcomeSay, text) : item.outcomeText ?? text.activityStopped();
+        }
         if (item.outcome === "deciding") return orbit ?? text.activityDeciding();
         if (item.outcome === "refund_pending") {
             if (orbit) return orbit;
@@ -212,7 +224,7 @@
                 .map((part) => apart(part, locale))
                 .join(" · ");
         // A refunded task nobody could confirm says so beside the refund: its delivery is still not known
-        if (item.state === "refunded") {
+        if (item.state === "refunded" && item.outcome !== "stopped") {
             return item.outcome === "unconfirmed"
                 ? join(when, headline(item, text, locale), text.refunded())
                 : join(when, text.activityRefunded());
@@ -484,8 +496,12 @@
                                     >
                                 </div>
                             {/each}
-                            {#if item.state === "refunded" && item.outcome !== "unconfirmed"}
+                            {#if item.state === "refunded" && item.outcome !== "unconfirmed" && item.outcome !== "stopped"}
                                 <p class="why" data-testid="usageReceiptWhy">{text.receiptRefundedWhy()}</p>
+                            {:else if item.noteSay && inOwnWords($locale)}
+                                <p class="why" data-testid="usageReceiptWhy">
+                                    {noteWords(item.noteSay, text, $locale)}
+                                </p>
                             {:else if item.outcomeNote}
                                 <p class="why" dir="auto" data-testid="usageReceiptWhy">{item.outcomeNote}</p>
                             {/if}
@@ -495,7 +511,7 @@
                                         >{headline(item, text, $locale)}</span
                                     >
                                 {/if}
-                                {#if item.state === "refunded"}
+                                {#if item.state === "refunded" && item.outcome !== "stopped"}
                                     <span class="paid">{text.refunded()}</span>
                                 {:else if !nothingPaid(item)}
                                     <span class="paid">{paidBy(item, text, $locale)}</span>
@@ -510,7 +526,7 @@
             {#if usage.storageBytes !== null}
                 <div class="sec">{text.storage()}</div>
                 <PageRow
-                    title={storageSize(usage.storageBytes)}
+                    title={storageSize(usage.storageBytes, $locale)}
                     hint={usage.storagePaidByUniverse ? text.storagePaidByUniverse() : text.noLimit()}
                 />
                 <PageNote>{text.storageNote()}</PageNote>

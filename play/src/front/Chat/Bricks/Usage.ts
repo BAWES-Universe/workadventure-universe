@@ -1,4 +1,4 @@
-import { dateLocale } from "../../Utils/dateLocale";
+import { dateLocale, isRightToLeft, leftToRight } from "../../Utils/dateLocale";
 
 /**
  * A person's usage (game #1999 and the credits and grants work), as Orbit's `/api/me/usage` sends it: real numbers. Universe
@@ -145,8 +145,73 @@ export interface ActivityAction {
      * confirmed the release); null for one that did, and when Orbit does not say
      */
     takenText: string | null;
+    /** A search App: what could not be confirmed is that it finished, never a delivery */
+    search?: boolean;
     /** What this one action took, when Orbit says (a failed or unconfirmed one takes nothing here); null when it does not say */
     amountMicros: number | null;
+}
+
+/** Which of Orbit's own stops a stopped headline says, sent beside its English words. */
+const STOPPED_BY = ["rule", "allowance", "person", "pool", "updated"] as const;
+export interface StopSay {
+    stoppedBy: (typeof STOPPED_BY)[number];
+    givenBack: boolean;
+}
+
+const NOTE_SENTENCES = [
+    "unreachable_service",
+    "reached",
+    "computer_refund_pending",
+    "computer_given_back",
+    "computer_price_unknown",
+    "computer_for_now",
+    "computer_used",
+    "app_charged",
+    "app_settling",
+    "app_price_unknown",
+    "releasing_hold",
+    "hold_released",
+    "nothing_for_failed",
+    "nothing_for_them",
+    "you_pay",
+    "stopped_rule",
+    "stopped_allowance",
+    "stopped_person",
+    "stopped_pool",
+    "stopped_other",
+    "part_unreachable_pending",
+    "part_unreachable",
+    "part_problem_pending",
+    "part_problem",
+    "app_worked_charged",
+    "app_worked_settling",
+    "app_worked_price_unknown",
+    "holds_releasing",
+    "holds_released",
+    "holds_mixed",
+    "search_confirmed",
+    "search_not_charged",
+    "delivered",
+    "part_returning",
+    "part_returned",
+    "steps",
+    "still_checking",
+    "didnt_finish",
+    "stopped_nothing_done",
+    "service_unreached",
+    "returning",
+    "unconfirmed",
+] as const;
+
+/** One sentence under a receipt, as Orbit sends it beside its English: which it is, with its numbers and App names. */
+export interface NoteSay {
+    s: (typeof NOTE_SENTENCES)[number];
+    micros?: number;
+    worked?: number;
+    failed?: number;
+    unknown?: number;
+    apps: string[];
+    held: string[];
 }
 
 /** One task, in Activity. */
@@ -167,6 +232,10 @@ export interface ActivityItem {
     outcomeText: string | null;
     /** Orbit's sentence under a receipt that is not plain done ("Two steps worked and one didn't. Nothing was taken for the one that didn't."); null when it sends none */
     outcomeNote: string | null;
+    /** For a stopped headline, which stop it is, so another language can word it */
+    outcomeSay?: StopSay;
+    /** The same sentences as `outcomeNote`, piece by piece; absent unless every piece is one this page knows */
+    noteSay?: NoteSay[];
     /** What was given back of a computer's cost (acknowledged by the books), whole micros; absent when none */
     returnedMicros?: number;
     /** What is still owed back of a computer's cost and not yet acknowledged ("$0.05 refund pending"), whole micros; absent when none. `spentMicros` is null while one is pending */
@@ -371,6 +440,47 @@ function parseLines(value: unknown): ReceiptLine[] {
 
 const ACTIONS_MAX = 20;
 
+function parseStopSay(value: unknown): StopSay | undefined {
+    if (!isRaw(value)) return undefined;
+    const stoppedBy = STOPPED_BY.find((by) => by === value.stoppedBy);
+    return stoppedBy ? { stoppedBy, givenBack: value.givenBack === true } : undefined;
+}
+
+const names = (value: unknown): string[] =>
+    Array.isArray(value)
+        ? value
+              .map(short)
+              .filter((name): name is string => !!name)
+              .slice(0, ACTIONS_MAX)
+        : [];
+
+const NOTE_MAX = 40;
+
+/** All of it or none: one piece this page does not know, and Orbit's own sentence is shown whole instead. */
+function parseNoteSay(value: unknown): NoteSay[] | undefined {
+    if (!Array.isArray(value) || value.length === 0 || value.length > NOTE_MAX) return undefined;
+    const out: NoteSay[] = [];
+    for (const item of value) {
+        if (!isRaw(item)) return undefined;
+        const s = NOTE_SENTENCES.find((known) => known === item.s);
+        if (!s) return undefined;
+        const amount = micros(item.micros);
+        const worked = count(item.worked);
+        const failed = count(item.failed);
+        const unknown = count(item.unknown);
+        out.push({
+            s,
+            ...(amount !== undefined && amount !== null ? { micros: amount } : {}),
+            ...(worked ? { worked } : {}),
+            ...(failed ? { failed } : {}),
+            ...(unknown ? { unknown } : {}),
+            apps: names(item.apps),
+            held: names(item.held),
+        });
+    }
+    return out;
+}
+
 function parseActions(value: unknown): ActivityAction[] {
     if (!Array.isArray(value)) return [];
     const out: ActivityAction[] = [];
@@ -389,6 +499,7 @@ function parseActions(value: unknown): ActivityAction[] {
             text,
             // An action that did not work, or could not be confirmed, carries Orbit's words for what was taken, and no amount of its own
             takenText: notWorked ? short(item.takenText) ?? null : null,
+            ...(item.search === true ? { search: true } : {}),
             amountMicros: notWorked ? null : micros(item.amountMicros) ?? null,
         });
         if (out.length >= ACTIONS_MAX) break;
@@ -439,9 +550,14 @@ function parseActivity(value: unknown): ActivityItem[] {
         // An unconfirmed task whose hold was released is sent as "refunded" (the money was given back), and it is still one whose delivery
         // nobody could confirm: the outcome is looked at first, so "Couldn't confirm", its note and its steps are not lost behind "Refunded".
         // The money line stays the refund's (state)
+        const stopSay = parseStopSay(item.outcomeSay);
+        // A job our side stopped and gave back ("Stopped by our update, and its time was given back") keeps saying so
+        const stoppedByUs = item.outcome === "stopped" && stopSay?.givenBack === true;
         const outcome: ActivityOutcome =
             item.outcome === "unconfirmed"
                 ? "unconfirmed"
+                : stoppedByUs
+                ? "stopped"
                 : state === "refunded"
                 ? "refunded"
                 : partly
@@ -457,8 +573,19 @@ function parseActivity(value: unknown): ActivityItem[] {
             at,
             state,
             outcome,
-            outcomeText: state === "refunded" && outcome !== "unconfirmed" ? null : short(item.outcomeText) ?? null,
-            outcomeNote: state === "refunded" && outcome !== "unconfirmed" ? null : short(item.outcomeNote) ?? null,
+            outcomeText:
+                state === "refunded" && outcome !== "unconfirmed" && outcome !== "stopped"
+                    ? null
+                    : short(item.outcomeText) ?? null,
+            outcomeNote:
+                state === "refunded" && outcome !== "unconfirmed" && outcome !== "stopped"
+                    ? null
+                    : short(item.outcomeNote) ?? null,
+            ...(outcome === "stopped" && stopSay ? { outcomeSay: stopSay } : {}),
+            ...(parseNoteSay(item.noteSay) &&
+            (state !== "refunded" || outcome === "unconfirmed" || outcome === "stopped")
+                ? { noteSay: parseNoteSay(item.noteSay) }
+                : {}),
             ...(returnedMicros ? { returnedMicros } : {}),
             ...(refundPendingMicros ? { refundPendingMicros } : {}),
             unknownOutcome: state !== "refunded" && outcome === "done" && isUnknownOutcome(item.outcome),
@@ -549,7 +676,7 @@ export function fullAgainWhen(at: string | null, locale: string | undefined, now
 }
 
 /** A size in plain units: "1.4 GB", "230 MB", "0 B". The units are the same in every language. */
-export function storageSize(bytes: number): string {
+export function storageSize(bytes: number, locale?: string): string {
     const units = ["B", "KB", "MB", "GB", "TB"];
     let size = Math.max(0, bytes);
     let unit = 0;
@@ -558,13 +685,23 @@ export function storageSize(bytes: number): string {
         unit++;
     }
     const text = unit === 0 || size >= 100 ? Math.round(size).toString() : size.toFixed(1).replace(/\.0$/, "");
-    return `${text} ${units[unit]}`;
+    return leftToRight(`${text} ${units[unit]}`, locale);
 }
 
 const CENT = 10_000;
 
+const dollarsLeftToRight = (dollars: number, digits: number): string =>
+    new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: "USD",
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+    }).format(dollars);
+
 function dollarText(cents: number, locale: string | undefined): string {
     const whole = cents % 100 === 0;
+    // Right to left, every amount is written one way, "$0.42", as the fixed sentences write it
+    if (isRightToLeft(locale)) return leftToRight(dollarsLeftToRight(cents / 100, whole ? 0 : 2), locale);
     try {
         return new Intl.NumberFormat(dateLocale(locale), {
             style: "currency",
@@ -611,11 +748,12 @@ export function availableLabel(microsValue: number, locale: string | undefined, 
  * ("$0.009"), cents from a cent up, as Orbit rounds them ("$0.01" for 10_001, "$5.00" for five dollars).
  */
 export function spentLabel(microsValue: number, locale: string | undefined, tiny: string): string {
-    if (!(microsValue > 0)) return "$0";
+    if (!(microsValue > 0)) return leftToRight("$0", locale);
     const said = exactDollars(microsValue);
     if (said === null) return tiny;
     // The digits are Orbit's (rounded as `toFixed` rounds them); only the way the dollars are written follows the viewer's language
     const digits = microsValue < 10_000 ? 3 : 2;
+    if (isRightToLeft(locale)) return leftToRight(dollarsLeftToRight(Number(said.slice(1)), digits), locale);
     try {
         return new Intl.NumberFormat(dateLocale(locale), {
             style: "currency",

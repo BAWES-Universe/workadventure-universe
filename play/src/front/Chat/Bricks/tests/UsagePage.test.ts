@@ -1468,6 +1468,36 @@ describe("the Usage page (#1999)", () => {
         }
     });
 
+    it("words a stopped job's headline and sentences in Arabic, and holds every amount and size left to right", async () => {
+        const moved = computerTask({
+            state: "refunded",
+            outcome: "stopped",
+            spentMicros: null,
+            outcomeText: "Stopped by our update, and its time was given back",
+            outcomeSay: { stoppedBy: "updated", givenBack: true },
+            outcomeNote:
+                "It stopped before it finished, and nothing was confirmed as done. Computer cost of $0.02 was given back.",
+            noteSay: [{ s: "stopped_nothing_done" }, { s: "computer_given_back", micros: 20_000 }],
+        });
+        game.getMyUsage.mockResolvedValue(
+            live({}, { activity: [moved], storage: { bytes: 52_400_000, payer: "universe" } })
+        );
+        try {
+            loadLocale("ar-SA");
+            setLocale("ar-SA");
+            await open({ receiptId: "act_computer" });
+            expect(byId("usageActivity")?.textContent).toContain("أوقفه تحديثنا، وأُعيد وقته");
+            expect(byId("usageReceiptWhy")?.textContent?.trim()).toBe(
+                "توقفت قبل أن تكتمل، ولم يتأكد إنجاز شيء. أُعيدت تكلفة الحاسوب (\u2066$0.02\u2069)."
+            );
+            expect(text()).toContain("\u206652.4 MB\u2069");
+            expect(text()).not.toContain("US$");
+            expect(text()).not.toMatch(/Stopped|given back/);
+        } finally {
+            setLocale("en-US");
+        }
+    });
+
     it("says the rows of tasks and credit again in the new language, an open receipt included, with no new read", async () => {
         game.getMyUsage.mockResolvedValue(
             live(
