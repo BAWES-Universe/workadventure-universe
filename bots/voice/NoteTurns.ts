@@ -61,7 +61,7 @@ export interface NoteTurnsOptions {
     /** The median confidence under which words are not acted on (NoteWords.ts); none when left out. */
     unclearBelow?: number;
     /** How a person's key did, for its health. */
-    report?: (botId: string, providerId: string, outcome: { ok: true } | { ok: false; status?: number; rejected?: boolean }) => void;
+    report?: (botId: string, providerId: string, outcome: { ok: true } | { ok: false; status?: number; rejected?: boolean }, keyVersion?: string) => void;
     timeoutMs?: number;
     log?: (message: string) => void;
     now?: () => number;
@@ -307,7 +307,8 @@ export class NoteTurns {
         onStart?.();
         try {
             const heard = lease.reconcile && hearer.reconcile ? await hearer.reconcile(settings, lease.reconcile, hooks) : await hearer.hear(settings, { bytes: measured.bytes, filename: measured.filename, ...(expect?.length ? { expect } : {}) }, hooks);
-            if (owner && botId) this.options.report?.(botId, providerId, { ok: true });
+            const version = hearing.provider.keyVersion ? [hearing.provider.keyVersion] : [];
+            if (owner && botId) this.options.report?.(botId, providerId, { ok: true }, ...version);
             this.log(hearingScore(heard, this.options.unclearBelow));
             // Words too unsure to act on are never kept as heard, so no later try reads them back. The provider did the work: it stays counted
             if (isUnclear(heard, this.options.unclearBelow)) {
@@ -330,7 +331,8 @@ export class NoteTurns {
             await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged });
             await letGo();
             if (error instanceof HearingError) {
-                if (owner && botId) this.options.report?.(botId, providerId, { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) });
+                const version = hearing.provider.keyVersion ? [hearing.provider.keyVersion] : [];
+                if (owner && botId) this.options.report?.(botId, providerId, { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) }, ...version);
                 if (error.rejected) return { ok: false, reason: 'rejected', status: error.status };
                 return { ok: false, reason: 'failed', ...(error.status !== undefined ? { status: error.status } : {}) };
             }
