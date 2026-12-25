@@ -352,7 +352,7 @@ describe("stack frames, trace names and numbers", () => {
         ]);
     });
 
-    it.each(["\\/\\/", "\\\\/\\\\/", "\\u002f\\u002F", "\\x2f\\x2f"])(
+    it.each(["\\/\\/", "\\\\/\\\\/", "\\u002f\\u002F", "\\x2f\\x2f", "\\\\u002f\\\\u002f", "/\\/"])(
         "takes a name and password out of an address written with %s",
         (slashes) => {
             const context_line = `const url = "https:${slashes}user:SECRET@host.example.test/a";`;
