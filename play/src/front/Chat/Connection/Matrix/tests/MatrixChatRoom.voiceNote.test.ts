@@ -173,6 +173,23 @@ describe("MatrixChatRoom.sendVoiceNote", () => {
         expect(sendMessage).not.toHaveBeenCalled();
     });
 
+    it("tells that a note whose send failed is in the chat once sync shows it", async () => {
+        sendMessage.mockRejectedValueOnce(new Error("answer lost"));
+        const room = build();
+        const events: { status: string | null; getContent: () => { url: string } }[] = [];
+        const matrixRoom = (room as unknown as { matrixRoom: Room }).matrixRoom;
+        matrixRoom.getLiveTimeline = (() => ({ getEvents: () => events })) as unknown as Room["getLiveTimeline"];
+        const file = new File(["x"], "note.ogg", { type: "audio/ogg" });
+
+        await expect(room.sendVoiceNote(file, { duration: 3, waveform: [0.5] })).rejects.toThrow("answer lost");
+        expect(room.voiceNoteArrived(file)).toBe(false);
+
+        const { url } = sendMessage.mock.calls[0][1] as { url: string };
+        events.push({ status: null, getContent: () => ({ url }) });
+        expect(room.voiceNoteArrived(file)).toBe(true);
+        expect(room.voiceNoteArrived(new File(["x"], "other.ogg"))).toBe(false);
+    });
+
     it("sends an ordinary audio file without the voice flag", async () => {
         const song = new File([new Uint8Array(10)], "song.mp3", { type: "audio/mpeg" });
         const list = { 0: song, length: 1, item: () => song, [Symbol.iterator]: () => [song][Symbol.iterator]() };

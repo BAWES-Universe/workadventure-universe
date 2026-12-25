@@ -754,6 +754,47 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         ["is still the same one", true],
         ["ran out", false],
     ])("gives a guest's kept voice note back only while their chat %s", async (_, same) => {
+        const guest = guestChat(() => same);
+        const sending = held<void>();
+        const { first } = await recordAndSend(() => sending.promise, guest);
+        closeBox(first.box);
+        sending.reject(new Error("refused"));
+        await settle();
+
+        const again = await openBox(guest);
+        expect(noteShown(again.target)).toBe(same);
+        if (same) await press(again.target, "voiceDeleteButton");
+    });
+
+    it("does not send again a voice note that showed up in the chat after its send failed", async () => {
+        const arrived = vi.fn(() => false);
+        const room = chatA();
+        Object.defineProperty(room, "voiceNoteArrived", { value: arrived });
+        const sendVoiceNote = vi.fn<() => Promise<void>>().mockRejectedValue(new Error("answer lost"));
+        const { first } = await recordAndSend(sendVoiceNote, room);
+        expect(noteShown(first.target)).toBe(true);
+
+        arrived.mockReturnValue(true);
+        await press(first.target, "voiceSendButton");
+
+        expect(sendVoiceNote).toHaveBeenCalledOnce();
+        expect(noteShown(first.target)).toBe(false);
+    });
+
+    it("does not offer again a kept voice note that showed up in the chat meanwhile", async () => {
+        const arrived = vi.fn(() => false);
+        const room = chatA();
+        Object.defineProperty(room, "voiceNoteArrived", { value: arrived });
+        const { first } = await recordAndSend(() => Promise.reject(new Error("answer lost")), room);
+        closeBox(first.box);
+        await settle();
+
+        arrived.mockReturnValue(true);
+
+        expect(noteShown((await openBox(room)).target)).toBe(false);
+    });
+
+    function guestChat(same: () => boolean) {
         const guest = Object.create(GuestBrickChatRoom.prototype) as GuestBrickChatRoom;
         Object.defineProperties(guest, {
             id: { value: "guest-brick" },
@@ -762,20 +803,28 @@ describe("a reply picked in one chat, when another chat is opened", () => {
             name: { value: writable("Brick") },
             startTyping: { value: () => Promise.resolve() },
             stopTyping: { value: () => Promise.resolve() },
-            sameChatCheck: { value: () => () => same },
+            sameChatCheck: { value: () => same },
         });
         vi.stubGlobal("fetch", () =>
             Promise.resolve({ ok: true, json: () => Promise.resolve({ cdnConfigured: true }) })
         );
-        const sending = held<void>();
-        const { first } = await recordAndSend(() => sending.promise, guest as never);
-        closeBox(first.box);
-        sending.reject(new Error("refused"));
-        await settle();
+        return guest as never;
+    }
 
-        const again = await openBox(guest as never);
-        expect(noteShown(again.target)).toBe(same);
-        if (same) await press(again.target, "voiceDeleteButton");
+    it("does not send a guest's voice note into a chat that took the place of the one it was tried in", async () => {
+        let same = true;
+        const sendVoiceNote = vi.fn<() => Promise<void>>().mockRejectedValue(new Error("no uploads"));
+        const { first } = await recordAndSend(
+            sendVoiceNote,
+            guestChat(() => same)
+        );
+        expect(noteShown(first.target)).toBe(true);
+
+        same = false;
+        await press(first.target, "voiceSendButton");
+
+        expect(sendVoiceNote).toHaveBeenCalledOnce();
+        expect(noteShown(first.target)).toBe(false);
     });
 
     async function slideDuringUpload(draftReply: string | null) {

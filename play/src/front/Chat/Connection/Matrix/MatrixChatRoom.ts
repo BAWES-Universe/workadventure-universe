@@ -158,6 +158,9 @@ function markAsOneSend(contents: Record<string, unknown>[]): void {
         Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
 }
 
+// The upload each voice note's last try made: what tells a note that got through although its send failed
+const voiceNoteUploads = new WeakMap<File, unknown>();
+
 export class MatrixChatRoom
     implements ChatRoom, ChatRoomMembershipManagement, ChatRoomModeration, ChatRoomNotificationControl, ChatRoomPins
 {
@@ -1623,9 +1626,20 @@ export class MatrixChatRoom
         // Taken now, before the upload: the composer's reply target is global, and may be gone or another chat's after it
         const replyTo = get(selectedChatMessageToReply)?.id;
         const content = await this.fileContent(file, details, undefined, true);
+        voiceNoteUploads.set(file, content.url);
         if (replyTo !== undefined)
             Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });
         await this.sendOrDrop(content as unknown as RoomMessageEventContent);
+    }
+
+    /** Whether a note whose send failed is in the chat after all: the answer was lost, and sync has shown it since. */
+    voiceNoteArrived(file: File): boolean {
+        const url = voiceNoteUploads.get(file);
+        if (url === undefined) return false;
+        return this.matrixRoom
+            .getLiveTimeline()
+            .getEvents()
+            .some((event) => !event.status && event.getContent().url === url);
     }
 
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {

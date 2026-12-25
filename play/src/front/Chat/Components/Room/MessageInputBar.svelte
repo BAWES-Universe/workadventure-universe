@@ -24,8 +24,11 @@
     const sentSinceSaved = new Set<string>();
     type VoiceNoteNotSent = {
         failure: VoiceFailure;
-        // The guest's chat runs out: its note is let go with it
-        stillSameChat?: () => boolean;
+        // Whether there is still something to send: not once the guest's chat ran out or became another one, nor once
+        // the note showed up in the chat after all
+        stillToSend?: () => boolean;
+        // The message it was a reply to
+        replyId?: string;
     };
     type KeptVoiceNote = VoiceNoteNotSent & { draftId: string; note: UnsentVoiceNote };
     // Voice notes that did not go and have no recorder to wait in: each waits, for this page, until its chat (and account)
@@ -1276,7 +1279,7 @@
         const next = kept.find((one) => one.draftId === draftId);
         if (!next) return;
         keptVoiceNotes.update((all) => all.filter((one) => one !== next));
-        if (next.stillSameChat && !next.stillSameChat()) return;
+        if (next.stillToSend && !next.stillToSend()) return;
         composer.load(next.note);
         voiceNotSent = next;
         showUploadError(uploadFailureLine([next.note.file], [next.failure]), new Map());
@@ -1323,6 +1326,14 @@
     async function sendVoiceNote(file: File, details: VoiceNoteDetails): Promise<boolean> {
         stopTypingNow();
         if (keepVoiceNoteOfEndedStay()) return false;
+        // Asked again before a retry: saying it went takes it out of the recorder
+        const tried = voiceNotSent;
+        if (tried?.stillToSend && !tried.stillToSend()) {
+            voiceNotSent = undefined;
+            clearUploadError();
+            if (tried.replyId && get(selectedChatMessageToReply)?.id === tried.replyId) unselectChatMessageToReply();
+            return true;
+        }
         const destination = captureSendDestination(room);
         const stayId = voiceSessionId;
         clearUploadError();
@@ -1330,10 +1341,14 @@
         const sentAt = replyCounts();
         isUploading = true;
         sendingVoice = true;
-        // Taken as it is sent: by the time it fails, the guest's chat may be another one
-        const stillSameChat =
-            voiceNotSent?.stillSameChat ??
-            (destination.room instanceof GuestBrickChatRoom ? destination.room.sameChatCheck() : undefined);
+        // The guest's chat is noted as it is sent: by the time it fails, it may be another one
+        const target = destination.room;
+        const stillToSend =
+            target instanceof GuestBrickChatRoom
+                ? tried?.stillToSend ?? target.sameChatCheck()
+                : target instanceof MatrixChatRoom
+                ? () => !target.voiceNoteArrived(file)
+                : undefined;
         voiceNotSent = undefined;
         let reply: ChatMessage | undefined;
         try {
@@ -1393,8 +1408,9 @@
             reportUploadFailure([failure], 1);
             if (!(destination.room instanceof ProximityChatRoom)) {
                 // The box may be gone, and its recorder with it: the note then waits for its chat to be opened again
-                if (destroyed) keepVoiceNote({ file, details }, { failure, stillSameChat });
-                else voiceNotSent = { failure, stillSameChat };
+                const notSent = { failure, stillToSend, replyId: reply?.id };
+                if (destroyed) keepVoiceNote({ file, details }, notSent);
+                else voiceNotSent = notSent;
             }
             return false;
         } finally {
