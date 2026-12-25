@@ -42,6 +42,7 @@ import { setCurrentLocale } from "../Utils/locales";
 import { raceTimeout } from "../Utils/PromiseUtils";
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { openChatRoom } from "../Chat/Utils";
+import { forgetSentRequestBlocks } from "../Chat/Services/UnsentRequestBlocks";
 import LL from "../../i18n/i18n-svelte";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
@@ -234,6 +235,7 @@ class ConnectionManager {
         localUserStore.dropGuestTokenAside();
         // A chat a guest had with the Brick does not stay on the device for the next person
         localUserStore.dropGuestBrickChat();
+        forgetSentRequestBlocks(localUserStore.getLocalUser()?.uuid);
         // Read before the token goes: a guest whose token was refused is not an account that signs out.
         const wasSignedIn = localUserStore.isLogged();
         //remove token in localstorage
