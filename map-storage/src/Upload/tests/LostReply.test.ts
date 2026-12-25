@@ -240,6 +240,16 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         expect(queueRemovalRepairs).toHaveBeenCalledWith(expect.any(String), [key]);
     });
 
+    it("keeps watching when the first look still shows the old file", async () => {
+        UploadController.lateWriteChecksMs = [20, 200];
+        await replace();
+        stored = initial;
+        expect(refresh).toHaveBeenCalledOnce();
+        await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+        stored = initial.replace("old.tmj", "new.tmj");
+        await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(3));
+    });
+
     it("keeps a later edit that the late write replaces, although nothing changed in the editor since", async () => {
         expect((await switchMap(() => (stored = initial))).status).toBe(500);
         const late = stored.replace('"entities":{}', '"entities":{}').replace("old.tmj", "new.tmj");

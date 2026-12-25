@@ -544,10 +544,11 @@ export class UploadController {
     }
 
     /**
-     * A request can still land after its reply is lost. Looks again later, and tells Back and the map list when
-     * `landed` says the file shows it.
+     * A request can still land after its reply is lost. Looks again later, and tells Back and the map list of each
+     * change from `before` (unknown if the file could not be read), until it shows `attempted` or the looks run out.
      */
-    private announceIfItLands(key: string, landed: (current: string) => boolean, announce: () => void): void {
+    private announceIfItLands(key: string, attempted: string, before: string | undefined, announce: () => void): void {
+        let seen = before;
         const watch = Symbol(key);
         this.lateWrites.set(key, watch);
         // False once a later write succeeded, or a later lost one took over.
@@ -564,9 +565,12 @@ export class UploadController {
                 if (!watched()) return;
                 this.fileSystem.readFileAsString(key, undefined, true).then((current) => {
                     if (!watched()) return;
-                    if (!landed(current)) return look(later);
-                    this.lateWrites.delete(key);
-                    announce();
+                    const news = current !== seen;
+                    seen = current;
+                    // Something else can show first: an earlier lost write, or a save over the file.
+                    if (current === attempted) this.lateWrites.delete(key);
+                    else look(later);
+                    if (news) announce();
                 }, again);
             }, wait).unref();
         };
@@ -587,7 +591,7 @@ export class UploadController {
             // The request can still land. There was no file, so any file found later is news.
             announce();
             mapsManager.distrustFile(key);
-            this.announceIfItLands(key, () => true, announce);
+            this.announceIfItLands(key, content, undefined, announce);
             throw failure;
         }
         mapsManager.clearAfterUpload(key);
@@ -614,9 +618,8 @@ export class UploadController {
                 if (resident) mapsManager.markPendingPatch(key, content, announce);
                 else {
                     announce();
-                    // The write can land after that notice. What was there is unknown, and an earlier lost write can
-                    // land too: whatever the look finds is announced.
-                    this.announceIfItLands(key, () => true, announce);
+                    // The write can land after that notice.
+                    this.announceIfItLands(key, content, undefined, announce);
                 }
                 mapsManager.distrustFile(key);
                 Sentry.captureException(readError);
@@ -628,8 +631,7 @@ export class UploadController {
                 // A half written file cannot be listed: checking it would fail until someone replaces it.
                 if (isJson(current)) this.queueMapListCheck(domain, key);
                 // An open room is read again at its next save. Nothing else would look at a closed one.
-                // Any change from what is there now: it can be saved over, or an earlier lost write can land first.
-                if (!resident) this.announceIfItLands(key, (now) => now !== current, announce);
+                if (!resident) this.announceIfItLands(key, content, current, announce);
             }
             if (resident) mapsManager.reconcilePendingPatch(key, current);
             if (current !== content) throw writeError;
@@ -741,7 +743,7 @@ export class UploadController {
                                 const announce = () => this.announceReplacement(wamUrl, domain, virtualPath);
                                 announce();
                                 // The write can land after that notice.
-                                this.announceIfItLands(virtualPath, (now) => now !== stored, announce);
+                                this.announceIfItLands(virtualPath, patchedContentString, stored, announce);
                             }
                             mapsManager.distrustFile(virtualPath);
                             Sentry.captureException(readError);
@@ -756,10 +758,8 @@ export class UploadController {
                                 if (!mapsManager.getGameMap(virtualPath)) {
                                     const wamUrl = this.getFullUrlFromRequest(req);
                                     const domain = storageDomain(req);
-                                    this.announceIfItLands(
-                                        virtualPath,
-                                        (now) => now !== stored,
-                                        () => this.announceReplacement(wamUrl, domain, virtualPath)
+                                    this.announceIfItLands(virtualPath, patchedContentString, stored, () =>
+                                        this.announceReplacement(wamUrl, domain, virtualPath)
                                     );
                                 }
                             }
