@@ -1,3 +1,5 @@
+import { cleanSentryRequest } from "../../libs/shared-utils/src/SentryRequest";
+
 /**
  * An error to report to Sentry without the words of the original: a new error with the given summary that keeps the
  * original's stack frames (file and line, never its message). The message of a failed tool call can quote what the
@@ -70,7 +72,8 @@ export function withProviderFrames<L extends { message?: unknown; attributes?: o
     for (const value of Object.values(original.attributes ?? {})) {
         if (value instanceof Error && PROVIDER_WORDS.test(value.message)) {
             const frames = framesOf(value);
-            if (frames) cut.message = `${String(cut.message)}${frames}`;
+            // They come from the original, so they go through the same rules as the line they join
+            if (frames) cut.message = `${String(cut.message)}${cleanSentryRequest({ message: frames }).message}`;
         }
     }
     return cut;

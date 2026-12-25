@@ -305,6 +305,53 @@ describe("edge cases", () => {
     });
 });
 
+describe("stack frames, trace names and numbers", () => {
+    it("takes people and a name and password out of a frame, and keeps its code", () => {
+        const event = cleanSentryRequest({
+            exception: {
+                values: [
+                    {
+                        stacktrace: {
+                            frames: [
+                                {
+                                    filename: "https://sara:PASSSECRET@cdn.example.test/node_modules/@sentry/node/x.js",
+                                    context_line: 'send("sara@example.test", a ? b : c)',
+                                    pre_context: ["// for sara@example.test"],
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        });
+        expect(event.exception.values[0].stacktrace.frames[0]).toEqual({
+            filename: "https://cdn.example.test/node_modules/@sentry/node/x.js",
+            context_line: 'send("[email]", a ? b : c)',
+            pre_context: ["// for [email]"],
+        });
+    });
+
+    it("takes a token out of the trace's name in the envelope", () => {
+        const event = cleanSentryRequest({
+            sdkProcessingMetadata: { dynamicSamplingContext: { transaction: "call Bearer abcdefgh12345678" } },
+        });
+        expect(event.sdkProcessingMetadata.dynamicSamplingContext.transaction).toBe("call Bearer [Filtered]");
+    });
+
+    it("filters a number that is a password, and keeps token counts", () => {
+        const event = cleanSentryRequest({
+            extra: { password: 12345678, token: 87654321, input_tokens: 5, tokenCount: 7, secret: false },
+        });
+        expect(event.extra).toEqual({
+            password: "[Filtered]",
+            token: "[Filtered]",
+            input_tokens: 5,
+            tokenCount: 7,
+            secret: false,
+        });
+    });
+});
+
 describe("withoutConsoleLines", () => {
     it("drops console lines and keeps every other breadcrumb", () => {
         const request = { category: "http", data: { method: "GET" } };
