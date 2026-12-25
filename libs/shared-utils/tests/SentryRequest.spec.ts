@@ -301,6 +301,16 @@ describe("a parameter name written in % codes", () => {
         const event = cleanSentryRequest({ exception: { values: [{ type: "Error", value }] } });
         expect(event.exception.values[0].value).not.toContain("ENCSECRET");
     });
+
+    it.each([
+        "/x?password=ONE%26TWOSECRET",
+        "/x?code=ONE%26authorization=Bearer TWOSECRET",
+        '/x?code=ONE%26password="TWO SECRET"',
+        "/x?%74oken=ONE%26session_uri%3Dh;sig=TWOSECRET",
+    ])("a secret is read past an encoded &, and so is what follows it: %s", (value) => {
+        const event = cleanSentryRequest({ exception: { values: [{ type: "Error", value }] } });
+        expect(event.exception.values[0].value).not.toMatch(/TWO|SECRET/);
+    });
 });
 
 describe("edge cases", () => {
@@ -409,6 +419,15 @@ describe("stack frames, trace names and numbers", () => {
             sdkProcessingMetadata: { dynamicSamplingContext: { transaction: "call Bearer abcdefgh12345678" } },
         });
         expect(event.sdkProcessingMetadata.dynamicSamplingContext.transaction).toBe("call Bearer [Filtered]");
+    });
+
+    it("takes a token that follows a cut query out of the trace's name", () => {
+        const event = cleanSentryRequest({
+            sdkProcessingMetadata: {
+                dynamicSamplingContext: { transaction: "GET /x?authorization=Bearer abcdefgh12345678" },
+            },
+        });
+        expect(event.sdkProcessingMetadata.dynamicSamplingContext.transaction).toBe("GET /x [Filtered]");
     });
 
     it("filters a number that is a password, and keeps token counts", () => {

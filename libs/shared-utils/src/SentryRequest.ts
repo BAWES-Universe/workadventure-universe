@@ -231,9 +231,8 @@ export function cleanSentryRequest<E extends object>(event: E): E {
     const metadata = record.sdkProcessingMetadata;
     const trace = metadata?.dynamicSamplingContext;
     if (trace?.transaction) {
-        const { transaction } = withoutCredentials({
-            transaction: withoutPeople(withoutQueries(trace.transaction)),
-        });
+        // Its secrets first, as above: the query that is cut may hold the name they go by
+        const transaction = withoutPeople(withoutQueries(withoutCredentials({ name: trace.transaction }).name));
         record.sdkProcessingMetadata = { ...metadata, dynamicSamplingContext: { ...trace, transaction } };
     }
     clean(record as Record<string, unknown>, 0, new WeakSet());

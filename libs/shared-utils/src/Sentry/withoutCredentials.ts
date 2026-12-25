@@ -65,13 +65,16 @@ function withoutEncodedSecrets(text: string): string {
 }
 
 function cleanText(value: string): string {
-    return withoutEncodedSecrets(value)
-        .replace(SESSION_PARAM, `$1${FILTERED}`)
-        .replace(SECRET_PARAM, `$1${FILTERED}`)
-        .replace(ENCODED_SECRET_PARAM, `$1${FILTERED}`)
+    // First what ends at a quote or a space: a parameter's value is read past a `%26`, and could take the name such a secret goes by
+    // (and a `session_uri` is read on past a `;`, where theirs ends)
+    const text = value
         .replace(SECRET_JSON_FIELD, `$1${FILTERED}`)
         .replace(SECRET_QUOTED, `$1${FILTERED}`)
-        .replace(BEARER, `$1${FILTERED}`);
+        .replace(BEARER, `$1${FILTERED}`)
+        .replace(SESSION_PARAM, `$1${FILTERED}`);
+    return withoutEncodedSecrets(text)
+        .replace(SECRET_PARAM, `$1${FILTERED}`)
+        .replace(ENCODED_SECRET_PARAM, `$1${FILTERED}`);
 }
 
 /**
