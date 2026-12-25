@@ -9,6 +9,8 @@ export interface OrbitJob {
     control: string;
     generation?: number;
     ownerEpoch?: number;
+    /** The step words the job has had. */
+    stepDone?: number | null;
     /** How long the person has to answer a question (Orbit's rule for a job nobody answers). */
     answerMinutes?: number;
     /** Who or what ended a job that is over, and why a paused one is paused or a waiting one waits. */

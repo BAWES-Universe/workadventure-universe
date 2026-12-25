@@ -46,12 +46,12 @@ const SEEN = /\b(?:lights|lighting|glow(?:s|ing)?|colou?rs?|background|font|shad
 const OWN_NAME = /\b(?:drop|chorus|verse|bridge|build(?:-?up)?|break(?:down)?|hook)\b/i;
 const SOME_PART = /\b(?:part|section|stretch|passage|moment)\b/i;
 const OPENING =
-    /\b(?:opening|intro|beginning|starts? of|the start)\b|\b(?:it|song|track|music)\s+(?:starts|opens|begins|kicks off)\b|\b(?:starts|opens|kicks off)\s+(?:out\s+|off\s+)?(?=quiet|soft|loud|with|at\s+full)|البداية|المقدمة|الافتتاح/i;
-const ENDING = /\b(?:ending|outro|finale|closing|the end|final part|last part)\b|النهاية|الخاتمة/i;
+    /\b(?:opening|intro|beginning|starts? of|the start)\b|\b(?:quiet|soft|loud|slow|gentle)\s+start\b|\b(?:it|song|track|music)\s+(?:starts|opens|begins|kicks off)\b|\b(?:starts|opens|kicks off)\s+(?:out\s+|off\s+)?(?=quiet|soft|loud|with|at\s+full)|البداية|المقدمة|الافتتاح/i;
+const ENDING = /\b(?:ending|outro|finale|closing|the end|final part|last part)\b|\b(?:it|song|track|music)\s+ends\b|\bends\s+(?=quiet|soft|loud|with|on a)|النهاية|الخاتمة/i;
 const MIDDLE = /\bmiddle\b|الوسط|المنتصف/i;
 /** Where one statement ends and the next begins. */
 const NEXT =
-    /\s*;\s*|\s*،\s*|\s+ثم\s+|(?<!\b(?:anything|all)),?\s+(?:then|but|while|whereas|after which)\s+|,?\s+and\s+(?=(?:the|it|then|a|an|from|at|by|after)\b)|,\s+(?=(?:the|it|then|after|before|from|at|could|can|would|shall|should|if)\b)/i;
+    /\s*;\s*|\.\s+(?=\d{1,2}:\d{2})|\s*،\s*|\s+ثم\s+|(?<!\b(?:anything|all)),?\s+(?:then|but|while|whereas|after which)\s+|,?\s+and\s+(?=(?:the|it|then|a|an|from|at|by|after)\b)|,\s+(?=(?:the|it|then|after|before|from|at|could|can|would|shall|should|if)\b)/i;
 
 type Stretch = [number, number];
 interface Ref {
@@ -79,7 +79,7 @@ function pointedAt(text: string, song: Levels, reached: number): Ref[] {
             rest = rest.slice(0, m.index) + ' '.repeat(m[0].length) + rest.slice(m.index + m[0].length);
         }
     };
-    take(/(\d{1,2}):(\d{2})\s*(?:-|–|—|→|to|until|and)\s*(\d{1,2}):(\d{2})/, (m) => [clockSeconds(m[1], m[2]), clockSeconds(m[3], m[4])]);
+    take(/(\d{1,2}):(\d{2})\s*(?:-|–|—|→|to|until|and|إلى|حتى)\s*(\d{1,2}):(\d{2})/, (m) => [clockSeconds(m[1], m[2]), clockSeconds(m[3], m[4])]);
     take(/\b(?:after|from|since)\s+(\d{1,2}):(\d{2})/, (m) => [clockSeconds(m[1], m[2]), end]);
     take(/\b(?:before|until|up to)\s+(\d{1,2}):(\d{2})/, (m) => {
         const to = clockSeconds(m[1], m[2]);
@@ -88,6 +88,7 @@ function pointedAt(text: string, song: Levels, reached: number): Ref[] {
     take(/(\d{1,2}):(\d{2})/, (m) => sectionAt(clockSeconds(m[1], m[2])));
     take(/\b(?:first|opening)\s+(\d{1,3})\s*(?:s\b|sec|seconds)/, (m) => [0, Number(m[1])]);
     take(/\b(?:last|final)\s+(\d{1,3})\s*(?:s\b|sec|seconds)/, (m) => [end - Number(m[1]), end]);
+    take(/\b(?:first|opening) half[- ]a?[- ]?minute\b|\bfirst half[- ]minute\b/, () => [0, 30]);
     take(/\bfirst half\b/, () => [0, end / 2]);
     take(/\b(?:second|last) half\b/, () => [end / 2, end]);
     take(OPENING, () => [song.sections[0].from, song.sections[0].to]);
@@ -154,6 +155,27 @@ function claimsIn(clause: string): { claim: Claim; at: number; end: number }[] {
     return claims;
 }
 
+/** The words of one kind that say opposite things. */
+const OPPOSITES: [Claim[], Claim[]][] = [
+    [['quiet', 'quietest'], ['loud', 'loudest']],
+    [['bass-light'], ['bass-heavy', 'most bass']],
+];
+
+/**
+ * The claims of a part that says opposite things with fewer places than words ("loud between a quiet intro and a quiet outro",
+ * "quiet at first, loud from 0:31"): which word is said of which place is not clear, so none of them is held against anything.
+ */
+function unclear(clause: string, places: number): Set<Claim> {
+    const skip = new Set<Claim>();
+    for (const [one, other] of OPPOSITES) {
+        const times = (claims: Claim[]) =>
+            [...BASS, ...LEVEL].filter(([claim]) => claims.includes(claim)).reduce((sum, [, pattern]) => sum + (clause.match(new RegExp(pattern.source, 'gi'))?.length ?? 0), 0);
+        const [a, b] = [times(one), times(other)];
+        if (a > 0 && b > 0 && a + b > places) for (const claim of [...one, ...other]) skip.add(claim);
+    }
+    return skip;
+}
+
 /**
  * What the sentence says about loudness or bass that the measured levels do not bear out; null when it says nothing of the kind.
  * Each thing said is held against the stretch nearest to it in its own part of the sentence. Where it is not clear which stretch or
@@ -176,7 +198,9 @@ export function loudnessFault(sentence: string, song: Levels): string | null {
         carried = [];
         if (NOT_STATED.test(clause) || SEEN.test(clause)) continue;
         const than = / than |أكثر من|أهدأ من|من (?=النهاية|المقدمة|البداية|الوسط)/.exec(clause)?.index;
+        const skip = unclear(clause, here.length);
         for (const { claim, at, end } of claims) {
+            if (skip.has(claim)) continue;
             const gap = (ref: Ref) => Math.max(0, ref.at - end, at - ref.end);
             const nearest = [...(than === undefined ? here : here.filter((r) => r.at < than))].sort((a, b) => gap(a) - gap(b))[0];
             const other = than === undefined ? undefined : here.find((r) => r.at >= than);

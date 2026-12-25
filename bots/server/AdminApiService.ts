@@ -3640,6 +3640,8 @@ export class AdminApiService {
         apiCalls?: number;
         /** The message this row counts as the reply to: Orbit keeps one reply a message however often it is said. */
         replyTo?: string;
+        /** The computer job that message is part of: Usage counts the reply on that piece of work. */
+        jobId?: string;
         /** A model call that is no reply of its own. */
         notReply?: boolean;
         durationSeconds?: number | null;
@@ -3699,6 +3701,7 @@ export class AdminApiService {
                 ...(usage.cacheWriteTokens ? { cacheWriteTokens: usage.cacheWriteTokens } : {}),
                 apiCalls: usage.apiCalls ?? 1,
                 ...(usage.replyTo ? { replyTo: usage.replyTo } : {}),
+                ...(usage.jobId ? { jobId: usage.jobId } : {}),
                 ...(usage.notReply ? { notReply: true } : {}),
                 durationSeconds: usage.durationSeconds ?? null,
                 cost: usage.price ? null : usage.cost ?? null,

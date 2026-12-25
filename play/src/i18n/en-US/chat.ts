@@ -1870,6 +1870,7 @@ const chat: BaseTranslation = {
             // The live card and the lines in the chat (the one seamless Brick)
             live: "Live",
             doneLine: "{name}'s computer · Done",
+            ranLine: "{name}'s computer",
             activity: "Activity",
             stoppedAt: "You stopped this at {time}",
             tookOverAt: "You took over at {time}",

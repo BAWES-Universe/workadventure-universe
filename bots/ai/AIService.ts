@@ -349,7 +349,7 @@ function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefin
 
 /** A bot's provider, resolved by bot id (#374): the settings to call, where they came from, or "resting". */
 /** Where a reply was given and who it was for, sent with its usage (Orbit #491). */
-type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean; replyTo?: string; notReply?: boolean };
+type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean; replyTo?: string; jobId?: string; notReply?: boolean };
 
 /**
  * Whose look at an image Universe AI's vision takes (G7): the bot and the person who sent or opened it. The look is reported as that person's
@@ -1385,7 +1385,7 @@ export class AIService {
     }
 
     /** One typed message to a Brick that works on its computer: one reply, whatever the work then costs. */
-    async recordHandsReply(ask: HandsAsk, replyTo: string): Promise<void> {
+    async recordHandsReply(ask: HandsAsk, replyTo: string, jobId?: string): Promise<void> {
         const resolved = await sentAgain(() => this.resolveProvider(ask.providerId, ask.botId, this.brickAsk(ask.botId, ask.asker, ask.roomUrl)));
         if (resolved.resting) return;
         const config = (resolved as Extract<ResolvedProvider, { resting: false }>).config;
@@ -1394,7 +1394,7 @@ export class AIService {
             config.providerId,
             { tokensUsed: 0, apiCalls: 0 },
             null,
-            { channel: 'dm', replyTo, ...(ask.asker ? { userId: ask.asker } : {}), ...(ask.asker && ask.isGuest !== undefined ? { isGuest: ask.isGuest } : {}) },
+            { channel: 'dm', replyTo, ...(jobId ? { jobId } : {}), ...(ask.asker ? { userId: ask.asker } : {}), ...(ask.asker && ask.isGuest !== undefined ? { isGuest: ask.isGuest } : {}) },
             {}
         ));
     }

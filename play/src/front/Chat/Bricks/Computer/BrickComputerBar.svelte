@@ -6,6 +6,7 @@
     import { onDestroy } from "svelte";
     import LL from "../../../../i18n/i18n-svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
+    import { isRested } from "../../Bots/BotComputerLine";
     import {
         brickComputerJobAction,
         brickComputers,
@@ -21,12 +22,12 @@
     import { IconChevronRight, IconDeviceDesktop } from "@wa-icons";
 
     export let brick: BrickRef;
-    /** The job the chat's last computer line says is done: its card goes, though Orbit still holds the computer for it a moment. */
-    export let done: string | undefined = undefined;
+    /** The job the chat's last computer line put to rest: its card goes, though Orbit still holds the computer for it a moment. */
+    export let rested: { jobId: string; steps?: number } | undefined = undefined;
 
     $: view = $brickComputers.get(brick.id);
     $: job = view?.job ?? null;
-    $: state = barState(view) === "working" && done !== undefined && job?.id === done ? null : barState(view);
+    $: state = barState(view) === "working" && job && isRested(job, rested) ? null : barState(view);
     // Only the jobs that start by themselves are "waiting": a paused one waits for the person's Resume
     $: waitingInLine = inLine(view);
     $: queued = waitingInLine.length;

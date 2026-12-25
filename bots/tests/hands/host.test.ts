@@ -68,7 +68,7 @@ describe('the host of the Brick’s own work', () => {
         h.model.script.push(
             () => ({ calls: [['run', { command: 'touch built', doing: 'Building it' }]] }),
             () => ({ calls: [['run', { command: 'ls built' }]] }),
-            () => ({ content: 'Built.' }),
+            () => ({ calls: [['send', { text: 'Built.', last: true, done: true }]] }),
         );
         await h.host.say(where, 'build it');
         await until(() => h.sent.includes('Built.'));
@@ -81,7 +81,8 @@ describe('the host of the Brick’s own work', () => {
         expect(actions).toContain('finish');
         expect(h.host.holds('b', '!dm:x')).toBe(false);
         // The card named the step, and the chat got one line saying the work is done
-        expect(labels).toEqual(['Building it']);
+        // A step with no words of its own says what kind it is, never the step before
+        expect(labels).toEqual(['Building it', 'Running a command']);
         expect(h.marks).toEqual(['done']);
     }, 30_000);
 
@@ -162,7 +163,7 @@ describe('the host of the Brick’s own work', () => {
         o.job.status = 'running';
         h.model.script.push(
             () => ({ calls: [['run', { command: 'touch next' }]] }),
-            () => ({ content: 'Done.' }),
+            () => ({ calls: [['send', { text: 'Done.', last: true, done: true }]] }),
         );
         await h.host.say(where, 'another thing');
         await until(() => h.sent.includes('Done.'));

@@ -415,7 +415,7 @@ export class BrickHandsHost {
         const approve = brick.chat.approve?.bind(brick.chat);
         const chat: HandsChat = {
             say: (text, files, id) => brick.chat.say(text, files, id),
-            ...(brick.chat.answered ? { answered: brick.chat.answered.bind(brick.chat) } : {}),
+            ...(brick.chat.answered ? { answered: (ref) => brick.chat.answered?.(ref, session.job?.jobId) } : {}),
             still: () => void this.clock(session, true),
             ...(brick.chat.mark ? { mark: brick.chat.mark.bind(brick.chat) } : {}),
             ...(approve
@@ -526,8 +526,8 @@ export class BrickHandsHost {
     }
 
     /** One line in the chat about the computer. A chat that would not take it loses the line, never the work. */
-    private mark(session: Session, what: ComputerMark, jobId: string, id: string): void {
-        void session.chat.mark?.(what, jobId, id)?.catch((error: unknown) => this.warn('Could not show a line about the computer', error));
+    private mark(session: Session, what: ComputerMark, jobId: string, id: string, steps?: number): void {
+        void session.chat.mark?.(what, jobId, id, steps)?.catch((error: unknown) => this.warn('Could not show a line about the computer', error));
     }
 
     /** The job is made at the first step that needs the computer, and claimed. Waiting its turn reads as still starting. */
@@ -551,6 +551,9 @@ export class BrickHandsHost {
         const job: OrbitJobRef = { botId, jobId, epoch, generation: seen.generation ?? 0 };
         session.record.adopt(new OrbitRecord(orbit, job, [], this.deps.timing?.retryMs));
         session.job = job;
+        session.doingSteps = seen.stepDone ?? session.doingSteps;
+        // What started this work was counted before there was a job to put it on
+        for (const ref of session.brick.answering) session.chat.answered?.(ref, job.jobId);
         session.beat = Date.now();
         session.computer = new OrbitComputer(orbit, job);
         return session.computer;
@@ -614,7 +617,10 @@ export class BrickHandsHost {
         if (told) void this.deps.orbit.handsEndingTold(jobId, told).catch((error: unknown) => this.warn('Could not keep that an ending was told', error));
     }
 
-    /** Work on the computer has ended, and its words are in the chat: said once for each stretch of work. Never after a Stop. */
+    /**
+     * Work on the computer has come to rest, and its words are in the chat: said once for each stretch of work, as done only when
+     * the Brick itself called it done. Never after a Stop.
+     */
     private markDone(session: Session, job: OrbitJobRef): void {
         const entries = session.record.entries;
         const at = (match: (entry: RecordEntry) => boolean) => {
@@ -626,7 +632,10 @@ export class BrickHandsHost {
         const id = `hands-mark:${job.jobId}:done:${worked}`;
         if (session.doneId === id) return;
         session.doneId = id;
-        this.mark(session, 'done', job.jobId, id);
+        const finished = at((e) => e.kind === 'finished') > Math.max(worked, at((e) => e.kind === 'step_limit'));
+        // Work that goes on after this line says its words afresh, so the card comes back
+        session.doing = session.doingSent = undefined;
+        this.mark(session, finished ? 'done' : 'ran', job.jobId, id, session.doingSteps ?? 0);
     }
 
     /** The computer is given back. The job stays held if Orbit will not take that, and it is tried again. */
@@ -757,6 +766,7 @@ export class BrickHandsHost {
             const record = new OrbitRecord(this.deps.orbit, job, taken.entries, this.deps.timing?.retryMs);
             const session = this.open(key, where, brick, { job, record, earlier: taken.earlier });
             if (seen.answerMinutes) session.answerMs = seen.answerMinutes * 60_000;
+            session.doingSteps = seen.stepDone ?? undefined;
             const now = seen.control !== 'brick' ? ('taken over' as const) : seen.status === 'waiting' ? ('asked' as const) : ('go' as const);
             if (now === 'asked') session.handedAt = job.generation;
             // A question the last server had open went with it: the count goes on from here

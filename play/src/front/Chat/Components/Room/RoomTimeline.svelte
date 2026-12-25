@@ -154,7 +154,7 @@
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
     import ComputerChatLine from "../../Bricks/Computer/ComputerChatLine.svelte";
-    import { doneJobId } from "../../Bots/BotComputerLine";
+    import { restedJob } from "../../Bots/BotComputerLine";
     import Message from "./Message.svelte";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
     import KeptQuietNote from "./KeptQuietNote.svelte";
@@ -1887,7 +1887,7 @@
                     <li class="last:pb-3" data-testid="botLeftLine"><MessageSystem message={botLeftLine} /></li>
                 {/if}
                 {#if ownBrick}
-                    <BrickComputerBar brick={ownBrick} done={doneJobId($messages)} />
+                    <BrickComputerBar brick={ownBrick} rested={restedJob($messages)} />
                 {/if}
             </ul>
         </div>

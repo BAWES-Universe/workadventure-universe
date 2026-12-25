@@ -1,3 +1,4 @@
+import { loudnessFault } from '../../ai/hands/loudness';
 import { describe, expect, it } from 'vitest';
 import { describe as measuredWords, backedOnly, unsupported, type Measured } from '../../ai/hands/facts';
 
@@ -124,5 +125,29 @@ describe('a tempo that could be counted two ways', () => {
         expect(held('It runs at 89 BPM.')).toBe(true);
         expect(held('It runs at about 178 BPM.')).toBe(true);
         expect(held('السرعة حوالي 89 BPM.')).toBe(false);
+    });
+});
+
+describe('two opposite words with fewer places than words say nothing', () => {
+    // A quiet, bass-light first half minute; a loud middle to 2:00; a quiet end
+    const t = { bpm: 120, sure: true };
+    const part = (from: number, to: number, low: number, middle: number, high: number) => ({ from, to, tempo: t, level_db: { low, middle, high } });
+    const other = { seconds: 180, sections: [part(0, 31, -40, -24, -30), part(31, 120, -12, -12, -16), part(120, 180, -22, -20, -26)] };
+
+    it.each([
+        'The first half minute is bass-light, the rest is not.',
+        'After a soft start the song gets loud at 0:31 and calms down at 2:00.',
+        'Loud from 0:31 to 2:00, quiet before and after.',
+        'It drops from loud to quiet at 2:00.',
+        'It is loud between a quiet intro and a quiet outro.',
+        'Quiet at first, loud from 0:31.',
+        '0:00-0:31: quiet, bass-light. 0:31-2:00: loud, bass-heavy.',
+        'من 0:31 إلى 2:00 الصوت صاخب، وقبلها هادئ.',
+    ])('lets a true sentence be: %s', (text) => {
+        expect(loudnessFault(text, other)).toBeNull();
+    });
+
+    it.each(['It ends loud.', 'The opening is loud.', 'من 0:00 إلى 0:31 الصوت صاخب.'])('still holds back what is not so: %s', (text) => {
+        expect(loudnessFault(text, other)).not.toBeNull();
     });
 });

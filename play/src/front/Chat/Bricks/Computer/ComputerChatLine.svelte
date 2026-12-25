@@ -29,10 +29,15 @@
     }
 </script>
 
-{#if line.what === "done"}
+<!-- "Done" and its tick only for work the Brick called done; other work at rest keeps the quiet line and Activity -->
+{#if line.what === "done" || line.what === "ran"}
     <div class="cl-done" data-testid="computerDoneLine">
-        <span class="cl-ok"><IconCheck font-size="16" /></span>
-        <span class="cl-tx">{words.doneLine({ name: brick?.name ?? name })}</span>
+        {#if line.what === "done"}<span class="cl-ok"><IconCheck font-size="16" /></span>{/if}
+        <span class="cl-tx"
+            >{line.what === "done"
+                ? words.doneLine({ name: brick?.name ?? name })
+                : words.ranLine({ name: brick?.name ?? name })}</span
+        >
         {#if brick}
             <button type="button" class="cl-act" data-testid="computerDoneActivity" on:click={activity}
                 >{words.activity()}<IconChevronRight class="cl-cv" font-size="15" /></button
@@ -49,7 +54,8 @@
         align-items: center;
         gap: 8px;
         margin: 2px 8px 6px;
-        padding: 0 4px 0 12px;
+        padding-block: 0;
+        padding-inline: 12px 4px;
         min-height: 44px;
         border-radius: 14px;
         background: rgba(255, 255, 255, 0.05);

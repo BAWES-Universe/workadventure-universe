@@ -153,15 +153,17 @@ export interface HandsChat {
     takeBack?(): Promise<boolean | void>;
     /** Nothing can be done just now because of our side: the time on the computer is not counted until the next step. */
     still?(): void;
-    /** A message is being answered: it is one reply, however often this is said. */
-    answered?(ref: string): void;
+    /** A message is being answered: it is one reply, however often this is said. `jobId`: the computer job it is part of. */
+    answered?(ref: string, jobId?: string): void;
     /** A few words on what the Brick is doing now, for its computer's card. */
     doing?(words: string): void;
     /** One line in the chat about the computer: the work is done, or what the person pressed. The same `id` is never shown twice. */
-    mark?(what: ComputerMark, jobId: string, id: string): Promise<void>;
+    /** `steps`: how many step words the card had been given, so the game knows when work has gone on since. */
+    mark?(what: ComputerMark, jobId: string, id: string, steps?: number): Promise<void>;
 }
 
-export type ComputerMark = 'done' | 'stopped' | 'took over' | 'handed back';
+/** `ran`: the work on the computer has come to rest without the Brick calling it done. */
+export type ComputerMark = 'done' | 'ran' | 'stopped' | 'took over' | 'handed back';
 
 export const FOR_THEM = ['signin', 'details', 'upload', 'pay', 'submit', 'answer'] as const;
 export interface ForThem {

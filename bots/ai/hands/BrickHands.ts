@@ -224,6 +224,22 @@ const safeName = (name: string): string =>
         .replace(/[^\p{L}\p{M}\p{N} ._()-]+/gu, '_')
         .slice(-200) || 'file';
 
+/** What the computer's card says a step is for when the model did not say: never the last step's words for another kind of work. */
+const STEP_WORDS: Record<string, string> = {
+    run: 'Running a command',
+    write_file: 'Writing a file',
+    measure_song: 'Measuring the song',
+    make_page: 'Making the page',
+    repair_page: 'Fixing the page',
+    browser: 'Using the browser',
+};
+/** The most Orbit keeps of a step's words. */
+const CARD_WORDS_MOST = 200;
+const cardWords = (tool: string, doing: unknown): string =>
+    Array.from(typeof doing === 'string' && doing.trim() ? doing.trim() : (STEP_WORDS[tool] ?? ''))
+        .slice(0, CARD_WORDS_MOST)
+        .join('');
+
 /** Stop, Pause or Take over (or the job going elsewhere) came before the computer answered. */
 class Interrupted extends Error {
     constructor() {
@@ -414,6 +430,14 @@ export class BrickHands {
     /** Universe still holds the computer for them, whether or not they have answered in words. */
     get stillTheirs(): boolean {
         return this.handedOver;
+    }
+
+    /** The messages counted since the work last came to rest: those the work going on now answers. */
+    get answering(): string[] {
+        const { entries } = this.options.record;
+        const rested = entries.map((e) => e.kind).lastIndexOf('rest');
+        const from = rested < 0 ? 0 : Number(entries[rested].upTo ?? 0);
+        return entries.flatMap((e) => (e.kind === 'message' && typeof e.ref === 'string' && e.n > from && this.counted.has(e.ref) ? [e.ref] : []));
     }
 
     /** A command it started is still running: the computer is in use, whatever else is the matter. */
@@ -1637,6 +1661,8 @@ export class BrickHands {
         // Opening and reading the files took a while: what the person did meanwhile comes first
         if (this.halts !== halts || (this.control !== 'go' && !this.held)) return 'Not sent: the person stopped, paused or took over.';
         if (this.inbox.length > 0) return 'Not sent: a new message arrived first. Read it, then decide again.';
+        // What the chat's line may call done: the Brick's own word, with the send that ends its turn
+        if (args.last === true && args.done === true) this.options.record.add('finished', {});
         if (!(await this.tell(text, files))) return 'The chat did not take it yet. It goes again by itself: do not send it a second time.';
         for (const path of paths) {
             const page = this.pages.get(path);
@@ -2129,7 +2155,8 @@ export class BrickHands {
                     const times = ++now.times;
                     looked.set(call.name + input, now);
                     record.add('step_started', { call: call.id, tool: call.name });
-                    if (!held && times <= 3 && COMPUTER_TOOLS.has(call.name) && typeof doing === 'string' && doing.trim()) this.options.chat.doing?.(doing.trim());
+                    const card = COMPUTER_TOOLS.has(call.name) ? cardWords(call.name, doing) : '';
+                    if (!held && times <= 3 && card) this.options.chat.doing?.(card);
                     try {
                         result = held
                             ? held

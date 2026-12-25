@@ -9,10 +9,13 @@ export const COMPUTER_LINE_KEY = 'universe.computer';
 export interface ComputerLine {
     jobId: string;
     what: ComputerMark;
+    /** With `done` and `ran`: the step words the card had by then. */
+    steps?: number;
 }
 
 export const COMPUTER_LINE_WORDS: Record<ComputerMark, string> = {
     done: 'Computer · Done',
+    ran: 'Computer',
     stopped: 'You stopped this',
     'took over': 'You took over',
     'handed back': 'You handed it back',

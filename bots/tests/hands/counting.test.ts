@@ -117,15 +117,23 @@ describe('one reply a message', () => {
     };
     it('is counted as the Brick starts to answer, once however long the work goes on', async () => {
         const j = withJobs(orbit());
-        const c = counted();
-        const h = host(j.o, c.chat);
+        const told: [string, string | undefined][] = [];
+        const h = host(j.o, { answered: (ref: string, jobId?: string) => void told.push([ref, jobId]) });
         h.model.script.push(
             () => ({ calls: [['run', { command: 'touch looked' }]] as any }),
             () => ({ content: 'Done.' })
         );
         await h.host.say(where, 'order it', [], '$one');
         expect(await until(() => h.sent.includes('Done.'))).toBe(true);
-        expect(c.replies).toEqual(['$one']);
+        // Said as it is answered, and again once the work it started has a job, so Usage puts it on that work
+        expect(told).toEqual([
+            ['$one', undefined],
+            ['$one', 'job-00000001'],
+        ]);
+        h.model.script.push(() => ({ content: 'Yes, the same one.' }));
+        await h.host.say(where, 'the same?', [], '$two');
+        expect(await until(() => told.length === 3)).toBe(true);
+        expect(told[2]).toEqual(['$two', 'job-00000001']);
     });
     it('is none when the model could never be reached', async () => {
         const j = withJobs(orbit());

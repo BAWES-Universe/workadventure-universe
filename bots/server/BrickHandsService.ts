@@ -313,13 +313,14 @@ export class BrickHandsService {
         void this.host.hear({ botId, room, matrixUserId: '' }, news, news, false);
     }
 
-    private async countReply(where: HandsWhere, eventId: string): Promise<void> {
+    private async countReply(where: HandsWhere, eventId: string, jobId?: string): Promise<void> {
         try {
             const config = await this.deps.people.config(where.botId);
             if (!config) return;
             await this.deps.ai.recordHandsReply(
                 { botId: where.botId, providerId: config.providerId, asker: where.userId, isGuest: where.isGuest, roomUrl: config.roomUrl },
-                eventId
+                eventId,
+                jobId
             );
         } catch (error) {
             console.warn('[BrickHands] a reply could not be counted:', error instanceof Error ? error.message : 'unknown');
@@ -379,9 +380,9 @@ export class BrickHandsService {
                     this.unsent.delete(id);
                     this.waiting.get(key)?.(spoke.eventId);
                 },
-                answered: (ref) => void this.countReply(where, ref),
-                mark: async (what, jobId, id) => {
-                    const shown = await surface.mark(botId, matrixUserId, room, { jobId, what }, id);
+                answered: (ref, jobId) => void this.countReply(where, ref, jobId),
+                mark: async (what, jobId, id, steps) => {
+                    const shown = await surface.mark(botId, matrixUserId, room, { jobId, what, ...(steps === undefined ? {} : { steps }) }, id);
                     if (shown.ok === false) throw new Error(`the chat did not take it (${shown.reason})`);
                 },
                 approve: (click, signal) =>
