@@ -13,6 +13,7 @@ import {
     readBotAsk,
     readNearbyBotAsk,
     botAskTapJson,
+    offeredByVoice,
     shownAskPosition,
     type BotAsk,
 } from "../BotAsk";
@@ -179,6 +180,29 @@ describe("which waiting card is on show", () => {
         expect(shownAskPosition(["a", "b"], undefined, [false, true])).toBe(1);
         expect(shownAskPosition(["a", "b"], "a", [false, true])).toBe(0);
         expect(shownAskPosition(["a", "b"], "gone", [false, false])).toBe(0);
+    });
+});
+
+describe("when a card in a direct chat offers a spoken yes", () => {
+    const card = { sayYes: true, pay: { amount: "5 KWD" }, receivedAt: 100_000 } as Parameters<
+        typeof offeredByVoice
+    >[0];
+
+    it("only during the call it was written in", () => {
+        expect(offeredByVoice(card, 90_000)).toBe(card);
+        // No call, or one that began after the card (the bot may have restarted in between)
+        for (const since of [undefined, 200_000]) {
+            const shown = offeredByVoice(card, since);
+            expect(shown.sayYes).toBeUndefined();
+            expect(shown.pay).toBeUndefined();
+            // The same copy each time, so the card drawn from it keeps its state
+            expect(offeredByVoice(card, since)).toBe(shown);
+        }
+    });
+
+    it("leaves a card in nearby chat as it is", () => {
+        const near = { ...card, private: true };
+        expect(offeredByVoice(near, undefined)).toBe(near);
     });
 });
 

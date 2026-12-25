@@ -5660,6 +5660,19 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         expect(sentWith('universe.computer_new_job_offer')).toHaveLength(1);
     });
 
+    it('tells the approvals of a new job card that says a yes starts it, with the edit that takes that off', async () => {
+        const jobCardSaysYes = vi.fn(async () => undefined);
+        deps.approvals = { handleTap: vi.fn(async () => undefined), onPersonMessage: vi.fn(async () => undefined), jobCardSaysYes };
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValueOnce({ text: 'Start it?', media: [], newJob: { title: 'Find flights', ask: true, sayYes: true } });
+        await bridge.onEvent(message('go'));
+        expect(jobCardSaysYes).toHaveBeenCalledTimes(1);
+        const [bot, room, person, title, unsaid] = jobCardSaysYes.mock.calls[0] as any[];
+        expect([bot, room, person.matrixUserId, title]).toEqual([BOT, ROOM, ALICE, 'Find flights']);
+        expect(unsaid['m.relates_to'].rel_type).toBe('m.replace');
+        expect(unsaid['m.new_content']).toEqual({ msgtype: 'm.text', body: 'Find flights', 'universe.computer_new_job_offer': { title: 'Find flights', ask: true } });
+    });
+
     it('does not say a line before a tool that came from a review\'s notes once someone joined, and says it while alone', async () => {
         await bridge.onEvent(invite());
         deps.reply.mockImplementationOnce(async (_b: string, _p: unknown, _t: string, _a: unknown, hooks: any) => {

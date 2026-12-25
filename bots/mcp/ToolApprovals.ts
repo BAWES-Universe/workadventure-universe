@@ -33,6 +33,7 @@ import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, p
 import { batchCalls } from './AppBatch';
 import { KnownItems } from './KnownItems';
 import { keptTimeZone } from '../ai/BrickTasks';
+import { hideSecrets } from '../server/hideSecretsInChat';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
@@ -348,6 +349,8 @@ export class ToolApprovals {
     private readonly items: KnownItems;
     /** Who said no or wait after their last spoken yes (by SpokenAsks.key): what that yes has not started yet is not started. */
     private readonly calledOffSince = new Set<string>();
+    /** The "Start a new job?" cards in direct chats that still say a yes starts it, by SpokenAsks.key. `takeBack`: the edit that stops one saying so. */
+    private readonly jobCards = new Map<string, { cardId: string; takeBack: Record<string, unknown> }>();
     /** The cards this process wrote down as saying a yes answers them (`saidYesCards`). */
     private readonly writtenSayYes = new Set<string>();
     private readonly words?: PrivateWords;
@@ -483,8 +486,7 @@ export class ToolApprovals {
                 if (input.askAloud) sameCard.arabic = input.askAloud.arabic;
                 // Asked out loud again, or for the first time: the card says a yes answers it
                 const again = task ? undefined : this.askAloud(sameCard, input);
-                const newlySaid = again?.kept === true && !sameCard.facts.sayYes;
-                if (newlySaid) sameCard.facts = { ...sameCard.facts, sayYes: true, pay: again.pay };
+                if (again?.kept) sameCard.facts = { ...sameCard.facts, sayYes: true, pay: again.pay };
                 // Asked for again by voice: what carries on from its tap is taken as said. Never the other way round: a
                 // typed turn that asks again may be the model repeating what was said, which cannot be told apart here
                 if (input.spoken) sameCard.spoken = true;
@@ -505,7 +507,8 @@ export class ToolApprovals {
                     // Not while the tool is still running: the end of that run draws the card, and no answer is known yet
                     if (!sameCard.waiting && !this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined, sameCard.lastAnswer).catch(() => undefined);
                 }
-                if (newlySaid && sameCard.waiting && !sameCard.closing && !this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined);
+                // Drawn again each time it is asked aloud: a game offers "say yes" only on a card written during the call it is in
+                if (again?.kept && sameCard.waiting && !sameCard.closing && !this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined);
                 if (again) return { kind: 'waiting', result: again.result, line: again.line, lineId: sameCard.facts.action.id };
                 return { kind: 'waiting', result: task ? ALREADY_ASKED_TASK_RESULT : nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
             }
@@ -813,7 +816,10 @@ export class ToolApprovals {
         const verdict = this.spokenAsks.answer(key, words, heard, this.yesWaitMs);
         // A new yes: a no said before it was about something else
         if (verdict.kind === 'yes') this.calledOffSince.delete(key);
-        if (asked.then && verdict.kind === 'yes') return { computer: asked.then };
+        if (asked.then && verdict.kind === 'yes') {
+            void this.unsay(botId, roomId, person);
+            return { computer: asked.then };
+        }
         // No yes counts for this card any more, so it stops saying that one does
         if (verdict.kind === 'no' || verdict.kind === 'tap' || verdict.kind === 'dropped') await this.unsay(botId, roomId, person);
         if (verdict.kind === 'again') return { again: verdict.question };
@@ -840,10 +846,23 @@ export class ToolApprovals {
         );
     }
 
+    /**
+     * A "Start a new job?" card went into a direct chat saying a yes starts the job it names (`title`, as on the card). It is kept
+     * to be taken back with `takeBack` once no yes does, at once when none does already. Never throws.
+     */
+    async jobCardSaysYes(botId: string, roomId: string, person: Asker, title: string, takeBack: Record<string, unknown>): Promise<void> {
+        const key = SpokenAsks.key(botId, roomId, person.uuid);
+        const ask = this.spokenAsks.get(key);
+        const cardId = ask?.then?.kind === 'newJob' && hideSecrets(ask.then.title) === title ? ask.cardId : '';
+        this.jobCards.set(key, { cardId, takeBack });
+        if (this.jobCards.size > MAX_CARDS) this.jobCards.delete(this.jobCards.keys().next().value as string);
+        await this.unsay(botId, roomId, person);
+    }
+
     /** Whether a spoken yes can still answer this card: the question asked of its person is about it, as it is now. */
-    private yesCounts(id: string, card: Card): boolean {
-        const ask = this.spokenAsks.get(SpokenAsks.key(card.botId, card.roomId, card.person.uuid));
-        return !!ask && ask.cardId === id && ask.revision === card.facts.action.revision && (ask.heardAt === undefined || !this.shownAfter(id, card.botId, card.roomId, card.person, ask.heardAt));
+    private yesCounts(id: string, revision: number, botId: string, roomId: string, person: Asker): boolean {
+        const ask = this.spokenAsks.get(SpokenAsks.key(botId, roomId, person.uuid));
+        return !!ask && ask.cardId === id && ask.revision === revision && (ask.heardAt === undefined || !this.shownAfter(id, botId, roomId, person, ask.heardAt));
     }
 
     /**
@@ -851,10 +870,16 @@ export class ToolApprovals {
      * dropped or replaced) is drawn again without it, and without who and how much. Never throws.
      */
     private async unsay(botId: string, roomId: string, person: Asker): Promise<void> {
+        const key = SpokenAsks.key(botId, roomId, person.uuid);
+        const job = this.jobCards.get(key);
+        if (job && !this.yesCounts(job.cardId, 0, botId, roomId, person)) {
+            this.jobCards.delete(key);
+            if (this.spokenAsks.get(key)?.cardId === job.cardId) this.spokenAsks.drop(key);
+            await this.deps.cards.send(botId, roomId, job.takeBack).catch((error) => console.warn(`[ToolApprovals] Could not take "say yes" off a new job card:`, errorText(error)));
+        }
         for (const [id, card] of [...this.cards]) {
             if (!card.facts.sayYes || !card.waiting || card.closing || card.saidYes || this.dispatching.has(id)) continue;
-            if (card.botId !== botId || card.roomId !== roomId || card.person.uuid !== person.uuid || this.yesCounts(id, card)) continue;
-            const key = SpokenAsks.key(botId, roomId, person.uuid);
+            if (card.botId !== botId || card.roomId !== roomId || card.person.uuid !== person.uuid || this.yesCounts(id, card.facts.action.revision, botId, roomId, person)) continue;
             if (this.spokenAsks.get(key)?.cardId === id) this.spokenAsks.drop(key);
             await this.redraw(id, card, undefined);
         }
@@ -976,7 +1001,7 @@ export class ToolApprovals {
     private async draw(id: string, card: Card, action: SavedAction | undefined, answer?: AskAnswer): Promise<boolean> {
         if (action) card.facts = { ...card.facts, action };
         // Drawn while it waits: it never says a yes answers it when none would (more time was given, another card came)
-        if (!answer && card.facts.sayYes && !card.saidYes && !this.yesCounts(id, card)) card.facts = { ...card.facts, sayYes: false, pay: undefined };
+        if (!answer && card.facts.sayYes && !card.saidYes && !this.yesCounts(id, card.facts.action.revision, card.botId, card.roomId, card.person)) card.facts = { ...card.facts, sayYes: false, pay: undefined };
         // What it ended with, for a person who comes back to the bubble (#1658)
         card.lastAnswer = answer;
         const ask: AskField = buildAsk(card.facts, this.now(), answer);

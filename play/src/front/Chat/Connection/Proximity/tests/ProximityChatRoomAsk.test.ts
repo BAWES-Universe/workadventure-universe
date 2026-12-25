@@ -190,6 +190,24 @@ describe("ProximityChatRoom card and private replies from a bot (#1658)", () => 
         expect(fake.space.emitPrivateMessage).toHaveBeenCalledWith(expect.anything(), nora.spaceUserId);
     });
 
+    it("stops saying a yes answers a card once its bot leaves, and says so again only when a bot shows it anew", () => {
+        const said = JSON.stringify({
+            ...JSON.parse(askField()),
+            sayYes: true,
+            pay: { who: "Fahad", amount: "5 KWD" },
+        });
+        emit(botAsk(nora, { body: said }));
+        fake.space.observeUserLeft.next(someone);
+        expect(get(cards()[0].ask!)).toMatchObject({ sayYes: true });
+        fake.space.observeUserLeft.next(nora);
+        const ask = get(cards()[0].ask!);
+        expect(ask?.sayYes).toBeUndefined();
+        expect(ask?.pay).toBeUndefined();
+        expect(ask?.answer).toBeUndefined();
+        emit(botAsk(nora, { body: said }));
+        expect(get(cards()[0].ask!)).toMatchObject({ sayYes: true });
+    });
+
     it("ignores an older word about a card that arrives late", () => {
         emit(botAsk(nora, { revision: 2, body: askField(2, { closed: true }) }));
         emit(botAsk(nora, { revision: 1, body: askField(1) }));

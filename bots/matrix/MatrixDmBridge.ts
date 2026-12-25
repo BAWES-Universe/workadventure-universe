@@ -108,6 +108,17 @@ export const BRICK_MAKE_KEY = 'universe.brick_make';
  * a card with one button, "Start a new job". Nothing is started by the card itself.
  */
 export const COMPUTER_NEW_JOB_OFFER_KEY = 'universe.computer_new_job_offer';
+
+/** The edit that takes "say yes" off a "Start a new job?" card. */
+function newJobUnsaid(eventId: string, content: { body: string; [COMPUTER_NEW_JOB_OFFER_KEY]: { sayYes?: boolean } }): Record<string, unknown> {
+    const { sayYes: _sayYes, ...offer } = content[COMPUTER_NEW_JOB_OFFER_KEY];
+    return {
+        msgtype: 'm.text',
+        body: `* ${content.body}`,
+        'm.new_content': { msgtype: 'm.text', body: content.body, [COMPUTER_NEW_JOB_OFFER_KEY]: offer },
+        'm.relates_to': { rel_type: 'm.replace', event_id: eventId },
+    };
+}
 /** On a person's message: they tapped "Start a new job" on that card, and this is the job's title. Their message is the title; the start is an ordinary one, with a key of its own. */
 export const COMPUTER_NEW_JOB_KEY = 'universe.computer_new_job';
 
@@ -241,6 +252,8 @@ export interface MatrixDmApprovals {
     typedWords?(botId: string, roomId: string, person: Asker, words: string): void;
     /** The person's message starts a new request: what the last one made no longer counts against it (#1662). Never throws. */
     newRequest?(botId: string, roomId: string, person: Asker): void;
+    /** A "Start a new job?" card went out saying a yes starts it: `takeBack` is sent once none does. Never throws. */
+    jobCardSaysYes?(botId: string, roomId: string, person: Asker, title: string, takeBack: Record<string, unknown>): Promise<void>;
 }
 
 export interface MatrixDmBridgeDeps {
@@ -3270,6 +3283,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         (eventId) => {
                             // A send that was suppressed resolves with no event id: no card reached the chat, so no typed yes may accept it
                             if (eventId) reply.newJobDelivered?.();
+                            if (eventId && newJob.sayYes) void this.deps.approvals?.jobCardSaysYes?.(botId, event.room_id, asker, newJob.title, newJobUnsaid(eventId, content));
                         },
                         (error) => console.warn(`[MatrixDmBridge] Could not send a "start a new job" card from bot ${botId}:`, error?.message ?? error)
                     );

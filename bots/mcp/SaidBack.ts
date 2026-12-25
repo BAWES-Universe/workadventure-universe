@@ -100,14 +100,19 @@ export function textsOf(value: unknown, found: string[] = [], depth = 0): string
     return found;
 }
 
+/** Sheets functions that fetch from, or link to, somewhere outside the sheet: what its cells hold can go there with them. */
+const REACHES_OUT = /\b(IMPORT(DATA|XML|HTML|FEED|RANGE)|IMAGE|HYPERLINK)\s*\(/i;
+/** A cell that starts as a formula does, alone or in a row written as text. */
+const STARTS_A_FORMULA = /(^|[,;\t\n])[ \t\r"]*[=+-]/;
+
 /**
- * A Google Sheets append that writes over what is there, or with a value that starts with "=": a formula can change what other
- * cells show, or send what they hold somewhere else.
+ * A Google Sheets append that writes over what is there, or any Sheets call that writes a formula that reaches outside. Other
+ * formulas are plain values: they can be seen and undone.
  */
-const appendsOverOrFormula = (name: string, args: unknown): boolean =>
-    /SHEET.*APPEND|APPEND.*SHEET/i.test(name) &&
-    (inputsOf(args).some(([key, value]) => key === 'insertdataoption' && typeof value === 'string' && /^\s*overwrite\s*$/i.test(value)) ||
-        textsOf(args).some((text) => /^\s*=/.test(text)));
+const overwritesOrReachesOut = (name: string, args: unknown): boolean =>
+    /SHEET/i.test(name) &&
+    ((/APPEND/i.test(name) && inputsOf(args).some(([key, value]) => key === 'insertdataoption' && typeof value === 'string' && /^\s*overwrite\s*$/i.test(value))) ||
+        textsOf(args).some((text) => REACHES_OUT.test(text) && STARTS_A_FORMULA.test(text)));
 
 /* ------------------------------------ sending ------------------------------------ */
 
@@ -541,7 +546,7 @@ export function alwaysSaidBack(name: string, args?: unknown, title = ''): boolea
         deletesByWords(wordsOf(title)) ||
         (/^notion/i.test(name) && wordsOf(name).includes('ARCHIVE')) ||
         inputsDeleteOrAct(name, args) ||
-        appendsOverOrFormula(name, args)
+        overwritesOrReachesOut(name, args)
     );
 }
 

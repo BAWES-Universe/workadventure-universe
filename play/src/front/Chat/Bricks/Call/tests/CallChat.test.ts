@@ -149,13 +149,13 @@ describe("what a call carries besides its sound", () => {
 
     it("says a yes is listened for only while a waiting card says so", async () => {
         const t = setup();
-        const ask = writable<Record<string, unknown>>({ expiresAt: 2_000_000, sayYes: true });
+        const ask = writable<Record<string, unknown>>({ expiresAt: 2_000_000, sayYes: true, receivedAt: 1_000_000 });
         t.messages.set([bot({ ask })]);
         t.connect();
         await vi.advanceTimersByTimeAsync(0);
         expect(get(t.store)?.state).toMatchObject({ doing: "waiting", yesByVoice: true });
         // The bot server stops counting a yes: the card is for a tap
-        ask.set({ expiresAt: 2_000_000, sayYes: false });
+        ask.set({ expiresAt: 2_000_000, sayYes: false, receivedAt: 1_000_000 });
         expect(get(t.store)?.state.doing).toBe("waiting");
         expect(get(t.store)?.state.yesByVoice).toBeUndefined();
         ask.set({ expiresAt: 2_000_000, answer: "allow" });
@@ -163,9 +163,24 @@ describe("what a call carries besides its sound", () => {
         t.stop();
     });
 
+    it("says no yes is listened for on cards written before this call, which a restarted bot may have forgotten", async () => {
+        const t = setup();
+        const ask = writable<Record<string, unknown>>({ expiresAt: 2_000_000, sayYes: true, receivedAt: 900_000 });
+        t.messages.set([bot({ ask })]);
+        t.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(get(t.store)?.state.doing).toBe("waiting");
+        expect(get(t.store)?.state.yesByVoice).toBeUndefined();
+        const job = { title: "Find flights", ask: true, sayYes: true, receivedAt: 900_000 };
+        t.messages.set([bot({ id: "$old", newJobOffer: job })]);
+        expect(get(t.store)?.state.yesByVoice).toBeUndefined();
+        t.stop();
+    });
+
     it("says so for a new job asked out loud while it is the newest message, without keeping a quiet call open", async () => {
         const t = setup();
-        const offer = bot({ id: "$job", newJobOffer: { title: "Find flights", ask: true, sayYes: true } });
+        const job = { title: "Find flights", ask: true, sayYes: true, receivedAt: 1_000_000 };
+        const offer = bot({ id: "$job", newJobOffer: job });
         t.messages.set([offer]);
         t.connect();
         await vi.advanceTimersByTimeAsync(0);
@@ -176,7 +191,7 @@ describe("what a call carries besides its sound", () => {
         expect(get(t.store)?.state.yesByVoice).toBe(true);
         closeBrickCard(newJobCardKey("$job"));
         expect(get(t.store)?.state.yesByVoice).toBeUndefined();
-        t.messages.set([bot({ id: "$job2", newJobOffer: { title: "Find flights", ask: true, sayYes: true } })]);
+        t.messages.set([bot({ id: "$job2", newJobOffer: job })]);
         t.later(11 * 60_000);
         t.store.send({ type: "tick", now: 1_000_000 + 11 * 60_000, quietMs: 5 * 60_000 });
         expect(get(t.store)?.state.phase).toBe("ended");

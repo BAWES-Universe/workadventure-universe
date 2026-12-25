@@ -84,6 +84,8 @@ export interface BotAsk {
     unfolded?: boolean;
     /** Its question is being asked out loud: a spoken yes answers it as a tap would, and the card says so. */
     sayYes?: boolean;
+    /** When this device got the words the card shows now. */
+    receivedAt?: number;
     /**
      * Beside `sayYes`, for a payment: who is paid and how much, for the slim bar's one line. `request`: the money is asked of
      * them, not sent.
@@ -285,9 +287,37 @@ function parseAskField(field: unknown, receivedAt: number): BotAsk | undefined {
         checkAt: parseCheckAt(o.checkAt),
         app: isQuestion ? undefined : parseApp(o.app),
         expiresAt: receivedAt + (o.expiresAt - o.now),
+        receivedAt,
         waitMinutes,
         answer: parseAnswer(o.answer),
     };
+}
+
+/** A call's start and a card's arrival are read a moment apart. */
+const CALL_SLACK_MS = 5_000;
+
+/** Whether words this device got at `receivedAt` were written in the call that began at `callStartedAt` (undefined: on none). */
+export function writtenInCall(receivedAt: number | undefined, callStartedAt: number | undefined): boolean {
+    return receivedAt !== undefined && callStartedAt !== undefined && receivedAt >= callStartedAt - CALL_SLACK_MS;
+}
+
+const unoffered = new WeakMap<BotAsk, BotAsk>();
+
+/** The card without "say yes", and without who and how much. The same copy each time, so a card drawn from it keeps its state. */
+export function withoutSayYes(ask: BotAsk): BotAsk {
+    if (!ask.sayYes) return ask;
+    let copy = unoffered.get(ask);
+    if (!copy) unoffered.set(ask, (copy = { ...ask, sayYes: undefined, pay: undefined }));
+    return copy;
+}
+
+/**
+ * The card as it is offered now. A direct chat listens for a yes only in a call, and a bot that restarted has forgotten what it
+ * asked: so a card there says a yes answers it only when the bot wrote it during the call that is on. A card in nearby chat
+ * (`private`) is left as it is: it stops saying so when its bot leaves.
+ */
+export function offeredByVoice(ask: BotAsk, callStartedAt: number | undefined): BotAsk {
+    return ask.private || writtenInCall(ask.receivedAt, callStartedAt) ? ask : withoutSayYes(ask);
 }
 
 /** A card closes this long before its end with a warning and a way to ask for more time. */

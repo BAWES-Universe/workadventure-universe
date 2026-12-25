@@ -2,7 +2,7 @@ import { derived, get, readable, type Readable, type Writable } from "svelte/sto
 import type { SpaceInterface } from "../../../Space/SpaceInterface";
 import { parseBotVoiceDraft } from "../../Bots/BotVoiceDraft";
 import { parseBotVoiceStatus } from "../../Bots/VoiceMode";
-import { isWaiting, type BotAsk } from "../../Bots/BotAsk";
+import { isWaiting, offeredByVoice, writtenInCall, type BotAsk } from "../../Bots/BotAsk";
 import { stoppedIfStale, workKindOf, type BotSteps } from "../../Bots/BotSteps";
 import type { BotFeeling } from "../../Bots/BotMood";
 import type { ChatMessage } from "../../Connection/ChatConnection";
@@ -38,6 +38,8 @@ type Busy = Pick<ChatMessage, "date"> & {
     ask: BotAsk | undefined;
     /** The key of a "start a new job" card asked out loud: a card of the newest message only. */
     jobCard: string | undefined;
+    /** When this device got that card. */
+    jobCardAt: number | undefined;
 };
 
 const asksJobAloud = (message: ChatMessage): boolean => !!(message.newJobOffer?.ask && message.newJobOffer.sayYes);
@@ -69,6 +71,7 @@ function botMessages(messages: Readable<readonly ChatMessage[]>): Readable<Busy[
                             ask,
                             jobCard:
                                 message === newest && asksJobAloud(message) ? newJobCardKey(message.id) : undefined,
+                            jobCardAt: message.newJobOffer?.receivedAt,
                         })
                     )
                 ),
@@ -198,8 +201,13 @@ export function carryCall(deps: CallChatDeps): () => void {
         const waiting = cards.length > 0;
         // A spoken yes answers it: the card says so, and the bar must too. A waiting card hides the new job card
         const byVoice = waiting
-            ? cards.some((ask) => ask.sayYes)
-            : latest.some((message) => !!message.jobCard && !closedCards.has(message.jobCard) && inCall(message));
+            ? cards.some((ask) => offeredByVoice(ask, call.state.startedAt).sayYes)
+            : latest.some(
+                  (message) =>
+                      !!message.jobCard &&
+                      !closedCards.has(message.jobCard) &&
+                      writtenInCall(message.jobCardAt, call.state.startedAt)
+              );
         const steps = latest
             .flatMap((message) => (message.steps ? [stoppedIfStale(message.steps, now).steps] : []))
             .reverse()

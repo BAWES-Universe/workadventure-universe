@@ -35,6 +35,7 @@
     import CallBarHost from "../../Bricks/Call/CallBarHost.svelte";
     import { botCallStore, callBarInChatStore } from "../../Bricks/Call/CallStore";
     import { startCallWith } from "../../Bricks/Call/startCallWith";
+    import { isLive } from "../../Bricks/Call/CallSession";
     import { nextReplyLimitExpiry, shownReplyLimitIds } from "../../Bots/BotReplyLimit";
     import BotStatusNoteCard from "../Bots/BotStatusNoteCard.svelte";
     import BotReplyLimitCard from "../Bots/BotReplyLimitCard.svelte";
@@ -52,7 +53,9 @@
         closesSoon,
         isWaiting,
         nextAskChange,
+        offeredByVoice,
         shownAskPosition,
+        writtenInCall,
         type BotAsk,
         type BotAskApp,
         type BotAskTap,
@@ -620,8 +623,14 @@
     $: askStore = (partnerBotId || proximityRoom) && messages ? chatAsks(messages) : readable([]);
     let askNow = Date.now();
     let askTimer: ReturnType<typeof setTimeout> | undefined;
-    $: waitingAsks = $askStore.filter((entry) => isWaiting(entry.ask, askNow));
-    $: askById = new Map($askStore.map((entry) => [entry.message.id, entry.ask]));
+    // "Say yes" is offered only where the bot is known to be listening for it (offeredByVoice)
+    $: callSince = callHere && $botCallStore && isLive($botCallStore.state) ? $botCallStore.state.startedAt : undefined;
+    $: offeredAsks = $askStore.map((entry) => {
+        const ask = offeredByVoice(entry.ask, callSince);
+        return ask === entry.ask ? entry : { ...entry, ask };
+    });
+    $: waitingAsks = offeredAsks.filter((entry) => isWaiting(entry.ask, askNow));
+    $: askById = new Map(offeredAsks.map((entry) => [entry.message.id, entry.ask]));
     $: wakeAtAskChange(
         nextAskChange(
             $askStore.map((entry) => entry.ask),
@@ -748,8 +757,11 @@
             : shownApp?.appOffer
             ? brickAppCard(shownApp.appOffer, $LL)
             : shownNewJob?.newJobOffer
-            ? brickNewJobCard(shownNewJob.newJobOffer, $LL)
+            ? brickNewJobCard(offeredJob(shownNewJob.newJobOffer, callSince), $LL)
             : brickIdeasCard($LL);
+    function offeredJob(job: NonNullable<ChatMessage["newJobOffer"]>, since: number | undefined) {
+        return writtenInCall(job.receivedAt, since) ? job : { ...job, sayYes: undefined };
+    }
     // The App being connected from the card: the card stays, and a second tap does nothing, until it ends
     let connectingApp = false;
     // A Brick the Brick just made (#1996) is in Chats at once: the list is read again when an answer names one this

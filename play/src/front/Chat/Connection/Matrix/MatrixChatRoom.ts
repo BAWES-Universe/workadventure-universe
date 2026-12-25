@@ -857,7 +857,8 @@ export class MatrixChatRoom
                 // A file held for its gallery, or kept inside one, is edited too: it is shown with the edit when the gallery is
                 const edited = this.messages.get(event_id) ?? this.mediaGroups.find(event_id);
                 // The words of a file message (a gallery, one of its files, a file held for one) change; the file itself stays
-                if (edited && ["image", "file", "audio", "video", "gallery"].includes(edited.type))
+                if (edited?.newJobOffer) edited.modifyNewJob(editor, newContent);
+                else if (edited && ["image", "file", "audio", "video", "gallery"].includes(edited.type))
                     edited.modifyWords(newBody);
                 else edited?.modifyContent(newBody);
                 // A bot's steps line (#1545) is one notice the bot server keeps updating

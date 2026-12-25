@@ -42,7 +42,7 @@ import { fileNameOfLink } from "../../../FileViewer/fileKinds";
 import { parseBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { parseNearbyToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { parseNearbyGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
-import { botAskTapJson, readNearbyBotAsk, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
+import { botAskTapJson, readNearbyBotAsk, withoutSayYes, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
 import { continuePrivatelyTapJson } from "../../Bots/PrivateAnswer";
 import {
     afterTypedSend,
@@ -1304,6 +1304,20 @@ export class ProximityChatRoom implements ChatRoom {
     }
 
     /**
+     * A bot that left (it restarted, or walked away) is not listening for a yes any more: its cards stop saying one answers
+     * them. It says so again if it shows one again.
+     */
+    private stopOfferingVoice(botSpaceUserId: string): void {
+        for (const shown of this.askCards.values()) {
+            if (shown.botSpaceUserId !== botSpaceUserId) continue;
+            const message = this.messages.get(shown.messageId);
+            if (!(message instanceof ProximityChatMessage) || !message.ask) continue;
+            const ask = get(message.ask);
+            if (ask?.sayYes) message.ask.set(withoutSayYes(ask));
+        }
+    }
+
+    /**
      * The Reconnect card a bot shows this person alone when a tool's sign-in expired (#1819): pinned above the message
      * box. The bot's newer word replaces the one shown; an empty list takes the card back (the sign-in is back).
      */
@@ -2391,6 +2405,7 @@ export class ProximityChatRoom implements ChatRoom {
 
         this.spaceWatcherUserLeftObserver = this._space.observeUserLeft.subscribe((spaceUser) => {
             this.addOutcomingUser(spaceUser);
+            this.stopOfferingVoice(spaceUser.spaceUserId);
         });
 
         // Now that we have the complete user list we can listen to incoming and outgoing users

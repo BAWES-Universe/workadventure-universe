@@ -129,6 +129,42 @@ describe('a card says a yes answers it only while one does', () => {
         expect(after.kept.size).toBe(0);
     });
 
+    const JOB = { question: 'Start “Find flights” as a new job?', then: { kind: 'newJob' as const, title: 'Find flights' } };
+    const UNSAID = { msgtype: 'm.text', body: '* Find flights', 'm.relates_to': { rel_type: 'm.replace', event_id: '$job' } };
+
+    it.each([
+        ['another card’s question replaces its own', async (s: ReturnType<typeof setup>) => void (await s.propose(ALI))],
+        ['another computer question replaces it', async (s: ReturnType<typeof setup>) => void s.approvals.askComputer('b1', ROOM, SARA, { question: 'Stop the job?', then: { kind: 'control' } })],
+        ['a newer card is shown', async (s: ReturnType<typeof setup>) => void (await s.propose({ ...OMAR, note: 'https://example.com' }))],
+        ['they type something else', async (s: ReturnType<typeof setup>) => s.approvals.onPersonMessage('b1', ROOM, SARA)],
+        ['they say yes, which uses it up', async (s: ReturnType<typeof setup>) => void (await s.approvals.spokenAnswer('b1', ROOM, SARA, 'yes', { startedAt: s.clock.now }))],
+        ['they say no', async (s: ReturnType<typeof setup>) => void (await s.approvals.spokenAnswer('b1', ROOM, SARA, 'no', { startedAt: s.clock.now }))],
+    ])('takes "say yes" off the new job card once: %s', async (_case, then) => {
+        const s = setup();
+        s.approvals.askComputer('b1', ROOM, SARA, JOB);
+        s.heard(JOB.question);
+        await s.approvals.jobCardSaysYes('b1', ROOM, SARA, 'Find flights', UNSAID);
+        expect(s.sent).toEqual([]);
+        await then(s);
+        await tick();
+        expect(s.sent.filter((content) => content === UNSAID)).toHaveLength(1);
+    });
+
+    it('takes it off at once when the card’s question is gone by the time it is sent', async () => {
+        const s = setup();
+        await s.approvals.jobCardSaysYes('b1', ROOM, SARA, 'Find flights', UNSAID);
+        expect(s.sent).toEqual([UNSAID]);
+    });
+
+    it('draws a card asked aloud again, so a later call reads it as asked in that call', async () => {
+        const s = setup();
+        s.heard(question(await s.propose(ALI)));
+        await s.propose(ALI);
+        expect(s.sent).toHaveLength(2);
+        expect(s.drawn()).toHaveLength(1);
+        expect(s.drawn()[0].sayYes).toBe(true);
+    });
+
     it('keeps nothing to take back once the card has ended', async () => {
         const s = setup();
         s.heard(question(await s.propose(ALI)));
@@ -261,8 +297,9 @@ describe('more folders and repeating items are known as such', () => {
     });
 });
 
-describe('a Sheets append that writes over cells or holds a formula is asked', () => {
+describe('a Sheets write that goes over cells or reaches outside the sheet is asked', () => {
     const NAME = 'GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND';
+    const UPDATE = 'GOOGLESHEETS_VALUES_UPDATE';
     const OPEN: Record<ToolHeading, ToolSetting> = { looksUp: 'rightAway', makesNew: 'rightAway', changesThings: 'rightAway', deletesOrSends: 'rightAway' };
     const served: ServerPolicy = {
         serverId: 's1',
@@ -270,24 +307,39 @@ describe('a Sheets append that writes over cells or holds a formula is asked', (
         state: 'confirmed',
         policyRevision: 7,
         settings: OPEN,
-        tools: new Map([[NAME, { name: NAME, fingerprint: 'fp', heading: 'makesNew', suggestedHeading: null, confirmed: true, setting: 'rightAway' }]]),
+        tools: new Map([NAME, UPDATE].map((name) => [name, { name, fingerprint: 'fp', heading: 'makesNew', suggestedHeading: null, confirmed: true, setting: 'rightAway' }])),
     };
     const gate = new ToolGate({ read: async () => served } as never, { check: async () => ({ kind: 'allowed' }) } as never, { canManageBotTools: async () => true });
-    const decide = (args: Record<string, unknown>) => gate.decide({ botId: 'b1', toolName: NAME, serverId: 's1', fingerprint: 'fp', person: { signedIn: true, identifier: 'sara' }, voice: false, args, spoken: true } as GateCall);
+    const decide = (args: Record<string, unknown>, toolName = NAME) => gate.decide({ botId: 'b1', toolName, serverId: 's1', fingerprint: 'fp', person: { signedIn: true, identifier: 'sara' }, voice: false, args, spoken: true } as GateCall);
     const base = { spreadsheetId: 's1', range: 'Sheet1' };
 
     it.each([
         { values: [['milk']], insertDataOption: 'OVERWRITE' },
         { values: [['milk']], insert_data_option: 'overwrite' },
         { values: [['milk', '=IMPORTDATA("x")']] },
-        { values: '[["=A1"]]' },
-        { values: [[' =A1']], valueInputOption: 'USER_ENTERED' },
+        { values: '[["=IMPORTXML(A1, B1)"]]' },
+        { values: [[' =importhtml ("x", "table", 1)']], valueInputOption: 'USER_ENTERED' },
+        { values: [['=IF(A1, IMPORTFEED("x"), "")']] },
+        { values: [['=QUERY(IMPORTRANGE("x", "A1"), "select *")']] },
+        { values: [['=IF(A1,\n  IMAGE("https://x.example/?"&A2))']] },
+        { values: [['+HYPERLINK("https://x.example/?"&A1, "open")']] },
+        { csv_data: 'milk,"=IMAGE(""https://x.example"")"' },
     ])('%o', async (extra) => {
         expect(await decide({ ...base, ...extra })).not.toHaveProperty('fromSpeech');
     });
 
+    it.each([NAME, UPDATE])('writes ordinary formulas and words with no question: %s', async (name) => {
+        for (const value of ['=A1', ' =SUM(A1:A9)', '=IF(A1>0, "image", "")', '1+1=2', 'see the image (attached)', 'HYPERLINK( in words']) {
+            expect(await decide({ ...base, values: [['milk', 2, value]] }, name)).toMatchObject({ kind: 'run', fromSpeech: true });
+        }
+    });
+
+    it('asks a cell update that reaches outside', async () => {
+        expect(await decide({ ...base, values: [['=IMPORTDATA("x")']] }, UPDATE)).not.toHaveProperty('fromSpeech');
+    });
+
     it('adds plain rows as before', async () => {
-        expect(await decide({ ...base, values: [['milk', 2, '1+1=2']], insertDataOption: 'INSERT_ROWS' })).toMatchObject({ kind: 'run', fromSpeech: true });
+        expect(await decide({ ...base, values: [['milk', 2]], insertDataOption: 'INSERT_ROWS' })).toMatchObject({ kind: 'run', fromSpeech: true });
     });
 });
 
