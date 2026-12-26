@@ -125,6 +125,14 @@ describe('upload receipts', () => {
         expect(await readGuestUpload(GUEST, receipt({ exp: 1 }), SECRET, UPLOADER, fetchBytes)).toEqual({ ok: false, why: 'expired' });
         expect(await readGuestUpload(GUEST, receipt(), SECRET, UPLOADER, async () => new Uint8Array([7]))).toEqual({ ok: false, why: 'refused' });
     });
+
+    it.each(['chat-file', 'chat-note'])('do not give the guest Brick an upload made as %s, in a reply or a carry', async (aud) => {
+        const fetchBytes = vi.fn(async () => new Uint8Array([1, 2, 3]));
+        expect(await readGuestUpload(GUEST, receipt({ aud }), SECRET, UPLOADER, fetchBytes)).toEqual({ ok: false, why: 'refused' });
+        expect(await readGuestUpload(GUEST, receipt({ aud, exp: 1 }), SECRET, UPLOADER, fetchBytes, Date.now(), true)).toEqual({ ok: false, why: 'refused' });
+        // Turned down on the receipt alone: nothing is fetched
+        expect(fetchBytes).not.toHaveBeenCalled();
+    });
 });
 
 describe('reading checked files', () => {

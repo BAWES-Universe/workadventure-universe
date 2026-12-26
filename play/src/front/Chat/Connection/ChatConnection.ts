@@ -117,7 +117,8 @@ export interface ChatRoom {
         mimeType?: string,
         galleryUrls?: string[]
     ) => void;
-    readonly sendFiles: (files: FileList) => Promise<void>;
+    /** Where some files went and others did not upload, answers the places (in the list given) of those that did not. */
+    readonly sendFiles: (files: FileList) => Promise<number[] | void>;
     /**
      * Words sent from a Brick's card, answered once the chat server has them (`onNotSent` when they wait on the chat's own Retry).
      * Chats on the chat server have it; a bubble's refuses the words when no bubble is joined (nobody would hear them).
@@ -275,6 +276,10 @@ export interface ChatMessage {
     guestKeep?: boolean;
     /** Set on a message the game drew itself on this device (#1997): nothing was sent, so there is nothing to react to, reply to, edit or delete. */
     local?: boolean;
+    /** When it was sent or arrived on this device's clock, to place a message that was not sent among the others. */
+    sentHereAt?: number;
+    /** Set on a message of mine that the chat server did not take: "Not sent", with Try again and Delete. */
+    unsent?: { eventId: () => string | undefined; retry: () => void; discard: () => void };
     /** Set on a message that is still being sent: drawn faded until the chat server has it, and normal from then on. */
     sending?: Readable<boolean>;
     /** Set while a delete of this message is on its way, or when it did not go through (then `remove` tries again). */
@@ -450,8 +455,6 @@ export interface ChatConnectionInterface {
     directRoomsUsers: Readable<ChatUser[]>;
     isUserExist: (address: string) => Promise<boolean>;
     getRoomByID(roomId: string): ChatRoom;
-    retrySendingEvents: () => Promise<void>;
-    shouldRetrySendingEvents: Readable<boolean>;
     /** Whether someone is online on chat, from any app (the game, Element...). */
     userPresence(userChatId: string): Readable<ChatPresence>;
     /** People you blocked in chat: their messages are hidden on every device. */

@@ -7,9 +7,11 @@ import type { UserProviderInterface } from "./UserProviderInterface";
 
 export class ChatUserProvider implements UserProviderInterface {
     users: Readable<PartialChatUser[]>;
+    allUsers: Readable<PartialChatUser[]>;
     private _searchText = writable("");
 
     constructor(chat: ChatConnectionInterface) {
+        this.allUsers = chat.directRoomsUsers;
         this.users = derived(
             [chat.directRoomsUsers, this._searchText],
             ([users, searchText]) => {

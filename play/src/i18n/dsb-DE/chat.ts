@@ -132,6 +132,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "{failed} z {total} datajow njejo se dało wulašowaś. Hyšći {{failed:su|jo|su|su|su|su}} w chaśe.",
     deleteRetry: "Hyšći raz wopytaś",
+    messageNotSent: "Njepósłane.",
     emoji: {
         icon: "Symbol k wótcynjenju abo zacynjenju wuzwólonego emoji-menija",
         search: "Emoje pytaś...",
@@ -198,7 +199,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Wótwónoźeś",
                 repoKeyRemoveFailed: "Kluc njedajo se rowno wótwónoźeś. Wopytaj hyšći raz.",
             },
-            lead: "Zwězaj App jano jaden raz. Pótom wuběraj, kótare twójich Brickow a botow smějo ju wužywaś.",
+            lead: "Zwězaj App jano jaden raz. Pótom wuběraj, kótare twójich Brickow smějo ju wužywaś.",
             directory: {
                 searchCount: "{count} Apps pśepytaś",
                 search: "Apps pśepytaś",
@@ -301,7 +302,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 keyWhere: "Źo jen namakaś",
                 keyGuide: "Swójski pśewódnik {app}",
                 keySafe:
-                    "Źo direktnje k wěstemu pśizjawjenju {app} a Universe jen nigdy njespominajo. Žeden Brick, bot, chat abo bok jen njewiźi.",
+                    "Źo direktnje k wěstemu pśizjawjenju {app} a Universe jen nigdy njespominajo. Žeden Brick, chat abo bok jen njewiźi.",
                 keyRefused: "{app} njejo toś ten kluc pśiwzeła. Pśekontrolěruj, lěc sy jen cełego kopěrował.",
                 keyMissing: "Wupołni wšo, což {app} pšosy.",
                 keyUnavailable: "{app} njejo se tuchylu dała dojśpiś. Wopytaj za mało znowa.",
@@ -438,18 +439,18 @@ const chat: DeepPartial<Translation["chat"]> = {
         kindPage: "Bok",
         kindMarkdown: "Dokument",
         kindSvg: "Kreslenje",
-        kindUnknown: "Wót bota napórany",
+        kindUnknown: "Wót Bricka napórany",
         badgeApp: "APP",
         badgePage: "BOK",
         badgeMarkdown: "DOK",
         badgeSvg: "SVG",
-        cardLine: "{kind} · Wersija {version} · Kliknuś, aby wócyniś",
-        linkCardLine: "{kind} · Wót {maker} · Kliknuś, aby wócyniś",
-        linkCardLineOpen: "{kind} · Wót {maker} · Wócyniś",
+        cardLine: "Wersija {version} · Kliknuś, aby wócyniś",
+        linkCardLine: "Wót {maker} · Kliknuś, aby wócyniś",
+        linkCardLineOpen: "Wót {maker} · Wócyniś",
         cardAria: "{title}, wersija {version} wócyniś",
         by: "Wót {maker}",
         yours: "Twóje artefakty",
-        yoursLine: "{count} wót wšych botow a chatow",
+        yoursLine: "{count} wót wšych Brickow a chatow",
         opening: "Wócynijo se…",
         cantOpen: "Njedajo se wócyniś",
         cantOpenHelp:
@@ -581,7 +582,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} móžo ze źěłom dalej cyniś.",
         lineSent: "{bot} jo se groniło, až móžo dalej cyniś.",
         lineRetryInChat:
-            "Twója powěsć {bot} hyšći njejo wótesłana. Tłocz w swójich chatach na „Refresh Chat“, aby ju wótpósłał.",
+            "Twója powěsć {bot} hyšći njejo wótesłana. Tłocz w chaśe pód powěsću na „Hyšći raz wopytaś“, aby ju wótpósłał.",
         lineNotSent: "Twója powěsć {bot} njejo wótesłana. Tłocz na Dalej, aby ju znowego pósłał.",
         sending: "Sćelo se…",
         lineUnknown: "GitHub njedajo se rowno pšašaś. Móžoš Universe weto pśistup daś.",

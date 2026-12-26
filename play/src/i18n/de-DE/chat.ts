@@ -133,6 +133,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "{failed} von {total} Dateien {{failed:konnte|konnten}} nicht gelöscht werden. {{failed:Sie ist|Sie sind}} noch im Chat.",
     deleteRetry: "Noch einmal versuchen",
+    messageNotSent: "Nicht gesendet.",
     emoji: {
         icon: "Symbol zum Öffnen oder Schließen des ausgewählten Emoji-Popups",
         search: "Emojis suchen...",
@@ -266,7 +267,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Entfernen",
                 repoKeyRemoveFailed: "Der Schlüssel konnte gerade nicht entfernt werden. Versuch es noch mal.",
             },
-            lead: "Verbinde eine App einmal. Dann wähle, welche deiner Bricks und Bots sie nutzen dürfen.",
+            lead: "Verbinde eine App einmal. Dann wähle, welche deiner Bricks sie nutzen dürfen.",
             directory: {
                 searchCount: "{count} Apps durchsuchen",
                 search: "Apps durchsuchen",
@@ -368,7 +369,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 keyWhere: "Wo du ihn findest",
                 keyGuide: "Die eigene Anleitung von {app}",
                 keySafe:
-                    "Geht direkt an die sichere Anmeldung von {app} und wird von Universe nie gespeichert. Kein Brick, Bot, Chat und keine Seite sieht ihn je.",
+                    "Geht direkt an die sichere Anmeldung von {app} und wird von Universe nie gespeichert. Kein Brick, Chat und keine Seite sieht ihn je.",
                 keyRefused: "{app} hat diesen Schlüssel nicht akzeptiert. Prüfe, ob du ihn vollständig kopiert hast.",
                 keyMissing: "Fülle alles aus, was {app} verlangt.",
                 keyUnavailable: "{app} war gerade nicht erreichbar. Versuche es gleich noch einmal.",
@@ -506,18 +507,18 @@ const chat: DeepPartial<Translation["chat"]> = {
         kindPage: "Seite",
         kindMarkdown: "Dokument",
         kindSvg: "Zeichnung",
-        kindUnknown: "Von einem Bot erstellt",
+        kindUnknown: "Von einem Brick erstellt",
         badgeApp: "APP",
         badgePage: "SEITE",
         badgeMarkdown: "DOK",
         badgeSvg: "SVG",
-        cardLine: "{kind} · Version {version} · Zum Öffnen tippen",
-        linkCardLine: "{kind} · Von {maker} · Zum Öffnen tippen",
-        linkCardLineOpen: "{kind} · Von {maker} · Öffnen",
+        cardLine: "Version {version} · Zum Öffnen tippen",
+        linkCardLine: "Von {maker} · Zum Öffnen tippen",
+        linkCardLineOpen: "Von {maker} · Öffnen",
         cardAria: "{title} öffnen, Version {version}",
         by: "Von {maker}",
         yours: "Deine Artefakte",
-        yoursLine: "{count} von allen Bots und Chats",
+        yoursLine: "{count} von allen Bricks und Chats",
         opening: "Wird geöffnet…",
         cantOpen: "Kann nicht geöffnet werden",
         cantOpenHelp:
@@ -659,7 +660,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} kann mit der Arbeit weitermachen.",
         lineSent: "{bot} wurde gesagt, dass es weitermachen kann.",
         lineRetryInChat:
-            "Deine Nachricht an {bot} ist noch nicht raus. Tippe in deinen Chats auf „Refresh Chat“, um sie zu senden.",
+            "Deine Nachricht an {bot} ist noch nicht raus. Tippe im Chat unter der Nachricht auf „Noch einmal versuchen“, um sie zu senden.",
         lineNotSent: "Deine Nachricht an {bot} ist nicht raus. Tippe auf Weitermachen, um sie noch mal zu senden.",
         sending: "Wird gesendet…",
         lineUnknown: "GitHub konnte gerade nicht gefragt werden. Du kannst Universe trotzdem Zugang geben.",
