@@ -337,7 +337,7 @@ describe("a website as a phone page (items 26 and 27)", () => {
             "https://www.google.com/search?q=how%20to%20bake%20bread"
         );
         // "Whole screen" asked for and not answered: the browser still fills the screen, so still no key
-        game.hideBrickPhonePage.mockReturnValue(Promise.reject(new Error("away")));
+        game.hideBrickPhonePage.mockImplementation(() => Promise.reject(new Error("away")));
         find("brickScreenMore")?.click();
         await settle();
         find("brickScreenWholeScreen")?.click();
