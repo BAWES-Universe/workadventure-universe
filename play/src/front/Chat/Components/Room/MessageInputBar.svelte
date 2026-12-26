@@ -403,7 +403,13 @@
 
     // Something that looks like a key, written to a Brick: held here and never sent (game #2044). The server takes it out too.
     // Tracked on its own: a partner that turns out to be a bot after the box opened holds the text too (Sentry on #2048)
-    $: keysHeldHere = holdsKeys(partner, room instanceof GuestBrickChatRoom || room instanceof PendingBrickChatRoom);
+    // Who is in the bubble, in nearby chat only: a Brick there holds a key back too
+    $: nearbyPeople = room instanceof ProximityChatRoom ? room.participants : readable([]);
+    $: keysHeldHere = holdsKeys(
+        partner,
+        room instanceof GuestBrickChatRoom || room instanceof PendingBrickChatRoom,
+        $nearbyPeople
+    );
     $: keyHeld = keysHeldHere && looksLikeAKeyPastedWords(message);
 
     function clearHeldKey() {

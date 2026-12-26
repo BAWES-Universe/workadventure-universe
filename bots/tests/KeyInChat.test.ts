@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply, withoutKeys } from '../matrix/KeyInChat';
+import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply, keyNearbyReply, withoutKeys } from '../matrix/KeyInChat';
 
 describe('holdsAKey', () => {
     it.each([
@@ -11,6 +13,29 @@ describe('holdsAKey', () => {
         ['xo', 'xb-1234567890-abcdefghij'].join(''),
         ['AK', 'IAABCDEFGHIJKLMNOP'].join(''),
         'Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345',
+        ['AI', 'za', 'SyA1234567890abcdefghijklmnopqrstuv'].join(''),
+        ['gs', 'k_', 'abcdefghij1234567890abcdefghij1234567890abcdefghij12'].join(''),
+        ['xa', 'i-', 'abcdefghij1234567890abcdefghij1234567890'].join(''),
+        ['r', '8_', 'abcdefghij1234567890abcdefghij1234567'].join(''),
+        // Hugging Face tokens are often letters only
+        ['h', 'f_', 'abcdefghijklmnopqrstuvwxyzABCDEFGH'].join(''),
+        ['gl', 'pat-', 'abcdefghij1234567890'].join(''),
+        ['wh', 'sec_', 'abcdefghij1234567890abcdefgh'].join(''),
+        ['-----BEGIN ', 'PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEA'].join(''),
+        ['-----BEGIN OPENSSH ', 'PRIVATE KEY-----<br>b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ'].join(''),
+        ['sk-', '0123456789abcdef0123456789abcdef'].join(''),
+        ['sk-', 'lf-1a2b3c4d-1234-5678-9abc-123456789012'].join(''),
+        ['s', 'k_', '0123456789abcdef0123456789abcdef0123456789abcdef'].join(''),
+        ['gh', 'r_abcdefghijklmnopqrstuvwxyz0123456789'].join(''),
+        ['np', 'm_abcdefghijklmnopqrstuvwxyz0123456789'].join(''),
+        ['GOC', 'SPX-abcdefghijklmnopqrstuvwxyz01'].join(''),
+        ['ya', '29.a0AfH6SMBabcdefghijklmnopqrstuvwxyz'].join(''),
+        ['S', 'G.abcdefghijklmnopqrstuv.abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ'].join(''),
+        ['nt', 'n_123456789012abcdefghijklmnopqrstuvwxyzABCDEF'].join(''),
+        ['sec', 'ret_abcdefghij1234567890abcdefghij1234567890abc'].join(''),
+        ['lin', '_api_abcdefghijklmnopqrstuvwxyz0123456789ABCD'].join(''),
+        ['xa', 'pp-1-A0123456789-1234567890123-abcdef0123456789'].join(''),
+        ['AS', 'IAABCDEFGH2JKLMNOP'].join(''),
     ])('catches %s', (words) => {
         expect(holdsAKey(words)).toBe(true);
     });
@@ -22,8 +47,34 @@ describe('holdsAKey', () => {
         'the sk-ill is good',
         'bearer of bad news',
         '',
+        '.sk-cube-grid-animation-delay-wrapper { color: red }',
+        'Authorization: Bearer YOUR_ACCESS_TOKEN_GOES_HERE',
+        'the token is refreshToken2',
+        'your verification code is 482913',
+        'set hf_hub_download_from_the_model_repository to true',
+        '-----BEGIN PUBLIC KEY-----',
+        'the file starts with -----BEGIN PRIVATE KEY----- and then a long block of letters',
+        '.sk-cube-grid-animation-delay-wrapper-2 { color: red }',
+        'sk-spinner-wave-rect1-animation-delay',
+        'ASIAPACIFICCOUNTRIES',
+        'set npm_config_registry and client_secret_value',
     ])('lets %j through', (words) => {
         expect(holdsAKey(words)).toBe(false);
+    });
+
+    it('costs a set amount on a long line of look-alikes', () => {
+        const started = Date.now();
+        expect(holdsAKey('sk-'.repeat(22_000))).toBe(false);
+        expect(holdsAKey('-AIza'.repeat(13_000))).toBe(false);
+        expect(holdsAKey('-glpat-'.repeat(10_000))).toBe(false);
+        expect(Date.now() - started).toBeLessThan(2_000);
+    });
+
+    it('holds the same shapes as the message box', () => {
+        const shapes = (path: string) =>
+            /const KEY_SHAPES[^=]*= \[\n([\s\S]*?)\n\];/.exec(readFileSync(resolve(__dirname, path), 'utf8'))?.[1];
+        expect(shapes('../matrix/KeyInChat.ts')).toBeTruthy();
+        expect(shapes('../../play/src/front/Chat/Bricks/Apps/KeyShapes.ts')).toBe(shapes('../matrix/KeyInChat.ts'));
     });
 
     it('answers nothing for no words', () => {
@@ -57,6 +108,20 @@ describe('keyInChatReply', () => {
     });
 });
 
+describe('keyNearbyReply', () => {
+    it('keeps what is true outside a direct chat, in every language: no deleting, and no form to ask for', () => {
+        expect(keyNearbyReply('en')).toBe(
+            "That looks like a key, so I didn't read it or keep it. Please change that key, because anyone who can see it could use it. Keys don't go in chat."
+        );
+        for (const language of ['en', 'ar', 'ca', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pt', 'zh'] as const) {
+            const words = keyNearbyReply(language);
+            // It opens as the direct chat's words do, and is shorter than them
+            expect(keyInChatReply(language).startsWith(words.slice(0, 12))).toBe(true);
+            expect(words.length).toBeLessThan(keyInChatReply(language).length);
+        }
+    });
+});
+
 // CodeRabbit on #2114 (review of d098522a): what the durable inbox may keep
 describe('withoutKeys: nothing that holds a key, in a value or in a name, and nothing unchecked, is kept', () => {
     const KEY = ['sk_', 'live_51Habcdefghijklmnop12345'].join('');
@@ -67,10 +132,10 @@ describe('withoutKeys: nothing that holds a key, in a value or in a name, and no
     };
 
     it('a property NAME that holds a key is left out with its value, and the content says one was there', () => {
-        const clean = withoutKeys({ type: 'm.room.message', content: { body: 'hi', [KEY]: 'x', fine: { [`Bearer ${'a'.repeat(30)}`]: 1, ok: 2 } } }) as { content: Record<string, unknown> };
+        const clean = withoutKeys({ type: 'm.room.message', content: { body: 'hi', [KEY]: 'x', fine: { [`Bearer ${'a1'.repeat(15)}`]: 1, ok: 2 } } }) as { content: Record<string, unknown> };
         const text = JSON.stringify(clean);
         expect(text).not.toContain(KEY);
-        expect(text).not.toContain('a'.repeat(30));
+        expect(text).not.toContain('a1'.repeat(15));
         expect(clean.content.body).toBe('hi');
         expect(clean.content.fine).toEqual({ ok: 2 });
         expect(clean.content[KEY_REDACTED_FIELD]).toBe(true);

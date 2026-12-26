@@ -51,6 +51,8 @@ import { BotSpeech } from '../voice/BotSpeech';
 import { OrbitTurnGate, pausedLine } from '../voice/VoiceAllowance';
 import { ListeningBudget } from '../voice/VoiceListening';
 import { sharedNoteHearing } from '../voice/NoteHearingWiring';
+import { holdsAKey, keyNearbyReply } from '../matrix/KeyInChat';
+import { detectLanguage } from '../matrix/BotStatusNotes';
 import { tidyTranscript } from '../voice/NoteHearing';
 import { pausedAtCapacityEvent } from '../voice/VoiceLoad';
 import { captureServerEvent } from '../ai/PostHogClient';
@@ -2644,11 +2646,28 @@ export class BotClient {
         // The owner may have limited who can chat with the bot since the card was shown: a tap is held to it like a message
         if (this.isMeetingSpace(spaceName)) return false;
         if (this.accessGate && !(await this.chatAllowed(this.accessGate, spaceName, playerId))) return false;
+        if (this.refusedKey(spaceName, playerId, text)) return true;
         this.behavior.onChatMessage(spaceName, text, playerId).catch((error) => {
             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
             console.error(`[Bot ${this.config.botId}] onChatMessage error for a card answer: ${error?.name ?? 'Error'}`);
             Sentry.captureException(sanitizedError(error, `onChatMessage failed for a card answer (${error?.name ?? 'Error'})`));
         });
+        return true;
+    }
+
+    /**
+     * A key in what someone said to the bot nearby (typed, spoken into a note, or picked on a card), as in its direct chat
+     * (game #2044): the words go no further (not read, not kept, never given to the model) and the bot says where keys go.
+     * The first of `words` is what was said; the rest are the names of files sent with it. True when there was a key.
+     */
+    private refusedKey(spaceName: string, playerId: number, ...words: Array<string | undefined>): boolean {
+        if (!words.some(holdsAKey)) return false;
+        const reply = keyNearbyReply(detectLanguage(words[0] ?? ''));
+        // No chat shows what is written into a call: the Brick says it there
+        if (isCallSpaceName(spaceName)) this.sayToBubble(spaceName, reply);
+        else this.sendChatMessage(spaceName, reply);
+        // Answered, so what they ask next is heard without the bot's name, as after any answer
+        this.attention.answered(spaceName, playerId);
         return true;
     }
 
@@ -2950,6 +2969,12 @@ export class BotClient {
         // The person's replies are used up: the note is read as before, and the reply path shows the usual limit card
         // Not the same as reason 'allowance' (the person's listening minutes, or the hearing provider's own limit, were used up): that one means the note could not be heard, so it shows as a failed transcript below, on purpose.
         if ('reason' in heard && heard.reason === 'reply-limit') return '';
+        // A key read out loud is held back like a typed one, the whole transcript read before it is cut to fit: the words are not shown
+        if ('text' in heard && holdsAKey(heard.text)) {
+            this.sendTranscript(spaceName, note, 'failed');
+            this.refusedKey(spaceName, BotClient.playerIdOf(senderUserId), heard.text);
+            return 'unheard';
+        }
         const words = 'text' in heard ? tidyTranscript(heard.text, hearing.limits.maxChars) : '';
         if (!words) {
             this.sendTranscript(spaceName, note, 'failed');
@@ -3868,6 +3893,9 @@ export class BotClient {
                         if (!(await this.mayChat(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.userId ?? 0, message))) {
                             break;
                         }
+                        if (this.refusedKey(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.userId ?? 0, chatMessage)) {
+                            break;
+                        }
                         // Extract ALL URLs (not just the first) so multi-link
                         // messages get each link parsed as an attachment.
                         const textUrls = this.extractUrlsFromText(chatMessage);
@@ -3982,6 +4010,10 @@ export class BotClient {
                         }
                         // Before anything is done with the message (links looked up, files read, the AI asked)
                         if (!(await this.mayChat(spaceName, senderId, message, senderUserId))) {
+                            break;
+                        }
+                        // Before a link in it is looked up, a file read or anything remembered
+                        if (this.refusedKey(spaceName, senderId, spaceMessage.message, spaceMessage.fileName, ...(spaceMessage.fileNames ?? []))) {
                             break;
                         }
                         // Heard once, here; the people who got the note see what was heard under it

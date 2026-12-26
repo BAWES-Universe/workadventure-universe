@@ -1,7 +1,7 @@
 import type { NoteLanguage } from './BotStatusNotes';
 
 /**
- * A key typed into a Brick's chat (Keys for Apps, game #2044). Keys are added on the safe form, never in chat: a key in chat would sit
+ * A key typed to a Brick, in a chat or nearby (Keys for Apps, game #2044). Keys are added on the safe form, never in chat: a key in chat would sit
  * in the conversation, in the model's input and in the Brick's memory. A message that holds something shaped like a key from a
  * known provider is not answered, is not remembered and never reaches the model; the Brick says where keys go instead.
  *
@@ -10,16 +10,43 @@ import type { NoteLanguage } from './BotStatusNotes';
  */
 const KEY_SHAPES: RegExp[] = [
     /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{12,}\b/,
-    /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}\b/,
-    /\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}\b/,
+    // Where a digit is asked for, it keeps a class name or a placeholder from being taken for a key. Each look ahead is
+    // bounded, so a long line of look-alikes costs a set amount at each place it is tried.
+    /\bsk-(?:proj-|ant-|svcacct-)(?=[A-Za-z_-]{0,200}\d)[A-Za-z0-9_-]{24,}\b/,
+    // A bare `sk-`: one part of it, at least 8 long, mixes letters and digits, which a name made of words does not
+    /\bsk-(?=[A-Za-z0-9_-]{0,200}?(?<![A-Za-z0-9])(?=[A-Za-z0-9]{8})(?=[A-Za-z]{0,200}\d)(?=\d{0,200}[A-Za-z]))[A-Za-z0-9_-]{24,}\b/,
+    /\bsk_(?=[a-f]{0,200}\d)[a-f0-9]{40,}\b/,
+    /\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}\b/,
+    /\bglpat-(?=[A-Za-z_-]{0,200}\d)[A-Za-z0-9_-]{20,}/,
     /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/,
     /\bAKIA[0-9A-Z]{16}\b/,
-    /\bBearer\s+[A-Za-z0-9._~+/=-]{24,}/i,
+    /\bASIA(?=[A-Z]{0,15}\d)[0-9A-Z]{16}\b/,
+    /\bxapp-(?=[A-Za-z-]{0,200}\d)[A-Za-z0-9-]{30,}\b/,
+    /\bnpm_(?=[A-Za-z]{0,200}\d)[A-Za-z0-9]{36,}\b/,
+    /\bGOCSPX-[A-Za-z0-9_-]{28,}/,
+    /\bya29\.[A-Za-z0-9_-]{30,}/,
+    /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{30,}/,
+    /\bntn_(?=[A-Za-z]{0,200}\d)[A-Za-z0-9]{40,}\b/,
+    /\bsecret_(?=[A-Za-z]{0,200}\d)[A-Za-z0-9]{43}\b/,
+    /\blin_(?:api|oauth)_[A-Za-z0-9]{32,}\b/,
+    /\bAIza(?=[A-Za-z_-]{0,200}\d)[A-Za-z0-9_-]{35}/,
+    /\b(?:gsk|r8)_(?=[A-Za-z]{0,200}\d)[A-Za-z0-9]{30,}\b/,
+    /\bxai-(?=[A-Za-z]{0,200}\d)[A-Za-z0-9]{20,}\b/,
+    // A Hugging Face token is often letters only, so no digit is asked of it
+    /\bhf_[A-Za-z0-9]{30,}\b/,
+    /\bwhsec_(?=[A-Za-z+/=]{0,200}\d)[A-Za-z0-9+/=]{24,}/,
+    // The header alone is only talk about keys: a key has its body behind it
+    /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,300}?[A-Za-z0-9+/]{40}/,
+    /\bBearer\s+(?=[A-Za-z._~+/=-]{0,200}\d)[A-Za-z0-9._~+/=-]{24,}/i,
 ];
+
+/** What stands for a key in anything kept for later. */
+export const KEY_REMOVED = '[a key was here and is not kept]';
 
 export function holdsAKey(text: string | undefined | null): boolean {
     if (!text) return false;
-    return KEY_SHAPES.some((shape) => shape.test(text));
+    // The mark left where a key was taken out still says there was one (a voice note's words, read back from where they are kept)
+    return text.includes(KEY_REMOVED) || KEY_SHAPES.some((shape) => shape.test(text));
 }
 
 /** How many values of an event are looked at when it is searched for a key without recursion (a Matrix event is at most 64 KB, so it has far fewer values than this; the cap only keeps a hostile one from costing more than a moment). */
@@ -50,8 +77,7 @@ export function holdsAKeyAnywhere(value: unknown): boolean {
     return false;
 }
 
-/** What a key is replaced by in anything kept for later, and the mark on the event that says one was there. */
-const KEY_REMOVED = '[a key was here and is not kept]';
+/** The mark on a kept event that says a key was there. */
 export const KEY_REDACTED_FIELD = 'universe.key_redacted';
 /** How deep into an event its texts are looked at, and what stands where something deeper was left out. */
 const MAX_DEPTH = 8;
@@ -117,4 +143,25 @@ const WORDS: Record<NoteLanguage, string> = {
 /** What the Brick says in the person's language when a key was typed into the chat. */
 export function keyInChatReply(language: NoteLanguage): string {
     return WORDS[language] ?? WORDS.en;
+}
+
+// The same words without what is not true where a message cannot be deleted and no form follows: nearby, to a guest, in a call
+const NEARBY_WORDS: Record<NoteLanguage, string> = {
+    en: "That looks like a key, so I didn't read it or keep it. Please change that key, because anyone who can see it could use it. Keys don't go in chat.",
+    ar: "يبدو هذا كمفتاح، لذلك لم أقرأه ولم أحتفظ به. يرجى تغيير ذلك المفتاح، لأن أي شخص يراه يمكنه استخدامه. المفاتيح لا توضع في الدردشة.",
+    ca: "Això sembla una clau, així que no l'he llegida ni l'he conservada. Canvia aquesta clau, perquè qualsevol que la vegi podria fer-la servir. Les claus no van al xat.",
+    de: "Das sieht nach einem Schlüssel aus, deshalb habe ich es nicht gelesen und nicht behalten. Bitte ändere den Schlüssel, denn jeder, der ihn sieht, könnte ihn nutzen. Schlüssel gehören nicht in den Chat.",
+    es: "Eso parece una clave, así que no la leí ni la conservé. Cambia esa clave, porque cualquiera que la vea podría usarla. Las claves no van en el chat.",
+    fr: "Cela ressemble à une clé : je ne l'ai pas lue et je ne l'ai pas gardée. Change cette clé, car toute personne qui la voit pourrait l'utiliser. Les clés ne vont pas dans le chat.",
+    it: "Sembra una chiave, quindi non l'ho letta né conservata. Cambia quella chiave, perché chiunque la veda potrebbe usarla. Le chiavi non vanno nella chat.",
+    ja: "これはキーのようなので、読まず、保存もしていません。見える人なら誰でも使えてしまうので、そのキーを新しいものに変更してください。キーはチャットには入力しないでください。",
+    ko: "키처럼 보여서 읽지 않았고 보관하지도 않았어요. 보이는 사람은 누구나 쓸 수 있으니 그 키를 새로 바꿔 주세요. 키는 채팅에 입력하지 마세요.",
+    nl: "Dat lijkt op een sleutel, dus ik heb het niet gelezen en niet bewaard. Vervang die sleutel, want iedereen die hem ziet kan hem gebruiken. Sleutels horen niet in de chat.",
+    pt: "Isso parece uma chave, então não li nem guardei. Troque essa chave, porque qualquer pessoa que a veja poderia usá-la. Chaves não vão no chat.",
+    zh: "这看起来像是密钥，所以我没有读取，也没有保存。请更换该密钥，因为任何看到它的人都可能使用它。密钥不要发在聊天里。",
+};
+
+/** What the Brick says about a key outside its direct chat: nearby, to a guest, or in a call. */
+export function keyNearbyReply(language: NoteLanguage): string {
+    return NEARBY_WORDS[language] ?? NEARBY_WORDS.en;
 }

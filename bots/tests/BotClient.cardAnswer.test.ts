@@ -4,6 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { BotClient } from '../client/BotClient';
+import { keyNearbyReply } from '../matrix/KeyInChat';
 
 function setup(verdict: { allowed: boolean; kind: string; line?: string }, options: { inBubble?: boolean; meeting?: boolean } = {}) {
     const bot = new BotClient({
@@ -43,6 +44,14 @@ describe('answerFromCard', () => {
         expect(s.onChatMessage).not.toHaveBeenCalled();
         expect(s.sendChatMessage).toHaveBeenCalledTimes(1);
         expect(s.sendChatMessage).toHaveBeenCalledWith('space-1', 'Only members can chat with Echo.');
+    });
+
+    it('does not hand a key to the bot: the Brick says where keys go', async () => {
+        const s = setup({ allowed: true, kind: 'allowed' });
+        const key = ['sk_', 'live_51Habcdefghijklmnop12345'].join('');
+        expect(await s.bot.answerFromCard('space-1', 7, key)).toBe(true);
+        expect(s.onChatMessage).not.toHaveBeenCalled();
+        expect(s.sendChatMessage).toHaveBeenCalledWith('space-1', keyNearbyReply('en'));
     });
 
     it('does not hand it on when the check can not be made', async () => {
