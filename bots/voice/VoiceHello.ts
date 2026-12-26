@@ -234,6 +234,8 @@ export class VoiceHello {
             let expression: string;
             let speechProviderId: string;
             let owner: boolean;
+            // Which key was served, named back with how the call went
+            let keyVersion: [string] | [] = [];
             let language: string | undefined;
             if (input.source) {
                 // A voice name typed for a speech server of the person's own, heard before voice is on: the server and the name only
@@ -241,7 +243,9 @@ export class VoiceHello {
                 const own = await settings.ownSpeech(input.source.providerId, input.source.model, input.voiceId);
                 if (!own) return fail({ status: 503, error: 'unavailable' });
                 if (own.adapter !== OWN_SERVER_ADAPTER) return fail({ status: 409, error: 'voice_name_not_typed' });
-                speech = own;
+                const { keyVersion: version, ...config } = own;
+                if (version) keyVersion = [version];
+                speech = config;
                 expression = 'natural';
                 speechProviderId = input.source.providerId;
                 // A key someone lent pays for it (a speech server of their own pays nobody), never Universe AI
@@ -262,6 +266,7 @@ export class VoiceHello {
                 expression = session.expression;
                 speechProviderId = active.providers.speech.providerId;
                 owner = active.providers.speech.owner;
+                if (active.providers.speech.keyVersion) keyVersion = [active.providers.speech.keyVersion];
                 language = active.profile.language;
             }
 
@@ -289,18 +294,19 @@ export class VoiceHello {
                     // The maker's own key tells Orbit how the call went, as it does for a bubble. A typed name the server did not take
                     // says nothing of the key, so only a refusal of the key itself is told
                     if (owner && (input.voiceId === undefined || answer.rejected)) {
-                        settings.report(speechProviderId, 'speech', {
-                            ok: false,
-                            ...(answer.status !== undefined ? { status: answer.status } : {}),
-                            ...(answer.rejected ? { rejected: true } : {}),
-                        });
+                        settings.report(
+                            speechProviderId,
+                            'speech',
+                            { ok: false, ...(answer.status !== undefined ? { status: answer.status } : {}), ...(answer.rejected ? { rejected: true } : {}) },
+                            ...keyVersion
+                        );
                     }
                     return fail({ status: 502, error: 'provider', ...(answer.status !== undefined ? { providerStatus: answer.status } : {}), rejected: answer.rejected });
                 }
                 this.ports.log?.(`voice hello: the voice worker could not speak it (${answer.kind})`);
                 return fail({ status: 503, error: 'unavailable' });
             }
-            if (owner) settings.report(speechProviderId, 'speech', { ok: true });
+            if (owner) settings.report(speechProviderId, 'speech', { ok: true }, ...keyVersion);
             delivered = true;
             if (cacheKey) this.ports.cache?.set(cacheKey, { text, wav: answer.wav, ms: answer.ms });
             return { ok: true, text, wav: answer.wav, ms: answer.ms };
