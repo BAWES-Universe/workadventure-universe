@@ -9,6 +9,7 @@ vi.mock("../../Chat/Components/Room/MessageActions/availableActions", () => ({ s
 const { lowerChatSheet } = vi.hoisted(() => ({ lowerChatSheet: vi.fn() }));
 vi.mock("../../Chat/ChatSheetStore", () => ({ lowerChatSheet }));
 
+import { laterAddress } from "../laterFiles";
 import { coWebsites, fullScreenCowebsite } from "../../Stores/CoWebsiteStore";
 import { FileViewerCoWebsite } from "../../WebRtc/CoWebsite/FileViewerCoWebsite";
 import type { SharedItem } from "../../Chat/Components/Room/Details/SharedItems";
@@ -104,6 +105,19 @@ describe("opening a chat file in the viewer", () => {
 
         expect(new Uint8Array(bytes)).toEqual(new Uint8Array([1, 2, 3]));
         expect(fetched).toHaveBeenCalledWith("blob:http://play/abc", expect.anything());
+        vi.unstubAllGlobals();
+    });
+
+    it("fetches a file the chat still holds back only when the window reads it", async () => {
+        const fetched = vi.fn(() => Promise.resolve(new Response("<p>big</p>")));
+        vi.stubGlobal("fetch", fetched);
+        const address = laterAddress("$big", () => Promise.resolve("blob:http://play/fetched"));
+
+        openChatFileInViewer({ url: address, name: "tour.html" });
+        expect(fetched).not.toHaveBeenCalled();
+
+        await opened()[0].source.load(new AbortController().signal);
+        expect(fetched).toHaveBeenCalledWith("blob:http://play/fetched", expect.anything());
         vi.unstubAllGlobals();
     });
 

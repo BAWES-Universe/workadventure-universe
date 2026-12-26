@@ -3,8 +3,10 @@
     import { readable } from "svelte/store";
     import LL from "../../../../../i18n/i18n-svelte";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
+    import { artifactBadge } from "../../../../Artifacts/artifactBadge";
+    import ChatCardButton from "../../../../Artifacts/ChatCardButton.svelte";
     import { bytesMatchKind, formatFileSize } from "../../../../FileViewer/fileKinds";
-    import { PAGE_AUTO_BYTES, PAGE_SANDBOX, pageFrameDocument } from "../../../../FileViewer/htmlPage";
+    import { PAGE_AUTO_BYTES, PAGE_SANDBOX, pageFrameDocument, titleOfPage } from "../../../../FileViewer/htmlPage";
     import { MB, fileLimits } from "../../../../FileViewer/FileLimits";
     import {
         openChatFileInNewTab,
@@ -23,10 +25,12 @@
 
     /**
      * A web page file in the chat. A small one runs by itself, in the same locked box as the window's (htmlPage.ts). A
-     * big one says its size and waits for a tap. So does one from a Brick in a direct chat (nothing of a Brick's asks an
-     * outside site for anything on its own), one that was stopped or that the game did not close normally around
-     * (pageRuns.ts), one whose sender you blocked, one whose nearby file is not on our uploader, and one over a phone's
-     * limit (pageSlots.ts). A page well out of view is let go, and starts again when it is back.
+     * big one says its size and waits for a tap. So does one that was stopped or that the game did not close normally
+     * around (pageRuns.ts), one whose sender you blocked, one whose nearby file is not on our uploader, and one over a
+     * phone's limit (pageSlots.ts). A page well out of view is let go, and starts again when it is back.
+     *
+     * A Brick's page in a direct chat is shown like an artifact instead: a small card that opens it in the window,
+     * running. Nothing of a Brick's runs or asks an outside site for anything before that tap.
      */
 
     /** Where the chat reads the file from: missing while it is held back or on its way. */
@@ -42,6 +46,7 @@
     const sender = getContext<MessageSenderInfo | undefined>(MESSAGE_SENDER_CONTEXT);
     const theirs = sender && !sender.isMine ? sender : undefined;
     const from = theirs ? theirs.uuid ?? theirs.chatId : undefined;
+    const brickPage = theirs?.brickDirect === true;
     const blocked = theirs ? senderBlocked(theirs.chatId, theirs.uuid) : readable(false);
 
     let size: number | undefined;
@@ -52,7 +57,7 @@
     let plain = false;
     let tapped = false;
     /** Why it waits for a tap, when not for its size. */
-    let pause: "brick" | "stopped" | "blocked" | "elsewhere" | "crowded" | undefined;
+    let pause: "stopped" | "blocked" | "elsewhere" | "crowded" | undefined;
     let wasBlocked = false;
     let inView = false;
     /** Gave its place to another page while out of view: it starts again when it is back. */
@@ -65,6 +70,8 @@
     /** The page is in its frame: it is not read again, whatever changes. */
     let running = false;
     let done: (() => void) | undefined;
+    /** What a Brick's page calls itself. */
+    let pageTitle: string | undefined;
 
     // Before `held`: a block sets `pause`, and what reads it has to run after.
     $: onBlock($blocked);
@@ -79,7 +86,9 @@
     $: waiting = !srcdoc && (held || notHere || large || wanted);
     // A held-back file is on its way only while the chat says so: one that did not come can be asked for again.
     $: busy = !held && (notHere ? asked === true : wanted);
-    $: isOpen = url !== undefined && $openFileViewerKeys.has(`chat:${url}`);
+    /** What the window opens: a file the chat holds back is fetched by the window. */
+    $: address = url ?? deferred?.address;
+    $: isOpen = address !== undefined && $openFileViewerKeys.has(`chat:${address}`);
 
     const keyOf = () => sender?.messageId ?? `${name}|${size}`;
 
@@ -118,7 +127,28 @@
         resume();
     });
 
+    /** Only the size and the title of a Brick's page are read for its card: that runs nothing and loads nothing. */
+    async function readForCard(address: string): Promise<void> {
+        if (reading === address) return;
+        reading = address;
+        try {
+            const blob = await (await fetch(address)).blob();
+            size = blob.size;
+            if (blob.size > PAGE_AUTO_BYTES) return;
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            if (!bytesMatchKind("code", name, bytes)) {
+                plain = true;
+                return;
+            }
+            pageTitle = titleOfPage(decodeText(bytes, bytes.byteLength).text);
+        } catch (error) {
+            // The card still opens the file, and the window says so if it cannot be read.
+            console.warn("Could not read a web page file", error);
+        }
+    }
+
     async function read(address: string, everything: boolean): Promise<void> {
+        if (brickPage) return readForCard(address);
         const key = `${everything}:${address}`;
         if (reading === key || running || (pause && !tapped)) return;
         reading = key;
@@ -162,12 +192,6 @@
             if (mine.signal.aborted) return;
             if (!bytesMatchKind("code", name, new Uint8Array(bytes))) {
                 plain = true;
-                return;
-            }
-            // Asked for with "Load" or "Run" is a tap; a Brick's page never runs on its own.
-            if (!everything && theirs?.brickDirect) {
-                // eslint-disable-next-line require-atomic-updates
-                pause = "brick";
                 return;
             }
             if (!tapped) {
@@ -272,6 +296,11 @@
         };
     }
 
+    function openBrickPage(): void {
+        if (address === undefined) return;
+        openChatFileInViewer({ url: address, name, senderName: sender?.name, sentByMe: false });
+    }
+
     function open(showCode: boolean): void {
         if (url === undefined) return;
         openChatFileInViewer({ url, name, senderName: sender?.name, sentByMe: sender?.isMine, showCode });
@@ -292,6 +321,23 @@
 
 {#if plain && url}
     <ViewableFileCard {url} {name} />
+{:else if brickPage}
+    <div class="brick-page" use:whenNear data-testid="brickPageCard">
+        <ChatCardButton
+            badge={artifactBadge("page", $LL)}
+            title={pageTitle ?? name}
+            sub={address === undefined
+                ? $LL.chat.loader()
+                : [pageTitle ? name : kindWords, shownSize === undefined ? undefined : formatFileSize(shownSize)]
+                      .filter((part) => part !== undefined)
+                      .join(" · ")}
+            ariaLabel={$LL.chat.fileViewer.openFile({ name })}
+            open={isOpen}
+            disabled={address === undefined}
+            testid="brickPageOpen"
+            on:click={openBrickPage}
+        />
+    </div>
 {:else}
     <div class="page-card" class:open={isOpen} use:whenNear data-testid="pageCard">
         <div class="preview" class:running={srcdoc !== undefined}>
@@ -391,6 +437,11 @@
 {/if}
 
 <style>
+    .brick-page {
+        width: 20rem;
+        max-width: 100%;
+    }
+
     .page-card {
         width: 20rem;
         max-width: 100%;

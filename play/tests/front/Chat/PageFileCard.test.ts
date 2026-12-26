@@ -217,14 +217,44 @@ describe("when a web page file in the chat waits instead", () => {
 
     const frames = () => document.querySelectorAll('[data-testid="pageCardFrame"]').length;
 
-    it("waits for a tap before running a Brick's page from a direct chat", async () => {
-        answer("<p>hi</p>");
+    it("shows a Brick's page from a direct chat as a card with its own title, and opens it on a tap", async () => {
+        answer("<title>Orders this week</title><script>document.title = 'ran'</script><p>hi</p>");
         mount({ uuid: "sara", messageId: "$brick", brickDirect: true });
-        await vi.waitFor(() => expect(find("pageCardCode")).not.toBeNull());
+        await vi.waitFor(() => expect(find("brickPageOpen")?.textContent).toContain("Orders this week"));
+        expect(find("brickPageOpen")?.textContent).toContain("week.html");
         expect(frames()).toBe(0);
+        expect(find("pageCardLoad")).toBeNull();
 
-        find("pageCardLoad")?.click();
-        await vi.waitFor(() => expect(frames()).toBe(1));
+        find("brickPageOpen")?.click();
+        expect(actions.openChatFileInViewer).toHaveBeenCalledWith(
+            expect.objectContaining({ url: "https://elsewhere.test/week.html", name: "week.html" })
+        );
+        expect(frames()).toBe(0);
+    });
+
+    it("does not download a Brick's held-back page before the tap", async () => {
+        answer("<p>big</p>");
+        cards.push(
+            new PageFileCard({
+                target,
+                context: new Map([
+                    [MESSAGE_SENDER_CONTEXT, { name: "Nour", isMine: false, uuid: "sara", brickDirect: true }],
+                ]),
+                props: {
+                    url: undefined,
+                    name: "tour.html",
+                    deferred: { size: 24 * 1048576, address: "later-file:$big", load: vi.fn() },
+                },
+            })
+        );
+        await tick();
+        expect(find("brickPageOpen")?.textContent).toContain("24");
+        expect(global.fetch).not.toHaveBeenCalled();
+
+        // The window fetches it (openFileViewer)
+        find("brickPageOpen")?.click();
+        expect(actions.openChatFileInViewer).toHaveBeenCalledWith(expect.objectContaining({ url: "later-file:$big" }));
+        expect(global.fetch).not.toHaveBeenCalled();
     });
 
     it("can be asked for again when a held-back file did not come", async () => {
