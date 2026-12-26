@@ -1115,6 +1115,7 @@ describe("the Apps pages (#2001)", () => {
             contact: "dana@example.com",
             number: 1002,
             ref: "chg_1002",
+            app: "Tap",
             buyer: { name: "Dana", chatId: null, woka: [] },
             ...over,
         });
@@ -1226,6 +1227,16 @@ describe("the Apps pages (#2001)", () => {
             expect(read("refundSheet")).toContain("The money went through Tap, so you refund it there.");
             expect(words(byId("refundRef"))).toBe("chg_1002");
             expect(game.markSale).not.toHaveBeenCalled();
+        });
+
+        it("names no App to refund in when the one the money went through is no longer connected", async () => {
+            game.getPageSales.mockResolvedValue(salesView({ live: { orders: [sale({ app: null })], next: null } }));
+            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+            await openSales();
+            await click("saleRefund");
+            await settle();
+            expect(read("refundSheet")).toContain("The money went through an App that is no longer connected");
+            expect(read("refundSheet")).not.toContain("Tap");
         });
 
         it("shows the way to reach a buyer who has no chat here, and offers no message when there is none", async () => {
