@@ -39,6 +39,48 @@ const STATES: readonly string[] = [
     "replaced",
 ];
 
+/** The fewest minutes between two looks (0: as things come), and what each takes of the person's usage (approved 26 Dec 2026). */
+export type WakePace = 0 | 60 | 120 | 1440;
+export const WAKE_PACES: readonly WakePace[] = [0, 60, 120, 1440];
+export const isWakePace = (value: unknown): value is WakePace => (WAKE_PACES as readonly unknown[]).includes(value);
+
+export type WakeUse =
+    | "more_than_tasks"
+    | "very_little"
+    | "a_little"
+    | "quarter"
+    | "half"
+    | "most"
+    | "each_time"
+    | "own_key"
+    | "no_limit"
+    | "none";
+
+const USES: readonly string[] = [
+    "more_than_tasks",
+    "very_little",
+    "a_little",
+    "quarter",
+    "half",
+    "most",
+    "each_time",
+    "own_key",
+    "no_limit",
+    "none",
+];
+
+/** What the Brick picked for a watch and what the card says of it. */
+export interface WakePick {
+    pace: WakePace;
+    paces: { pace: WakePace; use: WakeUse }[];
+    /** How many arrived last week (only what the search finds); null when that can't be counted, `more` when at least this. */
+    lastWeek: number | null;
+    more: boolean;
+    /** The App's own search and the same in the person's words; absent when everything new wakes it. */
+    search?: string;
+    looksFor?: string;
+}
+
 export interface WakeOffer {
     v: 1;
     /** The Brick's grant of the App, and the App's event (null: the App is looked at on set times instead). */
@@ -56,6 +98,8 @@ export interface WakeOffer {
     when: string;
     then: string;
     state: WakeOfferState;
+    /** Absent on a card made before the Brick picked the pace: that one asks the person for a number or a time. */
+    pick?: WakePick;
 }
 
 type Rec = Record<string, unknown>;
@@ -76,6 +120,31 @@ export function wakeLine(value: unknown, max: number): string {
     return Array.from(line).slice(0, max).join("").trim();
 }
 
+export function parseWakePick(value: unknown): WakePick | undefined {
+    const field = record(value);
+    if (!field || !isWakePace(field.pace) || !Array.isArray(field.paces)) return undefined;
+    const paces = field.paces.flatMap((one) => {
+        const entry = record(one);
+        return entry && isWakePace(entry.pace) && USES.includes(entry.use as string)
+            ? [{ pace: entry.pace, use: entry.use as WakeUse }]
+            : [];
+    });
+    if (!paces.some((one) => one.pace === field.pace)) return undefined;
+    const lastWeek =
+        typeof field.lastWeek === "number" && Number.isInteger(field.lastWeek) && field.lastWeek >= 0
+            ? field.lastWeek
+            : null;
+    const search = text(field.search, 500);
+    const looksFor = text(field.looksFor, 300);
+    return {
+        pace: field.pace,
+        paces,
+        lastWeek,
+        more: field.more === true,
+        ...(search && looksFor ? { search, looksFor } : {}),
+    };
+}
+
 export function parseWakeOffer(value: unknown): WakeOffer | undefined {
     const field = record(value);
     if (!field || field.v !== 1 || !STATES.includes(field.state as string)) return undefined;
@@ -90,16 +159,31 @@ export function parseWakeOffer(value: unknown): WakeOffer | undefined {
     if (!serverId || !app || !words || !title || !does || !when || !then || event === undefined) return undefined;
     const logo =
         typeof field.logo === "string" && /^\/api\/me\/apps\/logo\/[^\s?#]+$/.test(field.logo) ? field.logo : null;
-    return { v: 1, serverId, event, app, logo, words, title, does, when, then, state: field.state as WakeOfferState };
+    const pick = parseWakePick(field.pick);
+    return {
+        v: 1,
+        serverId,
+        event,
+        app,
+        logo,
+        words,
+        title,
+        does,
+        when,
+        then,
+        state: field.state as WakeOfferState,
+        ...(pick ? { pick } : {}),
+    };
 }
 
-/** What the person picks as they start: the most times a day, or when to look, on their own clock. */
+/** What the person starts with: the pace on the card, or (on an older card) the most times a day or when to look. */
 export interface WakeStart {
     cardEventId: string;
     timeZone: string;
     maxPerDay?: number;
     /** "HH:MM": once a day. */
     time?: string;
+    pace?: WakePace;
 }
 
 export interface WakeStartContent {
@@ -108,6 +192,7 @@ export interface WakeStartContent {
     time_zone: string;
     max_per_day?: number;
     time?: string;
+    pace?: number;
 }
 
 export function wakeStartContent(start: WakeStart): WakeStartContent {
@@ -117,6 +202,7 @@ export function wakeStartContent(start: WakeStart): WakeStartContent {
         time_zone: start.timeZone,
         ...(start.maxPerDay !== undefined ? { max_per_day: start.maxPerDay } : {}),
         ...(start.time !== undefined ? { time: start.time } : {}),
+        ...(start.pace !== undefined ? { pace: start.pace } : {}),
     };
 }
 
@@ -132,11 +218,13 @@ export function parseWakeStart(value: unknown): WakeStart | undefined {
         typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= 2147483647 ? max : undefined;
     const time =
         typeof content.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(content.time) ? content.time : undefined;
-    if (maxPerDay === undefined && time === undefined) return undefined;
+    const pace = isWakePace(content.pace) ? content.pace : undefined;
+    if (maxPerDay === undefined && time === undefined && pace === undefined) return undefined;
     return {
         cardEventId,
         timeZone,
         ...(maxPerDay !== undefined ? { maxPerDay } : {}),
         ...(time !== undefined ? { time } : {}),
+        ...(pace !== undefined ? { pace } : {}),
     };
 }

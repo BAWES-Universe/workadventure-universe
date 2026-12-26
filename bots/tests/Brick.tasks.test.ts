@@ -76,6 +76,10 @@ function setUp(over: { settings?: Record<string, unknown>; refused?: { status: n
         })),
         listBrickItems: vi.fn(async () => ({ ok: true as const, items: over.items ?? [item()] })),
         changeBrickItem: vi.fn(async (_botId: string, _itemId: string, _change: Record<string, unknown>) => ({ ok: true as const, item: item({ nextDueAt: '2026-11-15T14:00:00.000Z' }) })),
+        changeBrickWake: vi.fn(async (_botId: string, _userId: string, _itemId: string, change: Record<string, unknown>) => ({
+            ok: true as const,
+            item: item({ kind: 'watch', cadence: { type: 'none' }, nextDueAt: null, wake: { app: 'Gmail', paceMinutes: (change.pace as number | undefined) ?? 120, days: (change.days as number[] | undefined) ?? [] } }),
+        })),
     };
     const context: TaskToolContext = { admin: admin as unknown as TaskToolContext['admin'], botId: BRICK, userId: SARA, now: () => NOW };
     return { admin, context };
@@ -956,5 +960,26 @@ describe('what the chat shows for them', () => {
         expect(describeStep({ id: '5', name: SET_WATCH_TOOL, arguments: { text: 'the flight' } })).toMatchObject({ done: 'Set a watch', detail: 'the flight' });
         expect(describeStep({ id: '6', name: SET_GOAL_TOOL, arguments: { text: 'my visa' } })).toMatchObject({ done: 'Set a goal', detail: 'my visa' });
         for (const name of [SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL]) expect(showsAsStep(name, false)).toBe(true);
+    });
+});
+
+describe('a watch an App wakes, changed by telling the Brick', () => {
+    it('changes how often and which days it looks, without touching anything else', async () => {
+        const { admin, context } = setUp();
+        const result = await runTaskTool(CHANGE_TASK_TOOL, { id: 'item-1', action: 'change', how_often: 'once_a_day', look_days: 'workdays' }, context);
+        expect(admin.changeBrickWake).toHaveBeenCalledWith(BRICK, SARA, 'item-1', { pace: 1440, days: [0, 1, 2, 3, 4] });
+        expect(result).toMatchObject({ changed: true, how_often: 'once_a_day', only_on: expect.any(Array), woken_by: 'Gmail' });
+        expect(admin.changeBrickItem).not.toHaveBeenCalled();
+    });
+
+    it('widens what it looks for, never without saying it in words, and asks for their workdays when none are kept', async () => {
+        const { admin, context } = setUp();
+        expect(await runTaskTool(CHANGE_TASK_TOOL, { id: 'item-1', action: 'change', search: 'refund OR return' }, context)).toHaveProperty('error');
+        await runTaskTool(CHANGE_TASK_TOOL, { id: 'item-1', action: 'change', search: 'refund OR return', looks_for: 'Mentions refund or return' }, context);
+        expect(admin.changeBrickWake).toHaveBeenLastCalledWith(BRICK, SARA, 'item-1', { search: 'refund OR return', looksFor: 'Mentions refund or return' });
+        forgetTaskSettings();
+        const none = setUp({ settings: { workdays: null } });
+        expect(await runTaskTool(CHANGE_TASK_TOOL, { id: 'item-1', action: 'change', look_days: 'workdays' }, none.context)).toMatchObject({ needs: 'workdays' });
+        expect(none.admin.changeBrickWake).not.toHaveBeenCalled();
     });
 });

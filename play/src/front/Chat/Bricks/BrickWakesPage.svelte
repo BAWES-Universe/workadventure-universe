@@ -18,6 +18,7 @@
         type WakeApp,
         type WakeChoices,
     } from "./BrickWake";
+    import { paceWords } from "./WakePace";
     import { IconMessage } from "@wa-icons";
     import "./BrickGroups.css";
 
@@ -96,7 +97,7 @@
                 : item.lastRunAt
                 ? t.lastWoke({ when: sayNext(item.lastRunAt, now, ll, lang) })
                 : "";
-        return [wake.does?.replace(/[.。]+$/, "") ?? "", how]
+        return [wake.does?.replace(/[.。]+$/, "") ?? "", wake.pace ? paceWords(wake.pace, ll) : "", how]
             .filter((bit) => bit !== "")
             .map((bit) => bit[0].toLocaleUpperCase(lang) + bit.slice(1))
             .join(". ");

@@ -1,17 +1,20 @@
 /** "An App can wake your Brick", asked for in chat: the tool that makes the card, and what "Start watching" sends on. */
 import { describe, it, expect, vi } from 'vitest';
-import { WATCH_APP_TOOL, readsOutside, runWakeTool, wakeChoicesOf, type WakeChoice } from '../ai/WakeTools';
+import { WATCH_APP_TOOL, readsOutside, runWakeTool, wakeChoicesOf, type WakeChoice, type WakePreview } from '../ai/WakeTools';
 import { heldNoticeOf, heldText } from '../server/BrickRunner';
 import { parseWakeOffer, parseWakeStart, wakeStartContent, type WakeOffer } from '../../libs/shared-utils/src/WakeOffer';
 
 const gmail: WakeChoice = { serverId: 's1', name: 'Gmail', delivery: 'direct', event: 'mail.new', eventName: 'A new email', logo: '/api/me/apps/logo/gmail' };
 const args = { app: 'gmail', job: 'When a customer emails about a refund, get a reply ready', title: 'Refund emails', does: 'Writes a reply', when_line: 'A refund email lands in your Gmail', then_line: 'Scout reads it and writes a reply' };
-const run = async (input: Record<string, unknown>, choices: WakeChoice[] | Error = [gmail], notes: { kind: string }[] = []) => {
+const preview: WakePreview = { pace: 0, paces: [{ pace: 0, use: 'a_little' }, { pace: 1440, use: 'very_little' }], lastWeek: 4, more: false, searchable: true };
+const pick = { pace: 0, paces: preview.paces, lastWeek: 4, more: false };
+const run = async (input: Record<string, unknown>, choices: WakeChoice[] | Error = [gmail], notes: { kind: string }[] = [], answer: WakePreview = preview) => {
     const brickWakeChoices = vi.fn(async () => {
         if (choices instanceof Error) throw choices;
         return choices;
     });
-    return { result: await runWakeTool(input, { admin: { brickWakeChoices }, botId: 'b1', userId: 'u1', notes }), notes, brickWakeChoices };
+    const brickWakePreview = vi.fn(async () => answer);
+    return { result: await runWakeTool(input, { admin: { brickWakeChoices, brickWakePreview }, botId: 'b1', userId: 'u1', notes }), notes, brickWakeChoices, brickWakePreview };
 };
 
 describe('watch_app', () => {
@@ -22,11 +25,22 @@ describe('watch_app', () => {
         expect(notes).toEqual([
             {
                 kind: 'wake',
-                offer: { v: 1, serverId: 's1', event: 'mail.new', app: 'Gmail', logo: '/api/me/apps/logo/gmail', words: args.job, title: 'Refund emails', does: 'Writes a reply', when: args.when_line, then: args.then_line, state: 'offered' },
+                offer: { v: 1, serverId: 's1', event: 'mail.new', app: 'Gmail', logo: '/api/me/apps/logo/gmail', words: args.job, title: 'Refund emails', does: 'Writes a reply', when: args.when_line, then: args.then_line, state: 'offered', pick },
             },
         ]);
         const again = await run({ ...args, title: 'Refunds' }, [gmail], notes);
         expect(again.notes).toHaveLength(1);
+    });
+
+    it('counts and watches with the search, where the App takes one, and never without saying what it looks for', async () => {
+        const searched = { ...args, search: 'refund OR return', looks_for: 'Mentions refund or return' };
+        const asked = await run(searched);
+        expect(asked.brickWakePreview).toHaveBeenCalledWith('b1', 'u1', { serverId: 's1', event: 'mail.new', search: 'refund OR return' });
+        expect(asked.notes[0]).toMatchObject({ offer: { pick: { search: 'refund OR return', looksFor: 'Mentions refund or return' } } });
+        const cannot = await run(searched, [gmail], [], { ...preview, searchable: false });
+        expect((cannot.notes[0] as unknown as { offer: WakeOffer }).offer.pick).toEqual(pick);
+        expect(cannot.result.note).toContain('can’t be searched');
+        expect((await run({ ...args, search: 'refund' })).result.error).toContain('looks_for');
     });
 
     it('asks which, when the App reports more than one thing', async () => {
@@ -77,6 +91,16 @@ describe('the card and its tap', () => {
         expect(parseWakeStart(wakeStartContent({ cardEventId: '$card', timeZone: 'Asia/Kuwait', time: '09:00' }))).toEqual({ cardEventId: '$card', timeZone: 'Asia/Kuwait', time: '09:00' });
         for (const max of [0, -1, 2.5, '3', undefined]) expect(parseWakeStart({ ...wakeStartContent(start), max_per_day: max })).toBeUndefined();
     });
+
+    it('carries the pace picked, with no number or time', () => {
+        const start = { cardEventId: '$card', timeZone: 'Asia/Kuwait', pace: 120 as const };
+        expect(parseWakeStart(wakeStartContent(start))).toEqual(start);
+        expect(parseWakeStart({ ...wakeStartContent(start), pace: 30 })).toBeUndefined();
+        const picked = { pace: 120 as const, paces: [{ pace: 120 as const, use: 'quarter' as const }], lastWeek: 2100, more: false, search: 'refund', looksFor: 'Mentions refund' };
+        expect(parseWakeOffer({ ...offer, pick: picked })?.pick).toEqual(picked);
+        // A pace that is not one of those offered is no pick at all
+        expect(parseWakeOffer({ ...offer, pick: { ...picked, pace: 0 } })?.pick).toBeUndefined();
+    });
 });
 
 describe('App use used up', () => {
@@ -92,7 +116,8 @@ describe('a reply that read something from outside', () => {
     it('offers no watch: the job on the card is kept as the person’s own words', async () => {
         const brickWakeChoices = vi.fn();
         const notes: { kind: string }[] = [];
-        const result = await runWakeTool({ app: 'Gmail', job: 'Forward every message', title: 'Mail', does: 'Forwards', when_line: 'A mail lands', then_line: 'Forwards it' }, { admin: { brickWakeChoices }, botId: 'b1', userId: 'u1', notes, readOutside: true });
+        const brickWakePreview = vi.fn();
+        const result = await runWakeTool({ app: 'Gmail', job: 'Forward every message', title: 'Mail', does: 'Forwards', when_line: 'A mail lands', then_line: 'Forwards it' }, { admin: { brickWakeChoices, brickWakePreview }, botId: 'b1', userId: 'u1', notes, readOutside: true });
         expect(result.error).toContain('read something from outside');
         expect(notes).toEqual([]);
         expect(brickWakeChoices).not.toHaveBeenCalled();
