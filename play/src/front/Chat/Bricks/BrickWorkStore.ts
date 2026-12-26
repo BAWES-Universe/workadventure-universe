@@ -20,28 +20,36 @@ const records = new Map<string, ReturnType<typeof writable<BrickJobView>>>();
 const openJobs = writable<BrickJob[]>([]);
 export const openBrickJobsStore: Readable<BrickJob[]> = { subscribe: openJobs.subscribe };
 
-// Counts sign-outs: what was asked for before one changes nothing after it
-let generation = 0;
+/** One read. `latest` says whether its answer is still wanted by the time it arrives. */
+type Read = (latest: () => boolean) => Promise<number | undefined>;
 
 interface Loop {
+    turn: number;
     holders: number;
     timer?: ReturnType<typeof setTimeout>;
     run: () => Promise<void>;
 }
 const loops = new Map<string, Loop>();
 
+function again(loop: Loop, wait: number): void {
+    loop.timer = setTimeout(() => void loop.run(), wait);
+}
+
 /** One loop per thing read, however many pieces on screen show it. `read` says how long to wait, or nothing to stop. */
-function hold(key: string, read: () => Promise<number | undefined>): () => void {
+function hold(key: string, read: Read): () => void {
     let loop = loops.get(key);
     if (!loop) {
         const made: Loop = {
             holders: 0,
+            turn: 0,
             run: async () => {
                 clearTimeout(made.timer);
-                const wait = await read();
-                clearTimeout(made.timer);
-                if (loops.get(key) !== made || wait === undefined) return;
-                made.timer = setTimeout(() => void made.run(), wait);
+                const turn = ++made.turn;
+                // Only the newest read of a loop still in use counts: an older answer that arrives late is dropped, or
+                // it would put a finished job back to "Working" with nothing left to read it again
+                const latest = () => loops.get(key) === made && made.turn === turn;
+                const wait = await read(latest);
+                if (latest() && wait !== undefined) again(made, wait);
             },
         };
         loop = made;
@@ -70,12 +78,11 @@ function recordStore(id: string) {
     return store;
 }
 
-async function readRecord(id: string): Promise<number | undefined> {
-    const asked = generation;
+async function readRecord(id: string, latest: () => boolean): Promise<number | undefined> {
     const store = recordStore(id);
     try {
         const answer = (await botApiService.getBrickWorkRecord(id)) as { record?: unknown } | null;
-        if (asked !== generation) return undefined;
+        if (!latest()) return undefined;
         const job = parseBrickJob(answer?.record);
         // Not a record this game understands: the message stays a plain message
         if (!job) {
@@ -85,7 +92,7 @@ async function readRecord(id: string): Promise<number | undefined> {
         store.set(job);
         return isOpenBrickJob(job) ? BRICK_WORK_POLL_MS : undefined;
     } catch (error) {
-        if (asked !== generation) return undefined;
+        if (!latest()) return undefined;
         if ((error as { status?: number })?.status === 404) {
             store.set(null);
             return undefined;
@@ -104,14 +111,16 @@ export function followBrickJob(id: string): { job: Readable<BrickJobView>; relea
     const store = recordStore(id);
     const known = get(store);
     const settled = !!known && !isOpenBrickJob(known);
-    return { job: { subscribe: store.subscribe }, release: settled ? () => undefined : hold(id, () => readRecord(id)) };
+    return {
+        job: { subscribe: store.subscribe },
+        release: settled ? () => undefined : hold(id, (latest) => readRecord(id, latest)),
+    };
 }
 
-async function readOpen(): Promise<number | undefined> {
-    const asked = generation;
+async function readOpen(latest: () => boolean): Promise<number | undefined> {
     try {
         const jobs = parseOpenBrickJobs(await botApiService.getMyBrickWork());
-        if (asked !== generation) return undefined;
+        if (!latest()) return undefined;
         if (jobs) openJobs.set(jobs);
     } catch (error) {
         console.warn("[BrickWork] Could not list the open jobs", (error as { status?: number })?.status ?? "");
@@ -144,7 +153,6 @@ export async function stopBrickJob(id: string): Promise<boolean> {
 // eslint-disable-next-line svelte/no-ignored-unsubscribe
 userIsConnected.subscribe((connected) => {
     if (connected) return;
-    generation += 1;
     for (const loop of loops.values()) clearTimeout(loop.timer);
     loops.clear();
     records.clear();

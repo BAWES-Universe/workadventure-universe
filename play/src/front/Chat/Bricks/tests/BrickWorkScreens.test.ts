@@ -68,7 +68,7 @@ import BricksNow from "../BricksNow.svelte";
 import BrickWorkCard from "../BrickWorkCard.svelte";
 import BrickWorkedWith from "../BrickWorkedWith.svelte";
 import BrickWorkRecordSheet from "../BrickWorkRecordSheet.svelte";
-import { BRICK_WORK_POLL_MS } from "../BrickWorkStore";
+import { BRICK_WORK_POLL_MS, followBrickJob, stopBrickJob } from "../BrickWorkStore";
 import { addNeedsYou, needsYouStore } from "../NeedsYou";
 
 const connected = userIsConnected as unknown as Writable<boolean>;
@@ -194,6 +194,47 @@ describe("the job card", () => {
         await settle();
         expect(one(card, "brickWorkState")?.textContent).toBe("Couldn't finish");
         expect(card.textContent).toContain("Couldn't reach its AI");
+    });
+});
+
+describe("answers that arrive late", () => {
+    /** An answer from Orbit that the test lets through when it wants to. */
+    function late() {
+        let arrive: (value: unknown) => void = () => undefined;
+        const answer = new Promise<unknown>((resolve) => {
+            arrive = resolve;
+        });
+        return { answer, arrive };
+    }
+
+    it("drops what a let-go read brings back, so a finished job stays finished", async () => {
+        const first = late();
+        game.getBrickWorkRecord
+            .mockReturnValueOnce(first.answer)
+            .mockResolvedValue({ record: job("answered", { answer: "Done." }) });
+        followBrickJob("job-1").release();
+        const again = followBrickJob("job-1");
+        await settle();
+        first.arrive({ record: job("claimed") });
+        await settle(BRICK_WORK_POLL_MS * 5);
+        expect(get(again.job)?.status).toBe("answered");
+        again.release();
+    });
+
+    it("drops an older read that arrives after the one Stop asked for", async () => {
+        const slow = late();
+        game.getBrickWorkRecord
+            .mockReturnValueOnce(slow.answer)
+            .mockResolvedValue({ record: job("stopped", { reason: "stopped" }) });
+        game.stopBrickWork.mockResolvedValue({ status: "stopped" });
+        const followed = followBrickJob("job-1");
+        await stopBrickJob("job-1");
+        slow.arrive({ record: job("claimed") });
+        await settle();
+        expect(get(followed.job)?.status).toBe("stopped");
+        await settle(BRICK_WORK_POLL_MS * 5);
+        expect(game.getBrickWorkRecord).toHaveBeenCalledTimes(2);
+        followed.release();
     });
 });
 
