@@ -419,6 +419,31 @@ describe("startRequestBlockSync", () => {
         other.sync.stop();
     });
 
+    it("still owes a newer Block from another tab when the answer is for an older one that says the same", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        let answer: () => void = () => {};
+        const first = setup();
+        first.act.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = () => resolve({ relationship: "none", error: "" });
+                })
+        );
+        const other = setup(vi.fn(offline));
+        first.blocks.blackList("omar");
+        other.blocks.blackList("omar");
+        await settle();
+        // That tab closes before its Block gets through, then the older answer arrives
+        other.sync.stop();
+        answer();
+        await settle();
+        first.sync.stop();
+        const next = setup();
+        await settle();
+        expect(next.act.mock.calls).toEqual([["omar", "block_requests"]]);
+        next.sync.stop();
+    });
+
     it("sends a Block chosen again while the first was on its way, after what was chosen in between", async () => {
         const { act, blocks, sync } = setup();
         blocks.blackList("@omar:chat");

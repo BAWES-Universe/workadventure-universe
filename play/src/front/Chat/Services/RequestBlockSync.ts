@@ -173,6 +173,7 @@ export function startRequestBlockSync(
                 continue;
             }
             const sent = choices.get(who);
+            const from = madeFrom.get(who);
             try {
                 // Any answer, a refusal too (no account to block), ends it; a call that did not get through is tried again
                 // eslint-disable-next-line no-await-in-loop
@@ -180,7 +181,7 @@ export function startRequestBlockSync(
                     who,
                     block ? "block_requests" : "unblock_requests",
                     madeAt.get(who),
-                    madeFrom.get(who)
+                    from
                 );
                 if (answer.error === "rate_limited") throw new Error(answer.error);
                 failures = 0;
@@ -191,7 +192,7 @@ export function startRequestBlockSync(
                 const overtaken = overtakenElsewhere(who, block) || answer.error === "superseded";
                 unsent.delete(who);
                 unsentSaved.delete(who);
-                device.sent(who, block, signedOutSince(who));
+                device.sent(who, block, from, signedOutSince(who));
                 if (overtaken) leaveToList(who);
             } catch (e) {
                 failed.add(who);

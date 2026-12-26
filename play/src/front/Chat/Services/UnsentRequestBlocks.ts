@@ -29,8 +29,11 @@ export interface UnsentRequestBlocks {
     next(): ChoiceFrom;
     /** A choice made. `done`: a later page has nothing to send for it. `chosenAt`: when, 0 when that is not known. */
     set(who: string, block: boolean, done?: boolean, chosenAt?: number, from?: ChoiceFrom): void;
-    /** Orbit answered this choice. A newer one, made in another tab meanwhile, stays to be sent. `forget`: keep nothing. */
-    sent(who: string, block: boolean, forget?: boolean): void;
+    /**
+     * Orbit answered this choice, sent with the place `from`. A newer one, made in another tab meanwhile, stays to be
+     * sent, also when it says the same. `forget`: keep nothing.
+     */
+    sent(who: string, block: boolean, from: ChoiceFrom | undefined, forget?: boolean): void;
     /** Changes each time this account signs out on this device, in any tab. */
     signOuts(): string;
 }
@@ -166,11 +169,12 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
             };
             write(keyOf(uuid), all);
         },
-        sent(who, block, forget = false) {
+        sent(who, block, from, forget = false) {
             const uuid = account();
             if (!uuid) return;
             const all = read(keyOf(uuid));
-            if (all[who]?.block !== block) return;
+            const kept = all[who];
+            if (kept?.block !== block || kept.from?.seq !== from?.seq || kept.from?.device !== from?.device) return;
             if (forget) delete all[who];
             else all[who] = { ...all[who], done: true, told: true };
             write(keyOf(uuid), all);
