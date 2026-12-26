@@ -91,8 +91,9 @@
     $: waiting = !srcdoc && (held || notHere || large || wanted);
     // A held-back file is on its way only while the chat says so: one that did not come can be asked for again.
     $: busy = !held && (notHere ? asked === true : wanted);
-    /** What the window opens: a file the chat holds back is fetched by the window. */
-    $: address = url ?? deferred?.address;
+    /** What the window opens: a file the chat holds back is fetched by the window. A Brick's card keeps that address
+        once the file is downloaded, so an open window stays this card's and a tap does not open a second one. */
+    $: address = brickPage ? deferred?.address ?? url : url;
     $: isOpen = address !== undefined && $openFileViewerKeys.has(`chat:${address}`);
 
     const keyOf = () => sender?.messageId ?? `${name}|${size}`;
