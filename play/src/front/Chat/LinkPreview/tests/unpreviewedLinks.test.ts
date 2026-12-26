@@ -2,6 +2,7 @@
 import { quietLinks } from "@workadventure/shared-utils/src/ChatLinks/findLinks";
 import { describe, expect, it } from "vitest";
 import { toPlainText } from "../../Components/OneList/OneListOrder";
+import { pinnedText } from "../../Components/Room/Details/PinnedSummaryText";
 import { bodyToPlainText, getCopyableText } from "../../Components/Room/MessageActions/messageActions";
 import { buildQuote, quoteContent } from "../../Connection/Proximity/ProximityMessageRelations";
 import { extractChatLinks, linksAfterEditing, linksForEditing, unwrapLinks } from "../ChatLinks";
@@ -82,6 +83,21 @@ describe("links sent with no preview", () => {
         expect(bodyToPlainText(received.body)).toContain("https://shop");
         const onlyLink = `<https://shop.example/${"a".repeat(300)}>`;
         expect(bodyToPlainText(quoteContent({ ...sent, message: onlyLink }).body)).toContain("https://shop");
+    });
+
+    it("go back each in its own form when the same link was also typed in brackets", () => {
+        for (const written of [
+            "&lt;https://a.example&gt; then <https://a.example>",
+            "<https://a.example> then &lt;https://a.example&gt; then <https://a.example>",
+        ]) {
+            expect(linksAfterEditing(throughTheEditBox(written), written)).toBe(written);
+        }
+    });
+
+    it("lose their brackets in a pinned media caption", () => {
+        const words = { chat: { messageActions: { photo: () => "Photo" } } } as never;
+        const content = { body: "Shop: <https://a.example>", filename: "a.png" } as never;
+        expect(pinnedText({ type: "image" } as never, content, words)).toBe("Shop: https://a.example");
     });
 
     it("leave brackets the person typed themselves as the edit box sends them", () => {

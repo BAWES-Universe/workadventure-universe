@@ -15,6 +15,9 @@ import {
 
 // A link sent as <link>. The composer and a card's words both write it this way
 const BRACKETED = /<(https?:\/\/[^\s<>]*)>/gi;
+// Brackets a person typed, as the composer sends them
+const TYPED = /&lt;(https?:\/\/(?:(?!&lt;|&gt;)[^\s<>])*)&gt;/gi;
+const BRACKETED_OR_TYPED = new RegExp(`${BRACKETED.source}|${TYPED.source}`, "gi");
 const CODE_PARTS = /(```[\s\S]*?```|`[^`\n]*`)/;
 
 /**
@@ -42,15 +45,17 @@ export function linksForEditing(body: string): string {
     return body.replace(BRACKETED, (_, url: string) => `&lt;${url.replace(/&(?!amp;)/g, "&amp;")}&gt;`);
 }
 
-/** The edit box's words as they are sent: each link that was <link> before it was opened is written as it was then. */
+/** The edit box's words as they are sent: each <link> goes back as it was written before the box was opened. */
 export function linksAfterEditing(edited: string, original: string): string {
     // The box gives every & back as &amp;, so the two are matched without it
     const key = (url: string) => url.replace(/&amp;/g, "&");
-    const had = new Map(Array.from(original.matchAll(BRACKETED), (match) => [key(match[1]), match[0]]));
-    return edited.replace(
-        /&lt;(https?:\/\/(?:(?!&lt;|&gt;)[^\s<>])*)&gt;/gi,
-        (whole, url: string) => had.get(key(url)) ?? whole
-    );
+    // The box shows a <link> and brackets the person typed alike, so each goes back in the order they stood
+    const had = new Map<string, string[]>();
+    for (const [written, bracketed, typed] of original.matchAll(BRACKETED_OR_TYPED)) {
+        const url = key(bracketed ?? typed);
+        had.set(url, [...(had.get(url) ?? []), written]);
+    }
+    return edited.replace(TYPED, (whole, url: string) => had.get(key(url))?.shift() ?? whole);
 }
 
 // The composer keeps & as &amp;: the same link either way.
