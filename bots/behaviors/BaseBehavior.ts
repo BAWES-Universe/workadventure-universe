@@ -104,6 +104,8 @@ export interface QueuedMessage {
     classification?: string;
     /** Who heard the line when it came (#1993): what its answer's analysis finds is heard by them, however long it waited */
     heard?: ReadonlyArray<Heard | undefined>;
+    /** The person's turn the line arrived in (ConversationMemory.turnOf): its answer is made and remembered as theirs */
+    inTurn?: <T>(work: () => T) => T;
 }
 
 export interface BehaviorConfig {
@@ -2263,6 +2265,8 @@ export abstract class BaseBehavior {
         // leave the message queued instead of dropping it.
         if (state.isGenerating) return;
 
+        // A line whose number was let go while it waited is answered to nobody: the number may be somebody else's now
+        state.messageQueue = state.messageQueue.filter((waiting) => !waiting.inTurn?.(() => ConversationMemory.turnIsOver()));
         const first = state.messageQueue.shift();
         if (!first) return;
         // One answer for the words that waited together (#1159). A message with a file is answered on its own, as before.
@@ -2284,20 +2288,23 @@ export abstract class BaseBehavior {
 
         const botId = this.bot?.getBotId() || '';
         this.bot?.startTyping(state.spaceName);
+        const inTurn = queued.inTurn ?? (<T>(work: () => T) => work());
         void ConversationMemory.outsideTurns(() =>
-            this.safeGenerateResponse(
-                state.spaceName,
-                senderId,
-                queued.originalMessage,
-                queued.message,
-                botId,
-                (signal, images) => this.generateAIResponseStream(state.spaceName, senderId, queued.message, botId, signal, images),
-                queued.url,
-                queued.mediaType,
-                queued.mimeType,
-                queued.galleryUrls,
-                queued.timestamp,
-                queued.heard ?? [undefined]
+            inTurn(() =>
+                this.safeGenerateResponse(
+                    state.spaceName,
+                    senderId,
+                    queued.originalMessage,
+                    queued.message,
+                    botId,
+                    (signal, images) => this.generateAIResponseStream(state.spaceName, senderId, queued.message, botId, signal, images),
+                    queued.url,
+                    queued.mediaType,
+                    queued.mimeType,
+                    queued.galleryUrls,
+                    queued.timestamp,
+                    queued.heard ?? [undefined]
+                )
             )
         );
     }
@@ -2337,9 +2344,13 @@ export abstract class BaseBehavior {
         try {
             result = await this.classifyInterruption(currentTask, originalMessage, senderId);
         } catch {
+            if (ConversationMemory.turnIsOver()) return 'cancelled';
             await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard);
             return 'queued';
         }
+
+        // The connection that heard this line may have ended while it was weighed: nothing of it waits or is answered
+        if (ConversationMemory.turnIsOver()) return 'cancelled';
 
         // Guard against the generation advancing during the classifyInterruption await
         const currentState = this.activeConversations.get(senderId);
@@ -2443,7 +2454,7 @@ export abstract class BaseBehavior {
             return;
         }
 
-        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard });
+        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, inTurn: this.turnOf(senderId) });
     }
 
     /**

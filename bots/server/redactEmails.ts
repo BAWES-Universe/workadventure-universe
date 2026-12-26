@@ -17,7 +17,19 @@ export function withoutEmails(value: unknown): unknown {
     // console itself stops at, so cleaning a line never writes out fields it would have left out
     const printed = inspect(value);
     const clean = printed.replace(EMAIL, REDACTED);
-    return clean === printed ? value : clean;
+    if (clean === printed) return value;
+    return value instanceof Error ? errorWithoutEmails(value) : clean;
+}
+
+/** An error stays an error: what reports it still finds where it was thrown (withProviderFrames). */
+function errorWithoutEmails(error: Error): Error {
+    const copy = new Error(error.message.replace(EMAIL, REDACTED));
+    copy.name = error.name;
+    if (error.stack !== undefined) copy.stack = error.stack.replace(EMAIL, REDACTED);
+    for (const [key, value] of Object.entries(error)) Object.assign(copy, { [key]: withoutEmails(value) });
+    const { cause } = error as { cause?: unknown };
+    if (cause !== undefined) Object.assign(copy, { cause: withoutEmails(cause) });
+    return copy;
 }
 
 /**
