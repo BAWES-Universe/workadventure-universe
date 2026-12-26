@@ -600,6 +600,17 @@ export class AnthropicProvider implements AIProvider {
                     return {
                         content,
                         tokensUsed: promptTokens + completionTokens,
+                        // The split the price is worked out from, as a streamed reply gives it
+                        ...(data.usage
+                            ? {
+                                  usage: {
+                                      promptTokens,
+                                      completionTokens,
+                                      ...(cache.read ? { cachedPromptTokens: cache.read } : {}),
+                                      ...(cache.write !== undefined ? { cacheWriteTokens: cache.write } : {}),
+                                  },
+                              }
+                            : {}),
                         latency: Date.now() - startTime,
                         error: false,
                         truncated: data.stop_reason === 'max_tokens',
