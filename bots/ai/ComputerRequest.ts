@@ -3,6 +3,7 @@ import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RE
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
 import { serverNow } from '../utils/chatServerClock';
+import { onlyGoAhead } from './ComputerOrderCheck';
 
 // “Thanks”, “please”, “ok”: says nothing about the work, so it never takes a retraction back
 const COURTESY = /(?:^| )(?:thanks|thank you|thx|ty|cheers|please|pls|ok|okay|appreciated|much appreciated|a lot|so much|very much|many thanks|لو سمحت|من فضلك|شكرا|شكرا لك|شكرا جزيلا|مشكور|مشكورين|يعطيك العافيه|يعطيك العافية|الله يعطيك العافيه|الله يعطيك العافية|تسلم)(?= |$)/g;
@@ -118,9 +119,15 @@ export function sentBeforeItArrived(memory: BotPlayerMemory | undefined): boolea
     return unseenByThem(memory, history.slice(0, Math.max(answering, 0)).filter((line) => line.sender === 'bot').at(-1));
 }
 
+/** A message of theirs that only asked about something else: it did not take up a question of the Brick's. A yes, a go-ahead or an order may have. */
+function askedElse(message: string): boolean {
+    return askedOnly(message) && !onlyGoAhead(message) && !/^ ?(?:yes|yeah|yep|sure|go ahead|do it|نعم|ايوه|اي|تمام|اكيد)(?: |$)/.test(plainWords(message));
+}
+
 /**
  * The Brick's line their message answers: its last one, when that had reached them as they sent it. A later line they had not seen (it landed before their message was read) takes nothing away from a question they had:
- * the newest one that asked something, since their own previous message, is then the one answered. `unseen`: there was a line, and nothing they could have been answering had reached them.
+ * the last line that had reached them is then the one answered when it asked something, past their own messages that only asked about something else. `unseen`: there was a line, and nothing they could have been
+ * answering had reached them.
  */
 export function answeredLine(memory: BotPlayerMemory | undefined): { line?: ConversationMessage; unseen: boolean } {
     const history = memory?.conversationHistory ?? [];
@@ -129,8 +136,17 @@ export function answeredLine(memory: BotPlayerMemory | undefined): { line?: Conv
     const last = earlier.filter((line) => line.sender === 'bot').at(-1);
     if (!last) return { unseen: false };
     if (!unseenByThem(memory, last)) return { line: last, unseen: false };
-    const asked = earlier.slice(earlier.map((line) => line.sender).lastIndexOf('person') + 1).reverse()
-        .find((line) => line.sender === 'bot' && /[?؟]/.test(line.message) && !unseenByThem(memory, line));
+    let seen: ConversationMessage | undefined;
+    for (const line of [...earlier].reverse()) {
+        if (line.sender === 'person') {
+            if (!askedElse(line.message)) break;
+        } else if (!unseenByThem(memory, line)) {
+            seen = line;
+            break;
+        }
+    }
+    // Only that one: a question behind a later line they had seen may have been settled by it
+    const asked = seen && /[?؟]/.test(seen.message) ? seen : undefined;
     return { line: asked, unseen: !asked };
 }
 
@@ -265,7 +281,7 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
         retry: !fresh && !readOnly && retryCommand(command),
         assent: yes,
         // A yes that cannot be an answer to the line before it, so it starts and tells nothing
-        unseenYes: yes && !offer && sentBeforeItArrived(memory),
+        unseenYes: yes && !offer && answeredLine(memory).unseen,
     };
 }
 

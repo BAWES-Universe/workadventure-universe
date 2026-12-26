@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { acceptedOfferArgs, blockedComputerCall, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, settleQuestion, SYSTEM_TURN_NOTE, UNSEEN_YES_NOTE, unavailableForRequest } from '../ai/ComputerRequest';
+import { answeredLine, acceptedOfferArgs, blockedComputerCall, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, settleQuestion, SYSTEM_TURN_NOTE, UNSEEN_YES_NOTE, unavailableForRequest } from '../ai/ComputerRequest';
 import { JOB_FIRST_TOOL, RESUME_JOB_TOOL } from '../ai/ComputerControlTools';
 import { noteServerTime, serverNow } from '../utils/chatServerClock';
 import { AIService } from '../ai/AIService';
@@ -511,6 +511,34 @@ describe('an order starts, whatever is on record (their messages of 23 Dec)', ()
         expect(asked(toldAt + 11)).toBe(false);
         // the line read back after a restart is another object with the same time: the early yes is early still
         expect(asked(toldAt + 9, JSON.parse(JSON.stringify(line)))).toBe(true);
+    });
+
+    it('a yes still answers the question they had seen when another line lands before it is read', () => {
+        const at = (message: string, ts: number) => ({ sender: 'bot' as const, message, timestamp: ts, chatAt: ts });
+        const asked = (...lines: ReturnType<typeof at>[]) => {
+            const memory = { dmRoomId: 'dm', dmEventTs: toldAt, conversationHistory: [...lines, { sender: 'person' as const, message: 'yes', timestamp: 1 }] };
+            const request = computerRequest(memory as never, '', true);
+            expect(blockedComputerCall(request, 'use_computer', {}, memory as never) === UNSEEN_YES_NOTE).toBe(request.unseenYes);
+            return request.unseenYes;
+        };
+        const question = at('Shall I go on with the laptops?', toldAt - 30);
+        const later = at('Your other job finished.', toldAt + 10);
+        expect(asked(question, later)).toBe(false);
+        expect(asked(at('I will look into it.', toldAt - 30), later)).toBe(true);
+        expect(asked(later)).toBe(true);
+        // a line they had seen after the question may have settled it
+        expect(asked(question, at('Already started it.', toldAt - 10), later)).toBe(true);
+    });
+
+    it('...also past their own question about something else, never past a message that may have taken the question up', () => {
+        const at = (message: string, ts: number) => ({ sender: 'bot' as const, message, timestamp: ts, chatAt: ts });
+        const theirs = (message: string) => ({ sender: 'person' as const, message, timestamp: 1 });
+        const unseen = (between: string) => {
+            const memory = { dmRoomId: 'dm', dmEventTs: toldAt, conversationHistory: [at('Shall I start it?', toldAt - 30), theirs(between), at('Here is how it is going.', toldAt + 10), theirs('go ahead')] };
+            return answeredLine(memory as never).unseen;
+        };
+        expect(unseen('how’s my other job?')).toBe(false);
+        for (const taken of ['yes', 'yes?', 'go ahead', 'sure, is it free?', 'can you start it?', 'and book the hotel', 'ok']) expect(unseen(taken), taken).toBe(true);
     });
 
     it('the clock a line is timed on is never set back, only forward: a slow transaction times no line before it arrived', () => {

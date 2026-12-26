@@ -258,6 +258,12 @@ describe('the check in AIService', () => {
         const none = says('{"asked":true}');
         await expect(check(none, state('I will look into it.'))({ job: 'Rave page', files: [] })).resolves.toBe('no');
         expect(none).not.toHaveBeenCalled();
+        // nor is a question that a later line they had seen may have settled
+        const settled = state('Shall I start it?');
+        settled.conversationHistory.splice(2, 0, { sender: 'bot' as const, message: 'Already started it.', timestamp: 5_500, chatAt: 5_500 });
+        const old = says('{"asked":true}');
+        await expect(check(old, settled)({ job: 'Rave page', files: [] })).resolves.toBe('no');
+        expect(old).not.toHaveBeenCalled();
     });
     it('knows a bare go-ahead from words that ask for something', () => {
         for (const bare of ['go ahead', 'Yes, do it!', 'ok', 'just do it', 'start it', 'go for it', 'sure, go ahead please', 'تمام', 'يلا ابدأ', 'نعم لو سمحت']) expect(onlyGoAhead(bare), bare).toBe(true);
