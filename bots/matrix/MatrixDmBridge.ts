@@ -978,7 +978,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private async handleTap(event: MatrixEvent, tap: ParsedTap, hooks?: EventHooks): Promise<void> {
         const botId = await this.botForRoom(event.room_id);
         if (!botId) return;
-        const members = this.roomMembers.get(event.room_id);
+        let members = this.roomMembers.get(event.room_id);
+        if (!members) {
+            // Not looked at since this server started: what the tap leads to is said only in a chat known to be theirs alone, so look now.
+            // A chat that can't be read is left unknown: the tap still counts
+            members = await this.readMembers(this.botUserId(botId), event.room_id).catch(() => undefined);
+            if (members) this.roomMembers.set(event.room_id, members);
+        }
         if (members && (members.size !== 2 || !members.has(event.sender))) return;
         const access = await this.access(botId, event.sender);
         if (!mayChat(access)) return;

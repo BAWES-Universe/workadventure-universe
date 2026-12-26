@@ -632,6 +632,23 @@ describe("in a Brick's chat", () => {
         vi.spyOn(console, 'info').mockImplementation(() => undefined);
     });
 
+    it('looks who is there on a tap in a chat not seen since the server started, so nobody is said to have joined', async () => {
+        const { bridge, client, deps } = makeBridge();
+        const bot = vi.spyOn(bridge as any, 'botForRoom').mockResolvedValue(BRICK);
+        // Asked as the card's follow-up asks it, once the tap has been handed on
+        let theirs: boolean | undefined;
+        deps.approvals = { handleTap: vi.fn(async () => void (theirs = (bridge as any).stillTheirs(ROOM, BRICK_USER, ADAM))) };
+        await bridge.onEvent(event('universe.ask.answer', { v: 1, ask: 'ask-1', revision: 1, action: 'decide', option: 'approve' }));
+        expect(client.getJoinedMembers).toHaveBeenCalled();
+        expect(theirs).toBe(true);
+        // A third person there: the tap does nothing, as in a chat already seen
+        client.getJoinedMembers.mockResolvedValue([ADAM, BRICK_USER, '@sara:matrix.test']);
+        (bridge as any).roomMembers.clear();
+        await bridge.onEvent(event('universe.ask.answer', { v: 1, ask: 'ask-2', revision: 1, action: 'decide', option: 'approve' }));
+        expect(deps.approvals.handleTap).toHaveBeenCalledTimes(1);
+        bot.mockRestore();
+    });
+
     it('carries the profiles on the answer, and reads the tap on "Ask to meet"', async () => {
         const { bridge, client, deps } = makeBridge();
         await bridge.onEvent(invite());

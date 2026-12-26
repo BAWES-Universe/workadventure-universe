@@ -83,7 +83,8 @@ describe("AIService: a reply made from a people lookup", () => {
         vi.resetModules();
     });
 
-    it("says so to the chat", async () => {
+    // The Brick's owner, and someone else who was let in: each asks as themselves in their own chat
+    it.each(["user-adam", "user-mishari"])("says so to the chat (Brick held by %s)", async (ownerId) => {
         const { AIService } = await import("../ai/AIService");
         const findPeople = vi.fn().mockResolvedValue({ people: [], more: false });
         const admin: any = {
@@ -103,7 +104,7 @@ describe("AIService: a reply made from a people lookup", () => {
         const memory: any = { getMemory: vi.fn(() => ({ userUuid: "uuid-adam", dmRoomId: "!dm:matrix.test", isGuest: false })), getPendingMediaNotice: vi.fn(() => "") };
         mockGenerateStream.mockImplementationOnce(lookUpFirst).mockImplementationOnce(plainAnswer);
         const service = new AIService(memory, admin, "http://admin.local");
-        service.noteBrick("bot-1", { isDefault: true, ownerId: "user-adam" });
+        service.noteBrick("bot-1", { isDefault: true, ownerId });
         (service as any).approvals = { settings: async () => ({}) };
         const chunks: any[] = [];
         for await (const chunk of service.generateBotResponseStream(
