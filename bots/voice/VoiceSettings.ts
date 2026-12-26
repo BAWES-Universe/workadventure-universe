@@ -54,12 +54,15 @@ export interface VoiceCredentialsAnswer {
     apiKeyEncrypted: string | null;
     /** Said by Orbit when this provider has no key and needs none: a speech server on a person's own computer (#1874). */
     keyless?: boolean;
+    /** A person's key: which key and address these are, named back by the report of a call. An Orbit from before does not send it. */
+    keyVersion?: string;
 }
 
 /** POST /api/voice/providers/:id/health. */
-export type VoiceHealthReport =
+export type VoiceHealthReport = (
     | { part: ProviderPart; ok: true; botId: string }
-    | { part: ProviderPart; ok: false; botId: string; status?: number; rejected?: boolean };
+    | { part: ProviderPart; ok: false; botId: string; status?: number; rejected?: boolean }
+) & { keyVersion?: string };
 
 /** What the bot server asks of Orbit. `AdminApiService` is the real one; tests give a fake. */
 export interface VoiceOrbit {
@@ -77,6 +80,8 @@ export interface VoiceOrbit {
 export interface PartProvider {
     providerId: string;
     owner: boolean;
+    /** Set once the key is served (`sessionSettings`): a report of a call names it back. */
+    keyVersion?: string;
 }
 
 /** Orbit's answer for a bot that speaks now, without any key. */
@@ -117,13 +122,13 @@ export type VoiceOutcome = { ok: true } | { ok: false; status?: number; rejected
 export interface VoiceSettings {
     active(): Promise<ActiveVoice>;
     sessionSettings(active: SpeakingNow): Promise<SessionSettings | null>;
-    report(providerId: string, part: ProviderPart, outcome: VoiceOutcome): void;
+    report(providerId: string, part: ProviderPart, outcome: VoiceOutcome, keyVersion?: string): void;
     /**
      * The speech settings for a voice name typed for a speech server of the person's own while the bot does not speak yet (#1874): the
      * server named, the model and the name. Null when this bot may not use that provider (it is not lent to the bot's universe) or its
      * key can't be read.
      */
-    ownSpeech?(providerId: string, model: string, voiceId: string): Promise<SessionSettings['speech'] | null>;
+    ownSpeech?(providerId: string, model: string, voiceId: string): Promise<(SessionSettings['speech'] & { keyVersion?: string }) | null>;
 }
 
 const EXPRESSIONS: readonly VoiceExpression[] = ['restrained', 'natural', 'expressive'];
@@ -243,6 +248,14 @@ export class BotVoiceSettings implements VoiceSettings {
         const forEars = found.get(recognition.providerId);
         const forVoice = found.get(speech.providerId);
         if (!forEars || !forVoice || forEars.recognition === false || forVoice.speech === false) return null;
+        // Which keys these are goes with the providers, not with what the worker is sent. The settings are kept for a while, so the
+        // version an earlier answer named is dropped before this one's is added
+        const { keyVersion: _ears, ...ears } = recognition;
+        const { keyVersion: _voice, ...voice } = speech;
+        active.providers = {
+            recognition: { ...ears, ...(forEars.keyVersion ? { keyVersion: forEars.keyVersion } : {}) },
+            speech: { ...voice, ...(forVoice.keyVersion ? { keyVersion: forVoice.keyVersion } : {}) },
+        };
         const { profile } = active;
         return {
             recognition: { adapter: forEars.adapter, model: profile.recognitionModel, ...withKey(forEars), ...connection(forEars), ...(profile.language ? { language: profile.language } : {}) },
@@ -253,10 +266,11 @@ export class BotVoiceSettings implements VoiceSettings {
     }
 
     /** See `VoiceSettings.ownSpeech`: Orbit serves the key of a speech server lent to the bot's universe for a hello even before voice is on. */
-    async ownSpeech(providerId: string, model: string, voiceId: string): Promise<SessionSettings['speech'] | null> {
+    async ownSpeech(providerId: string, model: string, voiceId: string): Promise<(SessionSettings['speech'] & { keyVersion?: string }) | null> {
         const forVoice = await this.credentialsOf(providerId, { hello: true });
         if (!forVoice || forVoice.speech === false) return null;
-        return { adapter: forVoice.adapter, model, voiceId, ...withKey(forVoice), ...connection(forVoice) };
+        // The version is not part of what the worker is sent: the caller takes it off and names it with its report
+        return { adapter: forVoice.adapter, model, voiceId, ...withKey(forVoice), ...connection(forVoice), ...(forVoice.keyVersion ? { keyVersion: forVoice.keyVersion } : {}) };
     }
 
     private async credentialsOf(providerId: string, options: { hello?: boolean } = {}): Promise<Credentials | null> {
@@ -286,15 +300,16 @@ export class BotVoiceSettings implements VoiceSettings {
             this.log(`voice: provider ${providerId} has no key`);
             return null;
         }
-        return { adapter: answer.adapter, key, recognition: answer.recognition, speech: answer.speech, endpoint: answer.endpoint || undefined, region: answer.region || undefined };
+        return { adapter: answer.adapter, key, recognition: answer.recognition, speech: answer.speech, endpoint: answer.endpoint || undefined, region: answer.region || undefined, ...(answer.keyVersion ? { keyVersion: answer.keyVersion } : {}) };
     }
 
     /** Tells Orbit how a provider call went. Never waits, never throws, and a failure to tell is only logged. */
-    report(providerId: string, part: ProviderPart, outcome: VoiceOutcome): void {
+    report(providerId: string, part: ProviderPart, outcome: VoiceOutcome, keyVersion?: string): void {
+        const version = keyVersion ? { keyVersion } : {};
         const report: VoiceHealthReport =
             outcome.ok === true
-                ? { part, ok: true, botId: this.botId }
-                : { part, ok: false, botId: this.botId, ...(outcome.status !== undefined ? { status: outcome.status } : {}), ...(outcome.rejected ? { rejected: true } : {}) };
+                ? { part, ok: true, botId: this.botId, ...version }
+                : { part, ok: false, botId: this.botId, ...(outcome.status !== undefined ? { status: outcome.status } : {}), ...(outcome.rejected ? { rejected: true } : {}), ...version };
         try {
             this.orbit.reportVoiceHealth(providerId, report, this.options.timeoutMs).catch((error) => this.log(`voice: could not tell Orbit how provider ${providerId} did (${describe(error)})`));
         } catch (error) {
@@ -310,6 +325,7 @@ interface Credentials {
     speech?: boolean;
     endpoint?: string;
     region?: string;
+    keyVersion?: string;
 }
 
 /** The key of a provider, only when it has one: a speech server on a person's own computer may have none, and then none is sent. */

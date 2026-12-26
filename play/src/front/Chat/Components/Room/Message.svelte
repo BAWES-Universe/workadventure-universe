@@ -173,6 +173,9 @@
 
     // A message still on its way to the chat server (words written while a Brick's chat was being made): faded until it is there
     const sending = message.sending ?? readable(false);
+    // Mine that the chat server did not take: "Not sent" with Try again and Delete, and nothing else to do with it
+    const unsent = message.unsent;
+    $: showNotSentLine = unsent !== undefined && !$sending;
     // A delete on its way ("Deleting…") or one that did not go through ("Couldn't delete" with Try again)
     const deleteState = message.deleteState ?? readable<DeleteState | undefined>(undefined);
     $: deleting = $deleteState?.kind === "deleting" ? $deleteState : undefined;
@@ -180,6 +183,7 @@
 
     $: actionable =
         !plain &&
+        !unsent &&
         !isSteps &&
         replyDepth === 0 &&
         !isQuotedMessage &&
@@ -295,7 +299,7 @@
         style={replyDepth === 0 ? "max-width: calc( 100% - 50px );" : "padding-left: 0"}
         class="message-grid container-grid justify-start overflow-visible relative {replyDepth === 0
             ? 'max-w-[calc(100% - 100px)]'
-            : ''} {isMyMessage ? 'justify-end grid-container-inverted pr-4' : 'justify-start pl-3'}"
+            : ''} {isMyMessage ? 'justify-end grid-container-inverted pe-4' : 'justify-start ps-3'}"
     >
         {#if showLabel}
             <div class="messageHeader" class:mine={isMyMessage} data-testid="messageLabel">
@@ -358,6 +362,7 @@
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
                     {deleteFailed && !$isDeleted ? 'delete-failed border border-dashed border-danger-400/60' : ''}
+                    {showNotSentLine ? 'send-failed border border-dashed border-danger-400/60' : ''}
                     {$reactionsWithUsers.length > 0 && !$isDeleted && replyDepth === 0 ? 'mb-4 p-0.5' : ''}
                     {!isQuotedMessage ? 'my' : ''}"
         >
@@ -415,6 +420,7 @@
                                 mine={isMyMessage}
                                 alone={false}
                                 brick={message.brickDirect === true}
+                                cardedRoomUrl={message.roomLink?.url}
                             />
                         {/if}
                     {:else if !hasLinkCard}
@@ -437,6 +443,8 @@
                             mine={isMyMessage}
                             alone={shownBody === ""}
                             brick={message.brickDirect === true}
+                            cardedRoomUrl={message.roomLink?.url}
+                            linkHidden={shownBody !== $content?.body?.trim()}
                         />
                     {/if}
                     {#if cardsAvailable}
@@ -478,6 +486,30 @@
                     </p>
                 {/if}
 
+                {#if unsent && showNotSentLine}
+                    <p
+                        class="m-0 flex items-start gap-1.5 px-2 pb-1.5 pt-1.5 text-xs leading-5 text-white/85"
+                        data-testid="messageSendFailed"
+                        role="status"
+                    >
+                        <IconAlertTriangle font-size="14" class="mt-[3px] shrink-0 text-danger-400" />
+                        <span
+                            >{$LL.chat.messageNotSent()}
+                            <button
+                                type="button"
+                                class="send-failed-action m-0 ms-1 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                data-testid="messageSendRetry"
+                                on:click={() => unsent?.retry()}>{$LL.chat.deleteRetry()}</button
+                            >
+                            <button
+                                type="button"
+                                class="send-failed-action m-0 ms-4 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                data-testid="messageSendDelete"
+                                on:click={() => unsent?.discard()}>{$LL.chat.delete()}</button
+                            ></span
+                        >
+                    </p>
+                {/if}
                 {#if deleteFailed}
                     <p
                         class="m-0 flex items-start gap-1.5 px-2 pb-1.5 pt-1.5 text-xs leading-5 text-white/85"
@@ -633,6 +665,17 @@
     /* Not at the chat server yet: faded until it is, then as every message. */
     .message.sending {
         opacity: 0.55;
+    }
+
+    /* Easier to hit with a finger than the words alone, and never the other one's. */
+    .send-failed-action {
+        position: relative;
+    }
+
+    .send-failed-action::after {
+        content: "";
+        position: absolute;
+        inset: -10px -8px;
     }
 
     .message.lifted {
