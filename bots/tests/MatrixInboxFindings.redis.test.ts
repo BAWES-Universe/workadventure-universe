@@ -95,12 +95,12 @@ describe.runIf(!!URL)('the durable inbox, CodeRabbit pass on #2114 (a real Redis
             const dead = inboxOn({ staleMs: 60 });
             const alive = inboxOn({ staleMs: 60 });
             // kept whole (admitted): only an admitted entry is ever handed out by recovery
-            await ((await dead.take(id, message(id, `Authorization: Bearer ${'a'.repeat(40)}`))) as InboxEntry).admit();
+            await ((await dead.take(id, message(id, `Authorization: Bearer ${'a1'.repeat(20)}`))) as InboxEntry).admit();
             await new Promise((resolve) => setTimeout(resolve, 150));
             const [left] = await alive.recover();
             const content = (left.event as MatrixEvent).content;
             expect(content[KEY_REDACTED_FIELD]).toBe(true);
-            expect(JSON.stringify(left.event)).not.toContain('a'.repeat(40));
+            expect(JSON.stringify(left.event)).not.toContain('a1'.repeat(20));
             await left.entry.done();
         });
 
