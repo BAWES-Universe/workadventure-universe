@@ -21,16 +21,16 @@ export interface HeldSave {
     memory: BotPlayerMemory;
 }
 
-/** An entry as it was read: it is only taken out while the store still holds exactly that. */
+/** An entry as it was read: it is only taken out while the store still holds exactly that, or whatever it holds when `raw` is null. */
 export interface HeldClaim {
     field: string;
-    raw: string;
+    raw: string | null;
 }
 
-/** Takes out each field (ARGV: field, value, field, value) that still holds the value it was read with. */
+/** Takes out each field (ARGV: field, value, field, value) that still holds the value it was read with; an empty value stands for any. */
 const DELETE_IF_UNCHANGED = `
 for i = 1, #ARGV, 2 do
-    if redis.call('HGET', KEYS[1], ARGV[i]) == ARGV[i + 1] then redis.call('HDEL', KEYS[1], ARGV[i]) end
+    if ARGV[i + 1] == '' or redis.call('HGET', KEYS[1], ARGV[i]) == ARGV[i + 1] then redis.call('HDEL', KEYS[1], ARGV[i]) end
 end
 return 1
 `;
@@ -104,10 +104,10 @@ export class HeldSaves {
         return saves;
     }
 
-    /** Takes entries out, each only while it is as it was read: a newer copy written since stays. */
+    /** Takes entries out, each only while it is as it was read: a newer copy written since stays, unless its claim is for any. */
     async drop(claims: HeldClaim[]): Promise<void> {
         if (claims.length === 0) return;
-        await this.within(this.client().eval(DELETE_IF_UNCHANGED, { keys: [KEY], arguments: claims.flatMap((claim) => [claim.field, claim.raw]) }));
+        await this.within(this.client().eval(DELETE_IF_UNCHANGED, { keys: [KEY], arguments: claims.flatMap((claim) => [claim.field, claim.raw ?? '']) }));
     }
 
     private client(): HeldSavesRedis {

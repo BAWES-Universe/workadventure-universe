@@ -30,5 +30,9 @@ describe.runIf(!!URL)('held saves (a real Redis)', () => {
 
         expect(await client.hGet(KEY, `${botId}:anna`)).toBeFalsy();
         expect(await client.hGet(KEY, `${botId}:ben`)).toBe(`${memory('ben')} `);
+
+        // Forgotten: whatever lies there goes
+        await held.drop([{ field: `${botId}:ben`, raw: null }]);
+        expect(await client.hGet(KEY, `${botId}:ben`)).toBeFalsy();
     });
 });

@@ -537,7 +537,7 @@ export class PersistentMemory extends ConversationMemory {
             }
         }
         if (changed) void this.persistUnreported();
-        for (const key of [...this.claims.keys()]) if (key.startsWith(`${botId}_`)) this.noLongerHeld(key);
+        for (const key of [...this.claims.keys()]) if (key.startsWith(`${botId}_`)) this.noLongerHeld(key, true);
     }
 
     /**
@@ -914,7 +914,7 @@ export class PersistentMemory extends ConversationMemory {
         for (const known of [this.inOrbit, this.heldOfKnown]) {
             for (const key of [...known]) if (key.startsWith(prefix) && isForgotten(key.slice(prefix.length))) known.delete(key);
         }
-        for (const key of [...this.claims.keys()]) if (key.startsWith(prefix) && isForgotten(key.slice(prefix.length))) this.noLongerHeld(key);
+        for (const key of [...this.claims.keys()]) if (key.startsWith(prefix) && isForgotten(key.slice(prefix.length))) this.noLongerHeld(key, true);
         // It is not sent any more (whileAsking), nor left for the next bot server
         for (const saving of [...this.beingSaved]) if (saving.botId === botId && isForgotten(saving.userUuid)) this.beingSaved.delete(saving);
     }
@@ -1303,11 +1303,12 @@ export class PersistentMemory extends ConversationMemory {
     private toDrop: HeldClaim[] = [];
     private dropping: Promise<boolean> = Promise.resolve(true);
 
-    private noLongerHeld(key: string): void {
+    /** `forgotten`: whatever lies there goes, also a newer copy the server before this one wrote as it stopped. */
+    private noLongerHeld(key: string, forgotten = false): void {
         const claim = this.claims.get(key);
         if (!claim) return;
         this.claims.delete(key);
-        this.toDrop.push(claim);
+        this.toDrop.push(forgotten ? { ...claim, raw: null } : claim);
         void this.dropHeld();
     }
 
@@ -1764,6 +1765,8 @@ export class PersistentMemory extends ConversationMemory {
 
     /** Everything Orbit has not taken, one copy a person: left in the shared store for the next bot server. */
     async keepForNextServer(store: HeldSaves): Promise<void> {
+        // What has to go from the store goes before anything is written over it
+        await this.dropHeld();
         const people = new Map<string, { botId: string; userUuid: string; copies: BotPlayerMemory[] }>();
         const add = (botId: string, userUuid: string, copy?: BotPlayerMemory) => {
             if (!userUuid || userUuid.startsWith('temp-')) return;
@@ -1906,7 +1909,16 @@ export class PersistentMemory extends ConversationMemory {
                 if (memory.userUuid) {
                     const loadedMemoryKey = savedKey(botId, memory.userUuid);
                     this.inOrbit.add(loadedMemoryKey);
-                    const startedBlank = late && !this.heldFromRead.delete(loadedMemoryKey);
+                    // Left by the last server and sent since, but that one stopped before it was out of the store: Orbit has it already
+                    const left = this.claims.has(loadedMemoryKey) ? this.loadedMemoriesByUuid.get(loadedMemoryKey) : undefined;
+                    // Its newest line says so: a row that is only newer may be another server's, without these lines
+                    const last = left?.conversationHistory[left.conversationHistory.length - 1];
+                    const sentBefore =
+                        !!left &&
+                        memory.lastUpdated >= left.lastUpdated &&
+                        (!last || memory.conversationHistory.some((line) => line.timestamp === last.timestamp && line.sender === last.sender)) &&
+                        this.activeOf(botId, memory.userUuid).length === 0;
+                    const startedBlank = late && !this.heldFromRead.delete(loadedMemoryKey) && !sentBefore;
                     // A connection that just ended may have left a newer copy than Orbit has taken: that one stays
                     if (!startedBlank && (this.loadedMemoriesByUuid.get(loadedMemoryKey)?.lastUpdated ?? 0) > memory.lastUpdated) continue;
                     // What Orbit hands back may hold a thing the person forgot (it could not be told, or an older copy was restored): it is dropped again

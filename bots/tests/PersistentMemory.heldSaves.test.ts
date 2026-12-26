@@ -16,9 +16,9 @@ function store() {
     const hash = new Map<string, string>();
     const client: HeldSavesRedis = {
         hGetAll: async () => Object.fromEntries(hash),
-        // The one script asked of it: take out each field that still holds the value given with it
+        // The one script asked of it: take out each field that still holds the value given with it, '' for any
         eval: async (_script, { arguments: args }) => {
-            for (let at = 0; at < args.length; at += 2) if (hash.get(args[at]) === args[at + 1]) hash.delete(args[at]);
+            for (let at = 0; at < args.length; at += 2) if (args[at + 1] === '' || hash.get(args[at]) === args[at + 1]) hash.delete(args[at]);
             return 1;
         },
         multi: () => {
@@ -426,5 +426,56 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await next.takeFromLastServer(saves);
         await vi.advanceTimersByTimeAsync(31_000);
         expect(lines(taken.at(-1))).toEqual(['I like green tea']);
+    });
+
+    it('does not lay an entry over Orbit again when the server that sent it stopped before it was out of the store', async () => {
+        const { hash, client, saves } = store();
+        await annaSays(server({ away: false }), 'I like jazz');
+        let row = taken.at(-1)!;
+        taken = [];
+        vi.setSystemTime(Date.now() + 60_000);
+        const first = server({ away: true });
+        await first.loadMemories(BOT).catch(() => undefined);
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+
+        // Orbit takes it, and the store is away until this server is gone
+        const drop = client.eval;
+        client.eval = async () => {
+            throw new Error('store is away');
+        };
+        await server({ away: false, holds: () => [structuredClone(row)] }).takeFromLastServer(new HeldSaves(() => client));
+        await vi.advanceTimersByTimeAsync(31_000);
+        row = structuredClone(taken.at(-1)!);
+        expect(row.relationship.totalMessages).toBe(2);
+        client.eval = drop;
+        expect(hash.size).toBe(1);
+
+        await server({ away: false, holds: () => [structuredClone(row)] }).takeFromLastServer(new HeldSaves(() => client));
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken.at(-1)?.relationship.totalMessages).toBe(2);
+        expect(lines(taken.at(-1))).toEqual(['I like jazz', 'I like green tea']);
+        expect(hash.size).toBe(0);
+    });
+
+    it('takes a forgotten person out of the store also when the stopping server wrote them there again', async () => {
+        const { hash, client, saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        const next = server({ away: true });
+        const report = vi.spyOn(next.getMemoryStorage(), 'acknowledgeForgets').mockResolvedValue(true);
+        await next.takeFromLastServer(new HeldSaves(() => client));
+        // A stop writes twice: the last lines come after the next server has read
+        first.addMessage(BOT, NUMBER, 'and jazz', 'person', 'bubble');
+        await stop(first, saves);
+
+        next.forget(BOT, { everyone: false, userUuids: ['anna'], rows: [{ id: 'forget-1', userUuid: 'anna' }] });
+        await vi.advanceTimersByTimeAsync(100);
+        expect(hash.size).toBe(0);
+        expect(report).toHaveBeenCalledTimes(1);
     });
 });
