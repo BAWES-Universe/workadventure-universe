@@ -3,7 +3,7 @@
     import { readable, type Readable } from "svelte/store";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
-    import type { BotHeld, HeldKind } from "../../Bots/BotHeld";
+    import type { BotHeld } from "../../Bots/BotHeld";
     import { replyLimitTime } from "../../Bots/BotReplyLimit";
     import { openUsagePage } from "../../Bricks/OpenUsage";
     import { openBrickMind } from "../../Bricks/Templates/OpenBrick";
