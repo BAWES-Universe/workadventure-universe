@@ -67,6 +67,27 @@ describe("an everyday Block sent on to Orbit", () => {
         expect(sentToOrbit.mock.calls.map((call) => call[3])).toEqual([9_820_000, 0, undefined]);
     });
 
+    it("passes a choice's place on as the page said it, however long it took to arrive", async () => {
+        const client = tab("place");
+        const send = (seen?: number) =>
+            socketManager.handleFriendActionQuery(client, {
+                action: "unblock_requests",
+                targetUuid: "them",
+                chosenAgo: 5,
+                device: "browser",
+                seq: 1_000,
+                seen,
+            });
+        vi.spyOn(Date, "now").mockReturnValue(2_000);
+        await send(900);
+        vi.spyOn(Date, "now").mockReturnValue(9_000);
+        await send(900);
+        expect(sentToOrbit.mock.calls.map((call) => call[4])).toEqual([
+            { device: "browser", seq: 1_000, seen: 900 },
+            { device: "browser", seq: 1_000, seen: 900 },
+        ]);
+    });
+
     it("has a limit of its own, so saved Blocks never use up friend actions", async () => {
         const client = tab("me");
         await Promise.all(Array.from({ length: 20 }, () => act(client, "block_requests")));

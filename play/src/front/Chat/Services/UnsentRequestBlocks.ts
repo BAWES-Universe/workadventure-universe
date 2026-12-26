@@ -1,6 +1,17 @@
 import { z } from "zod";
 
 /**
+ * A choice's place among the others, kept with it and the same on every try: Orbit orders one browser's choices by its
+ * count, and lifts a Block only for someone whose list was read after it was stored.
+ */
+export interface ChoiceFrom {
+    device?: string;
+    seq?: number;
+    /** `readAt` of the list its maker was looking at. */
+    seen?: number;
+}
+
+/**
  * The last Block or unblock made about each person, kept on this device for the account that made them. One Orbit has not
  * answered is sent by the next page (without this a lifted Block would be put back from Orbit's list), and one made in
  * another tab says which was the later.
@@ -12,8 +23,12 @@ export interface UnsentRequestBlocks {
     latest(who: string): boolean | undefined;
     /** When that choice was made; 0 when that is not known, undefined when none is kept. */
     chosenAt(who: string): number | undefined;
+    /** The place noted with that choice. */
+    from(who: string): ChoiceFrom | undefined;
+    /** A place for a choice made now, higher than any given before in this browser. */
+    next(): ChoiceFrom;
     /** A choice made. `done`: a later page has nothing to send for it. `chosenAt`: when, 0 when that is not known. */
-    set(who: string, block: boolean, done?: boolean, chosenAt?: number): void;
+    set(who: string, block: boolean, done?: boolean, chosenAt?: number, from?: ChoiceFrom): void;
     /** Orbit answered this choice. A newer one, made in another tab meanwhile, stays to be sent. `forget`: keep nothing. */
     sent(who: string, block: boolean, forget?: boolean): void;
     /** Changes each time this account signs out on this device, in any tab. */
@@ -36,8 +51,32 @@ const Schema = z.record(
         /** Orbit answered it: `done` alone can also mean that the chat itself names the person to the next page. */
         told: z.boolean().optional(),
         undated: z.boolean().optional(),
+        from: z
+            .object({ device: z.string().optional(), seq: z.number().optional(), seen: z.number().optional() })
+            .optional(),
     })
 );
+
+/** This browser's name among a person's devices, and the last count it gave: shared by its tabs. */
+const DEVICE_KEY = "requestBlocksDevice";
+const SEQ_KEY = "requestBlocksSeq";
+
+/** From the clock, and never the same or lower twice, also when the clock is set back. */
+function nextChoice(): ChoiceFrom {
+    try {
+        let device = localStorage.getItem(DEVICE_KEY);
+        if (!device) {
+            device = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+            localStorage.setItem(DEVICE_KEY, device);
+        }
+        const seq = Math.max(Date.now(), (Number(localStorage.getItem(SEQ_KEY)) || 0) + 1);
+        localStorage.setItem(SEQ_KEY, String(seq));
+        return { device, seq };
+    } catch (e) {
+        console.warn("Could not number a block choice", e);
+        return {};
+    }
+}
 
 function keyOf(uuid: string): string {
     return `unsentRequestBlocks:${uuid}`;
@@ -107,7 +146,11 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
             const choice = kept()[who];
             return choice?.undated ? 0 : choice?.at;
         },
-        set(who, block, done = false, chosenAt = Date.now()) {
+        from(who) {
+            return kept()[who]?.from;
+        },
+        next: nextChoice,
+        set(who, block, done = false, chosenAt = Date.now(), from = undefined) {
             const uuid = account();
             if (!uuid) return;
             const all = read(keyOf(uuid));
@@ -119,6 +162,7 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
                 at: chosenAt || Date.now(),
                 ...(done ? { done } : {}),
                 ...(chosenAt ? {} : { undated: true }),
+                ...(from ? { from } : {}),
             };
             write(keyOf(uuid), all);
         },

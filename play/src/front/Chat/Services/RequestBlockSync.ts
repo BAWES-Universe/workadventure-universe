@@ -6,7 +6,7 @@ import { friendsStore } from "../Stores/FriendsStore";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import type { createFriendsStore } from "../Stores/FriendsStore";
 import { unsentRequestBlocks } from "./UnsentRequestBlocks";
-import type { UnsentRequestBlocks } from "./UnsentRequestBlocks";
+import type { ChoiceFrom, UnsentRequestBlocks } from "./UnsentRequestBlocks";
 
 /** How long a choice that did not get through waits before it is sent again; the last one repeats. */
 const RETRY_MS = [5_000, 15_000, 60_000, 300_000];
@@ -78,6 +78,10 @@ export function startRequestBlockSync(
      * does not: it refuses a choice made before the opposite one, however late it arrives.
      */
     const madeAt = new Map<string, number>();
+    /** Each one's place among the others, kept with it: a retry says the same. */
+    const madeFrom = new Map<string, ChoiceFrom | undefined>();
+    /** `readAt` of the last list from Orbit: what the person choosing here has seen. */
+    let seen: number | undefined;
     /** The sign-outs there had been when each choice was taken up here. */
     const madeUnder = new Map<string, string>();
 
@@ -86,6 +90,7 @@ export function startRequestBlockSync(
         unsent.add(who);
         madeUnder.set(who, device.signOuts());
         madeAt.set(who, device.chosenAt(who) ?? 0);
+        madeFrom.set(who, device.from(who));
         // It holds here already, whether or not Orbit answers
         if (block) blocks.blackList(who);
     }
@@ -171,7 +176,12 @@ export function startRequestBlockSync(
             try {
                 // Any answer, a refusal too (no account to block), ends it; a call that did not get through is tried again
                 // eslint-disable-next-line no-await-in-loop
-                const answer = await store.act(who, block ? "block_requests" : "unblock_requests", madeAt.get(who));
+                const answer = await store.act(
+                    who,
+                    block ? "block_requests" : "unblock_requests",
+                    madeAt.get(who),
+                    madeFrom.get(who)
+                );
                 if (answer.error === "rate_limited") throw new Error(answer.error);
                 failures = 0;
                 // Unless it was chosen again while this one was on its way
@@ -200,10 +210,13 @@ export function startRequestBlockSync(
         choices.set(who, (choices.get(who) ?? 0) + 1);
         madeUnder.set(who, device.signOuts());
         // One that was there when the page loaded is as old as what this device noted of it, if anything
-        const at = saved ? (device.latest(who) === block ? device.chosenAt(who) ?? 0 : 0) : Date.now();
+        const noted = saved && device.latest(who) === block;
+        const at = saved ? (noted ? device.chosenAt(who) ?? 0 : 0) : Date.now();
         madeAt.set(who, at);
+        const from = saved ? (noted ? device.from(who) : undefined) : { ...device.next(), seen };
+        madeFrom.set(who, from);
         // A chat Block is read from the chat again by the next page, which also knows if it was lifted since
-        device.set(who, block, block && who.startsWith("@"), at);
+        device.set(who, block, block && who.startsWith("@"), at, from);
         sendAll();
     }
 
@@ -239,6 +252,7 @@ export function startRequestBlockSync(
     unsubscribers.push(
         store.subscribe((state) => {
             if (state.status !== "ready") return;
+            seen = state.list.readAt;
             listed = state.list.requestBlocked;
             if (listed !== outdated) follow(new Set(listed));
             // Orbit answers again: no need to wait for the timer

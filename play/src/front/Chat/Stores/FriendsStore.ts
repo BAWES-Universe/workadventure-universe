@@ -10,11 +10,17 @@ import type {
     FriendsUpdateMessage,
 } from "@workadventure/messages";
 import { ConnectionClosedError } from "../../Connection/ConnectionClosedError";
+import type { ChoiceFrom } from "../Services/UnsentRequestBlocks";
 
 /** What the friends store needs from the room's connection (a RoomConnection), kept small for tests. */
 export interface FriendsConnection {
     queryFriendsList(): Promise<FriendsListAnswer>;
-    queryFriendAction(targetUuid: string, action: string, chosenAt?: number): Promise<FriendActionAnswer>;
+    queryFriendAction(
+        targetUuid: string,
+        action: string,
+        chosenAt?: number,
+        from?: ChoiceFrom
+    ): Promise<FriendActionAnswer>;
     queryFriendSearch(searchText: string): Promise<FriendSearchResult[]>;
     queryFriendSettings(update?: FriendSettingsUpdate): Promise<FriendSettings | undefined>;
     friendsUpdateMessageStream: Observable<FriendsUpdateMessage>;
@@ -180,8 +186,13 @@ export function createFriendsStore() {
             load().catch((e) => console.error(e));
         },
         /** Sends one action and reloads the list. Refusals resolve with their error code. */
-        async act(targetUuid: string, action: FriendAction, chosenAt?: number): Promise<FriendActionAnswer> {
-            const answer = await requireConnection().queryFriendAction(targetUuid, action, chosenAt);
+        async act(
+            targetUuid: string,
+            action: FriendAction,
+            chosenAt?: number,
+            from?: ChoiceFrom
+        ): Promise<FriendActionAnswer> {
+            const answer = await requireConnection().queryFriendAction(targetUuid, action, chosenAt, from);
             reloadSoon();
             return answer;
         },
