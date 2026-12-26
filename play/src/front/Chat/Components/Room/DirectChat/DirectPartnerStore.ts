@@ -166,7 +166,8 @@ export function directPartnerStore(room: ChatRoomMembershipManagement): Readable
             user,
             uuid: state.uuid,
             place,
-            actions: partnerActions(place, user?.uuid !== undefined),
+            // In a room kept from you there is nowhere to walk or look
+            actions: partnerActions(place, user?.uuid !== undefined && user.playUri !== ""),
             isBot: user?.isBot === true,
             isBlocked: state.isBlocked,
             isGameBlocked: state.isGameBlocked,

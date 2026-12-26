@@ -81,7 +81,7 @@ export function createJoinMessage(
     roomId: string,
     uuid: string,
     baseUrl?: string,
-    roomMetadata?: { universeName: string; worldName: string; roomName: string } | null
+    roomMetadata?: { universeName: string; worldName: string; roomName: string; restricted?: boolean } | null
 ): { content: string; components?: DiscordActionRow[] } {
     const roomPath = parseRoomUrl(roomId);
     const clickableUrl = getRoomClickableUrl(roomId, baseUrl);
@@ -90,7 +90,9 @@ export function createJoinMessage(
     // Use metadata if available, otherwise fallback to path
     let locationText: string;
     if (roomMetadata) {
-        locationText = `in **${roomMetadata.roomName}** in **${roomMetadata.worldName}** at **${roomMetadata.universeName}**`;
+        locationText = roomMetadata.roomName
+            ? `in **${roomMetadata.roomName}** in **${roomMetadata.worldName}** at **${roomMetadata.universeName}**`
+            : "in a room";
     } else {
         // Fallback to path format
         locationText = `\`${roomPath}\``;
@@ -98,7 +100,8 @@ export function createJoinMessage(
     
     return {
         content: `🟢 **${userName}** (${userIdentifier}) has spawned ${locationText}`,
-        components: [
+        // A room open to chosen roles only gets no Join button: it would carry its address
+        components: roomMetadata?.restricted ? undefined : [
             {
                 type: 1, // ActionRow
                 components: [
@@ -172,7 +175,9 @@ export function createLeaveMessage(
     // Use metadata if available, otherwise fallback to path
     let locationText: string;
     if (roomMetadata) {
-        locationText = `left **${roomMetadata.roomName}** in **${roomMetadata.worldName}** at **${roomMetadata.universeName}**`;
+        locationText = roomMetadata.roomName
+            ? `left **${roomMetadata.roomName}** in **${roomMetadata.worldName}** at **${roomMetadata.universeName}**`
+            : "left a room";
     } else {
         // Fallback to path format
         locationText = `left \`${roomPath}\``;

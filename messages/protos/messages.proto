@@ -1224,6 +1224,8 @@ message RoomJoinedMessage {
   repeated AreaPropertyVariableMessage areaPropertyVariable = 21;
   // The objects' clicked sounds still playing when the player arrives (see ObjectSoundMessage)
   repeated ObjectSoundMessage objectSounds = 22;
+  // The id this connection goes by in spaces, set by the pusher. It does not say which room it is in.
+  string spaceUserId = 23;
 }
 
 // The roles Orbit named to this player, highest first.
@@ -1716,7 +1718,14 @@ message ServerToClientMessage {
     ExternalModuleMessage externalModuleMessage = 35;
     LocatePositionMessage locatePositionMessage = 36;
     FriendsUpdateMessage friendsUpdateMessage = 37;
+    // Back to pusher only: never sent on to a browser
+    RoomRuleMessage roomRuleMessage = 38;
   }
+}
+
+// The room's "Who can enter" changed while this user is in it: the role keys that open it, joined by commas.
+message RoomRuleMessage {
+  string openTo = 1;
 }
 
 
@@ -1946,6 +1955,8 @@ message BanMessage {
   string roomId = 2;
   string type = 3;
   string message = 4;
+  // Set when the player is turned away from a room they may no longer be in: they get this screen instead of the ban one.
+  ErrorScreenMessage errorScreen = 5;
 }
 
 message RoomDescription {
@@ -1956,6 +1967,10 @@ message RoomDescription {
   int32 nbBots = 3;
   // The people (not bots) in the room, by the name they show in game, one per account, A to Z.
   repeated string peopleNames = 4;
+  // The same people by their id, one per account, in no particular order. For the admin API only.
+  repeated string peopleUuids = 5;
+  // Those of peopleUuids who are in a talk right now (a bubble, a meeting, speaking or listening). For the admin API only.
+  repeated string talkingUuids = 6;
 }
 
 message RoomsList {
@@ -2057,6 +2072,9 @@ message SpaceUser{
   // This person is on a call with a Brick (game #2004): a passing label other people see next to their status. It is
   // never a status: Busy and Do not disturb are not changed by it.
   optional bool onACall = 22;
+  // In a room open to chosen roles only: the role keys that open it, joined by commas. The pusher sets it, keeps the
+  // room's name and address from viewers who hold none, and never sends it to a browser.
+  optional string roomOpenTo = 23;
 }
 
 /*message PartialSpaceUser{
