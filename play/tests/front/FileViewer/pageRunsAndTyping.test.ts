@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keepTyping } from "../../../src/front/FileViewer/keepTyping";
 import { isPageHeld, releasePage, settlePage } from "../../../src/front/FileViewer/pageRuns";
+import { onPageSlotFree, takePageSlot, type PageSlot } from "../../../src/front/FileViewer/pageSlots";
 
 describe("a game that froze and was started again at once", () => {
     beforeEach(() => {
@@ -82,5 +83,42 @@ describe("a page's frame and the field you type in", () => {
 
         expect(document.activeElement).not.toBe(field);
         expect(frame.hasAttribute("inert")).toBe(false);
+    });
+});
+
+describe("the places for running pages on a touch screen", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it("tells a waiting page only when a place is really free", () => {
+        vi.stubGlobal("matchMedia", () => ({ matches: true }));
+        const releases = new Map<PageSlot, () => void>();
+        const page = (inView: boolean): PageSlot => {
+            const slot: PageSlot = { inView: () => inView, evict: () => releases.get(slot)?.() };
+            return slot;
+        };
+        const take = (slot: PageSlot) => {
+            const release = takePageSlot(slot, false);
+            if (release) releases.set(slot, release);
+            return release;
+        };
+        const away = page(false);
+        const first = page(true);
+        const second = page(true);
+        take(away);
+        take(first);
+        const freed = vi.fn();
+        const stop = onPageSlotFree(freed);
+
+        // The one out of view gives its place to the one in view: nothing came free
+        take(second);
+        expect(freed).not.toHaveBeenCalled();
+        expect(take(page(true))).toBeUndefined();
+
+        releases.get(first)?.();
+        expect(freed).toHaveBeenCalledTimes(1);
+        releases.get(second)?.();
+        stop();
     });
 });

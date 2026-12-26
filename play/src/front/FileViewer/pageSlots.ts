@@ -20,18 +20,20 @@ function max(): number {
 
 /** A place for a page, as the function that gives it back; nothing when all are taken. A tap takes one anyway. */
 export function takePageSlot(page: PageSlot, tapped: boolean): (() => void) | undefined {
+    let giveUp: PageSlot | undefined;
     if (running.length >= max()) {
         const away = page.inView() ? running.find((other) => !other.inView()) : undefined;
-        const giveUp = away ?? (tapped ? running[0] : undefined);
+        giveUp = away ?? (tapped ? running[0] : undefined);
         if (!giveUp) return undefined;
-        giveUp.evict();
     }
+    // Counted before the other one goes, so its place is not announced to a waiting page as free.
     running.push(page);
+    giveUp?.evict();
     return () => {
         const at = running.indexOf(page);
         if (at < 0) return;
         running.splice(at, 1);
-        waiting.forEach((retry) => retry());
+        if (running.length < max()) waiting.forEach((retry) => retry());
     };
 }
 
