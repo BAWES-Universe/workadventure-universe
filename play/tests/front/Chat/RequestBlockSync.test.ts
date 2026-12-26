@@ -444,6 +444,34 @@ describe("startRequestBlockSync", () => {
         next.sync.stop();
     });
 
+    it("still owes it when the two tabs were given the same count for their choices", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const clock = vi.spyOn(Date, "now").mockReturnValue(2_000_000);
+        let answer: () => void = () => {};
+        const first = setup();
+        first.act.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = () => resolve({ relationship: "none", error: "" });
+                })
+        );
+        const other = setup(vi.fn(offline));
+        first.blocks.blackList("omar");
+        // Both tabs read the last count before either had written its own
+        localStorage.removeItem("requestBlocksSeq");
+        other.blocks.blackList("omar");
+        await settle();
+        other.sync.stop();
+        answer();
+        await settle();
+        first.sync.stop();
+        const next = setup();
+        await settle();
+        expect(next.act.mock.calls).toEqual([["omar", "block_requests"]]);
+        next.sync.stop();
+        clock.mockRestore();
+    });
+
     it("sends a Block chosen again while the first was on its way, after what was chosen in between", async () => {
         const { act, blocks, sync } = setup();
         blocks.blackList("@omar:chat");

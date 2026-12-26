@@ -181,7 +181,7 @@ export function startRequestBlockSync(
                     who,
                     block ? "block_requests" : "unblock_requests",
                     madeAt.get(who),
-                    from
+                    from && { device: from.device, seq: from.seq, seen: from.seen }
                 );
                 if (answer.error === "rate_limited") throw new Error(answer.error);
                 failures = 0;

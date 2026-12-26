@@ -9,6 +9,8 @@ export interface ChoiceFrom {
     seq?: number;
     /** `readAt` of the list its maker was looking at. */
     seen?: number;
+    /** The open page it was made in: two tabs can be given one count. Kept here only, never sent. */
+    tab?: string;
 }
 
 /**
@@ -55,7 +57,12 @@ const Schema = z.record(
         told: z.boolean().optional(),
         undated: z.boolean().optional(),
         from: z
-            .object({ device: z.string().optional(), seq: z.number().optional(), seen: z.number().optional() })
+            .object({
+                device: z.string().optional(),
+                seq: z.number().optional(),
+                seen: z.number().optional(),
+                tab: z.string().optional(),
+            })
             .optional(),
     })
 );
@@ -64,12 +71,16 @@ const Schema = z.record(
 const DEVICE_KEY = "requestBlocksDevice";
 const SEQ_KEY = "requestBlocksSeq";
 
+function randomName(): string {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
 /** From the clock, and never the same or lower twice, also when the clock is set back. */
 function nextChoice(): ChoiceFrom {
     try {
         let device = localStorage.getItem(DEVICE_KEY);
         if (!device) {
-            device = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+            device = randomName();
             localStorage.setItem(DEVICE_KEY, device);
         }
         const seq = Math.max(Date.now(), (Number(localStorage.getItem(SEQ_KEY)) || 0) + 1);
@@ -131,6 +142,8 @@ export function forgetSentRequestBlocks(account: string | undefined): void {
 }
 
 export function unsentRequestBlocks(account: () => string | undefined): UnsentRequestBlocks {
+    const tab = randomName();
+
     function kept(): z.infer<typeof Schema> {
         const uuid = account();
         return uuid ? read(keyOf(uuid)) : {};
@@ -152,7 +165,7 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
         from(who) {
             return kept()[who]?.from;
         },
-        next: nextChoice,
+        next: () => ({ ...nextChoice(), tab }),
         set(who, block, done = false, chosenAt = Date.now(), from = undefined) {
             const uuid = account();
             if (!uuid) return;
@@ -174,7 +187,9 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
             if (!uuid) return;
             const all = read(keyOf(uuid));
             const kept = all[who];
-            if (kept?.block !== block || kept.from?.seq !== from?.seq || kept.from?.device !== from?.device) return;
+            const same =
+                kept?.from?.seq === from?.seq && kept?.from?.device === from?.device && kept?.from?.tab === from?.tab;
+            if (kept?.block !== block || !same) return;
             if (forget) delete all[who];
             else all[who] = { ...all[who], done: true, told: true };
             write(keyOf(uuid), all);
