@@ -32,6 +32,7 @@ import { overlayWam } from "../Services/WamMerge";
 import { _axios } from "../Services/axiosInstance";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
+import { isWriteConflict } from "./WriteConflict";
 import { isRecoveryCopy, recoveryCopyNamedByContent } from "./RecoveryCopy";
 
 const limit = pLimit(10);
@@ -720,6 +721,9 @@ export class UploadController {
         try {
             await this.fileSystem.writeStringAsFile(key, content, version);
         } catch (writeError) {
+            // The store said no to a conditional write, so nothing can land later. Reading the file back still tells
+            // a write of ours that landed and was refused when the client sent it again.
+            const refused = version !== undefined && isWriteConflict(writeError);
             // S3 can commit an overwrite before losing its response. Block the resident editor until
             // the exact attempted bytes can be confirmed, just as for an uncertain PATCH.
             const resident = mapsManager.getGameMap(key);
@@ -728,6 +732,11 @@ export class UploadController {
             try {
                 current = await this.fileSystem.readFileAsString(key);
             } catch (readError) {
+                if (refused && readError instanceof FileNotFoundError) {
+                    // The room was removed: there is nothing to watch for, and the copy in memory goes with it.
+                    mapsManager.clearAfterUpload(key);
+                    throw writeError;
+                }
                 // In memory: announced once the next look confirms it. Otherwise nothing would look again.
                 if (resident) mapsManager.markPendingPatch(key, content, announce);
                 else {
@@ -740,7 +749,7 @@ export class UploadController {
                 throw writeError;
             }
             // Not there, but the request can still land. Marked first: reconciling can throw.
-            if (current !== content) {
+            if (current !== content && !refused) {
                 mapsManager.distrustFile(key);
                 // A half written file cannot be listed: checking it would fail until someone replaces it.
                 if (isJson(current)) this.queueMapListCheck(domain, key);

@@ -80,7 +80,8 @@ export async function holdEditionLocks(keys: string[]): Promise<() => Promise<vo
         taken();
         return released;
     });
-    await locked;
+    // `holding` ends first only if a lock could not be taken: waiting for `locked` alone would then never end.
+    await Promise.race([locked, holding]);
     return () => {
         release();
         return holding;

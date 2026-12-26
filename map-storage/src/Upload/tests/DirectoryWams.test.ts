@@ -965,6 +965,7 @@ describe("folder changes and unsaved edits", () => {
             return Promise.resolve({});
         };
         vi.spyOn(console, "error").mockImplementation(() => undefined);
+        refresh.mockClear();
         const app = express();
         const s3 = {
             send,
@@ -990,6 +991,8 @@ describe("folder changes and unsaved edits", () => {
 
         expect(upload.status).toBe(500);
         expect(objects.has(key)).toBe(false);
+        // Refused for good: no room is told to reload, now or when the write "lands".
+        expect(refresh).not.toHaveBeenCalled();
     });
 
     it("creates the room's file from a ZIP on S3 although a recovery copy starts with its name", async () => {
