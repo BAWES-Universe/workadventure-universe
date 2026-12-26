@@ -610,6 +610,8 @@ export interface WebsiteDelivery {
     text: string;
     transactionId: string;
     files: { id: string; name: string; type: string }[];
+    /** The visitor's language, which the team is written to in. An Orbit from before it sends none. */
+    lang?: 'en' | 'ar';
     /** Which send of this request this is, as Orbit named it: said back with what became of it. */
     attempt: string;
 }
@@ -1836,14 +1838,14 @@ export class AdminApiService {
         }
     }
 
-    async askWebsitePerson(ask: { key: string; token: string; requestId: string; question: string; email: string; includeChat: boolean; files: string[]; ip: string }): Promise<WebsiteHandoffClaim> {
+    async askWebsitePerson(ask: { key: string; token: string; requestId: string; question: string; email: string; includeChat: boolean; files: string[]; again?: { requestId: string; fileId: string }; ip: string }): Promise<WebsiteHandoffClaim> {
         const answer = await this.websiteCall<{ state?: string }>('api/website-brick/handoffs', ask);
         if ('refused' in answer) return answer;
         if (!answer.data || typeof answer.data.state !== 'string') throw new Error('Orbit answered a request for a person in a way that cannot be read');
         return { handoff: answer.data as Extract<WebsiteHandoffClaim, { handoff: unknown }>['handoff'] };
     }
 
-    async reportWebsiteDelivery(requestId: string, result: { outcome: 'sent' | 'refused' | 'unsure'; attempt: string; eventId?: string }): Promise<void> {
+    async reportWebsiteDelivery(requestId: string, result: { outcome: 'sent' | 'refused' | 'unsure'; attempt: string; eventId?: string; missed?: { id: string; why: 'too_big' | 'not_sent' }[] }): Promise<void> {
         await this.brickCall('put', `api/website-brick/handoffs/${encodeURIComponent(requestId)}`, result);
     }
 

@@ -68,11 +68,14 @@ export function registerWebsiteBrickRoutes(app: Application, service: () => Webs
         }
         const { key, token, requestId, question, email, includeChat } = req.body ?? {};
         const attached = files(req.body?.files);
-        if (typeof key !== 'string' || !KEY.test(key) || typeof token !== 'string' || token.length > 100 || typeof requestId !== 'string' || !ID.test(requestId) || typeof question !== 'string' || !question.trim() || question.length > 4000 || (email !== undefined && (typeof email !== 'string' || email.length > 254)) || !attached) {
+        // One file that did not arrive, sent again by itself, has no question of its own
+        const sent = req.body?.again;
+        const again = sent && typeof sent.requestId === 'string' && ID.test(sent.requestId) && typeof sent.fileId === 'string' && FILE_ID.test(sent.fileId) ? { requestId: sent.requestId as string, fileId: sent.fileId as string } : undefined;
+        if (typeof key !== 'string' || !KEY.test(key) || typeof token !== 'string' || token.length > 100 || typeof requestId !== 'string' || !ID.test(requestId) || typeof question !== 'string' || (!again && !question.trim()) || question.length > 4000 || (email !== undefined && (typeof email !== 'string' || email.length > 254)) || !attached) {
             res.status(400).json({ error: 'Not a request' });
             return;
         }
         // Nothing of the chat goes unless the visitor ticked it
-        await answer(res, () => brick.handoff({ key, token, requestId, question, email: email ?? '', includeChat: includeChat === true, files: attached, ip: visitorAddress(req) }));
+        await answer(res, () => brick.handoff({ key, token, requestId, question, email: email ?? '', includeChat: includeChat === true, files: attached, ...(again ? { again } : {}), ip: visitorAddress(req) }));
     });
 }

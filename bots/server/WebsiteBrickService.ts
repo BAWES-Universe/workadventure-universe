@@ -15,7 +15,7 @@ import { hideSecrets } from './hideSecretsInChat';
 import { GUEST_REPLY_CEILING_MS } from './GuestBrickService';
 import { DELETE_IF_UNCHANGED, SET_AND_RENEW } from './ComputerEvidenceStore';
 import type { AdminApiService, WebsiteClaim, WebsiteDelivery, WebsiteTurnClaimed } from './AdminApiService';
-import { missedText, type AttachedFile, type ComputerSpoke } from './ComputerReports';
+import type { AttachedFile, ComputerSpoke } from './ComputerReports';
 
 /** What a visitor's bubble sends for one reply. */
 export interface WebsiteAsk {
@@ -36,6 +36,8 @@ export interface WebsiteHandoffAsk {
     email: string;
     includeChat: boolean;
     files: string[];
+    /** Only a file that did not reach the team, added once more: the send it was in, and which file. */
+    again?: { requestId: string; fileId: string };
     ip: string;
 }
 
@@ -99,6 +101,14 @@ type Unclosed = { turnId: string; result: ReplyResult };
  * `held` says the store surely took that, and `before` is the record it was written over, which may still be there.
  */
 type Waiting<T> = { at: number; value: T; text?: string; held?: boolean; before?: string };
+
+/** Said to the owner for files a visitor sent that will not reach their chat: the visitor's own chat asks for them again. */
+export function notThroughText(names: string[], lang: 'en' | 'ar' = 'en'): string {
+    const one = names.length === 1;
+    if (lang === 'ar') return `لم يصل ${names.join(' و')}. تطلب محادثتهم ${one ? 'إضافته' : 'إضافتها'} مرة أخرى.`;
+    const listed = one ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+    return `${listed} didn’t come through. Their chat asks them to add ${one ? 'it' : 'them'} again.`;
+}
 
 /** Sets one entry and drops the oldest past the bound. */
 function keepBounded<T>(map: Map<string, T>, key: string, value: T): void {
@@ -472,6 +482,8 @@ export class WebsiteBrickService {
     private async deliver(delivery: WebsiteDelivery): Promise<'received' | 'refused' | 'pending'> {
         let outcome: 'sent' | 'refused' | 'unsure';
         let eventId: string | undefined;
+        /** The files that will not get there on this send: the visitor's chat says which. */
+        let notThere: { id: string; why: 'too_big' | 'not_sent' }[] = [];
         if (!this.deps.say) outcome = 'refused';
         else {
             const there = delivery.files.length > 0 ? await this.arrivedFor(delivery.requestId) : new Set<string>();
@@ -497,13 +509,14 @@ export class WebsiteBrickService {
                 eventId = spoke.eventId;
                 // One that will never go is said once, so the owner knows something of the request is not there
                 if (outcome === 'sent' && missed.length > 0) {
-                    const noted = await this.deps.say(delivery.botId, delivery.matrixUserId, missedText(missed, false), `${delivery.transactionId}:missed`);
+                    notThere = missed.map((file) => ({ id: file.id, why: file.tooBig ? 'too_big' : 'not_sent' }));
+                    const noted = await this.deps.say(delivery.botId, delivery.matrixUserId, notThroughText(missed.map((file) => file.name), delivery.lang), `${delivery.transactionId}:missed`);
                     if (noted.ok === false && noted.reason === 'unsure') outcome = 'unsure';
                 }
             } else outcome = spoke.reason === 'unsure' ? 'unsure' : 'refused';
         }
         try {
-            await this.admin.reportWebsiteDelivery(delivery.requestId, { outcome, attempt: delivery.attempt, ...(eventId ? { eventId } : {}) });
+            await this.admin.reportWebsiteDelivery(delivery.requestId, { outcome, attempt: delivery.attempt, ...(eventId ? { eventId } : {}), ...(outcome === 'sent' && notThere.length > 0 ? { missed: notThere } : {}) });
         } catch (error) {
             console.warn('[WebsiteBrick] Could not tell Orbit what became of a request:', error instanceof Error ? error.message : error);
             // Not kept yet: asked again, the same message under the same id is the one already there

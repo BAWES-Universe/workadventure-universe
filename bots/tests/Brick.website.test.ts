@@ -443,7 +443,7 @@ describe('Talk to a person', () => {
         const say = vi.fn(async (..._args: Parameters<WebsiteSay>) => ({ ok: true as const, eventId: '$1', files: { attached: [], missed: [{ id: FILE, name: 'report.pdf', again: false }] } }));
         const { service } = make({ say });
         expect(await service.handoff(person())).toEqual({ status: 200, body: { state: 'received' } });
-        expect(say).toHaveBeenLastCalledWith('brick-1', '@owner:test', "I couldn't attach report.pdf here.", `${DELIVERY.transactionId}:missed`);
+        expect(say).toHaveBeenLastCalledWith('brick-1', '@owner:test', 'report.pdf didn’t come through. Their chat asks them to add it again.', `${DELIVERY.transactionId}:missed`);
         expect(say).toHaveBeenCalledTimes(2);
     });
 
@@ -529,5 +529,14 @@ describe('the public routes', () => {
         on = false;
         expect((await post('/reply', ask())).status).toBe(503);
         on = true;
+    });
+
+    it('says which file will not get there, to Orbit and to the owner', async () => {
+        const delivery = { ...DELIVERY, files: [{ id: 'f-1', name: 'order-list.pdf', type: 'application/pdf' }, { id: 'f-2', name: 'photo.png', type: 'image/png' }] };
+        const say = vi.fn(async (..._args: unknown[]) => (say.mock.calls.length === 1 ? { ok: true as const, eventId: '$1', files: { attached: ['f-1'], missed: [{ id: 'f-2', name: 'photo.png', again: false, tooBig: true }] } } : { ok: true as const, eventId: '$2' }));
+        const { service, admin } = make({ say: say as never, handoff: { handoff: { state: 'deliver', delivery } } });
+        expect(await service.handoff(person())).toEqual({ status: 200, body: { state: 'received' } });
+        expect(say.mock.calls[1][2]).toBe('photo.png didn’t come through. Their chat asks them to add it again.');
+        expect(admin.reportWebsiteDelivery).toHaveBeenCalledWith('req-00000001', { outcome: 'sent', attempt: DELIVERY.attempt, eventId: '$1', missed: [{ id: 'f-2', why: 'too_big' }] });
     });
 });

@@ -418,7 +418,7 @@ export interface AttachedFile {
 /** What happened to the files of one message: the ones in the chat, and the ones that did not go (`again`: it may go on a later try; `gone`: Orbit no longer keeps it). */
 export interface FilesAnswer {
     attached: string[];
-    missed: { id: string; name: string; again: boolean; gone?: boolean }[];
+    missed: { id: string; name: string; again: boolean; gone?: boolean; tooBig?: boolean }[];
 }
 
 /** Why a report can never reach the chat (the words Orbit keeps). `refused`: the chat server turned the message down for good. */
