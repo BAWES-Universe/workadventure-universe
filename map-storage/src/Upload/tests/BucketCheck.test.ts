@@ -109,6 +109,10 @@ describe("the startup bucket check", () => {
         expect(await update(files)).toMatchObject({ ifMatch: '"current"' });
         await files.writeStringAsFileIfAbsent("new.wam", "{}");
         expect(puts[puts.length - 1].ifNoneMatch).toBe("*");
+        // A map list that was not there when looked for is not written over one made since.
+        await files.writeStringAsFile("__cache.json", "{}", { absent: true });
+        expect(puts[puts.length - 1].ifNoneMatch).toBe("*");
+        await expect(files.writeStringAsFile("__cache.json", "{}", { absent: true })).rejects.toThrow();
     });
 
     it.each(["rejects If-Match", "no ETag", "ignores conditions"] as const)(

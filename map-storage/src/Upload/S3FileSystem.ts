@@ -545,7 +545,9 @@ export class S3FileSystem implements FileSystemInterface {
         if (room) await this.assertCanUpdate(virtualPath);
         // An old process flushing edits after a replacement must never fall back to an unconditional PUT.
         const condition = room || this.ifMatch ? version : undefined;
-        if (condition && !condition.etag) throw new Error("Cannot update a map without its S3 ETag");
+        if (condition && !condition.etag && !condition.absent) {
+            throw new Error("Cannot update a map without its S3 ETag");
+        }
         const written = await s3UploadConcurrencyLimit(() =>
             this.s3.send(
                 new PutObjectCommand({
@@ -553,6 +555,8 @@ export class S3FileSystem implements FileSystemInterface {
                     Key: virtualPath,
                     Body: content,
                     IfMatch: condition?.etag,
+                    // "Only if there is still none": another map-storage may have made it since it was looked for.
+                    IfNoneMatch: version?.absent && this.ifNoneMatch ? "*" : undefined,
                     ContentType: mime.getType(virtualPath) ?? undefined,
                 })
             )

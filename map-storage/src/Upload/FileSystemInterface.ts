@@ -3,7 +3,8 @@ import type { NextFunction, Response } from "express";
 import type * as unzipper from "unzipper";
 
 /** Opaque S3 validator for read-modify-write. Disk uses the in-process edit lock. */
-export type FileVersion = { etag?: string };
+// What a conditional write compares with: the version that was read, or that there was no file.
+export type FileVersion = { etag?: string; absent?: boolean };
 
 export interface FileSystemInterface {
     /** Report each deleted key, or no argument for a successfully removed disk tree. */

@@ -538,4 +538,68 @@ describe("a map list that two processes write", () => {
             unrepaired: ["room.wam"],
         });
     });
+
+    it("builds the list from the rooms again when it changed while they were read", async () => {
+        const store = shared();
+        let room = "old.tmj";
+        let raced = false;
+        const service = new MapListService(
+            {
+                ...store,
+                listFiles: () => Promise.resolve(["room.wam"]),
+                readFileAsString: (path: string, version?: FileVersion) => {
+                    if (!path.endsWith("room.wam")) return store.readFileAsString(path, version);
+                    const read = JSON.stringify({ ...wam, mapUrl: room });
+                    if (!raced) {
+                        raced = true;
+                        room = "newer.tmj";
+                        store.cache = JSON.stringify({
+                            version: WAMVersionHash,
+                            maps: { "room.wam": { mapUrl: room } },
+                        });
+                    }
+                    return Promise.resolve(read);
+                },
+            } as unknown as FileSystemInterface,
+            new WebHookService(undefined)
+        );
+
+        await service.generateCacheFile("host");
+
+        expect(JSON.parse(store.cache)).toMatchObject({ maps: { "room.wam": { mapUrl: "newer.tmj" } } });
+    });
+
+    it.each([
+        ["there is no list", new FileNotFoundError("none")],
+        ["the store fails to answer", new Error("503")],
+    ])("when %s, never writes over one another writer made", async (_case, failure) => {
+        const writeStringAsFile = vi.fn().mockResolvedValue(undefined);
+        const service = new MapListService(
+            {
+                listFiles: () => Promise.resolve([]),
+                readFileAsString: () => Promise.reject(failure),
+                writeStringAsFile,
+            } as unknown as FileSystemInterface,
+            new WebHookService(undefined)
+        );
+        const built = service.generateCacheFile("host");
+
+        if (failure instanceof FileNotFoundError) {
+            await built;
+            expect(writeStringAsFile.mock.calls[0][2]).toEqual({ absent: true });
+        } else {
+            await expect(built).rejects.toThrow("503");
+            expect(writeStringAsFile).not.toHaveBeenCalled();
+        }
+    });
+
+    it("does not let a delayed update put an older entry over a newer one", async () => {
+        const store = shared();
+        store.cache = JSON.stringify({ version: WAMVersionHash, maps: { "room.wam": { mapUrl: "new.tmj" } } });
+        const service = new MapListService(store as unknown as FileSystemInterface, new WebHookService(undefined));
+
+        await service.updateWAMFileInCache("host", "room.wam", { ...wam, mapUrl: "older.tmj" });
+
+        expect(JSON.parse(store.cache)).toMatchObject({ maps: { "room.wam": { mapUrl: "new.tmj" } } });
+    });
 });

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { MapsCacheSingleMapFormat } from "@workadventure/map-editor";
 import { MapsCacheFileFormat, WAMFileFormat } from "@workadventure/map-editor";
 import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
@@ -55,6 +56,12 @@ function cacheEntry(wam: WAMFileFormat): MapsCacheSingleMapFormat {
 // rebuilds from the files a list of a version it does not expect.
 const UNREPAIRED_VERSION = `${WAMVersionHash}-unrepaired`;
 
+function setEntry(list: MapsCacheFileFormat, path: string, entry: MapsCacheSingleMapFormat | undefined): void {
+    if (entry) list.maps[path] = entry;
+    else delete list.maps[path];
+    forgetUnrepaired(list, [path]);
+}
+
 function forgetUnrepaired(list: MapsCacheFileFormat, paths: string[]): void {
     const left = list.unrepaired?.filter((path) => !paths.includes(path));
     if (left?.length) list.unrepaired = left;
@@ -101,6 +108,49 @@ export class MapListService {
     }
 
     private async generateCacheFileNoLimit(domain: string): Promise<void> {
+        const cacheFilePath = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+        /* eslint-disable no-await-in-loop -- each attempt depends on what the last one found */
+        for (let attempt = 1; ; attempt++) {
+            // Looked at before the rooms are read: whatever another map-storage lists from now on refuses this write.
+            const { noted, version } = await this.readNotedNoLimit(cacheFilePath);
+            const built = await this.readAllRoomsNoLimit(domain);
+            const list = noted.length ? { ...built, version: UNREPAIRED_VERSION, unrepaired: noted } : built;
+            try {
+                await this.writeCacheFileNoLimit(domain, list, version.absent ? version : ifNamed(version));
+                break;
+            } catch (error) {
+                if (!isWriteConflict(error)) throw error;
+                if (attempt < 5) continue;
+                // Never left out of date: the next reader builds it again from the files.
+                await this.fileSystem.deleteFiles(cacheFilePath);
+                break;
+            }
+        }
+        /* eslint-enable no-await-in-loop */
+        if (ENABLE_WEB_HOOK) {
+            this.webHookService.callWebHook(domain, undefined, "update");
+        }
+    }
+
+    /** The repairs noted in the list that is about to be replaced, and the version of that list. */
+    private async readNotedNoLimit(cacheFilePath: string): Promise<{ noted: string[]; version: FileVersion }> {
+        const version: FileVersion = {};
+        let current: string;
+        try {
+            current = await this.fileSystem.readFileAsString(cacheFilePath, version);
+        } catch (error) {
+            // A store that fails to answer has not said there is no list.
+            if (!(error instanceof FileNotFoundError)) throw error;
+            return { noted: [], version: { absent: true } };
+        }
+        try {
+            return { noted: MapsCacheFileFormat.parse(JSON.parse(current)).unrepaired ?? [], version };
+        } catch {
+            return { noted: [], version };
+        }
+    }
+
+    private async readAllRoomsNoLimit(domain: string): Promise<MapsCacheFileFormat> {
         const files = await this.fileSystem.listFiles(mapPathUsingDomain("/", domain), ".wam");
 
         const wamFiles: MapsCacheFileFormat = {
@@ -136,34 +186,7 @@ export class MapListService {
             }
         }
 
-        await this.replaceCacheFileNoLimit(domain, wamFiles);
-        if (ENABLE_WEB_HOOK) {
-            this.webHookService.callWebHook(domain, undefined, "update");
-        }
-    }
-
-    /** Writes a list built from the files, keeping the repairs another map-storage noted in the one it replaces. */
-    private async replaceCacheFileNoLimit(domain: string, built: MapsCacheFileFormat): Promise<void> {
-        const cacheFilePath = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
-        /* eslint-disable no-await-in-loop -- each attempt depends on what the last one found */
-        for (let attempt = 1; ; attempt++) {
-            const version: FileVersion = {};
-            let noted: string[] = [];
-            try {
-                const current = await this.fileSystem.readFileAsString(cacheFilePath, version);
-                noted = MapsCacheFileFormat.parse(JSON.parse(current)).unrepaired ?? [];
-            } catch {
-                // No list, or one that cannot be read: there is nothing to keep.
-            }
-            const list = noted.length ? { ...built, version: UNREPAIRED_VERSION, unrepaired: noted } : built;
-            try {
-                await this.writeCacheFileNoLimit(domain, list, ifNamed(version));
-                return;
-            } catch (error) {
-                if (attempt >= 3 || !isWriteConflict(error)) throw error;
-            }
-        }
-        /* eslint-enable no-await-in-loop */
+        return wamFiles;
     }
 
     private async readWamFile(
@@ -298,13 +321,13 @@ export class MapListService {
     /** Changes one thing in the list, and keeps what another map-storage wrote there in the meantime. */
     private async changeCacheFileNoLimit(
         domain: string,
-        change: (list: MapsCacheFileFormat, retried: boolean) => void | Promise<void>
+        change: (list: MapsCacheFileFormat, retried: boolean, shared: boolean) => void | Promise<void>
     ): Promise<void> {
         /* eslint-disable no-await-in-loop -- each attempt depends on what the last one found */
         for (let attempt = 1; ; attempt++) {
             const version: FileVersion = {};
             const list = await this.readCacheFileNoLimit(domain, version);
-            await change(list, attempt > 1);
+            await change(list, attempt > 1, version.etag !== undefined);
             try {
                 await this.writeCacheFileNoLimit(domain, list, ifNamed(version));
                 return;
@@ -343,15 +366,16 @@ export class MapListService {
         path: string,
         wanted: MapsCacheSingleMapFormat | undefined
     ): Promise<boolean> {
-        let entry = wanted;
-        await this.changeCacheFileNoLimit(domain, async (list, retried) => {
-            // Another writer got there first: this change can be older than what they listed. Look at the room.
-            if (retried) entry = await this.readRepairEntry(path, domain);
-            if (entry) list.maps[path] = entry;
-            else delete list.maps[path];
-            forgetUnrepaired(list, [path]);
+        let listed: MapsCacheSingleMapFormat | undefined;
+        await this.changeCacheFileNoLimit(domain, async (list, retried, shared) => {
+            // Another writer of a shared store can have listed something newer than this change holds: where they
+            // differ, look at the room itself.
+            const listedOtherwise = list.maps[path] !== undefined && !isDeepStrictEqual(list.maps[path], wanted);
+            const entry = retried || (shared && listedOtherwise) ? await this.readRepairEntry(path, domain) : wanted;
+            setEntry(list, path, entry);
+            listed = entry;
         });
-        return entry !== undefined;
+        return listed !== undefined;
     }
 
     private async readRepairEntry(path: string, domain: string): Promise<MapsCacheSingleMapFormat | undefined> {
@@ -445,21 +469,25 @@ export class MapListService {
             if (nbTry === 0) {
                 console.info(`[${new Date().toISOString()}] Trying to regenerate the cache file`);
                 // The file does not exist. Let's generate it
-                await this.generateCacheFileNoLimit(domain);
+                await this.generateCacheFileNoLimit(domain).catch((error: unknown) => {
+                    this.reportUnreadableList(domain, error);
+                    throw error;
+                });
                 return this.readCacheFileNoLimit(domain, version, nbTry + 1);
             }
-            console.error(
-                `[${new Date().toISOString()}] Error while trying to read a cache file for domain ${domain}:`,
-                e
-            );
-            Sentry.captureException(
-                new Error(`Error while trying to read a cache file for domain ${domain}: ${describeCaught(e)}`, {
-                    cause: e,
-                }),
-                { extra: { domain } }
-            );
+            this.reportUnreadableList(domain, e);
             throw e;
         }
+    }
+
+    private reportUnreadableList(domain: string, e: unknown): void {
+        console.error(`[${new Date().toISOString()}] Error while trying to read a cache file for domain ${domain}:`, e);
+        Sentry.captureException(
+            new Error(`Error while trying to read a cache file for domain ${domain}: ${describeCaught(e)}`, {
+                cause: e,
+            }),
+            { extra: { domain } }
+        );
     }
 
     private async writeCacheFileNoLimit(
