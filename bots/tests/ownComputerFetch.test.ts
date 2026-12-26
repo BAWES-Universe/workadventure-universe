@@ -43,6 +43,8 @@ describe("parsePublicHttpsUrl", () => {
         expect(parsePublicHttpsUrl("https://lm.example.com/v1/chat/completions").hostname).toBe("lm.example.com");
         expect(parsePublicHttpsUrl("https://random-words.trycloudflare.com:8443/v1/models").port).toBe("8443");
         expect(parsePublicHttpsUrl("https://nim.example.com/v1/chat/completions/").pathname).toBe("/v1/chat/completions/");
+        // Claude's own path, for a Claude key with a typed or unsaved address
+        expect(parsePublicHttpsUrl("https://api.anthropic.com/v1/messages").pathname).toBe("/v1/messages");
     });
     it.each([
         ["http://lm.example.com/v1/models", "not-https"],

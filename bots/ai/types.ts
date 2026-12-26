@@ -251,6 +251,8 @@ export interface AIResponse {
     usage?: AIUsageDetail;
     latency: number;
     error?: boolean;
+    /** A failed call the provider did answer: it may have been billed, so it is never priced as free. */
+    costUnknown?: boolean;
     truncated?: boolean; // true when the provider hit finish_reason='length' (max_tokens cap)
 }
 

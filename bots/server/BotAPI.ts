@@ -18,6 +18,8 @@ import { helloSourceOf, typedVoiceName, type HelloSource, type VoiceHello } from
 import { buildVoiceHello } from '../voice/VoiceHelloWiring';
 import { LoadMeter } from '../services/filereading/LoadMeter';
 import { GuestBrickService, GUEST_FILES_MAX, isGuestBrickId, readCarriedLines, readCarriedPart } from './GuestBrickService';
+import { registerWebsiteBrickRoutes } from './websiteBrickRoutes';
+import type { WebsiteBrickService } from './WebsiteBrickService';
 import { buildCarryCopy, buildGuestBrickMedia, CarryNotNowError, copyCarriedMedia, type CarryCopy } from './GuestBrickMedia';
 import type { CarriedPart, GuestChatNote } from '../matrix/MatrixDmBridge';
 
@@ -297,6 +299,8 @@ export interface BotAPIOptions {
     carryCopy?: (guestId: string, userUuid: string) => CarryCopy | null;
     /** What answers a guest in their Brick (game #1997). Left out, it is built from the bot server's own parts the first time it is asked for; null: off. */
     guestBrick?: GuestBrickService | null;
+    /** What answers visitors of a Brick on its owner's own website. Left out or null: off. */
+    websiteBrick?: WebsiteBrickService | null;
     /** "Hear this voice say hello" on the bot page (#1852). Left out, it is built from the bot server's own parts the first time it is asked for; null: not available. */
     voiceHello?: VoiceHello | null;
 }
@@ -350,6 +354,7 @@ export class BotAPI {
     private voiceHelloOption: BotAPIOptions['voiceHello'];
     private guestBrickOption: BotAPIOptions['guestBrick'];
     private carryCopyOption: BotAPIOptions['carryCopy'];
+    private websiteBrick: WebsiteBrickService | null;
 
     constructor(
         botManager: BotManager,
@@ -373,6 +378,7 @@ export class BotAPI {
         this.voiceHelloOption = options.voiceHello;
         this.guestBrickOption = options.guestBrick;
         this.carryCopyOption = options.carryCopy;
+        this.websiteBrick = options.websiteBrick ?? null;
 
         // Routers with their own auth and body limits (the Matrix application service) go before the shared parser.
         for (const router of preRouters) {
@@ -1116,6 +1122,8 @@ export class BotAPI {
                 res.status(500).json({ error: 'Could not find the chat' });
             }
         });
+
+        registerWebsiteBrickRoutes(this.app, () => this.websiteBrick);
 
         // The Brick for guests answers a guest who writes to it (game #1997). The guest is the one the game token names, never
         // one the request names, and only a guest's own id counts: a member has their own Brick. The chat lives on the

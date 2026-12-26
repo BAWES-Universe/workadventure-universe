@@ -179,6 +179,22 @@ describe("AnthropicProvider", () => {
             ]);
         });
 
+        it("sends a picture carried inline as its bytes, which a url source cannot take", async () => {
+            await drain(new AnthropicProvider().generateStream("s", "hi", config(), undefined, undefined, ["data:image/png;base64,iVBORw0KGgo="]));
+            expect(sentBody(fetchMock).messages[0].content[0]).toEqual({ type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } });
+        });
+
+        it("never prices an answered call whose body was lost as free, for either provider", async () => {
+            const lost = async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => Promise.reject(new TypeError("terminated")) });
+            fetchMock.mockImplementation(lost);
+            expect(await new AnthropicProvider().generate("s", "hi", config())).toMatchObject({ error: true, costUnknown: true });
+            const openai = config({ type: "openai", endpoint: "https://api.openai.com/v1", model: "gpt-5" });
+            expect(await new OpenAIProvider().generate("s", "hi", openai)).toMatchObject({ error: true, costUnknown: true });
+            // Refused before it was answered: nothing was billed
+            fetchMock.mockImplementation(async () => ({ ok: false, status: 400, headers: new Headers(), text: async () => "no" }));
+            expect((await new AnthropicProvider().generate("s", "hi", config())).costUnknown).toBeUndefined();
+        });
+
         it("keeps a plain string for a model forced to text-only, and when there are no images", async () => {
             await drain(new AnthropicProvider().generateStream("s", "hi", config({ supportsVision: false }), undefined, undefined, ["https://x.test/a.png"]));
             expect(sentBody(fetchMock).messages[0].content).toBe("hi");
