@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
+import { reasonOf } from './redactAxiosErrors';
 import { reviewAnswerOf, type ReviewAnswer } from '../ai/FileReviewTypes';
 import * as Sentry from '@sentry/node';
 import { parseForgetNotice, parseItemForgets, type ItemForgetHandler, type MemoryForgetHandler } from '../memory/ForgetNotice';
@@ -1137,7 +1138,7 @@ export class AdminApiService {
             console.error('[AdminApiService] Error saving bot configuration:', error);
             if ((process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') && axios.isAxiosError(error) && error.response) {
                 console.error('[AdminApiService] Response status:', error.response.status);
-                console.error('[AdminApiService] Response data:', error.response.data);
+                console.error('[AdminApiService] Response reason:', reasonOf(error.response.data));
             }
             captureException(error);
             throw error;
@@ -3721,7 +3722,7 @@ export class AdminApiService {
             console.error('[AdminApiService] Error tracking AI usage:', error);
             if (error.response) {
                 console.error('[AdminApiService] Error response status:', error.response.status);
-                console.error('[AdminApiService] Error response data:', error.response.data);
+                console.error('[AdminApiService] Error response reason:', reasonOf(error.response.data));
             } else if (error.message) {
                 console.error('[AdminApiService] Error message:', error.message);
             }
@@ -3802,7 +3803,7 @@ export class AdminApiService {
             console.error('[AdminApiService] Error saving bot metrics:', error);
             if (error.response) {
                 console.error('[AdminApiService] Error response status:', error.response.status);
-                console.error('[AdminApiService] Error response data:', error.response.data);
+                console.error('[AdminApiService] Error response reason:', reasonOf(error.response.data));
             }
         }
     }
@@ -3864,7 +3865,7 @@ export class AdminApiService {
             console.error('[AdminApiService] Error saving test results:', error);
             if (error.response) {
                 console.error('[AdminApiService] Error response status:', error.response.status);
-                console.error('[AdminApiService] Error response data:', error.response.data);
+                console.error('[AdminApiService] Error response reason:', reasonOf(error.response.data));
             }
         }
     }
