@@ -142,7 +142,8 @@ function mergeEntries(chatUserList: PartialAnyKindOfUser[]): AnyKindOfUser {
             onACall: user.onACall || acc.onACall,
             pictureStore: user.pictureStore || acc.pictureStore,
             roomName: user.roomName || acc.roomName,
-            playUri: user.playUri || acc.playUri,
+            // Empty is someone in a room kept from you: still in Universe, so it must not turn into "no room"
+            playUri: user.playUri ?? acc.playUri,
             isAdmin: user.isAdmin || acc.isAdmin,
             isMember: user.isMember || acc.isMember,
             roles: user.roles?.length ? user.roles : acc.roles,

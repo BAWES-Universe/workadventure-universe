@@ -66,6 +66,7 @@ import {
 } from "../../Bots/BotMood";
 import { isVoiceBotUser, voiceBotCount } from "../../Bots/TwoVoiceBots";
 import { gameManager } from "../../../Phaser/Game/GameManager";
+import { scriptSenderId } from "../../../Space/Utils/SpaceUserIds";
 import { availabilityStatusStore, requestedCameraState, requestedMicrophoneState } from "../../../Stores/MediaStore";
 import { localUserStore } from "../../../Connection/LocalUserStore";
 import { MessageNotification } from "../../../Notification/MessageNotification";
@@ -1017,7 +1018,11 @@ export class ProximityChatRoom implements ChatRoom {
         // Send bubble message to WorkAdventure scripting API (text only)
         if (messageType === "proximity") {
             try {
-                iframeListener.sendUserInputChat(message, senderUserId);
+                const roomUrl = gameManager.tryGetCurrentGameScene()?.roomUrl;
+                iframeListener.sendUserInputChat(
+                    message,
+                    roomUrl ? scriptSenderId(senderUserId, this._spaceUserId, roomUrl) : senderUserId
+                );
             } catch (e) {
                 console.error("Error while sending message to WorkAdventure scripting API", e);
             }

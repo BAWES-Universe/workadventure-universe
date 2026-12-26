@@ -1,3 +1,4 @@
+import { Metadata } from "@grpc/grpc-js";
 import Jwt from "jsonwebtoken";
 import Debug from "debug";
 import type {
@@ -61,6 +62,7 @@ import type { WebSocket } from "uWebSockets.js";
 import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
 import { hasPermission, Permission } from "@workadventure/shared-utils/src/Permissions/permissions";
 import { isCallSpaceName } from "@workadventure/shared-utils/src/Space/callSpaceName";
+import { roomVerdicts } from "../models/RoomVerdicts";
 import { PusherRoom } from "../models/PusherRoom";
 import type { SocketData, BackConnection } from "../models/Websocket/SocketData";
 
@@ -80,6 +82,7 @@ import type { UpgradeFailedData } from "../controllers/IoSocketController";
 import { eventProcessor } from "../models/eventProcessorInit";
 import { forgetSpeakInvitation, setMegaphoneSettings } from "../models/MegaphoneRights";
 import { onlyForOfBotsOnly } from "../models/SpaceToFrontDispatcher";
+import { spaceUserIdOf } from "./SpaceUserId";
 import { areaSpacesToLeave } from "./AreaSpaceEviction";
 import { emitInBatch } from "./IoSocketHelpers";
 import { probeEmbeddableWebsite } from "./EmbeddableWebsiteProbe";
@@ -111,6 +114,9 @@ import {
 
 const debug = Debug("socket");
 
+/** How long a back has to say it did what was asked, before the call is reported as not done. */
+const BACK_ANSWERS_MS = 3000;
+
 export type AdminSocket = WebSocket<AdminSocketData>;
 export type Socket = WebSocket<SocketData>;
 export type SocketUpgradeFailed = WebSocket<UpgradeFailedData>;
@@ -137,7 +143,7 @@ export class SocketManager implements ZoneEventListener {
 
     public readonly friendsPresence = new FriendsPresence<Socket>({
         send: (socket, friendsUpdateMessage) => this.sendFriendsUpdate(socket, friendsUpdateMessage),
-        lookupPlaces: (playUris) => friendsService.getPlaces(playUris),
+        lookupPlaces: (playUris, viewerUuid) => friendsService.getPlaces(playUris, viewerUuid),
     });
     public readonly friendsRings = new FriendsRings<Socket>({
         send: (socket, friendsUpdateMessage) => this.sendFriendsUpdate(socket, friendsUpdateMessage),
@@ -145,7 +151,7 @@ export class SocketManager implements ZoneEventListener {
         statusOf: (userUuid) => this.friendsPresence.reachableStatusOf(userUuid),
         getRelationship: (userUuid, targetUuid) => friendsService.getRelationship(userUuid, targetUuid),
         getSettings: (userUuid) => friendsService.getSettings(userUuid),
-        lookupPlace: (playUri) => this.friendsPresence.placeOf(playUri),
+        lookupPlace: (playUri, viewerUuid) => this.friendsPresence.placeOf(playUri, viewerUuid),
     });
     private readonly friendActionLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
     /** Of its own: the game sends a person's saved Blocks on every load, which must not use up their friend actions. */
@@ -154,6 +160,10 @@ export class SocketManager implements ZoneEventListener {
     private readonly ringLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
 
     constructor(private _spaceConnection = new SpaceConnection()) {
+        roomVerdicts.lookup = async (viewerUuid, playUri) => {
+            const place = (await friendsService.getPlaces([playUri], viewerUuid))[playUri];
+            return !!place && !place.restricted;
+        };
         clientEventsEmitter.registerToClientJoin((clientUUid: string, roomId: string) => {
             gaugeManager.incNbClientPerRoomGauge(roomId);
         });
@@ -336,8 +346,11 @@ export class SocketManager implements ZoneEventListener {
                     switch (message.message.$case) {
                         case "roomJoinedMessage": {
                             socketData.userId = message.message.roomJoinedMessage.currentUserId;
-                            socketData.spaceUserId =
-                                socketData.roomId + "_" + message.message.roomJoinedMessage.currentUserId;
+                            socketData.spaceUserId = spaceUserIdOf(
+                                socketData.roomId,
+                                message.message.roomJoinedMessage.currentUserId
+                            );
+                            message.message.roomJoinedMessage.spaceUserId = socketData.spaceUserId;
                             // The browser gets the same settings the pusher keeps, so it never leaves a space the pusher allows
                             message.message.roomJoinedMessage.megaphoneSettings = withAreaSpaceRights(
                                 message.message.roomJoinedMessage.megaphoneSettings
@@ -351,6 +364,12 @@ export class SocketManager implements ZoneEventListener {
                             // If this is the first message sent, send back the viewport.
                             this.handleViewport(client, viewport);
                             break;
+                        }
+                        case "roomRuleMessage": {
+                            const { openTo, roomPrivate, held } = message.message.roomRuleMessage;
+                            this.applyRoomRule(client, openTo, roomPrivate, held);
+                            // The room's rule is the pusher's own business
+                            return;
                         }
                         case "refreshRoomMessage": {
                             const refreshMessage = message.message.refreshRoomMessage;
@@ -984,6 +1003,7 @@ export class SocketManager implements ZoneEventListener {
             roomId,
             recipientUuid: userUuid,
             type,
+            errorScreen: undefined,
         };
         backConnection.ban(banMessage, (error: unknown) => {
             if (error !== null) {
@@ -991,6 +1011,63 @@ export class SocketManager implements ZoneEventListener {
                 console.error("Error while sending admin message", error);
             }
         });
+    }
+
+    /**
+     * Sends a player out of a room they may no longer be in, to the screen given (the admin words it). The back closes
+     * their connection there, so the game does not come back on its own.
+     */
+    public async emitTurnAway(userUuid: string, errorScreen: ErrorScreenMessage, roomId: string): Promise<void> {
+        const backConnection = await apiClientRepository.getClient(roomId, GRPC_MAX_MESSAGE_SIZE);
+        await new Promise<void>((resolve, reject) => {
+            backConnection.ban(
+                { message: "", roomId, recipientUuid: userUuid, type: "turnAway", errorScreen },
+                new Metadata(),
+                { deadline: Date.now() + BACK_ANSWERS_MS },
+                (error: Error | null) => (error !== null ? reject(error) : resolve())
+            );
+        });
+    }
+
+    /**
+     * A room's "Who can enter" changed: its back server tells the pusher of everybody inside. `openTo` is the role
+     * keys that open the room, joined by commas; empty when it is not kept to chosen roles.
+     */
+    public async emitRoomRule(roomId: string, openTo: string, roomPrivate?: boolean): Promise<void> {
+        const backConnection = await apiClientRepository.getClient(roomId, GRPC_MAX_MESSAGE_SIZE);
+        await new Promise<void>((resolve, reject) => {
+            backConnection.setRoomRule(
+                { roomId, openTo, roomPrivate },
+                new Metadata(),
+                { deadline: Date.now() + BACK_ANSWERS_MS },
+                (error: Error | null) => (error !== null ? reject(error) : resolve())
+            );
+        });
+    }
+
+    /** From now on this person is shown to others as their room's new rule says. */
+    public applyRoomRule(client: Socket, openTo: string, roomPrivate?: boolean, held?: boolean): void {
+        const socketData = client.getUserData();
+        if (roomPrivate !== undefined) socketData.roomPrivate = roomPrivate;
+        // A replayed rule that leaves the room private and lists nobody lifts nothing: it may be older than what their
+        // door said. So may one that does not say whether it is private. A rule told now is taken as it is, as when a
+        // room of chosen roles opens to every member of a private world.
+        const keeps = (held || roomPrivate === undefined) && socketData.roomPrivate;
+        const rule = openTo || (keeps ? socketData.roomOpenTo ?? "" : "");
+        socketData.roomOpenTo = rule;
+        this.friendsPresence.updateRoomRule(client);
+        for (const spaceName of socketData.spaces) {
+            try {
+                const space = this.spaces.get(spaceName);
+                // The copy a reconnection to the back would send again
+                const mine = space instanceof Space ? space._localConnectedUserWithSpaceUser.get(client) : undefined;
+                if (mine) mine.roomOpenTo = rule;
+                space?.forwarder.updateUser({ spaceUserId: socketData.spaceUserId, roomOpenTo: rule }, ["roomOpenTo"]);
+            } catch (e) {
+                // Still joining: it reads the new rule as it gets there
+                console.warn("SocketManager => applyRoomRule => could not update one space", e);
+            }
+        }
     }
 
     public onUserEnters(user: UserDescriptor, listener: Socket): void {
@@ -1534,7 +1611,7 @@ export class SocketManager implements ZoneEventListener {
                 .withoutUnlinked(load, userUuid, list.friends)
                 .map((friend) => ({ uuid: friend.uuid, shareLocation: friend.shareLocation }));
             this.friendsPresence.watch(client, watches);
-            const presences = await this.friendsPresence.presencesOf(watches);
+            const presences = await this.friendsPresence.presencesOf(watches, userUuid);
             // Looking up room names takes a moment: someone may have been blocked or removed meanwhile.
             const friends = this.friendsPresence.withoutUnlinked(load, userUuid, list.friends);
             return {

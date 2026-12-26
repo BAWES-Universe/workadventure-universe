@@ -1,5 +1,6 @@
 import type { FriendPresence, FriendSession, FriendsUpdateMessage } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
+import { PRIVATE_ROOM_NAME } from "../models/RoomPrivacy";
 import type { SocketData } from "../models/Websocket/SocketData";
 import type { FriendPlace } from "./FriendsService";
 import { FRIEND_PLACES_MAX_URIS } from "./FriendsService";
@@ -10,6 +11,8 @@ type FriendsSocketData = Pick<
     | "isLogged"
     | "roomId"
     | "roomName"
+    | "roomOpenTo"
+    | "roomPrivate"
     | "availabilityStatus"
     | "disconnecting"
     | "tags"
@@ -22,14 +25,19 @@ export interface FriendsSocket {
 
 export interface FriendsPresenceDependencies<S extends FriendsSocket> {
     send(socket: S, message: FriendsUpdateMessage): void;
-    /** Display names of rooms (at most FRIEND_PLACES_MAX_URIS per call). May reject. */
-    lookupPlaces(playUris: string[]): Promise<Record<string, FriendPlace | null>>;
+    /**
+     * Display names of rooms (at most FRIEND_PLACES_MAX_URIS per call), as `viewerUuid` may be told them when somebody
+     * is named. May reject.
+     */
+    lookupPlaces(playUris: string[], viewerUuid?: string): Promise<Record<string, FriendPlace | null>>;
     now?: () => number;
     /** How long changes of one user are gathered before their watchers are told. */
     coalesceMs?: number;
     placesTtlMs?: number;
     /** How long a failed places lookup is not retried. */
     placesFailureTtlMs?: number;
+    /** How long an answer about a room kept to chosen roles is used: who may be told it changes with roles. */
+    placesPrivateTtlMs?: number;
     /** How long a presence push waits for room names before sending what it has. */
     placesTimeoutMs?: number;
 }
@@ -43,6 +51,13 @@ export interface FriendWatch {
 export interface PresenceSession {
     playUri: string;
     roomName: string;
+    /**
+     * The room is kept from people Orbit has not said may be told: open to chosen roles only, or private, as the door
+     * said when this tab came in (or the room's rule since).
+     */
+    restricted?: boolean;
+    /** The number of the last room rule told for this session. */
+    ruleTold?: number;
     availabilityStatus: AvailabilityStatus;
     joinedAt: number;
     /** The Woka's layer images, as the player wears it in this tab. */
@@ -90,6 +105,7 @@ const ROOM_NAME_MAX_LENGTH = 80;
 const DEFAULT_COALESCE_MS = 500;
 const DEFAULT_PLACES_TTL_MS = 10 * 60 * 1000;
 const DEFAULT_PLACES_FAILURE_TTL_MS = 30 * 1000;
+const DEFAULT_PLACES_PRIVATE_TTL_MS = 30 * 1000;
 const DEFAULT_PLACES_TIMEOUT_MS = 3000;
 const PLACES_CACHE_SWEEP_SIZE = 5000;
 
@@ -139,7 +155,9 @@ export function cleanRoomName(roomName: string): string {
 export function computePresence(
     sessions: PresenceSession[],
     shareLocation: boolean,
-    places: ReadonlyMap<string, FriendPlace | null>
+    places: ReadonlyMap<string, FriendPlace | null>,
+    // Rooms kept to chosen roles that the person shown this may be told
+    allowed?: ReadonlyMap<string, FriendPlace>
 ): FriendPresence {
     const online = sessions.length > 0;
     const availabilityStatus = mostAvailableStatus(sessions.map((session) => session.availabilityStatus));
@@ -153,12 +171,17 @@ export function computePresence(
         sessions: [...sessions]
             .sort((a, b) => b.joinedAt - a.joinedAt)
             .map((session): FriendSession => {
-                const place = places.get(session.playUri);
+                const mine = allowed?.get(session.playUri);
+                const place = mine ?? places.get(session.playUri);
+                // Kept from the person shown this unless Orbit said they may be told: a lookup that failed, or has
+                // not caught up with the friend's room, hides it too
+                const kept = !mine && (!!session.restricted || !!place?.restricted);
                 return {
-                    playUri: session.playUri,
+                    // No address to open for a room kept from them
+                    playUri: kept ? "" : session.playUri,
                     universeName: place?.universe ?? "",
                     worldName: place?.world ?? "",
-                    roomName: place?.room || session.roomName,
+                    roomName: kept ? PRIVATE_ROOM_NAME : place?.room || session.roomName,
                     availabilityStatus: session.availabilityStatus,
                 };
             }),
@@ -187,17 +210,20 @@ export class FriendsPresence<S extends FriendsSocket> {
     // socket => where a guest or a bot is: counted per room, never named
     private readonly visitors = new Map<S, { playUri: string; bot: boolean }>();
     private readonly places = new Map<string, { place: FriendPlace | null; expiresAt: number }>();
-    private readonly placesInFlight = new Map<string, Promise<void>>();
+    private readonly placesInFlight = new Map<string, { done: Promise<void> }>();
     // A friends list loaded before a block or a removal still has that person in it. Loads and unlinks are numbered on
     // one clock, so a load can tell it began before an unlink. Unlinks are only remembered while such a load runs.
     private clock = 0;
     private readonly listLoadsRunning = new Set<number>();
+    // Room rules told so far, so whoever waited on Orbit can tell that one came meanwhile
+    private rulesTold = 0;
     private readonly unlinkedAt = new Map<string, number>();
 
     private readonly now: () => number;
     private readonly coalesceMs: number;
     private readonly placesTtlMs: number;
     private readonly placesFailureTtlMs: number;
+    private readonly placesPrivateTtlMs: number;
     private readonly placesTimeoutMs: number;
 
     constructor(private readonly deps: FriendsPresenceDependencies<S>) {
@@ -205,6 +231,7 @@ export class FriendsPresence<S extends FriendsSocket> {
         this.coalesceMs = deps.coalesceMs ?? DEFAULT_COALESCE_MS;
         this.placesTtlMs = deps.placesTtlMs ?? DEFAULT_PLACES_TTL_MS;
         this.placesFailureTtlMs = deps.placesFailureTtlMs ?? DEFAULT_PLACES_FAILURE_TTL_MS;
+        this.placesPrivateTtlMs = deps.placesPrivateTtlMs ?? DEFAULT_PLACES_PRIVATE_TTL_MS;
         this.placesTimeoutMs = deps.placesTimeoutMs ?? DEFAULT_PLACES_TIMEOUT_MS;
     }
 
@@ -234,6 +261,7 @@ export class FriendsPresence<S extends FriendsSocket> {
         userSessions.set(socket, {
             playUri: data.roomId,
             roomName: cleanRoomName(data.roomName),
+            restricted: !!data.roomOpenTo || !!data.roomPrivate,
             availabilityStatus: data.availabilityStatus,
             joinedAt: this.now(),
             woka: data.characterTextures.map((texture) => texture.url).filter(Boolean),
@@ -274,6 +302,26 @@ export class FriendsPresence<S extends FriendsSocket> {
             return;
         }
         session.availabilityStatus = availabilityStatus;
+        this.schedulePush(userUuid);
+    }
+
+    /** The rule of the room this tab is in changed: forget what was answered about it and tell the watchers. */
+    updateRoomRule(socket: S): void {
+        const { userUuid, roomOpenTo, roomPrivate } = socket.getUserData();
+        const session = this.sessions.get(userUuid)?.get(socket);
+        if (!session) {
+            return;
+        }
+        session.restricted = !!roomOpenTo || !!roomPrivate;
+        session.ruleTold = ++this.rulesTold;
+        // An answer already on its way is about the old rule: it is not kept, and the next push asks again
+        for (const answers of [this.places, this.placesInFlight]) {
+            for (const key of answers.keys()) {
+                if (key === session.playUri || key.endsWith(` ${session.playUri}`)) {
+                    answers.delete(key);
+                }
+            }
+        }
         this.schedulePush(userUuid);
     }
 
@@ -404,21 +452,32 @@ export class FriendsPresence<S extends FriendsSocket> {
         ]);
     }
 
-    /** Display names of one room, from the cache or Orbit; null when unknown or the lookup failed. */
-    async placeOf(playUri: string): Promise<FriendPlace | null> {
-        return (await this.resolvePlaces([playUri])).get(playUri) ?? null;
+    /**
+     * Display names of one room as `viewerUuid` may be told them, from the cache or Orbit; null when unknown or the
+     * lookup failed.
+     */
+    async placeOf(playUri: string, viewerUuid?: string): Promise<FriendPlace | null> {
+        return (await this.resolvePlaces([playUri], viewerUuid)).get(playUri) ?? null;
     }
 
-    /** The current presence of each friend, for a friends list. */
-    async presencesOf(friends: FriendWatch[]): Promise<Map<string, FriendPresence>> {
-        const playUris = friends
-            .filter((friend) => friend.shareLocation)
-            .flatMap((friend) => this.sessionsOf(friend.uuid).map((session) => session.playUri));
-        const places = await this.resolvePlaces(playUris);
+    /** The current presence of each friend, for the friends list of `viewerUuid`. */
+    async presencesOf(friends: FriendWatch[], viewerUuid?: string): Promise<Map<string, FriendPresence>> {
+        const shared = () =>
+            friends.filter((friend) => friend.shareLocation).flatMap((friend) => this.sessionsOf(friend.uuid));
+        const playUris = () => shared().map((session) => session.playUri);
+        const rulesAtStart = this.rulesTold;
+        const asked = await this.resolvePlaces(playUris());
+        const allowed = viewerUuid ? await this.placesAllowedTo(viewerUuid, shared(), asked) : undefined;
+        // Somebody may have changed rooms while that was asked
+        const places = allowed ? await this.resolvePlaces(playUris()) : asked;
+        // A room whose rule was told while we waited is named to nobody by the old answer; a push follows
+        for (const session of shared()) {
+            if ((session.ruleTold ?? 0) > rulesAtStart) allowed?.delete(session.playUri);
+        }
         return new Map(
             friends.map((friend) => [
                 friend.uuid,
-                computePresence(this.sessionsOf(friend.uuid), friend.shareLocation, places),
+                computePresence(this.sessionsOf(friend.uuid), friend.shareLocation, places, allowed),
             ])
         );
     }
@@ -468,7 +527,8 @@ export class FriendsPresence<S extends FriendsSocket> {
         if (!watchersBefore || watchersBefore.size === 0) {
             return;
         }
-        let places = await this.placesFor(userUuid, watchersBefore, new Map());
+        const rulesAtStart = this.rulesTold;
+        const before = await this.placesFor(userUuid, watchersBefore, new Map());
 
         // Sessions and watchers may have changed while the names were looked up: use the latest,
         // and look up the names a new session or a newly added watcher who sees places still needs.
@@ -476,19 +536,44 @@ export class FriendsPresence<S extends FriendsSocket> {
         if (!userWatchers) {
             return;
         }
-        places = await this.placesFor(userUuid, userWatchers, places);
+        const places = await this.placesFor(userUuid, userWatchers, before);
+        // A room open to chosen roles only is named to those who may go in: each watcher who sees places is asked for
+        const allowed = new Map<string, Map<string, FriendPlace>>();
+        const current = this.sessionsOf(userUuid);
+        if (current.some((session) => session.restricted || places.get(session.playUri)?.restricted)) {
+            await Promise.all(
+                [...userWatchers]
+                    .filter(([, watch]) => watch.shareLocation)
+                    .map(async ([socket]) => {
+                        const viewerUuid = socket.getUserData().userUuid;
+                        const mine = await this.placesAllowedTo(viewerUuid, current, places);
+                        if (mine) allowed.set(viewerUuid, mine);
+                    })
+            );
+            // A room change while that was asked: start over, so no address goes out before its room is known
+            if (this.sessionsOf(userUuid).some((session) => !places.has(session.playUri))) {
+                this.schedulePush(userUuid);
+                return;
+            }
+        }
         const sessions = this.sessionsOf(userUuid);
+        // A rule told while we waited: these answers are about the old one, and its push is already set
+        if (sessions.some((session) => (session.ruleTold ?? 0) > rulesAtStart)) {
+            return;
+        }
         const visible = computePresence(sessions, true, places);
         const hidden = computePresence(sessions, false, places);
         for (const [socket, watch] of userWatchers) {
             if (socket.getUserData().disconnecting) {
                 continue;
             }
+            const mine = allowed.get(socket.getUserData().userUuid);
+            const seen = mine ? computePresence(sessions, true, places, mine) : visible;
             try {
                 this.deps.send(socket, {
                     update: {
                         $case: "presence",
-                        presence: { uuid: userUuid, presence: watch.shareLocation ? visible : hidden },
+                        presence: { uuid: userUuid, presence: watch.shareLocation ? seen : hidden },
                     },
                 });
             } catch (e) {
@@ -515,29 +600,57 @@ export class FriendsPresence<S extends FriendsSocket> {
         return new Map([...known, ...(await this.resolvePlaces(missing))]);
     }
 
-    /** Room names by play URI, from the cache or Orbit; never waits longer than placesTimeoutMs. */
-    private async resolvePlaces(playUris: string[]): Promise<Map<string, FriendPlace | null>> {
+    /** Of the rooms kept to chosen roles among these, the ones this person may be told; undefined when there are none. */
+    private async placesAllowedTo(
+        viewerUuid: string,
+        sessions: PresenceSession[],
+        places: ReadonlyMap<string, FriendPlace | null>
+    ): Promise<Map<string, FriendPlace> | undefined> {
+        const restricted = sessions
+            .filter((session) => session.restricted || places.get(session.playUri)?.restricted)
+            .map((session) => session.playUri);
+        if (restricted.length === 0) {
+            return undefined;
+        }
+        const answered = await this.resolvePlaces(restricted, viewerUuid);
+        const allowed = new Map<string, FriendPlace>();
+        for (const [uri, place] of answered) {
+            if (place && !place.restricted) allowed.set(uri, place);
+        }
+        return allowed.size > 0 ? allowed : undefined;
+    }
+
+    /**
+     * Room names by play URI, from the cache or Orbit, as `viewerUuid` may be told them when somebody is named; never
+     * waits longer than placesTimeoutMs.
+     */
+    private async resolvePlaces(playUris: string[], viewerUuid?: string): Promise<Map<string, FriendPlace | null>> {
+        // One cache for both questions: a link holds no space, so a viewer's answers never meet the others
+        const keyOf = (uri: string) => (viewerUuid ? `${viewerUuid} ${uri}` : uri);
         const uris = Array.from(new Set(playUris));
         const now = this.now();
         const missing = uris.filter((uri) => {
-            const cached = this.places.get(uri);
-            return (!cached || cached.expiresAt <= now) && !this.placesInFlight.has(uri);
+            const cached = this.places.get(keyOf(uri));
+            return (!cached || cached.expiresAt <= now) && !this.placesInFlight.has(keyOf(uri));
         });
         for (let i = 0; i < missing.length; i += FRIEND_PLACES_MAX_URIS) {
             const chunk = missing.slice(i, i + FRIEND_PLACES_MAX_URIS);
-            const lookup: Promise<void> = this.lookupPlaces(chunk).finally(() => {
+            const asked = { done: Promise.resolve() };
+            for (const uri of chunk) {
+                this.placesInFlight.set(keyOf(uri), asked);
+            }
+            asked.done = this.lookupPlaces(chunk, asked, viewerUuid).finally(() => {
                 for (const uri of chunk) {
-                    if (this.placesInFlight.get(uri) === lookup) {
-                        this.placesInFlight.delete(uri);
+                    if (this.placesInFlight.get(keyOf(uri)) === asked) {
+                        this.placesInFlight.delete(keyOf(uri));
                     }
                 }
             });
-            for (const uri of chunk) {
-                this.placesInFlight.set(uri, lookup);
-            }
         }
 
-        const lookups = new Set(uris.map((uri) => this.placesInFlight.get(uri)).filter((lookup) => !!lookup));
+        const lookups = new Set(
+            uris.map((uri) => this.placesInFlight.get(keyOf(uri))?.done).filter((lookup) => !!lookup)
+        );
         if (lookups.size > 0) {
             let timeout: ReturnType<typeof setTimeout> | undefined;
             await Promise.race([
@@ -549,22 +662,36 @@ export class FriendsPresence<S extends FriendsSocket> {
             clearTimeout(timeout);
         }
 
-        return new Map(uris.map((uri) => [uri, this.places.get(uri)?.place ?? null]));
+        return new Map(
+            uris.map((uri) => {
+                const cached = this.places.get(keyOf(uri));
+                // What a viewer may be told does not outlive its time, also while it is being asked again
+                const stale = !!viewerUuid && !!cached && cached.expiresAt <= this.now();
+                return [uri, stale ? null : cached?.place ?? null];
+            })
+        );
     }
 
-    private async lookupPlaces(chunk: string[]): Promise<void> {
+    private async lookupPlaces(chunk: string[], asked: { done: Promise<void> }, viewerUuid?: string): Promise<void> {
+        const keyOf = (uri: string) => (viewerUuid ? `${viewerUuid} ${uri}` : uri);
+        // False once the room's rule changed since this was asked
+        const stillWanted = (uri: string) => this.placesInFlight.get(keyOf(uri)) === asked;
         try {
-            const found = await this.deps.lookupPlaces(chunk);
-            const expiresAt = this.now() + this.placesTtlMs;
-            for (const uri of chunk) {
-                this.places.set(uri, { place: found[uri] ?? null, expiresAt });
+            const found = await (viewerUuid
+                ? this.deps.lookupPlaces(chunk, viewerUuid)
+                : this.deps.lookupPlaces(chunk));
+            for (const uri of chunk.filter(stillWanted)) {
+                const place = found[uri] ?? null;
+                const ttl = viewerUuid || place?.restricted ? this.placesPrivateTtlMs : this.placesTtlMs;
+                this.places.set(keyOf(uri), { place, expiresAt: this.now() + ttl });
             }
         } catch (e) {
             console.warn("FriendsPresence => could not look up room names", e);
-            // Keep any older names and do not ask again for a while.
+            // Keep any older names and do not ask again for a while. Not a viewer's: an older yes may not stand.
             const expiresAt = this.now() + this.placesFailureTtlMs;
-            for (const uri of chunk) {
-                this.places.set(uri, { place: this.places.get(uri)?.place ?? null, expiresAt });
+            for (const uri of chunk.filter(stillWanted)) {
+                const older = viewerUuid ? null : this.places.get(keyOf(uri))?.place ?? null;
+                this.places.set(keyOf(uri), { place: older, expiresAt });
             }
         }
         this.sweepPlaces();

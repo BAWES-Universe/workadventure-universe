@@ -18,8 +18,9 @@ import type {
     VariableRequest,
     WorldFullWarningToRoomMessage,
 } from "@workadventure/messages";
-import type { RoomManagerServer } from "@workadventure/messages/src/ts-proto-generated/services";
+import type { RoomManagerServer, RoomRuleRequest } from "@workadventure/messages/src/ts-proto-generated/services";
 import type { sendUnaryData, ServerDuplexStream, ServerUnaryCall, ServerWritableStream } from "@grpc/grpc-js";
+import { asError } from "catch-unknown";
 import Debug from "debug";
 import type { Empty } from "@workadventure/messages/src/ts-proto-generated/google/protobuf/empty";
 import * as Sentry from "@sentry/node";
@@ -489,12 +490,33 @@ const roomManager = {
     },
     ban(call: ServerUnaryCall<BanMessage, Empty>, callback: sendUnaryData<Empty>): void {
         // FIXME Work in progress
-        socketManager.banUser(call.request.roomId, call.request.recipientUuid, call.request.message).catch((e) => {
+        const { roomId, recipientUuid, message, errorScreen } = call.request;
+        const done = socketManager.banUser(roomId, recipientUuid, message, errorScreen);
+        done.catch((e) => {
             console.error(e);
             Sentry.captureException(e);
         });
 
+        // Turning somebody out of a room is answered once it is done: the caller reports who could not be
+        if (errorScreen) {
+            done.then(
+                () => callback(null, {}),
+                (e) => callback(asError(e))
+            );
+            return;
+        }
         callback(null, {});
+    },
+    setRoomRule(call: ServerUnaryCall<RoomRuleRequest, Empty>, callback: sendUnaryData<Empty>): void {
+        const { roomId, openTo, roomPrivate } = call.request;
+        socketManager.tellRoomRule(roomId, openTo, roomPrivate).then(
+            () => callback(null, {}),
+            (e) => {
+                console.error(e);
+                Sentry.captureException(e);
+                callback(asError(e));
+            }
+        );
     },
     sendAdminMessageToRoom(call: ServerUnaryCall<AdminRoomMessage, Empty>, callback: sendUnaryData<Empty>): void {
         // FIXME: we could improve return message by returning a Success|ErrorMessage message

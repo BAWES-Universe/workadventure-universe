@@ -115,6 +115,8 @@ export const FriendPlace = z.object({
     universe: z.string(),
     world: z.string(),
     room: z.string(),
+    // Open to chosen roles only, and not to the person asked for: their friend's address there is not passed on
+    restricted: z.boolean().optional(),
 });
 export type FriendPlace = z.infer<typeof FriendPlace>;
 
@@ -224,11 +226,11 @@ export class FriendsService {
     }
 
     /** Display names of rooms by play URI (at most FRIEND_PLACES_MAX_URIS); null for a room Orbit does not know. */
-    getPlaces(playUris: string[]): Promise<Record<string, FriendPlace | null>> {
+    getPlaces(playUris: string[], viewerUuid?: string): Promise<Record<string, FriendPlace | null>> {
         return this.call(async () => {
             const response = await this.http.post(
                 this.url("/api/friends/places"),
-                { playUris },
+                viewerUuid ? { playUris, viewerUuid } : { playUris },
                 { headers: this.headers() }
             );
             return OrbitFriendPlaces.parse(response.data).places;
