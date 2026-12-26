@@ -2840,7 +2840,7 @@ const chat: BaseTranslation = {
         leftNotPartOf: "It isn't part of {owner}'s page. Don't type a password there unless you know it.",
         leftNotPart: "It isn't part of this page. Don't type a password there unless you know it.",
         leftBack: "Back to the page",
-        leftOpen: "Open in a new tab",
+        leftOpen: "Open {site}",
         // A page that takes payments (Keys for Apps, game #2044). The wording of the approved mock M1; Orbit's public page says the same.
         payChecking: "Checking your payment…",
         payCheckingSub: "Asking the payment service directly.",

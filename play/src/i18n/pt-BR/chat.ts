@@ -809,7 +809,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         leftNotPartOf: "Ele não faz parte da página de {owner}. Não digite uma senha lá se você não o conhece.",
         leftNotPart: "Ele não faz parte desta página. Não digite uma senha lá se você não o conhece.",
         leftBack: "Voltar à página",
-        leftOpen: "Abrir em nova aba",
+        leftOpen: "Abrir {site}",
         payChecking: "Verificando seu pagamento…",
         payCheckingSub: "Consultando diretamente o serviço de pagamento.",
         payTakingLonger: "Isso está demorando mais que o normal…",

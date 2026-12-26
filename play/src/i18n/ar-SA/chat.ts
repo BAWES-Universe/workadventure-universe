@@ -1172,7 +1172,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         leftNotPartOf: "هذا الموقع ليس جزءًا من صفحة {owner}. لا تكتب كلمة مرور فيه إلا إذا كنت تعرفه.",
         leftNotPart: "هذا الموقع ليس جزءًا من هذه الصفحة. لا تكتب كلمة مرور فيه إلا إذا كنت تعرفه.",
         leftBack: "العودة إلى الصفحة",
-        leftOpen: "فتح في تبويب جديد",
+        leftOpen: "فتح {site}",
         payChecking: "جارٍ التحقق من دفعتك…",
         payCheckingSub: "نسأل خدمة الدفع مباشرة.",
         payTakingLonger: "يستغرق هذا وقتًا أطول من المعتاد…",

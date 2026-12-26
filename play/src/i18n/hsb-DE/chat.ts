@@ -494,7 +494,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         leftNotPartOf: "Njesłuša k stronje wot {owner}. Njezapodaj tam hesło, jeli je njeznaješ.",
         leftNotPart: "Njesłuša k tutej stronje. Njezapodaj tam hesło, jeli je njeznaješ.",
         leftBack: "Wróćo k stronje",
-        leftOpen: "W nowym rajtarku wočinić",
+        leftOpen: "{site} wočinić",
         payChecking: "Twoje płaćenje so přepruwuje…",
         payCheckingSub: "Prašamy so direktnje pola płaćenskeje słužby.",
         payTakingLonger: "To traje dlěje hač zwjetša…",

@@ -330,7 +330,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         leftNotPartOf: "该网站不属于 {owner} 的页面。如果你不了解它，请勿在那里输入密码。",
         leftNotPart: "该网站不属于此页面。如果你不了解它，请勿在那里输入密码。",
         leftBack: "返回页面",
-        leftOpen: "在新标签页中打开",
+        leftOpen: "打开 {site}",
         payChecking: "正在确认你的付款…",
         payCheckingSub: "正在直接向支付服务查询。",
         payTakingLonger: "耗时比平时更长…",
