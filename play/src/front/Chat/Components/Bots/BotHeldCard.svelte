@@ -41,6 +41,11 @@
         if (figures.reason === "day_full") return text.cardWhyDaily({ used: figures.used, max: figures.share });
         return figures.chatLeft > 0 ? text.cardWhyRoom() : text.cardWhyUsed();
     }
+    /** The month's end, "1 January": the month Orbit counts is a UTC one */
+    function monthEnd(iso: string, language: string): string {
+        const of = language.startsWith("en") ? "en-GB" : `${language}-u-ca-gregory`;
+        return new Intl.DateTimeFormat(of, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(iso));
+    }
     $: tasks = [held.words, ...(held.more ?? [])];
     $: many = tasks.length > 1;
 </script>
@@ -52,7 +57,11 @@
     </p>
 {:else}
     <div class="held mx-3 mb-3 flex flex-col" data-testid="botHeldCard">
-        {#if ahead}
+        {#if held.slow}
+            <b class="title" dir="auto">
+                {ahead ? text.slowTitle({ brick: held.botName }) : text.slowWas({ brick: held.botName })}
+            </b>
+        {:else if ahead}
             <b class="title" dir="auto">
                 {many ? text.cardTitleMany({ brick: held.botName }) : text.cardTitle({ brick: held.botName })}
             </b>
@@ -64,7 +73,15 @@
                 <p class="task" class:short={!showTask} data-testid="botHeldTask"><bdi>“{words}”</bdi></p>
             {/each}
         {/if}
-        {#if ahead}
+        {#if held.slow}
+            {#if ahead}
+                <p class="line" dir="auto">{text.slowWhy()}</p>
+                <p class="ok" dir="auto" data-testid="botHeldChat">✓ {text.slowChat()}</p>
+                <p class="next" dir="auto">{text.slowNext({ date: monthEnd(held.resumesAt, $locale) })}</p>
+            {:else}
+                <p class="line" dir="auto">{text.slowOver({ date: monthEnd(held.resumesAt, $locale) })}</p>
+            {/if}
+        {:else if ahead}
             <p class="line" dir="auto">{why(figures, text)}</p>
             {#if figures && figures.chatLeft > 0}
                 <p class="ok" dir="auto" data-testid="botHeldChat">✓ {text.cardChat({ count: figures.chatLeft })}</p>

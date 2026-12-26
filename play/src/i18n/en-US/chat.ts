@@ -2085,6 +2085,12 @@ const chat: BaseTranslation = {
                 cardNext: "I’ll try again at {when:string}",
                 cardOwnKey:
                     "With your own key, the AI company bills you directly. Apps and computers stay as they are.",
+                slowTitle: "{brick:string} looks less often for now",
+                slowWhy: "Universe AI is busy this month, so watches and tasks slow down for everyone.",
+                slowChat: "You can still chat as usual.",
+                slowNext: "I’ll look once a day until {date:string}",
+                slowWas: "{brick:string} looked less often for a while",
+                slowOver: "Back to usual since {date:string}.",
                 seeTasks: "See the tasks",
                 hideTasks: "Hide the tasks",
                 waited: "{brick:string} had something waiting for usage",

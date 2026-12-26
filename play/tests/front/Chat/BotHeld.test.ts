@@ -89,6 +89,27 @@ describe("the card for a check that waits for usage", () => {
         expect(byId("botHeldTask")?.classList.contains("short")).toBe(false);
     });
 
+    it("says it looks once a day until the month ends when Universe AI's monthly total is reached", () => {
+        const until = new Date(Date.UTC(new Date().getUTCFullYear() + 1, 0, 1)).toISOString();
+        const slow = {
+            msgtype: "m.text",
+            body: "x",
+            "universe.slow": { v: 1, kind: "watch", until, words: "Check my inbox" },
+        };
+        const held = readBotHeld(SENDER, slow, "Email Brick");
+        expect(held).toMatchObject({ slow: true, resumesAt: until, words: "Check my inbox" });
+        expect(readBotHeld(SENDER, { ...slow, "universe.slow": { v: 2 } }, "B")).toBeUndefined();
+        card = new BotHeldCard({ target, props: { held: held! } });
+        expect(target.textContent).toContain('slowTitle{"brick":"Email Brick"}');
+        expect(target.textContent).toContain("slowWhy");
+        expect(byId("botHeldChat")?.textContent).toContain("slowChat");
+        expect(target.textContent).toContain('slowNext{"date":"1 January"}');
+        expect(byId("botHeldKey")).not.toBeNull();
+        expect(byId("botHeldSee")?.textContent).toContain("seeTask");
+        expect(target.textContent).toContain("cardOwnKey");
+        expect(target.textContent).not.toContain("cardNext");
+    });
+
     it("lists the tasks that began to wait together in one card", () => {
         show({ more: ["Watch the flight", 7] });
         expect(target.textContent).toContain('cardTitleMany{"brick":"Email Brick"}');

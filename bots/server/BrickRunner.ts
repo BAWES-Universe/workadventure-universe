@@ -122,6 +122,8 @@ export interface HeldNotice {
     again?: 'message' | 'card';
     /** The message whose card changes. */
     eventId?: string;
+    /** Not a wait: Universe AI's monthly total is reached, so it looks once a day until `resumesAt`, the month's end. */
+    slow?: true;
     /** The one message this notice goes out in, the same each time it is handed out; an Orbit from before sends none. */
     delivery?: string;
 }
@@ -139,6 +141,17 @@ export interface HeldFacts {
 
 /** The field of a held notice's message that the game draws as its card (universe-ux #71). */
 export const HELD_KEY = 'universe.held';
+/** The card for "it looks less often for now" (Universe AI's monthly total). Its own field: a game from before shows the words alone. */
+export const SLOW_KEY = 'universe.slow';
+
+export function slowFieldOf(notice: HeldNotice): Record<string, unknown> {
+    return { v: 1, kind: notice.kind, until: notice.resumesAt, words: hideSecrets(notice.words.trim()).slice(0, HELD_WORDS_MAX) };
+}
+
+/** The month's end as the card and the line say it, "1 January": the month Orbit counts is a UTC one. */
+function monthEndDay(iso: string, arabic: boolean): string {
+    return new Intl.DateTimeFormat(arabic ? 'ar-u-ca-gregory-nu-latn' : 'en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(iso));
+}
 /** The task's own words ride along for "See the task", up to this many characters. */
 const HELD_WORDS_MAX = 4000;
 
@@ -301,6 +314,7 @@ export function heldNoticeOf(raw: unknown): HeldNotice | null {
         waitId: one.waitId,
         ...(heldFactsOf(one.facts) ? { facts: heldFactsOf(one.facts) } : {}),
         ...(one.noUsage === true ? { noUsage: true as const } : {}),
+        ...(one.slow === true ? { slow: true as const } : {}),
         ...(one.again === 'message' ? { again: 'message' as const } : {}),
         ...(one.again === 'card' && text(one.eventId) ? { again: 'card' as const, eventId: one.eventId } : {}),
         ...(text(one.delivery) ? { delivery: one.delivery } : {}),
@@ -434,6 +448,11 @@ export function heldText(notices: HeldNotice | HeldNotice[], now: Date = new Dat
         return `"${first.words.trim()}" can't run: your account has no Universe AI usage right now. Nothing is lost. To run it, switch me to your own AI key.`;
     }
     const arabic = writtenInArabic(first.words);
+    // The two sentences on its card, without the task's words
+    if (first.slow) {
+        const day = monthEndDay(first.resumesAt, arabic);
+        return arabic ? `سأطّلع مرة واحدة في اليوم حتى ${day}. يمكنك الدردشة كالمعتاد.` : `I'll look once a day until ${day}. You can still chat as usual.`;
+    }
     const at = timeAndDay(latestOf(all), first.timeZone ?? 'UTC', now, arabic);
     const chat = (first.facts?.chatLeft ?? 0) > 0;
     if (first.again) {
@@ -467,7 +486,8 @@ export const transactionIdOfTold = (runId: string) => `brick-told:${runId}`;
 function togetherOf(notices: HeldNotice[]): HeldNotice[][] {
     const groups = new Map<string, HeldNotice[]>();
     for (const notice of notices) {
-        const key = notice.noUsage ? notice.itemId : JSON.stringify([notice.brickId, notice.matrixUserId, notice.again ?? '', notice.eventId ?? '', notice.delivery ?? '']);
+        // Never in one message with a wait: it says something else
+        const key = notice.noUsage || notice.slow ? notice.itemId : JSON.stringify([notice.brickId, notice.matrixUserId, notice.again ?? '', notice.eventId ?? '', notice.delivery ?? '']);
         const group = groups.get(key);
         if (group) group.push(notice);
         else groups.set(key, [notice]);
@@ -927,7 +947,9 @@ export class BrickRunner {
         // With no usage at all there is no time or share for a card to show: the words alone
         const extra = first.noUsage
             ? undefined
-            : { fields: { [HELD_KEY]: heldFieldOf(group) }, ...(first.again === 'card' ? { replaces: first.eventId } : {}) };
+            : first.slow
+              ? { fields: { [SLOW_KEY]: slowFieldOf(first) } }
+              : { fields: { [HELD_KEY]: heldFieldOf(group) }, ...(first.again === 'card' ? { replaces: first.eventId } : {}) };
         const spoke = extra
             ? await this.speaker.say(first.brickId, first.matrixUserId, heldText(group), transaction, extra)
             : await this.speaker.say(first.brickId, first.matrixUserId, heldText(group), transaction);
