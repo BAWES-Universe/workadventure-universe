@@ -35,8 +35,53 @@ function again(loop: Loop, wait: number): void {
     loop.timer = setTimeout(() => void loop.run(), wait);
 }
 
+let watching = false;
+/**
+ * Forgets what was read when the person signs out, or the game moves to another account or Orbit in place, and reads it
+ * again for what is still on screen. Set up on the first follow, so a page that follows nothing watches nothing.
+ */
+function watchAccount(): void {
+    if (watching) return;
+    watching = true;
+    // Announced while the service is still taking the new account in, so the reading waits a turn
+    botApiService.onIdentityChange(() => {
+        forget();
+        readAgain();
+    });
+    let signedIn = get(userIsConnected);
+    // Lives as long as the game: never stopped
+    // eslint-disable-next-line svelte/no-ignored-unsubscribe
+    userIsConnected.subscribe((now) => {
+        if (signedIn && !now) forget();
+        else if (!signedIn && now) readAgain();
+        signedIn = now;
+    });
+}
+
+/** Stops every loop and drops what it read, the answers still on their way too. Who follows what stays. */
+function forget(): void {
+    for (const loop of loops.values()) {
+        clearTimeout(loop.timer);
+        loop.turn += 1;
+    }
+    // A card or sheet on screen holds its job's store, so that one is emptied, not replaced
+    for (const [id, store] of records) {
+        if (loops.has(id)) store.set(undefined);
+        else records.delete(id);
+    }
+    openJobs.set([]);
+}
+
+function readAgain(): void {
+    for (const loop of loops.values()) {
+        clearTimeout(loop.timer);
+        again(loop, 0);
+    }
+}
+
 /** One loop per thing read, however many pieces on screen show it. `read` says how long to wait, or nothing to stop. */
 function hold(key: string, read: Read): () => void {
+    watchAccount();
     let loop = loops.get(key);
     if (!loop) {
         const made: Loop = {
@@ -56,15 +101,15 @@ function hold(key: string, read: Read): () => void {
         loops.set(key, made);
         made.run().catch((error) => console.error(error));
     }
-    loop.holders += 1;
+    const own = loop;
+    own.holders += 1;
     let held = true;
     return () => {
-        const current = loops.get(key);
-        if (!held || !current) return;
+        if (!held) return;
         held = false;
-        current.holders -= 1;
-        if (current.holders > 0) return;
-        clearTimeout(current.timer);
+        own.holders -= 1;
+        if (own.holders > 0) return;
+        clearTimeout(own.timer);
         loops.delete(key);
     };
 }
@@ -80,6 +125,9 @@ function recordStore(id: string) {
 
 async function readRecord(id: string, latest: () => boolean): Promise<number | undefined> {
     const store = recordStore(id);
+    // A job that ended stays as it was read: nothing to ask
+    const known = get(store);
+    if (known && !isOpenBrickJob(known)) return undefined;
     try {
         const answer = (await botApiService.getBrickWorkRecord(id)) as { record?: unknown } | null;
         if (!latest()) return undefined;
@@ -109,12 +157,9 @@ async function readRecord(id: string, latest: () => boolean): Promise<number | u
  */
 export function followBrickJob(id: string): { job: Readable<BrickJobView>; release: () => void } {
     const store = recordStore(id);
-    const known = get(store);
-    const settled = !!known && !isOpenBrickJob(known);
-    return {
-        job: { subscribe: store.subscribe },
-        release: settled ? () => undefined : hold(id, (latest) => readRecord(id, latest)),
-    };
+    // Held even for a job that ended: after another account takes over, what is still on screen is read again
+    const release = hold(id, (latest) => readRecord(id, latest));
+    return { job: { subscribe: store.subscribe }, release };
 }
 
 async function readOpen(latest: () => boolean): Promise<number | undefined> {
@@ -148,13 +193,3 @@ export async function stopBrickJob(id: string): Promise<boolean> {
     await Promise.all([loops.get(id)?.run(), loops.get("open")?.run()]);
     return stopped;
 }
-
-// Signing out forgets every job read, for as long as the page is open
-// eslint-disable-next-line svelte/no-ignored-unsubscribe
-userIsConnected.subscribe((connected) => {
-    if (connected) return;
-    for (const loop of loops.values()) clearTimeout(loop.timer);
-    loops.clear();
-    records.clear();
-    openJobs.set([]);
-});

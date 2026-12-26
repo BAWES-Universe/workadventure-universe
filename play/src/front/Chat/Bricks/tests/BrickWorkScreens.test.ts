@@ -11,7 +11,12 @@ vi.hoisted(() => {
     // The stores read the game's settings as they load
     (window as unknown as { env: Record<string, unknown> }).env = {};
 });
+const switched = vi.hoisted(() => new Set<() => void>());
 const game = vi.hoisted(() => ({
+    onIdentityChange: (listener: () => void) => {
+        switched.add(listener);
+        return () => switched.delete(listener);
+    },
     getMyBrickWork: vi.fn<() => Promise<unknown>>(),
     getBrickWorkRecord: vi.fn<(id: string) => Promise<unknown>>(),
     stopBrickWork: vi.fn<(id: string) => Promise<unknown>>(),
@@ -235,6 +240,56 @@ describe("answers that arrive late", () => {
         await settle(BRICK_WORK_POLL_MS * 5);
         expect(game.getBrickWorkRecord).toHaveBeenCalledTimes(2);
         followed.release();
+    });
+});
+
+describe("signing out, or another account in place", () => {
+    it("lets an earlier holder let go without stopping the one that follows now", async () => {
+        game.getBrickWorkRecord.mockResolvedValue({ record: job("claimed") });
+        const first = followBrickJob("job-1");
+        await settle();
+        connected.set(false);
+        connected.set(true);
+        const second = followBrickJob("job-1");
+        first.release();
+        await settle();
+        game.getBrickWorkRecord.mockClear();
+        await settle(BRICK_WORK_POLL_MS * 2);
+        expect(game.getBrickWorkRecord).toHaveBeenCalled();
+        second.release();
+    });
+
+    it("clears a card that stays on screen, and reads it again once signed in", async () => {
+        game.getBrickWorkRecord.mockResolvedValue({ record: job("claimed") });
+        const card = show(BrickWorkCard, { workId: "job-1" });
+        await settle();
+        connected.set(false);
+        await settle();
+        expect(one(card, "brickWorkCard")).toBeNull();
+        game.getBrickWorkRecord.mockResolvedValue({ record: job("answered", { answer: "Done." }) });
+        connected.set(true);
+        await settle(1);
+        expect(one(card, "brickWorkState")?.textContent).toBe("Done");
+    });
+
+    it("forgets the account before, its late answers too, and reads the new one's", async () => {
+        const slow = new Promise<unknown>((resolve) => {
+            setTimeout(() => resolve({ cards: [job("claimed")] }), 100);
+        });
+        game.getMyBrickWork.mockReturnValueOnce(slow).mockResolvedValue({ cards: [] });
+        game.getBrickWorkRecord.mockResolvedValue({ record: job("answered", { answer: "The first account's." }) });
+        const record = followBrickJob("job-1");
+        const page = show(BricksNow, {});
+        await settle();
+        expect(get(record.job)?.answer).toBe("The first account's.");
+
+        game.getBrickWorkRecord.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+        switched.forEach((listener) => listener());
+        expect(get(record.job)).toBeUndefined();
+        await settle(200);
+        expect(get(record.job)).toBeNull();
+        expect(one(page, "bricksWorking")).toBeNull();
+        record.release();
     });
 });
 
