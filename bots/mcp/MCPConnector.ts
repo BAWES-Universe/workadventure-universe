@@ -223,6 +223,18 @@ const mcpSessionInitCache = new Map<string, SessionEntry>();
 /** When Orbit was last told that a real call worked, by bot, server and credentials */
 const workedToldAt = new Map<string, number>();
 const WORKED_TOLD_EVERY_MS = 60 * 60 * 1000;
+// A "it worked" report Orbit did not get is sent again by itself: until Orbit has it, its mark on the server keeps the tools left
+// out, so no further call may come to send it
+const WORKED_RETRY_MS = [5_000, 30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000];
+const workedRetries = new Map<string, ReturnType<typeof setTimeout>>();
+/** Drops the reports waiting to be sent again for the servers whose `botId:serverId` begins like this. */
+function stopWorkedRetries(prefix = ''): void {
+    for (const [id, timer] of workedRetries) {
+        if (!id.startsWith(prefix)) continue;
+        clearTimeout(timer);
+        workedRetries.delete(id);
+    }
+}
 
 function sessionCacheKey(serverUrl: string, authType: string, authConfig?: string, playerUuid?: string, keyHeader?: string | null): string {
     return `${serverUrl}|${authType}|${authConfig || ''}|${playerUuid || ''}|${keyHeader || ''}`;
@@ -1250,6 +1262,8 @@ export class MCPConnector {
             // When the call began: a key replaced while it ran is newer than what it met
             calledAt
         );
+        // What worked before this is no longer worth sending again
+        stopWorkedRetries(`${entry.botId}:${entry.serverId}`);
         // The next call that works is news to Orbit, however soon it comes
         for (const key of [...workedToldAt.keys()]) if (key.startsWith(`${entry.botId}:${entry.serverId}:`)) workedToldAt.delete(key);
     }
@@ -1274,10 +1288,31 @@ export class MCPConnector {
         const now = Date.now();
         if (!marked && now - (workedToldAt.get(key) ?? 0) < WORKED_TOLD_EVERY_MS) return;
         workedToldAt.set(key, now);
-        const sent = reportToolState(orbit, botId, serverId, 'ok', calledAt, undefined, { used: true }).then((told) => {
-            if (!told) workedToldAt.delete(key);
-        });
-        this.health.track(botId, serverId, sent);
+        const id = `${botId}:${serverId}`;
+        stopWorkedRetries(id);
+        // A refusal met after this call, or another key, is newer than what it showed
+        const outdated = () => this.health.isStale(botId, serverId, credentials) || this.health.failedSince(botId, serverId, Date.parse(calledAt));
+        const send = (attempt: number): Promise<void> =>
+            reportToolState(orbit, botId, serverId, 'ok', calledAt, undefined, { used: true }).then((told) => {
+                if (told) {
+                    // A mark taken back from Orbit while the report was on its way ends with it
+                    if (attempt > 0 && !outdated()) {
+                        this.health.ok(botId, serverId, credentials);
+                        workedToldAt.set(key, Date.now());
+                    }
+                    return;
+                }
+                workedToldAt.delete(key);
+                const wait = WORKED_RETRY_MS[attempt];
+                if (wait === undefined || outdated()) return;
+                const timer = setTimeout(() => {
+                    workedRetries.delete(id);
+                    if (!outdated()) this.health.track(botId, serverId, send(attempt + 1));
+                }, wait);
+                timer.unref?.();
+                workedRetries.set(id, timer);
+            });
+        this.health.track(botId, serverId, send(0));
     }
 
     /** Saves one server's list to Orbit in the background. A failure is logged; Orbit keeps what it had. */
@@ -1514,6 +1549,7 @@ export class MCPConnector {
         // What was seen of the bot's tool servers goes too: Orbit's marks bring back whatever still holds (#1819)
         this.health.forgetBot(botId);
         workedToldAt.clear();
+        stopWorkedRetries(botId ? `${botId}:` : '');
         if (botId) {
             const prefix = `${botId}:`;
             for (const key of toolListCache.keys()) {

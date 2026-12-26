@@ -249,6 +249,15 @@ describe('reports and reads that finish after the server moved on', () => {
         expect(health.isReported('bot', 'srv-1')).toBe(true);
     });
 
+    it('does not count a report sent before a call met the same refusal', () => {
+        const health = new ToolHealth();
+        health.fail('bot', server(), 'expired');
+        const fromList = health.observation('bot', 'srv-1');
+        health.fail('bot', server(), 'expired', true);
+        health.reported('bot', 'srv-1', fromList);
+        expect(health.isReported('bot', 'srv-1')).toBe(false);
+    });
+
     it('does not let a read made with older credentials clear a mark made with newer ones', () => {
         const health = new ToolHealth();
         const old = server();

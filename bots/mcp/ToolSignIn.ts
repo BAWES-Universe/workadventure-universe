@@ -90,6 +90,8 @@ interface Entry {
     state: ToolIssueState;
     sinceMs: number;
     checkedMs: number;
+    /** When a try made here last failed; unset for a mark only taken over from Orbit. */
+    failedMs?: number;
     credentials: string;
     /** Orbit has this state */
     reported: boolean;
@@ -239,7 +241,10 @@ export class ToolHealth {
             if (fromCall && !entry.fromCall) {
                 entry.fromCall = true;
                 entry.reported = false;
+                // A report already on its way does not say "on a call": its arrival must not count for this
+                entry.generation = ++this.generations;
             }
+            entry.failedMs = now;
             return !entry.reported;
         }
         // A no-answer after a refusal is still a refusal we have not seen cleared: keep the refusal
@@ -257,12 +262,18 @@ export class ToolHealth {
             state,
             sinceMs: now,
             checkedMs: now,
+            failedMs: now,
             credentials: credentialsKey(server),
             reported: false,
             generation: ++this.generations,
             ...(fromCall && state === 'expired' ? { fromCall: true } : {}),
         });
         return true;
+    }
+
+    /** Whether a try made here has failed since this moment. A mark only taken over from Orbit is not one. */
+    failedSince(botId: string, serverId: string, ms: number): boolean {
+        return (this.entries.get(this.key(botId, serverId))?.failedMs ?? 0) > ms;
     }
 
     /** The server was tried again and failed in a way that says nothing new: its wait starts over, nothing else changes. */

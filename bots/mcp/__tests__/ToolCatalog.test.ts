@@ -145,6 +145,13 @@ describe('the fingerprint', () => {
         expect(print(changed, server)).not.toBe(print());
     });
 
+    it('changes with the header a key was set to go under, and only when one was set', () => {
+        const key: ToolServerIdentity = { serverUrl: 'https://x.test/mcp', authType: 'api-key', authConfig: 'k' };
+        expect(print(base, { ...key, keyHeader: null })).toBe(print(base, key));
+        expect(print(base, { ...key, keyHeader: 'X-Team-Key' })).not.toBe(print(base, key));
+        expect(print(base, { ...SERVER, keyHeader: 'X-Team-Key' })).toBe(print());
+    });
+
     it('does not carry the credential and is not a plain hash of it', () => {
         expect(print()).toMatch(/^[0-9a-f]{64}$/);
         expect(print()).not.toContain('key-sara');

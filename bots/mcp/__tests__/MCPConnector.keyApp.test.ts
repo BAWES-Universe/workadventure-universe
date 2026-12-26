@@ -174,6 +174,33 @@ describe('a call that works', () => {
     });
 });
 
+describe('a report that did not arrive', () => {
+    const lost = () => http.put.mockRejectedValueOnce(new Error('ECONNRESET'));
+
+    it('is sent again by itself, with no further call', async () => {
+        callRefused = false;
+        const { entry } = await callOnce();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        lost();
+        MCPConnector.noteWorked(entry, orbit);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(reports).toEqual([expect.objectContaining({ state: 'ok', used: true })]);
+    });
+
+    it('is dropped once a call has been refused since', async () => {
+        callRefused = false;
+        const { entry } = await callOnce();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        lost();
+        MCPConnector.noteWorked(entry, orbit);
+        await vi.advanceTimersByTimeAsync(0);
+        vi.setSystemTime(Date.now() + 1_000);
+        MCPConnector.noteRefused(entry, orbit, 401);
+        await vi.advanceTimersByTimeAsync(60 * 60_000);
+        expect(reports.map((report) => report.state)).toEqual(['expired']);
+    });
+});
+
 describe('a key replaced while things were on their way', () => {
     it('ignores what a call made with the old key comes back with', async () => {
         const { entry } = await callOnce();

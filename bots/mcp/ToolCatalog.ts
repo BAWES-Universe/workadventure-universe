@@ -46,6 +46,8 @@ export interface ToolServerIdentity {
     /** The decrypted credential. Only ever hashed into the fingerprint, never sent anywhere. */
     authConfig?: string;
     headers?: Record<string, string>;
+    /** The header an API key was set to go under. Unset follows the address, which is part of the fingerprint already. */
+    keyHeader?: string | null;
 }
 
 /** One tool as Orbit keeps it (the body of `PUT .../tools`). */
@@ -120,7 +122,14 @@ export function fingerprintTool(tool: RawTool, server: ToolServerIdentity): stri
                     outputSchema: tool.outputSchema ?? null,
                     annotations: tool.annotations ?? null,
                 },
-                server: { url: server.serverUrl, authType: server.authType, account, headers: server.headers ?? null },
+                // Only a header that was set is added, so a tool confirmed before there was a choice stays confirmed
+                server: {
+                    url: server.serverUrl,
+                    authType: server.authType,
+                    account,
+                    headers: server.headers ?? null,
+                    ...(server.authType === 'api-key' && server.keyHeader ? { keyHeader: server.keyHeader.toLowerCase() } : {}),
+                },
             })
         )
         .digest('hex');
