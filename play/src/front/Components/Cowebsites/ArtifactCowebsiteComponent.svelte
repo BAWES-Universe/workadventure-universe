@@ -1662,6 +1662,7 @@
                 {#if $payLine.basket}
                     <OrderCheck
                         basket={$payLine.basket}
+                        guest={$payLine.buyer === "guest"}
                         onBack={(note, contact) => payments.cancelBasket(note, contact)}
                         onPay={(note, contact) => payments.confirmBasket(note, contact)}
                     />

@@ -665,15 +665,17 @@
 {#if sheet?.kind === "refund"}
     <AppSheet
         title={words.refundTitle({ number: numberOf(sheet.sale) })}
-        sub={words.refundThere({ app: sheet.sale.app ?? sales?.app ?? "" })}
+        sub={sheet.sale.app ? words.refundThere({ app: sheet.sale.app }) : words.refundThereGone()}
         onClose={closeSheet}
         testId="refundSheet"
     >
         {#if sheet.sale.ref}<p class="sl-ref" data-testid="refundRef"><bdi>{sheet.sale.ref}</bdi></p>{/if}
         <p class="sl-m">
-            {sales?.refundsReported
-                ? words.refundShows({ app: sheet.sale.app ?? sales?.app ?? "" })
-                : words.refundNotShown({ app: sheet.sale.app ?? sales?.app ?? "" })}
+            {!sheet.sale.app
+                ? words.refundNotShownGone()
+                : sales?.refundsReported
+                ? words.refundShows({ app: sheet.sale.app })
+                : words.refundNotShown({ app: sheet.sale.app })}
         </p>
         <svelte:fragment slot="buttons">
             <PageButton tall testId="refundClose" on:click={closeSheet}>{words.close()}</PageButton>

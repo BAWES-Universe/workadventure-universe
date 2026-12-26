@@ -2489,6 +2489,9 @@ const chat: BaseTranslation = {
                 refundThere: "The money went through {app:string}, so you refund it there. Find this payment:",
                 refundShows: "It shows here as Refunded once {app:string} reports it.",
                 refundNotShown: "{app:string} doesn’t tell Universe about refunds, so it stays as it is here.",
+                refundThereGone:
+                    "The money went through an App that is no longer connected, so you refund it there. Find this payment:",
+                refundNotShownGone: "That App is no longer connected, so it stays as it is here.",
                 copyRef: "Copy reference",
                 copy: "Copy",
                 copied: "Copied",
@@ -2952,6 +2955,7 @@ const chat: BaseTranslation = {
         payChecking: "Checking your payment…",
         payCheckingSub: "Asking the payment service directly.",
         payNameSeen: "The seller sees your name and can message you.",
+        payNameSeenGuest: "The seller sees your name.",
         payTakingLonger: "This is taking longer than usual…",
         payTakingLongerSub: "Your payment is still being checked.",
         payPaidAccount: "Paid. Thank you.",

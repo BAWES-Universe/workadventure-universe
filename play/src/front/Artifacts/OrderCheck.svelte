@@ -11,6 +11,8 @@
     export let basket: BasketLine;
     export let onBack: (note: string, contact: string) => void;
     export let onPay: (note: string, contact: string) => void;
+    /** A guest has no chat the seller could write to, so is only told their name is seen */
+    export let guest = false;
 
     let note = basket.note ?? "";
     let contact = basket.contact ?? "";
@@ -84,7 +86,9 @@
         {/if}
         <div class="oc-foot">
             {#if seller}<p class="oc-dim oc-by">{words.orderSoldBy({ seller })}</p>{/if}
-            <p class="oc-dim oc-by" data-testid="orderNameSeen">{words.payNameSeen()}</p>
+            <p class="oc-dim oc-by" data-testid="orderNameSeen">
+                {guest ? words.payNameSeenGuest() : words.payNameSeen()}
+            </p>
             <button
                 type="button"
                 class="oc-pay"
