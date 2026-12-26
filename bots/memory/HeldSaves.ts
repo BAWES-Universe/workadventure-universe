@@ -1,7 +1,8 @@
 /**
  * What Orbit had not taken when a bot server stopped, kept in the shared store until the next one starts: a redeploy while
- * Orbit is away would otherwise lose it. An entry is taken out as it is read back, so it is only ever there while no bot
- * server holds it, and a Forget that comes after finds it in that server's memory like any other copy.
+ * Orbit is away would otherwise lose it. The server that reads an entry back leaves it there until Orbit has taken what it
+ * holds, or its person is forgotten: stopped in between, the server after it reads the entry again. A Forget that comes
+ * after the read finds it in that server's memory like any other copy.
  */
 import type { BotPlayerMemory } from './ConversationMemory';
 import { playerIdOf } from '../utils/playerId';
@@ -20,8 +21,23 @@ export interface HeldSave {
     memory: BotPlayerMemory;
 }
 
+/** An entry as it was read: it is only taken out while the store still holds exactly that. */
+export interface HeldClaim {
+    field: string;
+    raw: string;
+}
+
+/** Takes out each field (ARGV: field, value, field, value) that still holds the value it was read with. */
+const DELETE_IF_UNCHANGED = `
+for i = 1, #ARGV, 2 do
+    if redis.call('HGET', KEYS[1], ARGV[i]) == ARGV[i + 1] then redis.call('HDEL', KEYS[1], ARGV[i]) end
+end
+return 1
+`;
+
 export interface HeldSavesRedis {
     hGetAll(key: string): Promise<Record<string, string>>;
+    eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
     multi(): {
         hSet(key: string, field: string, value: string): unknown;
         hDel(key: string, field: string): unknown;
@@ -66,25 +82,32 @@ export class HeldSaves {
         this.written = new Set(this.left);
     }
 
-    async take(): Promise<HeldSave[]> {
+    /** What the last bot server left, still in the store: `drop` each one's claim once it is no longer owed. */
+    async take(): Promise<Array<HeldSave & { claim: HeldClaim }>> {
         const client = this.client();
         const entries = Object.entries(await this.within(client.hGetAll(KEY)));
-        if (entries.length === 0) return [];
-        const remove = client.multi();
-        for (const [field] of entries) remove.hDel(KEY, field);
-        await this.within(remove.exec());
-        const saves: HeldSave[] = [];
-        for (const [, json] of entries) {
+        const saves: Array<HeldSave & { claim: HeldClaim }> = [];
+        const unreadable: HeldClaim[] = [];
+        for (const [field, raw] of entries) {
             try {
-                const save = JSON.parse(json) as HeldSave;
+                const save = JSON.parse(raw) as HeldSave;
                 const facts = save.memory.personalInfo.facts as unknown as [string, string][];
                 save.memory.personalInfo.facts = new Map(facts);
-                if (save.botId && save.userUuid && Array.isArray(save.memory.conversationHistory)) saves.push(save);
+                if (save.botId && save.userUuid && Array.isArray(save.memory.conversationHistory)) saves.push({ ...save, claim: { field, raw } });
+                else unreadable.push({ field, raw });
             } catch {
                 console.warn('[HeldSaves] One entry kept by the last bot server could not be read');
+                unreadable.push({ field, raw });
             }
         }
+        await this.drop(unreadable);
         return saves;
+    }
+
+    /** Takes entries out, each only while it is as it was read: a newer copy written since stays. */
+    async drop(claims: HeldClaim[]): Promise<void> {
+        if (claims.length === 0) return;
+        await this.within(this.client().eval(DELETE_IF_UNCHANGED, { keys: [KEY], arguments: claims.flatMap((claim) => [claim.field, claim.raw]) }));
     }
 
     private client(): HeldSavesRedis {

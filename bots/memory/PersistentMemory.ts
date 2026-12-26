@@ -12,7 +12,7 @@ import { withoutFileNotes } from '../services/ChatFiles';
 import { ConversationMemory, MAX_DISLIKES, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo, type FeltChange } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
-import type { HeldSave, HeldSaves } from './HeldSaves';
+import type { HeldClaim, HeldSave, HeldSaves } from './HeldSaves';
 import { DISLIKE_LABEL, dislikeLabel, plainThing } from './PersonalInfoRules';
 import type { ItemForgetNotice, MemoryForgetNotice } from './ForgetNotice';
 import { dropItems, memoryItemsOf } from './MemoryItems';
@@ -537,6 +537,7 @@ export class PersistentMemory extends ConversationMemory {
             }
         }
         if (changed) void this.persistUnreported();
+        for (const key of [...this.claims.keys()]) if (key.startsWith(`${botId}_`)) this.noLongerHeld(key);
     }
 
     /**
@@ -549,7 +550,15 @@ export class PersistentMemory extends ConversationMemory {
         // It can come with the answer to a save an old turn started: what the number holds now is dropped all the same
         ConversationMemory.outsideTurns(() => this.dropForgotten(botId, notice));
         // Every Forget with an id in this notice gets reported, the new ones and the ones a lost report left behind
-        if (notice.rows && notice.rows.length > 0) this.reportForgotten(botId, notice.rows.map((row) => row.id));
+        if (!notice.rows || notice.rows.length === 0) return;
+        const ids = notice.rows.map((row) => row.id);
+        // Not reported while a copy of theirs may still lie in the store: the next server would bring it back
+        if (this.toDrop.length === 0) this.reportForgotten(botId, ids);
+        else {
+            void this.dropHeld().then((clear) => {
+                if (clear) this.reportForgotten(botId, ids);
+            });
+        }
     }
 
     /**
@@ -905,6 +914,7 @@ export class PersistentMemory extends ConversationMemory {
         for (const known of [this.inOrbit, this.heldOfKnown]) {
             for (const key of [...known]) if (key.startsWith(prefix) && isForgotten(key.slice(prefix.length))) known.delete(key);
         }
+        for (const key of [...this.claims.keys()]) if (key.startsWith(prefix) && isForgotten(key.slice(prefix.length))) this.noLongerHeld(key);
         // It is not sent any more (whileAsking), nor left for the next bot server
         for (const saving of [...this.beingSaved]) if (saving.botId === botId && isForgotten(saving.userUuid)) this.beingSaved.delete(saving);
     }
@@ -1283,6 +1293,41 @@ export class PersistentMemory extends ConversationMemory {
     private handedOver = false;
     /** When this server fetched what the last one left. */
     private takenAt = 0;
+    /**
+     * What the last server left and this one holds: it stays in the store until Orbit has taken it or the person is
+     * forgotten, so a server that stops in between loses nothing.
+     */
+    private readonly claims = new Map<string, HeldClaim>();
+    private heldStore: HeldSaves | null = null;
+    /** Claims that are no longer owed and still have to be taken out of the store. */
+    private toDrop: HeldClaim[] = [];
+    private dropping: Promise<boolean> = Promise.resolve(true);
+
+    private noLongerHeld(key: string): void {
+        const claim = this.claims.get(key);
+        if (!claim) return;
+        this.claims.delete(key);
+        this.toDrop.push(claim);
+        void this.dropHeld();
+    }
+
+    /** True once nothing that should be gone is left in the store. What could not be taken out is tried again. */
+    private dropHeld(): Promise<boolean> {
+        this.dropping = this.dropping.then(async () => {
+            if (!this.heldStore || this.toDrop.length === 0) return true;
+            const claims = [...this.toDrop];
+            try {
+                await this.heldStore.drop(claims);
+            } catch (error) {
+                console.warn(`[PersistentMemory] Could not clear the memory the last bot server left: ${error instanceof Error ? error.message : 'unknown error'}`);
+                this.armReadAgain();
+                return false;
+            }
+            this.toDrop = this.toDrop.filter((claim) => !claims.includes(claim));
+            return this.toDrop.length === 0;
+        });
+        return this.dropping;
+    }
     /** The people Orbit has a memory of, as far as this server knows. */
     private readonly inOrbit = new Set<string>();
 
@@ -1348,6 +1393,7 @@ export class PersistentMemory extends ConversationMemory {
                 }
                 // Its answer may have been that they were forgotten
                 if (stands()) this.inOrbit.add(key);
+                this.noLongerHeld(key);
 
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                     console.log(`[PersistentMemory] Saved memory (${saveType}) for bot ${botId}, player ${memory.playerId}`);
@@ -1750,10 +1796,12 @@ export class PersistentMemory extends ConversationMemory {
      */
     async takeFromLastServer(store: HeldSaves): Promise<void> {
         await this.forgetQueueReady;
+        this.heldStore = store;
         const left = await store.take();
         this.takenAt = Date.now();
-        for (const { botId, userUuid, late, known, memory } of left) {
+        for (const { botId, userUuid, late, known, memory, claim } of left) {
             const key = savedKey(botId, userUuid);
+            this.claims.set(key, claim);
             this.dropRecordedForgets(botId, memory, userUuid);
             this.loadedMemoriesByUuid.set(key, memory);
             if (!late) this.heldFromRead.add(key);
@@ -1792,6 +1840,7 @@ export class PersistentMemory extends ConversationMemory {
         // After the rest: a save above may have been the one that had the bot read, which sends what waited. And the ones
         // started before this: a number that was let go sends without anybody waiting for it
         while (this.sendingWaiting.size + this.sends.size > 0) await Promise.allSettled([...this.sendingWaiting, ...this.sends]);
+        await this.dropHeld();
     }
 
     /**
@@ -1936,8 +1985,9 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     private armReadAgain(): void {
-        if (this.readAgainTimer || (this.unread.size === 0 && this.waitingForRead.size === 0)) return;
+        if (this.readAgainTimer || (this.unread.size === 0 && this.waitingForRead.size === 0 && this.toDrop.length === 0)) return;
         this.readAgainTimer = setTimeout(() => {
+            void this.dropHeld();
             // Read, but Orbit did not take what waited: sent again
             for (const botId of new Set([...this.waitingForRead.values()].map((waiting) => waiting.botId))) {
                 if (!this.unread.has(botId)) ConversationMemory.outsideTurns(() => this.startWaiting(botId));
@@ -2044,7 +2094,10 @@ export class PersistentMemory extends ConversationMemory {
             const kept = this.loadedMemoriesByUuid.get(key);
             const copies = [...this.activeOf(botId, waiting.userUuid), ...(kept ? [kept] : [])];
             // None: they were forgotten meanwhile
-            if (copies.length === 0) continue;
+            if (copies.length === 0) {
+                this.noLongerHeld(key);
+                continue;
+            }
             const freshest = copies.reduce((a, b) => (b.lastUpdated > a.lastUpdated ? b : a));
             const memory = { ...this.cloneMemory(freshest), userUuid: waiting.userUuid };
             for (const other of copies) {
