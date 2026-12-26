@@ -59,11 +59,11 @@ export interface FoundLink {
     noPreview: boolean;
 }
 
-/** Every link in the text, in order (code left out). */
-export function findLinks(text: string | undefined): FoundLink[] {
+/** Every link in the text, in order (code left out, unless it is to be read too). */
+export function findLinks(text: string | undefined, readCode = false): FoundLink[] {
     // Images, files and deleted messages can come without a text body.
     if (typeof text !== "string") return [];
-    const withoutCode = text.replace(CODE, (code) => " ".repeat(code.length));
+    const withoutCode = readCode ? text : text.replace(CODE, (code) => " ".repeat(code.length));
     const found: FoundLink[] = [];
     const fullRanges: Array<[number, number]> = [];
     // <link>, typed or sent: the message box writes a typed one as &lt;link&gt;.
@@ -91,18 +91,34 @@ export function findLinks(text: string | undefined): FoundLink[] {
     return found.sort((a, b) => a.index - b.index);
 }
 
+// A bare name is found from after its last letter outside a-z ("nchen.de" in "münchen.de"): such a Latin name goes whole
+const CUT_NAME = /(?:(?![a-z])\p{Script=Latin}\p{M}*|[a-z]\p{M}+)$/iu;
+const NAME_PART = /[\p{Script=Latin}\p{M}0-9.-]/u;
+
 /**
  * The text with each of the chosen links sent as <link>, the way Discord marks a link without a preview. It stays a link
  * (Markdown shows <https://…> as one) and tapping it opens the same address. A bare name gets https:// so Markdown sees a
- * link rather than a tag.
+ * link rather than a tag. `readCode` marks links inside code too: for words that are one piece of a longer message, where
+ * a chat may pair the code marks differently.
  */
-export function quietLinks(text: string, chosen: (link: FoundLink) => boolean = () => true): string {
+export function quietLinks(text: string, chosen: (link: FoundLink) => boolean = () => true, readCode = false): string {
     let result = text;
+    const links = findLinks(text, readCode);
     // From the end, so earlier positions stay right.
-    for (const link of findLinks(text).reverse()) {
+    for (let at = links.length - 1; at >= 0; at -= 1) {
+        const link = links[at];
         if (link.noPreview || !chosen(link)) continue;
-        const shown = link.raw === link.url ? link.raw : link.url;
-        result = `${result.slice(0, link.index)}<${shown}>${result.slice(link.index + link.raw.length)}`;
+        const end = link.index + link.raw.length;
+        let start = link.index;
+        if (link.raw !== link.url && CUT_NAME.test(text.slice(0, start))) {
+            // Never back into the link before
+            const floor = at > 0 ? links[at - 1].index + links[at - 1].raw.length : 0;
+            while (start > floor && NAME_PART.test(text[start - 1])) start -= 1;
+        }
+        const shown = link.raw === link.url ? link.raw : `https://${text.slice(start, end)}`;
+        // A "\" just before would make Markdown read the "<" as a plain character: it gets one of its own
+        const escaped = /\\*$/.exec(text.slice(0, start))?.[0].length ?? 0;
+        result = `${result.slice(0, start)}${escaped % 2 ? "\\" : ""}<${shown}>${result.slice(end)}`;
     }
     return result;
 }

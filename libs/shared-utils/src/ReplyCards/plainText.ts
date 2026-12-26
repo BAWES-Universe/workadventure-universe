@@ -90,7 +90,8 @@ function words(card: ReplyCard, quiet: (link: string | undefined) => string | un
  * the words goes as <https://amazon.com> too, which opens the same site when tapped and asks it for nothing before that.
  */
 export function plainText(card: ReplyCard): string {
-    return quietLinks(words(card, quiet));
+    // Code too: these words are one piece of the message, and a chat pairs code marks across all of it
+    return quietLinks(words(card, quiet), undefined, true);
 }
 
 /** The words as replies already in a chat carry them, with each destination bare. They are only read, never written. */

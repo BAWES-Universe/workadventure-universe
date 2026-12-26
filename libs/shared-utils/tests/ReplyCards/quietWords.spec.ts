@@ -41,6 +41,34 @@ describe("plainText: a chat previews nothing in a card's words", () => {
         expect(buildReplyBlocks([{ card }]).ok).toBe(true);
     });
 
+    it("holds where the words around pair code marks differently from the card's own", () => {
+        const card: ReplyCard = {
+            kind: "shortlist",
+            items: [{ title: "``` a" }, { title: "amazon.com" }, { title: "b ```" }],
+        };
+        const built = buildReplyBlocks([{ text: "```\ncode" }, { card }]);
+        if (!built.ok) throw new Error("does not build");
+        expect(built.reply.body).toContain("<https://amazon.com>");
+    });
+
+    it.each([
+        ["münchen.de", "<https://münchen.de>"],
+        ["mu\u0308nchen.de", "<https://mu\u0308nchen.de>"],
+        ["Cafébar.com now", "<https://Cafébar.com> now"],
+        // Arabic written against a name is not part of it
+        ["بـamazon.com", "بـ<https://amazon.com>"],
+        ["بِamazon.com", "بِ<https://amazon.com>"],
+        ["a\\amazon.com", "a\\\\<https://amazon.com>"],
+    ])("writes %s so that it reads and opens as typed", (title, words) => {
+        const card: ReplyCard = { kind: "feature", title };
+        expect(plainText(card)).toBe(words);
+        expect(buildReplyBlocks([{ card }]).ok).toBe(true);
+    });
+
+    it("keeps two site names apart when a letter outside a-z joins them", () => {
+        expect(plainText({ kind: "feature", title: "a.ioéshop.com" })).toBe("<https://a.io><https://éshop.com>");
+    });
+
     it("holds for every kind of card", () => {
         for (const card of [...oneOfEachKind, lampShortlist, lampShortlistAr]) {
             expect(previewed(plainText(card))).toEqual([]);
@@ -49,7 +77,7 @@ describe("plainText: a chat previews nothing in a card's words", () => {
 
     it("holds however a site name sits among punctuation and other words", () => {
         const pieces = ["shop.com", "a.io", "bbc.co.uk", "(", ")", "-", "_", "*", ".", ",", ":", "!", "?", "@", " "];
-        const more = ["'", '"', "/x", "~", "|", "Lamp", "3.5", "متجر", "&", "="];
+        const more = ["'", '"', "/x", "~", "|", "Lamp", "3.5", "متجر", "&", "=", "é", "ü", "`", "\\"];
         let seed = 7;
         const next = (limit: number) => {
             seed = (seed * 1103515245 + 12345) % 2147483648;
