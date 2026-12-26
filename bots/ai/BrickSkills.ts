@@ -37,6 +37,8 @@ export interface SkillTurn {
     ordered?: string;
     /** Tools let through by that yes in this reply: one call each, so a second one asks again. */
     released?: Set<string>;
+    /** Which reply this is: only its own delivered line asks for what it held. */
+    askId?: string;
     /** What to tell the model about the last call held. */
     heldLine?: string;
     /** The calls held for their yes in an earlier reply and not yet given one. Kept with the conversation. */
@@ -48,9 +50,9 @@ export interface HeldCall {
     name: string;
     args: string;
     until: number;
-    /** Held by the reply being made now: its delivered line is the question. */
-    asking?: boolean;
-    /** When that line reached them, and in which chat (nearby: which one). Without it nothing can answer it. */
+    /** The reply that held it and has not been delivered yet (its `askId`): that reply's line is the question. */
+    asking?: string;
+    /** When that line reached them, and in which chat and room. Without it nothing can answer it. */
     askedAt?: number;
     via?: HeldChat;
     room?: string;
@@ -74,8 +76,6 @@ function argsKey(args: unknown): string {
     return text.length > HELD_ARGS_MAX ? `sha256:${createHash('sha256').update(text).digest('hex')}` : text;
 }
 
-/** Whether these two are the same chat: nearby chats are told apart by their room. */
-const sameChat = (one: HeldCall, via: HeldChat, room?: string): boolean => one.via === via && (via === 'dm' || one.room === room);
 
 /**
  * Called when a message of theirs arrives, before the reply to it: which held calls it can answer. Only the message that follows the
@@ -88,7 +88,7 @@ export function answerable(held: HeldCall[] | undefined, message: { sentAt?: num
     for (const one of held ?? []) {
         if (one.closed || one.until <= now) continue;
         if (one.askedAt === undefined) one.closed = true;
-        else if (message.sentAt !== undefined && message.sentAt > one.askedAt && sameChat(one, message.via, message.room)) {
+        else if (message.sentAt !== undefined && message.sentAt > one.askedAt && one.via === message.via && one.room === message.room) {
             one.closed = true;
             // After a no, the same thing worded another way still waits
             if (refused) one.all = true;
@@ -100,22 +100,22 @@ export function answerable(held: HeldCall[] | undefined, message: { sentAt?: num
 }
 
 /**
- * A line of the Brick's reached them. It is the question for what the reply being made held; a question asked before it in the same
- * chat can no longer be answered, since a yes now would be to this line.
+ * A line of the Brick's reached them. It is the question only for what its own reply held (`ask`); a question asked before it in the
+ * same chat can no longer be answered, since a yes now would be to this line. A line that is no reply's asks nothing.
  */
-export function heldLineDelivered(held: HeldCall[] | undefined, via: HeldChat, room?: string, at = Date.now()): void {
+export function heldLineDelivered(held: HeldCall[] | undefined, line: { via: HeldChat; room?: string; ask?: string }, at = Date.now()): void {
     for (const one of held ?? []) {
-        if (one.asking) {
+        if (line.ask !== undefined && one.asking === line.ask) {
             delete one.asking;
-            if (!one.closed) Object.assign(one, { askedAt: at, via, room });
-        } else if (one.askedAt !== undefined && sameChat(one, via, room)) one.closed = true;
+            if (!one.closed) Object.assign(one, { askedAt: at, via: line.via, room: line.room });
+        } else if (one.askedAt !== undefined && one.via === line.via && (line.room === undefined || one.room === line.room)) one.closed = true;
     }
 }
 
-/** The reply that was to ask never reached them (it failed, was stopped or was replaced): what it held cannot be answered. */
-export function heldUnasked(held: HeldCall[] | undefined): void {
+/** A reply that was to ask never reached them (it failed, was stopped or was replaced): what it held cannot be answered. Without `ask`, any reply's. */
+export function heldUnasked(held: HeldCall[] | undefined, ask?: string): void {
     for (const one of held ?? []) {
-        if (!one.asking) continue;
+        if (one.asking === undefined || (ask !== undefined && one.asking !== ask)) continue;
         delete one.asking;
         one.closed = true;
     }
@@ -204,7 +204,7 @@ export function heldAfterSkill(name: string, turn: SkillTurn | undefined, args: 
         const full = held.length >= HELD_MAX;
         same = full ? [...held].reverse().find((one) => one.name === name) : undefined;
         // A full list being asked about takes no more: the tool waits as a whole
-        if (same?.asking) {
+        if (same?.asking !== undefined) {
             same.all = true;
             turn.heldLine = SKILL_HELD_WAIT_LINE;
             if (turn.held) turn.held.skillHeld = held;
@@ -223,9 +223,11 @@ export function heldAfterSkill(name: string, turn: SkillTurn | undefined, args: 
         delete same.via;
         delete same.room;
         // What cannot be taken back is asked about on its own, so one yes is never for two of them
-        const waits = held.some((one) => one !== same && one.asking && (strict || one.strict));
+        const askId = turn.askId ?? '';
+        const waits = held.some((one) => one !== same && one.asking === askId && (strict || one.strict));
         same.closed = waits;
-        same.asking = !waits;
+        if (waits) delete same.asking;
+        else same.asking = askId;
         if (waits) turn.heldLine = SKILL_HELD_WAIT_LINE;
     }
     if (turn.held) turn.held.skillHeld = held;

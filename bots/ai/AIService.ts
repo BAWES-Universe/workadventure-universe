@@ -2015,11 +2015,18 @@ export class AIService {
         const turnMemory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         const computerTurn = computerRequest(turnMemory, message);
         // Which held calls this message of theirs can answer (BrickSkills.ts), settled before the reply to it asks for anything. What an earlier reply held and never got to ask stays unasked
-        if (!isRetry) heldUnasked(turnMemory?.skillHeld);
+        if (!isRetry) {
+            heldUnasked(turnMemory?.skillHeld);
+            if (turnMemory && channel === 'world') {
+                turnMemory.worldAsk = crypto.randomUUID();
+                delete turnMemory.worldReplyAsk;
+            }
+        }
+        const askId = channel === 'dm' ? turnMemory?.dmAsk : turnMemory?.worldAsk;
         const heardNearby = () => (playerId !== undefined ? botClient?.lineHeardAt?.(playerId) : undefined) ?? [...(turnMemory?.conversationHistory ?? [])].reverse().find((line) => line.sender === 'person')?.timestamp;
         const heldAnswers =
             !isRetry && (channel === 'dm' || personSaid)
-                ? answerable(turnMemory?.skillHeld, { sentAt: channel === 'dm' ? turnMemory?.dmEventTs : heardNearby(), via: channel, room: spaceName, words: message })
+                ? answerable(turnMemory?.skillHeld, { sentAt: channel === 'dm' ? turnMemory?.dmEventTs : heardNearby(), via: channel, room: channel === 'dm' ? turnMemory?.dmRoomId : spaceName, words: message })
                 : [];
         const turnMedia: TurnMedia[] = isRetry ? turnMemory?.turnMedia ?? [] : startTurnMedia(message, images);
         if (turnMemory) turnMemory.turnMedia = turnMedia;
@@ -2951,6 +2958,7 @@ export class AIService {
                             ordered: computerTurn?.control,
                             held: turnMemory,
                             answers: jobCard ? (turnMemory?.skillHeld ?? []).filter((one) => one.name === COMPUTER_TOOL) : heldAnswers,
+                            askId,
                         };
                         // What the model said, and its reasoning, in the call that asked for this round's tools
                         let roundContent = firstCallContent || '';
@@ -4018,8 +4026,11 @@ ${toolsOffClosing()}`;
                 // Guard with streamCompleted: if the stream threw (API/network error),
                 // the bot produced no message and the user would get media without
                 // context. Preserve the items for the next re-entry instead.
-                // Nearby chat: a reply that failed or was stopped asks nothing, so a later line must not stand in for its question
-                if (channel === 'world' && (!streamCompleted || abortSignal?.aborted)) heldUnasked(turnMemory?.skillHeld);
+                // Nearby chat: the line of this whole reply is the next thing said. One that failed or was stopped asks nothing
+                if (channel === 'world' && turnMemory && askId) {
+                    if (streamCompleted && !abortSignal?.aborted) turnMemory.worldReplyAsk = { ask: askId, room: spaceName };
+                    else heldUnasked(turnMemory.skillHeld, askId);
+                }
                 if (streamCompleted) {
                     // With other people here, only what this answer made goes into the chat (#1993)
                     this.flushPendingMedia(botClient, spaceName, botId, playerId, options?.shared || options?.onlyForThem ? startTime : undefined, sentOnlyTo(options, playerId));

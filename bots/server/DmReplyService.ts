@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 /**
  * Answers a direct message to a bot the same way the bot answers in a bubble on the map: same personality, memory,
  * emotions, tools (minus the map ones), knowledge of the room it lives in, and repetition checks. The bot does not need
@@ -182,7 +183,7 @@ export interface DmReply {
     newJobDelivered?: () => void;
     /** Whether the kept line asked for a yes to a held call (BrickSkills.ts), and the chat's own time of that line once it is known. */
     askedYes?: () => boolean;
-    askedAt?: (at: number) => void;
+    askedAt?: (at: number | undefined) => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
@@ -662,7 +663,10 @@ export class DmReplyService extends BaseBehavior {
 
         // Artifacts made this turn go back as cards in this room; cards left from a turn that failed are dropped
         const turnMemory = memory.getMemory(botId, playerId);
+        // This reply's own name, for what it may hold for their yes (BrickSkills.ts)
+        const askId = hooks.eventId ?? randomUUID();
         if (turnMemory) {
+            turnMemory.dmAsk = askId;
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
@@ -918,15 +922,17 @@ export class DmReplyService extends BaseBehavior {
             if (kept || !replyText) return;
             kept = true;
             // A line with no event id reached nobody: what it held stays unasked
-            if (eventId) askedCalls = turnMemory?.skillHeld?.filter((one) => one.asking) ?? [];
-            else heldUnasked(turnMemory?.skillHeld);
-            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
+            if (eventId) askedCalls = turnMemory?.skillHeld?.filter((one) => one.asking === askId) ?? [];
+            else heldUnasked(turnMemory?.skillHeld, askId);
+            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes, { ask: askId, room: hooks.roomId });
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed
         const keepWarning = (words: string, eventId?: string) => {
             if (!eventId || kept) return;
             kept = true;
+            // The question was held back with the words: the line that went instead asks nothing
+            heldUnasked(turnMemory?.skillHeld, askId);
             memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
         };
 
@@ -1001,8 +1007,13 @@ export class DmReplyService extends BaseBehavior {
             text: replyText,
             media,
             askedYes: () => askedCalls.length > 0,
-            askedAt: (at: number) => {
-                for (const one of askedCalls) if (one.askedAt !== undefined) one.askedAt = at;
+            askedAt: (at: number | undefined) => {
+                for (const one of askedCalls) {
+                    if (one.askedAt === undefined) continue;
+                    // Without the chat's own time for the question, no yes can be told to have come after it
+                    if (at === undefined) one.closed = true;
+                    else one.askedAt = at;
+                }
             },
             newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HELD_MAX, SKILL_HELD_LINE, SKILL_HELD_WAIT_LINE, agreed, answerable, askAfterSkill, askedFor, heldAfterSkill, heldLineDelivered, heldUnasked, runOfferSkill, runReadSkill, siteNamed, skillsNote, SKILLS_PREFACE, type HeldCall, type SkillTurn } from '../ai/BrickSkills';
+import { ConversationMemory } from '../memory/ConversationMemory';
 import { MemoryStorage } from '../memory/MemoryStorage';
 import { ModelTaskRunner } from '../server/BrickTaskModel';
 import { BrickSkillChecks, CHECK_PART_CHARS, checkParts, type SkillCheckDeps, type SkillCheckWork } from '../server/BrickSkillChecks';
@@ -67,8 +68,8 @@ describe('after a skill someone else wrote', () => {
 });
 
 describe('what waits for their yes', () => {
-    const read: SkillTurn = { otherRead: true };
-    const later = (memory: { skillHeld?: HeldCall[] }, more: Partial<SkillTurn> = {}): SkillTurn => ({ otherRead: false, held: memory, ...more });
+    const read: SkillTurn = { otherRead: true, askId: 'reply' };
+    const later = (memory: { skillHeld?: HeldCall[] }, more: Partial<SkillTurn> = {}): SkillTurn => ({ otherRead: false, askId: 'reply', held: memory, ...more });
 
     it('holds after someone else skill, keeps that call waiting, and leaves what they ask for themselves alone', () => {
         const memory: { skillHeld?: HeldCall[] } = {};
@@ -83,7 +84,7 @@ describe('what waits for their yes', () => {
     // The reply that asks reaches them, and their next message comes: what that message can answer
     let clock = 0;
     const nextMessage = (memory: { skillHeld?: HeldCall[] }) => {
-        heldLineDelivered(memory.skillHeld, 'dm', undefined, (clock += 10));
+        heldLineDelivered(memory.skillHeld, { via: 'dm', ask: 'reply' }, (clock += 10));
         return answerable(memory.skillHeld, { sentAt: (clock += 10), via: 'dm' });
     };
     const yesTurn = (memory: { skillHeld?: HeldCall[] }, more: Partial<SkillTurn> = {}) => later(memory, { yes: true, words: 'yes', answers: nextMessage(memory), ...more });
@@ -133,7 +134,7 @@ describe('what waits for their yes', () => {
             return memory;
         };
         const early = ask();
-        heldLineDelivered(early.skillHeld, 'dm', undefined, 100);
+        heldLineDelivered(early.skillHeld, { via: 'dm', ask: 'reply' }, 100);
         expect(answerable(early.skillHeld, { sentAt: 90, via: 'dm' })).toEqual([]);
         expect(answerable(early.skillHeld, { sentAt: undefined, via: 'dm' })).toEqual([]);
         expect(answerable(early.skillHeld, { sentAt: 110, via: 'world' })).toEqual([]);
@@ -142,7 +143,7 @@ describe('what waits for their yes', () => {
         // A question that never reached them is answered by nothing
         const unsent = ask();
         expect(answerable(unsent.skillHeld, { sentAt: 1_000, via: 'dm' })).toEqual([]);
-        heldLineDelivered(unsent.skillHeld, 'dm', undefined, 2_000);
+        heldLineDelivered(unsent.skillHeld, { via: 'dm', ask: 'reply' }, 2_000);
         expect(answerable(unsent.skillHeld, { sentAt: 3_000, via: 'dm' })).toEqual([]);
     });
 
@@ -189,7 +190,7 @@ describe('what waits for their yes', () => {
         const stored = storage.serializeMemory({ userUuid: 'u', personalInfo: { facts: new Map() }, emotions: {}, conversationHistory: [], relationship: {}, skillHeld: memory.skillHeld });
         const back = storage.deserializeMemory(JSON.parse(JSON.stringify(stored)));
         // Still held, and no longer answerable: the copy read back may be from before its yes was used
-        expect(back.skillHeld).toEqual(memory.skillHeld?.map((one) => ({ ...one, asking: false, closed: true })));
+        expect(back.skillHeld).toEqual(memory.skillHeld?.map((one) => ({ ...one, asking: undefined, closed: true })));
         expect(heldAfterSkill('forget_memory', later(back), { what: 'a' })).toBe(true);
     });
 
@@ -198,7 +199,7 @@ describe('what waits for their yes', () => {
         expect(heldAfterSkill('set_goal', { ...read, held: memory }, {})).toBe(true);
         // The next reply begins (a greeting, say), and its line is delivered
         heldUnasked(memory.skillHeld);
-        heldLineDelivered(memory.skillHeld, 'dm', undefined, 10);
+        heldLineDelivered(memory.skillHeld, { via: 'dm', ask: 'reply' }, 10);
         expect(answerable(memory.skillHeld, { sentAt: 20, via: 'dm' })).toEqual([]);
     });
 
@@ -206,14 +207,57 @@ describe('what waits for their yes', () => {
         const ask = () => {
             const memory: { skillHeld?: HeldCall[] } = {};
             expect(heldAfterSkill('set_goal', { ...read, held: memory }, {})).toBe(true);
-            heldLineDelivered(memory.skillHeld, 'world', 'room-a', 10);
+            heldLineDelivered(memory.skillHeld, { via: 'world', room: 'room-a', ask: 'reply' }, 10);
             return memory;
         };
         expect(answerable(ask().skillHeld, { sentAt: 20, via: 'world', room: 'room-b' })).toEqual([]);
         expect(answerable(ask().skillHeld, { sentAt: 20, via: 'world', room: 'room-a' })).toHaveLength(1);
         const then = ask();
-        heldLineDelivered(then.skillHeld, 'world', 'room-a', 15);
+        heldLineDelivered(then.skillHeld, { via: 'world', room: 'room-a', ask: 'reply' }, 15);
         expect(answerable(then.skillHeld, { sentAt: 20, via: 'world', room: 'room-a' })).toEqual([]);
+    });
+
+    it('lets only the reply that held a call ask for it: no other line does, fixed or newer', () => {
+        const ask = () => {
+            const memory: { skillHeld?: HeldCall[] } = {};
+            expect(heldAfterSkill('forget_memory', { ...read, held: memory }, { what: 'a' }, { strict: true })).toBe(true);
+            return memory;
+        };
+        // A fixed line, and another reply's line
+        for (const line of [{ via: 'dm' as const, room: 'r' }, { via: 'dm' as const, room: 'r', ask: 'another' }]) {
+            const memory = ask();
+            heldLineDelivered(memory.skillHeld, line, 10);
+            expect(answerable(memory.skillHeld, { sentAt: 20, via: 'dm', room: 'r' })).toEqual([]);
+        }
+        const own = ask();
+        heldLineDelivered(own.skillHeld, { via: 'dm', room: 'r', ask: 'reply' }, 10);
+        // Never from another direct chat
+        expect(answerable(own.skillHeld, { sentAt: 20, via: 'dm', room: 'other' })).toEqual([]);
+        expect(answerable(own.skillHeld, { sentAt: 30, via: 'dm', room: 'r' })).toHaveLength(1);
+    });
+
+    it('asks with the line of a whole nearby reply, and with no line after one that failed', () => {
+        const chat = new ConversationMemory();
+        chat.addMessage('bot', 1, 'do it', 'person', 'room-a');
+        const memory = chat.getMemory('bot', 1)!;
+        const ask = () => {
+            memory.skillHeld = [];
+            expect(heldAfterSkill('forget_memory', { ...read, held: memory }, { what: 'a' }, { strict: true })).toBe(true);
+        };
+        // The reply failed: what comes next is some other line
+        ask();
+        chat.addMessage('bot', 1, 'Hello again', 'bot', 'room-a');
+        expect(answerable(memory.skillHeld, { sentAt: Date.now() + 10, via: 'world', room: 'room-a' })).toEqual([]);
+        ask();
+        memory.worldReplyAsk = { ask: 'reply', room: 'room-a' };
+        chat.addMessage('bot', 1, 'Shall I?', 'bot', 'room-a');
+        expect(answerable(memory.skillHeld, { sentAt: Date.now() + 10, via: 'world', room: 'room-a' })).toHaveLength(1);
+        // A fixed line said before the reply could be delivered leaves it unasked
+        ask();
+        memory.worldReplyAsk = { ask: 'reply', room: 'room-a' };
+        chat.dropUnasked('bot', 1);
+        chat.addMessage('bot', 1, 'Hello', 'bot', 'room-a');
+        expect(answerable(memory.skillHeld, { sentAt: Date.now() + 10, via: 'world', room: 'room-a' })).toEqual([]);
     });
 
     it('asks about one thing that cannot be taken back at a time, so one yes is never for two', () => {
@@ -235,12 +279,12 @@ describe('what waits for their yes', () => {
     it('holds the same thing worded another way after a no', () => {
         const memory: { skillHeld?: HeldCall[] } = {};
         expect(heldAfterSkill('set_goal', { ...read, held: memory }, { what: 'a' })).toBe(true);
-        heldLineDelivered(memory.skillHeld, 'dm', undefined, 10);
+        heldLineDelivered(memory.skillHeld, { via: 'dm', ask: 'reply' }, 10);
         answerable(memory.skillHeld, { sentAt: 20, via: 'dm', words: 'No' });
         const no = later(memory, { words: 'No' });
         expect(heldAfterSkill('set_goal', no, { what: 'a, reworded' })).toBe(true);
         // Nothing of it is asked about in the reply to their no
-        heldLineDelivered(memory.skillHeld, 'dm', undefined, 30);
+        heldLineDelivered(memory.skillHeld, { via: 'dm', ask: 'reply' }, 30);
         expect(answerable(memory.skillHeld, { sentAt: 40, via: 'dm' })).toEqual([]);
         expect(heldAfterSkill('set_goal', later(memory), { what: 'a again' })).toBe(true);
     });

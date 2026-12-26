@@ -1016,10 +1016,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (!sent) return;
                 // The id Matrix gave the event: the job this reply names is confirmed (and a control question counted as asked) by that event, as in an ordinary reply
                 keep?.(typeof sent === 'string' ? sent : undefined);
+                if (typeof sent === 'string') this.timeQuestion(reply, botUserId, roomId, sent);
             }
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not say how an approved action ended in ${roomId}:`, error?.message ?? error);
         }
+    }
+
+    /**
+     * A yes is compared with the question's own time in the chat, never with this server's clock. When that time cannot be read, the
+     * question cannot be answered and is asked again (BrickSkills.ts).
+     */
+    private timeQuestion(reply: { askedYes?: () => boolean; askedAt?: (at: number | undefined) => void }, botUserId: string, roomId: string, eventId: string): void {
+        if (!reply.askedYes?.()) return;
+        void this.client
+            .getEvent(botUserId, roomId, eventId)
+            .then((sent) => reply.askedAt?.(sent?.origin_server_ts))
+            .catch(() => reply.askedAt?.(undefined));
     }
 
     /**
@@ -3101,13 +3114,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
             if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
-            // A yes is compared with the question's own time in the chat, never with this server's clock
-            if (wordsEvent && reply.askedYes?.()) {
-                void this.client
-                    .getEvent(botUserId, event.room_id, wordsEvent)
-                    .then((sent) => sent?.origin_server_ts && reply.askedAt?.(sent.origin_server_ts))
-                    .catch(() => undefined);
-            }
+            if (wordsEvent) this.timeQuestion(reply, botUserId, event.room_id, wordsEvent);
             // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
             // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
             // no item wants one

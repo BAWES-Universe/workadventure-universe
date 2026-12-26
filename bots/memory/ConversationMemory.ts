@@ -11,7 +11,7 @@
 import { HIDDEN, hideSecrets, withoutKeySplitters } from '../server/hideSecretsInChat';
 import { STAND_CLOSE, STAND_OPEN, hiddenBetweenDifferences, hiddenWhere, maybeHidden, readEitherWithoutStandIns, withoutToolMarkers } from '../server/hiddenReadings';
 import { withoutFileNotes } from '../services/ChatFiles';
-import { heldLineDelivered, type HeldCall } from '../ai/BrickSkills';
+import { heldLineDelivered, heldUnasked, type HeldCall } from '../ai/BrickSkills';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
 /** How many things they do not like are kept. */
@@ -174,6 +174,10 @@ export interface BotPlayerMemory {
     pendingSkillOffer?: import('../ai/BrickSkills').SkillOffer;
     /** Tools held for their yes after a skill someone else wrote (BrickSkills.ts). */
     skillHeld?: HeldCall[];
+    /** Runtime only: which reply a held call belongs to. `dmAsk` for the direct turn being made, `worldAsk` for the nearby one, `worldReplyAsk` once that reply is whole and its line is next. */
+    dmAsk?: string;
+    worldAsk?: string;
+    worldReplyAsk?: { ask: string; room?: string };
     /**
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.
@@ -460,7 +464,9 @@ export class ConversationMemory {
         /** Who heard it when it was said, for a line kept a while after (its files were read first). Otherwise asked now. */
         arrived?: { heard: Heard | undefined },
         /** The line was made from a file review's notes, or (a line the system wrote about an approved file card) names the person's file: kept marked, so a later reply that reads it from the history is held to the same check. */
-        fromReview = false
+        fromReview = false,
+        /** A direct reply's own line: which reply it is and the room it reached (BrickSkills.ts). A nearby reply is known from `worldReplyAsk`. */
+        asks?: { ask: string; room?: string }
     ): void {
         const memory = this.getOrCreateMemory(botId, playerId);
         const now = Date.now();
@@ -476,7 +482,12 @@ export class ConversationMemory {
         const heard = arrived ? copyHeard(arrived.heard) : this.heardIn(botId, playerId, spaceName, sender);
 
         // A question about a held call reaches them as a line of the bot's, and a later line closes it (BrickSkills.ts)
-        if (sender === 'bot') heldLineDelivered(memory.skillHeld, spaceName === DM_SPACE_NAME ? 'dm' : 'world', spaceName, now);
+        if (sender === 'bot') {
+            const direct = spaceName === DM_SPACE_NAME;
+            const reply = direct ? asks : memory.worldReplyAsk?.room === spaceName ? memory.worldReplyAsk : undefined;
+            if (!direct) delete memory.worldReplyAsk;
+            heldLineDelivered(memory.skillHeld, { via: direct ? 'dm' : 'world', room: direct ? asks?.room : spaceName, ask: reply?.ask }, now);
+        }
 
         // Add message to history
         memory.conversationHistory.push({
@@ -508,6 +519,14 @@ export class ConversationMemory {
         if (sender === 'person' && learn) {
             this.extractPersonalInfo(botId, playerId, withoutFileNotes(message), heard, now);
         }
+    }
+
+    /** A fixed line is about to go out that asks nothing: what a reply held and never delivered stays unasked. */
+    dropUnasked(botId: string, playerId: number): void {
+        const memory = this.getMemory(botId, playerId);
+        if (!memory) return;
+        heldUnasked(memory.skillHeld);
+        delete memory.worldReplyAsk;
     }
 
     /**

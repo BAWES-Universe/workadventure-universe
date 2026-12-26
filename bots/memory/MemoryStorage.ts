@@ -432,7 +432,7 @@ export class MemoryStorage {
                       // Read back after a restart, none can be answered: the copy may be from before its yes was used
                       skillHeld: (memoryData.skillHeld as HeldCall[])
                           .filter((one) => typeof one?.name === 'string' && typeof one.args === 'string' && one.until > Date.now())
-                          .map((one) => ({ ...one, asking: false, closed: true })),
+                          .map((one) => ({ ...one, asking: undefined, closed: true })),
                   }
                 : {}),
         };
