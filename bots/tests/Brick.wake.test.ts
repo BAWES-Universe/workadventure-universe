@@ -120,9 +120,13 @@ describe('what the Brick says in the chat', () => {
         expect(nothing.speaker.say.mock.calls.map((call) => [call[2], call[3]])).toEqual([
             ['Shop Inbox was away from 1:00 PM to 1:20 PM. I checked again after and found nothing missed.', 'brick-away:run-1'],
         ]);
-        const something = runner(spoke);
+        const something = runner({ kind: 'result', result: { kind: 'tell', message: 'A return request arrived.', needsYou: false, progress: {}, records: { raised: [], held: [], complete: true } } });
         await something.once(run({ wake: wake({ away }) }));
         expect(something.speaker.say.mock.calls[1][2]).toContain('what I found is above');
+        // Something found in a look that read only part: the line says the rest was not looked at
+        const partly = runner(spoke);
+        await partly.once(run({ wake: wake({ away }) }));
+        expect(partly.speaker.say.mock.calls[1][2]).toContain("couldn't look at everything");
         expect(awayText('Shop Inbox', { from: '2026-12-06T20:00:00Z', to: '2026-12-07T10:20:00Z' }, false, 'Asia/Kuwait')).toContain('from 11:00 PM on Sun, Dec 6 to 1:20 PM');
     });
 
@@ -152,7 +156,7 @@ describe('the lines about an App that was away or used up', () => {
         const part = awayText('Gmail', away, false, 'Asia/Kuwait', 'Check my mail', false);
         expect(part).not.toContain('nothing missed');
         expect(part).toContain('couldn\'t look at everything');
-        expect(awayText('Gmail', away, true, 'Asia/Kuwait', 'Check my mail', false)).toContain('what I found is above');
+        expect(awayText('Gmail', away, true, 'Asia/Kuwait', 'Check my mail', false)).toContain('couldn\'t look at everything');
         expect(awayText('Gmail', away, false, 'Asia/Kuwait', 'تابع بريدي وجهز الردود')).toContain('لم أجد شيئًا فائتًا');
         expect(appsWaitText(['Gmail'], '2027-01-01T00:00:00Z', 'Asia/Kuwait', 'تابع بريدي')).toContain('استخدام التطبيقات');
         expect(appsWaitText(['Gmail', 'Slack'], '2027-01-01T00:00:00Z', 'Asia/Kuwait')).toContain('Gmail and Slack can\'t wake me');

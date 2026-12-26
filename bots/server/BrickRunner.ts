@@ -675,7 +675,7 @@ export class BrickRunner {
             return;
         }
         if (said === 'failed') return;
-        await this.sayAboutWake(run, true, true);
+        await this.sayAboutWake(run, true, result.records?.complete === true);
         // It is already said: when Orbit did not take the report, it is kept to be reported whole when the run is handed out again
         if ((await this.api.report(run.runId, whole)) === null) this.keepUnreported(run.runId, whole);
     }
