@@ -932,6 +932,17 @@ describe('whose tap counts', () => {
         expect(field(fresh.sent[0].content).answer?.result).toBe('Created WEB-12');
     });
 
+    it('never builds or sends a saved card of the removed file actions: the tap runs nothing and nothing names their file', async () => {
+        await s.approvals.propose(input({ args: { job: 'Edit salary.xlsx' }, decision: { ...ASK, fingerprint: 'universe-computer-file-job-v1' } }));
+        const fresh = setup();
+        fresh.orbit.actions = s.orbit.actions;
+        await fresh.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(fresh.run).not.toHaveBeenCalled();
+        expect(fresh.sent).toEqual([]);
+        expect(fresh.said).toEqual(['That card is no longer used. Ask me again.']);
+    });
+
     it("ignores a tap on someone else's saved action after a restart", async () => {
         await s.approvals.propose(input());
         const fresh = setup();
