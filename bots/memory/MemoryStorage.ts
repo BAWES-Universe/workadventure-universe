@@ -340,9 +340,10 @@ export class MemoryStorage {
 
     /**
      * The Forgets above a number, for a copy a stopped bot server left (see PersistentMemory.holdWhatWasLeft). `numbered`
-     * is false from an Orbit that does not number them; null when Orbit could not be asked.
+     * is false from an Orbit that does not number them; null when Orbit could not be asked. With `applyHere`, what this
+     * process holds drops them too, in the step the answer is taken: it may not have heard as far as that server had.
      */
-    async forgetsSince(botId: string, heard: number): Promise<{ numbered: boolean; notice: MemoryForgetNotice | null } | null> {
+    async forgetsSince(botId: string, heard: number, applyHere: () => boolean): Promise<{ numbered: boolean; notice: MemoryForgetNotice | null } | null> {
         // No Orbit to ask: nothing is saved there either, and the copy is used as before
         if (!this.isConfigured() || !this.botServiceToken) return { numbered: false, notice: null };
         try {
@@ -353,8 +354,12 @@ export class MemoryStorage {
             });
             // Only Orbit's own answer counts, as with a save
             if (typeof response?.data?.hidden !== 'boolean') return null;
-            return { numbered: typeof response.data.forgetsHeard === 'number', notice: parseForgetNotice(response.data.forget) };
+            const numbered = typeof response.data.forgetsHeard === 'number';
+            if (numbered && applyHere()) this.applyForgetNotice(botId, response.data.forget, response.data.forgetsHeard);
+            return { numbered, notice: parseForgetNotice(response.data.forget) };
         } catch (error) {
+            // Orbit has no such Brick any more: its copies go the way they did before the numbers, and are not asked about for a week
+            if (axios.isAxiosError(error) && error.response?.status === 404 && error.response.data?.error === 'Brick not found') return { numbered: false, notice: null };
             console.warn(`[MemoryStorage] Could not ask what was forgotten for bot ${botId}: ${describeSaveError(error)}`);
             return null;
         }

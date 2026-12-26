@@ -5,13 +5,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const hoisted = vi.hoisted(() => ({
-    axios: { get: vi.fn(), post: vi.fn(), isAxiosError: () => false },
+    axios: { get: vi.fn(), post: vi.fn(), isAxiosError: (): boolean => false },
 }));
 vi.mock('axios', () => ({ default: hoisted.axios, ...hoisted.axios }));
 
 import { PersistentMemory } from '../memory/PersistentMemory';
 import { HeldSaves, type HeldSavesRedis } from '../memory/HeldSaves';
 import { AdminApiService } from '../server/AdminApiService';
+import type { MemoryForgetNotice } from '../memory/ForgetNotice';
 
 const BOT = 'bot-1';
 const NUMBER = 7;
@@ -49,7 +50,7 @@ const orbit = {
     asked: [] as Array<Record<string, number> | undefined>,
 };
 
-function answerOf(sent?: Record<string, number>) {
+function answerOf(sent?: Record<string, number>): { forgetsHeard?: number; forget?: MemoryForgetNotice } {
     if (sent?.forgetsHeard === undefined && sent?.forgetsHeldMs === undefined) return {};
     const rows = orbit.forgets.filter((forget) =>
         sent.forgetsHeard === undefined ? forget.at >= Date.now() - sent.forgetsHeldMs : forget.number > sent.forgetsHeard
@@ -157,8 +158,9 @@ describe('PersistentMemory: numbered Forgets', () => {
         const memory = server();
         await memory.loadMemories(BOT).catch(() => undefined);
         await vi.advanceTimersByTimeAsync(31_000);
-        expect(orbit.asked[0]).toEqual({ forgetsHeldMs: 0 });
-        expect(orbit.asked.at(-1)!.forgetsHeldMs).toBeGreaterThanOrEqual(30_000);
+        // With the longest a request may take to reach Orbit, which counts back from when it arrives
+        expect(orbit.asked[0]).toEqual({ forgetsHeldMs: 30_000 });
+        expect(orbit.asked.at(-1)!.forgetsHeldMs).toBeGreaterThanOrEqual(60_000);
         orbit.away = false;
         orbit.heard = 4;
         await vi.advanceTimersByTimeAsync(31_000);
@@ -251,6 +253,106 @@ describe('PersistentMemory: numbered Forgets', () => {
         orbit.away = false;
         await vi.advanceTimersByTimeAsync(62_000);
         expect(orbit.saved.length).toBeGreaterThan(0);
+        expect(hash.size).toBe(0);
+    });
+
+    /** A copy of what Anna said, left by a server that had heard `heardAt` Forgets and ended without Orbit. */
+    async function leftByFirst(saves: HeldSaves, line: string): Promise<void> {
+        const first = server();
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, line);
+        await stop(first, saves);
+        ended(first);
+        orbit.away = false;
+        orbit.saved = [];
+    }
+
+    /** The next question about Forgets is answered only when told to, with what was true when it was asked. */
+    function slowAnswer(): (() => void) & { asked: () => boolean } {
+        let answer: (() => void) | undefined;
+        const usual = get.getMockImplementation()!;
+        get.mockImplementationOnce(async (...args: unknown[]) => {
+            const then = await usual(...args);
+            await new Promise<void>((resolve) => (answer = resolve));
+            return then;
+        });
+        return Object.assign(() => answer?.(), { asked: () => answer !== undefined });
+    }
+
+    it('does not use a left copy of a person forgotten while Orbit was being asked about it', async () => {
+        const { hash, saves } = store();
+        const next = server();
+        await next.takeFromLastServer(saves);
+        await next.loadMemories(BOT);
+        await leftByFirst(saves, 'I like green tea');
+        const answer = slowAnswer();
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(answer.asked()).toBe(true);
+        expect(hash.size).toBe(1);
+        // Asked, not answered: she is forgotten now, and this server hears it with another answer
+        reportForget('anna');
+        next.forget(BOT, answerOf({ forgetsHeard: 0 }).forget!);
+        next.forgetsHeard.raise(BOT, 1);
+        answer();
+        await vi.advanceTimersByTimeAsync(62_000);
+        expect(next.getMemoryByUserUuid(BOT, 'anna')).toBeNull();
+        expect(orbit.saved).toEqual([]);
+        expect(hash.size).toBe(0);
+    });
+
+    it('keeps what was said after a Forget in a left copy whose server heard of it before this one', async () => {
+        const { saves } = store();
+        const next = server();
+        await next.loadMemories(BOT);
+        reportForget('anna');
+        await vi.advanceTimersByTimeAsync(1_000);
+        await leftByFirst(saves, 'I like green tea');
+        await next.takeFromLastServer(saves);
+        // The check that tells this server of that Forget comes only now
+        const told = answerOf(next.forgetsHeard.asked(BOT) as Record<string, number>);
+        if (told.forget) next.forget(BOT, told.forget);
+        expect(next.getMemoryByUserUuid(BOT, 'anna')?.conversationHistory.map((m) => m.message)).toEqual(['I like green tea']);
+    });
+
+    it('leaves what it holds at once when it stops while Orbit does not answer about an older copy', async () => {
+        const { hash, client, saves } = store();
+        const next = server();
+        await next.takeFromLastServer(saves);
+        await next.loadMemories(BOT);
+        await leftByFirst(saves, 'I like green tea');
+        const answer = slowAnswer();
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(answer.asked()).toBe(true);
+        expect(hash.size).toBe(1);
+        orbit.away = true;
+        next.setUserUuid(BOT, 9, 'ben', true);
+        next.addMessage(BOT, 9, 'I like jazz', 'person', 'bubble');
+        let kept = false;
+        void next.keepForNextServer(new HeldSaves(() => client)).then(() => (kept = true));
+        await vi.advanceTimersByTimeAsync(100);
+        expect(kept).toBe(true);
+        expect([...hash.keys()].some((field) => field.includes('ben'))).toBe(true);
+        // The older copy stays for the next server, whatever comes back now
+        answer();
+        await vi.advanceTimersByTimeAsync(100);
+        expect([...hash.keys()].some((field) => field.includes('anna'))).toBe(true);
+        expect(next.getMemoryByUserUuid(BOT, 'anna')).toBeNull();
+    });
+
+    it('does not keep asking about the copy of a Brick that is gone', async () => {
+        const { hash, saves } = store();
+        await leftByFirst(saves, 'I like green tea');
+        const usual = get.getMockImplementation()!;
+        get.mockImplementation(async (url: string, config: unknown) => {
+            if (url.endsWith('/privacy')) throw Object.assign(new Error('404'), { response: { status: 404, data: { error: 'Brick not found' } } });
+            return usual(url, config);
+        });
+        hoisted.axios.isAxiosError = () => true;
+        const next = server();
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(62_000);
+        hoisted.axios.isAxiosError = () => false;
         expect(hash.size).toBe(0);
     });
 });

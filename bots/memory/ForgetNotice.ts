@@ -14,6 +14,9 @@ export interface MemoryForgetNotice {
     rows?: { id: string; userUuid: string | null; number?: number }[];
 }
 
+/** The longest a request to Orbit may be on its way before it is given up: Orbit counts back from when it arrives. */
+const ON_THE_WAY_MS = 30_000;
+
 /**
  * How far this process has heard the Forgets of each Brick, which Orbit numbers. Every save, check and read says so, and
  * Orbit answers with the ones above it, so one that another bot server heard and reported still reaches this one. Before
@@ -33,7 +36,7 @@ export class ForgetsHeard {
     /** What a request to Orbit says. Read it in the same step as what is sent is written out. */
     asked(botId: string): { forgetsHeard: number } | { forgetsHeldMs: number } {
         const heard = this.heard.get(botId);
-        return heard === undefined ? { forgetsHeldMs: Math.ceil(performance.now() - this.begin(botId)) } : { forgetsHeard: heard };
+        return heard === undefined ? { forgetsHeldMs: Math.ceil(performance.now() - this.begin(botId)) + ON_THE_WAY_MS } : { forgetsHeard: heard };
     }
 
     of(botId: string): number | undefined {

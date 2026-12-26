@@ -878,6 +878,7 @@ export class PersistentMemory extends ConversationMemory {
         }
         if (!everyone && userUuids.length === 0) return;
 
+        this.heardWhileTaking?.push({ botId, notice });
         const prefix = `${botId}_`;
         const forgotten = new Set(userUuids.map(playerIdOf));
         for (const seen of this.forgetsDuringLoad) seen.push({ botId, everyone, userUuids: forgotten, items: new Map() });
@@ -1296,6 +1297,10 @@ export class PersistentMemory extends ConversationMemory {
     private readonly heldOfKnown = new Set<string>();
     /** This server is stopping and has left copies for the next one: a Forget is that one's to report, with those copies to drop. */
     private handedOver = false;
+    /** This server is stopping: nothing more is taken from the store. */
+    private leaving = false;
+    /** The Forgets this server heard while it looks into the store. */
+    private heardWhileTaking: Array<{ botId: string; notice: MemoryForgetNotice }> | null = null;
     /** When this server fetched what the last one left. */
     private takenAt = 0;
     /** Looks into the store again while this server runs, and the look now under way. */
@@ -1789,7 +1794,8 @@ export class PersistentMemory extends ConversationMemory {
         // This server is stopping: what it leaves is for the next one, not to be taken back
         if (this.takeTimer) clearInterval(this.takeTimer);
         this.takeTimer = null;
-        await this.taking;
+        // Nor is a look under way waited for, which may be asking an Orbit that does not answer: what it has not joined yet stays in the store
+        this.leaving = true;
         // What has to go from the store goes before anything is written over it
         await this.dropHeld();
         const people = new Map<string, { botId: string; userUuid: string; copies: BotPlayerMemory[] }>();
@@ -1862,14 +1868,17 @@ export class PersistentMemory extends ConversationMemory {
             if ((this.claims.get(savedKey(botId, userUuid)) ?? []).some((one) => one.field === claim.field && one.raw === claim.raw)) return false;
             return !this.toDrop.some((gone) => gone.field === claim.field && (gone.raw === null || gone.raw === claim.raw));
         });
-        const forgotten = await this.forgottenSinceKept(found);
+        // A Forget heard while Orbit is asked is too new for its answer, and nothing is held yet for it to drop
+        const heardMeanwhile: Array<{ botId: string; notice: MemoryForgetNotice }> = (this.heardWhileTaking = []);
+        const forgotten = await this.forgottenSinceKept(found).finally(() => (this.heardWhileTaking = null));
+        if (this.leaving) return;
         for (const save of found) {
             const { botId, userUuid, late, known, behind, memory, claim } = save;
             const key = savedKey(botId, userUuid);
             // Orbit could not be asked: it stays in the store for the next look, and is used by no one till then
             const gone = forgotten.get(save);
             if (gone === undefined) continue;
-            if (gone) {
+            if (gone || heardMeanwhile.some((one) => one.botId === botId && PersistentMemory.forgetsCopy(one.notice, save))) {
                 // Only as it was read: written again since, it is looked at again
                 this.toDrop.push(claim);
                 continue;
@@ -1893,6 +1902,21 @@ export class PersistentMemory extends ConversationMemory {
         this.armReadAgain();
     }
 
+    /** Whether a notice holds a Forget of this person that the server that left the copy had not heard. */
+    private static forgetsCopy(notice: MemoryForgetNotice, { userUuid, heard = 0 }: HeldSave): boolean {
+        const who = playerIdOf(userUuid);
+        const names = (one: string | null) => one === null || playerIdOf(one) === who;
+        // From an Orbit that does not number them, any Forget may be a later one
+        if (!notice.rows?.length) return notice.everyone || notice.userUuids.some(names);
+        return notice.rows.some((row) => (row.number ?? Infinity) > heard && names(row.userUuid));
+    }
+
+    /** Nothing of the bot's is held here. */
+    private holdsNothingOf(botId: string): boolean {
+        const prefix = `${botId}_`;
+        return ![...this.getAllMemories().keys(), ...this.loadedMemoriesByUuid.keys()].some((key) => key.startsWith(prefix));
+    }
+
     /**
      * Whether each copy left by a stopped server was forgotten after that server last heard: another one may have reported
      * the Forget since. Left out when Orbit could not be asked. An Orbit that does not number Forgets says nothing, and the
@@ -1906,16 +1930,12 @@ export class PersistentMemory extends ConversationMemory {
             [...byBot].map(async ([botId, theirs]) => {
                 // Held from here on: what is reported from now is told with the next answer
                 this.forgetsHeard.begin(botId);
-                const answer = await this.memoryStorage.forgetsSince(botId, Math.min(...theirs.map((save) => save.heard ?? 0)));
+                const own = this.forgetsHeard.of(botId);
+                const from = Math.min(own ?? Infinity, ...theirs.map((save) => save.heard ?? 0));
+                // Heard here now as far as those servers had: told later, a Forget they had dropped would take what was said to them since
+                const answer = await this.memoryStorage.forgetsSince(botId, from, () => own !== undefined || this.holdsNothingOf(botId));
                 if (!answer) return;
-                const rows = answer.numbered ? (answer.notice?.rows ?? []) : [];
-                for (const save of theirs) {
-                    const who = playerIdOf(save.userUuid);
-                    result.set(
-                        save,
-                        rows.some((row) => (row.number ?? 0) > (save.heard ?? 0) && (row.userUuid === null || playerIdOf(row.userUuid) === who))
-                    );
-                }
+                for (const save of theirs) result.set(save, answer.numbered && !!answer.notice && PersistentMemory.forgetsCopy(answer.notice, save));
             })
         );
         return result;
