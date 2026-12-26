@@ -5,7 +5,7 @@
     import { profileCardStore, type ProfileCardState } from "../../Components/VisitCard/ProfileCard";
     import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import { friendNoticeStore, runFriendAction } from "../Components/UserList/FriendActions";
-    import { friendsStore } from "../Stores/FriendsStore";
+    import { friendsStore, type FriendsState } from "../Stores/FriendsStore";
     import { unopenedChatsStore, waitingMeetRequests } from "./MeetStores";
     import { friendOf, openChatWithFriend } from "./MeetActions";
 
@@ -30,6 +30,15 @@
 
     const keyOf = (one: { uuid: string; at: string }) => `${one.uuid} ${one.at}`;
     $: request = $waitingMeetRequests.find((one) => !answered.has(keyOf(one)));
+    // Once a loaded list is without it, the answer is forgotten: a request held by a Block and delivered later comes
+    // back with the same date, and is shown again
+    function forgetGone(state: FriendsState, waiting: { uuid: string; at: string }[]) {
+        if (state.status !== "ready") return;
+        const still = new Set(waiting.map(keyOf));
+        if ([...answered].every((key) => still.has(key))) return;
+        answered = new Set([...answered].filter((key) => still.has(key)));
+    }
+    $: forgetGone($friendsStore, $waitingMeetRequests);
     // By the request here too: the same person asking again is another card, so a second tap must not answer it
     $: if (request && keyOf(request) !== shownFor) {
         if (shownFor !== undefined) swappedAt = Date.now();

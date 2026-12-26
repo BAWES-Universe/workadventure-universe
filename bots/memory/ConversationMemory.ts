@@ -20,6 +20,9 @@ import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, typ
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
 const DEFAULT_HISTORY_WINDOW = 20;
 
+/** `people`: what a lookup told them, or words naming who. `people-echo`: a reply made while such a line was still read; it is held too, and marks nothing after it. */
+export type PeopleMark = 'people' | 'people-echo';
+
 export interface ConversationMessage {
     message: string;
     sender: 'bot' | 'person';
@@ -34,7 +37,7 @@ export interface ConversationMessage {
     /** Where it was said and who else was there (#1993). None: from before this was kept, so private. */
     heard?: Heard;
     /** A reply of the bot made from a file review's notes (the person's own file material): a later reply that reads this line is made from them too, and is held back from a room someone joined. */
-    fromReview?: boolean | 'people';
+    fromReview?: boolean | PeopleMark;
 }
 
 export interface EmotionalWound {
@@ -445,8 +448,13 @@ export class ConversationMemory {
         return this.getMemory(botId, playerId)?.conversationHistory.some((line) => line.fromReview === true) === true;
     }
 
-    /** The same for a reply made from a people lookup. */
+    /** The same for a people lookup: whether the history the next reply reads holds anything it said. */
     holdsPeopleWords(botId: string, playerId: number): boolean {
+        return this.getMemory(botId, playerId)?.conversationHistory.some((line) => line.fromReview === 'people' || line.fromReview === 'people-echo') === true;
+    }
+
+    /** Whether a line from the lookup itself is still read, so a reply made now is marked as its echo. An echo never renews the mark. */
+    holdsPeopleLookup(botId: string, playerId: number): boolean {
         return this.getMemory(botId, playerId)?.conversationHistory.some((line) => line.fromReview === 'people') === true;
     }
 
@@ -464,7 +472,7 @@ export class ConversationMemory {
         /** Who heard it when it was said, for a line kept a while after (its files were read first). Otherwise asked now. */
         arrived?: { heard: Heard | undefined },
         /** The line was made from a file review's notes, or (a line the system wrote about an approved file card) names the person's file: kept marked, so a later reply that reads it from the history is held to the same check. */
-        fromReview: boolean | 'people' = false
+        fromReview: boolean | PeopleMark = false
     ): void {
         const memory = this.getOrCreateMemory(botId, playerId);
         const now = Date.now();

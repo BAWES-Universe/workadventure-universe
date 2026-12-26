@@ -418,6 +418,22 @@ describe("what the asked person sees", () => {
         clock.mockRestore();
     });
 
+    it("shows a request again when it left the list and came back with the same date", async () => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+        friends.set(listWith([adam]));
+        const target = show(MeetRequests, {});
+        await settle();
+        by("meetBlock")?.click();
+        await settle();
+        expect(by("meetRequest")).toBeNull();
+        friends.set(listWith([]));
+        await settle();
+        friends.set(listWith([adam]));
+        await settle();
+        expect(target.textContent).toContain("Adam would like to meet you");
+        clock.mockRestore();
+    });
+
     it("ignores a tap the moment the same person's new request takes the card", async () => {
         const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
         friends.set(listWith([adam]));

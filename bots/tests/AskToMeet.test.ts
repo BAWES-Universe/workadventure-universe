@@ -442,6 +442,69 @@ describe('Save on the send card, as a reply', () => {
     });
 });
 
+describe('how long a reply stays theirs alone after a lookup', () => {
+    const person = { matrixUserId: ADAM, uuid: 'uuid-adam', name: 'Adam', isGuest: false };
+
+    function talk(memory: ConversationMemory) {
+        let looks = false;
+        const service = Object.create(DmReplyService.prototype) as any;
+        Object.assign(service, {
+            queues: new Map(),
+            waiting: new Map(),
+            playerIds: new Map(),
+            nextPlayerId: -1,
+            loadedBots: new Set([BRICK]),
+            botManager: { getBot: () => null },
+            getBotConfig: async () => ({ botId: BRICK, name: 'Brick', aiProviderRef: 'p', roomUrl: '' }),
+            shouldShowToolCalls: async () => false,
+            aiService: {
+                generateBotResponseStream: async function* () {
+                    if (looks) yield { content: '', done: false, usedPeople: true };
+                    yield { content: `Answer ${Math.random()}`, done: true };
+                },
+                botLimitsFor: () => ({ fileTextChars: 2_000_000 }),
+                readCharsFor: () => 50_000,
+                noteBrick: vi.fn(),
+            },
+            conversationMemory: memory,
+            conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
+            collectImageUrls: async () => [],
+        });
+        return async (text: string, hooks: { lookUp?: boolean; theirsOnly?: boolean } = {}) => {
+            looks = hooks.lookUp === true;
+            const reply = await service.reply(BRICK, person, text, [], { roomId: ROOM, ...(hooks.theirsOnly ? { note: true, theirsOnly: true } : {}) });
+            reply.keep?.('$evt');
+            const history = memory.getMemory(BRICK, service.playerIdFor(ADAM))!.conversationHistory;
+            return { checked: reply.usedPeople === true, history };
+        };
+    }
+
+    it('marks an echo once, and the mark ends when the lookup and its echoes have left the history', async () => {
+        const say = talk(new ConversationMemory());
+        const first = await say("who's Lina?", { lookUp: true });
+        expect(first.checked).toBe(true);
+        expect(first.history.at(-1)!.fromReview).toBe('people');
+        const second = await say('and what else?');
+        expect(second.checked).toBe(true);
+        expect(second.history.at(-1)!.fromReview).toBe('people-echo');
+        // The lookup's own line ages out: the echo is still checked, and marks nothing new
+        second.history.splice(second.history.findIndex((line) => line.fromReview === 'people'), 1);
+        const third = await say('the weather?');
+        expect(third.checked).toBe(true);
+        expect(third.history.at(-1)!.fromReview).toBeUndefined();
+        third.history.splice(third.history.findIndex((line) => line.fromReview === 'people-echo'), 1);
+        const fourth = await say('thanks');
+        expect(fourth.checked).toBe(false);
+    });
+
+    it('keeps the note about a request to meet, and its answer, as theirs alone with no lookup in the history', async () => {
+        const say = talk(new ConversationMemory());
+        const said = await say('[The person approved "Ask to meet Lina" on the card.]', { theirsOnly: true });
+        expect(said.checked).toBe(true);
+        expect(said.history.slice(-2).map((line) => line.fromReview)).toEqual(['people', 'people']);
+    });
+});
+
 describe('a follow-up about a request to meet', () => {
     const person = { matrixUserId: ADAM, uuid: 'uuid-adam', name: 'Adam', isGuest: false };
 

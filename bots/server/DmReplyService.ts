@@ -685,7 +685,8 @@ export class DmReplyService extends BaseBehavior {
         if (!alreadyKept) {
             // A forwarded message's words are somebody else's: they stay in the history (the Brick reads them as material) but nothing is learned about the person from them, only from what they wrote themselves
             const own = withoutForwardedMaterial(text);
-            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text, undefined, hooks.namesFile === true);
+            // `theirsOnly`: the line names who they asked to meet, so it is kept as a lookup's words are
+            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text, undefined, hooks.namesFile === true || (hooks.theirsOnly ? 'people' : false));
             if (!hooks.note && own !== '') memory.extractPersonalInfo(botId, playerId, own, DM_SPACE_NAME);
             noted?.keep();
         }
@@ -732,7 +733,11 @@ export class DmReplyService extends BaseBehavior {
         let toolSignIn: ToolSignInCard | undefined;
         // A review's notes may be in the words the history holds (an earlier answer made from them): a reply that reads them back is held to the same check as one that read them from Orbit
         let usedReviewNotes = hooks.namesFile === true || memory.holdsReviewWords?.(botId, playerId) === true;
-        let usedPeople = memory.holdsPeopleWords?.(botId, playerId) === true;
+        // This reply's own lookup (or a note that names who), as against one it only reads back from the history
+        let lookedUp = hooks.theirsOnly === true;
+        const readsPeople = memory.holdsPeopleWords?.(botId, playerId) === true;
+        const readsLookup = memory.holdsPeopleLookup?.(botId, playerId) === true;
+        const forThemOnly = () => usedReviewNotes || lookedUp || readsPeople;
         let toolSignInDelivery: ToolSignInDelivery | undefined;
         let githubAccess: GitHubAccessCard | undefined;
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
@@ -740,7 +745,7 @@ export class DmReplyService extends BaseBehavior {
         let showSteps: boolean | undefined;
         const showStepsNow = async () => {
             // `usedReviewNotes` rides with the line: a step names what the Brick made or sent (a file made from a review's notes carries its name), so the chat holds it to the same room check
-            if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), usedReviewNotes || usedPeople);
+            if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), forThemOnly());
         };
         // The App the person just connected is the first thing the line says, shown whatever the bot's tool-calls switch says
         // (it is what they did, not a call the bot made), as in the mock: "Connected Google Calendar · Used Find Events"
@@ -783,7 +788,7 @@ export class DmReplyService extends BaseBehavior {
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
                     const interim = withoutRoomCardMark(parseEmotionsFromResponse(fullMessage).cleanedResponse);
-                    if (interim) await hooks.onInterimMessage?.(interim, usedReviewNotes || usedPeople);
+                    if (interim) await hooks.onInterimMessage?.(interim, forThemOnly());
                     if (chunk.toolSteps?.length) {
                         showSteps ??= await this.shouldShowToolCalls(botId);
                         if (showSteps) {
@@ -804,7 +809,7 @@ export class DmReplyService extends BaseBehavior {
                     continue;
                 }
                 if (chunk.usedPeople) {
-                    usedPeople = true;
+                    lookedUp = true;
                     continue;
                 }
                 if (chunk.githubAccess) {
@@ -931,7 +936,7 @@ export class DmReplyService extends BaseBehavior {
                 if (regenerated.toolsRan || regenerated.githubAccess) githubAccess = regenerated.githubAccess;
                 // Notes of a file review read only by the retry count too: the first try's flag and the retry's are one
                 usedReviewNotes = usedReviewNotes || regenerated.usedReviewNotes === true;
-                usedPeople = usedPeople || regenerated.usedPeople === true;
+                lookedUp = lookedUp || regenerated.usedPeople === true;
             }
 
             // The bot marks a reply that answers where it is: the person asked, so it always gets the card. Read from the
@@ -957,7 +962,7 @@ export class DmReplyService extends BaseBehavior {
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
-            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes || (usedPeople ? 'people' : false));
+            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes || (lookedUp ? 'people' : readsLookup ? 'people-echo' : false));
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed
@@ -1064,7 +1069,7 @@ export class DmReplyService extends BaseBehavior {
             ...(reportsDelivered ? { reportsDelivered } : {}),
             ...(toolSignIn ? { toolSignIn, ...(toolSignInDelivery ? { toolSignInDelivery } : {}) } : {}),
             ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
-            ...(usedPeople ? { usedPeople: true } : {}),
+            ...(lookedUp || readsPeople ? { usedPeople: true } : {}),
             ...(githubAccess ? { githubAccess } : {}),
         };
     }
