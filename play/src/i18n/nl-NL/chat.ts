@@ -141,6 +141,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "{failed} van {total} bestanden {{failed:kon|konden}} niet worden verwijderd. {{failed:Het staat|Ze staan}} nog in de chat.",
     deleteRetry: "Opnieuw proberen",
+    messageNotSent: "Niet verzonden.",
     emoji: {
         icon: "Icoon om het emoji-selectiepopup te openen of te sluiten",
         search: "Zoek emoji's...",
@@ -674,7 +675,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} kan verder met het werk.",
         lineSent: "{bot} is verteld verder te gaan.",
         lineRetryInChat:
-            "Je bericht aan {bot} is nog niet verstuurd. Tik in je chats op ‘Refresh Chat’ om het te versturen.",
+            "Je bericht aan {bot} is nog niet verstuurd. Tik in de chat onder het bericht op ‘Opnieuw proberen’ om het te versturen.",
         lineNotSent: "Je bericht aan {bot} is niet verstuurd. Tik op Doorgaan om het opnieuw te sturen.",
         sending: "Versturen…",
         lineUnknown: "GitHub kon nu niet worden gevraagd. Je kunt Universe toch toegang geven.",
@@ -718,6 +719,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineKeyMany: "{bot} antwoordt zonder ze tot de sleutels zijn vervangen.",
         lineMixedMany: "{bot} antwoordt zonder ze tot ze zijn hersteld.",
         rowKeyBack: "{name} werkt weer",
+    },
+    emojiPicker: {
+        title: "Emojikiezer",
+        search: "Emoji's zoeken",
+        results: "Resultaten",
+        noResults: "Geen emoji gevonden",
+        frequentlyUsed: "Vaak gebruikt",
+        skinTone: "Huidskleur",
+        loading: "Laden…",
+        loadError: "Kan emoji's niet laden",
+        retry: "Opnieuw proberen",
+        skinTones: {
+            default: "Standaard",
+            light: "Licht",
+            mediumLight: "Middellicht",
+            medium: "Gemiddeld",
+            mediumDark: "Middeldonker",
+            dark: "Donker",
+        },
+        groups: {
+            smileysPeople: "Smileys en mensen",
+            animalsNature: "Dieren en natuur",
+            foodDrink: "Eten en drinken",
+            travelPlaces: "Reizen en plaatsen",
+            activities: "Activiteiten",
+            objects: "Objecten",
+            symbols: "Symbolen",
+            flags: "Vlaggen",
+        },
     },
 };
 

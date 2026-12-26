@@ -182,6 +182,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "Impossible de supprimer {failed} fichier{{failed:|s}} sur {total}. {{failed:Il est|Ils sont}} toujours dans la discussion.",
     deleteRetry: "Réessayer",
+    messageNotSent: "Non envoyé.",
     emoji: {
         icon: "Emojis",
         search: "Chercher un emoji...",
@@ -500,11 +501,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     reconnect: "Se reconnecter",
     failedToJoinRoom: "Impossible de rejoindre la room",
     failedToLeaveRoom: "Impossible de quitter la room",
-    refreshChat: "Rafraichir le chat",
-    dismiss: "Ignorer",
-    whoops: "Oups ! une erreur est survenue",
     failedToOpenRoom: "Impossible d'ouvrir la room : {roomId}",
-    refreshChatError: "Impossible de rafraichir le chat",
     discord: {
         chatBand: {
             configure: "Configurer",
@@ -1064,7 +1061,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} peut continuer le travail.",
         lineSent: "{bot} a été prévenu de continuer.",
         lineRetryInChat:
-            "Votre message à {bot} n'est pas encore parti. Touchez « Rafraichir le chat » dans vos discussions pour l'envoyer.",
+            "Votre message à {bot} n'est pas encore parti. Touchez « Réessayer » sous le message dans le chat pour l'envoyer.",
         lineNotSent: "Votre message à {bot} n'est pas parti. Touchez Continuer pour le renvoyer.",
         sending: "Envoi…",
         lineUnknown: "Impossible d'interroger GitHub pour l'instant. Vous pouvez quand même donner accès à Universe.",
@@ -1108,6 +1105,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineKeyMany: "{bot} répond sans elles tant que les clés ne sont pas remplacées.",
         lineMixedMany: "{bot} répond sans elles tant qu’elles ne sont pas réparées.",
         rowKeyBack: "{name} fonctionne de nouveau",
+    },
+    emojiPicker: {
+        title: "Sélecteur d’emojis",
+        search: "Rechercher un emoji",
+        results: "Résultats",
+        noResults: "Aucun emoji trouvé",
+        frequentlyUsed: "Souvent utilisés",
+        skinTone: "Couleur de peau",
+        loading: "Chargement…",
+        loadError: "Impossible de charger les emojis",
+        retry: "Réessayer",
+        skinTones: {
+            default: "Par défaut",
+            light: "Claire",
+            mediumLight: "Moyennement claire",
+            medium: "Moyenne",
+            mediumDark: "Moyennement foncée",
+            dark: "Foncée",
+        },
+        groups: {
+            smileysPeople: "Visages et personnes",
+            animalsNature: "Animaux et nature",
+            foodDrink: "Nourriture et boissons",
+            travelPlaces: "Voyages et lieux",
+            activities: "Activités",
+            objects: "Objets",
+            symbols: "Symboles",
+            flags: "Drapeaux",
+        },
     },
 };
 
