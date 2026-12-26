@@ -1,3 +1,4 @@
+import { inspect } from "util";
 import { describe, expect, it } from "vitest";
 import * as Sentry from "@sentry/node";
 import { installEmailRedaction, withoutEmails, withoutEmailsDeep } from "../server/redactEmails";
@@ -44,6 +45,25 @@ describe("what the bot server writes down", () => {
         fake.log("for sam@example.com", 7);
         fake.error("failed", ["sam@example.com"]);
         expect(JSON.stringify(lines)).not.toContain("sam@");
+    });
+
+    it("keeps an error an error, with its stack, when it takes an address out of it", () => {
+        const lines: unknown[][] = [];
+        const keep = (...args: unknown[]) => void lines.push(args);
+        const fake = { log: keep, info: keep, warn: keep, error: keep, debug: keep } as unknown as Console;
+        installEmailRedaction(fake);
+        const thrown = Object.assign(new Error("OpenAI API error: 400 no account for sam@example.com"), {
+            status: 400,
+            to: "sam@example.com",
+        });
+        fake.error("Generate error:", thrown);
+        const written = lines[0][1] as Error & { status: number; to: string };
+        expect(written).toBeInstanceOf(Error);
+        expect(written.message).toBe("OpenAI API error: 400 no account for [email]");
+        expect(written.stack).toContain("redactEmails.test");
+        expect(written.status).toBe(400);
+        expect(inspect(written)).not.toContain("sam@");
+        expect(thrown.message).toContain("sam@example.com");
     });
 
     it("finds an address a %j or %o line would write out from deep inside an object", () => {

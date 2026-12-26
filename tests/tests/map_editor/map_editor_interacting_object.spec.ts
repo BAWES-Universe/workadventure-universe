@@ -164,9 +164,10 @@ test.describe("Map editor interacting with object @oidc @nomobile", () => {
     expect((await uploadFileA1).ok()).toBeTruthy();
 
     // Whether map storage still holds a file. Once its link is gone a read is refused whether or not the file is there,
-    // so the answer comes from the download of everything stored: a zip names each of its entries in clear text.
+    // so the answer comes from the download of everything uploaded: a zip names each of its entries in clear text. The
+    // directory is named because an object store has no "everything" of its own.
     const isStored = async (url: string) => {
-      const download = await request.get("/download");
+      const download = await request.get("download?directory=private/files");
       expect(download.ok()).toBeTruthy();
       return (await download.body()).includes(decodeURIComponent(new URL(url).pathname.split("/").pop() ?? ""));
     };
