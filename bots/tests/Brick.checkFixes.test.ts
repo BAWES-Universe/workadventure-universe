@@ -231,6 +231,19 @@ describe('what a watch already told', () => {
         expect(outcome).toEqual({ kind: 'result', result: { kind: 'cannot', reason: INCOMPLETE } });
     });
 
+    it('still shows the drafts of a look that ran out of steps before it finished', async () => {
+        const showDrafts = vi.fn(async () => {});
+        for (const ended of ['steps', 'no_tool']) {
+            const apps = { open: async () => ({ has: () => true, call: async () => '{}', waiting: () => false, drafts: () => 7, showDrafts, definitions: [] }) };
+            const runner = new ModelTaskRunner({ ai: { runBrickTask: vi.fn(async () => ({ ended })) } as never, brick: async () => brick, readPage: async () => ({}), apps: apps as never });
+            const outcome = await runner.run(run(), async () => true);
+            expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'nothing_new' } });
+            if (outcome.kind !== 'result') throw new Error('no result');
+            await outcome.drafts?.();
+        }
+        expect(showDrafts).toHaveBeenCalledTimes(2);
+    });
+
     it('takes a payment marked as given back as refunded, whatever status it keeps', async () => {
         const page = { receipts: [{ id: 'inv_00042', status: 'paid', refunded: true, date: '2026-12-22' }] };
         const still = { result: 'nothing_new', held: [thing('inv_00042', 'paid')], complete: true };

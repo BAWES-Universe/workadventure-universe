@@ -172,6 +172,9 @@ export class ModelTaskRunner implements BrickTaskModel {
                 // Its key is resting: says nothing about the task, so it is tried again when its lease is over
                 return { kind: 'unsure' };
             default:
+                // Out of steps before it finished, with drafts written: many messages can take every step. The drafts are still shown
+                // (each card says what it is), never dropped with the run
+                if (apps && apps.drafts() > 0) return { kind: 'result', result: { kind: 'nothing_new', progress: {} }, drafts: (first?: Record<string, unknown>) => apps.showDrafts(first) };
                 return { kind: 'failed', error: NO_FINISH_REASON };
         }
     }
