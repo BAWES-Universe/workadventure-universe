@@ -76,6 +76,8 @@ vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
     botApiService: {
         ensureMyBrick: game.ensureMyBrick,
+        // Nothing is being worked on: "Needs you" and "Working now" have their own tests (BrickWorkScreens.test.ts)
+        getMyBrickWork: () => Promise.resolve({ cards: [] }),
         listMyBricks: game.listMyBricks,
         setBrickEnabled: game.setBrickEnabled,
         deleteMyBrick: game.deleteMyBrick,

@@ -1,0 +1,160 @@
+import { get, writable } from "svelte/store";
+import type { Readable } from "svelte/store";
+import { botApiService } from "../../external-modules/bots/services/BotApiService";
+import { userIsConnected } from "../../Stores/MenuStore";
+import { parseBrickJob, parseOpenBrickJobs, isOpenBrickJob, type BrickJob } from "./BrickWork";
+
+/**
+ * The jobs the person's Bricks have with each other, as Orbit keeps them (game #2277). Orbit sends nothing by itself,
+ * so what is on screen is read again every few seconds while it can still change, and no longer once it has ended.
+ */
+
+export const BRICK_WORK_POLL_MS = 4000;
+/** The Bricks page while nothing is open: a job started on another device still shows. */
+export const BRICK_WORK_IDLE_POLL_MS = 20_000;
+
+/** One job as a card or a link sees it: undefined while it is first read, null when Orbit has none to show. */
+export type BrickJobView = BrickJob | null | undefined;
+
+const records = new Map<string, ReturnType<typeof writable<BrickJobView>>>();
+const openJobs = writable<BrickJob[]>([]);
+export const openBrickJobsStore: Readable<BrickJob[]> = { subscribe: openJobs.subscribe };
+
+/** One read. `latest` says whether its answer is still wanted by the time it arrives. */
+type Read = (latest: () => boolean) => Promise<number | undefined>;
+
+interface Loop {
+    turn: number;
+    holders: number;
+    timer?: ReturnType<typeof setTimeout>;
+    run: () => Promise<void>;
+}
+const loops = new Map<string, Loop>();
+
+function again(loop: Loop, wait: number): void {
+    loop.timer = setTimeout(() => void loop.run(), wait);
+}
+
+/** One loop per thing read, however many pieces on screen show it. `read` says how long to wait, or nothing to stop. */
+function hold(key: string, read: Read): () => void {
+    let loop = loops.get(key);
+    if (!loop) {
+        const made: Loop = {
+            holders: 0,
+            turn: 0,
+            run: async () => {
+                clearTimeout(made.timer);
+                const turn = ++made.turn;
+                // Only the newest read of a loop still in use counts: an older answer that arrives late is dropped, or
+                // it would put a finished job back to "Working" with nothing left to read it again
+                const latest = () => loops.get(key) === made && made.turn === turn;
+                const wait = await read(latest);
+                if (latest() && wait !== undefined) again(made, wait);
+            },
+        };
+        loop = made;
+        loops.set(key, made);
+        made.run().catch((error) => console.error(error));
+    }
+    loop.holders += 1;
+    let held = true;
+    return () => {
+        const current = loops.get(key);
+        if (!held || !current) return;
+        held = false;
+        current.holders -= 1;
+        if (current.holders > 0) return;
+        clearTimeout(current.timer);
+        loops.delete(key);
+    };
+}
+
+function recordStore(id: string) {
+    let store = records.get(id);
+    if (!store) {
+        store = writable<BrickJobView>(undefined);
+        records.set(id, store);
+    }
+    return store;
+}
+
+async function readRecord(id: string, latest: () => boolean): Promise<number | undefined> {
+    const store = recordStore(id);
+    try {
+        const answer = (await botApiService.getBrickWorkRecord(id)) as { record?: unknown } | null;
+        if (!latest()) return undefined;
+        const job = parseBrickJob(answer?.record);
+        // Not a record this game understands: the message stays a plain message
+        if (!job) {
+            store.set(null);
+            return undefined;
+        }
+        store.set(job);
+        return isOpenBrickJob(job) ? BRICK_WORK_POLL_MS : undefined;
+    } catch (error) {
+        if (!latest()) return undefined;
+        if ((error as { status?: number })?.status === 404) {
+            store.set(null);
+            return undefined;
+        }
+        // Orbit did not answer: what was last read stays on screen, and it is asked again
+        console.warn("[BrickWork] Could not read a job", (error as { status?: number })?.status ?? "");
+        return BRICK_WORK_POLL_MS * 3;
+    }
+}
+
+/**
+ * Follows one job while something shows it. An ended job that was already read is not asked for again.
+ * Returns the store and the function that lets go.
+ */
+export function followBrickJob(id: string): { job: Readable<BrickJobView>; release: () => void } {
+    const store = recordStore(id);
+    const known = get(store);
+    const settled = !!known && !isOpenBrickJob(known);
+    return {
+        job: { subscribe: store.subscribe },
+        release: settled ? () => undefined : hold(id, (latest) => readRecord(id, latest)),
+    };
+}
+
+async function readOpen(latest: () => boolean): Promise<number | undefined> {
+    try {
+        const jobs = parseOpenBrickJobs(await botApiService.getMyBrickWork());
+        if (!latest()) return undefined;
+        if (jobs) openJobs.set(jobs);
+    } catch (error) {
+        console.warn("[BrickWork] Could not list the open jobs", (error as { status?: number })?.status ?? "");
+    }
+    return get(openJobs).length > 0 ? BRICK_WORK_POLL_MS : BRICK_WORK_IDLE_POLL_MS;
+}
+
+/** Keeps the list of open jobs fresh while the Bricks page shows it. Returns the function that lets go. */
+export function followOpenBrickJobs(): () => void {
+    return hold("open", readOpen);
+}
+
+/**
+ * Stop on a job. True when Orbit answered that the job is over. What is on screen is read again either way, so it shows
+ * how the job really stands.
+ */
+export async function stopBrickJob(id: string): Promise<boolean> {
+    let stopped = false;
+    try {
+        await botApiService.stopBrickWork(id);
+        stopped = true;
+    } catch (error) {
+        console.warn("[BrickWork] Could not stop a job", (error as { status?: number })?.status ?? "");
+    }
+    await Promise.all([loops.get(id)?.run(), loops.get("open")?.run()]);
+    return stopped;
+}
+
+// Signing out forgets every job read, for as long as the page is open
+// eslint-disable-next-line svelte/no-ignored-unsubscribe
+userIsConnected.subscribe((connected) => {
+    if (connected) return;
+    for (const loop of loops.values()) clearTimeout(loop.timer);
+    loops.clear();
+    records.clear();
+    openJobs.set([]);
+});
