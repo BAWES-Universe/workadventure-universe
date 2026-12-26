@@ -459,6 +459,32 @@ describe("the owner's website screens (item 73)", () => {
         messages: [],
     };
 
+    it("says when older chats could not be loaded, and adds them once on another try", async () => {
+        game.getBrickWebsite.mockResolvedValue(view());
+        game.getBrickWebsiteChats.mockResolvedValue({ ...oneChat, next: "after-v1" });
+        page = new BrickVisitorsPage({ target, props: { botId: "b1", name: "Lumen", onBack: () => undefined } });
+        await settle();
+        const rows = () => target.querySelectorAll('[data-testid="visitorRow"]').length;
+
+        game.getBrickWebsiteChats.mockRejectedValueOnce(new Error("offline"));
+        byId("visitorsMore")?.click();
+        await settle();
+        expect(byId("visitorsMoreFailed")?.getAttribute("role")).toBe("alert");
+        expect(byId("visitorsMore")?.textContent).toContain("Try again");
+        expect(rows()).toBe(1);
+
+        game.getBrickWebsiteChats.mockResolvedValue({
+            chats: [...oneChat.chats, { ...oneChat.chats[0], id: "v2" }],
+            next: null,
+        });
+        byId("visitorsMore")?.click();
+        await settle();
+        expect(game.getBrickWebsiteChats).toHaveBeenLastCalledWith("b1", "after-v1");
+        expect(rows()).toBe(2);
+        expect(byId("visitorsMoreFailed")).toBeNull();
+        expect(byId("visitorsMore")).toBeNull();
+    });
+
     it("reads a chat again when it was read while 'carry on' went through, and keeps a failure to its own look", async () => {
         game.getBrickWebsite.mockResolvedValue(view());
         game.getBrickWebsiteChats.mockResolvedValue(oneChat);

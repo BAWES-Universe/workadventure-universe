@@ -35,6 +35,8 @@
     let chatProblem = "";
     let busy = false;
     let readingMore = false;
+    // Older chats that did not load: the rows and where they stopped are kept for another try
+    let moreFailed = false;
     let now = Date.now();
 
     async function load() {
@@ -54,6 +56,7 @@
     function more() {
         if (!next || readingMore) return;
         readingMore = true;
+        moreFailed = false;
         botApiService
             .getBrickWebsiteChats(botId, next)
             .then((answer) => {
@@ -61,7 +64,10 @@
                 rows = [...rows, ...read.chats.filter((row) => !rows.some((known) => known.id === row.id))];
                 next = read.next;
             })
-            .catch((error: unknown) => console.warn("Could not read older visitors' chats", error))
+            .catch((error: unknown) => {
+                console.warn("Could not read older visitors' chats", error);
+                moreFailed = true;
+            })
             .finally(() => (readingMore = false));
     }
 
@@ -231,12 +237,18 @@
                     <p class="bkg-lead" data-testid="visitorsNone">{$LL.chat.brick.website.chatsEmpty()}</p>
                 {/each}
                 {#if next}
+                    {#if moreFailed}
+                        <p class="bw-bad" role="alert" data-testid="visitorsMoreFailed">
+                            {$LL.chat.brick.website.chatsLoadFailed()}
+                        </p>
+                    {/if}
                     <button
                         type="button"
                         class="bw-small"
                         data-testid="visitorsMore"
                         disabled={readingMore}
-                        on:click={more}>{$LL.chat.brick.website.more()}</button
+                        on:click={more}
+                        >{moreFailed ? $LL.chat.brick.website.retry() : $LL.chat.brick.website.more()}</button
                     >
                 {/if}
             {/if}
