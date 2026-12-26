@@ -26,8 +26,8 @@ export interface RoomMetadata {
 }
 
 /**
- * Stands in when the lookup failed: nothing is known about the room, so it is treated as one kept to chosen roles,
- * with no names to show. (A room Orbit does not have is another answer: it has no rule, and its address stands in.)
+ * Stands in when Orbit gave no names for a room, a 404 included: nothing is known about it, so it is treated as one
+ * kept to chosen roles, with no names to show.
  */
 export const UNAVAILABLE_ROOM: RoomMetadata = { universeName: "", worldName: "", roomName: "", restricted: true };
 
