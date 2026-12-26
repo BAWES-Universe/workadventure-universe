@@ -6,7 +6,13 @@ import {
     NotTheirChatAccount,
     storedFileLink,
 } from "../../src/pusher/services/ChatAccounts";
-import type { ChatServerCall, JobRecord, JobRecords, RemovalGuard } from "../../src/pusher/services/ChatAccounts";
+import type {
+    ChatServerCall,
+    JobRecord,
+    JobRecords,
+    RemovalGuard,
+    TurnNote,
+} from "../../src/pusher/services/ChatAccounts";
 
 /** A small stand-in for the chat server. The steps were also run against a real Synapse 1.140.0. */
 function chatServer(users: Record<string, Record<string, unknown>>) {
@@ -134,6 +140,7 @@ describe("the chat side of deleting an account", () => {
             check: () => (did("/deactivate/").length > 0 ? Promise.reject(new Error("taken over")) : Promise.resolve()),
             owe: () => Promise.resolve(),
             paid: vi.fn(() => Promise.resolve()),
+            left: vi.fn(() => Promise.resolve()),
         };
         await expect(chat.remove(person, true, guard)).rejects.toThrow("500");
         expect(guard.paid).not.toHaveBeenCalled();
@@ -415,7 +422,13 @@ describe("a long job", () => {
     function shared() {
         const notes = new Map<string, JobRecord>();
         const claims = new Set<string>();
+        const turns = new Map<string, TurnNote>();
         const records: JobRecords = {
+            readTurn: (key, epoch) => Promise.resolve(turns.get(`${key} ${epoch}`)),
+            writeTurn: (key, epoch, note) => {
+                turns.set(`${key} ${epoch}`, note);
+                return Promise.resolve();
+            },
             claim: (key, epoch) => {
                 const taken = claims.has(`${key} ${epoch}`);
                 claims.add(`${key} ${epoch}`);
@@ -433,7 +446,7 @@ describe("a long job", () => {
         const secure = vi.fn((_userId: string) => Promise.resolve());
         const server = (settleMs = 0) =>
             new ChatAccountJobs(records, { beatMs: 5, staleMs: 100, settleMs, now: () => clock.now }, secure);
-        return { notes, records, server, clock, secure };
+        return { notes, turns, records, server, clock, secure };
     }
 
     function held() {
@@ -448,16 +461,18 @@ describe("a long job", () => {
     }
 
     it("locks an account a stopped server left unlocked before it says how the job ended", async () => {
-        const { server, notes, secure } = shared();
-        notes.set("a", { state: "failed", owner: "gone", beat: 1, epoch: 1, error: "away", relock: ["@sam:chat"] });
+        const { server, notes, turns, secure } = shared();
+        notes.set("a", { state: "failed", owner: "gone", beat: 1, epoch: 1, error: "away" });
+        turns.set("a 1", { owed: ["@sam:chat"], left: {} });
         await expect(server().ask("a", () => Promise.resolve())).rejects.toThrow("away");
         expect(secure).toHaveBeenCalledWith("@sam:chat");
-        expect(notes.get("a")?.relock).toBeUndefined();
+        expect(turns.get("a 1")?.owed).toEqual([]);
     });
 
     it("does not write an old end over what a newer turn noted while an account was being locked again", async () => {
-        const { server, notes, secure } = shared();
-        notes.set("a", { state: "failed", owner: "gone", beat: 1, epoch: 1, error: "away", relock: ["@sam:chat"] });
+        const { server, notes, turns, secure } = shared();
+        notes.set("a", { state: "failed", owner: "gone", beat: 1, epoch: 1, error: "away" });
+        turns.set("a 1", { owed: ["@sam:chat"], left: {} });
         let locked = () => {};
         secure.mockImplementationOnce(
             () =>
@@ -640,7 +655,7 @@ describe("a long job", () => {
     });
 
     it("finishes and says so when an earlier turn's note lands late over its own", async () => {
-        const { server, notes, clock } = shared();
+        const { server, notes, turns, clock } = shared();
         const first = held();
         await server().ask("a", first.work);
         await tick();
@@ -657,11 +672,59 @@ describe("a long job", () => {
         await tick();
         if (late) notes.set("a", { ...late, beat: clock.now });
         await expect(guards[0].owe("@sam:chat")).resolves.toBeUndefined();
-        expect(notes.get("a")).toMatchObject({ epoch: 2, relock: ["@sam:chat"] });
+        expect(turns.get("a 2")?.owed).toEqual(["@sam:chat"]);
         await guards[0].paid("@sam:chat");
         second.finish();
         await tick();
         expect(await other.ask("a", work)).toBe("done");
+    });
+
+    it("locks what a newer turn left unlocked though an older server's note landed over the newer one's", async () => {
+        const { server, notes, turns, clock, secure } = shared();
+        const guards: RemovalGuard[] = [];
+        const work = (guard: RemovalGuard) => {
+            guards.push(guard);
+            return held().work();
+        };
+        await server().ask("a", work);
+        await tick();
+        const late = notes.get("a");
+        clock.now += 120_001;
+        await server().ask("a", work);
+        await tick();
+        await guards[1].owe("@sam:chat");
+        // The first server's note, on its way since before it was taken over, lands on the newer one's
+        if (late) notes.set("a", { ...late, beat: clock.now });
+        await expect(guards[0].owe("@kim:chat")).rejects.toThrow("taken this job over");
+        expect(turns.get("a 2")?.owed).toEqual(["@sam:chat"]);
+        // Both stop. The next one to be asked still knows, once it has passed over the turn the old note does not show
+        clock.now += 120_001;
+        const next = server();
+        await next.ask("a", () => Promise.resolve());
+        clock.now += 100;
+        await next.ask("a", () => Promise.resolve());
+        await tick();
+        expect(secure).toHaveBeenCalledWith("@sam:chat");
+        expect(secure).not.toHaveBeenCalledWith("@kim:chat");
+    });
+
+    it("still says how many rooms show a closed account when the server stopped before it could answer", async () => {
+        const { server, clock } = shared();
+        await server().ask("a", async (guard) => {
+            await guard.left("@sam:chat", 2);
+            // Never comes back: the server stopped here
+            await new Promise<void>(() => {});
+        });
+        await tick();
+        clock.now += 120_001;
+        const other = server();
+        // A second account, and the first one closed already
+        await other.ask("a", async (guard) => {
+            await guard.left("@kim:chat", 1);
+            return { roomsLeft: 1 };
+        });
+        await tick();
+        expect(await other.ask("a", () => Promise.resolve())).toEqual({ roomsLeft: 3 });
     });
 
     it("lets only one of two servers that saw the same quiet job take it over", async () => {
@@ -690,54 +753,44 @@ describe("a long job", () => {
     });
 
     it("notes an account as owed a lock before the work goes on, and clears it once it is locked or closed", async () => {
-        const { server, notes, secure } = shared();
+        const { server, turns, secure } = shared();
         let seen: string[] | undefined;
         await server().ask("a", async (guard) => {
             await guard.owe("@sam:chat");
-            seen = notes.get("a")?.relock;
+            seen = turns.get("a 1")?.owed;
             await guard.paid("@sam:chat");
         });
         await tick();
         expect(seen).toEqual(["@sam:chat"]);
-        expect(notes.get("a")?.relock).toBeUndefined();
+        expect(turns.get("a 1")?.owed).toEqual([]);
         expect(secure).not.toHaveBeenCalled();
     });
 
     it("keeps a lock it could not give back, and keeps trying until it can", async () => {
-        const { server, notes, secure } = shared();
+        const { server, notes, turns, records, secure } = shared();
         secure.mockRejectedValueOnce(new Error("down")).mockRejectedValueOnce(new Error("down"));
-        const jobs = new ChatAccountJobs(
-            {
-                ...shared().records,
-                read: (key) => Promise.resolve(notes.get(key)),
-                write: (key, note) => {
-                    if (note) notes.set(key, note);
-                    else notes.delete(key);
-                    return Promise.resolve();
-                },
-            },
-            { beatMs: 5, staleMs: 20, settleMs: 0, now: () => 1_000 },
-            secure
-        );
+        const jobs = new ChatAccountJobs(records, { beatMs: 5, staleMs: 20, settleMs: 0, now: () => 1_000 }, secure);
         await jobs.ask("a", async (guard) => {
             await guard.owe("@sam:chat");
             throw new Error("the chat server is away");
         });
         await tick();
-        expect(notes.get("a")).toMatchObject({ state: "failed", relock: ["@sam:chat"] });
+        expect(notes.get("a")).toMatchObject({ state: "failed" });
+        expect(turns.get("a 1")?.owed).toEqual(["@sam:chat"]);
         // Said to whoever asks, and still noted
         await expect(server().ask("a", () => Promise.resolve())).rejects.toThrow("away");
-        expect(notes.get("a")?.relock).toEqual(["@sam:chat"]);
+        expect(turns.get("a 1")?.owed).toEqual(["@sam:chat"]);
         await new Promise<void>((resolve) => {
             setTimeout(resolve, 80);
         });
         expect(secure).toHaveBeenCalledTimes(3);
-        expect(notes.get("a")?.relock).toBeUndefined();
+        expect(turns.get("a 1")?.owed).toEqual([]);
     });
 
     it("locks what a server that stopped half way left unlocked, before it does anything else", async () => {
-        const { server, notes, secure, clock } = shared();
-        notes.set("a", { state: "working", owner: "gone", beat: clock.now, epoch: 1, relock: ["@sam:chat"] });
+        const { server, notes, turns, secure, clock } = shared();
+        notes.set("a", { state: "working", owner: "gone", beat: clock.now, epoch: 1 });
+        turns.set("a 1", { owed: ["@sam:chat"], left: {} });
         clock.now += 1_000;
         const order: string[] = [];
         secure.mockImplementation((userId) => {
@@ -750,7 +803,7 @@ describe("a long job", () => {
         });
         await tick();
         expect(order).toEqual(["lock @sam:chat", "work"]);
-        expect(notes.get("a")?.relock).toBeUndefined();
+        expect(turns.get("a 2")?.owed).toEqual([]);
     });
 
     it("does not repeat finished work whose end the chat server would not take", async () => {

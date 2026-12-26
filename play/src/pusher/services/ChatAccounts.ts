@@ -399,6 +399,8 @@ export class ChatAccounts {
                 await this.call("post", "_matrix/client/v3/logout", {}, token);
             }
             if (failed > 0) throw new Error(`${failed} messages could not be erased`);
+            // Noted before the account is closed: a closed one is never looked through again
+            await guard?.left(userId, roomsLeft);
             await this.expect("post", `_synapse/admin/v1/deactivate/${encode(userId)}`, { erase });
         } catch (error) {
             // Refused once another server has the job: locking it under that one would make it fail, and it has the note
@@ -693,8 +695,6 @@ export interface JobRecord {
     started?: boolean;
     /** How many turns there have been at this job: a later one takes over from an earlier one. */
     epoch?: number;
-    /** Accounts that were unlocked for the last steps and are not yet known to be locked or closed again. */
-    relock?: string[];
     /** Said with "done": rooms that still show their name or picture somewhere. */
     roomsLeft?: number;
 }
@@ -704,9 +704,22 @@ export interface RemovalLeft {
     roomsLeft: number;
 }
 
+/**
+ * What one turn hands to the next. Only that turn writes it, so a note that lands late from an older one never takes
+ * anything from it.
+ */
+export interface TurnNote {
+    /** Accounts that were unlocked for the last steps and are not yet known to be locked or closed again. */
+    owed: string[];
+    /** Rooms that still show their name or picture, for each account looked through (by a hash of its ID). */
+    left: Record<string, number>;
+}
+
 export interface JobRecords {
     read(key: string): Promise<JobRecord | undefined>;
     write(key: string, record: JobRecord | undefined): Promise<void>;
+    readTurn(key: string, epoch: number): Promise<TurnNote | undefined>;
+    writeTurn(key: string, epoch: number, note: TurnNote): Promise<void>;
     /** Takes this turn at the job. Only one of all who ask gets it. */
     claim(key: string, epoch: number): Promise<boolean>;
     claimed(key: string, epoch: number): Promise<boolean>;
@@ -720,14 +733,21 @@ export interface RemovalGuard {
     owe(userId: string): Promise<void>;
     /** It is locked or closed again. */
     paid(userId: string): Promise<void>;
+    /** Before an account is closed: the rooms that still show it, noted for whoever does the job after, or this throws. */
+    left(userId: string, rooms: number): Promise<void>;
 }
 
 interface Turn {
     epoch: number;
     owed: Set<string>;
+    /** As TurnNote.left, with what earlier turns counted. */
+    left: Record<string, number>;
     /** Rooms left, as an earlier turn or this one counted them. */
     roomsLeft?: number;
 }
+
+const total = (left: Record<string, number>): number => Object.values(left).reduce((sum, rooms) => sum + rooms, 0);
+const noted = (turn: Turn): TurnNote => ({ owed: [...turn.owed], left: { ...turn.left } });
 
 /**
  * Kept on the chat server, which every game server shares, as account data of its own admin. The key is hashed: it names
@@ -742,9 +762,11 @@ export function chatJobRecords(call: ChatServerCall): JobRecords {
         }
         return admin;
     };
-    const path = async (key: string) => {
+    const path = async (key: string, epoch?: number) => {
         const admin = await adminId();
-        const type = `universe.chat_removal.${createHash("sha256").update(key).digest("hex")}`;
+        const type =
+            `universe.chat_removal.${createHash("sha256").update(key).digest("hex")}` +
+            (epoch === undefined ? "" : `.turn.${epoch}`);
         return `_matrix/client/v3/user/${encode(admin)}/account_data/${type}`;
     };
     // One name of this kind can be given to a room only once, however many ask at the same moment: that is the claim
@@ -811,6 +833,18 @@ export function chatJobRecords(call: ChatServerCall): JobRecords {
             const answer = await call("put", await path(key), job ?? {});
             if (answer.status !== 200) throw new Error(`Noting a job answered ${answer.status}`);
         },
+        async readTurn(key, epoch) {
+            const answer = await call("get", await path(key, epoch));
+            if (answer.status === 404) return undefined;
+            if (answer.status !== 200) throw new Error(`Looking up a turn answered ${answer.status}`);
+            const data = record(answer.data);
+            if (!Array.isArray(data.owed)) return undefined;
+            return { owed: data.owed.map(String), left: record(data.left) as Record<string, number> };
+        },
+        async writeTurn(key, epoch, note) {
+            const answer = await call("put", await path(key, epoch), note);
+            if (answer.status !== 200) throw new Error(`Noting a turn answered ${answer.status}`);
+        },
     };
 }
 
@@ -870,13 +904,15 @@ export class ChatAccountJobs {
         else this.unnoted.delete(key);
         if (job?.state === "done" || job?.state === "failed") {
             // A server that stopped may have left an account to lock again: nothing is said before that was tried
-            const left: Turn = { epoch: job.epoch ?? 0, owed: new Set(job.relock) };
-            await this.lockOwed(key, left);
-            // What outlives the answer: how many turns there have been, and any lock still owed. Locking can take long: a
-            // turn that began meanwhile has its own note
-            const relock = left.owed.size > 0 ? [...left.owed] : undefined;
+            const left = await this.handedOn(key, job.epoch ?? 0);
+            if (left.owed.size > 0) {
+                await this.lockOwed(key, left);
+                await this.records.writeTurn(key, left.epoch, noted(left));
+            }
+            // What outlives the answer: how many turns there have been. Locking can take long: a turn that began meanwhile
+            // has its own note
             if (!(await this.records.claimed(key, left.epoch + 1))) {
-                await this.records.write(key, this.carried({ ...job, relock }));
+                await this.records.write(key, this.carried(job));
             }
             this.unnoted.delete(key);
             if (job.state === "done") return job.roomsLeft ? { roomsLeft: job.roomsLeft } : "done";
@@ -887,8 +923,7 @@ export class ChatAccountJobs {
         // Asked twice at once
         if (this.running.has(key)) return "working";
         this.running.add(key);
-        // Rooms an earlier turn at this job left stay noted: the accounts are closed by now, so this turn cannot count them
-        const mine: Turn = { epoch: 0, owed: new Set(job?.relock), roomsLeft: job?.roomsLeft };
+        const mine: Turn = { epoch: 0, owed: new Set(), left: {} };
         try {
             const epoch = await this.claim(key, job?.epoch ?? 0);
             if (epoch === undefined) {
@@ -896,6 +931,13 @@ export class ChatAccountJobs {
                 return "working";
             }
             mine.epoch = epoch;
+            // Read after the claim: an older server that writes its note from here on sees the claim and stops
+            const before = await this.handedOn(key, epoch - 1);
+            mine.owed = before.owed;
+            mine.left = before.left;
+            // Rooms an earlier turn left stay noted: those accounts are closed by now, so this turn cannot count them
+            mine.roomsLeft = Math.max(job?.roomsLeft ?? 0, total(before.left));
+            await this.records.writeTurn(key, epoch, noted(mine));
             await this.records.write(key, this.note("working", mine));
             // A claim this slow to be noted may have landed after another server had looked and started
             if (this.options.settleMs > 0 && this.options.now() - asked > this.options.settleMs) {
@@ -933,6 +975,15 @@ export class ChatAccountJobs {
         return undefined;
     }
 
+    /** The newest turn's note up to this one: each begins with all the one before it left. */
+    private async handedOn(key: string, upTo: number): Promise<Turn> {
+        for (let epoch = upTo; epoch > 0; epoch -= 1) {
+            const note = await this.records.readTurn(key, epoch);
+            if (note) return { epoch: upTo, owed: new Set(note.owed), left: { ...note.left } };
+        }
+        return { epoch: upTo, owed: new Set(), left: {} };
+    }
+
     private async isMine(key: string, turn: Turn): Promise<boolean> {
         return this.standsFor(await this.records.read(key), turn);
     }
@@ -944,8 +995,8 @@ export class ChatAccountJobs {
 
     private carried(job: JobRecord): JobRecord | undefined {
         if (job.epoch === undefined) return undefined;
-        const { owner, beat, epoch, relock, roomsLeft } = job;
-        return { owner, beat, epoch, ...(relock ? { relock } : {}), ...(roomsLeft ? { roomsLeft } : {}) };
+        const { owner, beat, epoch, roomsLeft } = job;
+        return { owner, beat, epoch, ...(roomsLeft ? { roomsLeft } : {}) };
     }
 
     private note(state: JobRecord["state"], turn: Turn, error?: unknown): JobRecord {
@@ -954,7 +1005,6 @@ export class ChatAccountJobs {
             owner: this.owner,
             beat: this.options.now(),
             epoch: turn.epoch,
-            ...(turn.owed.size > 0 ? { relock: [...turn.owed] } : {}),
             ...(turn.roomsLeft ? { roomsLeft: turn.roomsLeft } : {}),
             ...(error === undefined ? {} : { error: error instanceof Error ? error.message : "Unknown failure" }),
             ...(error instanceof NotTheirChatAccount ? { notTheirs: true } : {}),
@@ -991,10 +1041,7 @@ export class ChatAccountJobs {
             void (async () => {
                 await this.stillMine(key, turn);
                 await this.lockOwed(key, turn);
-                const now = await this.records.read(key);
-                if (now && now.epoch === turn.epoch) {
-                    await this.records.write(key, { ...now, relock: turn.owed.size > 0 ? [...turn.owed] : undefined });
-                }
+                await this.records.writeTurn(key, turn.epoch, noted(turn));
             })()
                 .catch(() => {})
                 .finally(() => {
@@ -1035,9 +1082,9 @@ export class ChatAccountJobs {
         };
         const working = () => ({ ...this.note("working", turn), started: true });
         const noteNow = () => {
-            const noted = beating.then(() => noteIfMine(working()));
-            beating = noted.catch(() => {});
-            return noted;
+            const written = beating.then(() => noteIfMine(working()));
+            beating = written.catch(() => {});
+            return written;
         };
         const beat = setInterval(() => {
             noteNow().catch(() => {});
@@ -1049,13 +1096,22 @@ export class ChatAccountJobs {
             owe: async (userId) => {
                 await this.stillMine(key, turn);
                 turn.owed.add(userId);
-                // Not noted, not unlocked
-                if (!(await noteNow())) throw new Error("Another server has taken this job over");
+                // Not noted, not unlocked. Looked at again once written: a server that takes over later reads the note
+                await this.records.writeTurn(key, turn.epoch, noted(turn));
+                await this.stillMine(key, turn);
             },
             paid: async (userId) => {
                 turn.owed.delete(userId);
                 // Left noted if this fails: locking a closed account again does nothing
-                await noteNow().catch(() => {});
+                await this.records.writeTurn(key, turn.epoch, noted(turn)).catch(() => {});
+            },
+            left: async (userId, rooms) => {
+                const account = createHash("sha256").update(userId).digest("hex").slice(0, 16);
+                if (rooms === 0 && turn.left[account] === undefined) return;
+                turn.left[account] = rooms;
+                turn.roomsLeft = total(turn.left);
+                await this.records.writeTurn(key, turn.epoch, noted(turn));
+                await this.stillMine(key, turn);
             },
         };
         // Owed from a server that stopped half way
@@ -1071,6 +1127,8 @@ export class ChatAccountJobs {
             clearInterval(beat);
         }
         await this.lockOwed(key, turn);
+        // Locks given back since the last note are taken off it. Left on if this fails: locking a closed account does nothing
+        await this.records.writeTurn(key, turn.epoch, noted(turn)).catch(() => {});
         const ended: JobRecord = failure ? this.note("failed", turn, failure.error) : this.note("done", turn);
         // A beat on its way must not land on top of the end
         await beating;
