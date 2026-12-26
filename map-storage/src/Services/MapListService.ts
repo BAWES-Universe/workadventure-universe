@@ -6,6 +6,7 @@ import * as Sentry from "@sentry/node";
 import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
 import { FileNotFoundError } from "../Upload/FileNotFoundError";
 import type { FileSystemInterface, FileVersion } from "../Upload/FileSystemInterface";
+import { isWriteConflict } from "../Upload/WriteConflict";
 import { ENABLE_WEB_HOOK, MAX_SIMULTANEOUS_FS_READS } from "../Enum/EnvironmentVariable";
 import { mapPathUsingDomain } from "./PathMapper";
 import type { WebHookService } from "./WebHookService";
@@ -186,13 +187,7 @@ export class MapListService {
         // A list that cannot be marked is discarded, so that it is rebuilt from the files.
         await Promise.all(
             [...this.repairs].map(([key, { domain, domainsByPath }]) =>
-                this.limit(domain, async () => {
-                    const version: FileVersion = {};
-                    const cache = await this.readCacheFileNoLimit(domain, version);
-                    const unrepaired = [...new Set([...(cache.unrepaired ?? []), ...domainsByPath.keys()])];
-                    const marked = { ...cache, version: UNREPAIRED_VERSION, unrepaired };
-                    await this.writeCacheFileNoLimit(domain, marked, version);
-                })
+                this.limit(domain, () => this.markUnrepairedNoLimit(domain, [...domainsByPath.keys()]))
                     .catch(() => this.fileSystem.deleteFiles(key))
                     .catch((error: unknown) => {
                         console.error("Could not discard the out-of-date map list", key, error);
@@ -208,7 +203,7 @@ export class MapListService {
         if (this.repairs.size) throw new Error("Could not repair all map list entries before shutdown");
     }
 
-    /** A failed batch skips the normal rebuild. Verify these keys on the next read or shutdown. */
+    /** For a change that skips the normal update, such as a failed batch: verify these keys on the next read or shutdown. */
     public queueRemovalRepairs(domain: string, removedKeys: string[]): Promise<void> {
         const prefix = mapPathUsingDomain("/", domain);
         const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
@@ -255,13 +250,47 @@ export class MapListService {
         });
     }
 
+    /**
+     * Notes in the list itself that an entry is out of date. For a change already answered with success: a process that
+     * stops before the retry would otherwise leave nobody to repair it.
+     */
+    public noteUnrepaired(domain: string, wamFilePath: string): Promise<void> {
+        const path = wamFilePath.startsWith("/") ? wamFilePath.substring(1) : wamFilePath;
+        return this.limit(domain, () => this.markUnrepairedNoLimit(domain, [path]));
+    }
+
+    private markUnrepairedNoLimit(domain: string, paths: string[]): Promise<void> {
+        return this.changeCacheFileNoLimit(domain, (list) => {
+            list.unrepaired = [...new Set([...(list.unrepaired ?? []), ...paths])];
+            list.version = UNREPAIRED_VERSION;
+        });
+    }
+
+    /** Changes one thing in the list, and keeps what another map-storage wrote there in the meantime. */
+    private async changeCacheFileNoLimit(domain: string, change: (list: MapsCacheFileFormat) => void): Promise<void> {
+        /* eslint-disable no-await-in-loop -- each attempt depends on what the last one found */
+        for (let attempt = 1; ; attempt++) {
+            const version: FileVersion = {};
+            const list = await this.readCacheFileNoLimit(domain, version);
+            change(list);
+            try {
+                // A store that names no version of what it returned cannot be asked to refuse a stale write.
+                await this.writeCacheFileNoLimit(domain, list, version.etag ? version : undefined);
+                return;
+            } catch (error) {
+                if (attempt >= 3 || !isWriteConflict(error)) throw error;
+            }
+        }
+        /* eslint-enable no-await-in-loop */
+    }
+
     public async updateWAMFileInCache(domain: string, wamFilePath: string, wamFile: WAMFileFormat): Promise<void> {
         if (wamFilePath.startsWith("/")) wamFilePath = wamFilePath.substring(1);
         return this.refresh(domain, wamFilePath, async () => {
-            const cacheFile = await this.readCacheFileNoLimit(domain);
-            cacheFile.maps[wamFilePath] = cacheEntry(wamFile);
-            forgetUnrepaired(cacheFile, [wamFilePath]);
-            await this.writeCacheFileNoLimit(domain, cacheFile);
+            await this.changeCacheFileNoLimit(domain, (cacheFile) => {
+                cacheFile.maps[wamFilePath] = cacheEntry(wamFile);
+                forgetUnrepaired(cacheFile, [wamFilePath]);
+            });
             if (ENABLE_WEB_HOOK) {
                 this.webHookService.callWebHook(domain, wamFilePath, "update");
             }
@@ -270,13 +299,13 @@ export class MapListService {
 
     public async deleteWAMFileInCache(domain: string, wamFilePath: string): Promise<void> {
         return await this.limit(domain, async () => {
-            const cacheFile = await this.readCacheFileNoLimit(domain);
             if (wamFilePath.startsWith("/")) {
                 wamFilePath = wamFilePath.substring(1);
             }
-            delete cacheFile.maps[wamFilePath];
-            forgetUnrepaired(cacheFile, [wamFilePath]);
-            await this.writeCacheFileNoLimit(domain, cacheFile);
+            await this.changeCacheFileNoLimit(domain, (cacheFile) => {
+                delete cacheFile.maps[wamFilePath];
+                forgetUnrepaired(cacheFile, [wamFilePath]);
+            });
             if (ENABLE_WEB_HOOK) {
                 this.webHookService.callWebHook(domain, wamFilePath, "delete");
             }

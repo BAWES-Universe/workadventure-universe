@@ -3,7 +3,7 @@ services:
     networks:
       default:
         aliases:
-          - 'cdn-mapstorage.workadventure.localhost'
+          - "cdn-mapstorage.workadventure.localhost"
 
   minio-mapstorage:
     image: bitnamilegacy/minio:2025.4.22
@@ -22,6 +22,8 @@ services:
       MINIO_ROOT_PASSWORD: "minio-secret-access-key"
       MINIO_DEFAULT_BUCKETS: "mapstorage:public"
       MINIO_SITE_REGION: "eu-west-1"
+      # For local development only: the bucket above can be read and listed by anyone who reaches it.
+      # This image refuses a volume in the old "fs" format (see /data/.minio.sys/format.json): start a new one.
       # Newer images look elsewhere by default: the maps already in the volume are here.
       MINIO_DATA_DIR: "/data"
     volumes:

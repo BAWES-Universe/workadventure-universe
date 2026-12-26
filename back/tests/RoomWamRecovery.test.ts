@@ -1208,6 +1208,18 @@ describe("GameRoom after a map-storage restart", () => {
         expect(details).toHaveBeenCalledTimes(3);
     });
 
+    it("asks for the file of a room with a plus in its name under that name", async () => {
+        const file = storageAnswers(404);
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+        const manager = new SocketManager();
+        await manager.getOrCreateRoom(`${roomId}+west`);
+        await manager.getOrCreateRoom(`${roomId}+west`);
+        await vi.waitFor(() => expect(file).toHaveBeenCalled());
+        expect(file.mock.calls[0][0]).toBe(
+            "https://maps.example.test/play.example.test/acme/main/lobby%2Bwest/map.wam"
+        );
+    });
+
     it("keeps looking for a WAM in an occupied plain room, and applies it once there is one", async () => {
         vi.useFakeTimers();
         storageAnswers(404);

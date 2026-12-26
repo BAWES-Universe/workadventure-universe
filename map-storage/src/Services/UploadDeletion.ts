@@ -2,7 +2,7 @@ import type { DeleteCustomEntityMessage } from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
 import { mapsManager } from "../MapsManager";
 import type { CustomEntityCollectionService } from "./CustomEntityCollectionService";
-import { listWorldMapKeys, removeCopiesEverywhere, restoreCopies } from "./CustomEntityCopies";
+import { listWorldMapKeys, removeCopiesEverywhere, restoreCopies, takeCopies } from "./CustomEntityCopies";
 import { withEditionLocks } from "./EditionLocks";
 
 /**
@@ -46,9 +46,16 @@ export async function deleteUploadEverywhere({
                 (key) => mapsManager.getOrLoadGameMap(key)
             );
             try {
-                for (const { mapKey: key } of removed) {
-                    // eslint-disable-next-line no-await-in-loop
-                    await mapsManager.saveMapNow(key);
+                for (const room of removed) {
+                    for (let attempt = 1; ; attempt++) {
+                        // eslint-disable-next-line no-await-in-loop
+                        await mapsManager.saveMapNow(room.mapKey);
+                        // The save can have merged another writer's file, with a new copy in it.
+                        const left = takeCopies(mapsManager.getGameMap(room.mapKey)?.getGameMapEntities(), pictureIds);
+                        if (Object.keys(left).length === 0) break;
+                        Object.assign(room.entities, left);
+                        if (attempt === 3) throw new Error(`Copies keep appearing in ${room.mapKey}`);
+                    }
                 }
                 await uploads.deleteEntities(pictureIds);
             } catch (e) {

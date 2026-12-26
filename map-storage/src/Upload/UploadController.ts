@@ -252,6 +252,9 @@ export class UploadController {
                             const wamPath = key.replace(/\.tmj$/, ".wam");
                             // eslint-disable-next-line no-await-in-loop
                             if (!(await this.fileSystem.isFile(wamPath))) newWams.add(wamPath);
+                            // Kept now: if that fails, nothing has been removed or replaced yet.
+                            // eslint-disable-next-line no-await-in-loop
+                            else if (ext === ".wam") await mapsManager.keepUnsaved(wamPath);
                         }
                         if (newWams.size > 0) await this.fileSystem.assertCanCreate([...newWams.keys()][0]);
                     };
@@ -710,6 +713,8 @@ export class UploadController {
             notify().catch((err) => {
                 console.error("Failed to update the map list after PATCH", err);
                 Sentry.captureException(err);
+                // The service retries. Shutdown notes it too, if this cannot be written now.
+                return this.mapListService.noteUnrepaired(domain, filePath).catch(() => undefined);
             });
         const notifyLater = () => {
             void update();

@@ -18,6 +18,7 @@ import { UnsafeUpdateError } from "./Upload/UnsafeUpdateError";
 import type { FileVersion } from "./Upload/FileSystemInterface";
 import { mergeWam } from "./Services/WamMerge";
 import { uploadDetector } from "./Services/UploadDetector";
+import { isWriteConflict } from "./Upload/WriteConflict";
 
 // The same content gets the same copy name, so repeats do not pile up.
 const COPY_NAME_KEY = SECRET_KEY || randomBytes(32);
@@ -54,12 +55,6 @@ function isJson(content: string): boolean {
     } catch {
         return false;
     }
-}
-
-/** The store refused a conditional write: the file is no longer the one we read. */
-function isWriteConflict(error: unknown): boolean {
-    const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
-    return status === 404 || status === 409 || status === 412;
 }
 
 type Persisted = {
@@ -293,6 +288,11 @@ class MapsManager {
         // The command queue cannot describe the other writer's changes: ask the people in the room to reload.
         const wamUrl = this.wamUrls.get(key);
         if (wamUrl && !isDeepStrictEqual(next.getWam(), ours)) {
+            // The list still shows what this editor last published.
+            this.mapListService.queueRemovalRepairs(new URL(wamUrl).hostname, [key]).catch((error) => {
+                console.error(`Could not queue the map list entry of ${key}`, error);
+                Sentry.captureException(error);
+            });
             uploadDetector.refresh(wamUrl).catch((error) => {
                 console.error(`Could not ask the room to reload ${key}`, error);
                 Sentry.captureException(error);

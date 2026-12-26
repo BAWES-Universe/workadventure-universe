@@ -2,10 +2,11 @@ import { describe, it, vi, expect, beforeEach } from "vitest";
 import { GameMap } from "@workadventure/map-editor";
 import type { WAMFileFormat } from "@workadventure/map-editor";
 
-const { maps, saved, failSaveFor, queued, collection } = vi.hoisted(() => ({
+const { maps, saved, failSaveFor, onSave, queued, collection } = vi.hoisted(() => ({
     maps: new Map<string, unknown>(),
     saved: [] as string[],
     failSaveFor: new Set<string>(),
+    onSave: new Map<string, () => void>(),
     queued: [] as { key: string; id: string; message: unknown }[],
     collection: { failDelete: false, deleted: [] as string[][] },
 }));
@@ -21,6 +22,7 @@ vi.mock("../../MapsManager", () => ({
         saveMapNow: (key: string) => {
             if (failSaveFor.has(key)) return Promise.reject(new Error(`Could not write ${key}`));
             saved.push(key);
+            onSave.get(key)?.();
             return Promise.resolve();
         },
         addCommandToQueue: (key: string, message: { id: string }) => queued.push({ key, id: message.id, message }),
@@ -82,6 +84,7 @@ describe("deleting an upload everywhere (#1690)", () => {
         maps.clear();
         saved.length = 0;
         failSaveFor.clear();
+        onSave.clear();
         queued.length = 0;
         collection.failDelete = false;
         collection.deleted.length = 0;
@@ -101,6 +104,40 @@ describe("deleting an upload everywhere (#1690)", () => {
             ["office/map.wam", 1],
             ["lounge/map.wam", 2],
         ]);
+    });
+
+    // As a save does when it merges another writer's file into the editor copy.
+    const placeInLounge = (id: string) =>
+        (maps.get(LOUNGE) as GameMap).getGameMapEntities()?.addEntity(id, {
+            x: 2,
+            y: 2,
+            prefabRef: { id: "bookcase", collectionName: "custom entities" },
+            properties: [],
+        });
+
+    it("takes out a copy that another writer placed while the room was being saved", async () => {
+        onSave.set(LOUNGE, () => {
+            onSave.delete(LOUNGE);
+            placeInLounge("peer");
+        });
+
+        await run();
+
+        expect(copiesIn(LOUNGE)).toEqual(["d"]);
+        expect(saved.filter((key) => key === LOUNGE)).toHaveLength(2);
+        expect(collection.deleted).toHaveLength(1);
+    });
+
+    it("keeps the upload, and every copy, when copies keep appearing in a room", async () => {
+        let placed = 0;
+        onSave.set(LOUNGE, () => {
+            if (placed < 3) placeInLounge(`peer${placed++}`);
+        });
+
+        await expect(run()).rejects.toThrow("Copies keep appearing");
+
+        expect(collection.deleted).toEqual([]);
+        expect(copiesIn(LOUNGE).sort()).toEqual(["b", "c", "d", "peer0", "peer1", "peer2"]);
     });
 
     it("takes every copy out of every room, saves those rooms, then removes the upload", async () => {

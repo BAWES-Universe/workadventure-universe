@@ -138,21 +138,28 @@ export async function removeCopiesEverywhere(
     }
     const removed: RemovedCopies[] = [];
     for (const { key, entities } of maps) {
-        const taken: Record<string, WAMEntityData> = {};
-        for (const id of pictureIds) {
-            for (const copyId of entities.findEntitiesByPrefabId(id)) {
-                const copy = entities.getEntity(copyId);
-                if (copy) {
-                    taken[copyId] = structuredClone(copy);
-                }
-            }
-            entities.deleteCustomEntities(id);
-        }
+        const taken = takeCopies(entities, pictureIds);
         if (Object.keys(taken).length > 0) {
             removed.push({ mapKey: key, entities: taken });
         }
     }
     return { removed, pathsInWorld: mapKeys };
+}
+
+/** Takes every copy of the pictures out of one map, and gives back what was taken. */
+export function takeCopies(
+    entities: ReturnType<GameMap["getGameMapEntities"]>,
+    pictureIds: string[]
+): Record<string, WAMEntityData> {
+    const taken: Record<string, WAMEntityData> = {};
+    for (const id of pictureIds) {
+        for (const copyId of entities?.findEntitiesByPrefabId(id) ?? []) {
+            const copy = entities?.getEntity(copyId);
+            if (copy) taken[copyId] = structuredClone(copy);
+        }
+        entities?.deleteCustomEntities(id);
+    }
+    return taken;
 }
 
 /** Puts back what removeCopiesEverywhere took. */

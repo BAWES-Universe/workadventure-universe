@@ -108,7 +108,9 @@ async function storageHasNoWam(roomUrl: string): Promise<boolean> {
         if (at !== "@" || !room) return false;
         const ping = await fetch(`${storage.replace(/\/+$/, "")}/ping`, { signal: AbortSignal.timeout(3000) });
         if (!ping.ok || (await ping.text()).trim() !== "pong") return false;
-        const wamUrl = `${PUBLIC_MAP_STORAGE_URL.replace(/\/+$/, "")}/${hostname}/${universe}/${world}/${room}/map.wam`;
+        // Encoded again: map-storage reads a bare "+" in an address as a space.
+        const file = [universe, world, room].map(encodeURIComponent).join("/");
+        const wamUrl = `${PUBLIC_MAP_STORAGE_URL.replace(/\/+$/, "")}/${hostname}/${file}/map.wam`;
         await mapFetcher.fetchFile(wamUrl, true, true, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
         return false;
     } catch (error) {

@@ -72,6 +72,7 @@ describe("WAM writes", () => {
     let url: string;
     const updateWAMFileInCache = vi.fn().mockResolvedValue(undefined);
     const queueRemovalRepairs = vi.fn().mockResolvedValue(undefined);
+    const noteUnrepaired = vi.fn().mockResolvedValue(undefined);
     beforeEach(async () => {
         vi.clearAllMocks();
         getGameMap.mockReset();
@@ -85,6 +86,7 @@ describe("WAM writes", () => {
             updateWAMFileInCache,
             generateCacheFile: vi.fn().mockResolvedValue(undefined),
             queueRemovalRepairs,
+            noteUnrepaired,
         } as unknown as MapListService);
         url = `${await listen(app)}/${key}`;
     });
@@ -207,6 +209,19 @@ describe("WAM writes", () => {
         });
         expect(response.status).toBe(200);
         expect(listed).toBe(true);
+    });
+
+    it("notes in the map list an entry it could not update after a PATCH", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        updateWAMFileInCache.mockRejectedValueOnce(new Error("offline"));
+        await disk.writeStringAsFile(key, JSON.stringify(blank));
+        const response = await fetch(url, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json-patch+json" },
+            body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "./new.tmj" }]),
+        });
+        expect(response.status).toBe(200);
+        expect(noteUnrepaired).toHaveBeenCalledWith(expect.any(String), `/${key}`);
     });
 
     it("refuses a room file name that ends in a slash", async () => {

@@ -429,3 +429,56 @@ describe("a map list left out of date by a shutdown", () => {
         vi.useRealTimers();
     });
 });
+
+describe("a map list that two processes write", () => {
+    const wam = { version: "2.0.0", mapUrl: "new.tmj", areas: [], entities: {}, entityCollections: [] };
+    const conflict = () => Object.assign(new Error("changed"), { $metadata: { httpStatusCode: 412 } });
+    const shared = () => {
+        const store = {
+            cache: JSON.stringify({ version: WAMVersionHash, maps: {} }),
+            readFileAsString: (_path: string, version?: FileVersion) => {
+                if (version) version.etag = store.cache;
+                return Promise.resolve(store.cache);
+            },
+            writeStringAsFile: vi.fn((_path: string, content: string, version?: FileVersion) => {
+                if (version && version.etag !== store.cache) return Promise.reject(conflict());
+                store.cache = content;
+                return Promise.resolve();
+            }),
+        };
+        return store;
+    };
+
+    it("keeps the repair the other noted while this one was writing", async () => {
+        const store = shared();
+        store.writeStringAsFile.mockImplementationOnce(() => {
+            store.cache = JSON.stringify({
+                version: `${WAMVersionHash}-unrepaired`,
+                maps: {},
+                unrepaired: ["other.wam"],
+            });
+            return Promise.reject(conflict());
+        });
+        const service = new MapListService(store as unknown as FileSystemInterface, new WebHookService(undefined));
+
+        await service.updateWAMFileInCache("host", "room.wam", wam);
+
+        expect(JSON.parse(store.cache)).toMatchObject({
+            version: `${WAMVersionHash}-unrepaired`,
+            unrepaired: ["other.wam"],
+            maps: { "room.wam": { mapUrl: "new.tmj" } },
+        });
+    });
+
+    it("notes an entry to repair in the list itself", async () => {
+        const store = shared();
+        const service = new MapListService(store as unknown as FileSystemInterface, new WebHookService(undefined));
+
+        await service.noteUnrepaired("host", "/room.wam");
+
+        expect(JSON.parse(store.cache)).toMatchObject({
+            version: `${WAMVersionHash}-unrepaired`,
+            unrepaired: ["room.wam"],
+        });
+    });
+});

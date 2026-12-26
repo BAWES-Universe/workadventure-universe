@@ -39,6 +39,7 @@ import { MapListService } from "../../Services/MapListService";
 import { WebHookService } from "../../Services/WebHookService";
 import { UploadController } from "../UploadController";
 import { DiskFileSystem } from "../DiskFileSystem";
+import { isRecoveryCopy } from "../RecoveryCopy";
 import type { FileSystemInterface } from "../FileSystemInterface";
 import { S3FileSystem } from "../S3FileSystem";
 
@@ -282,6 +283,27 @@ describe("folder changes and unsaved edits", () => {
         map.updateLastCommandIdProperty("unsaved");
     }
 
+    it("removes and replaces nothing when a ZIP cannot keep a room's unsaved edits", async () => {
+        await edit(key);
+        await disk.writeStringAsFile("rooms/a/old.png", "asset");
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        vi.spyOn(fileSystem, "writeStringAsFileIfAbsent").mockRejectedValue(new Error("no space"));
+        const archive = archiver("zip");
+        const chunks: Buffer[] = [];
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        archive.append(blank.replace("map.tmj", "other.tmj"), { name: "map.wam" });
+        await archive.finalize();
+        const body = new FormData();
+        body.append("directory", "/rooms/a");
+        body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+
+        expect((await fetch(url + "/upload", { method: "POST", body })).status).toBe(500);
+
+        expect(await disk.readFileAsString("rooms/a/old.png")).toBe("asset");
+        expect(await disk.readFileAsString(key)).toBe(blank);
+        expect(mapsManager.getUnsavedWam(key)?.lastCommandId).toBe("unsaved");
+    });
+
     it("keeps unsaved edits beside a room file that an ordinary PUT replaces", async () => {
         await edit(key);
         vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -473,7 +495,10 @@ describe("folder changes and unsaved edits", () => {
             }
             return Promise.resolve(stored);
         });
-        vi.mocked(fileSystem.readFileAsString).mockImplementation(() => Promise.resolve(stored));
+        vi.mocked(fileSystem.readFileAsString).mockImplementation((name) =>
+            // A kept copy reads back as itself: it is looked at again before the room's file is replaced.
+            isRecoveryCopy(name) ? DiskFileSystem.prototype.readFileAsString.call(disk, name) : Promise.resolve(stored)
+        );
 
         let response: Response;
         if (method === "PUT") {
