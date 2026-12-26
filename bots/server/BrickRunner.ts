@@ -122,6 +122,8 @@ export interface HeldNotice {
     again?: 'message' | 'card';
     /** The message whose card changes. */
     eventId?: string;
+    /** The one message this notice goes out in, the same each time it is handed out; an Orbit from before sends none. */
+    delivery?: string;
 }
 
 export interface HeldFacts {
@@ -301,6 +303,7 @@ export function heldNoticeOf(raw: unknown): HeldNotice | null {
         ...(one.noUsage === true ? { noUsage: true as const } : {}),
         ...(one.again === 'message' ? { again: 'message' as const } : {}),
         ...(one.again === 'card' && text(one.eventId) ? { again: 'card' as const, eventId: one.eventId } : {}),
+        ...(text(one.delivery) ? { delivery: one.delivery } : {}),
     };
 }
 
@@ -464,7 +467,7 @@ export const transactionIdOfTold = (runId: string) => `brick-told:${runId}`;
 function togetherOf(notices: HeldNotice[]): HeldNotice[][] {
     const groups = new Map<string, HeldNotice[]>();
     for (const notice of notices) {
-        const key = notice.noUsage ? notice.itemId : JSON.stringify([notice.brickId, notice.matrixUserId, notice.again ?? '', notice.eventId ?? '']);
+        const key = notice.noUsage ? notice.itemId : JSON.stringify([notice.brickId, notice.matrixUserId, notice.again ?? '', notice.eventId ?? '', notice.delivery ?? '']);
         const group = groups.get(key);
         if (group) group.push(notice);
         else groups.set(key, [notice]);
@@ -473,6 +476,19 @@ function togetherOf(notices: HeldNotice[]): HeldNotice[][] {
 }
 
 export const transactionIdOfHeld = (itemId: string, waitId: string) => `brick-held:${itemId}:${waitId}`;
+
+/**
+ * The same waits make the same id, so a second try is the same message. Orbit names the message a group goes out in, so a retry that
+ * carries only some of its waits (a confirm was lost) is still that message and never notifies again. Without a name (an Orbit from
+ * before) the id is made from the waits themselves.
+ */
+function transactionIdOfGroup(group: HeldNotice[]): string {
+    const [first] = group;
+    if (first.delivery) return `brick-held:${first.delivery}`;
+    const ids = group.map((notice) => transactionIdOfHeld(notice.itemId, notice.waitId)).sort();
+    const one = ids.length === 1 ? ids[0] : `brick-held:${createHash('sha256').update(ids.join('\n')).digest('hex').slice(0, 32)}`;
+    return `${one}${first.again ? `:${first.again}:${latestOf(group)}` : ''}`;
+}
 
 export class BrickRunner {
     private running = false;
@@ -907,9 +923,7 @@ export class BrickRunner {
             await told();
             return;
         }
-        // The same waits make the same id, so a second try is the same message; a later time for them is a new one
-        const ids = group.map((notice) => transactionIdOfHeld(notice.itemId, notice.waitId)).sort();
-        const transaction = `${ids.length === 1 ? ids[0] : `brick-held:${createHash('sha256').update(ids.join('\n')).digest('hex').slice(0, 32)}`}${first.again ? `:${first.again}:${latestOf(group)}` : ''}`;
+        const transaction = transactionIdOfGroup(group);
         // With no usage at all there is no time or share for a card to show: the words alone
         const extra = first.noUsage
             ? undefined

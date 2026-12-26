@@ -572,6 +572,35 @@ describe('what waits for usage is said once', () => {
         ]);
     });
 
+    it('sends a shared card once when only some of its confirms arrive, also after a restart', async () => {
+        // The chat keeps the first message of an id and notifies only for an id it has not seen
+        const chat = new Map<string, string>();
+        const send = (say: ReturnType<typeof setUp>['say']) =>
+            say.mockImplementation(async (_bot, _user, _text, id: string) => {
+                if (!chat.has(id)) chat.set(id, `$card-${chat.size + 1}`);
+                return { eventId: chat.get(id)! };
+            });
+        const both = [heldNoticeOf({ ...heldNotice(), delivery: 'd-1' })!, heldNoticeOf({ ...heldNotice({ itemId: 'item-10', waitId: 'wait-2' }), delivery: 'd-1' })!];
+        const first = setUp([], result({ kind: 'unsure' }), { held: both });
+        send(first.say);
+        first.api.keepHeldTold.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+        await first.runner.tick();
+        // A fresh server is handed only the one whose confirm was lost
+        const again = setUp([], result({ kind: 'unsure' }), { held: [both[1]] });
+        send(again.say);
+        await again.runner.tick();
+        expect([...chat.keys()]).toEqual(['brick-held:d-1']);
+        expect(again.api.keepHeldTold.mock.calls).toEqual([['item-10', 'wait-2', '$card-1']]);
+    });
+
+    it('keeps waits named for different messages apart', async () => {
+        const { runner, say } = setUp([], result({ kind: 'unsure' }), {
+            held: [heldNotice({ delivery: 'd-1' }), heldNotice({ itemId: 'item-10', waitId: 'wait-2', delivery: 'd-2' })],
+        });
+        await runner.tick();
+        expect(say.mock.calls.map((call) => call[3])).toEqual(['brick-held:d-1', 'brick-held:d-2']);
+    });
+
     it('after the second message only changes the card already there', async () => {
         const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { held: [heldNotice({ again: 'card', eventId: '$second' })] });
         await runner.tick();
