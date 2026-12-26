@@ -21,14 +21,20 @@ export function withoutEmails(value: unknown): unknown {
     return value instanceof Error ? errorWithoutEmails(value) : clean;
 }
 
-/** An error stays an error: what reports it still finds where it was thrown (withProviderFrames). */
-function errorWithoutEmails(error: Error): Error {
-    const copy = new Error(error.message.replace(EMAIL, REDACTED));
-    copy.name = error.name;
-    if (error.stack !== undefined) copy.stack = error.stack.replace(EMAIL, REDACTED);
-    for (const [key, value] of Object.entries(error)) Object.assign(copy, { [key]: withoutEmails(value) });
+/** An error stays an error: what reports it still finds where it was thrown (withProviderFrames). `seen`: one can name itself, or its cause it. */
+function errorWithoutEmails(error: Error, seen = new Map<Error, Error>()): Error {
+    const done = seen.get(error);
+    if (done) return done;
+    // Whatever a library put there: this runs inside the console, and must never throw for the line it writes
+    const text = (value: unknown) => (typeof value === "string" ? value : inspect(value)).replace(EMAIL, REDACTED);
+    const inner = (value: unknown) => (value instanceof Error ? errorWithoutEmails(value, seen) : withoutEmails(withoutEmailsDeep(value)));
+    const copy = new Error(text(error.message));
+    seen.set(error, copy);
+    copy.name = text(error.name);
+    if (error.stack !== undefined) copy.stack = text(error.stack);
     const { cause } = error as { cause?: unknown };
-    if (cause !== undefined) Object.assign(copy, { cause: withoutEmails(cause) });
+    for (const [key, value] of Object.entries(error)) if (!["message", "name", "stack", "cause"].includes(key)) Object.assign(copy, { [key]: inner(value) });
+    if (cause !== undefined) Object.assign(copy, { cause: inner(cause) });
     return copy;
 }
 
