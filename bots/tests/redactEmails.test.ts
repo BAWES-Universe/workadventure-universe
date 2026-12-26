@@ -66,6 +66,21 @@ describe("what the bot server writes down", () => {
         expect(thrown.message).toContain("sam@example.com");
     });
 
+    it("never throws for an error that names itself, or whose parts are not text, and leaves no address deep in one", () => {
+        const itself = new Error("no account for sam@example.com") as Error & { error?: unknown; response?: unknown };
+        itself.error = itself;
+        itself.response = { config: { data: { inner: { to: "sam@example.com" } } } };
+        const cause = Object.assign(new Error("sam@example.com is away"), { cause: itself });
+        Object.assign(itself, { cause });
+        const clean = withoutEmails(itself) as typeof itself;
+        expect(clean).toBeInstanceOf(Error);
+        expect(clean.error).toBe(clean);
+        expect(inspect(clean, { depth: 20 })).not.toContain("sam@");
+
+        const odd = Object.assign(new Error("odd"), { message: null, stack: ["sam@example.com"], to: "sam@example.com" });
+        expect(inspect(withoutEmails(odd))).not.toContain("sam@");
+    });
+
     it("finds an address a %j or %o line would write out from deep inside an object", () => {
         const lines: unknown[][] = [];
         const keep = (...args: unknown[]) => void lines.push(args);
