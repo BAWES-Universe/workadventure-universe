@@ -50,6 +50,12 @@ export function resolveAdminApiEndpoint(adminApiUrl: string | URL, endpoint: str
 
 let warnedInsecureAdminUrl = false;
 
+class InsecureOrbitAddress extends Error {
+    constructor() {
+        super('ADMIN_API_URL must be https, or http to a local or private host outside production');
+    }
+}
+
 /**
  * Whether an Orbit session may be sent to this Admin API URL. Production needs https. Outside production,
  * plain http is also allowed to hosts that only exist on a local or docker network (loopback, *.localhost,
@@ -1597,6 +1603,14 @@ export class AdminApiService {
      * actions take (ADMIN_API_TOKEN), not the bot service token that other services hold too.
      */
     private asTheGame(): Record<string, string> {
+        // The admin token never goes where a session would not: https, or http to a local or private host outside production
+        let url: URL | null = null;
+        try {
+            url = new URL(this.adminApiUrl);
+        } catch {
+            url = null;
+        }
+        if (!url || !canSendSessionTo(url)) throw new InsecureOrbitAddress();
         return { Authorization: `Bearer ${this.adminApiToken}` };
     }
 
@@ -1614,6 +1628,8 @@ export class AdminApiService {
             if (typeof response.data?.relationship !== 'string') throw new Error('Orbit answered without a relationship');
             return { relationship: response.data.relationship };
         } catch (error) {
+            // Nothing left this server, so it is a no rather than "it may have been sent"
+            if (error instanceof InsecureOrbitAddress) return { refused: 'insecure_address' };
             const status = axios.isAxiosError(error) ? error.response?.status : undefined;
             const code = axios.isAxiosError(error) ? (error.response?.data as { error?: unknown } | undefined)?.error : undefined;
             // A 408 is not a refusal: a gateway that gave up waiting may already have passed the request on

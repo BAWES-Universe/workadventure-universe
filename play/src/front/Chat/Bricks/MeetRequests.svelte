@@ -30,9 +30,10 @@
 
     const keyOf = (one: { uuid: string; at: string }) => `${one.uuid} ${one.at}`;
     $: request = $waitingMeetRequests.find((one) => !answered.has(keyOf(one)));
-    $: if (request && request.uuid !== shownFor) {
+    // By the request here too: the same person asking again is another card, so a second tap must not answer it
+    $: if (request && keyOf(request) !== shownFor) {
         if (shownFor !== undefined) swappedAt = Date.now();
-        shownFor = request.uuid;
+        shownFor = keyOf(request);
         problem = undefined;
     }
     $: card =

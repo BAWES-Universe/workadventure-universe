@@ -2995,6 +2995,10 @@ export class AIService {
                             if (channel === 'dm' && toolResults.some((tr) => tr.name === START_REVIEW_TOOL || tr.name === KEEP_NOTE_TOOL || tr.name === FINISH_REVIEW_TOOL || tr.name === READ_REVIEW_TOOL)) {
                                 yield { content: '', done: false, usedReviewNotes: true };
                             }
+                            // What a people lookup said is the person's own (who they asked, who asked them): the words are checked the same way
+                            if (channel === 'dm' && toolResults.some((tr) => isPeopleTool(tr.name))) {
+                                yield { content: '', done: false, usedPeople: true };
+                            }
                             const sharedLine = sharedLineOf(toolResults) || (readForTheGroup && this.someoneCameSince(botClient, spaceName, playerId, present) ? SOMEONE_CAME_READING : '');
                             const sharedLineIds = sharedLineIdsOf(toolResults);
                             // Which tool made each file, and what it was asked for, for the bot's list of files (#1508)

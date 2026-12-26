@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
 import LL from "../../../i18n/i18n-svelte";
 import { warningMessageStore } from "../../Stores/ErrorStore";
+import { friendNoticeStore, runFriendAction } from "../Components/UserList/FriendActions";
 import { friendsStore, type FriendsState } from "../Stores/FriendsStore";
 import { openDirectChatRoom } from "../Utils";
 
@@ -9,6 +10,23 @@ const FRIEND_WAIT_MS = 10_000;
 
 export function friendOf(state: FriendsState, uuid: string) {
     return state.status === "signedOut" ? undefined : state.list?.friends.find((friend) => friend.uuid === uuid);
+}
+
+/**
+ * "Say yes" on their profile card: once it goes through `onFriends` runs (the chat opens). Resolves to why it did not,
+ * with `withdrawn` when their request is no longer there to say yes to.
+ */
+export async function sayYesTo(
+    person: { uuid: string; name: string },
+    onFriends: (person: { uuid: string }) => void
+): Promise<{ problem?: string; withdrawn?: boolean } | undefined> {
+    let withdrawn = false;
+    const accepted = await runFriendAction(person.uuid, person.name, "accept", (code) => {
+        withdrawn = code === "no_request";
+    });
+    if (!accepted) return { problem: get(friendNoticeStore), withdrawn };
+    onFriends(person);
+    return undefined;
 }
 
 /**

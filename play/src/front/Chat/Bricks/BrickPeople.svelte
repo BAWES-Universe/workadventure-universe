@@ -30,6 +30,8 @@
     let problems = new Map<string, string>();
     // Their request turned out to be taken back when you said yes: no list could have told the card
     let withdrawn = new Set<string>();
+    // You said yes and it went through, before any list shows the friendship: "Message" stays to open the chat again
+    let saidYes = new Set<string>();
 
     // The card keeps what was true when it was written, the list says how things stand now. Someone a loaded list
     // does not have is "none": a request of yours stays on it until you take it back or they say yes, also when
@@ -39,8 +41,11 @@
         person: PersonProfile,
         listed: Relationship | undefined,
         loaded: boolean,
-        gone: boolean
+        gone: boolean,
+        yes: boolean
     ): Relationship | PersonProfile["relationship"] {
+        // The list still shows their request for a moment after a yes, or for longer when it cannot be read again
+        if (yes && (listed === undefined || listed === "request_received")) return "friends";
         if (listed) return listed;
         if (person.relationship === "request_received") return gone ? "none" : person.relationship;
         return loaded ? "none" : person.relationship;
@@ -51,17 +56,32 @@
     $: standings = new Map(
         people.map((person) => [
             person.uuid,
-            standingOf(person, $relationshipsStore.get(person.uuid), loaded, withdrawn.has(person.uuid)),
+            standingOf(
+                person,
+                $relationshipsStore.get(person.uuid),
+                loaded,
+                withdrawn.has(person.uuid),
+                saidYes.has(person.uuid)
+            ),
         ])
     );
+
+    // Once the list shows the friendship it speaks for itself, so ending it later shows
+    function settle(listed: typeof $relationshipsStore) {
+        const settled = [...saidYes].filter((uuid) => listed.get(uuid) === "friends");
+        if (settled.length === 0) return;
+        saidYes = new Set([...saidYes].filter((uuid) => !settled.includes(uuid)));
+    }
+    $: settle($relationshipsStore);
 
     async function accept(person: PersonProfile) {
         accepting = new Set(accepting).add(person.uuid);
         problems.delete(person.uuid);
         const refused = await onAccept(person).catch((error) => {
             console.error("Could not say yes", error);
-            return undefined;
+            return {} as { problem?: string; withdrawn?: boolean };
         });
+        if (refused === undefined) saidYes = new Set(saidYes).add(person.uuid);
         if (refused?.withdrawn) withdrawn = new Set(withdrawn).add(person.uuid);
         if (refused?.problem) problems.set(person.uuid, refused.problem);
         problems = new Map(problems);

@@ -203,6 +203,9 @@ interface Card {
 const isFileCard = (card: Card): boolean => card.facts.action.toolFingerprint === COMPUTER_FILE_JOB_FINGERPRINT || card.facts.action.toolFingerprint === COMPUTER_FILE_OFF_FINGERPRINT;
 
 /** A card holding words the person is about to send someone: like a file card, it goes only into a chat that is still theirs alone. */
+/** Said instead of how a request to meet ended, once someone else is in the chat: it names nobody. */
+export const MEET_OUTCOME_ELSEWHERE_LINE = "Someone else has joined this chat, so I won't say here how that went. You can check Requests in Friends.";
+
 const isPrivateCard = (card: Card): boolean => isFileCard(card) || card.facts.action.toolFingerprint === ASK_TO_MEET_FINGERPRINT;
 
 const WAITING_RESULT = {
@@ -972,7 +975,11 @@ export class ToolApprovals {
 
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
-        if (!card.nearby && isPrivateCard(card) && !this.fileRoomIsTheirs(card)) return;
+        if (!card.nearby && isPrivateCard(card) && !this.fileRoomIsTheirs(card)) {
+            // A request to meet may have gone out: they are told where to look, with nobody named
+            if (!isFileCard(card)) await this.deps.cards.say(card.botId, card.roomId, MEET_OUTCOME_ELSEWHERE_LINE).catch(() => undefined);
+            return;
+        }
         if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : isPrivateCard(card) ? { ...outcome, theirsOnly: true } : outcome).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');

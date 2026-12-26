@@ -132,6 +132,8 @@ export interface FindContext {
 }
 
 const MET_MAX = 20;
+/** The most profiles one message shows (`readPeople` in play). */
+const MAX_CARDS = 5;
 
 /** Call once the profile cards have reached the chat: a card that was never sent was never shown. */
 export function rememberShown(met: FindContext['met'], people: FoundPerson[]): void {
@@ -147,6 +149,8 @@ function show(notes: FindContext['notes'], people: FoundPerson[]): void {
     let note = notes.find((one): one is PeopleNote => one.kind === 'people');
     if (!note) notes.push((note = { kind: 'people', people: [] }));
     for (const person of people) if (!note.people.some((one) => one.uuid === person.uuid)) note.people.push(person);
+    // As many as the chat draws, newest kept: a card that is not drawn must not count as shown
+    if (note.people.length > MAX_CARDS) note.people.splice(0, note.people.length - MAX_CARDS);
 }
 
 function described(person: FoundPerson): Record<string, unknown> {

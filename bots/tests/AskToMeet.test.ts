@@ -18,7 +18,8 @@ import { FIND_PERSON_TOOL, PROPOSE_MEET_TOOL, rememberShown, formatPeopleResult,
 import { ASK_TO_MEET_TOOL, askToMeetArgsOf, askToMeetEntry, askToMeetVerdict, cleanHello, peopleCardWords } from '../mcp/PeopleCard';
 import { ToolApprovals } from '../mcp/ToolApprovals';
 import { AdminApiService } from '../server/AdminApiService';
-import { MEET_KEY, PEOPLE_KEY, MatrixDmBridge } from '../matrix/MatrixDmBridge';
+import { MEET_OUTCOME_ELSEWHERE_LINE } from '../mcp/ToolApprovals';
+import { MEET_KEY, PEOPLE_KEY, MatrixDmBridge, SOMEONE_JOINED_PEOPLE_LINE } from '../matrix/MatrixDmBridge';
 import { DmReplyService } from '../server/DmReplyService';
 import { ConversationMemory } from '../memory/ConversationMemory';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
@@ -215,7 +216,7 @@ describe('the send card', () => {
         expect(askToMeetArgsOf({ ...args, extra: 1 })).toBeNull();
     });
 
-    it('sends nothing until the tap, then exactly the saved words, once', async () => {
+    it.each([true, false])('sends nothing until the tap, then exactly the saved words, once (chat still theirs after: %s)', async (stays) => {
         const actions = new Map<string, any>();
         const orbit = {
             cardSettings: async () => ({ cardWaitMinutes: 10, askWhichWay: 'sometimes' }),
@@ -242,14 +243,20 @@ describe('the send card', () => {
             supersede: async () => [],
         };
         const sent: Array<Record<string, any>> = [];
-        const send = vi.fn(async () => ({ relationship: 'request_sent' }));
+        let theirs = true;
+        const send = vi.fn(async () => {
+            // Someone joins while it is going out
+            theirs = stays;
+            return { relationship: 'request_sent' };
+        });
+        const say = vi.fn(async () => undefined);
         const followUp = vi.fn(async (_outcome: unknown) => undefined);
         const approvals = new ToolApprovals({
             orbit: orbit as never,
-            cards: { send: async (_b: string, _r: string, content: Record<string, unknown>) => `$card${sent.push(content)}`, say: async () => undefined },
+            cards: { send: async (_b: string, _r: string, content: Record<string, unknown>) => `$card${sent.push(content)}`, say },
             gate: { decide: async () => askToMeetVerdict() } as never,
             tools: { find: async () => askToMeetEntry(BRICK), run: (async (_b: string, _e: unknown, _n: string, saved: unknown) => sendAskToMeet(send, saved)) as never },
-            roomIsOnlyTheirs: () => true,
+            roomIsOnlyTheirs: () => theirs,
             followUp,
             now: () => 1_000,
         });
@@ -264,7 +271,14 @@ describe('the send card', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(send).toHaveBeenCalledTimes(1);
         expect(send).toHaveBeenCalledWith('uuid-lina', HELLO);
-        // The answer about it goes only while the chat is still only theirs
+        // The answer about it goes only while the chat is still only theirs; otherwise they are told where to look
+        if (!stays) {
+            expect(followUp).not.toHaveBeenCalled();
+            expect(say).toHaveBeenCalledWith(BRICK, ROOM, MEET_OUTCOME_ELSEWHERE_LINE);
+            expect(MEET_OUTCOME_ELSEWHERE_LINE).not.toContain('Lina');
+            return;
+        }
+        expect(say).not.toHaveBeenCalled();
         expect(followUp).toHaveBeenCalledWith(expect.objectContaining({ state: 'done', result: expect.stringContaining('Sent to Lina.'), theirsOnly: true }));
         expect(followUp.mock.calls[0][0]).not.toHaveProperty('namesFile');
     });
@@ -292,15 +306,25 @@ describe('what the bot server asks Orbit', () => {
         else process.env.BOT_SERVICE_TOKEN = tokenBefore;
     });
     beforeEach(() => request.mockReset());
-    const orbit = () => new AdminApiService('http://orbit.test', 'admin-token');
+    const orbit = () => new AdminApiService('https://orbit.test', 'admin-token');
 
     it('looks up as the person asking, and passes on only the fields a card shows', async () => {
         request.mockResolvedValue({ data: { people: [{ ...lina(), chatId: '@secret:matrix', links: [{ label: 'x', url: 'javascript:alert(1)' }] }], more: false } });
         const found = await orbit().findPeople(BRICK, 'uuid-adam', 'Lina');
         expect(found.people).toEqual([lina()]);
-        expect(request).toHaveBeenCalledWith(expect.objectContaining({ method: 'get', url: `http://orbit.test/api/bots/${BRICK}/people`, params: { userId: 'uuid-adam', q: 'Lina' } }));
+        expect(request).toHaveBeenCalledWith(expect.objectContaining({ method: 'get', url: `https://orbit.test/api/bots/${BRICK}/people`, params: { userId: 'uuid-adam', q: 'Lina' } }));
         // The game's own credential: the bot service token is not enough to act as a player
         expect(request).toHaveBeenCalledWith(expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer admin-token' }) }));
+    });
+
+    it('never puts the admin token on plain http to a public host', async () => {
+        const remote = new AdminApiService('http://orbit.example.com', 'admin-token');
+        await expect(remote.findPeople(BRICK, 'uuid-adam', 'Lina')).rejects.toThrow('https');
+        expect(await remote.askToMeet(BRICK, 'uuid-adam', 'uuid-lina', HELLO)).toEqual({ refused: 'insecure_address' });
+        expect(request).not.toHaveBeenCalled();
+        request.mockResolvedValue({ data: { people: [], more: false } });
+        await new AdminApiService('http://admin:3000', 'admin-token').findPeople(BRICK, 'uuid-adam', 'Lina');
+        expect(request).toHaveBeenCalledTimes(1);
     });
 
     it('takes a refusal as an answer and anything else as not knowing', async () => {
@@ -311,7 +335,7 @@ describe('what the bot server asks Orbit', () => {
         await expect(orbit().askToMeet(BRICK, 'uuid-adam', 'uuid-lina', HELLO)).rejects.toBeDefined();
         request.mockRejectedValueOnce({ isAxiosError: true, response: { status: 500, data: { error: 'Internal server error' } } });
         await expect(orbit().askToMeet(BRICK, 'uuid-adam', 'uuid-lina', HELLO)).rejects.toBeDefined();
-        expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ url: `http://orbit.test/api/bots/${BRICK}/people/ask`, data: { userId: 'uuid-adam', targetUuid: 'uuid-lina', reason: HELLO }, headers: expect.objectContaining({ Authorization: 'Bearer admin-token' }) }));
+        expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ url: `https://orbit.test/api/bots/${BRICK}/people/ask`, data: { userId: 'uuid-adam', targetUuid: 'uuid-lina', reason: HELLO }, headers: expect.objectContaining({ Authorization: 'Bearer admin-token' }) }));
     });
 });
 
@@ -341,6 +365,15 @@ describe('who has the two tools', () => {
     it('never have a link on a profile sent as a file', () => {
         expect(readsData(FIND_PERSON_TOOL, new Map())).toBe(true);
         expect(readsData(PROPOSE_MEET_TOOL, new Map())).toBe(true);
+    });
+
+    it('keep the five newest profiles under one reply, as many as the chat shows', async () => {
+        const ctx = context();
+        for (let at = 0; at < 7; at++) {
+            ctx.find.mockResolvedValueOnce({ people: [lina({ uuid: `uuid-${at}`, name: `Lina ${at}` })], more: false });
+            await runFindPerson({ name: 'Lina' }, ctx);
+        }
+        expect(ctx.notes[0].people.map((person) => person.uuid)).toEqual(['uuid-2', 'uuid-3', 'uuid-4', 'uuid-5', 'uuid-6']);
     });
 
     it('are for a Brick, never a room bot and never where others hear', () => {
@@ -400,6 +433,9 @@ describe('Save on the send card, as a reply', () => {
             expect(memory.getMemory(BRICK, service.playerIdFor(ADAM))?.metPeople).toEqual([{ uuid: 'uuid-lina', name: 'Lina' }]);
             reply.keep?.();
         }
+        // Fixed words that name someone are for their person alone, when read back from the history too
+        expect(memory.holdsPeopleWords(BRICK, service.playerIdFor(ADAM))).toBe(true);
+        expect(memory.holdsReviewWords(BRICK, service.playerIdFor(ADAM))).toBe(false);
         expect(generate).not.toHaveBeenCalled();
         expect(tappedMeetReply).toHaveBeenCalledTimes(3);
         expect(memory.getMemory(BRICK, service.playerIdFor(ADAM))?.meet).toBeUndefined();
@@ -481,13 +517,13 @@ describe("in a Brick's chat", () => {
         expect(client.sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Here is what Lina shares with people:', [PEOPLE_KEY]: { v: 1, people: [lina()] } });
     });
 
-    it('marks its follow-up as theirs alone, and says nothing once someone joined', async () => {
+    it('marks its follow-up as theirs alone, and names nobody once someone joined', async () => {
         const { bridge, client, deps } = makeBridge();
         await bridge.onEvent(invite());
         const stillTheirs = vi.spyOn(bridge as any, 'stillTheirs').mockReturnValue(false);
         await bridge.sayHowItEnded({ botId: BRICK, roomId: ROOM, title: 'Ask to meet Lina', state: 'done', theirsOnly: true, person: { uuid: 'uuid-adam', matrixUserId: ADAM } });
         expect(deps.reply.mock.calls.at(-1)![4 as never]).toEqual({ roomId: ROOM, note: true, theirsOnly: true });
-        expect(client.sendText).not.toHaveBeenCalled();
+        expect(client.sendText.mock.calls).toEqual([[BRICK_USER, ROOM, MEET_OUTCOME_ELSEWHERE_LINE]]);
         stillTheirs.mockRestore();
     });
 
@@ -517,6 +553,18 @@ describe("in a Brick's chat", () => {
         await bridge.onEvent(event('m.room.message', { msgtype: 'm.text', body: "who's Lina?" }));
         expect(client.sendMessage).toHaveBeenCalled();
         expect(peopleShown).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps what a lookup told them out of a chat someone else joined, words and all', async () => {
+        const { bridge, client, deps } = makeBridge();
+        const keepWarning = vi.fn();
+        deps.reply.mockResolvedValue({ text: 'You already asked Lina.', media: [], bricks: [{ kind: 'people', people: [lina()] }], usedPeople: true, keepWarning });
+        await bridge.onEvent(invite());
+        vi.spyOn(bridge as any, 'stillTheirs').mockReturnValue(false);
+        await bridge.onEvent(event('m.room.message', { msgtype: 'm.text', body: "who's Lina?" }));
+        const sent = JSON.stringify([client.sendText.mock.calls, client.sendMessage.mock.calls]);
+        expect(sent).not.toContain('Lina');
+        expect(sent).toContain(SOMEONE_JOINED_PEOPLE_LINE.slice(0, 40));
     });
 
     it('leaves the profiles out once someone else is in the chat', async () => {

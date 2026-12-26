@@ -168,6 +168,8 @@ export interface AIStreamChunk {
     toolSignInDelivery?: import('../mcp/ToolSignInCard').ToolSignInDelivery;
     /** The turn read a file review's notes (start/finish/read): the reply is only sent where the person is still alone with the Brick. */
     usedReviewNotes?: boolean;
+    /** The reply holds what a people lookup told this person (who they asked, who asked them): for them alone. */
+    usedPeople?: boolean;
     /** A direct message's GitHub card for the Brick's owner (GitHub said no, permission card 7 Dec 2026): sent after the reply. */
     githubAccess?: import('../mcp/GitHubAccessCard').GitHubAccessCard;
     /**

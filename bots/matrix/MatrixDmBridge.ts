@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { MEET_OUTCOME_ELSEWHERE_LINE } from '../mcp/ToolApprovals';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
@@ -683,6 +684,11 @@ function ownEventToRedact(event: MatrixEvent, userId: string): boolean {
 
 /** What a Brick says instead of a file review's notes when someone else joined the chat while it wrote */
 export const SOMEONE_JOINED_REVIEW_LINE = "Someone else has joined this chat, so I won't read a file review out here. Ask me again when it's just us.";
+export const SOMEONE_JOINED_PEOPLE_LINE = "Someone else has joined this chat, so I won't talk about people here. Ask me again when it's just us.";
+
+/** What goes in place of a reply that is for its person alone, when someone else has joined; null for a reply anyone may read. */
+const privateReplyLine = (reply: { usedReviewNotes?: boolean; usedPeople?: boolean }): string | null =>
+    reply.usedReviewNotes ? SOMEONE_JOINED_REVIEW_LINE : reply.usedPeople ? SOMEONE_JOINED_PEOPLE_LINE : null;
 
 export class MatrixDmBridge implements MatrixEventHandler {
     private roomBots = new Map<string, string>();
@@ -1008,14 +1014,19 @@ export class MatrixDmBridge implements MatrixEventHandler {
             );
             if (reply?.text && !reply.failed) {
                 // The reply was written from a card title that names the person's file: asked again right before it goes (the check before it was written is not enough, someone may have joined while it was)
-                if ((outcome.namesFile || outcome.theirsOnly) && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return;
+                if ((outcome.namesFile || outcome.theirsOnly) && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) {
+                    // A request to meet may have gone out: they are told where to look, with nobody named
+                    if (outcome.theirsOnly) await this.say(botId, () => this.client.sendText(botUserId, roomId, MEET_OUTCOME_ELSEWHERE_LINE));
+                    return;
+                }
                 // A reply made from a file review's notes (the person's own file material) is checked right before it goes, as in an ordinary reply: someone who joined while the Brick
                 // wrote must not read it. One fixed line goes instead, and what was kept for the held-back words is not kept
                 let words = reply.text;
                 let keep = reply.keep;
-                if (reply.usedReviewNotes && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) {
-                    words = SOMEONE_JOINED_REVIEW_LINE;
-                    keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
+                const instead = privateReplyLine(reply);
+                if (instead && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) {
+                    words = instead;
+                    keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(instead, eventId) : undefined;
                 }
                 const sent = await this.say(botId, () => this.client.sendText(botUserId, roomId, words));
                 if (!sent) return;
@@ -3033,8 +3044,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // A reply made from a file review's notes (the person's own file material) is checked right before it goes: a third person who joined while the Brick
             // wrote must not read it. Their words are then one fixed line, and nothing the reply carried goes with them
-            if (reply.usedReviewNotes && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
-                reply.text = SOMEONE_JOINED_REVIEW_LINE;
+            const instead = privateReplyLine(reply);
+            if (instead && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
+                reply.text = instead;
                 reply.media = [];
                 reply.artifacts = undefined;
                 reply.roomLink = undefined;
@@ -3043,10 +3055,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The button to start a job afresh belongs to the answer that was held back: it goes with it
                 reply.newJob = undefined;
                 // What was kept and confirmed for the held-back answer (its words in the history, the jobs its lines named) is not done: the one line that went is kept instead
-                reply.keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
+                reply.keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(instead, eventId) : undefined;
             }
             // A reply made from a review's notes is checked again right before each part that comes after its words (a card, a file): the first part to find someone else in the room stops the rest
-            const alone = (): boolean => !reply.usedReviewNotes || this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
+            const alone = (): boolean => !instead || this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
             // The id Matrix gave the event that carries the words of the reply (none when the send was suppressed, or gave none)
             let wordsEvent: string | undefined;
             // The notes this reply sent to the Universe team ride on its words, whichever card the words carry too
@@ -3118,7 +3130,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
             // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
             // no item wants one
-            if (wordsEvent && reply.text && reply.cards && reply.cards.wanted.length > 0 && cardsField[REPLY_BLOCKS_FIELD] && !reply.usedReviewNotes) {
+            if (wordsEvent && reply.text && reply.cards && reply.cards.wanted.length > 0 && cardsField[REPLY_BLOCKS_FIELD] && !instead) {
                 void this.addCardPictures(botUserId, botId, event.room_id, person.matrixUserId, clearEpoch, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content, guard) => this.sendPicturesEvent(botId, botUserId, event.room_id, content, guard));
             }
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over

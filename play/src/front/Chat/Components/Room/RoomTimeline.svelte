@@ -120,8 +120,7 @@
     import { waitingMeetRequests } from "../../Bricks/MeetStores";
     import { friendsStore } from "../../Stores/FriendsStore";
     import type { PersonProfile } from "../../Bricks/Meet";
-    import { openChatWithFriend } from "../../Bricks/MeetActions";
-    import { friendNoticeStore, runFriendAction } from "../UserList/FriendActions";
+    import { openChatWithFriend, sayYesTo } from "../../Bricks/MeetActions";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
@@ -688,16 +687,6 @@
             console.error("Could not send the new note", error);
             return false;
         }
-    }
-    /** "Say yes" on their profile card, then the chat opens. Resolves to why it did not go through. */
-    async function acceptMeet(person: PersonProfile): Promise<{ problem?: string; withdrawn?: boolean } | undefined> {
-        let withdrawn = false;
-        const accepted = await runFriendAction(person.uuid, person.name, "accept", (code) => {
-            withdrawn = code === "no_request";
-        });
-        if (!accepted) return { problem: get(friendNoticeStore), withdrawn };
-        messageFriend(person);
-        return undefined;
     }
     function messageFriend(person: { uuid: string }): void {
         openChatWithFriend(person.uuid).catch((error) => console.error("Could not open the chat", error));
@@ -1904,7 +1893,7 @@
                                     deleted={entry.message.isDeleted}
                                     onAsk={askToMeet}
                                     onMessage={messageFriend}
-                                    onAccept={acceptMeet}
+                                    onAccept={(person) => sayYesTo(person, messageFriend)}
                                 />
                             {/if}
                             {#if entry.message.brickReports?.length}

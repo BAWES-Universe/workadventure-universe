@@ -243,6 +243,35 @@ describe("a profile card that is older than the friends list", () => {
         expect(by("brickPersonAsk")).not.toBeNull();
     });
 
+    it('keeps "Message" after a yes that went through, though the list has not caught up', async () => {
+        const onMessage = vi.fn();
+        show(BrickPeople, {
+            people: [lina({ relationship: "request_received", canAsk: false })],
+            onAsk: vi.fn(),
+            onMessage,
+            onAccept: vi.fn(() => Promise.resolve(undefined)),
+        });
+        by("brickPersonSayYes")?.click();
+        await settle();
+        expect(by("brickPersonSayYes")).toBeNull();
+        by("brickPersonMessage")?.click();
+        expect(onMessage).toHaveBeenCalled();
+    });
+
+    it('still offers "Say yes" when saying it failed outright', async () => {
+        vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
+        show(BrickPeople, {
+            people: [lina({ relationship: "request_received", canAsk: false })],
+            onAsk: vi.fn(),
+            onMessage: vi.fn(),
+            onAccept: vi.fn(() => Promise.reject(new Error("down"))),
+        });
+        by("brickPersonSayYes")?.click();
+        await settle();
+        expect(by("brickPersonSayYes")).not.toBeNull();
+        expect(by("brickPersonMessage")).toBeNull();
+    });
+
     it("holds steady while the list is read again", async () => {
         friends.set({ status: "ready", list: emptyList });
         show1({ relationship: "friends", canAsk: false });
@@ -386,6 +415,23 @@ describe("what the asked person sees", () => {
         friends.set(listWith([{ ...adam, at: "2026-12-23T10:00:00.000Z" }]));
         await settle();
         expect(target.textContent).toContain("Adam would like to meet you");
+        clock.mockRestore();
+    });
+
+    it("ignores a tap the moment the same person's new request takes the card", async () => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+        friends.set(listWith([adam]));
+        show(MeetRequests, {});
+        await settle();
+        friends.set(listWith([{ ...adam, at: "2026-12-23T10:00:00.000Z" }]));
+        await settle();
+        by("meetBlock")?.click();
+        await settle();
+        expect(game.runFriendAction).not.toHaveBeenCalled();
+        clock.mockReturnValue(1_000_600);
+        by("meetBlock")?.click();
+        await settle();
+        expect(game.runFriendAction).toHaveBeenCalledTimes(1);
         clock.mockRestore();
     });
 

@@ -227,6 +227,8 @@ export interface DmReply {
     toolSignIn?: ToolSignInCard;
     /** The reply was made from a file review's notes: it must not go where anyone else has joined the chat. */
     usedReviewNotes?: boolean;
+    /** The reply holds what a people lookup told this person: the same check, with its own line. */
+    usedPeople?: boolean;
     /** Says how the Reconnect card's send went (see AIStreamChunk.toolSignInDelivery) */
     toolSignInDelivery?: ToolSignInDelivery;
     /** GitHub said no to the Brick: the owner's card to send after the reply (permission card, 7 Dec 2026). */
@@ -601,9 +603,14 @@ export class DmReplyService extends BaseBehavior {
             const keep = () => {
                 if (said) return;
                 said = true;
-                memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
+                memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME, true, undefined, 'people');
             };
-            return { text: words, media: [], keep, ...(bricks.length ? { bricks, ...this.peopleShownOf(bricks, turn) } : {}) };
+            const keepWarning = (line: string, eventId?: string) => {
+                if (!eventId || said) return;
+                said = true;
+                memory.addMessage(botId, playerId, line, 'bot', DM_SPACE_NAME);
+            };
+            return { text: words, media: [], keep, keepWarning, usedPeople: true, ...(bricks.length ? { bricks, ...this.peopleShownOf(bricks, turn) } : {}) };
         }
         // A direct message takes the media its tools made with its answer, so anything still here is from a turn that
         // failed, or was queued in a bubble: it is dropped, never sent with an answer it doesn't belong to. After the
@@ -725,6 +732,7 @@ export class DmReplyService extends BaseBehavior {
         let toolSignIn: ToolSignInCard | undefined;
         // A review's notes may be in the words the history holds (an earlier answer made from them): a reply that reads them back is held to the same check as one that read them from Orbit
         let usedReviewNotes = hooks.namesFile === true || memory.holdsReviewWords?.(botId, playerId) === true;
+        let usedPeople = memory.holdsPeopleWords?.(botId, playerId) === true;
         let toolSignInDelivery: ToolSignInDelivery | undefined;
         let githubAccess: GitHubAccessCard | undefined;
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
@@ -732,7 +740,7 @@ export class DmReplyService extends BaseBehavior {
         let showSteps: boolean | undefined;
         const showStepsNow = async () => {
             // `usedReviewNotes` rides with the line: a step names what the Brick made or sent (a file made from a review's notes carries its name), so the chat holds it to the same room check
-            if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), usedReviewNotes);
+            if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), usedReviewNotes || usedPeople);
         };
         // The App the person just connected is the first thing the line says, shown whatever the bot's tool-calls switch says
         // (it is what they did, not a call the bot made), as in the mock: "Connected Google Calendar · Used Find Events"
@@ -775,7 +783,7 @@ export class DmReplyService extends BaseBehavior {
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
                     const interim = withoutRoomCardMark(parseEmotionsFromResponse(fullMessage).cleanedResponse);
-                    if (interim) await hooks.onInterimMessage?.(interim, usedReviewNotes);
+                    if (interim) await hooks.onInterimMessage?.(interim, usedReviewNotes || usedPeople);
                     if (chunk.toolSteps?.length) {
                         showSteps ??= await this.shouldShowToolCalls(botId);
                         if (showSteps) {
@@ -793,6 +801,10 @@ export class DmReplyService extends BaseBehavior {
                 }
                 if (chunk.usedReviewNotes) {
                     usedReviewNotes = true;
+                    continue;
+                }
+                if (chunk.usedPeople) {
+                    usedPeople = true;
                     continue;
                 }
                 if (chunk.githubAccess) {
@@ -919,6 +931,7 @@ export class DmReplyService extends BaseBehavior {
                 if (regenerated.toolsRan || regenerated.githubAccess) githubAccess = regenerated.githubAccess;
                 // Notes of a file review read only by the retry count too: the first try's flag and the retry's are one
                 usedReviewNotes = usedReviewNotes || regenerated.usedReviewNotes === true;
+                usedPeople = usedPeople || regenerated.usedPeople === true;
             }
 
             // The bot marks a reply that answers where it is: the person asked, so it always gets the card. Read from the
@@ -944,7 +957,7 @@ export class DmReplyService extends BaseBehavior {
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
-            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
+            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes || (usedPeople ? 'people' : false));
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed
@@ -1051,6 +1064,7 @@ export class DmReplyService extends BaseBehavior {
             ...(reportsDelivered ? { reportsDelivered } : {}),
             ...(toolSignIn ? { toolSignIn, ...(toolSignInDelivery ? { toolSignInDelivery } : {}) } : {}),
             ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
+            ...(usedPeople ? { usedPeople: true } : {}),
             ...(githubAccess ? { githubAccess } : {}),
         };
     }
