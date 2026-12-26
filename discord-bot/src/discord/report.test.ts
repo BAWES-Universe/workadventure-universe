@@ -307,3 +307,12 @@ test("a room whose lookup failed is counted, without its address or the people i
     assert.equal(join.components, undefined);
     assert.ok(join.content.endsWith("has spawned in a room"));
 });
+
+test("a room Orbit gave nothing of is placed nowhere: no universe or world from its address", () => {
+    const rooms = { [url("secretco/basement/vault")]: { people: 1, bots: 0, names: ["Omar"] } };
+    const metadata = new Map([["secretco/basement/vault", UNAVAILABLE_ROOM]]);
+    const report = buildReport(rooms, metadata, ICONS, new Date(0), "https://play.test");
+    const posted = JSON.stringify(report);
+    for (const word of ["secretco", "basement", "vault", "Omar"]) assert.ok(!posted.includes(word), word);
+    assert.equal(report.posts.length, 1);
+});

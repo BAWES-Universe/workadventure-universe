@@ -101,11 +101,13 @@ export function groupUniverses(
         const path = parseRoomUrl(roomUrl);
         const [universeSlug = "", worldSlug = "", roomSlug = ""] = path.split("/");
         const names = metadata.get(path);
-        const universeKey = universeSlug || path;
+        // Orbit gave nothing of this room: its address is not used to name or place it either
+        const unknown = names?.restricted === true && !names.universeName;
+        const universeKey = unknown ? "" : universeSlug || path;
         let universe = universes.get(universeKey);
         if (!universe) {
             universe = {
-                name: names?.universeName || universeSlug || "Universe",
+                name: names?.universeName || (unknown ? "" : universeSlug) || "Universe",
                 colour: names?.universeColour || FALLBACK_UNIVERSE_COLOUR,
                 people: 0,
                 bots: 0,
@@ -122,7 +124,7 @@ export function groupUniverses(
         universe.rooms.push({
             url: restricted ? "" : getRoomClickableUrl(roomUrl, baseUrl),
             name: names?.roomName || (restricted ? "A room" : roomSlug || path),
-            world: names?.worldName || worldSlug,
+            world: names?.worldName || (unknown ? "" : worldSlug),
             people: details.people,
             bots: details.bots,
             names: restricted ? [] : details.names ?? [],
