@@ -82,13 +82,13 @@ export function awayText(app: string, away: { from: string; to: string }, found:
     const to = onClock(away.to, away.to, timeZone, arabic);
     if (arabic) {
         const when = `تعذّر الوصول إلى ${app} من ${from} إلى ${to}.`;
-        if (found) return `${when} تحققتُ مرة أخرى بعد ذلك، وما وجدته أعلاه.`;
-        return complete ? `${when} تحققتُ مرة أخرى بعد ذلك ولم أجد شيئًا فائتًا.` : `${when} تحققتُ مرة أخرى بعد ذلك، لكني لم أستطع الاطلاع على كل ما في تلك الفترة.`;
+        if (!complete) return `${when} تحققتُ مرة أخرى بعد ذلك، لكني لم أستطع الاطلاع على كل ما في تلك الفترة.`;
+        return found ? `${when} تحققتُ مرة أخرى بعد ذلك، وما وجدته أعلاه.` : `${when} تحققتُ مرة أخرى بعد ذلك ولم أجد شيئًا فائتًا.`;
     }
     const when = `${app} was away from ${from} to ${to}.`;
-    if (found) return `${when} I checked again after, and what I found is above.`;
-    // "Nothing missed" only after a look that read everything
-    return complete ? `${when} I checked again after and found nothing missed.` : `${when} I checked again after, but couldn't look at everything from that time.`;
+    // A look that didn't read everything says so, whatever it did find: "nothing missed" and "what I found" both claim a full look
+    if (!complete) return `${when} I checked again after, but couldn't look at everything from that time.`;
+    return found ? `${when} I checked again after, and what I found is above.` : `${when} I checked again after and found nothing missed.`;
 }
 
 /** A chat link that opens the Brick's goals and tasks with this watch's "most a day" ready to change (game BrickChatLink). */
