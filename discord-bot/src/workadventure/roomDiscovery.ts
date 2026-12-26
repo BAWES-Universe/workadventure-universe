@@ -134,7 +134,7 @@ export class RoomDiscovery {
 
     /**
      * Get room metadata (names) from room path
-     * Calls the public API endpoint /api/room/info
+     * Calls the API endpoint /api/room/info, with the admin token
      */
     async getRoomMetadata(roomPath: string): Promise<RoomMetadata | null> {
         try {
@@ -154,6 +154,8 @@ export class RoomDiscovery {
                     params: {
                         slug: roomPath,
                     },
+                    // Only to the Admin API we were told about, never to an address worked out from the pusher's
+                    headers: this.adminApiUrl ? { Authorization: `Bearer ${this.adminApiToken}` } : {},
                 }
             );
             return response.data;
