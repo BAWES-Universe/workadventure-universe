@@ -31,6 +31,11 @@ interface Loop {
 }
 const loops = new Map<string, Loop>();
 
+// Jobs shown as over on the word of a Stop alone: their record is still to be read
+const unread = new Set<string>();
+// Moves on each time what was read is forgotten: an answer to a Stop from before says nothing any more
+let era = 0;
+
 function again(loop: Loop, wait: number): void {
     loop.timer = setTimeout(() => void loop.run(), wait);
 }
@@ -60,6 +65,8 @@ function watchAccount(): void {
 
 /** Stops every loop and drops what it read, the answers still on their way too. Who follows what stays. */
 function forget(): void {
+    era += 1;
+    unread.clear();
     for (const loop of loops.values()) {
         clearTimeout(loop.timer);
         loop.turn += 1;
@@ -127,11 +134,12 @@ async function readRecord(id: string, latest: () => boolean): Promise<number | u
     const store = recordStore(id);
     // A job that ended stays as it was read: nothing to ask
     const known = get(store);
-    if (known && !isOpenBrickJob(known)) return undefined;
+    if (known && !isOpenBrickJob(known) && !unread.has(id)) return undefined;
     try {
         const answer = (await botApiService.getBrickWorkRecord(id)) as { record?: unknown } | null;
         if (!latest()) return undefined;
         const job = parseBrickJob(answer?.record);
+        unread.delete(id);
         // Not a record this game understands: the message stays a plain message
         if (!job) {
             store.set(null);
@@ -142,6 +150,7 @@ async function readRecord(id: string, latest: () => boolean): Promise<number | u
     } catch (error) {
         if (!latest()) return undefined;
         if ((error as { status?: number })?.status === 404) {
+            unread.delete(id);
             store.set(null);
             return undefined;
         }
@@ -178,14 +187,28 @@ export function followOpenBrickJobs(): () => void {
     return hold("open", readOpen);
 }
 
+/** Orbit answered a Stop with how the job stands now. Shown at once, so a failed read after it takes nothing back. */
+function showOver(id: string, answer: unknown): void {
+    const status = (answer as { status?: unknown } | null)?.status;
+    if (status !== "stopped" && status !== "answered" && status !== "ended") return;
+    openJobs.update((jobs) => jobs.filter((job) => job.id !== id));
+    const store = records.get(id);
+    const known = store && get(store);
+    if (!store || !known || !isOpenBrickJob(known)) return;
+    unread.add(id);
+    store.set({ ...known, status });
+}
+
 /**
  * Stop on a job. True when Orbit answered that the job is over. What is on screen is read again either way, so it shows
  * how the job really stands.
  */
 export async function stopBrickJob(id: string): Promise<boolean> {
     let stopped = false;
+    const pressedIn = era;
     try {
-        await botApiService.stopBrickWork(id);
+        const answer = await botApiService.stopBrickWork(id);
+        if (pressedIn === era) showOver(id, answer);
         stopped = true;
     } catch (error) {
         console.warn("[BrickWork] Could not stop a job", (error as { status?: number })?.status ?? "");
