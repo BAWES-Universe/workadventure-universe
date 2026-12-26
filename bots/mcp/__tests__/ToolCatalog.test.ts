@@ -145,9 +145,13 @@ describe('the fingerprint', () => {
         expect(print(changed, server)).not.toBe(print());
     });
 
-    it('changes with the header a key was set to go under, and only when one was set', () => {
+    it('changes with the header a key was set to go under, but not when Orbit names the address’s own', () => {
         const key: ToolServerIdentity = { serverUrl: 'https://x.test/mcp', authType: 'api-key', authConfig: 'k' };
         expect(print(base, { ...key, keyHeader: null })).toBe(print(base, key));
+        expect(print(base, { ...key, keyHeader: 'X-API-Key' })).toBe(print(base, key));
+        const google: ToolServerIdentity = { ...key, serverUrl: 'https://stitch.googleapis.com/mcp' };
+        expect(print(base, { ...google, keyHeader: 'X-Goog-Api-Key' })).toBe(print(base, google));
+        expect(print(base, { ...google, keyHeader: 'X-API-Key' })).not.toBe(print(base, google));
         expect(print(base, { ...key, keyHeader: 'X-Team-Key' })).not.toBe(print(base, key));
         expect(print(base, { ...SERVER, keyHeader: 'X-Team-Key' })).toBe(print());
     });

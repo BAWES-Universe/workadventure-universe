@@ -28,6 +28,7 @@ import {
     type ToolIssueState,
 } from './ToolSignIn';
 import {
+    defaultKeyHeader,
     MAX_TOOLS_PER_SERVER,
     fingerprintTool,
     keptTools,
@@ -250,17 +251,6 @@ export function unsendableHeader(headers: Record<string, string>): string | null
         if (typeof value === 'string' && /[^\t\x20-\x7e\x80-\xff]/.test(value)) return name;
     }
     return null;
-}
-
-/** The header an API key goes under when Orbit names none: Google's APIs read their own, most others X-API-Key. */
-function defaultKeyHeader(serverUrl: string): string {
-    try {
-        const host = new URL(serverUrl).hostname.toLowerCase();
-        if (host === 'googleapis.com' || host.endsWith('.googleapis.com')) return 'X-Goog-Api-Key';
-    } catch {
-        // an address that cannot be read is never sent to
-    }
-    return 'X-API-Key';
 }
 
 /**

@@ -101,6 +101,24 @@ export function stableJson(value: unknown): string {
     return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(object[key])}`).join(',')}}`;
 }
 
+/** The header an API key goes under when Orbit names none: Google's APIs read their own, most others X-API-Key. */
+export function defaultKeyHeader(serverUrl: string): string {
+    try {
+        const host = new URL(serverUrl).hostname.toLowerCase().replace(/\.$/, '');
+        if (host === 'googleapis.com' || host.endsWith('.googleapis.com')) return 'X-Goog-Api-Key';
+    } catch {
+        // an address that cannot be read is never sent to
+    }
+    return 'X-API-Key';
+}
+
+/** The header name as far as it changes what a key is: none when it is the one the address gets anyway, which Orbit also names. */
+function chosenKeyHeader(server: ToolServerIdentity): string | null {
+    if (server.authType !== 'api-key' || !server.keyHeader) return null;
+    const name = server.keyHeader.toLowerCase();
+    return name === defaultKeyHeader(server.serverUrl).toLowerCase() ? null : name;
+}
+
 /**
  * What one tool is, as a fingerprint. Keyed, so the account part (a key or token) can't be guessed back from it. An OAuth
  * connection's token renews on its own, so it is not part of it: the server's address and the way it signs in are.
@@ -110,6 +128,7 @@ export function fingerprintTool(tool: RawTool, server: ToolServerIdentity): stri
     // puts every confirmed tool back to "not confirmed yet". Without it the service token is the key, as before.
     const secret = process.env.TOOL_FINGERPRINT_KEY || process.env.BOT_SERVICE_TOKEN || 'universe-tool-fingerprint';
     const account = server.authType === 'bearer' || server.authType === 'api-key' ? (server.authConfig ?? null) : null;
+    const keyHeader = chosenKeyHeader(server);
     return createHmac('sha256', secret)
         .update(
             stableJson({
@@ -122,13 +141,13 @@ export function fingerprintTool(tool: RawTool, server: ToolServerIdentity): stri
                     outputSchema: tool.outputSchema ?? null,
                     annotations: tool.annotations ?? null,
                 },
-                // Only a header that was set is added, so a tool confirmed before there was a choice stays confirmed
+                // Only a header other than the address's own is added, so a tool confirmed before there was a choice stays confirmed
                 server: {
                     url: server.serverUrl,
                     authType: server.authType,
                     account,
                     headers: server.headers ?? null,
-                    ...(server.authType === 'api-key' && server.keyHeader ? { keyHeader: server.keyHeader.toLowerCase() } : {}),
+                    ...(keyHeader ? { keyHeader } : {}),
                 },
             })
         )
