@@ -31,11 +31,11 @@ export const CANNOT_CHECK_CHAT_LINE = "I can't check that right now, try again s
 
 function cannotCheckLine(action: BotAccessAction, botName: string | undefined): string {
     if (action === 'chat') return CANNOT_CHECK_CHAT_LINE;
-    return `${botName || 'The bot'} can't check that right now. Try again soon.`;
+    return `${botName || 'The Brick'} can't check that right now. Try again soon.`;
 }
 
 function refusalLine(action: BotAccessAction, botName: string | undefined, answer: BotAccessAnswer): string {
-    const owner = botName || 'The bot';
+    const owner = botName || 'The Brick';
     if (action === 'chat') return answer.reply || answer.reason || `${owner}'s owner limits who can chat with it.`;
     if (action === 'summon') return answer.reason || `${owner}'s owner limits who can summon it.`;
     if (action === 'call') return answer.reason || `You can't call ${owner} now.`;

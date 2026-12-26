@@ -682,7 +682,7 @@ describe("the bot page's Voice group (#1668)", () => {
         mocks.api.getBotVoice.mockResolvedValue(answer({ universeAllows: false }));
         await mount();
         expect(text()).toContain("Off in this universe");
-        expect(text()).toContain("Voice bots are off in this universe");
+        expect(text()).toContain("Voice Bricks are off in this universe");
         expect((byTestId("bot-voice-switch")[0] as HTMLInputElement).disabled).toBe(true);
         await click("bot-voice-universe-settings");
         expect(mocks.openOrbitPage).toHaveBeenCalledWith("/admin/universes");

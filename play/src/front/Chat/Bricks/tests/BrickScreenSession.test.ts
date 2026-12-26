@@ -37,6 +37,10 @@ class FakeRfb implements RfbConnection {
     disconnect() {
         this.disconnected = true;
     }
+    // The phone's own touch and keyboard use these (item 53); the session never calls them
+    focus() {}
+    sendKey() {}
+    _sendMouse() {}
     fire(type: string) {
         for (const listener of this.listeners[type] ?? []) listener(new Event(type));
     }
