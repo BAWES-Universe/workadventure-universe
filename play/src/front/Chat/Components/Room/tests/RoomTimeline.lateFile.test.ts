@@ -158,6 +158,7 @@ describe("the timeline when a file of a send comes after the first one was alrea
             setTimelineAsRead: () => undefined,
             currentRoomMember: writable({ permissionLevel: writable(0) }),
             messages,
+            notSentMessages: writable([]),
             members: writable([]),
             areNotificationsMuted: writable(true),
             mediaGroups: new MediaGroupAssembler((lead, isFresh) => room["showLiveMessage"](lead, isFresh)),
