@@ -275,6 +275,8 @@ export class GameRoom implements BrothersFinder {
     private wamRetryTimer?: ReturnType<typeof setTimeout>;
     private mapSelection = 0;
     private selectingMap = false;
+    // Goes up only when a map switch went through: one that failed chose nothing over what a replaced file says.
+    private mapChoice = 0;
 
     public recoverWamIfMissing(): Promise<void> | undefined {
         if (!this.mayHaveMissingWam() || this.bareByDesign) return;
@@ -377,7 +379,6 @@ export class GameRoom implements BrothersFinder {
         const current = await this.fetchConfirmedWam(wamUrl);
         if (selection !== this.mapSelection || !isDeepStrictEqual(wam, current)) return;
         const mapUrl = new URL(wam.mapUrl, wamUrl).toString();
-        this.areaOccupancy.setAreas(areasOf(wam), this.users.values());
         if (mapUrl !== this._mapUrl) {
             this.selectTmj(mapUrl);
         } else if (this.mapPromise) {
@@ -394,7 +395,7 @@ export class GameRoom implements BrothersFinder {
         this._wamUrl = wamUrl;
         this.updateWamRetry();
         this.editable = editable;
-        await this.reloadWamRules(undefined, false, selection);
+        await this.reloadWamRules();
         this.sendRefreshRoomMessageToUsers();
     }
 
@@ -409,11 +410,11 @@ export class GameRoom implements BrothersFinder {
     // A reload still owes the broadcast settings: the first read begun since then applies them.
     private settingsToRead: { settingsVersion: number; from: number } | undefined;
     // It owes the TMJ too, which a replaced file can change.
-    private tmjToRead: { selection: number; from: number } | undefined;
+    private tmjToRead: { choice: number; from: number } | undefined;
 
     // The TMJ comes from the same copy as the rules. A map switch made here since the reload began is newer than it.
-    private selectTmjOf(wam: WAMFileFormat, selection: number): void {
-        if (selection !== this.mapSelection || !this._wamUrl) return;
+    private selectTmjOf(wam: WAMFileFormat, choice: number): void {
+        if (choice !== this.mapChoice || !this._wamUrl) return;
         this.selectTmj(new URL(wam.mapUrl, this._wamUrl).toString());
     }
 
@@ -446,7 +447,7 @@ export class GameRoom implements BrothersFinder {
     public async reloadWamRules(
         confirmed?: WAMFileFormat,
         keepSettings = false,
-        selection = this.mapSelection
+        choice = this.mapChoice
     ): Promise<void> {
         this.wamPromise = confirmed && Promise.resolve(confirmed);
         this.confirmWamFrom = confirmed ? undefined : this.wamVersion + 1;
@@ -454,9 +455,9 @@ export class GameRoom implements BrothersFinder {
             this.lastGoodWam = confirmed;
             this.lastGoodWamVersion = ++this.wamVersion;
             this.tmjToRead = undefined;
-            this.selectTmjOf(confirmed, selection);
+            this.selectTmjOf(confirmed, choice);
         } else {
-            this.tmjToRead = { selection, from: this.wamVersion + 1 };
+            this.tmjToRead = { choice, from: this.wamVersion + 1 };
         }
         this.jitsiModeratorTagFinderPromise = undefined;
         // A newer reload, or a settings edit made in this room, wins over this read. A reload that keeps the
@@ -1041,6 +1042,7 @@ export class GameRoom implements BrothersFinder {
                 PUBLIC_MAP_STORAGE_PREFIX
             );
             if (selection !== this.mapSelection) return this.versionNumber;
+            this.mapChoice++;
             if (this._mapUrl !== mapUrl) {
                 this._mapUrl = mapUrl;
                 this.resetMapCaches();
@@ -1233,7 +1235,7 @@ export class GameRoom implements BrothersFinder {
                         this.settingsToRead = undefined;
                     }
                     if (this.tmjToRead && version >= this.tmjToRead.from) {
-                        this.selectTmjOf(wam, this.tmjToRead.selection);
+                        this.selectTmjOf(wam, this.tmjToRead.choice);
                         this.tmjToRead = undefined;
                     }
                     return wam;

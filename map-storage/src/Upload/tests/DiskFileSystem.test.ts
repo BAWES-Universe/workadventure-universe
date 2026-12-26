@@ -79,6 +79,23 @@ describe("a disk write that stops partway", () => {
         expect((await fs.stat(file)).mode & 0o777).toBe(0o666);
     });
 
+    it.each(["text", "bytes", "ZIP entry"])("lets nobody else read %s while it replaces a file", async (kind) => {
+        const file = path.join(directory, "room/map.wam");
+        await fs.chmod(file, 0o640);
+        const chmod = fs.promises.chmod.bind(fs.promises);
+        let whileWritten: number | undefined;
+        vi.spyOn(fs.promises, "chmod").mockImplementationOnce(async (temporary, mode) => {
+            whileWritten = (await fs.promises.stat(temporary)).mode & 0o777;
+            await chmod(temporary, mode);
+        });
+        const entry = { stream: () => Readable.from(["later"]) } as unknown as unzipper.File;
+        if (kind === "text") await disk.writeStringAsFile("room/map.wam", "later");
+        else if (kind === "bytes") await disk.writeByteArrayAsFile("room/map.wam", new TextEncoder().encode("later"));
+        else await disk.writeFile(entry, "room/map.wam");
+        expect(whileWritten).toBe(0o600);
+        expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
+    });
+
     it("creates the target of a link that points nowhere, and keeps the link", async () => {
         const link = path.join(directory, "linked.wam");
         await fs.symlink(path.join(directory, "room/absent.wam"), link);

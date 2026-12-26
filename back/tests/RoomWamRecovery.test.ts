@@ -679,9 +679,47 @@ describe("GameRoom after a map-storage restart", () => {
         const player = { uuid: "visitor", canEdit: false, tags: [] };
         // The copy read before the room had its address may be superseded: it is not published.
         expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(true);
+        // Nor does it decide who may talk across an area's edge.
+        expect(room.getAreaPropertyVariables()).toEqual([]);
 
         read.mockResolvedValue(wam);
         expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(false);
+        await vi.waitFor(() => expect(room.getAreaPropertyVariables()).toHaveLength(1));
+    });
+
+    it("still shows the TMJ of a replaced file when a map switch during the read fails", async () => {
+        const manager = new SocketManager();
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
+        const read = vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        const room = await manager.getOrCreateRoom(roomId);
+        await manager.getOrCreateRoom(roomId);
+
+        let answer: (file: WAMFileFormat) => void = () => undefined;
+        read.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        const reload = room.reloadWamRules();
+        vi.spyOn(mapFetcher, "getMapUrl").mockRejectedValueOnce(new Error("503"));
+        await expect(room.incrementVersion()).rejects.toThrow("503");
+        answer({ ...wam, mapUrl: "./replaced.tmj" });
+        await reload;
+        expect(room.mapUrl).toBe(new URL("./replaced.tmj", restored.wamUrl).toString());
+    });
+
+    it("removes a room whose last listener leaves, and takes a second report of it", async () => {
+        const manager = new SocketManager();
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        const listener = { write: vi.fn() } as unknown as Parameters<SocketManager["addRoomListener"]>[0];
+        await manager.addRoomListener(listener, roomId);
+        const room = await manager.getOrCreateRoom(roomId);
+
+        await manager.removeRoomListener(listener, roomId);
+        await expect(manager.removeRoomListener(listener, roomId)).resolves.toBeUndefined();
+        expect(await manager.getOrCreateRoom(roomId)).not.toBe(room);
     });
 
     it("shows the TMJ of a replaced file, unless the room's map was switched during the read", async () => {

@@ -101,8 +101,8 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     async writeFile(zipEntry: unzipper.File, targetFilePath: string): Promise<void> {
-        return this.replaceFile(this.getFullPath(targetFilePath), (file, flag) =>
-            pipeline(zipEntry.stream(), fs.createWriteStream(file, { flags: flag }))
+        return this.replaceFile(this.getFullPath(targetFilePath), (file, flag, mode) =>
+            pipeline(zipEntry.stream(), fs.createWriteStream(file, { flags: flag, mode }))
         );
     }
 
@@ -124,7 +124,7 @@ export class DiskFileSystem implements FileSystemInterface {
      */
     private async replaceFile(
         fullPath: string,
-        write: (path: string, flag: "w" | "wx") => Promise<void>
+        write: (path: string, flag: "w" | "wx", mode?: number) => Promise<void>
     ): Promise<void> {
         await fs.mkdirp(path.dirname(fullPath));
         // As a plain write would: through a link to its target, and keeping who may read the file.
@@ -137,7 +137,8 @@ export class DiskFileSystem implements FileSystemInterface {
         if (mode === undefined && (await this.isLink(fullPath))) return write(fullPath, "w");
         const temporary = this.temporaryPath(path.dirname(target));
         try {
-            await write(temporary, "wx");
+            // Nobody else reads it while it is written: the file it replaces may be private.
+            await write(temporary, "wx", mode === undefined ? undefined : 0o600);
             if (mode !== undefined) await fs.promises.chmod(temporary, mode);
             await fs.promises.rename(temporary, target);
         } catch (error) {
@@ -207,8 +208,8 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     async writeStringAsFile(virtualPath: string, content: string, _version?: FileVersion): Promise<void> {
-        return this.replaceFile(this.getFullPath(virtualPath), (file, flag) =>
-            fs.promises.writeFile(file, content, { encoding: "utf-8", flag })
+        return this.replaceFile(this.getFullPath(virtualPath), (file, flag, mode) =>
+            fs.promises.writeFile(file, content, { encoding: "utf-8", flag, mode })
         );
     }
 
@@ -283,8 +284,8 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     async writeByteArrayAsFile(virtualPath: string, content: Uint8Array): Promise<void> {
-        return this.replaceFile(this.getFullPath(virtualPath), (file, flag) =>
-            fs.promises.writeFile(file, content, { flag })
+        return this.replaceFile(this.getFullPath(virtualPath), (file, flag, mode) =>
+            fs.promises.writeFile(file, content, { flag, mode })
         );
     }
 

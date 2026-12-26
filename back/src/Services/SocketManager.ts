@@ -1070,11 +1070,11 @@ export class SocketManager {
 
     async removeRoomListener(call: RoomSocket, roomId: string) {
         const room = await this.roomsPromises.get(roomId);
-        if (!room) {
-            throw new Error("In removeRoomListener, could not find room with id '" + roomId + "'");
-        }
+        // Gone with its last listener already: a connection can report its end more than once.
+        if (!room) return;
 
         room.removeRoomListener(call);
+        this.cleanupRoomIfEmpty(room);
     }
 
     async addVariableListener(call: VariableSocket) {

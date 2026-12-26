@@ -387,15 +387,18 @@ const roomManager = {
 
         const cleanupAllZones = async () => {
             if (roomId !== null) {
+                const theRoomId = roomId;
+                // Once: a second report of the end must not touch a later room of the same address.
+                roomId = null;
                 try {
-                    await socketManager.removeRoomListener(call, roomId);
-                } finally {
-                    const theRoomId = roomId;
                     await Promise.all(
                         Array.from(subscribedZones.values()).map((zone) =>
                             socketManager.removeZoneListener(call, theRoomId, zone.x, zone.y)
                         )
                     );
+                } finally {
+                    // Last: it removes a room nobody else holds.
+                    await socketManager.removeRoomListener(call, theRoomId);
                 }
             }
         };

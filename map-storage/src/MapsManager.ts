@@ -211,9 +211,10 @@ class MapsManager {
     public reconcilePendingPatch(key: string, stored: string): void {
         const map = this.getGameMap(key);
         if (!map) return;
+        const current = fingerprint(stored);
+        this.advanceBase(this.persisted.get(map), current);
         const patch = this.pendingPatches.get(map);
         if (!patch) return;
-        const current = fingerprint(stored);
         if (current === patch.published) {
             if (patch.editor !== fingerprint(JSON.stringify(map.getWam())))
                 throw new Error("Editor changed during PATCH");
@@ -224,6 +225,14 @@ class MapsManager {
             if (current !== source?.file && current !== source?.pending) throw new Error("Map replaced during PATCH");
         }
         this.pendingPatches.delete(map);
+    }
+
+    // A save whose reply was lost turns out to be in the file: later merges compare with what it wrote, or what was
+    // deleted since would come back. Edits made since it stay unsaved.
+    private advanceBase(source: Persisted | undefined, current: string): void {
+        if (!source?.attempted || current !== source.pending) return;
+        source.base = source.attempted;
+        source.file = current;
     }
 
     public rememberWamUrl(key: string, wamUrl: string): void {
@@ -462,7 +471,7 @@ class MapsManager {
                     continue;
                 }
                 if (unchanged && current === previous.file) return;
-                if (current === previous.pending && previous.attempted) previous.base = previous.attempted;
+                this.advanceBase(previous, current);
                 previous.version = version;
                 previous.file = current;
             }
@@ -641,6 +650,7 @@ class MapsManager {
                         const version: FileVersion = {};
                         const stored = await fileSystem.readFileAsString(key, version);
                         const current = fingerprint(stored);
+                        this.advanceBase(previous, current);
                         if (previous.file === current || previous.pending === current) return;
                         // A shared store can have other writers, and the file is still there: merge it into the
                         // unsaved edits, as the next save would, instead of taking them out of the room.

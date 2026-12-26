@@ -95,6 +95,23 @@ describe("a map file written by another writer", () => {
         expect(copies.size).toBe(0);
     });
 
+    it("does not bring back what was deleted after a save with a lost reply was confirmed", async () => {
+        vi.mocked(fileSystem.writeStringAsFile).mockImplementationOnce((_path, content) => {
+            stored = content;
+            etag++;
+            return Promise.reject(new Error("reply lost"));
+        });
+        await place("first");
+        await vi.advanceTimersByTimeAsync(15_000);
+        await mapsManager.confirmWithStore(key);
+
+        const map = await mapsManager.getOrLoadGameMap(key);
+        delete map.getWam()?.entities.first;
+        otherWriter({ entities: { ...saved().entities, peer: chair(1) } });
+        await mapsManager.flushLoadedMaps();
+        expect(Object.keys(saved().entities)).toEqual(["peer"]);
+    });
+
     it("finishes the shutdown save after another writer changed the file", async () => {
         await place("first");
         otherWriter({ entities: { peer: chair(1) } });

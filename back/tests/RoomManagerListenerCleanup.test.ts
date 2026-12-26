@@ -73,6 +73,31 @@ describe("a caller that leaves while it is still being registered", () => {
         expect(order).toEqual(["added", "removed"]);
     });
 
+    it("leaves the zones before the room, and only once however often the end is reported", async () => {
+        const order: string[] = [];
+        vi.spyOn(socketManager, "addRoomListener").mockResolvedValue();
+        vi.spyOn(socketManager, "addZoneListener").mockResolvedValue();
+        vi.spyOn(socketManager, "removeZoneListener").mockImplementation(() => {
+            order.push("zone");
+            return Promise.resolve();
+        });
+        vi.spyOn(socketManager, "removeRoomListener").mockImplementation(() => {
+            order.push("room");
+            return Promise.resolve();
+        });
+        const call = fakeCall();
+        roomManager.listenRoom(call as never);
+        call.emit("data", { message: { $case: "initRoomMessage", initRoomMessage: { roomId: "room" } } });
+        call.emit("data", { message: { $case: "subscribeZoneMessage", subscribeZoneMessage: { x: 1, y: 2 } } });
+        await settle();
+
+        call.emit("cancelled");
+        call.emit("close");
+        await settle();
+
+        expect(order).toEqual(["zone", "room"]);
+    });
+
     it("leaves as an admin once in", async () => {
         const order: string[] = [];
         const joining = slow({} as GameRoom, order);
