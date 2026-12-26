@@ -850,7 +850,7 @@ export class ChatAccountJobs {
                 throw new Error("The chat server was too slow to note a job");
             }
             // Another server claimed it at the same moment, and noted it last: it is theirs
-            if (!(await this.isMine(key))) {
+            if (!(await this.isMine(key, mine))) {
                 this.running.delete(key);
                 return "working";
             }
@@ -881,8 +881,13 @@ export class ChatAccountJobs {
         return undefined;
     }
 
-    private async isMine(key: string): Promise<boolean> {
-        return (await this.records.read(key))?.owner === this.owner;
+    private async isMine(key: string, turn: Turn): Promise<boolean> {
+        return this.standsFor(await this.records.read(key), turn);
+    }
+
+    /** What an earlier turn noted late, over this one, takes nothing away from it: a turn is claimed by one server only. */
+    private standsFor(job: JobRecord | undefined, turn: Turn): boolean {
+        return !!job && (job.owner === this.owner || (job.epoch !== undefined && job.epoch < turn.epoch));
     }
 
     private carried(job: JobRecord): JobRecord | undefined {
@@ -955,7 +960,7 @@ export class ChatAccountJobs {
         try {
             if (this.options.settleMs > 0) {
                 await pause(this.options.settleMs);
-                if (!(await this.isMine(key))) return;
+                if (!(await this.isMine(key, turn))) return;
             }
             await this.doAndNote(key, turn, work);
         } finally {
@@ -969,7 +974,7 @@ export class ChatAccountJobs {
         const noteIfMine = async (job: JobRecord): Promise<boolean> => {
             const now = await this.records.read(key);
             // A claim that never started work, landed late over this one, does not take it away
-            const mine = now?.owner === this.owner || (now?.state === "working" && !now.started);
+            const mine = this.standsFor(now, turn) || (now?.state === "working" && !now.started);
             if (!mine || (now?.epoch ?? 0) > turn.epoch) return false;
             await this.records.write(key, job);
             return true;

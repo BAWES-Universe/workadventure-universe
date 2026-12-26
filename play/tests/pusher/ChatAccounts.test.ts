@@ -513,6 +513,31 @@ describe("a long job", () => {
         await expect(guards[1].check()).resolves.toBeUndefined();
     });
 
+    it("finishes and says so when an earlier turn's note lands late over its own", async () => {
+        const { server, notes, clock } = shared();
+        const first = held();
+        await server().ask("a", first.work);
+        await tick();
+        const late = notes.get("a");
+        clock.now += 120_001;
+        const other = server();
+        const guards: RemovalGuard[] = [];
+        const second = held();
+        const work = (guard: RemovalGuard) => {
+            guards.push(guard);
+            return second.work();
+        };
+        await other.ask("a", work);
+        await tick();
+        if (late) notes.set("a", { ...late, beat: clock.now });
+        await expect(guards[0].owe("@sam:chat")).resolves.toBeUndefined();
+        expect(notes.get("a")).toMatchObject({ epoch: 2, relock: ["@sam:chat"] });
+        await guards[0].paid("@sam:chat");
+        second.finish();
+        await tick();
+        expect(await other.ask("a", work)).toBe("done");
+    });
+
     it("lets only one of two servers that saw the same quiet job take it over", async () => {
         const { server, notes, clock } = shared();
         notes.set("a", { state: "working", owner: "gone", beat: clock.now, epoch: 1 });
