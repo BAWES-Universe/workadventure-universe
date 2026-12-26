@@ -1,3 +1,4 @@
+import type { GameMap } from "@workadventure/map-editor";
 import type { DeleteCustomEntityMessage } from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
 import { mapsManager } from "../MapsManager";
@@ -123,7 +124,7 @@ export async function deleteUploadEverywhere({
 
 /**
  * Another map-storage can place a copy while the delete runs, in any room of the world, also one that held none or was
- * only just made. Looks at every room's file until none holds one, and adds what it takes out to what a failed delete
+ * only just made. Looks at every room, its file and the copy in memory, until none holds one, and adds what it takes out to what a failed delete
  * puts back.
  */
 async function removeLateCopies({
@@ -153,10 +154,12 @@ async function removeLateCopies({
         const { mapKeys } = await listWorldMapKeys(mapKey, universeWorldPath);
         for (const [key, path] of mapKeys) pathsInWorld.set(key, path);
         const holding: string[] = [];
+        const holds = (map: GameMap | undefined) =>
+            pictureIds.some((id) => (map?.getGameMapEntities()?.findEntitiesByPrefabId(id).length ?? 0) > 0);
         for (const key of pathsInWorld.keys()) {
             const stored = await unlessRemoved(mapsManager.readStoredGameMap(key));
-            const entities = stored?.getGameMapEntities();
-            if (pictureIds.some((id) => (entities?.findEntitiesByPrefabId(id).length ?? 0) > 0)) holding.push(key);
+            // The copy in memory too: it can hold a placement that is not saved yet.
+            if (stored && (holds(stored) || holds(mapsManager.getGameMap(key)))) holding.push(key);
         }
         if (holding.length === 0) return;
         if (look > 3) throw new Error(`Copies keep appearing in ${holding.join(", ")}`);

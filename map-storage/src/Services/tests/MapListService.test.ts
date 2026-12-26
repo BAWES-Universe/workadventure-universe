@@ -407,6 +407,34 @@ describe("a map list left out of date by a shutdown", () => {
         expect(JSON.parse(cache)).toMatchObject({ version: WAMVersionHash });
     });
 
+    it("notes every room still being written with one update of the list", async () => {
+        vi.useFakeTimers();
+        let cache = JSON.stringify({ version: WAMVersionHash, maps: {} });
+        const storage = {
+            readFileAsString: () => Promise.resolve(cache),
+            writeStringAsFile: vi.fn((_path: string, content: string) => {
+                cache = content;
+                return Promise.resolve();
+            }),
+        };
+        const service = new MapListService(storage as unknown as FileSystemInterface, new WebHookService(undefined));
+        const never = new Promise<void>(() => {
+            // A ZIP whose rooms are not listed yet.
+        });
+        for (const room of ["one.wam", "two.wam", "three.wam"]) {
+            void service.whileWriting("host", room, () => never);
+        }
+
+        const draining = service.drain();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(storage.writeStringAsFile).toHaveBeenCalledOnce();
+        expect(JSON.parse(cache)).toMatchObject({ unrepaired: ["one.wam", "two.wam", "three.wam"] });
+        await vi.advanceTimersByTimeAsync(2_000);
+        await draining;
+        vi.useRealTimers();
+    });
+
     it("keeps retrying the entries it was left, without waiting for a reader", async () => {
         vi.useFakeTimers();
         vi.spyOn(console, "error").mockImplementation(() => undefined);

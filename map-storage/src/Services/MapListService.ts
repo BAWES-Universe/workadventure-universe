@@ -285,7 +285,15 @@ export class MapListService {
     }
 
     private noteWrites(): Promise<unknown> {
-        return Promise.all([...this.writing].map(({ domain, path }) => this.noteOrDiscard(domain, [path])));
+        // One update of each list: a ZIP's hundreds of rooms must not take a turn each while the process stops.
+        const lists = new Map<string, { domain: string; paths: string[] }>();
+        for (const { domain, path } of this.writing) {
+            const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+            const list = lists.get(key) ?? { domain, paths: [] };
+            list.paths.push(path);
+            lists.set(key, list);
+        }
+        return Promise.all([...lists.values()].map(({ domain, paths }) => this.noteOrDiscard(domain, paths)));
     }
 
     /** Called once HTTP and gRPC have stopped accepting work, including edits that queued a refresh. */

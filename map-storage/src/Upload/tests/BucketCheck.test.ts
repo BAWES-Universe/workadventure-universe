@@ -383,6 +383,67 @@ describe("the startup bucket check", () => {
         expect([...objects.keys()]).toEqual(["rooms/a/map.wam"]);
     });
 
+    const forbidden = () =>
+        new S3ServiceException({ name: "Forbidden", $fault: "client", $metadata: { httpStatusCode: 403 } });
+
+    // One object is refused, while its folder can still be written, read and listed.
+    function refuseReading(key: string) {
+        s3.middlewareStack.add(
+            (next) => (args) => {
+                const input = args.input as { Key?: string; Body?: unknown };
+                return input.Key === key && input.Body === undefined ? Promise.reject(forbidden()) : next(args);
+            },
+            { step: "initialize" }
+        );
+    }
+
+    it("does not take one refused file for a missing one", async () => {
+        const files = await bucket("403 if missing");
+        await files.checkBucket();
+        objects.set("rooms/a/map.wam", '"current"');
+        refuseReading("rooms/a/map.wam");
+
+        await expect(files.isFile("rooms/a/map.wam")).rejects.toMatchObject({ name: "Forbidden" });
+        await expect(files.readFileAsString("rooms/a/map.wam")).rejects.toMatchObject({ name: "Forbidden" });
+        // Also once a missing neighbour has proved access to the folder.
+        await expect(served(files, "rooms/a/absent.wam")).resolves.toEqual([]);
+        expect((await served(files, "rooms/a/map.wam"))[0]).toMatchObject({ name: "Forbidden" });
+    });
+
+    it("does not take a refusal for a missing file where the bucket cannot be listed", async () => {
+        const files = await bucket("403 if missing");
+        await files.checkBucket();
+        s3.middlewareStack.add(
+            (next) => (args) => "Prefix" in (args.input as object) ? Promise.reject(forbidden()) : next(args),
+            { step: "initialize" }
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+        await expect(files.isFile("rooms/a/absent.wam")).rejects.toMatchObject({
+            $metadata: { httpStatusCode: 403 },
+        });
+    });
+
+    it("checks the folder it may write in again, once a bucket that refused creates there is fixed", async () => {
+        const files = await bucket("none");
+        let ignoring = true;
+        s3.middlewareStack.add(
+            (next) => (args) => {
+                const input = args.input as { Key?: string; Body?: unknown; IfNoneMatch?: string };
+                if (input.Body !== undefined && !input.Key?.startsWith("rooms/")) return Promise.reject(forbidden());
+                if (ignoring) delete input.IfNoneMatch;
+                return next(args);
+            },
+            { step: "initialize" }
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await expect(files.writeStringAsFileIfAbsent("rooms/a/map.wam", "{}")).rejects.toThrow("does not honour");
+
+        ignoring = false;
+
+        await expect(files.writeStringAsFileIfAbsent("rooms/a/map.wam", "{}")).resolves.toBe(true);
+    });
+
     async function served(files: S3FileSystem, key: string, set = vi.fn()) {
         const next = vi.fn();
         files.serveStaticFile(key, { set } as unknown as Response, next);

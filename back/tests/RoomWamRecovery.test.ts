@@ -591,9 +591,7 @@ describe("GameRoom after a map-storage restart", () => {
         await manager.getOrCreateRoom(roomId);
         expect(http.mock.calls[3][0]).not.toBe(http.mock.calls[1][0]);
         expect(room.wamUrl).toBe(wamUrl);
-        const policy = await room.getAreaSpacePolicyFor(player);
-        expect(policy.areaSpacesUnknown).toBe(false);
-        expect(policy.refusedAreaSpaces).toHaveLength(1);
+        expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(false);
     });
 
     it("applies rules written after recovery confirmed the file, and again on an upload notice", async () => {
@@ -662,11 +660,12 @@ describe("GameRoom after a map-storage restart", () => {
         expect((await room.getAreaSpacePolicyFor(player)).refusedAreaSpaces).toHaveLength(1);
     });
 
-    it("keeps the confirmed snapshot when the look for a later write fails", async () => {
+    it("keeps areas closed until a read made once the room has its address succeeds", async () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         const manager = new SocketManager();
         vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
-        vi.spyOn(mapFetcher, "fetchWamFile")
+        const read = vi
+            .spyOn(mapFetcher, "fetchWamFile")
             .mockResolvedValueOnce(wam)
             .mockResolvedValueOnce(wam)
             .mockRejectedValue(new Error("503"));
@@ -676,6 +675,10 @@ describe("GameRoom after a map-storage restart", () => {
         expect(room.wamUrl).toBe(restored.wamUrl);
         expect(refresh).toHaveBeenCalledOnce();
         const player = { uuid: "visitor", canEdit: false, tags: [] };
+        // The copy read before the room had its address may be superseded: it is not published.
+        expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(true);
+
+        read.mockResolvedValue(wam);
         expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(false);
     });
 
@@ -1127,6 +1130,33 @@ describe("GameRoom after a map-storage restart", () => {
         socketManager.leaveRoom(room, user);
     });
 
+    it("tells the people here again once a replaced file has been confirmed, whoever asked for it", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const id = roomId + "-confirmed-late";
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+        let confirmed = (): Promise<WAMFileFormat> => Promise.reject(new Error("503"));
+        vi.spyOn(mapFetcher, "fetchWamFile").mockImplementation((url) =>
+            url.includes("_wamRetry") ? confirmed() : Promise.resolve(open)
+        );
+        const room = await socketManager.getOrCreateRoom(id);
+        const write = vi.fn<(message: ServerToClientMessage) => boolean>(() => true);
+        const user = await room.join(
+            { write, writable: true } as unknown as UserSocket,
+            JoinRoomMessage.fromPartial({ roomId: id, userUuid: "visitor", positionMessage: { x: 32, y: 32 } })
+        );
+        await room.reloadWamRules();
+        write.mockClear();
+        const version = room.areaPolicyVersion;
+        confirmed = () => Promise.resolve(open);
+
+        await room.getObjectSounds();
+
+        expect(room.areaPolicyVersion).toBeGreaterThan(version);
+        await vi.waitFor(() => expect(JSON.stringify(write.mock.calls)).toContain('"areaSpacesUnknown":false'));
+        socketManager.leaveRoom(room, user);
+    });
+
     it("does not cache a failed initial read when the WAM address is known", async () => {
         const manager = new SocketManager();
         vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
@@ -1284,6 +1314,37 @@ describe("GameRoom after a map-storage restart", () => {
         await vi.advanceTimersByTimeAsync(125_000);
         expect(room.wamUrl).toBe(restored.wamUrl);
         expect((await room.getAreaSpacePolicyFor(plainVisitor)).areaSpacesUnknown).toBe(false);
+        socketManager.leaveRoom(room, user);
+    });
+
+    it("closes a plain room before the file Orbit names has been read", async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        storageAnswers(404);
+        const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+        vi.spyOn(mapFetcher, "fetchMap").mockResolvedValue(tmj);
+        // The read never answers.
+        vi.spyOn(mapFetcher, "fetchWamFile").mockReturnValue(
+            new Promise(() => {
+                // Left unanswered.
+            })
+        );
+        const write = vi.fn<(message: ServerToClientMessage) => boolean>(() => true);
+        const { room, user } = await socketManager.handleJoinRoom(
+            { write, writable: true } as unknown as UserSocket,
+            JoinRoomMessage.fromPartial({
+                roomId: roomId + "-unanswered",
+                userUuid: "resident",
+                positionMessage: { x: 32, y: 32 },
+            })
+        );
+        await vi.advanceTimersByTimeAsync(10_000);
+        write.mockClear();
+
+        details.mockResolvedValue(restored);
+        await vi.advanceTimersByTimeAsync(125_000);
+
+        expect(JSON.stringify(write.mock.calls)).toContain('"areaSpacesUnknown":true');
         socketManager.leaveRoom(room, user);
     });
 

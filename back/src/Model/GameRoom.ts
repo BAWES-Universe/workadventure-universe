@@ -343,11 +343,9 @@ export class GameRoom implements BrothersFinder {
         const wasBare = this.bareByDesign;
         // There is a file after all: the areas stay closed until its rules are read.
         this.bareByDesign = false;
-        try {
-            await this.applyRecoveredWam(wamUrl, details.editable ?? false, selection);
-        } finally {
-            if (wasBare && !this._wamUrl) await this.sendMegaphoneSettingsToUsers();
-        }
+        // Said before anything is waited for: the people here still hold the open rules of a room without a file.
+        if (wasBare) void this.sendMegaphoneSettingsToUsers();
+        await this.applyRecoveredWam(wamUrl, details.editable ?? false, selection);
     }
 
     private async applyRecoveredWam(wamUrl: string, editable: boolean, selection: number): Promise<void> {
@@ -391,30 +389,12 @@ export class GameRoom implements BrothersFinder {
             });
         }
         this.jitsiModeratorTagFinderPromise = undefined;
+        // From here a replacement's notice finds this room. One committed since the reads above had nothing to find,
+        // so their copy is not published: the file is read again, and the areas stay closed until it has been.
         this._wamUrl = wamUrl;
         this.updateWamRetry();
         this.editable = editable;
-        // Publish the confirmed copy itself: another read could reach an older copy elsewhere.
-        const publishing = this.reloadWamRules(wam, false, selection);
-        const published = this.wamPromise;
-        await publishing;
-        const settingsVersion = this.wamSettingsVersion;
-        const edits = this.settingsEdits;
-        // A write that landed before the room had its WAM address sent it no upload notice.
-        try {
-            const latest = await this.fetchConfirmedWam(wamUrl);
-            // Settings changed during that read, so it can be older than the room: read again.
-            // The room's own edit holds: the other instance's file may not have it yet.
-            if (settingsVersion !== this.wamSettingsVersion) {
-                await this.reloadWamRules(undefined, edits !== this.settingsEdits, selection);
-            } else if (!isDeepStrictEqual(latest, wam)) {
-                // Published only if nothing else was read meanwhile: otherwise it can be the older of the two.
-                const unread = this.wamPromise !== published;
-                await this.reloadWamRules(unread ? undefined : latest, false, selection);
-            }
-        } catch (e) {
-            console.warn(`Could not look for later changes to the WAM of ${this._roomUrl}`, e);
-        }
+        await this.reloadWamRules(undefined, false, selection);
         this.sendRefreshRoomMessageToUsers();
     }
 
@@ -426,8 +406,6 @@ export class GameRoom implements BrothersFinder {
     }
 
     private wamSettingsVersion = 0;
-    // Broadcast settings changed by people in this room, as opposed to a file replaced under it.
-    private settingsEdits = 0;
     // A reload still owes the broadcast settings: the first read begun since then applies them.
     private settingsToRead: { settingsVersion: number; from: number } | undefined;
     // It owes the TMJ too, which a replaced file can change.
@@ -1240,6 +1218,8 @@ export class GameRoom implements BrothersFinder {
                         // "Max people" and locks were last counted from the file that was replaced.
                         void this.refreshAreaOccupancy();
                         this.askOwedReload();
+                        // Whoever was refused for lack of this read is told, and a join still reading asks again.
+                        void this.sendMegaphoneSettingsToUsers();
                     }
                     // An older read that finishes after a newer one must not replace what the newer one found
                     if (version >= this.lastGoodWamVersion) {
@@ -1606,7 +1586,6 @@ export class GameRoom implements BrothersFinder {
                                     editMapCommandMessage.editMapMessage.message.updateWAMSettingsMessage.message
                                         .updateMegaphoneSettingMessage;
                                 this.wamSettingsVersion++;
-                                this.settingsEdits++;
                                 this._wamSettings.megaphone = {
                                     enabled: update.enabled,
                                     title: update.title,

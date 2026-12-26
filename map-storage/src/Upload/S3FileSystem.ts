@@ -49,6 +49,8 @@ export class S3FileSystem implements FileSystemInterface {
     private createsOnce: boolean | undefined;
     private checking: Promise<void> | undefined;
     private nextCheck: NodeJS.Timeout | undefined;
+    // Where the last whole check could write: the root, or a folder for credentials limited to the map folders.
+    private probeFolder = "";
 
     public constructor(private s3: S3, private bucketName: string) {}
 
@@ -58,7 +60,7 @@ export class S3FileSystem implements FileSystemInterface {
      * Creating a new file does not: see writeStringAsFileIfAbsent. An unreachable store proves nothing, so it is
      * checked again later.
      */
-    checkBucket(folder = ""): Promise<void> {
+    checkBucket(folder = this.probeFolder): Promise<void> {
         this.checking ??= this.probeBucket(folder).finally(() => {
             this.checking = undefined;
         });
@@ -141,6 +143,7 @@ export class S3FileSystem implements FileSystemInterface {
                 }
             }
 
+            this.probeFolder = folder;
             this.missingIsForbidden = forbiddenIfMissing;
             // Never back on while running: maps already open were read without an ETag and could not be saved again.
             this.ifMatch &&= ifMatch;
@@ -193,8 +196,8 @@ export class S3FileSystem implements FileSystemInterface {
     }
 
     /**
-     * Where a missing file answers 403, so do credentials revoked since the bucket check. Only believe "missing" while
-     * a file we have just written can still be read back.
+     * Where a missing file answers 403, so does a refused one. Only believe "missing" once a listing answers without
+     * the key, and while a file we have just written beside it can still be read back.
      */
     private async confirmsMissing(error: unknown, key: string): Promise<boolean> {
         // A missing bucket or a failing gateway answers 404 too, and a HEAD says no more. Only a listing that answers,
@@ -203,6 +206,8 @@ export class S3FileSystem implements FileSystemInterface {
         if (statusOf(error) !== 403) return false;
         if (this.createsOnce === undefined) await this.checkFor(key);
         if (!this.missingIsForbidden) return false;
+        // One file can be refused while its folder is not: only a listing without the key shows it is not there.
+        if (!(await this.isUnlisted(key))) return false;
         // Beside the file asked about: credentials can be limited to the map folders.
         const folder = key.slice(0, key.lastIndexOf("/") + 1);
         const target = { Bucket: this.bucketName, Key: `${folder}.access-probe-${randomUUID()}` };
@@ -509,7 +514,7 @@ export class S3FileSystem implements FileSystemInterface {
         if (statusOf(error) !== 403) return false;
         // Anyone can ask for a file that is not there: one proof of access serves its folder for a while.
         const folder = key.slice(0, key.lastIndexOf("/") + 1);
-        if (Date.now() < (this.refusalIsMissingUntil.get(folder) ?? 0)) return true;
+        if (Date.now() < (this.refusalIsMissingUntil.get(folder) ?? 0)) return this.isUnlisted(key);
         const confirmed = await this.confirmsMissing(error, key).catch(() => false);
         if (confirmed) {
             if (this.refusalIsMissingUntil.size >= 1000) this.refusalIsMissingUntil.clear();
@@ -615,6 +620,17 @@ export class S3FileSystem implements FileSystemInterface {
             if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 412) return false;
             throw error;
         }
+    }
+
+    /** True only once a listing has answered without the key: one that fails shows nothing. */
+    private async isUnlisted(key: string): Promise<boolean> {
+        return this.isListed(key).then(
+            (listed) => !listed,
+            (error: unknown) => {
+                console.warn("Cannot tell a missing file from a refused one", error);
+                return false;
+            }
+        );
     }
 
     private async isListed(key: string): Promise<boolean> {
