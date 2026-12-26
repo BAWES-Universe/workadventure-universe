@@ -578,13 +578,18 @@ describe("folder changes and unsaved edits", () => {
         });
         let stored = blank;
         let loseConfirmation = true;
+        let written = false;
         vi.spyOn(disk, "writeStringAsFile").mockImplementation((name, bytes) => {
             // The map list is written too, after a failed ZIP.
-            if (name === key) stored = bytes;
+            if (name === key) {
+                stored = bytes;
+                written = true;
+            }
             return Promise.reject(new Error("lost replacement response"));
         });
         vi.spyOn(disk, "readFileAsString").mockImplementation(() => {
-            if (loseConfirmation) {
+            // The read that would confirm the write fails; one made before it, as a ZIP does, answers.
+            if (loseConfirmation && written) {
                 loseConfirmation = false;
                 return Promise.reject(new Error("confirmation unavailable"));
             }
@@ -930,6 +935,61 @@ describe("folder changes and unsaved edits", () => {
         expect(upload.status).toBe(500);
         expect(await disk.readFileAsString("rooms/a/old.png")).toBe("kept");
         expect(await disk.exist("rooms/a/new.tmj")).toBe(false);
+    });
+
+    it("does not bring back a room that another map-storage removes while a ZIP replaces it", async () => {
+        const objects = new Map([[key, blank]]);
+        const refusal = (name: string, httpStatusCode: number) =>
+            Promise.reject(new S3ServiceException({ name, $fault: "client", $metadata: { httpStatusCode } }));
+        const send = (command: unknown) => {
+            if (command instanceof ListObjectsV2Command) {
+                const found = [...objects.keys()].filter((name) => name.startsWith(command.input.Prefix ?? ""));
+                return Promise.resolve({ Contents: found.map((Key) => ({ Key })) });
+            }
+            if (command instanceof PutObjectCommand) {
+                const { Key = "", Body, IfMatch, IfNoneMatch } = command.input;
+                // The other map-storage's removal lands just before this write does.
+                if (Key === key) objects.delete(key);
+                if (IfMatch && !objects.has(Key)) return refusal("NoSuchKey", 404);
+                if (objects.has(Key) && (IfNoneMatch || (IfMatch && IfMatch !== '"v"')))
+                    return refusal("PreconditionFailed", 412);
+                objects.set(Key, Body as string);
+                return Promise.resolve({ ETag: '"v"' });
+            }
+            if (command instanceof DeleteObjectCommand) objects.delete(command.input.Key ?? "");
+            if (command instanceof HeadObjectCommand || command instanceof GetObjectCommand) {
+                const stored = objects.get(command.input.Key ?? "");
+                if (stored === undefined) return refusal("NotFound", 404);
+                return Promise.resolve({ ETag: '"v"', Body: { transformToString: () => Promise.resolve(stored) } });
+            }
+            return Promise.resolve({});
+        };
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const app = express();
+        const s3 = {
+            send,
+            getObject: (input: { Key: string }) => send(new GetObjectCommand({ Bucket: "", ...input })),
+        };
+        new UploadController(app, new S3FileSystem(s3 as unknown as S3, "bucket"), mapList);
+        const bucket = app.listen(0, "127.0.0.1");
+        await once(bucket, "listening");
+        const address = bucket.address();
+        if (!address || typeof address === "string") throw new Error("Missing server address");
+        const archive = archiver("zip");
+        const chunks: Buffer[] = [];
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        archive.append(blank, { name: "map.wam" });
+        await archive.finalize();
+        const body = new FormData();
+        body.append("directory", "/rooms/a");
+        body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+
+        const upload = await fetch(`http://127.0.0.1:${address.port}/upload`, { method: "POST", body });
+        bucket.close();
+        bucket.closeAllConnections();
+
+        expect(upload.status).toBe(500);
+        expect(objects.has(key)).toBe(false);
     });
 
     it("creates the room's file from a ZIP on S3 although a recovery copy starts with its name", async () => {

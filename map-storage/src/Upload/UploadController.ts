@@ -30,7 +30,7 @@ import type { MapListService } from "../Services/MapListService";
 import { mapsManager } from "../MapsManager";
 import { overlayWam } from "../Services/WamMerge";
 import { _axios } from "../Services/axiosInstance";
-import type { FileSystemInterface } from "./FileSystemInterface";
+import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
 import { isRecoveryCopy, recoveryCopyNamedByContent } from "./RecoveryCopy";
 
@@ -293,11 +293,22 @@ export class UploadController {
                                     // Replaced on purpose, but a failed upload must not lose what was not saved.
                                     await mapsManager.keepUnsaved(key);
                                     if (!newWams.has(key)) {
-                                        // Deleted since it was looked at: the deletion stands.
-                                        if (!(await this.fileSystem.isFile(key)))
-                                            throw new Error(`${key} was removed during the upload`);
-                                        await this.writeWamReplacement(key, content, storageDomain(req), () =>
-                                            this.announceReplacement(wamUrl, storageDomain(req), key)
+                                        // Deleted since it was looked at: the deletion stands. Another map-storage
+                                        // can also delete or move it after this read, so the write names the version
+                                        // read here, and the store refuses it then.
+                                        const version: FileVersion = {};
+                                        await this.fileSystem.readFileAsString(key, version).catch((error: unknown) => {
+                                            if (!(error instanceof FileNotFoundError)) throw error;
+                                            throw new Error(`${key} was removed during the upload`, {
+                                                cause: error,
+                                            });
+                                        });
+                                        await this.writeWamReplacement(
+                                            key,
+                                            content,
+                                            storageDomain(req),
+                                            () => this.announceReplacement(wamUrl, storageDomain(req), key),
+                                            version
                                         );
                                     } else {
                                         const created = await this.createWam(key, content, () =>
@@ -703,10 +714,11 @@ export class UploadController {
         key: string,
         content: string,
         domain: string,
-        announce: () => void
+        announce: () => void,
+        version?: FileVersion
     ): Promise<void> {
         try {
-            await this.fileSystem.writeStringAsFile(key, content);
+            await this.fileSystem.writeStringAsFile(key, content, version);
         } catch (writeError) {
             // S3 can commit an overwrite before losing its response. Block the resident editor until
             // the exact attempted bytes can be confirmed, just as for an uncertain PATCH.
