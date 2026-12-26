@@ -1984,13 +1984,8 @@ const chat: BaseTranslation = {
             recoverySent: "Sent. I'll tell you here when you have more.",
             recoveryPending: "Sending…",
             recoveryFailed: "I couldn't confirm your request. Try again.",
-            recoveryOwnApp: "Use your own App",
-            recoveryOwnSearch: "Use your own search App",
             recoveryOwnKey: "Use your own AI key",
-            recoveryGuideApp:
-                "Connect the App with your own account or key. It keeps working with no Universe fee, and never runs out here.",
             recoveryGuideKey: "Add your own AI key and your goals and tasks never wait for Universe usage.",
-            recoveryConnect: "Connect my own",
             recoveryAddKey: "Add my key",
             recoveryNoKeys: "I couldn't open AI keys. Try again from your profile.",
             recoveryGoal:

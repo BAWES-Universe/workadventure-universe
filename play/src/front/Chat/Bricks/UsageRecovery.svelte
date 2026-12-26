@@ -7,8 +7,9 @@
     export let line = "";
 
     $: words = $LL.chat.brick.usage;
+    // An own AI key is a way on for everyone. An App has none shown here: the notice does not say which App stopped, and not every App
+    // can be finished on one's own account, so a button for it could lead nowhere
     $: ai = notice.product === "goals";
-    $: search = notice.product === "instant";
     let guide = false;
     let failedToOpen = false;
     let state: "new" | "pending" | "sent" | "failed" = "new";
@@ -22,20 +23,11 @@
             .catch(() => (state = "failed"));
     }
 
-    async function connect() {
+    function connect() {
         failedToOpen = false;
-        if (ai) {
-            const origin = botApiService.adminOrigin;
-            if (origin) window.open(origin + "/admin/you/ai-keys", "_blank", "noopener,noreferrer");
-            else failedToOpen = true;
-            return;
-        }
-        try {
-            const { openAppsPage } = await import("./Apps/OpenApps");
-            openAppsPage(search ? { search: "search" } : { own: true });
-        } catch {
-            failedToOpen = true;
-        }
+        const origin = botApiService.adminOrigin;
+        if (origin) window.open(origin + "/admin/you/ai-keys", "_blank", "noopener,noreferrer");
+        else failedToOpen = true;
     }
 </script>
 
@@ -47,20 +39,20 @@
                 >{state === "pending" ? words.recoveryPending() : words.askForMore()}</button
             >
         {/if}
-        <button type="button" aria-expanded={guide} on:click|stopPropagation={() => (guide = !guide)}
-            >{ai ? words.recoveryOwnKey() : search ? words.recoveryOwnSearch() : words.recoveryOwnApp()}</button
-        >
+        {#if ai}
+            <button type="button" aria-expanded={guide} on:click|stopPropagation={() => (guide = !guide)}
+                >{words.recoveryOwnKey()}</button
+            >
+        {/if}
     </div>
     <div role="status">
         {#if state === "sent"}<p>{words.recoverySent()}</p>{/if}
         {#if state === "failed"}<p>{words.recoveryFailed()}</p>{/if}
     </div>
-    {#if guide}
-        <p>{ai ? words.recoveryGuideKey() : words.recoveryGuideApp()}</p>
-        <button class="u-cta" type="button" on:click|stopPropagation={connect}
-            >{ai ? words.recoveryAddKey() : words.recoveryConnect()}</button
-        >
-        {#if failedToOpen}<p role="alert">{ai ? words.recoveryNoKeys() : words.recoveryFailed()}</p>{/if}
+    {#if ai && guide}
+        <p>{words.recoveryGuideKey()}</p>
+        <button class="u-cta" type="button" on:click|stopPropagation={connect}>{words.recoveryAddKey()}</button>
+        {#if failedToOpen}<p role="alert">{words.recoveryNoKeys()}</p>{/if}
     {/if}
 </div>
 

@@ -7,12 +7,10 @@ import Recovery from "../UsageRecovery.svelte";
 
 const actions = vi.hoisted(() => ({
     askForAppUsage: vi.fn<() => Promise<boolean>>(),
-    openAppsPage: vi.fn(),
 }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
     botApiService: { askForAppUsage: actions.askForAppUsage, adminOrigin: "https://orbit.example" },
 }));
-vi.mock("../Apps/OpenApps", () => ({ openAppsPage: actions.openAppsPage }));
 
 const resumesAt = "2099-01-01T00:00:00Z";
 const field = { product: "instant", resumesAt, botId: "wrong", url: "https://wrong.example" };
@@ -81,7 +79,7 @@ describe("Private usage recovery", () => {
         expect(target.textContent).not.toContain("Ask for more");
     });
 
-    it.each(["offline", "unconfirmed"])("keeps both choices available if Orbit is %s", async (condition) => {
+    it.each(["offline", "unconfirmed"])("keeps the ask available if Orbit is %s", async (condition) => {
         if (condition === "offline") actions.askForAppUsage.mockRejectedValueOnce(new Error("offline"));
         else actions.askForAppUsage.mockResolvedValueOnce(false);
         show("apps");
@@ -90,26 +88,17 @@ describe("Private usage recovery", () => {
         await tick();
         expect(target.textContent).toContain("Try again.");
         expect(actions.askForAppUsage).toHaveBeenCalledTimes(1);
-        expect(button("Use your own App").disabled).toBe(false);
+        expect(button("Ask for more").disabled).toBe(false);
     });
 
     it.each(["apps", "instant"] as const)(
-        "opens the %s guide first and connects only after a second tap",
-        async (product) => {
+        "offers only the ask when %s runs out: no way of one's own is promised",
+        (product) => {
             show(product);
-            button(product === "apps" ? "Use your own App" : "Use your own search App").click();
-            await tick();
-            expect(target.textContent).toContain(
-                "Connect the App with your own account or key. It keeps working with no Universe fee, and never runs out here."
-            );
-            expect(actions.openAppsPage).not.toHaveBeenCalled();
-            button("Connect my own").click();
-            await vi.waitFor(() =>
-                expect(actions.openAppsPage).toHaveBeenCalledWith(
-                    product === "apps" ? { own: true } : { search: "search" }
-                )
-            );
-            expect(actions.askForAppUsage).not.toHaveBeenCalled();
+            expect([...target.querySelectorAll("button")].map((one) => one.textContent?.trim())).toEqual([
+                "Ask for more",
+            ]);
+            expect(target.textContent).not.toContain("never runs out");
         }
     );
 
