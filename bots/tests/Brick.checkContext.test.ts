@@ -132,7 +132,7 @@ it('asks for that second read also of a bill listed past what one report keeps',
     const paid = Array.from({ length: 60 }, (_one, index) => ({ source: news.source, ref: `inv-${1000 + index}`, state: 'paid' }));
     const bill = { ...news, state: 'failed' };
     const finish = { ...proposed, raised: [...paid, bill] };
-    const app = { definitions: [], waiting: () => false, has: () => true, call: async (_name: string, args: { first?: boolean }, source: (id: string) => void) => {
+    const app = { definitions: [], waiting: () => false, drafts: () => 0, showDrafts: async () => {}, has: () => true, call: async (_name: string, args: { first?: boolean }, source: (id: string) => void) => {
         source(old.source);
         return args.first ? JSON.stringify({ ids: [...paid.map((one) => one.ref), bill.ref] }) : '{"items":[]}';
     } };
