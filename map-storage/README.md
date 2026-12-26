@@ -132,10 +132,9 @@ the game server cannot confirm that a room has no file of its own, and keeps suc
 When map-storage cannot save an edit over a room's file without losing something, it keeps a copy beside the file, named
 `<room>.wam.unsaved-<hash>.bak` or `<room>.wam.replaced-<hash>.bak`. To read one, copy it to a new name with `POST /copy`.
 
-map-storage never serves a recovery copy, but the copies sit in the same store as the maps. Do not let that store be
-read or listed directly by the public (the local MinIO overlay does, and is for development only). A map-storage
-version from before recovery copies serves one to anyone who knows its exact name, which includes a keyed hash of 64
-characters: move or delete the `.bak` copies before rolling back to such a version.
+The copies sit in the same store as the maps, so keep that store private: the public reads maps through map-storage,
+never from the store itself (the local MinIO overlay is for development only). Before rolling back to a map-storage
+version without recovery copies, move or delete the `.bak` copies.
 
 A single recovery copy cannot be deleted or moved through the API. To remove one, delete that file directly in the
 storage (under `STORAGE_DIRECTORY` on disk, or the object in the S3 bucket). Deleting the whole folder through the API
