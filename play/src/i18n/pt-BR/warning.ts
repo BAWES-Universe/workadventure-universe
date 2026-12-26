@@ -36,6 +36,7 @@ const warning: BaseTranslation = {
         updateBrowser: "Atualizar navegador",
         leave: "Sair",
     },
+    reload: "Recarregar",
 };
 
 export default warning;

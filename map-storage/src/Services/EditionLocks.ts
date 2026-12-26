@@ -1,7 +1,46 @@
 import { LockByKey } from "./LockByKey";
 
-/** One edit at a time on a map: every edit of a map goes through the lock of its key. */
-export const editionLocks = new LockByKey<string>();
+const mapLocks = new LockByKey<string>();
+const edits = new Map<Promise<void>, string>();
+const directoryChanges = new Map<Promise<void>, string[]>();
+
+export function atOrBelow(root: string, key: string): boolean {
+    return !root || key === root || key.startsWith(root.endsWith("/") ? root : root + "/");
+}
+
+function overlaps(roots: string[], key: string): boolean {
+    return roots.some((root) => atOrBelow(root, key) || atOrBelow(key, root));
+}
+
+/** Wait for earlier edits (even a map still loading) and block later ones, including keys not yet loaded. */
+export function withDirectoryChange(roots: string[], change: () => Promise<void>): Promise<void> {
+    const pending = [];
+    for (const [operation, paths] of directoryChanges) {
+        if (paths.some((key) => overlaps(roots, key))) pending.push(operation);
+    }
+    for (const [edit, key] of edits) {
+        if (overlaps(roots, key)) pending.push(edit);
+    }
+    const operation = Promise.allSettled(pending).then(change);
+    directoryChanges.set(operation, roots);
+    return operation.finally(() => directoryChanges.delete(operation));
+}
+
+function editMap(key: string, edit: () => Promise<void>): Promise<void> {
+    const pending = [];
+    for (const [change, roots] of directoryChanges) {
+        if (overlaps(roots, key)) pending.push(change);
+    }
+    const operation = pending.length ? Promise.allSettled(pending).then(edit) : edit();
+    edits.set(operation, key);
+    return operation.finally(() => edits.delete(operation));
+}
+
+/** Ordinary edits on different maps still run concurrently. */
+export const editionLocks = {
+    waitForLock: (key: string, callback: () => Promise<void>) =>
+        editMap(key, () => mapLocks.waitForLock(key, callback)),
+};
 
 /**
  * Deleting an upload everywhere changes many rooms of a world at once, so it takes the lock of each of them. Two of
@@ -19,7 +58,9 @@ export async function withEditionLocks<T>(keys: string[], run: () => Promise<T>)
             result = await run();
             return;
         }
-        await editionLocks.waitForLock(sorted[index], () => acquire(index + 1));
+        // The outer whole-upload edit has already been admitted. Waiting again here would deadlock
+        // with a directory operation waiting for that same edit to finish.
+        await mapLocks.waitForLock(sorted[index], () => acquire(index + 1));
     };
     await acquire(0);
     return result;
@@ -31,7 +72,14 @@ export function editionLocksFor(wholeUploadDelete: boolean, worldKey: string): P
         return editionLocks;
     }
     return {
-        waitForLock: (key, callback) =>
-            wholeUploadDeleteLocks.waitForLock(worldKey, () => editionLocks.waitForLock(key, callback)),
+        waitForLock: (key, callback) => {
+            // Match listWorldMapKeys even when storage keys omit the host. An unknown scope covers all maps.
+            const world = worldKey.slice(worldKey.indexOf("/") + 1);
+            const start = key.indexOf(world + "/");
+            const scope = start < 0 ? "" : key.slice(0, start + world.length);
+            return wholeUploadDeleteLocks.waitForLock(worldKey, () =>
+                editMap(scope, () => mapLocks.waitForLock(key, callback))
+            );
+        },
     };
 }

@@ -58,4 +58,5 @@ RUN mkdir ./dist
 
 HEALTHCHECK --interval=5s --timeout=10s --start-period=5s --retries=10 CMD curl -f http://localhost:3000/ping || exit 1
 USER node
-CMD ["npm", "run", "start"]
+# Docker sends SIGTERM to PID 1. Replace the shell with the Node process that saves pending edits.
+CMD ["sh", "-ec", "if [ -n \"$PATH_PREFIX\" ]; then npm run front:build; fi; exec env TSX_TSCONFIG_PATH=tsconfig-node.json node --import tsx ./src/index.ts"]

@@ -1,12 +1,11 @@
-import type { AreaDescriptionPropertyData, EntityDescriptionPropertyData } from "@workadventure/map-editor";
+import type { MapsCacheSingleMapFormat } from "@workadventure/map-editor";
 import { MapsCacheFileFormat, WAMFileFormat } from "@workadventure/map-editor";
 import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
-import type { LimitFunction } from "p-limit";
 import pLimit from "p-limit";
 import * as Sentry from "@sentry/node";
 import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
-import { fileSystem } from "../fileSystem";
-import type { FileSystemInterface } from "../Upload/FileSystemInterface";
+import { FileNotFoundError } from "../Upload/FileNotFoundError";
+import type { FileSystemInterface, FileVersion } from "../Upload/FileSystemInterface";
 import { ENABLE_WEB_HOOK, MAX_SIMULTANEOUS_FS_READS } from "../Enum/EnvironmentVariable";
 import { mapPathUsingDomain } from "./PathMapper";
 import type { WebHookService } from "./WebHookService";
@@ -35,23 +34,60 @@ function describeCaught(caught: unknown): string {
     }
 }
 
+function cacheEntry(wam: WAMFileFormat): MapsCacheSingleMapFormat {
+    return {
+        mapUrl: wam.mapUrl,
+        vendor: wam.vendor,
+        metadata: {
+            ...wam.metadata,
+            areasSearchable: wam.areas.filter((area) =>
+                area.properties?.some((property) => "searchable" in property && property.searchable)
+            ).length,
+            entitiesSearchable: Object.values(wam.entities).filter((entity) =>
+                entity.properties?.some((property) => "searchable" in property && property.searchable)
+            ).length,
+        },
+    };
+}
+
+// A list left with entries to repair says so in its version too: an older map-storage does not know `unrepaired`, and
+// rebuilds from the files a list of a version it does not expect.
+const UNREPAIRED_VERSION = `${WAMVersionHash}-unrepaired`;
+
+function forgetUnrepaired(list: MapsCacheFileFormat, paths: string[]): void {
+    const left = list.unrepaired?.filter((path) => !paths.includes(path));
+    if (left?.length) list.unrepaired = left;
+    else {
+        delete list.unrepaired;
+        list.version = WAMVersionHash;
+    }
+}
+
 /**
  * Manages the cache file containing the list of maps.
  * Also, will call the webhook automatically when an update is made to the cache file.
  */
 export class MapListService {
-    /**
-     * A map containing a limiter. For a given cache file, one cannot modify if another modification is in process.
-     */
-    private limiters: Map<string, LimitFunction>;
+    // Each cache file's last queued operation also waits for every earlier operation on that file.
+    private readonly pending = new Map<string, Promise<unknown>>();
+    // A failed background update can leave a readable, current-format list pointing at the old map.
+    private readonly repairs = new Map<string, { domain: string; domainsByPath: Map<string, string> }>();
 
     public static readonly CACHE_NAME = "__cache.json";
+    // A queued repair is retried without waiting for someone to read the list: other processes read it too.
+    private static readonly REPAIR_RETRY_MS = 30_000;
+    private retryTimer?: ReturnType<typeof setTimeout>;
+    private draining = false;
 
     private static maxReadLimit = pLimit(MAX_SIMULTANEOUS_FS_READS);
 
-    constructor(private fileSystem: FileSystemInterface, private webHookService: WebHookService) {
-        this.limiters = new Map<string, LimitFunction>();
-    }
+    constructor(
+        private fileSystem: FileSystemInterface,
+        private webHookService: WebHookService,
+        // null confirms a deletion. undefined means to read the durable file.
+        private readonly getUnsavedWam?: (key: string) => Promise<WAMFileFormat | undefined | null>
+    ) {}
+
     public generateCacheFile(domain: string): Promise<void> {
         return this.limit(domain, () => {
             return this.generateCacheFileNoLimit(domain);
@@ -59,7 +95,7 @@ export class MapListService {
     }
 
     private async generateCacheFileNoLimit(domain: string): Promise<void> {
-        const files = await fileSystem.listFiles(mapPathUsingDomain("/", domain), ".wam");
+        const files = await this.fileSystem.listFiles(mapPathUsingDomain("/", domain), ".wam");
 
         const wamFiles: MapsCacheFileFormat = {
             version: WAMVersionHash,
@@ -121,64 +157,110 @@ export class MapListService {
         }
     }
 
-    private getLimiter(domain: string): LimitFunction {
-        let limiter = this.limiters.get(domain);
-        if (limiter === undefined) {
-            limiter = pLimit(1);
-            this.limiters.set(domain, limiter);
+    private async limit<T>(domain: string, fn: () => Promise<T>): Promise<T> {
+        // Several hosts can share one __cache.json when domain names are disabled in storage paths.
+        const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+        const previous = this.pending.get(key) ?? Promise.resolve();
+        // A failed operation reports its error to its own caller, without blocking the next refresh.
+        const current = previous.then(fn, fn);
+        this.pending.set(key, current);
+        try {
+            return await current;
+        } finally {
+            if (this.pending.get(key) === current) this.pending.delete(key);
         }
-        return limiter;
     }
 
-    private freeLimiter(domain: string, limiter: LimitFunction): void {
-        if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-            this.limiters.delete(domain);
+    /** Called once HTTP and gRPC have stopped accepting work, including edits that queued a refresh. */
+    public async drain(): Promise<void> {
+        // The repairs below are the last ones: a timer must not start more while their notifications are awaited.
+        this.draining = true;
+        clearTimeout(this.retryTimer);
+        this.retryTimer = undefined;
+        await Promise.allSettled(this.pending.values());
+        // The WAMs have been flushed. Repair failed refreshes even if nobody opened /maps before restart.
+        const results = await Promise.allSettled(
+            [...this.repairs.values()].map(({ domain }) => this.readCacheFile(domain))
+        );
+        // The next process knows nothing of these repairs: note them in the list, which keeps what others wrote there.
+        // A list that cannot be marked is discarded, so that it is rebuilt from the files.
+        await Promise.all(
+            [...this.repairs].map(([key, { domain, domainsByPath }]) =>
+                this.limit(domain, async () => {
+                    const version: FileVersion = {};
+                    const cache = await this.readCacheFileNoLimit(domain, version);
+                    const unrepaired = [...new Set([...(cache.unrepaired ?? []), ...domainsByPath.keys()])];
+                    const marked = { ...cache, version: UNREPAIRED_VERSION, unrepaired };
+                    await this.writeCacheFileNoLimit(domain, marked, version);
+                })
+                    .catch(() => this.fileSystem.deleteFiles(key))
+                    .catch((error: unknown) => {
+                        console.error("Could not discard the out-of-date map list", key, error);
+                        Sentry.captureException(error);
+                    })
+            )
+        );
+        // A final repair can itself start a notification. Finish those requests before process exit.
+        await this.webHookService.drain();
+        for (const result of results) {
+            if (result.status === "rejected") throw result.reason;
         }
+        if (this.repairs.size) throw new Error("Could not repair all map list entries before shutdown");
     }
 
-    private limit<T>(domain: string, fn: () => Promise<T>): Promise<T> {
-        const limiter = this.getLimiter(domain);
-        return limiter(async () => {
+    /** A failed batch skips the normal rebuild. Verify these keys on the next read or shutdown. */
+    public queueRemovalRepairs(domain: string, removedKeys: string[]): Promise<void> {
+        const prefix = mapPathUsingDomain("/", domain);
+        const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+        return this.limit(domain, () => {
+            const repair = this.repairs.get(key) ?? { domain, domainsByPath: new Map<string, string>() };
+            for (const removed of removedKeys) {
+                if (removed.startsWith(prefix)) repair.domainsByPath.set(removed.slice(prefix.length), domain);
+            }
+            if (repair.domainsByPath.size) {
+                this.repairs.set(key, repair);
+                this.retryRepairsLater();
+            }
+            return Promise.resolve();
+        });
+    }
+
+    private retryRepairsLater(): void {
+        if (this.retryTimer || this.draining) return;
+        this.retryTimer = setTimeout(() => {
+            this.retryTimer = undefined;
+            Promise.allSettled([...this.repairs.values()].map(({ domain }) => this.readCacheFile(domain)))
+                .then(() => {
+                    if (this.repairs.size) this.retryRepairsLater();
+                })
+                .catch((error) => console.error(error));
+        }, MapListService.REPAIR_RETRY_MS);
+        this.retryTimer.unref?.();
+    }
+
+    private refresh(domain: string, path: string, update: () => Promise<void>): Promise<void> {
+        const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+        return this.limit(domain, async () => {
+            const repair = this.repairs.get(key) ?? { domain, domainsByPath: new Map<string, string>() };
             try {
-                return await fn();
-            } finally {
-                this.freeLimiter(domain, limiter);
+                await update();
+                repair.domainsByPath.delete(path);
+                if (!repair.domainsByPath.size) this.repairs.delete(key);
+            } catch (error) {
+                repair.domainsByPath.set(path, domain);
+                this.repairs.set(key, repair);
+                this.retryRepairsLater();
+                throw error;
             }
         });
     }
 
     public async updateWAMFileInCache(domain: string, wamFilePath: string, wamFile: WAMFileFormat): Promise<void> {
-        return await this.limit(domain, async () => {
+        if (wamFilePath.startsWith("/")) wamFilePath = wamFilePath.substring(1);
+        return this.refresh(domain, wamFilePath, async () => {
             const cacheFile = await this.readCacheFileNoLimit(domain);
-            if (wamFilePath.startsWith("/")) {
-                wamFilePath = wamFilePath.substring(1);
-            }
-
-            cacheFile.maps[wamFilePath] = {
-                mapUrl: wamFile.mapUrl,
-                metadata: {
-                    ...wamFile.metadata,
-                    areasSearchable: wamFile.areas.reduce((nb, area) => {
-                        if (
-                            area.properties &&
-                            area.properties.find((property) => (property as AreaDescriptionPropertyData).searchable)
-                        ) {
-                            return nb + 1;
-                        }
-                        return nb;
-                    }, 0),
-                    entitiesSearchable: Object.values(wamFile.entities).reduce((nb, entity) => {
-                        if (
-                            entity.properties &&
-                            entity.properties.find((property) => (property as EntityDescriptionPropertyData).searchable)
-                        ) {
-                            return nb + 1;
-                        }
-                        return nb;
-                    }, 0),
-                },
-                vendor: wamFile.vendor,
-            };
+            cacheFile.maps[wamFilePath] = cacheEntry(wamFile);
+            forgetUnrepaired(cacheFile, [wamFilePath]);
             await this.writeCacheFileNoLimit(domain, cacheFile);
             if (ENABLE_WEB_HOOK) {
                 this.webHookService.callWebHook(domain, wamFilePath, "update");
@@ -193,6 +275,7 @@ export class MapListService {
                 wamFilePath = wamFilePath.substring(1);
             }
             delete cacheFile.maps[wamFilePath];
+            forgetUnrepaired(cacheFile, [wamFilePath]);
             await this.writeCacheFileNoLimit(domain, cacheFile);
             if (ENABLE_WEB_HOOK) {
                 this.webHookService.callWebHook(domain, wamFilePath, "delete");
@@ -200,18 +283,85 @@ export class MapListService {
         });
     }
 
+    private async readRepairEntry(path: string, domain: string): Promise<MapsCacheSingleMapFormat | undefined> {
+        const pending = await this.getUnsavedWam?.(mapPathUsingDomain(path, domain));
+        if (pending === null) return undefined;
+        if (pending) return cacheEntry(pending);
+        try {
+            return cacheEntry((await this.readWamFile(path, domain)).wam);
+        } catch (error) {
+            if (error instanceof Error && error.cause instanceof FileNotFoundError) return undefined;
+            throw error;
+        }
+    }
+
     public readCacheFile(domain: string): Promise<MapsCacheFileFormat> {
         return this.limit(domain, async () => {
-            return this.readCacheFileNoLimit(domain);
+            const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+            // A peer can publish a new list while we are fetching the WAMs. Keep the repair queued on conflict.
+            const version: FileVersion = {};
+            const cache = await this.readCacheFileNoLimit(domain, version);
+            let repair = this.repairs.get(key);
+            // Noted by a process that stopped before it could repair them.
+            if (cache.unrepaired?.length) {
+                repair ??= { domain, domainsByPath: new Map<string, string>() };
+                for (const path of cache.unrepaired) {
+                    if (!repair.domainsByPath.has(path)) repair.domainsByPath.set(path, domain);
+                }
+                this.repairs.set(key, repair);
+                // Not left to the next reader if this attempt fails.
+                this.retryRepairsLater();
+            }
+            if (!repair) return cache;
+
+            // A failed repair must not make a readable list unavailable or block other repairs.
+            const next = { ...cache, maps: { ...cache.maps } };
+            const repaired = new Map<string, string>();
+            await Promise.all(
+                [...repair.domainsByPath].map(([path, sourceDomain]) =>
+                    MapListService.maxReadLimit(async () => {
+                        try {
+                            const entry = await this.readRepairEntry(path, sourceDomain);
+                            if (entry) next.maps[path] = entry;
+                            else delete next.maps[path];
+                            repaired.set(path, sourceDomain);
+                        } catch (error) {
+                            Sentry.captureException(error);
+                            console.error("Could not repair map list entry", path, error);
+                        }
+                    })
+                )
+            );
+            if (!repaired.size) return cache;
+            forgetUnrepaired(next, [...repaired.keys()]);
+            try {
+                await this.writeCacheFileNoLimit(domain, next, version);
+            } catch (error) {
+                Sentry.captureException(error);
+                console.error("Could not persist repaired map list", key, error);
+                return cache;
+            }
+            for (const [path, sourceDomain] of repaired) {
+                repair.domainsByPath.delete(path);
+                if (ENABLE_WEB_HOOK) {
+                    this.webHookService.callWebHook(
+                        sourceDomain,
+                        path,
+                        Object.prototype.hasOwnProperty.call(next.maps, path) ? "update" : "delete"
+                    );
+                }
+            }
+            if (!repair.domainsByPath.size) this.repairs.delete(key);
+            return next;
         });
     }
 
-    private async readCacheFileNoLimit(domain: string, nbTry = 0): Promise<MapsCacheFileFormat> {
+    private async readCacheFileNoLimit(domain: string, version?: FileVersion, nbTry = 0): Promise<MapsCacheFileFormat> {
         try {
             const cacheFilePath = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
-            const cacheFileString = await this.fileSystem.readFileAsString(cacheFilePath);
+            const cacheFileString = await this.fileSystem.readFileAsString(cacheFilePath, version);
             const cacheFile = MapsCacheFileFormat.parse(JSON.parse(cacheFileString));
-            if (cacheFile.version !== WAMVersionHash) {
+            if (cacheFile.version !== WAMVersionHash && cacheFile.version !== UNREPAIRED_VERSION) {
                 // The cache file might not be up to the latest version. We need to regenerate it.
                 throw new Error(
                     "The cache file for domain " +
@@ -225,7 +375,7 @@ export class MapListService {
                 console.info(`[${new Date().toISOString()}] Trying to regenerate the cache file`);
                 // The file does not exist. Let's generate it
                 await this.generateCacheFileNoLimit(domain);
-                return this.readCacheFileNoLimit(domain, nbTry + 1);
+                return this.readCacheFileNoLimit(domain, version, nbTry + 1);
             }
             console.error(
                 `[${new Date().toISOString()}] Error while trying to read a cache file for domain ${domain}:`,
@@ -241,8 +391,12 @@ export class MapListService {
         }
     }
 
-    private async writeCacheFileNoLimit(domain: string, cacheFile: MapsCacheFileFormat): Promise<void> {
+    private async writeCacheFileNoLimit(
+        domain: string,
+        cacheFile: MapsCacheFileFormat,
+        version?: FileVersion
+    ): Promise<void> {
         const cacheFilePath = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
-        await this.fileSystem.writeStringAsFile(cacheFilePath, JSON.stringify(cacheFile, null, 2));
+        await this.fileSystem.writeStringAsFile(cacheFilePath, JSON.stringify(cacheFile, null, 2), version);
     }
 }

@@ -95,6 +95,9 @@ function emitZoneMessage(subMessage: SubToPusherRoomMessage, socket: RoomSocket)
     socket.write(batchMessage);
 }
 
+// How long a lookup waits for a room's missing WAM before going on without it.
+const WAM_RECOVERY_WAIT_MS = 2_000;
+
 export class SocketManager {
     /**
      * Helper to generate a SubToPusherRoomMessage zoneMessage
@@ -217,6 +220,22 @@ export class SocketManager {
             });
         }
 
+        // Read last, and again if everyone was told newer rules meanwhile: this user got those already, and the
+        // reply must not put earlier ones back over them. Nothing may be awaited between this and the write.
+        // After 5 reads that were each overtaken, the reply refuses and everyone is told again once it is sent.
+        let areaPolicyVersion: number;
+        let areaPolicy: Awaited<ReturnType<GameRoom["getAreaSpacePolicyFor"]>>;
+        let objectSounds: Awaited<ReturnType<GameRoom["getObjectSounds"]>>;
+        let reads = 0;
+        do {
+            areaPolicyVersion = room.areaPolicyVersion;
+            // eslint-disable-next-line no-await-in-loop -- each read must follow the one it replaces
+            areaPolicy = await room.getAreaSpacePolicyFor(user);
+            // eslint-disable-next-line no-await-in-loop -- read after the rules, so that both are current
+            objectSounds = await room.getObjectSounds();
+        } while (areaPolicyVersion !== room.areaPolicyVersion && ++reads < 5);
+        const outdated = areaPolicyVersion !== room.areaPolicyVersion;
+
         const roomJoinedMessage: Partial<RoomJoinedMessage> = {
             tag: joinRoomMessage.tag,
             userRoomToken: joinRoomMessage.userRoomToken,
@@ -233,16 +252,20 @@ export class SocketManager {
             playerVariable: playerVariablesMessage,
             megaphoneSettings: {
                 ...room.getMegaphoneSettingsFor(user.tags, user.permissions),
-                ...(await room.getAreaSpacePolicyFor(user)),
+                ...areaPolicy,
+                ...(outdated ? { areaSpacesUnknown: true } : {}),
             },
             areaPropertyVariable: room.getAreaPropertyVariables(),
-            objectSounds: await room.getObjectSounds(),
+            objectSounds,
         };
 
         user.write({
             $case: "roomJoinedMessage",
             roomJoinedMessage: RoomJoinedMessage.fromPartial(roomJoinedMessage),
         });
+        if (outdated) {
+            void room.sendMegaphoneSettingsToUsers();
+        }
 
         return {
             room,
@@ -320,6 +343,21 @@ export class SocketManager {
     }
 
     async getOrCreateRoom(roomId: string): Promise<GameRoom> {
+        // Recover in place: a resident may still be in this room. Look up the promise *after* the
+        // check in case the last user left and the room was removed while waiting for storage.
+        const recovery = this.resolvedRooms.get(roomId)?.recoverWamIfMissing();
+        if (recovery) {
+            // Failure to restore an overlay must not block access to an already running room. Nor may a slow
+            // store: recovery goes on by itself and tells everyone in the room when it succeeds.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([
+                recovery.catch((error) => console.warn("Could not restore the room's WAM", error)),
+                new Promise<void>((resolve) => {
+                    timer = setTimeout(resolve, WAM_RECOVERY_WAIT_MS);
+                }),
+            ]);
+            clearTimeout(timer);
+        }
         //check and create new room
         let roomPromise = this.roomsPromises.get(roomId);
         if (roomPromise === undefined) {

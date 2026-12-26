@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "http";
+import { randomUUID } from "crypto";
 import path from "path";
 import type { Readable } from "stream";
 import type { ListObjectsV2CommandInput, ListObjectsV2CommandOutput, S3 } from "@aws-sdk/client-s3";
@@ -11,27 +12,217 @@ import {
     ListObjectsV2Command,
     NoSuchKey,
     PutObjectCommand,
+    S3ServiceException,
 } from "@aws-sdk/client-s3";
 import type { Archiver } from "archiver";
 import type { NextFunction, Response } from "express";
 import mime from "mime";
 import type * as unzipper from "unzipper";
 import pLimit from "p-limit";
+import * as Sentry from "@sentry/node";
 import { MapListService } from "../Services/MapListService";
 import { s3UploadConcurrencyLimit } from "../Services/S3Client";
 import { FileNotFoundError } from "./FileNotFoundError";
-import type { FileSystemInterface } from "./FileSystemInterface";
+import { UnsafeUpdateError } from "./UnsafeUpdateError";
+import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
+import { isRecoveryCopy, RECOVERY_COPY } from "./RecoveryCopy";
 
 /* eslint-disable no-await-in-loop */
 
+function statusOf(error: unknown): number | undefined {
+    return error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
+}
+
+const PROBE_RETRY_MS = 60_000;
+const ACCESS_PROOF_MS = 30_000;
+
 export class S3FileSystem implements FileSystemInterface {
+    // What the bucket does, as found by checkBucket. Until then assume it honours conditional writes.
+    private ifMatch = true;
+    private ifNoneMatch = true;
+    private missingIsForbidden = false;
+    // Per folder: credentials can be limited to some of them, so access to one says nothing about another.
+    private readonly refusalIsMissingUntil = new Map<string, number>();
+    // Whether a whole check has seen the bucket refuse a second create. Unknown until then, and never assumed.
+    // Whether a write naming the version it replaces was seen to be refused once that version is gone.
+    private updatesOnce: boolean | undefined;
+    private createsOnce: boolean | undefined;
+    private checking: Promise<void> | undefined;
+    private nextCheck: NodeJS.Timeout | undefined;
+
     public constructor(private s3: S3, private bucketName: string) {}
 
-    async deleteFiles(path: string): Promise<void> {
+    /**
+     * Not every S3-compatible store supports conditional writes. Try each condition on a scratch key. Saving an existing
+     * file goes on without a condition the store cannot do (as before conditions existed), and the gap is reported.
+     * Creating a new file does not: see writeStringAsFileIfAbsent. An unreachable store proves nothing, so it is
+     * checked again later.
+     */
+    checkBucket(folder = ""): Promise<void> {
+        this.checking ??= this.probeBucket(folder).finally(() => {
+            this.checking = undefined;
+        });
+        return this.checking;
+    }
+
+    private async probeBucket(folder: string): Promise<void> {
+        const target = { Bucket: this.bucketName, Key: `${folder}.conditional-write-probe-${randomUUID()}` };
+        const put = (condition: { IfMatch?: string; IfNoneMatch?: string } = {}) =>
+            this.s3.send(new PutObjectCommand({ ...target, ...condition, Body: "{}" }));
+        const unsupported = (error: unknown) => statusOf(error) === 400 || statusOf(error) === 501;
+        const problems: string[] = [];
+        // Believed only once the whole check has passed: a store that fails part way through (failing credentials also
+        // answer 403, a proxy can answer 400 once) must not change how anything is saved.
+        let forbiddenIfMissing = false;
+        let ifMatch = true;
+        let ifNoneMatch = true;
+        try {
+            try {
+                await this.s3.send(new HeadObjectCommand(target));
+            } catch (error) {
+                if (statusOf(error) === 403) {
+                    forbiddenIfMissing = true;
+                    problems.push("answers 403 for a missing file (grant s3:ListBucket)");
+                } else if (statusOf(error) !== 404) {
+                    throw error;
+                }
+            }
+
+            let written: string | undefined;
+            try {
+                written = (await put({ IfNoneMatch: "*" })).ETag;
+            } catch (error) {
+                if (!unsupported(error)) throw error;
+                written = (await put()).ETag;
+                ifNoneMatch = false;
+                problems.push("rejects If-None-Match");
+            }
+            if (ifNoneMatch) {
+                try {
+                    await put({ IfNoneMatch: "*" });
+                    problems.push("ignores If-None-Match");
+                } catch (error) {
+                    if (unsupported(error)) {
+                        ifNoneMatch = false;
+                        problems.push("rejects If-None-Match");
+                    } else if (statusOf(error) !== 412 && statusOf(error) !== 409) {
+                        throw error;
+                    }
+                }
+            }
+
+            const read = await this.s3.send(new GetObjectCommand(target));
+            await read.Body?.transformToString();
+            if (!written) problems.push("returns no ETag on write");
+            if (!read.ETag) {
+                ifMatch = false;
+                problems.push("returns no ETag on read");
+            } else {
+                try {
+                    await put({ IfMatch: '"00000000000000000000000000000000"' });
+                    problems.push("ignores If-Match");
+                } catch (error) {
+                    if (unsupported(error)) {
+                        ifMatch = false;
+                        problems.push("rejects If-Match");
+                    } else if (statusOf(error) !== 412) {
+                        throw error;
+                    }
+                }
+                if (ifMatch) {
+                    const current = await this.s3.send(new HeadObjectCommand(target));
+                    try {
+                        await put({ IfMatch: current.ETag });
+                    } catch (error) {
+                        if (!unsupported(error) && statusOf(error) !== 412) throw error;
+                        ifMatch = false;
+                        problems.push("refuses a current If-Match");
+                    }
+                }
+            }
+
+            this.missingIsForbidden = forbiddenIfMissing;
+            // Never back on while running: maps already open were read without an ETag and could not be saved again.
+            this.ifMatch &&= ifMatch;
+            this.ifNoneMatch = ifNoneMatch;
+            this.createsOnce = ifNoneMatch && !problems.includes("ignores If-None-Match");
+            this.updatesOnce = ifMatch && !problems.includes("ignores If-Match");
+            clearTimeout(this.nextCheck);
+            if (problems.length) {
+                const blocked = [this.createsOnce ? "" : "created", this.updatesOnce ? "" : "updated"]
+                    .filter(Boolean)
+                    .join(" or ");
+                const effect = blocked
+                    ? `Room files cannot be ${blocked} until this is fixed.`
+                    : "Saving continues with less protection.";
+                const message = `Map storage bucket ${problems.join(", ")}. ${effect}`;
+                console.error(`[${new Date().toISOString()}] ${message}`);
+                Sentry.captureMessage(message, { level: "error", extra: { problems } });
+            } else if (!this.ifMatch) {
+                console.warn(
+                    `[${new Date().toISOString()}] Bucket is fixed. Restart to save the map list with If-Match again.`
+                );
+            } else {
+                console.info(`[${new Date().toISOString()}] Bucket supports conditional writes`);
+            }
+        } catch (error) {
+            console.error("Could not check the bucket for conditional writes. Checking again later.", error);
+            Sentry.captureException(error);
+            clearTimeout(this.nextCheck);
+            this.nextCheck = setTimeout(() => void this.checkBucket(), PROBE_RETRY_MS).unref();
+        } finally {
+            await this.s3.send(new DeleteObjectCommand(target)).catch((error: unknown) => {
+                console.warn("Could not remove the bucket check's scratch key", target.Key, error);
+            });
+        }
+    }
+
+    /**
+     * Checks the bucket until one check has passed. Credentials limited to the map folders cannot write at its root:
+     * then the check is made where the file asked about is.
+     */
+    private async checkFor(key: string | undefined): Promise<void> {
+        if (!this.createsOnce || !this.updatesOnce) await this.checkBucket();
+        if (this.createsOnce === undefined && key?.includes("/")) {
+            await this.checkBucket(key.slice(0, key.lastIndexOf("/") + 1));
+        }
+    }
+
+    private isMissing(error: unknown): boolean {
+        return statusOf(error) === 404 || (this.missingIsForbidden && statusOf(error) === 403);
+    }
+
+    /**
+     * Where a missing file answers 403, so do credentials revoked since the bucket check. Only believe "missing" while
+     * a file we have just written can still be read back.
+     */
+    private async confirmsMissing(error: unknown, key: string): Promise<boolean> {
+        if (statusOf(error) !== 403) return this.isMissing(error);
+        if (this.createsOnce === undefined) await this.checkFor(key);
+        if (!this.missingIsForbidden) return false;
+        // Beside the file asked about: credentials can be limited to the map folders.
+        const folder = key.slice(0, key.lastIndexOf("/") + 1);
+        const target = { Bucket: this.bucketName, Key: `${folder}.access-probe-${randomUUID()}` };
+        try {
+            await this.s3.send(new PutObjectCommand({ ...target, Body: "{}" }));
+            await this.s3.send(new HeadObjectCommand(target));
+            return true;
+        } catch (probeError) {
+            console.warn("Cannot tell a missing file from a refused one", probeError);
+            return false;
+        } finally {
+            await this.s3.send(new DeleteObjectCommand(target)).catch((deleteError: unknown) => {
+                console.warn("Could not remove the access check's scratch key", target.Key, deleteError);
+            });
+        }
+    }
+
+    async deleteFiles(path: string, removed?: (key?: string) => void): Promise<void> {
         if (!path.endsWith("/")) {
             // The path might be a single file
             if (await this.isFile(path)) {
                 await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucketName, Key: path }));
+                removed?.(path);
                 return;
             }
         }
@@ -57,30 +248,46 @@ export class S3FileSystem implements FileSystemInterface {
             const objects = listObjectsResponse.Contents;
 
             if (objects && objects.length > 0) {
-                await this.s3.send(
-                    new DeleteObjectsCommand({
-                        Bucket: this.bucketName,
-                        Delete: { Objects: objects.map((o) => ({ Key: o.Key })) },
-                    })
-                );
+                await this.deleteBatch(objects, removed);
             }
             continuationToken = listObjectsResponse.NextContinuationToken;
         } while (listObjectsResponse.IsTruncated);
     }
 
-    private async isFile(path: string): Promise<boolean> {
+    async isFile(path: string, inferred?: () => void): Promise<boolean> {
         try {
             await this.s3.send(new HeadObjectCommand({ Bucket: this.bucketName, Key: path }));
             return true;
         } catch (e) {
-            if (e instanceof NoSuchKey) {
+            if (e instanceof NoSuchKey) return false;
+            if (await this.confirmsMissing(e, path)) {
+                if (statusOf(e) === 403) inferred?.();
                 return false;
             }
             throw e;
         }
     }
 
-    async deleteFilesExceptWAM(directory: string, filesFromZip: string[]): Promise<void> {
+    private async deleteBatch(objects: { Key?: string }[], removed?: (key: string) => void) {
+        const result = await this.s3.send(
+            new DeleteObjectsCommand({
+                Bucket: this.bucketName,
+                Delete: { Objects: objects.map(({ Key }) => ({ Key })) },
+            })
+        );
+        // S3 can return HTTP 200 for a partly failed batch.
+        const failed = new Set(result.Errors?.map(({ Key }) => Key));
+        for (const { Key } of objects) {
+            if (Key && !failed.has(Key)) removed?.(Key);
+        }
+        if (failed.size) throw new Error(`S3 failed to delete ${failed.size} keys`);
+    }
+
+    async deleteFilesExceptWAM(
+        directory: string,
+        filesFromZip: string[],
+        removed?: (key: string) => void
+    ): Promise<void> {
         if (!directory.endsWith("/")) {
             directory += "/";
         }
@@ -100,25 +307,19 @@ export class S3FileSystem implements FileSystemInterface {
 
             if (objects && objects.length > 0) {
                 const filteredObjects = objects.filter((o) => {
+                    if (o.Key && RECOVERY_COPY.test(o.Key)) return false;
                     if (o.Key?.includes(".wam")) {
                         const wamKey = o.Key?.slice().replace(directory, "");
                         const tmjKey = wamKey.slice().replace(".wam", ".tmj");
-                        // do not delete existing .wam file if there's no new version in zip and .tmj file with the same name exists
-                        if (filesFromZip.includes(tmjKey) && !filesFromZip.includes(wamKey)) {
+                        // Keep the old WAM until its replacement is published under the edit lock.
+                        if (filesFromZip.includes(tmjKey) || filesFromZip.includes(wamKey)) {
                             return false;
                         }
                     }
                     return true;
                 });
                 if (filteredObjects.length > 0) {
-                    await this.s3.send(
-                        new DeleteObjectsCommand({
-                            Bucket: this.bucketName,
-                            Delete: {
-                                Objects: filteredObjects.map((o) => ({ Key: o.Key })),
-                            },
-                        })
-                    );
+                    await this.deleteBatch(filteredObjects, removed);
                 }
             }
             continuationToken = listObjectsResponse.NextContinuationToken;
@@ -155,7 +356,7 @@ export class S3FileSystem implements FileSystemInterface {
 
             const limit = pLimit(30);
 
-            // Use Promise.all to run the copy and delete operations in parallel
+            // Keep the directory lock until every outstanding copy/delete finishes.
             if (objects) {
                 const requests = objects.map(async (object) => {
                     const objectKey = object.Key;
@@ -164,12 +365,26 @@ export class S3FileSystem implements FileSystemInterface {
                         throw new Error("No key on object : " + JSON.stringify(object));
                     }
 
-                    const targetObjectKey = objectKey.replace(virtualPath, newVirtualPath);
+                    // A copy or a move takes the source itself and its descendants, never a sibling like a2/.
+                    // An empty source is the bucket's root.
+                    const prefix = virtualPath === "" || virtualPath.endsWith("/") ? virtualPath : virtualPath + "/";
+                    if (virtualPath !== "" && objectKey !== virtualPath && !objectKey.startsWith(prefix)) return;
+                    const target = newVirtualPath.replace(/\/$/, "");
+                    // A later page of the root's listing shows what was already moved into the destination.
+                    if (virtualPath === "" && target && objectKey.startsWith(target + "/")) return;
+                    const targetObjectKey =
+                        virtualPath === "" || objectKey !== virtualPath
+                            ? (target ? target + "/" : "") + objectKey.slice(prefix.length)
+                            : objectKey.replace(virtualPath, newVirtualPath);
                     await limit(async () => {
                         await this.s3.send(
                             new CopyObjectCommand({
                                 Bucket: this.bucketName,
-                                CopySource: `${this.bucketName}/${objectKey}`,
+                                // S3 URL-decodes this header: spaces and non-English letters must be encoded.
+                                CopySource: `${this.bucketName}/${objectKey
+                                    .split("/")
+                                    .map(encodeURIComponent)
+                                    .join("/")}`,
                                 Key: targetObjectKey,
                             })
                         );
@@ -184,7 +399,8 @@ export class S3FileSystem implements FileSystemInterface {
                     });
                 });
 
-                await Promise.all(requests);
+                const results = await Promise.allSettled(requests);
+                for (const entry of results) if (entry.status === "rejected") throw entry.reason;
             }
 
             // Check if there are more objects to list
@@ -268,8 +484,11 @@ export class S3FileSystem implements FileSystemInterface {
                 //@ts-ignore
                 (result.Body as IncomingMessage).pipe(res);
             })
-            .catch((err) => {
-                if (err instanceof Error && err.constructor.name === "NoSuchKey") {
+            .catch(async (err) => {
+                if (await this.isNotFound(err, virtualPath)) {
+                    // Refused, not "no such key": the file can still be there. The game server must not take this
+                    // for proof that a room has no rules.
+                    if (statusOf(err) === 403) res.set("X-Absence-Inferred", "1");
                     next();
                 } else {
                     next(err);
@@ -277,7 +496,26 @@ export class S3FileSystem implements FileSystemInterface {
             });
     }
 
-    async readFileAsString(virtualPath: string): Promise<string> {
+    // The game server takes "not found" for a room's file to mean there are no room rules to wait for. So only the
+    // store's own "no such key" counts (a gateway or a missing bucket answers 404 too), or a refusal proven to be one.
+    private async isNotFound(error: unknown, key: string): Promise<boolean> {
+        if (error instanceof Error && (error.name === "NoSuchKey" || error.constructor.name === "NoSuchKey")) {
+            return true;
+        }
+        if (!key.endsWith(".wam")) return this.isMissing(error);
+        if (statusOf(error) !== 403) return false;
+        // Anyone can ask for a file that is not there: one proof of access serves its folder for a while.
+        const folder = key.slice(0, key.lastIndexOf("/") + 1);
+        if (Date.now() < (this.refusalIsMissingUntil.get(folder) ?? 0)) return true;
+        const confirmed = await this.confirmsMissing(error, key).catch(() => false);
+        if (confirmed) {
+            if (this.refusalIsMissingUntil.size >= 1000) this.refusalIsMissingUntil.clear();
+            this.refusalIsMissingUntil.set(folder, Date.now() + ACCESS_PROOF_MS);
+        }
+        return confirmed;
+    }
+
+    async readFileAsString(virtualPath: string, version?: FileVersion, readOnly?: boolean): Promise<string> {
         try {
             const file = await this.s3.getObject({ Bucket: this.bucketName, Key: virtualPath });
 
@@ -285,29 +523,110 @@ export class S3FileSystem implements FileSystemInterface {
                 throw new Error("Missing body");
             }
 
+            if (version) version.etag = file.ETag;
             return file.Body.transformToString("utf-8");
         } catch (e) {
-            if (e instanceof NoSuchKey) {
-                throw new FileNotFoundError(e.message, {
-                    cause: e,
+            if (
+                e instanceof NoSuchKey ||
+                (!(readOnly && statusOf(e) === 403) && (await this.confirmsMissing(e, virtualPath)))
+            ) {
+                throw new FileNotFoundError((e as Error).message, {
+                    cause: e as Error,
                 });
             }
             throw e;
         }
     }
 
-    async writeStringAsFile(virtualPath: string, content: string): Promise<void> {
-        await s3UploadConcurrencyLimit(() =>
+    async writeStringAsFile(virtualPath: string, content: string, version?: FileVersion): Promise<void> {
+        // A room's file is only updated where the store was seen to refuse a stale write: without that, a map-storage
+        // holding an older map could silently save it over a newer one.
+        const room = version !== undefined && virtualPath.endsWith(".wam");
+        if (room) await this.assertCanUpdate(virtualPath);
+        // An old process flushing edits after a replacement must never fall back to an unconditional PUT.
+        const condition = room || this.ifMatch ? version : undefined;
+        if (condition && !condition.etag) throw new Error("Cannot update a map without its S3 ETag");
+        const written = await s3UploadConcurrencyLimit(() =>
             this.s3.send(
                 new PutObjectCommand({
                     Bucket: this.bucketName,
                     Key: virtualPath,
                     Body: content,
+                    IfMatch: condition?.etag,
                     ContentType: mime.getType(virtualPath) ?? undefined,
                 })
             )
         );
-        return;
+        if (condition) condition.etag = written.ETag;
+    }
+
+    /** Throws unless the bucket was seen to refuse a stale write. A "no" is checked again: it may be fixed. */
+    private async assertCanUpdate(key: string): Promise<void> {
+        if (!this.updatesOnce) await this.checkFor(key);
+        if (this.updatesOnce) return;
+        if (this.updatesOnce === undefined) {
+            throw new Error("Map storage bucket has not been checked yet, so a room's file cannot be updated");
+        }
+        throw new UnsafeUpdateError(
+            "Map storage bucket does not honour If-Match, so a room's file cannot be updated safely"
+        );
+    }
+
+    async writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean> {
+        const target = { Bucket: this.bucketName, Key: virtualPath };
+        // Check the exact key too, since some S3-compatible servers ignore conditional writes.
+        // A listing by prefix would also match map.wam.bak. Only a confirmed 404 permits a PUT.
+        try {
+            await this.s3.send(new HeadObjectCommand(target));
+            return false;
+        } catch (error) {
+            if (statusOf(error) === 403 && this.createsOnce === undefined) await this.checkFor(virtualPath);
+            if (!this.isMissing(error)) throw error;
+        }
+
+        // Another process can create and furnish the file between the HEAD and our PUT, and a PUT can arrive late.
+        // Only the store can refuse it then. A recovery copy is named by its content, so a late one changes nothing.
+        const copy = isRecoveryCopy(virtualPath);
+        if (!copy) await this.assertCanCreate(virtualPath);
+        // Where the store cannot refuse the PUT, a refused HEAD is not proof enough to write over a copy: list it.
+        if (copy && !this.ifNoneMatch && (await this.isListed(virtualPath))) return false;
+
+        try {
+            await s3UploadConcurrencyLimit(() =>
+                this.s3.send(
+                    new PutObjectCommand({
+                        ...target,
+                        Body: content,
+                        ContentType: mime.getType(virtualPath) ?? undefined,
+                        // Always sent for a room's file: only a copy is written where the store rejects it.
+                        IfNoneMatch: !copy || this.ifNoneMatch ? "*" : undefined,
+                    })
+                )
+            );
+            return true;
+        } catch (error) {
+            if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 412) return false;
+            throw error;
+        }
+    }
+
+    private async isListed(key: string): Promise<boolean> {
+        // The exact key sorts before anything it is the start of.
+        const listed = await this.s3.send(
+            new ListObjectsV2Command({ Bucket: this.bucketName, Prefix: key, MaxKeys: 1 })
+        );
+        return listed.Contents?.[0]?.Key === key;
+    }
+
+    /** Throws unless the bucket was seen to refuse a second create. A "no" is checked again: it may be fixed. */
+    async assertCanCreate(key?: string): Promise<void> {
+        await this.checkFor(key);
+        if (this.createsOnce) return;
+        throw new Error(
+            this.createsOnce === undefined
+                ? "Cannot create a new file yet: the bucket has not been checked for conditional writes. Try again."
+                : 'Cannot create a new file safely: the bucket does not honour "If-None-Match: *".'
+        );
     }
 
     async writeByteArrayAsFile(virtualPath: string, content: Uint8Array): Promise<void> {

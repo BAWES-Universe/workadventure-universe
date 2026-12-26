@@ -1,5 +1,9 @@
+import { createHash, randomUUID } from "crypto";
 import path from "path";
+import { isDeepStrictEqual } from "util";
+import { Metadata } from "@grpc/grpc-js";
 import * as Sentry from "@sentry/node";
+import { isAxiosError } from "axios";
 import type { AreaData, WAMFileFormat } from "@workadventure/map-editor";
 import { AREA_LOCK_KEY, GameMapProperties, WAMSettingsUtils } from "@workadventure/map-editor";
 import { LocalUrlError } from "@workadventure/map-editor/src/LocalUrlError";
@@ -77,6 +81,41 @@ import type { PointInterface } from "./Websocket/PointInterface";
 
 export type ConnectCallback = (user: User, group: Group) => void;
 export type DisconnectCallback = (user: User, group: Group) => void;
+
+/**
+ * Map storage cannot hold a file for every address: a name with "..", or one that would change the path. Orbit opens
+ * such a room on its base map for good, so there is no WAM to wait for. The same rule as Orbit's.
+ */
+function canHaveWam(roomUrl: string): boolean {
+    try {
+        const [at, ...names] = new URL(roomUrl).pathname.split("/").filter(Boolean).map(decodeURIComponent);
+        return at !== "@" || !names.some((name) => name.includes("..") || /[\\/#?%\t\r\n]/.test(name));
+    } catch {
+        return true;
+    }
+}
+
+// The base map Orbit can fall back to is also served while map-storage, or the store behind it, is failing. There is no
+// WAM to wait for only if map-storage is up and says itself that it holds no file at this room's address. The ping
+// comes first: a proxy also answers 404 for a service that is down. An absence map-storage only inferred from a refusal
+// does not count.
+async function storageHasNoWam(roomUrl: string): Promise<boolean> {
+    const storage = INTERNAL_MAP_STORAGE_URL || PUBLIC_MAP_STORAGE_URL;
+    if (!storage || !PUBLIC_MAP_STORAGE_URL) return false;
+    try {
+        const { hostname, pathname } = new URL(roomUrl);
+        const [at, universe, world, room] = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+        if (at !== "@" || !room) return false;
+        const ping = await fetch(`${storage.replace(/\/+$/, "")}/ping`, { signal: AbortSignal.timeout(3000) });
+        if (!ping.ok || (await ping.text()).trim() !== "pong") return false;
+        const wamUrl = `${PUBLIC_MAP_STORAGE_URL.replace(/\/+$/, "")}/${hostname}/${universe}/${world}/${room}/map.wam`;
+        await mapFetcher.fetchFile(wamUrl, true, true, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
+        return false;
+    } catch (error) {
+        if (!isAxiosError(error) || error.response?.status !== 404) return false;
+        return !error.response.headers["x-absence-inferred"];
+    }
+}
 
 export class GameRoom implements BrothersFinder {
     public readonly id: string;
@@ -208,6 +247,253 @@ export class GameRoom implements BrothersFinder {
         return gameRoom;
     }
 
+    // Older Orbit versions can return just the base map while map-storage restarts. Standalone TMJs
+    // and Orbit's start/sign-in maps (no group) are intentionally bare.
+    private mayHaveMissingWam(): boolean {
+        return !!(
+            ADMIN_API_URL &&
+            (PUBLIC_MAP_STORAGE_URL || INTERNAL_MAP_STORAGE_URL) &&
+            this._roomGroup &&
+            !this._wamUrl &&
+            canHaveWam(this._roomUrl)
+        );
+    }
+
+    // Set once Orbit has answered without a WAM and map-storage holds none either: the room is a plain TMJ map, so its
+    // areas open. A file can still be written later, so an occupied room keeps looking, without making anyone wait.
+    private bareByDesign = false;
+
+    private selectTmj(mapUrl: string): void {
+        if (mapUrl === this._mapUrl) return;
+        this._mapUrl = mapUrl;
+        this.resetMapCaches();
+    }
+
+    private wamRecovery?: Promise<void>;
+    private wamRetryTimer?: ReturnType<typeof setTimeout>;
+    private mapSelection = 0;
+    private selectingMap = false;
+
+    public recoverWamIfMissing(): Promise<void> | undefined {
+        if (!this.mayHaveMissingWam() || this.bareByDesign) return;
+        return this.startWamRecovery();
+    }
+
+    private startWamRecovery(): Promise<void> {
+        this.wamRecovery ??= this.recoverWam().finally(() => {
+            this.wamRecovery = undefined;
+        });
+        return this.wamRecovery;
+    }
+
+    // Lookups can create a room long before its first resident joins. Keep one retry loop only
+    // while occupied. After the initial 90 seconds, check every two minutes plus on demand.
+    private updateWamRetry(attempt = 0): void {
+        if (!this.mayHaveMissingWam() || (this.users.size === 0 && this.admins.size === 0)) {
+            if (this.wamRetryTimer !== undefined) clearTimeout(this.wamRetryTimer);
+            this.wamRetryTimer = undefined;
+            return;
+        }
+        if (this.wamRetryTimer !== undefined) return;
+        const timer = setTimeout(
+            () => {
+                void this.startWamRecovery()
+                    .catch((error) => console.warn("Could not restore the room's WAM", error))
+                    .finally(() => {
+                        // Still closed after the first 90 seconds: someone has to hear about it.
+                        if (attempt === 5 && this.mayHaveMissingWam() && !this.bareByDesign) {
+                            Sentry.captureMessage("A room has no WAM address: its restricted areas stay closed", {
+                                level: "error",
+                                extra: { roomUrl: this._roomUrl },
+                            });
+                        }
+                        // The room may have emptied and been occupied again while the read ran.
+                        if (this.wamRetryTimer !== timer) return;
+                        this.wamRetryTimer = undefined;
+                        this.updateWamRetry(attempt + 1);
+                    });
+            },
+            this.bareByDesign || attempt >= 6 ? 120000 : Math.min(2000 * 2 ** attempt, 30000)
+        );
+        this.wamRetryTimer = timer;
+        timer.unref?.();
+    }
+
+    private async recoverWam(): Promise<void> {
+        if (this.selectingMap) return;
+        const selection = this.mapSelection;
+        let details = await GameRoom.getMapDetails(this._roomUrl, AbortSignal.timeout(10000));
+        // An answer without a WAM can be a storage failure, or a room that has none. It is the second only if
+        // map-storage holds no file for it and Orbit still gives none when asked again.
+        if (!details.wamUrl && (await storageHasNoWam(this._roomUrl))) {
+            details = await GameRoom.getMapDetails(this._roomUrl, AbortSignal.timeout(10000));
+            if (selection === this.mapSelection && !details.wamUrl && details.group === this._roomGroup) {
+                if (this.bareByDesign) return;
+                this.bareByDesign = true;
+                this.updateWamRetry();
+                await this.sendMegaphoneSettingsToUsers();
+                return;
+            }
+        }
+        const { wamUrl } = details;
+        if (selection !== this.mapSelection || !wamUrl || details.group !== this._roomGroup) return;
+
+        const wasBare = this.bareByDesign;
+        // There is a file after all: the areas stay closed until its rules are read.
+        this.bareByDesign = false;
+        try {
+            await this.applyRecoveredWam(wamUrl, details.editable ?? false, selection);
+        } finally {
+            if (wasBare && !this._wamUrl) await this.sendMegaphoneSettingsToUsers();
+        }
+    }
+
+    private async applyRecoveredWam(wamUrl: string, editable: boolean, selection: number): Promise<void> {
+        const wam = await mapFetcher.fetchWamFile(wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
+        if (selection !== this.mapSelection) return;
+        // A replacement can clear the command queue while an editor still serves an old WAM.
+        // Require positive confirmation of the durable copy, since old servers ignore the digest.
+        const digest = createHash("sha256").update(JSON.stringify(wam)).digest("hex");
+        const metadata = new Metadata();
+        metadata.set("x-wam-sha256", digest);
+        const synced = await new Promise<boolean>((resolve, reject) => {
+            let verified = false;
+            const call = getMapStorageClient().handleUpdateMapToNewestMessage(
+                { mapKey: wamUrl, updateMapToNewestMessage: { commandId: wam.lastCommandId } },
+                metadata,
+                { deadline: Date.now() + 3000 },
+                (error, result) => {
+                    if (error) reject(error);
+                    else resolve(verified && result.editMapCommands.length === 0);
+                }
+            );
+            call.once("metadata", (reply: Metadata) => {
+                const confirmation = reply.get("x-wam-verified-sha256");
+                verified = confirmation.length === 1 && confirmation[0] === digest;
+            });
+        });
+        if (!synced || selection !== this.mapSelection) return;
+        // Check the editor again after sync.
+        const current = await this.fetchConfirmedWam(wamUrl);
+        if (selection !== this.mapSelection || !isDeepStrictEqual(wam, current)) return;
+        const mapUrl = new URL(wam.mapUrl, wamUrl).toString();
+        this.areaOccupancy.setAreas(areasOf(wam), this.users.values());
+        if (mapUrl !== this._mapUrl) {
+            this.selectTmj(mapUrl);
+        } else if (this.mapPromise) {
+            // Keep live variables on a healthy map. A failed or still failing TMJ read also
+            // cached a manager without map rules, and a failed moderator lookup.
+            const previous = this.mapPromise;
+            void previous.catch(() => {
+                if (this.mapPromise === previous) this.resetMapCaches();
+            });
+        }
+        this.jitsiModeratorTagFinderPromise = undefined;
+        this._wamUrl = wamUrl;
+        this.updateWamRetry();
+        this.editable = editable;
+        // Publish the confirmed copy itself: another read could reach an older copy elsewhere.
+        const publishing = this.reloadWamRules(wam, false, selection);
+        const published = this.wamPromise;
+        await publishing;
+        const settingsVersion = this.wamSettingsVersion;
+        const edits = this.settingsEdits;
+        // A write that landed before the room had its WAM address sent it no upload notice.
+        try {
+            const latest = await this.fetchConfirmedWam(wamUrl);
+            // Settings changed during that read, so it can be older than the room: read again.
+            // The room's own edit holds: the other instance's file may not have it yet.
+            if (settingsVersion !== this.wamSettingsVersion) {
+                await this.reloadWamRules(undefined, edits !== this.settingsEdits, selection);
+            } else if (!isDeepStrictEqual(latest, wam)) {
+                // Published only if nothing else was read meanwhile: otherwise it can be the older of the two.
+                const unread = this.wamPromise !== published;
+                await this.reloadWamRules(unread ? undefined : latest, false, selection);
+            }
+        } catch (e) {
+            console.warn(`Could not look for later changes to the WAM of ${this._roomUrl}`, e);
+        }
+        this.sendRefreshRoomMessageToUsers();
+    }
+
+    // A fresh address each time: no cache answers it, and map-storage compares its copy with the file first.
+    private fetchConfirmedWam(wamUrl: string): Promise<WAMFileFormat> {
+        const url = new URL(wamUrl);
+        url.searchParams.append("_wamRetry", randomUUID());
+        return mapFetcher.fetchWamFile(url.href, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
+    }
+
+    private wamSettingsVersion = 0;
+    // Broadcast settings changed by people in this room, as opposed to a file replaced under it.
+    private settingsEdits = 0;
+    // A reload still owes the broadcast settings: the first read begun since then applies them.
+    private settingsToRead: { settingsVersion: number; from: number } | undefined;
+    // It owes the TMJ too, which a replaced file can change.
+    private tmjToRead: { selection: number; from: number } | undefined;
+
+    // The TMJ comes from the same copy as the rules. A map switch made here since the reload began is newer than it.
+    private selectTmjOf(wam: WAMFileFormat, selection: number): void {
+        if (selection !== this.mapSelection || !this._wamUrl) return;
+        this.selectTmj(new URL(wam.mapUrl, this._wamUrl).toString());
+    }
+
+    // Replacements of the file announced to this room, and the latest one people were asked to reload for.
+    // Nobody is asked while map-storage may still serve the copy from before a replacement.
+    private replacements = 0;
+    private reloadAsked = 0;
+
+    /**
+     * Another writer replaced the file: its rules are read again, and the people here are owed a reload.
+     * Returns the number of this replacement, for askOwedReload.
+     */
+    public reloadReplacedWam(): number {
+        this.replacements += 1;
+        void this.reloadWamRules();
+        return this.replacements;
+    }
+
+    /**
+     * Once map-storage has let go of its old copy, or the new file has been read back from it. A later replacement
+     * stays owed: a read begun for it covers the earlier ones, an answer about an earlier one does not cover it.
+     */
+    public askOwedReload(replacement = this.replacements): void {
+        if (replacement <= this.reloadAsked) return;
+        this.reloadAsked = replacement;
+        this.sendRefreshRoomMessageToUsers();
+    }
+
+    /** The file was replaced outside this room's own edits: read its rules again, or take them from `confirmed`. */
+    public async reloadWamRules(
+        confirmed?: WAMFileFormat,
+        keepSettings = false,
+        selection = this.mapSelection
+    ): Promise<void> {
+        this.wamPromise = confirmed && Promise.resolve(confirmed);
+        this.confirmWamFrom = confirmed ? undefined : this.wamVersion + 1;
+        if (confirmed) {
+            this.lastGoodWam = confirmed;
+            this.lastGoodWamVersion = ++this.wamVersion;
+            this.tmjToRead = undefined;
+            this.selectTmjOf(confirmed, selection);
+        } else {
+            this.tmjToRead = { selection, from: this.wamVersion + 1 };
+        }
+        this.jitsiModeratorTagFinderPromise = undefined;
+        // A newer reload, or a settings edit made in this room, wins over this read. A reload that keeps the
+        // settings leaves alone whatever an earlier one still owes.
+        if (!keepSettings) {
+            const settingsVersion = ++this.wamSettingsVersion;
+            this.settingsToRead = confirmed ? undefined : { settingsVersion, from: this.wamVersion + 1 };
+            if (confirmed) this._wamSettings = confirmed.settings ?? {};
+        }
+        try {
+            await this.getWam();
+        } catch (e) {
+            console.warn(`Could not read the broadcast settings of ${this._roomUrl}`, e);
+        }
+        await Promise.all([this.sendMegaphoneSettingsToUsers(), this.refreshAreaOccupancy()]);
+    }
+
     public getUsers(): Map<number, User> {
         return this.users;
     }
@@ -288,6 +574,7 @@ export class GameRoom implements BrothersFinder {
         );
 
         this.users.set(user.id, user);
+        this.updateWamRetry();
         let set = this.usersByUuid.get(user.uuid);
         if (set === undefined) {
             set = new Set<User>();
@@ -330,6 +617,7 @@ export class GameRoom implements BrothersFinder {
         }
 
         this.users.delete(user.id);
+        this.updateWamRetry();
         this.areaOccupancy.userLeft(user);
 
         const set = this.usersByUuid.get(user.uuid);
@@ -746,6 +1034,7 @@ export class GameRoom implements BrothersFinder {
 
     public adminJoin(admin: Admin): void {
         this.admins.add(admin);
+        this.updateWamRetry();
 
         // Let's send all connected users
         for (const user of this.users.values()) {
@@ -755,26 +1044,31 @@ export class GameRoom implements BrothersFinder {
 
     public adminLeave(admin: Admin): void {
         this.admins.delete(admin);
+        this.updateWamRetry();
     }
 
     public async incrementVersion(): Promise<number> {
-        // Let's check if the mapUrl has changed
-        const mapDetails = await GameRoom.getMapDetails(this._roomUrl);
-        const mapUrl = await mapFetcher.getMapUrl(
-            mapDetails.mapUrl,
-            mapDetails.wamUrl,
-            INTERNAL_MAP_STORAGE_URL,
-            PUBLIC_MAP_STORAGE_PREFIX
-        );
-        if (this._mapUrl !== mapUrl) {
-            this._mapUrl = mapUrl;
-            this.mapPromise = undefined;
-            // Reset the variable manager
-            this.variableManagerPromise = undefined;
+        // Invalidate pending recovery before either read. Only the newest selection may publish
+        // its result or allow recovery again, including when two refresh requests overlap.
+        const selection = ++this.mapSelection;
+        this.selectingMap = true;
+        try {
+            const mapDetails = await GameRoom.getMapDetails(this._roomUrl, AbortSignal.timeout(10000));
+            const mapUrl = await mapFetcher.getMapUrl(
+                mapDetails.mapUrl,
+                mapDetails.wamUrl,
+                INTERNAL_MAP_STORAGE_URL,
+                PUBLIC_MAP_STORAGE_PREFIX
+            );
+            if (selection !== this.mapSelection) return this.versionNumber;
+            if (this._mapUrl !== mapUrl) {
+                this._mapUrl = mapUrl;
+                this.resetMapCaches();
+            }
+            return ++this.versionNumber;
+        } finally {
+            if (selection === this.mapSelection) this.selectingMap = false;
         }
-
-        this.versionNumber++;
-        return this.versionNumber;
     }
 
     public emitEmoteEvent(user: User, emoteEventMessage: EmoteEventMessage) {
@@ -834,7 +1128,7 @@ export class GameRoom implements BrothersFinder {
      * Connects to the admin server to fetch map details.
      * If there is no admin server, the map details are generated by analysing the map URL (that must be in the form: /_/instance/map_url)
      */
-    private static async getMapDetails(roomUrl: string): Promise<MapDetailsData> {
+    private static async getMapDetails(roomUrl: string, signal?: AbortSignal): Promise<MapDetailsData> {
         if (!ADMIN_API_URL) {
             const roomUrlObj = new URL(roomUrl);
 
@@ -871,7 +1165,7 @@ export class GameRoom implements BrothersFinder {
             };
         }
 
-        const result = isMapDetailsData.safeParse(await adminApi.fetchMapDetails(roomUrl));
+        const result = isMapDetailsData.safeParse(await adminApi.fetchMapDetails(roomUrl, signal));
 
         if (result.success) {
             return result.data;
@@ -887,6 +1181,13 @@ export class GameRoom implements BrothersFinder {
     }
 
     private mapPromise: Promise<ITiledMap> | undefined;
+
+    private resetMapCaches(): void {
+        this.mapPromise = undefined;
+        this.variableManagerPromise = undefined;
+        this.bbbModeratorTagFinderPromise = undefined;
+        this.jitsiModeratorTagFinderPromise = undefined;
+    }
 
     /**
      * Returns a promise to the map file.
@@ -913,6 +1214,9 @@ export class GameRoom implements BrothersFinder {
     private lastGoodWam: WAMFileFormat | undefined;
     private wamVersion = 0;
     private lastGoodWamVersion = 0;
+    // Set by a reload that brought no confirmed copy: until a confirmed read succeeds, the ordinary address could
+    // still serve what was replaced.
+    private confirmWamFrom: number | undefined;
 
     /**
      * Returns a promise to the WAM file.
@@ -923,25 +1227,43 @@ export class GameRoom implements BrothersFinder {
         if (!this._wamUrl) return Promise.resolve(undefined);
         if (!this.wamPromise) {
             const version = ++this.wamVersion;
-            const promise: Promise<WAMFileFormat> = mapFetcher
-                .fetchWamFile(this._wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX)
-                .then(
-                    (wam) => {
-                        // An older read that finishes after a newer one must not replace what the newer one found
-                        if (version >= this.lastGoodWamVersion) {
-                            this.lastGoodWam = wam;
-                            this.lastGoodWamVersion = version;
-                        }
-                        return wam;
-                    },
-                    (e) => {
-                        // Do not keep a failed read: the next question reads the map again
-                        if (this.wamPromise === promise) {
-                            this.wamPromise = undefined;
-                        }
-                        throw e;
+            const confirm = this.confirmWamFrom !== undefined;
+            const read = confirm
+                ? this.fetchConfirmedWam(this._wamUrl)
+                : mapFetcher.fetchWamFile(this._wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
+            const promise: Promise<WAMFileFormat> = read.then(
+                (wam) => {
+                    if (confirm && this.confirmWamFrom !== undefined && version >= this.confirmWamFrom) {
+                        this.confirmWamFrom = undefined;
+                        // "Max people" and locks were last counted from the file that was replaced.
+                        void this.refreshAreaOccupancy();
+                        this.askOwedReload();
                     }
-                );
+                    // An older read that finishes after a newer one must not replace what the newer one found
+                    if (version >= this.lastGoodWamVersion) {
+                        this.lastGoodWam = wam;
+                        this.lastGoodWamVersion = version;
+                    }
+                    if (this.settingsToRead && version >= this.settingsToRead.from) {
+                        if (this.settingsToRead.settingsVersion === this.wamSettingsVersion) {
+                            this._wamSettings = wam.settings ?? {};
+                        }
+                        this.settingsToRead = undefined;
+                    }
+                    if (this.tmjToRead && version >= this.tmjToRead.from) {
+                        this.selectTmjOf(wam, this.tmjToRead.selection);
+                        this.tmjToRead = undefined;
+                    }
+                    return wam;
+                },
+                (e) => {
+                    // Do not keep a failed read: the next question reads the map again
+                    if (this.wamPromise === promise) {
+                        this.wamPromise = undefined;
+                    }
+                    throw e;
+                }
+            );
             this.wamPromise = promise;
         }
         return this.wamPromise;
@@ -1281,6 +1603,8 @@ export class GameRoom implements BrothersFinder {
                                 const update =
                                     editMapCommandMessage.editMapMessage.message.updateWAMSettingsMessage.message
                                         .updateMegaphoneSettingMessage;
+                                this.wamSettingsVersion++;
+                                this.settingsEdits++;
                                 this._wamSettings.megaphone = {
                                     enabled: update.enabled,
                                     title: update.title,
@@ -1470,6 +1794,11 @@ export class GameRoom implements BrothersFinder {
             attendeeCameraAreaSpaces: attendeeCameraAreaSpaces(wam, this._roomUrl),
             areaSpacesUnknown: false,
         });
+        // Even the first join can precede Orbit returning a WAM address. Recovery sends everyone
+        // the actual restrictions once the file is synchronized.
+        if (this.mayHaveMissingWam() && !this.bareByDesign && !bypassesAreaSpaceRights(user)) {
+            return { ...compute(undefined), areaSpacesUnknown: true };
+        }
         try {
             const wam = await this.getWam();
             this.areaPolicyRetries = 0;
@@ -1477,19 +1806,21 @@ export class GameRoom implements BrothersFinder {
         } catch (e) {
             console.warn(`Could not read the areas of ${this._roomUrl} to check who may join them`, e);
         }
-        if (this.lastGoodWam !== undefined) {
+        // After a replacement that has not been read yet, the earlier rules are known to be out of date.
+        if (this.lastGoodWam !== undefined && this.confirmWamFrom === undefined) {
             try {
                 return compute(this.lastGoodWam);
             } catch (e) {
                 console.warn(`Could not apply the earlier areas of ${this._roomUrl} either`, e);
             }
         }
+        // Asked for everyone: editors alone in a room still wait for its broadcast settings and Stage cameras.
+        this.scheduleAreaPolicyRetry();
         if (bypassesAreaSpaceRights(user)) {
             // Nothing in the map changes where they may go, so a map that cannot be read changes nothing for them
             // (only showing a camera on a Stage waits until the map says which Stages allow it)
             return compute(undefined);
         }
-        this.scheduleAreaPolicyRetry();
         return {
             refusedAreaSpaces: [],
             listenOnlyAreaSpaces: [],
@@ -1500,14 +1831,21 @@ export class GameRoom implements BrothersFinder {
 
     private areaPolicyRetryTimer: ReturnType<typeof setTimeout> | undefined;
     private areaPolicyRetries = 0;
-    private areaPolicyVersion = 0;
+    private _areaPolicyVersion = 0;
+
+    /** Goes up each time everyone is about to be told the area rules again. */
+    get areaPolicyVersion(): number {
+        return this._areaPolicyVersion;
+    }
 
     /** Asks again, a few times with growing pauses, so people refused for lack of an answer are told once there is one. */
     private scheduleAreaPolicyRetry(): void {
-        if (this.areaPolicyRetryTimer !== undefined || this.areaPolicyRetries >= 6) {
+        // A replacement still unread is asked for until it is read, more slowly after the first tries.
+        const replaced = this.confirmWamFrom !== undefined;
+        if (this.areaPolicyRetryTimer !== undefined || (this.areaPolicyRetries >= 6 && !replaced)) {
             return;
         }
-        const delay = Math.min(2000 * 2 ** this.areaPolicyRetries, 30000);
+        const delay = this.areaPolicyRetries >= 6 ? 120000 : Math.min(2000 * 2 ** this.areaPolicyRetries, 30000);
         this.areaPolicyRetries++;
         this.areaPolicyRetryTimer = setTimeout(() => {
             this.areaPolicyRetryTimer = undefined;
@@ -1538,14 +1876,14 @@ export class GameRoom implements BrothersFinder {
      * to and which they may go live on, and which meeting rooms they may not join (the pusher does not know the
      * room's group, settings or areas, so the back tells them).
      */
-    private async sendMegaphoneSettingsToUsers(): Promise<void> {
+    public async sendMegaphoneSettingsToUsers(): Promise<void> {
         // Two refreshes can overlap (two area edits in a row). Only the newest one tells the users, so an older read
         // that finishes late never puts an earlier rule back.
-        const version = ++this.areaPolicyVersion;
+        const version = ++this._areaPolicyVersion;
         await Promise.all(
             [...this.getUsers().values()].map(async (user) => {
                 const policy = await this.getAreaSpacePolicyFor(user);
-                if (version !== this.areaPolicyVersion) {
+                if (version !== this._areaPolicyVersion) {
                     return;
                 }
                 user.socket.write({

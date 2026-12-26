@@ -261,6 +261,7 @@ services:
       - "traefik.http.services.back.loadbalancer.server.port=8080"
 
   map-storage:
+    stop_grace_period: 90s
     image: thecodingmachine/nodejs:v2-22-bullseye
     command: npm run start:dev
     #command: npm run profile
