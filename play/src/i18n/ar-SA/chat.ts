@@ -983,6 +983,8 @@ const chat: DeepPartial<Translation["chat"]> = {
             notReady: "تعذّر تجهيز الحاسوب. لم يتغيّر شيء عليه. حاول مرة أخرى.",
             takeOverShared:
                 "يعمل {name} على أكثر من مهمة واحدة على هذا الحاسوب. يمكنك تولّي التحكم عندما تبقى مهمة واحدة، أو أوقف المهام الأخرى مؤقتًا أولًا.",
+            screenExpand: "توسيع",
+            screenRestore: "استعادة",
         },
         memory: {
             close: "إغلاق",
