@@ -46,6 +46,9 @@ export function isImageUrl(url: string): boolean {
  */
 export function getSaveableFiles(type: ChatMessageType, content: ChatMessageContent): SaveableFile[] {
     if (!MEDIA_TYPES.has(type)) return [];
+    if (content.deferred && content.url === undefined) {
+        return [{ url: content.deferred.address, name: content.filename ?? content.body }];
+    }
     const files: SaveableFile[] = [];
     // A URL listed twice is saved once. Names stay paired by position in the full list, as the gallery shows them.
     [content.url, ...(content.urls ?? [])].forEach((url, index, all) => {
