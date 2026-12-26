@@ -92,7 +92,8 @@ export class MapListService {
     private retryTimer?: ReturnType<typeof setTimeout>;
     private draining = false;
     // Rooms whose file is being written: listing them comes after, which a process stopped first never does.
-    private readonly writing = new Map<Promise<unknown>, { domain: string; path: string }>();
+    // One entry for each call: several rooms can wait on one promise, as a ZIP's do.
+    private readonly writing = new Set<{ domain: string; path: string; done: Promise<unknown> }>();
     // Kept short, as every wait of a shutdown: a write still pending after it is only noted in the list.
     private static readonly WRITE_WAIT_MS = 2_000;
 
@@ -262,8 +263,9 @@ export class MapListService {
     /** For a change to one room's file made on request, from before the write until its entry is queued. */
     public whileWriting<T>(domain: string, wamFilePath: string, write: () => Promise<T>): Promise<T> {
         const running = write();
-        this.writing.set(running, { domain, path: wamFilePath.replace(/^\//, "") });
-        const forget = () => this.writing.delete(running);
+        const entry = { domain, path: wamFilePath.replace(/^\//, ""), done: running };
+        this.writing.add(entry);
+        const forget = () => this.writing.delete(entry);
         running.then(forget, forget);
         return running;
     }
@@ -283,7 +285,7 @@ export class MapListService {
     }
 
     private noteWrites(): Promise<unknown> {
-        return Promise.all([...this.writing.values()].map(({ domain, path }) => this.noteOrDiscard(domain, [path])));
+        return Promise.all([...this.writing].map(({ domain, path }) => this.noteOrDiscard(domain, [path])));
     }
 
     /** Called once HTTP and gRPC have stopped accepting work, including edits that queued a refresh. */
@@ -298,7 +300,7 @@ export class MapListService {
             await this.noteWrites();
             let timer: ReturnType<typeof setTimeout> | undefined;
             await Promise.race([
-                Promise.allSettled(this.writing.keys()),
+                Promise.allSettled([...this.writing].map(({ done }) => done)),
                 new Promise<void>((resolve) => {
                     timer = setTimeout(resolve, MapListService.WRITE_WAIT_MS);
                 }),

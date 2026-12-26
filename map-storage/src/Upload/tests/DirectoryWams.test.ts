@@ -216,6 +216,41 @@ describe("folder changes and unsaved edits", () => {
         expect(writing).toBe(0);
     });
 
+    it("notes every room of a ZIP when map-storage stops before listing them", async () => {
+        let list!: () => void;
+        const listing = new Promise<void>((resolve) => {
+            list = resolve;
+        });
+        let reached!: () => void;
+        const inside = new Promise<void>((resolve) => {
+            reached = resolve;
+        });
+        vi.spyOn(mapList, "generateCacheFile").mockImplementation(() => {
+            reached();
+            return listing;
+        });
+        const chunks: Buffer[] = [];
+        const archive = archiver("zip");
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        const finished = once(archive, "end");
+        archive.append(blank, { name: "one.wam" });
+        archive.append(blank, { name: "two.wam" });
+        await archive.finalize();
+        await finished;
+        const body = new FormData();
+        body.append("directory", "rooms/a");
+        body.append("file", new Blob([Buffer.concat(chunks)]), "rooms.zip");
+        const upload = fetch(url + "/upload", { method: "POST", body });
+        await inside;
+
+        await mapList.drain();
+
+        const noted = JSON.parse(await disk.readFileAsString("__cache.json")) as { unrepaired?: string[] };
+        expect(noted.unrepaired?.sort()).toEqual(["rooms/a/one.wam", "rooms/a/two.wam"]);
+        list();
+        expect((await upload).status).toBe(200);
+    });
+
     it("says which recovery copies a ZIP left unchanged, and only those", async () => {
         const [different, same, missing] = ["0", "1", "2"].map(
             (hash) => `rooms/a/<b>.wam.unsaved-${hash.repeat(64)}.bak`
