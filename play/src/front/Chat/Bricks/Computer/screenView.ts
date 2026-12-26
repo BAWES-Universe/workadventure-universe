@@ -24,10 +24,13 @@ export const MAX_ZOOM = 4;
 
 export const FIT: ScreenViewState = { zoom: 1, x: 0, y: 0 };
 
-/** The scale at which the whole screen fits the space. */
-export function fitScale(screen: Size, space: Size): number {
+/**
+ * The scale at which the whole screen fits the space. `byWidth`: only the width is fitted (a phone page keeps its size when
+ * the phone's keyboard takes half the room, and what is then out of view is moved to).
+ */
+export function fitScale(screen: Size, space: Size, byWidth = false): number {
     if (screen.width <= 0 || screen.height <= 0 || space.width <= 0 || space.height <= 0) return 0;
-    return Math.min(space.width / screen.width, space.height / screen.height);
+    return byWidth ? space.width / screen.width : Math.min(space.width / screen.width, space.height / screen.height);
 }
 
 export interface Placed {
@@ -39,8 +42,8 @@ export interface Placed {
     y: number;
 }
 
-export function place(view: ScreenViewState, screen: Size, space: Size): Placed {
-    const scale = fitScale(screen, space) * view.zoom;
+export function place(view: ScreenViewState, screen: Size, space: Size, byWidth = false): Placed {
+    const scale = fitScale(screen, space, byWidth) * view.zoom;
     const picture = { width: screen.width * scale, height: screen.height * scale };
     const box = { width: space.width, height: Math.min(space.height, picture.height) };
     return {
@@ -58,9 +61,10 @@ export function zoomAt(
     at: { x: number; y: number },
     screen: Size,
     space: Size,
-    by: { x: number; y: number } = { x: 0, y: 0 }
+    by: { x: number; y: number } = { x: 0, y: 0 },
+    byWidth = false
 ): ScreenViewState {
-    const before = place(view, screen, space);
+    const before = place(view, screen, space, byWidth);
     const next = clamp(zoom, 1, MAX_ZOOM);
     if (next === 1) return FIT;
     const ratio = next / view.zoom;
@@ -69,14 +73,22 @@ export function zoomAt(
         x: at.x - (at.x - before.x) * ratio + by.x,
         y: at.y - (at.y - before.y) * ratio + by.y,
     };
-    const after = place(moved, screen, space);
+    const after = place(moved, screen, space, byWidth);
     return { zoom: next, x: after.x, y: after.y };
 }
 
-export function panBy(view: ScreenViewState, dx: number, dy: number, screen: Size, space: Size): ScreenViewState {
-    if (view.zoom === 1) return view;
-    const now = place(view, screen, space);
-    const moved = place({ zoom: view.zoom, x: now.x + dx, y: now.y + dy }, screen, space);
+export function panBy(
+    view: ScreenViewState,
+    dx: number,
+    dy: number,
+    screen: Size,
+    space: Size,
+    byWidth = false
+): ScreenViewState {
+    // Fitted whole there is nowhere to move to; fitted by width there can be more below
+    if (view.zoom === 1 && !byWidth) return view;
+    const now = place(view, screen, space, byWidth);
+    const moved = place({ zoom: view.zoom, x: now.x + dx, y: now.y + dy }, screen, space, byWidth);
     return { zoom: view.zoom, x: moved.x, y: moved.y };
 }
 
@@ -94,6 +106,41 @@ export function visibleShare(placed: Placed): { left: number; top: number; width
 
 /** "2.4" for the chip: one decimal, and no ".0". */
 export const zoomText = (zoom: number): string => String(Math.round(zoom * 10) / 10);
+
+/** A part of the computer's screen, in its own pixels: the phone page is drawn in one (items 26 and 27). */
+export interface Region extends Size {
+    x: number;
+    y: number;
+}
+
+/**
+ * Where the whole drawn screen goes so that its `region` sits where `placed` put the picture (`placed` having been worked
+ * out for the region's size), and what of it is cut away, in the drawn screen's own pixels. No region: the picture is the screen.
+ */
+export function canvasFor(
+    placed: Placed,
+    screen: Size,
+    region: Region | null
+): { width: number; height: number; x: number; y: number; cut: [number, number, number, number] | null } {
+    if (!region || region.width <= 0 || placed.picture.width <= 0)
+        return { ...placed.picture, x: placed.x, y: placed.y, cut: null };
+    const scale = placed.picture.width / region.width;
+    const width = screen.width * scale;
+    const height = screen.height * scale;
+    return {
+        width,
+        height,
+        x: placed.x - region.x * scale,
+        y: placed.y - region.y * scale,
+        // Top, right, bottom, left
+        cut: [
+            region.y * scale,
+            Math.max(0, width - (region.x + region.width) * scale),
+            Math.max(0, height - (region.y + region.height) * scale),
+            region.x * scale,
+        ],
+    };
+}
 
 function clamp(value: number, low: number, high: number): number {
     return Math.min(high, Math.max(low, value));

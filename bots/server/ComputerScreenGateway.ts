@@ -34,7 +34,8 @@ export type ScreenMode = 'watch' | 'input';
 /** What the gateway needs of Orbit: the calls of /api/computer/screen. `socket` names an input socket, so Orbit can end its lease when it says it is closed. */
 export interface ScreenOrbit {
     open(ticket: string, socket?: string): Promise<{ ok: true; upstream: string; mode: ScreenMode; checkEveryMs: number; maxMs: number } | { ok: false; reason: string }>;
-    check(ticket: string, socket?: string): Promise<{ ok: true; mode: ScreenMode } | { ok: false; reason: string }>;
+    /** `used`: the person typed, clicked or pointed on this input socket since it was last asked about (what an idle limit counts from). */
+    check(ticket: string, socket?: string, used?: boolean): Promise<{ ok: true; mode: ScreenMode } | { ok: false; reason: string }>;
     /** An open watch socket takes the keyboard (the person's input ticket, and the watch ticket the socket was opened with). */
     switch(ticket: string, from: string, socket: string): Promise<{ ok: true } | { ok: false; reason: string }>;
     /** The named input socket sent nothing more, and what it sent has arrived. */
@@ -61,8 +62,8 @@ export function screenOrbitFor(admin: { computerScreenCall(step: 'open' | 'check
             }
             return { ok: false, reason: typeof data.reason === 'string' ? data.reason : 'refused' };
         },
-        async check(ticket, socket) {
-            const { status, data } = await admin.computerScreenCall('check', { ticket, ...(socket ? { socket } : {}) });
+        async check(ticket, socket, used) {
+            const { status, data } = await admin.computerScreenCall('check', { ticket, ...(socket ? { socket } : {}), ...(used ? { used: true } : {}) });
             if (status !== 200) throw new Error(`Orbit answered the screen check with ${status}`);
             return data.ok === true ? { ok: true, mode: data.mode === 'input' ? 'input' : 'watch' } : { ok: false, reason: typeof data.reason === 'string' ? data.reason : 'refused' };
         },
@@ -476,7 +477,10 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         // What the machine was last sent as pressed (keys by their code, and the pointer's buttons and place): a hand back lets all of it go, so nothing stays down while the screen goes on watching
         const keysDown = new Map<string, Buffer>();
         let pointerDown: Buffer | null = null;
+        // A key or a pointer of the person's went on to the machine since Orbit was last asked: that it happened is all that is told, never what
+        let used = false;
         const noteSent = (part: Buffer) => {
+            if (part[0] !== 251 && part[0] !== 6 && isInputMessage(part)) used = true;
             if (part[0] === 4 && part.length === 8) {
                 if (part[1] !== 0) keysDown.set(part.subarray(4, 8).toString('hex'), Buffer.from(part));
                 else keysDown.delete(part.subarray(4, 8).toString('hex'));
@@ -765,8 +769,10 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             if (!held) return;
             const asked = Date.now();
             checkingKey = key;
+            const usedSince = sentMode === 'input' && used;
+            used = false;
             const mine: Promise<void> = (checking = options.orbit
-                .check(held, id ?? undefined)
+                .check(held, id ?? undefined, ...(usedSince ? [true] : []))
                 .then((answer) => {
                     // What this was asked about is over (it was handed back, or the keyboard was taken, while Orbit was asked): its answer is not for what the socket is now
                     if (over || mode !== sentMode || grantId !== id || shifts !== shiftsThen) return;

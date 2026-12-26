@@ -7,6 +7,7 @@
     import LL from "../../../../i18n/i18n-svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import {
+        brickComputerAction,
         brickComputerJobAction,
         brickComputers,
         dismissComputerNotice,
@@ -14,12 +15,17 @@
         pendingJobCalls,
     } from "./BrickComputerStore";
     import { barJob, barState, canWatch, holdsComputer, inLine, noticeToTell, sentenceStart } from "./BrickComputer";
-    import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
+    import { brickScreenStore, openBrickScreen, type BrickRef } from "./BrickScreenStore";
+    import BrickScreenView from "./BrickScreenView.svelte";
+    import { isHandheld } from "./screenDevice";
     import { refusalWords, stepLine, waitingWhat } from "./ComputerJobWords";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
     import { IconChevronRight, IconDeviceDesktop } from "@wa-icons";
 
     export let brick: BrickRef;
+
+    // On a phone, a computer that is waiting for the person is a card with its screen in it (picture b-chat)
+    const handheld = isHandheld();
 
     $: view = $brickComputers.get(brick.id);
     $: state = barState(view);
@@ -48,6 +54,10 @@
     $: line =
         restarting && job
             ? $LL.chat.brick.computer.restartingBar({ job: job.title || step })
+            : state === "browsing"
+            ? job?.control === "person"
+                ? $LL.chat.brick.browser.barUsing()
+                : $LL.chat.brick.browser.barOpening()
             : state === "waking"
             ? $LL.chat.brick.computer.wakingUp()
             : state === "waiting"
@@ -68,7 +78,7 @@
     $: fullLine =
         comesBack && (state === "working" || state === "waiting")
             ? $LL.chat.brick.computer.barNext({ line, title: comesBack.title || $LL.chat.brick.computer.untitledJob() })
-            : queued > 0 && (state === "working" || state === "waiting")
+            : queued > 0 && (state === "working" || state === "waiting" || state === "browsing")
             ? $LL.chat.brick.computer.barJobsWaiting({
                   line,
                   queued: $LL.chat.brick.computer.barQueued({ count: queued }),
@@ -108,6 +118,26 @@
         });
     }
 
+    // Their own open browser is given back rather than stopped; jobs waiting behind it then start
+    let handingBack = false;
+    function handBack() {
+        if (handingBack) return;
+        handingBack = true;
+        brickComputerAction(brick.id, "hand-back")
+            .then((ok) => {
+                if (!ok) warningMessageStore.addWarningMessage($LL.chat.brick.computer.failed());
+            })
+            .catch((error) => console.error(error))
+            .finally(() => {
+                handingBack = false;
+            });
+    }
+
+    $: card = handheld && state === "waiting" && canWatch(view) && !restarting;
+    // Its little picture is let go while the screen itself is open over the chat
+    $: preview = card && !$brickScreenStore;
+    /** What the card is about: the site Brick named, or the job. */
+    $: cardTitle = job?.ready?.where || job?.title || $LL.chat.brick.computer.machine({ name: brick.name });
     $: resuming = !!pausedJob && ($pendingJobCalls.get(brick.id)?.has(pausedJob.id) ?? false);
     function resume() {
         if (!pausedJob || resuming) return;
@@ -120,7 +150,37 @@
     }
 </script>
 
-{#if state}
+{#if state && card}
+    <div class="cc" data-testid="brickComputerCard">
+        <div class="cc-pic" aria-hidden="true">
+            {#if preview}
+                {#key job?.id}
+                    <div class="cc-screen">
+                        <BrickScreenView brickId={brick.id} title={cardTitle} inControl={false} active />
+                    </div>
+                {/key}
+            {/if}
+        </div>
+        <div class="cc-row">
+            <button
+                type="button"
+                class="cc-tx"
+                aria-label={$LL.chat.brick.computer.jobsOpen({ name: brick.name })}
+                data-testid="brickComputerBarOpen"
+                on:click={() => openComputerJobs(brick)}
+                ><span class="cc-h">{cardTitle}</span><span class="cc-l"
+                    ><i />{$LL.chat.brick.computer.waitingForYou()}</span
+                ></button
+            >
+            <button
+                type="button"
+                class="cb-go"
+                data-testid="brickComputerBarWatch"
+                on:click={() => openBrickScreen({ ...brick, takeOver: true })}>{$LL.chat.brick.browser.open()}</button
+            >
+        </div>
+    </div>
+{:else if state}
     <div class="cb" data-testid="brickComputerBar">
         <span class="cb-ic"><IconDeviceDesktop font-size="24" /></span>
         <button
@@ -136,13 +196,23 @@
                 /></span
             ><span class="cb-l">{fullLine}</span></button
         >
-        <button
-            type="button"
-            class="cb-quiet"
-            disabled={busy || stopping}
-            data-testid="brickComputerBarStop"
-            on:click={stop}>{$LL.chat.brick.computer.stop()}</button
-        >
+        {#if state === "browsing"}
+            <button
+                type="button"
+                class="cb-quiet"
+                disabled={handingBack}
+                data-testid="brickComputerBarHandBack"
+                on:click={handBack}>{$LL.chat.brick.screenTouch.handBack()}</button
+            >
+        {:else}
+            <button
+                type="button"
+                class="cb-quiet"
+                disabled={busy || stopping}
+                data-testid="brickComputerBarStop"
+                on:click={stop}>{$LL.chat.brick.computer.stop()}</button
+            >
+        {/if}
         {#if state === "paused" && pausedJob}
             <button
                 type="button"
@@ -157,7 +227,11 @@
                 class="cb-go"
                 data-testid="brickComputerBarWatch"
                 on:click={() => openBrickScreen(brick)}
-                >{state === "waiting" ? $LL.chat.brick.computer.takeOver() : $LL.chat.brick.computer.watch()}</button
+                >{state === "browsing"
+                    ? $LL.chat.brick.browser.openScreen()
+                    : state === "waiting"
+                    ? $LL.chat.brick.computer.takeOver()
+                    : $LL.chat.brick.computer.watch()}</button
             >
         {/if}
     </div>
@@ -176,6 +250,67 @@
 {/if}
 
 <style>
+    .cc {
+        width: min(100% - 16px, 340px);
+        margin: 0 8px;
+        overflow: hidden;
+        border: 1px solid rgb(167 139 250 / 0.3);
+        border-radius: 20px;
+        background: #211d30;
+        color: #fff;
+    }
+    /* The top of the computer's screen, only to look at */
+    .cc-pic {
+        height: 150px;
+        overflow: hidden;
+        background: #0a0814;
+        pointer-events: none;
+    }
+    .cc-screen {
+        width: 100%;
+        aspect-ratio: 16 / 10;
+    }
+    .cc-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+    }
+    .cc-tx {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-align: start;
+        cursor: pointer;
+    }
+    .cc-h {
+        overflow: hidden;
+        font-size: 15px;
+        font-weight: 700;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .cc-l {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12.5px;
+        color: rgb(244 242 250 / 0.7);
+    }
+    .cc-l i {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #fbbf24;
+    }
     .cb {
         display: flex;
         align-items: center;
