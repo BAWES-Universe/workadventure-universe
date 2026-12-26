@@ -39,6 +39,7 @@
     import BrickGoalsGroup from "../../../Chat/Bricks/BrickGoalsGroup.svelte";
     import BrickMemoryGroup from "../../../Chat/Bricks/BrickMemoryGroup.svelte";
     import BrickAppsRow from "../../../Chat/Bricks/Apps/BrickAppsRow.svelte";
+    import BrickWebsiteRows from "../../../Chat/Bricks/BrickWebsiteRows.svelte";
     import ComputerGroup from "../../../Chat/Bricks/Computer/ComputerGroup.svelte";
     import BrickMadeFrom from "../../../Chat/Bricks/Templates/BrickMadeFrom.svelte";
     import BrickTemplateGroup from "../../../Chat/Bricks/Templates/BrickTemplateGroup.svelte";
@@ -1082,6 +1083,18 @@
                     link
                     onToggle={() => (editingCompanion = true)}
                 />
+                <!-- Its website bubble and the chats from it (item 73), after Companion, as their mock places them -->
+                {#if currentBot?.id && brick.openWebsite && brick.openVisitors}
+                    {#key currentBot.id}
+                        <BrickWebsiteRows
+                            botId={currentBot.id}
+                            name={currentBot.name || "Brick"}
+                            enabled={currentBot.enabled !== false}
+                            onOpenWebsite={brick.openWebsite}
+                            onOpenChats={brick.openVisitors}
+                        />
+                    {/key}
+                {/if}
                 <!-- Share this Brick so other people can make their own from it (game #2008) -->
                 {#if currentBot?.id}
                     {#key currentBot.id}

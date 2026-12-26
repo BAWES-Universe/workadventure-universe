@@ -179,6 +179,38 @@ describe("AnthropicProvider", () => {
             ]);
         });
 
+        it("sends a picture carried inline as its bytes, which a url source cannot take", async () => {
+            await drain(new AnthropicProvider().generateStream("s", "hi", config(), undefined, undefined, ["data:image/png;base64,iVBORw0KGgo="]));
+            expect(sentBody(fetchMock).messages[0].content[0]).toEqual({ type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } });
+        });
+
+        it("never prices an answered call whose body was lost as free, for either provider", async () => {
+            const lost = async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => Promise.reject(new TypeError("terminated")) });
+            fetchMock.mockImplementation(lost);
+            expect(await new AnthropicProvider().generate("s", "hi", config())).toMatchObject({ error: true, costUnknown: true });
+            const openai = config({ type: "openai", endpoint: "https://api.openai.com/v1", model: "gpt-5" });
+            expect(await new OpenAIProvider().generate("s", "hi", openai)).toMatchObject({ error: true, costUnknown: true });
+            // Refused before it was answered: nothing was billed
+            fetchMock.mockImplementation(async () => ({ ok: false, status: 400, headers: new Headers(), text: async () => "no" }));
+            expect((await new AnthropicProvider().generate("s", "hi", config())).costUnknown).toBeUndefined();
+        });
+
+        it("cuts off a body that never ends, whether it answered or refused", async () => {
+            // A body that only ends when the request is aborted, as a real one does
+            const stalled = (ok: boolean) => async (_url: string, init: { signal: AbortSignal }) => {
+                const never = () =>
+                    new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+                return { ok, status: ok ? 200 : 500, headers: new Headers(), json: never, text: never };
+            };
+            const short = config({ settings: { timeout: 30 } });
+            fetchMock.mockImplementation(stalled(true));
+            await expect(new AnthropicProvider().generate("s", "hi", short)).rejects.toThrow("timeout after 30ms");
+            fetchMock.mockImplementation(stalled(false));
+            await expect(new AnthropicProvider().generate("s", "hi", short)).rejects.toThrow("timeout after 30ms");
+            const chunks = await drain(new AnthropicProvider().generateStream("s", "hi", short));
+            expect(chunks.at(-1)).toMatchObject({ done: true, metadata: { error: true } });
+        }, 2000);
+
         it("keeps a plain string for a model forced to text-only, and when there are no images", async () => {
             await drain(new AnthropicProvider().generateStream("s", "hi", config({ supportsVision: false }), undefined, undefined, ["https://x.test/a.png"]));
             expect(sentBody(fetchMock).messages[0].content).toBe("hi");

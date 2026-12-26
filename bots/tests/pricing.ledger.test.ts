@@ -54,6 +54,8 @@ describe("priceMetadata", () => {
 
     it("saves a call that failed before it said anything as a real zero: nothing was billed", () => {
         expect(priceMetadata(deepseek, { tokensUsed: 0, error: true }, offPeak).cost).toMatchObject({ basis: "priced", micros: 0 });
+        // Answered and then lost on the way: it may have been billed
+        expect(priceMetadata(deepseek, { tokensUsed: 0, error: true, costUnknown: true }, offPeak).cost).toMatchObject({ basis: "unknown", micros: null });
     });
 
     it("cannot price a call that finished without saying what it used: unknown, not zero", () => {
