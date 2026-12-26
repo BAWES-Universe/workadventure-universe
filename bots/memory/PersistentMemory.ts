@@ -1298,20 +1298,21 @@ export class PersistentMemory extends ConversationMemory {
     private taking: Promise<void> | null = null;
     /**
      * What the last server left and this one holds: it stays in the store until Orbit has taken it or the person is
-     * forgotten, so a server that stops in between loses nothing.
+     * forgotten, so a server that stops in between loses nothing. One a server that left something of the person.
      */
-    private readonly claims = new Map<string, HeldClaim>();
+    private readonly claims = new Map<string, HeldClaim[]>();
     private heldStore: HeldSaves | null = null;
     /** Claims that are no longer owed and still have to be taken out of the store. */
     private toDrop: HeldClaim[] = [];
     private dropping: Promise<boolean> = Promise.resolve(true);
 
     /** `forgotten`: whatever lies there goes, also a newer copy the server before this one wrote as it stopped. */
-    private noLongerHeld(key: string, forgotten = false): void {
-        const claim = this.claims.get(key);
-        if (!claim) return;
-        this.claims.delete(key);
-        this.toDrop.push(forgotten ? { ...claim, raw: null } : claim);
+    private noLongerHeld(key: string, forgotten = false, claims = this.claims.get(key)): void {
+        if (!claims || claims.length === 0) return;
+        const others = (this.claims.get(key) ?? []).filter((claim) => !claims.includes(claim));
+        if (others.length > 0) this.claims.set(key, others);
+        else this.claims.delete(key);
+        this.toDrop.push(...claims.map((claim) => (forgotten ? { ...claim, raw: null } : claim)));
         void this.dropHeld();
     }
 
@@ -1400,6 +1401,8 @@ export class PersistentMemory extends ConversationMemory {
                 }
                 if (!stands()) return;
                 const refused = () => void (stands() && this.behind.add(key));
+                // What is found in the store from here on is not in this save
+                const claims = this.claims.get(key) ?? [];
                 if (!(await this.memoryStorage.saveMemory(botId, memory, saveType, () => stands() && newest(), refused))) {
                     // Not sent because it was forgotten meanwhile, or because a newer save goes in its place, is not a refusal
                     taken = !stands() || !newest();
@@ -1407,7 +1410,7 @@ export class PersistentMemory extends ConversationMemory {
                 }
                 // Its answer may have been that they were forgotten
                 if (stands()) this.inOrbit.add(key);
-                this.noLongerHeld(key);
+                this.noLongerHeld(key, false, claims);
 
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                     console.log(`[PersistentMemory] Saved memory (${saveType}) for bot ${botId}, player ${memory.playerId}`);
@@ -1815,6 +1818,9 @@ export class PersistentMemory extends ConversationMemory {
         // Before the write: from the moment they are there the next server may hold them
         if (saves.length > 0) this.handedOver = true;
         await store.keep(saves);
+        // What it had taken over is in what it leaves now
+        for (const { botId, userUuid } of saves) this.noLongerHeld(savedKey(botId, userUuid));
+        await this.dropHeld();
     }
 
     /**
@@ -1848,9 +1854,10 @@ export class PersistentMemory extends ConversationMemory {
         for (const { botId, userUuid, late, known, behind, memory, claim } of await this.heldStore.take()) {
             const key = savedKey(botId, userUuid);
             // Held already, or on its way out of the store
-            if (this.claims.get(key)?.raw === claim.raw) continue;
+            const claims = this.claims.get(key) ?? [];
+            if (claims.some((one) => one.field === claim.field && one.raw === claim.raw)) continue;
             if (this.toDrop.some((gone) => gone.field === claim.field && (gone.raw === null || gone.raw === claim.raw))) continue;
-            this.claims.set(key, claim);
+            this.claims.set(key, [...claims.filter((one) => one.field !== claim.field), claim]);
             this.dropRecordedForgets(botId, memory, userUuid);
             // Met here already, or this bot read before: what was left joins what is held, and neither takes the other's place
             const here = this.loadedMemoriesByUuid.has(key) || this.activeOf(botId, userUuid).length > 0;

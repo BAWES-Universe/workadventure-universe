@@ -581,24 +581,63 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(hash.size).toBe(0);
     });
 
-    it('does not take out what another server stopping at the same time wrote over its own', async () => {
+    it('leaves beside each other what two servers stopping at the same time leave of one person, and sends both', async () => {
         const { hash, client } = store();
-        const one = new HeldSaves(() => client);
-        const two = new HeldSaves(() => client);
-        const save = (lastUpdated: number) => ({
-            botId: BOT,
-            userUuid: 'anna',
-            late: false,
-            known: true,
-            memory: { lastUpdated, conversationHistory: [], personalInfo: { facts: new Map() } } as unknown as BotPlayerMemory,
-        });
-        await one.keep([save(1)]);
-        await two.keep([save(2)]);
-        const [field, newer] = [...hash][0];
-        await one.keep([save(1)]);
-        expect(hash.get(field)).toBe(newer);
-        await one.keep([]);
-        expect(hash.get(field)).toBe(newer);
+        const [one, two] = [server({ away: false }), server({ away: false })];
+        for (const [memory, line] of [[one, 'I like green tea'], [two, 'I like jazz']] as const) {
+            await memory.loadMemories(BOT);
+            vi.mocked(memory.getMemoryStorage().saveMemory).mockResolvedValue(false);
+            await annaSays(memory, line);
+        }
+        const stores = [new HeldSaves(() => client), new HeldSaves(() => client)];
+        // Each writes twice, and neither sees the other's before it writes
+        await Promise.all([one.keepForNextServer(stores[0]), two.keepForNextServer(stores[1])]);
+        await Promise.all([one.keepForNextServer(stores[0]), two.keepForNextServer(stores[1])]);
+
+        await server({ away: false }).takeFromLastServer(new HeldSaves(() => client));
+        await vi.advanceTimersByTimeAsync(100_000);
+        expect(lines(taken.at(-1))).toEqual(['I like green tea', 'I like jazz']);
+        expect(taken.at(-1)?.personalInfo.preferences).toEqual(expect.arrayContaining(['green tea', 'jazz']));
+        expect(hash.size).toBe(0);
+    });
+
+    it('loses nothing when a server stops before it has found what the one before it left', async () => {
+        const { hash, client } = store();
+        const saves = () => new HeldSaves(() => client);
+        const first = server({ away: false });
+        await first.loadMemories(BOT);
+        vi.mocked(first.getMemoryStorage().saveMemory).mockResolvedValue(false);
+        await annaSays(first, 'I like green tea');
+
+        const next = server({ away: false });
+        vi.mocked(next.getMemoryStorage().saveMemory).mockResolvedValue(false);
+        await next.takeFromLastServer(saves());
+        await next.loadMemories(BOT);
+        await annaSays(next, 'I like jazz');
+        await first.keepForNextServer(saves());
+        await stop(next, saves());
+
+        await server({ away: false }).takeFromLastServer(saves());
+        await vi.advanceTimersByTimeAsync(100_000);
+        expect(lines(taken.at(-1))).toEqual(['I like green tea', 'I like jazz']);
+        expect(hash.size).toBe(0);
+    });
+
+    it('forgets a person in every copy it holds of them', async () => {
+        const { hash, client } = store();
+        for (const line of ['I like green tea', 'I like jazz']) {
+            const memory = server({ away: false });
+            await memory.loadMemories(BOT);
+            vi.mocked(memory.getMemoryStorage().saveMemory).mockResolvedValue(false);
+            await annaSays(memory, line);
+            await memory.keepForNextServer(new HeldSaves(() => client));
+        }
+        expect(hash.size).toBe(2);
+        const next = server({ away: true });
+        await next.takeFromLastServer(new HeldSaves(() => client));
+        next.forget(BOT, { everyone: false, userUuids: ['anna'], rows: [{ id: 'row-1', userUuid: 'anna' }] });
+        await vi.advanceTimersByTimeAsync(100);
+        expect(hash.size).toBe(0);
     });
 
     it('writes a newer copy than the one the next server has taken', async () => {

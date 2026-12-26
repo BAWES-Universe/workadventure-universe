@@ -4,6 +4,7 @@
  * holds, or its person is forgotten: stopped in between, the server after it reads the entry again. A Forget that comes
  * after the read finds it in that server's memory like any other copy.
  */
+import { randomUUID } from 'crypto';
 import type { BotPlayerMemory } from './ConversationMemory';
 import { playerIdOf } from '../utils/playerId';
 
@@ -29,15 +30,6 @@ export interface HeldClaim {
     raw: string | null;
 }
 
-/** When the copy in an entry last changed; 0 when it cannot be read. */
-function updatedAt(raw: string): number {
-    try {
-        return Number((JSON.parse(raw) as HeldSave).memory.lastUpdated) || 0;
-    } catch {
-        return 0;
-    }
-}
-
 /** Takes out each field (ARGV: field, value, field, value) that still holds the value it was read with; an empty value stands for any. */
 const DELETE_IF_UNCHANGED = `
 for i = 1, #ARGV, 2 do
@@ -59,10 +51,12 @@ export interface HeldSavesRedis {
 
 export class HeldSaves {
     /**
-     * What this server may have put at each place in the store: a stop writes twice, and what is no longer held by then is
-     * taken out again, only while it is still what this server put there.
+     * Each server writes at places of its own: two that stop close together can each hold what the other does not, and
+     * neither writes over the other. The next one joins them.
      */
-    private readonly left = new Map<string, Set<string>>();
+    private readonly server = randomUUID();
+    /** What this server left, by its place in the store: a stop writes twice, and what is no longer held by then is taken out again. */
+    private left = new Set<string>();
     /** What the store is known to have written: an entry of it gone since was fetched by a newer server. */
     private written = new Map<string, string>();
 
@@ -75,40 +69,29 @@ export class HeldSaves {
     async keep(saves: HeldSave[]): Promise<void> {
         if (saves.length === 0 && this.left.size === 0) return;
         const client = this.client();
-        const place = (save: HeldSave) => `${save.botId}:${playerIdOf(save.userUuid)}`;
-        const now = new Set(saves.map(place));
-        const there = this.left.size > 0 || saves.length > 0 ? await this.within(client.hGetAll(KEY)) : {};
+        const there = this.written.size > 0 ? await this.within(client.hGetAll(KEY)) : {};
+        const now = new Set<string>();
         const rows = new Map<string, string>();
-        const theirs = new Set<string>();
         for (const save of saves) {
-            const field = place(save);
+            const field = `${save.botId}:${playerIdOf(save.userUuid)}:${this.server}`;
+            now.add(field);
             const { personalInfo } = save.memory;
             const memory = { ...save.memory, personalInfo: { ...personalInfo, facts: [...personalInfo.facts] } };
             const raw = JSON.stringify({ ...save, memory });
             // What the next server has already taken is its own to send: written again unchanged, it would only lie here.
             // A newer copy than the one it took is written, or it would be lost with this process
             if (!(field in there) && this.written.get(field) === raw) continue;
-            // Another server stopping at the same time left a newer copy here: that one stays
-            if (field in there && !this.left.get(field)?.has(there[field]) && updatedAt(there[field]) > save.memory.lastUpdated) {
-                theirs.add(field);
-                continue;
-            }
             rows.set(field, raw);
         }
-        const gone = [...this.left].filter(([field]) => !now.has(field)).flatMap(([field, raws]) => [...raws].map((raw) => ({ field, raw })));
         const write = client.multi();
-        // Noted before the write, also when the store does not answer in time: it may have written them
-        for (const [field, raw] of rows) {
-            write.hSet(KEY, field, raw);
-            this.left.set(field, new Set([...(this.left.get(field) ?? []), raw]));
-        }
+        for (const field of this.left) if (!now.has(field)) write.hDel(KEY, field);
+        for (const [field, raw] of rows) write.hSet(KEY, field, raw);
+        // Also when the store does not answer in time: it may have written them
+        this.left = new Set([...this.left, ...rows.keys()]);
         write.expire(KEY, KEPT_SECONDS);
         await this.within(write.exec());
-        await this.drop(gone);
-        for (const [field] of this.left) if (!rows.has(field)) this.left.delete(field);
-        for (const [field, raw] of rows) this.left.set(field, new Set([raw]));
-        for (const field of theirs) this.left.delete(field);
-        this.written = new Map(rows);
+        this.left = new Set(rows.keys());
+        this.written = rows;
     }
 
     /** What the last bot server left, still in the store: `drop` each one's claim once it is no longer owed. */
