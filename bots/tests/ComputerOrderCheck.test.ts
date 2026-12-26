@@ -244,6 +244,21 @@ describe('the check in AIService', () => {
         const seen = says('{"asked":true}');
         await expect(check(seen, state(['make me a rave page', 'go ahead'], 6_000))({ job: 'Rave page', files: [] })).resolves.toBe('yes');
     });
+    it('a go-ahead still answers the question they had seen when another line lands before their answer is read', async () => {
+        const state = (first: string, latest = 'go ahead') => ({
+            ...memory, dmEventTs: 6_000, dmSaid: ['make me a rave page', latest],
+            conversationHistory: [{ sender: 'person', message: 'make me a rave page' }, { sender: 'bot' as const, message: first, timestamp: 5_000, chatAt: 5_000 }, { sender: 'bot' as const, message: 'Your other job finished.', timestamp: 7_000, chatAt: 7_000 }, { sender: 'person', message: latest }],
+        });
+        const asked = says('{"asked":true}');
+        await expect(check(asked, state('Shall I start it?'))({ job: 'Rave page', files: [] })).resolves.toBe('yes');
+        const prompt = (asked.mock.calls[0] as unknown as [string, string])[1];
+        expect(prompt).toContain('"the_reply_they_were_answering":"Shall I start it?"');
+        expect(prompt).not.toContain('Your other job finished');
+        // a line that asked nothing is not taken up this way: it may say the work was already started
+        const none = says('{"asked":true}');
+        await expect(check(none, state('I will look into it.'))({ job: 'Rave page', files: [] })).resolves.toBe('no');
+        expect(none).not.toHaveBeenCalled();
+    });
     it('knows a bare go-ahead from words that ask for something', () => {
         for (const bare of ['go ahead', 'Yes, do it!', 'ok', 'just do it', 'start it', 'go for it', 'sure, go ahead please', 'تمام', 'يلا ابدأ', 'نعم لو سمحت']) expect(onlyGoAhead(bare), bare).toBe(true);
         for (const more of ['do it again', 'start the computer', 'go ahead and buy them', 'no', 'dont do it', 'please', '', 'carry on with the rave page', 'ابدأ البحث']) expect(onlyGoAhead(more), more).toBe(false);

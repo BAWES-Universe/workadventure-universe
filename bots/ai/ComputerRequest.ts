@@ -118,6 +118,22 @@ export function sentBeforeItArrived(memory: BotPlayerMemory | undefined): boolea
     return unseenByThem(memory, history.slice(0, Math.max(answering, 0)).filter((line) => line.sender === 'bot').at(-1));
 }
 
+/**
+ * The Brick's line their message answers: its last one, when that had reached them as they sent it. A later line they had not seen (it landed before their message was read) takes nothing away from a question they had:
+ * the newest one that asked something, since their own previous message, is then the one answered. `unseen`: there was a line, and nothing they could have been answering had reached them.
+ */
+export function answeredLine(memory: BotPlayerMemory | undefined): { line?: ConversationMessage; unseen: boolean } {
+    const history = memory?.conversationHistory ?? [];
+    const answering = history.map((line) => line.sender).lastIndexOf('person');
+    const earlier = history.slice(0, answering < 0 ? history.length : answering);
+    const last = earlier.filter((line) => line.sender === 'bot').at(-1);
+    if (!last) return { unseen: false };
+    if (!unseenByThem(memory, last)) return { line: last, unseen: false };
+    const asked = earlier.slice(earlier.map((line) => line.sender).lastIndexOf('person') + 1).reverse()
+        .find((line) => line.sender === 'bot' && /[?؟]/.test(line.message) && !unseenByThem(memory, line));
+    return { line: asked, unseen: !asked };
+}
+
 function browserDestination(words: string): boolean {
     if (!/ (?:show|display|open|put|load|see|render|update|افتح|اعرض|ورني|حط) /.test(words)) return false;
     return / (?:in|into|on|to|inside) (?:(?:the|my|your|this|that|a|an) )?(?:(?:new|another|separate|different|fresh) )?browser /.test(words)

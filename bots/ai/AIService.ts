@@ -190,7 +190,7 @@ import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLink
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
-import { acceptedOfferArgs, blockedComputerCall, computerRequest, sentBeforeItArrived, settleQuestion, unavailableForRequest, unseenByThem, type ComputerRequest } from './ComputerRequest';
+import { acceptedOfferArgs, answeredLine, blockedComputerCall, computerRequest, sentBeforeItArrived, settleQuestion, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
@@ -5257,13 +5257,11 @@ ${toolsOffClosing()}`;
             const memory = this.conversationMemory?.getMemory(where.botId, where.playerId);
             const said = memory?.dmSaid ?? [];
             const latest = said.at(-1) ?? '';
-            // A bare go-ahead sent before the Brick's last line reached them answers nothing they had seen. It is not read as taking up an earlier ask either: that ask had its own reply, which may have started it already
-            if (sentBeforeItArrived(memory) && onlyGoAhead(latest)) return 'no';
-            const history = memory?.conversationHistory ?? [];
-            const answering = history.map((line) => line.sender).lastIndexOf('person');
-            const last = history.slice(0, answering < 0 ? history.length : answering).filter((line) => line.sender !== 'person').at(-1);
-            // A line that reached them after they sent this message is not one they were answering: the check is not shown it
-            const before = last && !unseenByThem(memory, last) ? last.message : undefined;
+            // Only a line that had reached them when they sent this message is one they were answering: the check is shown no other
+            const answered = answeredLine(memory);
+            // A bare go-ahead with no such line answers nothing they had seen. It is not read as taking up an earlier ask either: that ask had its own reply, which may have started it already
+            if (answered.unseen && onlyGoAhead(latest)) return 'no';
+            const before = answered.line?.message;
             const attached = await attachedIds(memory?.dmFiles);
             // They typed nothing. A file they picked and sent themselves is still their act and takes up what was just asked, when the work uses it; a forward does not
             const sentAlone = !latest && !!memory?.dmFiles?.own && order.files.some((ref) => attached.includes(ref));
