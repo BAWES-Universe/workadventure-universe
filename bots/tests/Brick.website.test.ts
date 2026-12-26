@@ -42,7 +42,7 @@ const CLAIMED: WebsiteTurnClaimed = {
 };
 const DELIVERY: WebsiteDelivery = { requestId: 'req-00000001', botId: 'brick-1', matrixUserId: '@owner:test', text: 'A visitor asked for a person.', transactionId: 'website-handoff:req-00000001', files: [] };
 
-function make(options: { claim?: WebsiteClaim; handoff?: WebsiteHandoffClaim; say?: WebsiteSay | null; answer?: string; error?: string; store?: () => WebsiteKept | null } = {}) {
+function make(options: { claim?: WebsiteClaim; handoff?: WebsiteHandoffClaim; say?: WebsiteSay | null; answer?: string; error?: string; store?: () => WebsiteKept | null; storeExpected?: () => boolean } = {}) {
     const order: string[] = [];
     const admin = {
         claimWebsiteTurn: vi.fn(async () => (order.push('claim'), options.claim ?? { claim: CLAIMED })),
@@ -58,7 +58,7 @@ function make(options: { claim?: WebsiteClaim; handoff?: WebsiteHandoffClaim; sa
     const providers = { getOrCreateProvider: vi.fn((..._args: unknown[]) => ({ isReady: () => true, generate })) };
     const readFiles = vi.fn(async (text: string) => ({ text: `${text}\n[school report]`, images: [] as string[] }));
     const say = options.say === undefined ? vi.fn(async (..._args: Parameters<WebsiteSay>) => ({ ok: true as const, eventId: '$1' })) : options.say;
-    const service = new WebsiteBrickService(admin as never, { say, readFiles, providers: providers as never, ...(options.store ? { store: options.store } : {}) });
+    const service = new WebsiteBrickService(admin as never, { say, readFiles, providers: providers as never, ...(options.store ? { store: options.store } : {}), ...(options.storeExpected ? { storeExpected: options.storeExpected } : {}) });
     return { admin, generate, providers, readFiles, say, service, order };
 }
 
@@ -184,8 +184,13 @@ describe('What Orbit did not take is sent again', () => {
             kept,
             expiry,
             hGetAll: async (key) => Object.fromEntries(of(key)),
-            eval: async (script, { keys: [key], arguments: [field, value, seconds] }) => {
-                if (script === DELETE_IF_UNCHANGED) return of(key).get(field) === value ? Number(of(key).delete(field)) : 0;
+            eval: async (script, { keys: [key], arguments: args }) => {
+                const [field, value, seconds] = args;
+                if (script === DELETE_IF_UNCHANGED) {
+                    let removed = 0;
+                    for (let i = 0; i < args.length; i += 2) if (of(key).get(args[i]) === args[i + 1]) removed += Number(of(key).delete(args[i]));
+                    return removed;
+                }
                 of(key).set(field, value);
                 expiry.set(key, Number(seconds));
             },
@@ -316,6 +321,39 @@ describe('What Orbit did not take is sent again', () => {
         expect(generate).not.toHaveBeenCalled();
         expect(admin.trackAIUsage).not.toHaveBeenCalled();
         expect(admin.finishWebsiteTurn).toHaveBeenCalledWith('turn-0001', { failed: true, text: '', called: false });
+    });
+
+    it('answers as usual where the server has no shared store at all', async () => {
+        const { service, generate } = make({ store: () => null, storeExpected: () => false });
+        expect(await service.reply(ask())).toEqual({ status: 200, body: { reply: 'Yes, two.' } });
+        expect(generate).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves no record of the start behind when the last write failed and Orbit took the reply', async () => {
+        const store = sharedStore();
+        let full = false;
+        const filling: WebsiteKept = { ...store, eval: async (script, options) => (full && script !== DELETE_IF_UNCHANGED ? Promise.reject(new Error('OOM')) : store.eval(script, options)) };
+        const { service, generate } = make({ store: () => filling });
+        generate.mockImplementationOnce(async () => {
+            full = true;
+            return { content: 'Yes, two.', tokensUsed: 120, latency: 5, usage: { promptTokens: 100, completionTokens: 20 } };
+        });
+        expect((await service.reply(ask())).status).toBe(200);
+        expect(store.kept.get('website:unclosed')?.size).toBe(0);
+        expect(store.kept.get('website:unreported')?.size).toBe(0);
+    });
+
+    it('holds no more than a set amount of what no shared store has taken', async () => {
+        const { service, admin } = make({ storeExpected: () => false });
+        admin.websiteOutbox.mockResolvedValue({ handoffs: [], told: [] });
+        admin.trackAIUsage.mockResolvedValue(false as never);
+        for (let i = 0; i < 5003; i++) await service.reply(ask());
+        const ids = admin.trackAIUsage.mock.calls.map((call) => (call[0] as { eventId: string }).eventId);
+        admin.trackAIUsage.mockClear();
+        admin.trackAIUsage.mockResolvedValue(true as never);
+        await service.tick();
+        expect(admin.trackAIUsage).toHaveBeenCalledTimes(5000);
+        expect((admin.trackAIUsage.mock.calls[0][0] as { eventId: string }).eventId).toBe(ids[3]);
     });
 
     it('removes only what Orbit took: a newer record under the same name stays', async () => {

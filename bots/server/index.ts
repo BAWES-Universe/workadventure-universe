@@ -538,6 +538,7 @@ async function start() {
         let websiteReader: DmReplyService | undefined;
         websiteBrick = new WebsiteBrickService(adminApiService, {
             store: () => botRegistry.evidenceClient(),
+            storeExpected: () => botRegistry.sharedStoreExpected(),
             say: websiteBridge ? (botId, matrixUserId, text, transactionId, extra) => websiteBridge.speakInDirectChat(botId, matrixUserId, text, transactionId, extra) : null,
             readFiles: (text, files, readChars) => (websiteReader ??= new DmReplyService(botManager)).readCheckedFiles(text, files, readChars),
         });

@@ -67,6 +67,8 @@ const STORE_WAIT_MS = 1000;
 export interface WebsiteBrickDeps {
     /** The shared store while it is up; without one, what is waiting lasts as long as this server does. */
     store?: () => WebsiteKept | null;
+    /** Whether this server has a shared store to speak of: one that is expected and does not answer is down, not missing. Without this, expected. */
+    storeExpected?: () => boolean;
     say: WebsiteSay | null;
     /** The text every bot reads for files, from bytes already in hand, and the pictures for a model that sees them. */
     readFiles(text: string, files: { url: string; type: string; bytes: ArrayBuffer }[], readChars: number): Promise<{ text: string; images: string[] }>;
@@ -84,6 +86,8 @@ type Orbit = Pick<
 const AI_FAILED = 'The AI did not answer';
 /** The most of each thing kept to be told again, while Orbit cannot be told: replies to close, usage to record, files already in a chat. */
 const UNCLOSED_MAX = 500;
+/** The most memory holds of what the shared store did not take, so has nowhere else to be: past this the oldest is given up. */
+const UNHELD_MAX = 5000;
 const ARRIVED_KEY = 'website:arrived';
 const FAILED: WebsiteAnswer = { status: 502, body: { error: 'Could not answer just now' } };
 
@@ -92,9 +96,9 @@ type UsageReport = Parameters<AdminApiService['trackAIUsage']>[0];
 type Unclosed = { turnId: string; result: ReplyResult };
 /**
  * One thing Orbit has not taken, with when it was first written down. `text` is what was last sent to the shared store for it,
- * and `held` says the store surely took that.
+ * `held` says the store surely took that, and `before` is the record it was written over, which may still be there.
  */
-type Waiting<T> = { at: number; value: T; text?: string; held?: boolean };
+type Waiting<T> = { at: number; value: T; text?: string; held?: boolean; before?: string };
 
 /** Sets one entry and drops the oldest past the bound. */
 function keepBounded<T>(map: Map<string, T>, key: string, value: T): void {
@@ -103,8 +107,8 @@ function keepBounded<T>(map: Map<string, T>, key: string, value: T): void {
 }
 
 /**
- * Holds one thing to be told again. Past the bound, memory lets go only of one the shared store surely holds, which is read
- * back once there is room: nothing Orbit has not taken is given up for being one too many.
+ * Holds one thing to be told again. Past the bound, memory lets go first of one the shared store surely holds, which is read
+ * back once there is room. What the store did not take has a larger bound of its own; past it the oldest is given up, by name.
  */
 function wait<T>(map: Map<string, Waiting<T>>, id: string, one: Waiting<T>): void {
     map.set(id, one);
@@ -114,6 +118,10 @@ function wait<T>(map: Map<string, Waiting<T>>, id: string, one: Waiting<T>): voi
         map.delete(oldest);
         return;
     }
+    if (map.size <= UNHELD_MAX) return;
+    const oldest = map.keys().next().value!;
+    map.delete(oldest);
+    console.warn('[WebsiteBrick] Too much is waiting with no shared store to hold it; gave up on:', oldest);
 }
 
 export class WebsiteBrickService {
@@ -127,6 +135,8 @@ export class WebsiteBrickService {
     private readonly answering = new Set<Promise<unknown>>();
     /** Shutting down: no new turn is taken. */
     private stopping = false;
+    /** The record written when each call under way began, by list and name: what replaces it takes it along. */
+    private readonly starts = new Map<string, string>();
     /** What came of replies Orbit could not be told about yet, by attempt: closing one twice changes nothing there. */
     private readonly unclosed = new Map<string, Waiting<Unclosed>>();
     /** Usage Orbit did not acknowledge, under the report's own id: Orbit records one id once, however often it is sent. */
@@ -194,7 +204,7 @@ export class WebsiteBrickService {
 
     private async close(turnId: string, result: ReplyResult): Promise<void> {
         const id = result.attempt ?? turnId;
-        const waiting = { at: this.clock().getTime(), value: { turnId, result } };
+        const waiting: Waiting<Unclosed> = { at: this.clock().getTime(), value: { turnId, result }, before: this.startOf(UNCLOSED_KEY, id) };
         // Written down before it is sent: a restart in between sends it again, and closing twice changes nothing
         await this.keep(UNCLOSED_KEY, id, waiting);
         if ((await this.admin.finishWebsiteTurn(turnId, result)) !== false) return this.taken(UNCLOSED_KEY, id, waiting);
@@ -204,10 +214,17 @@ export class WebsiteBrickService {
     /** One report; kept to be sent again, under the same id, until Orbit says it has it. */
     private async record(report: UsageReport): Promise<void> {
         const id = report.eventId!;
-        const waiting = { at: this.clock().getTime(), value: report };
+        const waiting: Waiting<UsageReport> = { at: this.clock().getTime(), value: report, before: this.startOf(UNREPORTED_KEY, id) };
         await this.keep(UNREPORTED_KEY, id, waiting);
         if ((await this.admin.trackAIUsage(report)) !== false) return this.taken(UNREPORTED_KEY, id, waiting);
         wait(this.unreported, id, waiting);
+    }
+
+    private startOf(key: string, id: string): string | undefined {
+        const name = `${key} ${id}`;
+        const text = this.starts.get(name);
+        this.starts.delete(name);
+        return text;
     }
 
     /** Writes one thing down, and sets when the whole list expires, in one step. `after` holds it back until then. */
@@ -219,11 +236,14 @@ export class WebsiteBrickService {
         return waiting.held;
     }
 
-    /** Removes what was written down, and only that: something written under the same name since is not Orbit's yet, and stays. */
+    /**
+     * Removes what was written down, and the record it was written over should that still be there. Only those: something
+     * else written under the same name since is not Orbit's yet, and stays.
+     */
     private async taken(key: string, id: string, waiting: Waiting<unknown>): Promise<void> {
-        const { text } = waiting;
-        if (text === undefined) return;
-        await this.written((store) => store.eval(DELETE_IF_UNCHANGED, { keys: [key], arguments: [id, text] }));
+        const pairs = [waiting.text, waiting.before].flatMap((text) => (text === undefined ? [] : [id, text]));
+        if (pairs.length === 0) return;
+        await this.written((store) => store.eval(DELETE_IF_UNCHANGED, { keys: [key], arguments: pairs }));
     }
 
     /**
@@ -380,16 +400,18 @@ export class WebsiteBrickService {
         const after = started + timeout + STARTED_MARGIN_MS;
         const attempt = claim.attempt ? { attempt: claim.attempt } : {};
         const unanswered = { turnId: claim.turnId, result: { failed: true, text: '', called: true, ...attempt } };
-        const startedReport = { at: started, value: reportOf({ tokensUsed: 0, latency: 0, failed: true }, {}) };
-        const startedTurn = { at: started, value: unanswered };
+        const startedReport: Waiting<UsageReport> = { at: started, value: reportOf({ tokensUsed: 0, latency: 0, failed: true }, {}) };
+        const startedTurn: Waiting<Unclosed> = { at: started, value: unanswered };
         const startedId = claim.attempt ?? claim.turnId;
         const noted = await Promise.all([this.keep(UNREPORTED_KEY, eventId, startedReport, after), this.keep(UNCLOSED_KEY, startedId, startedTurn, after)]);
         // A shared store that did not take the record of the start: no call is made, since a server stopped before Orbit
         // answers would leave no trace of it. The try does not count, and the visitor sends it again
-        if (this.deps.store && noted.includes(false)) {
+        if (this.deps.store && (this.deps.storeExpected?.() ?? true) && noted.includes(false)) {
             await Promise.all([this.taken(UNREPORTED_KEY, eventId, startedReport), this.taken(UNCLOSED_KEY, startedId, startedTurn)]);
             throw new Error('The record of this call could not be written down');
         }
+        this.starts.set(`${UNREPORTED_KEY} ${eventId}`, startedReport.text!);
+        this.starts.set(`${UNCLOSED_KEY} ${startedId}`, startedTurn.text!);
         calling();
         // One deadline for the whole call: a provider's own timer can stop at the headers and leave the answer's body unbounded
         const deadline = new AbortController();
