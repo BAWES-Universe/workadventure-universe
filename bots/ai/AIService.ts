@@ -5654,7 +5654,7 @@ ${toolsOffClosing()}`;
             botId: where.botId,
             ...(personKey ? { personKey } : {}),
             // Only the Brick's owner's list answers; a guest, or a bot that is no Brick of a person, is not asked, so no call goes for nothing
-            ...(uuid && !uuid.startsWith('temp-') && memory.isGuest === false && this.ownBricks.has(where.botId) && !this.talkerIsNotOwner(where.botId, uuid) ? { userId: uuid } : {}),
+            ...(uuid && !uuid.startsWith('temp-') && memory.isGuest === false && this.ownBricks.has(where.botId) && this.talkerIsOwner(where.botId, uuid) ? { userId: uuid } : {}),
             ...(where.turn ? { turn: where.turn } : {}),
             // The line under the answer, with what was sent and the key to take it back
             notes: (memory.pendingBricks ??= []),
@@ -5666,6 +5666,11 @@ ${toolsOffClosing()}`;
     private talkerIsNotOwner(botId: string, uuid: string): boolean {
         const room = this.roomBricks.get(botId);
         return !!room && room.ownerUuid !== uuid;
+    }
+
+    /** The talker is the owner recorded for this Brick (in a room or not). Unknown owner: no. */
+    private talkerIsOwner(botId: string, uuid: string): boolean {
+        return !this.talkerIsNotOwner(botId, uuid) && (this.brickOwnerUuids.get(botId) ?? this.roomBricks.get(botId)?.ownerUuid) === uuid;
     }
 
     /** Runs offer_app for the person in this direct message. What the game shows for it waits with the reply. */

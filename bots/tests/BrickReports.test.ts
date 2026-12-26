@@ -85,7 +85,7 @@ describe('The send_to_universe_team tool', () => {
         expect(tool.function.description).toContain('The note holds no words');
         const parameters = tool.function.parameters as { required: string[]; properties: Record<string, unknown> };
         expect(parameters.required).toEqual(['kind', 'area', 'effect']);
-        expect(Object.keys(parameters.properties).sort()).toEqual(['app', 'area', 'effect', 'kind', 'reason', 'step', 'words']);
+        expect(Object.keys(parameters.properties).sort()).toEqual(['app', 'area', 'effect', 'kind', 'lookup', 'reason', 'step', 'words']);
     });
 
     it('a check that told the same thing again is one closed note about Checks and goals: no step, no words, whatever else the model said (mock "tell once", frame 6)', async () => {
@@ -128,6 +128,7 @@ describe('The send_to_universe_team tool', () => {
             kind: 'problem',
             area: 'pages',
             operation: 'read_page',
+            code: 'page_read_failed',
             failure: 'failed',
             retried: false,
             effect: 'stopped',
@@ -206,6 +207,7 @@ describe('The send_to_universe_team tool', () => {
                 // The area is the App's, whatever the model picked
                 area: 'apps',
                 operation: 'app:linear',
+                code: 'app_not_allowed',
                 appConnectionId: LINEAR_CONNECTION,
                 failure: 'not_allowed',
                 retried: false,

@@ -9,7 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 const game = vi.hoisted(() => ({
     takeBack: vi.fn<(id: string, key: string) => Promise<"taken" | "too_late" | "failed">>(),
     addWords: vi.fn<(id: string, key: string, words: string) => Promise<{ outcome: string; words?: string }>>(),
-    status: vi.fn<(id: string, key: string) => Promise<{ state: string; words: string } | null>>(),
+    status: vi.fn<(id: string, key: string) => Promise<{ state: string; words: string; receipt?: object } | null>>(),
     openModal: vi.fn<(component: unknown, props: unknown) => void>(),
     closeModal: vi.fn<() => void>(),
 }));
@@ -24,10 +24,11 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
     },
 }));
 
+import { get } from "svelte/store";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import { BRICK_REPORTS_KEY, TAKE_BACK_MS, canTakeBack, readBrickReports, type BrickReport } from "../BrickReport";
-import { sentReportWords, takenBackReports } from "../BrickReportStore";
+import { privateReceipts, readReportStatus, sentReportWords, takenBackReports } from "../BrickReportStore";
 import BrickReportLine from "../BrickReportLine.svelte";
 import BrickReportSheet from "../BrickReportSheet.svelte";
 
@@ -177,6 +178,35 @@ describe("the line under the answer and what was sent", () => {
         expect(game.status).not.toHaveBeenCalled();
     });
 
+    it("checks a private receipt with the original key and clears the reference on withdrawal", async () => {
+        game.status.mockResolvedValueOnce({
+            state: "live",
+            words: "",
+            receipt: { reference: "RC-1234ABCD", status: "working", frequency: "recurring", symptom: "stale_job" },
+        });
+        part = new BrickReportSheet({ target, props: { isOpen: true, report, messageAt: NOW }, intro: false });
+        await settle();
+        expect(text()).toContain("RC-1234ABCD");
+        expect(text()).toContain("Computer returned an earlier job");
+        expect(text()).not.toContain(report.key);
+        game.status.mockResolvedValueOnce({ state: "taken_back", words: "" });
+        byId("privateReceipt")?.querySelector("button")?.click();
+        await settle();
+        expect(game.status).toHaveBeenLastCalledWith(report.id, report.key);
+        expect(byId("privateReceipt")).toBeNull();
+    });
+
+    it("says a report closed as works-as-meant is closed, not fixed", async () => {
+        game.status.mockResolvedValueOnce({
+            state: "live",
+            words: "",
+            receipt: { reference: "RC-1234ABCD", status: "not_a_problem", frequency: "recorded" },
+        });
+        part = new BrickReportSheet({ target, props: { isOpen: true, report, messageAt: NOW }, intro: false });
+        await settle();
+        expect(text()).toContain("Closed: works as meant");
+    });
+
     it("shows the note as kept, what is never sent, and the person's words as they would go, not sent yet", async () => {
         part = new BrickReportSheet({ target, props: { isOpen: true, report, messageAt: NOW }, intro: false });
         await settle();
@@ -259,6 +289,50 @@ describe("the line under the answer and what was sent", () => {
         await settle();
         expect(byId("brickReportWordsSent")?.textContent).toBe("Sent from my phone.");
         expect(byId("brickReportSendWords")).toBeNull();
+    });
+
+    it("holds the receipt of the newest answer only: none when it gives none, never an older read's", async () => {
+        const receipt = { reference: "RC-ABCD1234", status: "new", frequency: "recorded" };
+        const live = { state: "live", words: "", receipt };
+        game.status.mockResolvedValueOnce(live);
+        await readReportStatus("note-r", "key");
+        expect(get(privateReceipts).get("note-r")).toEqual(receipt);
+        // Orbit not answering changes nothing; an answer with no receipt takes it away
+        game.status.mockResolvedValueOnce(null);
+        await readReportStatus("note-r", "key");
+        expect(get(privateReceipts).get("note-r")).toEqual(receipt);
+        game.status.mockResolvedValueOnce({ state: "not_found", words: "" });
+        await readReportStatus("note-r", "key");
+        expect(get(privateReceipts).has("note-r")).toBe(false);
+        // A slow first read that ends after a second one does not put back what it saw
+        let finish: (answer: typeof live) => void = () => undefined;
+        game.status
+            .mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        finish = resolve;
+                    })
+            )
+            .mockResolvedValueOnce({ ...live, receipt: { ...receipt, status: "fixed" } });
+        const first = readReportStatus("note-r", "key");
+        await readReportStatus("note-r", "key");
+        finish(live);
+        await first;
+        expect(get(privateReceipts).get("note-r")).toMatchObject({ status: "fixed" });
+        // A later read that gets no answer does not cancel an earlier one still on its way
+        game.status
+            .mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        finish = resolve;
+                    })
+            )
+            .mockResolvedValueOnce(null);
+        const slow = readReportStatus("note-r", "key");
+        await readReportStatus("note-r", "key");
+        finish(live);
+        await slow;
+        expect(get(privateReceipts).get("note-r")).toEqual(receipt);
     });
 
     it("a note with no words and not tried again shows neither", async () => {

@@ -19,7 +19,7 @@ describe("the note to the Universe team in a Brick's replies", () => {
         const service = openToolGate(new AIService(null!, null!, ""));
         // A room bot (no Brick) never has it
         expect(await names(service, { isConfigured: () => true }, "dm")).not.toContain(REPORT_TOOL);
-        service.noteBrick("b1", { isDefault: false, ownerId: "owner-1" });
+        service.noteBrick("b1", { isDefault: false, ownerId: "owner-1", ownerUuid: "uuid-alice" });
         expect(await names(service, { isConfigured: () => true }, "dm")).toContain(REPORT_TOOL);
         expect(await names(service, { isConfigured: () => true }, "world")).not.toContain(REPORT_TOOL);
         expect(await names(service, { isConfigured: () => false }, "dm")).not.toContain(REPORT_TOOL);
@@ -66,7 +66,7 @@ describe("the note to the Universe team in a Brick's replies", () => {
         );
         // Not a Brick, or not its direct message: nothing is sent, whatever the model asks for
         expect((await call("dm"))[0].result).toMatchObject({ error: expect.any(String) });
-        service.noteBrick("b1", { isDefault: false, ownerId: "owner-1" });
+        service.noteBrick("b1", { isDefault: false, ownerId: "owner-1", ownerUuid: "uuid-alice" });
         expect((await call("world"))[0].result).toMatchObject({ error: expect.any(String) });
         expect(sendBrickReport).not.toHaveBeenCalled();
         const [result] = await call("dm");
@@ -83,7 +83,7 @@ describe("the note to the Universe team in a Brick's replies", () => {
             (service as unknown as { conversationMemory: unknown }).conversationMemory = {
                 getMemory: () => ({ userUuid: "uuid-alice", isGuest, playerName: "Alice", conversationHistory: [], pendingBricks: [] }),
             };
-            service.noteBrick("b1", { isDefault: false, ownerId: "owner-1" });
+            service.noteBrick("b1", { isDefault: false, ownerId: "owner-1", ownerUuid: "uuid-alice" });
             const appsOfferableFor = vi.fn(async () => [{ key: "linear", name: "Linear", blurb: "", kind: "listed", connectionId: null, connected: true, usable: false }]);
             const sendBrickReport = vi.fn(async () => ({
                 sent: true,
@@ -106,7 +106,7 @@ describe("the note to the Universe team in a Brick's replies", () => {
         (strangerService as unknown as { conversationMemory: unknown }).conversationMemory = {
             getMemory: () => ({ userUuid: "uuid-bob", isGuest: false, playerName: "Bob", conversationHistory: [], pendingBricks: [] }),
         };
-        strangerService.noteBrick("b1", { isDefault: false, ownerId: "owner-1" });
+        strangerService.noteBrick("b1", { isDefault: false, ownerId: "owner-1", ownerUuid: "uuid-alice" });
         strangerService.noteRoomBrick("b1", { ownerUuid: "uuid-alice", ownerName: "Alice", roomUrl: "https://play.example/_/a/b.json" });
         const strangerApps = vi.fn(async () => []);
         const strangerSend = vi.fn(async () => ({ sent: false, reason: "refused" }));
@@ -117,6 +117,19 @@ describe("the note to the Universe team in a Brick's replies", () => {
         );
         expect(strangerApps).not.toHaveBeenCalled();
         expect(strangerSend).toHaveBeenCalled();
+        // Nor is someone else in the direct messages of a Brick that stands in no room
+        const visitorApps = vi.fn(async () => []);
+        const visitorService = openToolGate(new AIService(null!, null!, ""));
+        (visitorService as unknown as { conversationMemory: unknown }).conversationMemory = {
+            getMemory: () => ({ userUuid: "uuid-bob", isGuest: false, playerName: "Bob", conversationHistory: [], pendingBricks: [] }),
+        };
+        visitorService.noteBrick("b1", { isDefault: false, ownerId: "owner-1", ownerUuid: "uuid-alice" });
+        await visitorService["executeToolCalls"](
+            [{ id: "1", name: REPORT_TOOL, arguments: JSON.stringify({ kind: "problem", area: "apps", effect: "stopped", app: "linear" }) }],
+            undefined, { isConfigured: () => true, sendBrickReport: vi.fn(async () => ({ sent: false, reason: "refused" })), appsOfferableFor: visitorApps } as never,
+            new Map(), undefined, undefined, "b1", 7, undefined, null, false, "own-key", undefined, undefined, false, true, false, undefined, "dm"
+        );
+        expect(visitorApps).not.toHaveBeenCalled();
         const guest = await run(true);
         expect(guest.appsOfferableFor).not.toHaveBeenCalled();
         expect(guest.sendBrickReport).toHaveBeenCalledWith(expect.objectContaining({ operation: "none", failure: "failed" }));
@@ -127,7 +140,7 @@ describe("the note to the Universe team in a Brick's replies", () => {
         (service as unknown as { conversationMemory: unknown }).conversationMemory = {
             getMemory: () => ({ userUuid: "uuid-alice", isGuest: false, playerName: "Alice", conversationHistory: [], pendingBricks: [] }),
         };
-        service.noteBrick("b1", { isDefault: false, ownerId: "owner-1" });
+        service.noteBrick("b1", { isDefault: false, ownerId: "owner-1", ownerUuid: "uuid-alice" });
         const sendBrickReport = vi.fn(async () => ({
             sent: true,
             id: "n1",
