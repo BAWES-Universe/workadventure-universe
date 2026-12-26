@@ -2428,18 +2428,26 @@ export class BotAPI {
     }
     
     /**
-     * Stop the API server
+     * Stop the API server. With `withinMs`, what is still being answered when that time is up is closed, so shutdown keeps
+     * to its grace: a website reply can take longer than the container is given to stop.
      */
-    async stop(): Promise<void> {
+    async stop(withinMs?: number): Promise<void> {
+        const server = this.server;
+        if (!server) return;
         return new Promise((resolve) => {
-            if (this.server) {
-                this.server.close(() => {
-                    console.log('[BotAPI] Server stopped');
-                    resolve();
-                });
-            } else {
+            const timer =
+                withinMs === undefined
+                    ? undefined
+                    : setTimeout(() => {
+                          server.closeAllConnections();
+                          // A socket taken over by an upgrade is not one of those: don't wait for it
+                          resolve();
+                      }, withinMs);
+            server.close(() => {
+                clearTimeout(timer);
+                console.log('[BotAPI] Server stopped');
                 resolve();
-            }
+            });
         });
     }
 

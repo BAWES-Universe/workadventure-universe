@@ -293,6 +293,27 @@ describe("the owner's website screens (item 73)", () => {
         expect(byId<HTMLInputElement>("websiteTotalReplies")?.value).toBe("250");
     });
 
+    it("takes no other limit while one is being saved", async () => {
+        await website();
+        let saved: (answer: ReturnType<typeof view>) => void = () => undefined;
+        game.saveBrickWebsite.mockReturnValue(
+            new Promise((resolve) => {
+                saved = resolve;
+            })
+        );
+        const inputs = () =>
+            ["websitePerVisitorReplies", "websitePerVisitorSeconds", "websiteKeepMonths"].map(
+                (id) => (byId<HTMLInputElement>(id) as HTMLInputElement).readOnly
+            );
+        typeIn("websiteKeepMonths", "3");
+        byId("websiteKeepMonths")?.dispatchEvent(new Event("change"));
+        await settle();
+        expect(inputs()).toEqual([true, true, true]);
+        saved(view({ keepMonths: 3 }));
+        await settle();
+        expect(inputs()).toEqual([false, false, false]);
+    });
+
     it("saves a changed limit and draws back a number that can't be taken", async () => {
         await website();
         game.saveBrickWebsite.mockResolvedValue(view({ keepMonths: 3 }));

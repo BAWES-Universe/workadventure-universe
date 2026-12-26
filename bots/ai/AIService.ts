@@ -1382,7 +1382,7 @@ export class AIService {
             const { response, config, sentAt } = call;
             const failed = !response || response.error === true;
             const ledger = new UsageLedger();
-            ledger.add(priceMetadata(config, response ? { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error } : { error: true }, sentAt));
+            ledger.add(priceMetadata(config, response ? { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error, costUnknown: response.costUnknown } : { error: true }, sentAt));
             this.trackUsage(
                 readFor.botId,
                 config.providerId,

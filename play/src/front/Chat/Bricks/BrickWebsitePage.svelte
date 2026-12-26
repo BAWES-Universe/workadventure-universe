@@ -928,6 +928,7 @@
                             data-testid="websitePerVisitorReplies"
                             aria-label={$LL.chat.brick.website.perVisitor()}
                             value={view.perVisitorReplies}
+                            readonly={busy}
                             on:change={(e) => setNumber("perVisitorReplies", e.currentTarget.value, 1_000_000)}
                         />
                         {$LL.chat.brick.website.messagesIn()}
@@ -939,6 +940,7 @@
                             data-testid="websitePerVisitorSeconds"
                             aria-label={$LL.chat.brick.website.seconds()}
                             value={view.perVisitorSeconds}
+                            readonly={busy}
                             on:change={(e) => setNumber("perVisitorSeconds", e.currentTarget.value, 31 * 24 * 3600)}
                         />
                         {$LL.chat.brick.website.seconds()}
@@ -993,6 +995,7 @@
                             data-testid="websiteKeepMonths"
                             aria-label={$LL.chat.brick.website.keep()}
                             value={view.keepMonths}
+                            readonly={busy}
                             on:change={(e) => setNumber("keepMonths", e.currentTarget.value, 120)}
                         />
                         {$LL.chat.brick.website.months()}

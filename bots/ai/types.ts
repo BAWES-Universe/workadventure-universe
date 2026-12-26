@@ -208,6 +208,8 @@ export interface AIStreamChunk {
         latency?: number;
         durationSeconds?: number; // For voice AI
         error?: boolean;
+        /** The call failed after the provider had answered, so what it billed is not known: never priced as free. */
+        costUnknown?: boolean;
         /** The call was stopped from outside (a stop or a correction) before it said what it used; it cannot be priced and is left out of the reply's cost. */
         cancelled?: boolean;
         /** Why the provider refused, in fixed words only (refusalReason), read from the WHOLE error before the log line's 200-character cut. */

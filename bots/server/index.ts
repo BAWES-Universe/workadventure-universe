@@ -495,7 +495,8 @@ async function shutdown(signal: string) {
         // Waiting messages a drain took but hasn't started on go back in line (before the shared store closes), and the
         // ones being answered get the same time. Kept under the container's stop grace, so nothing is killed mid-way.
         // The Brick's chats being cleared wait in the same breath, never after it: no new Brick is started, and the one under way is asked for
-        // again by the next bot server if it does not finish. All three share the one grace, which stays under the container's stop time.
+        // again by the next bot server if it does not finish. All share the one grace, which stays under the container's stop time.
+        const stopBy = Date.now() + DM_SHUTDOWN_GRACE_MS;
         const [settled, drained] = await Promise.all([
             matrixRouter ? matrixRouter.settle(DM_SHUTDOWN_GRACE_MS) : true,
             matrixBridge ? matrixBridge.stop(DM_SHUTDOWN_GRACE_MS) : true,
@@ -506,7 +507,7 @@ async function shutdown(signal: string) {
         if (!settled || !drained) {
             console.warn('[BotServer] Some direct messages were still being answered at shutdown');
         }
-        await botAPI?.stop();
+        await botAPI?.stop(Math.max(0, stopBy - Date.now()));
         
         // Shutdown bot manager (disconnects all bots)
         await botManager.shutdown();

@@ -195,6 +195,22 @@ describe("AnthropicProvider", () => {
             expect((await new AnthropicProvider().generate("s", "hi", config())).costUnknown).toBeUndefined();
         });
 
+        it("cuts off a body that never ends, whether it answered or refused", async () => {
+            // A body that only ends when the request is aborted, as a real one does
+            const stalled = (ok: boolean) => async (_url: string, init: { signal: AbortSignal }) => {
+                const never = () =>
+                    new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+                return { ok, status: ok ? 200 : 500, headers: new Headers(), json: never, text: never };
+            };
+            const short = config({ settings: { timeout: 30 } });
+            fetchMock.mockImplementation(stalled(true));
+            await expect(new AnthropicProvider().generate("s", "hi", short)).rejects.toThrow("timeout after 30ms");
+            fetchMock.mockImplementation(stalled(false));
+            await expect(new AnthropicProvider().generate("s", "hi", short)).rejects.toThrow("timeout after 30ms");
+            const chunks = await drain(new AnthropicProvider().generateStream("s", "hi", short));
+            expect(chunks.at(-1)).toMatchObject({ done: true, metadata: { error: true } });
+        }, 2000);
+
         it("keeps a plain string for a model forced to text-only, and when there are no images", async () => {
             await drain(new AnthropicProvider().generateStream("s", "hi", config({ supportsVision: false }), undefined, undefined, ["https://x.test/a.png"]));
             expect(sentBody(fetchMock).messages[0].content).toBe("hi");
