@@ -4,13 +4,7 @@
     import LL from "../../../i18n/i18n-svelte";
     import FriendAvatar from "../Components/UserList/FriendAvatar.svelte";
     import { createLayerPictures } from "../Components/UserList/LayerPictures";
-    import {
-        friendsStore,
-        ownRequestsStore,
-        relationshipsStore,
-        type OwnRequest,
-        type Relationship,
-    } from "../Stores/FriendsStore";
+    import { friendsStore, relationshipsStore, type Relationship } from "../Stores/FriendsStore";
     import type { PersonProfile } from "./Meet";
 
     /**
@@ -35,29 +29,21 @@
     let accepting = new Set<string>();
     let problems = new Map<string, string>();
 
-    // The card keeps what was true when it was written. Someone missing from the list is "none" again only when
-    // you ended it yourself or the friendship is gone: a request of yours that just disappears may be a block,
-    // which is never shown, and their request answered "Not now" is in no list either
+    // The card keeps what was true when it was written, the list says how things stand now. Someone a loaded list
+    // does not have is "none": a request of yours stays on it until you take it back or they say yes, also when
+    // they block you (Orbit keeps showing it). Their request answered "Not now" is in no list, so that one stays
     function standingOf(
         person: PersonProfile,
         listed: Relationship | undefined,
-        own: OwnRequest | undefined,
         loaded: boolean
     ): Relationship | PersonProfile["relationship"] {
         if (listed) return listed;
-        if (own === "sent") return "request_sent";
-        if (own === "over") return "none";
-        return loaded && person.relationship === "friends" ? "none" : person.relationship;
+        return loaded && person.relationship !== "request_received" ? "none" : person.relationship;
     }
     $: standings = new Map(
         people.map((person) => [
             person.uuid,
-            standingOf(
-                person,
-                $relationshipsStore.get(person.uuid),
-                $ownRequestsStore.get(person.uuid),
-                $friendsStore.status === "ready"
-            ),
+            standingOf(person, $relationshipsStore.get(person.uuid), $friendsStore.status === "ready"),
         ])
     );
 

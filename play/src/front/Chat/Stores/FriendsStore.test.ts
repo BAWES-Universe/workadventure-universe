@@ -160,34 +160,6 @@ describe("friendsStore", () => {
         await vi.advanceTimersByTimeAsync(300);
         expect(queryFriendsList).toHaveBeenCalledTimes(2);
     });
-
-    it("remembers your own request until you end it, whatever the list later leaves out", async () => {
-        const store = createFriendsStore();
-        const lina = { uuid: "uuid-Lina", name: "Lina", characterTextures: [], at: "", reason: "" };
-        const sent = { ...list(), outgoing: [lina] } as unknown as FriendsListAnswer;
-        const { connection, updates } = fakeConnection([sent, list(), list()]);
-        store.attach(connection, true);
-        await vi.runOnlyPendingTimersAsync();
-
-        // Gone without a word from you: a block looks like this
-        updates.next({ update: { $case: "listChanged", listChanged: {} } });
-        await vi.advanceTimersByTimeAsync(300);
-        expect(get(store.ownRequests).get("uuid-Lina")).toBe("sent");
-
-        await store.act("uuid-Lina", "cancel");
-        expect(get(store.ownRequests).get("uuid-Lina")).toBe("over");
-
-        store.attach(connection, false);
-        expect(get(store.ownRequests).size).toBe(0);
-    });
-
-    it("counts a request as over once you were friends", async () => {
-        const store = createFriendsStore();
-        const { connection } = fakeConnection([list(["Sara"])]);
-        store.attach(connection, true);
-        await vi.runOnlyPendingTimersAsync();
-        expect(get(store.ownRequests).get("uuid-Sara")).toBe("over");
-    });
 });
 
 describe("relationshipsOf", () => {

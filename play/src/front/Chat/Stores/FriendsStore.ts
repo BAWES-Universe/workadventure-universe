@@ -41,15 +41,6 @@ export type FriendsState =
     | { status: "ready"; list: FriendsListAnswer }
     | { status: "failed"; list?: FriendsListAnswer };
 
-/**
- * How a request of yours stands as far as you were told: "sent" until you take it back or you were friends. A list
- * that no longer has someone says nothing by itself, because a block looks the same, so it must not show.
- */
-export type OwnRequest = "sent" | "over";
-
-/** Your own actions that end what was between you, so a card may offer "Ask to meet" again. */
-const ENDING_ACTIONS: FriendAction[] = ["cancel", "remove", "block", "unblock"];
-
 /** Retries after a failed load, then every last delay until one works. */
 export const FRIENDS_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000];
 
@@ -67,11 +58,6 @@ export function createFriendsStore() {
     let failures = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let reloadTimer: ReturnType<typeof setTimeout> | undefined;
-    const ownRequests = writable(new Map<string, OwnRequest>());
-
-    function noteOwn(entries: [string, OwnRequest][]) {
-        if (entries.length > 0) ownRequests.update((known) => new Map([...known, ...entries]));
-    }
 
     function clearTimers() {
         if (retryTimer) clearTimeout(retryTimer);
@@ -91,10 +77,6 @@ export function createFriendsStore() {
             const list = await requestConnection.queryFriendsList();
             if (request !== latestRequest) return;
             failures = 0;
-            noteOwn([
-                ...list.outgoing.map(({ uuid }): [string, OwnRequest] => [uuid, "sent"]),
-                ...list.friends.map(({ uuid }): [string, OwnRequest] => [uuid, "over"]),
-            ]);
             set({ status: "ready", list });
         } catch (e) {
             if (request !== latestRequest) return;
@@ -156,7 +138,6 @@ export function createFriendsStore() {
 
     return {
         subscribe,
-        ownRequests: { subscribe: ownRequests.subscribe },
         /** A new room's connection. Guests get no friends; signed-in players load theirs. */
         attach(newConnection: FriendsConnection, signedIn: boolean): void {
             updates?.unsubscribe();
@@ -166,7 +147,6 @@ export function createFriendsStore() {
             if (!signedIn) {
                 connection = undefined;
                 updates = undefined;
-                ownRequests.set(new Map());
                 set({ status: "signedOut" });
                 return;
             }
@@ -192,11 +172,6 @@ export function createFriendsStore() {
         /** Sends one action and reloads the list. Refusals resolve with their error code. */
         async act(targetUuid: string, action: FriendAction): Promise<FriendActionAnswer> {
             const answer = await requireConnection().queryFriendAction(targetUuid, action);
-            if (!answer.error && ENDING_ACTIONS.includes(action)) {
-                // A list asked for before this would still show what was just ended
-                latestRequest++;
-                noteOwn([[targetUuid, "over"]]);
-            }
             reloadSoon();
             return answer;
         },
@@ -220,9 +195,6 @@ export const friendsEnabledStore = derived(friendsStore, ($friends) => $friends.
 
 /** Where friends are is unknown right now (the list failed to load or reload). */
 export const friendsPresenceUnavailableStore = derived(friendsStore, ($friends) => $friends.status === "failed");
-
-/** Your own requests as you know them, for cards older than the list. */
-export const ownRequestsStore = friendsStore.ownRequests;
 
 /** How each known person stands with you, by uuid. Anyone missing is "none". */
 export const relationshipsStore = derived(friendsStore, ($friends) => relationshipsOf(listOf($friends)));

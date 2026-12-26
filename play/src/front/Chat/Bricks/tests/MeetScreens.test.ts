@@ -33,8 +33,16 @@ vi.mock("../../Stores/FriendsStore", async () => {
     const friendsStore = store.writable({ status: "signedOut" });
     return {
         friendsStore,
-        ownRequestsStore: store.writable(new Map<string, string>()),
-        relationshipsStore: store.derived(friendsStore, () => new Map<string, string>()),
+        relationshipsStore: store.derived(
+            friendsStore,
+            (state) =>
+                new Map(
+                    ((state as { list?: { outgoing: { uuid: string }[] } }).list?.outgoing ?? []).map((one) => [
+                        one.uuid,
+                        "request_sent",
+                    ])
+                )
+        ),
     };
 });
 vi.mock("../../Stores/ChatStore", async () => {
@@ -60,7 +68,7 @@ vi.mock("../MyBricksStore", async () => {
 import { get, writable } from "svelte/store";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
-import { friendsStore, ownRequestsStore } from "../../Stores/FriendsStore";
+import { friendsStore } from "../../Stores/FriendsStore";
 import BotAskCard from "../../Components/Bots/BotAskCard.svelte";
 import type { BotAsk } from "../../Bots/BotAsk";
 import BrickPeople from "../BrickPeople.svelte";
@@ -71,7 +79,6 @@ import { unopenedChatsStore } from "../MeetStores";
 import type { PersonProfile } from "../Meet";
 
 const friends = friendsStore as unknown as Writable<unknown>;
-const own = ownRequestsStore as unknown as Writable<Map<string, string>>;
 const HELLO = "Hi Lina, I'm Adam. We're both in Sunset Studio.";
 
 type Piece = { $destroy: () => void };
@@ -111,7 +118,6 @@ beforeEach(() => {
     vi.clearAllMocks();
     game.runFriendAction.mockResolvedValue(true);
     game.openChatWithFriend.mockResolvedValue(true);
-    own.set(new Map());
     unopenedChatsStore.set(new Map());
     game.getProfileCard.mockResolvedValue({ bio: "I build café rooms.", links: [], stamps: [] });
     game.openBrickChat.mockResolvedValue(undefined);
@@ -193,28 +199,19 @@ describe("a profile card that is older than the friends list", () => {
 
     const emptyList = { friends: [], incoming: [], outgoing: [], blocked: [] };
 
-    it("never changes when a request of yours just leaves the list: that is also how a block looks", async () => {
-        const target = show1({ relationship: "request_sent", canAsk: false });
-        friends.set({ status: "ready", list: emptyList });
-        own.set(new Map([["uuid-lina", "sent"]]));
-        await tick();
-        expect(target.textContent).toContain("Request sent");
-        expect(by("brickPersonAsk")).toBeNull();
-    });
-
-    it("holds on to a request sent after the card was written", async () => {
+    it('reads "Request sent" from the list, also on a card written before you asked', async () => {
+        // As after a reload: nothing but the card and the list, which keeps a request also when they block you
+        friends.set({ status: "ready", list: { ...emptyList, outgoing: [{ uuid: "uuid-lina" }] } });
         const target = show1({ relationship: "none", canAsk: true });
-        friends.set({ status: "ready", list: emptyList });
-        own.set(new Map([["uuid-lina", "sent"]]));
         await tick();
         expect(target.textContent).toContain("Request sent");
         expect(by("brickPersonAsk")).toBeNull();
     });
 
-    it("offers to ask again once you took your request back", async () => {
-        show1({ relationship: "request_sent", canAsk: false });
+    it("offers to ask again once a loaded list no longer has your request", async () => {
+        const target = show1({ relationship: "request_sent", canAsk: false });
+        expect(target.textContent).toContain("Request sent");
         friends.set({ status: "ready", list: emptyList });
-        own.set(new Map([["uuid-lina", "over"]]));
         await tick();
         expect(by("brickPersonAsk")).not.toBeNull();
     });

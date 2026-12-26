@@ -1,4 +1,6 @@
 import { get } from "svelte/store";
+import LL from "../../../i18n/i18n-svelte";
+import { warningMessageStore } from "../../Stores/ErrorStore";
 import { friendsStore, type FriendsState } from "../Stores/FriendsStore";
 import { openDirectChatRoom } from "../Utils";
 
@@ -32,7 +34,11 @@ export async function openChatWithFriend(uuid: string): Promise<boolean> {
             });
         });
     }
-    if (!chatId) return false;
-    await openDirectChatRoom(chatId);
-    return true;
+    if (!chatId) {
+        // The button that was tapped stays, to try again
+        warningMessageStore.addWarningMessage(get(LL).chat.chatsStillLoading());
+        return false;
+    }
+    // A chat that would not open says so itself
+    return (await openDirectChatRoom(chatId)) !== undefined;
 }

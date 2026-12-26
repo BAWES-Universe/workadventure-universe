@@ -696,12 +696,7 @@
         return undefined;
     }
     function messageFriend(person: { uuid: string }): void {
-        openChatWithFriend(person.uuid)
-            .then((opened) => {
-                // The button stays, to try again
-                if (!opened) warningMessageStore.addWarningMessage(get(LL).chat.chatsStillLoading());
-            })
-            .catch((error) => console.error("Could not open the chat", error));
+        openChatWithFriend(person.uuid).catch((error) => console.error("Could not open the chat", error));
     }
     async function tapAsk(ask: BotAsk, tap: BotAskTap): Promise<boolean> {
         if (!room.answerBotAsk) return false;
