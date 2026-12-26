@@ -13,6 +13,46 @@ import {
     TRAILING_PUNCTUATION,
 } from "@workadventure/shared-utils/src/ChatLinks/findLinks";
 
+// A link sent as <link>. The composer and a card's words both write it this way
+const BRACKETED = /<(https?:\/\/[^\s<>]*)>/gi;
+const CODE_PARTS = /(```[\s\S]*?```|`[^`\n]*`)/;
+
+/**
+ * The words with each <link> as the link alone, for a place that shows them without reading Markdown: a list row, a
+ * notification, Copy text. An HTML parser would take the <…> for a tag and drop the link, so words that are about to be
+ * parsed (`forHtml`) also keep a link's "&" as it is, and keep the brackets of one written inside code.
+ */
+export function unwrapLinks(text: string, forHtml = false): string {
+    return text
+        .split(CODE_PARTS)
+        .map((part, index) => {
+            const inCode = index % 2 === 1;
+            if (inCode && !forHtml) return part;
+            return part.replace(BRACKETED, (whole, url: string) => {
+                if (!forHtml) return url;
+                const safe = url.replace(/&(?!amp;)/g, "&amp;");
+                return inCode ? `&lt;${safe}&gt;` : safe;
+            });
+        })
+        .join("");
+}
+
+/** The words as the edit box, which reads HTML, must be given them: each <link> as the characters it is. */
+export function linksForEditing(body: string): string {
+    return body.replace(BRACKETED, (_, url: string) => `&lt;${url.replace(/&(?!amp;)/g, "&amp;")}&gt;`);
+}
+
+/** The edit box's words as they are sent: each link that was <link> before it was opened is written as it was then. */
+export function linksAfterEditing(edited: string, original: string): string {
+    // The box gives every & back as &amp;, so the two are matched without it
+    const key = (url: string) => url.replace(/&amp;/g, "&");
+    const had = new Map(Array.from(original.matchAll(BRACKETED), (match) => [key(match[1]), match[0]]));
+    return edited.replace(
+        /&lt;(https?:\/\/(?:(?!&lt;|&gt;)[^\s<>])*)&gt;/gi,
+        (whole, url: string) => had.get(key(url)) ?? whole
+    );
+}
+
 // The composer keeps & as &amp;: the same link either way.
 function sameLink(a: string, b: string): boolean {
     return a.replace(/&amp;/g, "&") === b.replace(/&amp;/g, "&");

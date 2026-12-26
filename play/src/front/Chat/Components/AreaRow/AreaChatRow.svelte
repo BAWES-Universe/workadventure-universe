@@ -12,6 +12,7 @@
     import { previewLine } from "../Room/MessageActions/messageActions";
     import RoomMenu from "../Room/RoomMenu/RoomMenu.svelte";
     import { formatTypingLine } from "../TopRow/TopRowSummary";
+    import { unwrapLinks } from "../../LinkPreview/ChatLinks";
     import { IconBellOff, IconMapPin } from "@wa-icons";
 
     export let room: ChatRoom & ChatRoomMembershipManagement & ChatRoomModeration & ChatRoomNotificationControl;
@@ -29,7 +30,7 @@
 
     function toPlainText(body: string): string {
         try {
-            const doc = new DOMParser().parseFromString(body, "text/html");
+            const doc = new DOMParser().parseFromString(unwrapLinks(body, true), "text/html");
             return (doc.body.textContent ?? "").replace(/\s+/g, " ").trim();
         } catch {
             return "";

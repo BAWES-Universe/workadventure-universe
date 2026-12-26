@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { Readable } from "svelte/store";
     import { getAttachmentOpenUrl } from "../../../../Utils/AttachmentUrls";
+    import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import { getMediaCaption, getSaveableFiles } from "../MessageActions/messageActions";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import Lightbox from "./Lightbox.svelte";
@@ -59,7 +60,7 @@
 </a>
 
 {#if caption}
-    <div class="px-2 py-1 text-sm text-white/90">{caption}</div>
+    <div class="px-2 py-1 text-sm text-white/90">{unwrapLinks(caption)}</div>
 {/if}
 
 <Lightbox
