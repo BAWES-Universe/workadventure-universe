@@ -15,8 +15,8 @@ const line = (raw: unknown, max: number) => typeof raw === 'string' ? hideSecret
 
 type Display = { name: string | null; detail: string };
 
-/** As many rows of one list as a check looks at. */
-const MAX_ROWS = MAX_RAISED * 2;
+/** As many rows of one list as a check looks at: more than a model writes in one answer, so a new thing listed after old ones is reached. */
+const MAX_ROWS = MAX_RAISED * 100;
 
 /** Every thing the model listed as new, each once (the last state wins). What they were already told is taken out before the report's limit. */
 function listed(list: unknown): RaisedRef[] {
@@ -24,6 +24,9 @@ function listed(list: unknown): RaisedRef[] {
     const found = list.slice(0, MAX_ROWS).map(refOf).filter((one): one is RaisedRef => one !== null);
     return [...new Map(found.map((one) => [keyOf(one), one])).values()];
 }
+
+/** The new things a finish names, every one the decision looks at: each is held to the same receipt lookup before the finish is taken. */
+export const namedIn = (result: TaskResult, args: Record<string, unknown>): RaisedRef[] => ('records' in result && result.records ? listed(args.raised) : []);
 
 /** Whether the model listed a row that was left out: not a well formed reference, or past what is looked at (`most` distinct things). */
 function droppedRows(list: unknown, most: number): boolean {
@@ -39,7 +42,7 @@ function displayFor(args: Record<string, unknown>) {
     const pieces: string[] = [];
     for (const list of [args.held, args.raised]) {
         if (!Array.isArray(list)) continue;
-        for (const row of list.slice(0, MAX_RAISED * 2)) {
+        for (const row of list.slice(0, MAX_ROWS)) {
             const one = refOf(row);
             if (!one) continue;
             const name = line(row.name, NAME_MAX) || null;
@@ -51,7 +54,7 @@ function displayFor(args: Record<string, unknown>) {
     }
     // Re-read adjacent fields as a stream. One credential broken across labels loses all its pieces.
     const joined = pieces.join('');
-    const gathered = [args.held, args.raised].flatMap((list) => Array.isArray(list) ? list.slice(0, MAX_RAISED * 2) : []);
+    const gathered = [args.held, args.raised].flatMap((list) => Array.isArray(list) ? list.slice(0, MAX_ROWS) : []);
     const names = gathered.map((row) => typeof row?.name === 'string' ? row.name : '').join('');
     const crossing = [joined, names, line(args.message, MESSAGE_MAX) + names, names + line(args.message, MESSAGE_MAX)].some((value) => hideSecrets(value) !== value);
     if (crossing) display.clear();
@@ -103,7 +106,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const partial = !waiting && (reads.incomplete || args.complete === false || ((args.complete === true || !!checkpoint) && !reads.readAnything));
     const { display, crossing } = displayFor(args);
     if (crossing && 'message' in result) result = { ...result, message: '[hidden]' };
-    const named = result.records ? listed(args.raised) : [];
+    const named = namedIn(result, args);
     const verified = reads.verify(named);
     const heldRefs = reads.verify(result.records?.held ?? []);
     const held = new Map<string, RaisedRef>();
@@ -141,6 +144,8 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const unverified = named.length !== verified.length || droppedRows(args.raised, MAX_ROWS) || droppedRows(args.held, MAX_RAISED);
     const quiet = !raised.length && !unverified && (named.length || held.size);
     const uncertain = partial && !raised.length;
+    // More was listed than is looked at and none of what was looked at is new: the rest may be, so this is no look a watch can end on
+    if (run.kind === 'watch' && !raised.length && Array.isArray(args.raised) && args.raised.length > MAX_ROWS) return { kind: 'cannot', reason: INCOMPLETE };
     // A watch that has spoken and is still on gets one more look for the rest. Something was read and nothing is new: that is its look,
     // not a failed check (Orbit ends it after a few such looks), so an App that always answers in pages never keeps it on for good
     const spokeBefore = !!run.history?.lastMessage;
@@ -244,6 +249,10 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     let message = compose(fit);
     // Hiding a secret that crosses two lines can make the text longer: fewer whole lines go out, never a line cut in the middle
     while (rebuild && fit > 0 && message.length > MESSAGE_MAX) message = compose(--fit);
+    // Nothing to say and something it could not match: it has not seen that there is nothing new, so a watch is not ended by it. That is
+    // said once; a watch that has spoken keeps it as a check that could not finish
+    const unmatched = run.kind === 'watch' && message === UNMATCHED;
+    if (unmatched && spokeBefore) return { kind: 'cannot', reason: INCOMPLETE };
     // Which of the new things the message carries: those are told
     let at = untold ? [] : raised.map((_, index) => index).slice(0, rebuild ? fit : raised.length);
     // What the cut words of a watch lost is written under them now, as far as it fits. A watch that has spoken before lists a thing with no
@@ -260,7 +269,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     // (`fresh` is every new thing, also past what one report records; rows past what is looked at count as left when this one carried some)
     const left = carried.length < fresh.size || (carried.length > 0 && Array.isArray(args.raised) && args.raised.length > MAX_ROWS);
     const once = !spokeBefore && (partial || (untold && carried.length === 0));
-    const more = run.kind === 'watch' && (left || once);
+    const more = run.kind === 'watch' && (left || once || unmatched);
     return {
         kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou, ...(more ? { more: true } : {}),
         message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: at.map((index) => names[index]) } : {}),
