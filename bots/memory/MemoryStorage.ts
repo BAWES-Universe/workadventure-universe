@@ -39,6 +39,19 @@ export interface MemoryStorageConfig {
     maxRetries: number;
 }
 
+/**
+ * Each save of a person goes out under a number of its own, higher than the one before: Orbit keeps the higher of two, so
+ * one that arrives late is not written over a newer one. It is the time in milliseconds, moved past the last one given and
+ * past any a save from elsewhere is known to carry.
+ */
+let lastRevision = 0;
+const CLOCK_AHEAD_MS = 10 * 60 * 1000;
+const nextRevision = (): number => (lastRevision = Math.max(Date.now(), lastRevision + 1));
+/** A number Orbit holds. One further ahead than a clock can be is a clock gone wrong, which Orbit writes over. */
+const sawRevision = (value: unknown): void => {
+    if (typeof value === 'number' && Number.isFinite(value) && value <= Date.now() + CLOCK_AHEAD_MS) lastRevision = Math.max(lastRevision, value);
+};
+
 export class MemoryStorage {
     private adminApiUrl?: string;
     private botServiceToken?: string;
@@ -178,6 +191,8 @@ export class MemoryStorage {
                 );
                 // Only Orbit's own answer counts: a proxy's page with a 200 stored nothing
                 if (response?.data?.status !== 'saved') throw new Error(`Not an answer to a save (status ${response?.status})`);
+                // A person Orbit holds a newer copy of was not written: their next save goes out above its number
+                if (Array.isArray(response.data.rows)) for (const row of response.data.rows) sawRevision(row?.stored);
                 this.applyForgetNotice(botId, response.data.forget);
                 this.applyItemForgets(botId, response.data.forgetItems);
                 return true;
@@ -377,6 +392,7 @@ export class MemoryStorage {
                 conversationHistory: memory.conversationHistory,
                 lastUpdated: memory.lastUpdated,
                 createdAt: memory.createdAt,
+                revision: nextRevision(),
             },
             
             // Emotions at top level (matches Admin API expectation)
@@ -392,6 +408,7 @@ export class MemoryStorage {
     private deserializeMemory(data: any): BotPlayerMemory {
         // Handle nested format from Admin API: { userUuid, memories: {...}, emotions: {...} }
         const memoryData = data.memories || data; // Use nested memories if present, otherwise assume flat
+        sawRevision(memoryData.revision);
         const emotions = data.emotions || memoryData.emotions;
         const personalInfo = memoryData.personalInfo || {};
         
