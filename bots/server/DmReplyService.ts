@@ -1009,7 +1009,8 @@ export class DmReplyService extends BaseBehavior {
             askedYes: () => askedCalls.length > 0,
             askedAt: (at: number | undefined) => {
                 for (const one of askedCalls) {
-                    if (one.askedAt === undefined) continue;
+                    // Asked again since, or never asked (a later line got there first): this time is not its question's
+                    if (one.askedBy !== askId || one.asking !== undefined) continue;
                     // Without the chat's own time for the question, no yes can be told to have come after it
                     if (at === undefined) one.closed = true;
                     else one.askedAt = at;

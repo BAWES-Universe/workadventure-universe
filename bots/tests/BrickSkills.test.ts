@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { HELD_MAX, SKILL_HELD_LINE, SKILL_HELD_WAIT_LINE, agreed, answerable, askAfterSkill, askedFor, heldAfterSkill, heldLineDelivered, heldUnasked, runOfferSkill, runReadSkill, siteNamed, skillsNote, SKILLS_PREFACE, type HeldCall, type SkillTurn } from '../ai/BrickSkills';
 import { ConversationMemory } from '../memory/ConversationMemory';
 import { MemoryStorage } from '../memory/MemoryStorage';
+import { PersistentMemory } from '../memory/PersistentMemory';
 import { ModelTaskRunner } from '../server/BrickTaskModel';
 import { BrickSkillChecks, CHECK_PART_CHARS, checkParts, type SkillCheckDeps, type SkillCheckWork } from '../server/BrickSkillChecks';
 
@@ -258,6 +259,21 @@ describe('what waits for their yes', () => {
         chat.dropUnasked('bot', 1);
         chat.addMessage('bot', 1, 'Hello', 'bot', 'room-a');
         expect(answerable(memory.skillHeld, { sentAt: Date.now() + 10, via: 'world', room: 'room-a' })).toEqual([]);
+    });
+
+    it('keeps which reply asked through the saved memory, and takes no yes before the chat has timed the question', () => {
+        const chat = new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false });
+        vi.spyOn(chat.getMemoryStorage(), 'saveMemory').mockResolvedValue(undefined as never);
+        chat.addMessage('bot', 1, 'do it', 'person', 'matrix-dm');
+        const memory = chat.getMemory('bot', 1)!;
+        memory.skillHeld = [];
+        expect(heldAfterSkill('forget_memory', { ...read, held: memory }, { what: 'a' }, { strict: true })).toBe(true);
+        chat.addMessage('bot', 1, 'Shall I?', 'bot', 'matrix-dm', true, undefined, false, { ask: 'reply', room: 'r' });
+        const [call] = memory.skillHeld;
+        expect(call).toMatchObject({ askedBy: 'reply', via: 'dm', room: 'r' });
+        expect(call.askedAt).toBeUndefined();
+        call.askedAt = 10;
+        expect(answerable(memory.skillHeld, { sentAt: 20, via: 'dm', room: 'r' })).toHaveLength(1);
     });
 
     it('asks about one thing that cannot be taken back at a time, so one yes is never for two', () => {

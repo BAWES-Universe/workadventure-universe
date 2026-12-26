@@ -956,7 +956,8 @@ export class PersistentMemory extends ConversationMemory {
         learn = true,
         arrived?: { heard: Heard | undefined },
         /** The line was made from a file review's notes: kept marked, so a later reply that reads it from the history is held to the same check. */
-        fromReview = false
+        fromReview = false,
+        asks?: { ask: string; room?: string }
     ): void {
         // Get state before update
         const memory = this.getOrCreateMemory(botId, playerId);
@@ -975,7 +976,7 @@ export class PersistentMemory extends ConversationMemory {
         const oldImportantEventsCount = memory.relationship.importantEvents.length;
 
         // Call parent implementation (updates emotions, extracts personal info)
-        super.addMessage(botId, playerId, message, sender, spaceName, learn, arrived, fromReview);
+        super.addMessage(botId, playerId, message, sender, spaceName, learn, arrived, fromReview, asks);
 
         // Get updated state
         const updatedMemory = this.getOrCreateMemory(botId, playerId);

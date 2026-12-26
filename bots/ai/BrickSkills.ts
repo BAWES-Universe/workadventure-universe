@@ -54,6 +54,8 @@ export interface HeldCall {
     asking?: string;
     /** When that line reached them, and in which chat and room. Without it nothing can answer it. */
     askedAt?: number;
+    /** The reply whose delivered line asked. In a direct chat `askedAt` waits for the chat's own time of that line. */
+    askedBy?: string;
     via?: HeldChat;
     room?: string;
     /** Their next message, or a later line of the Brick's, has come: only asking again lets a yes reach it. */
@@ -103,12 +105,12 @@ export function answerable(held: HeldCall[] | undefined, message: { sentAt?: num
  * A line of the Brick's reached them. It is the question only for what its own reply held (`ask`); a question asked before it in the
  * same chat can no longer be answered, since a yes now would be to this line. A line that is no reply's asks nothing.
  */
-export function heldLineDelivered(held: HeldCall[] | undefined, line: { via: HeldChat; room?: string; ask?: string }, at = Date.now()): void {
+export function heldLineDelivered(held: HeldCall[] | undefined, line: { via: HeldChat; room?: string; ask?: string }, at: number | undefined): void {
     for (const one of held ?? []) {
         if (line.ask !== undefined && one.asking === line.ask) {
             delete one.asking;
-            if (!one.closed) Object.assign(one, { askedAt: at, via: line.via, room: line.room });
-        } else if (one.askedAt !== undefined && one.via === line.via && (line.room === undefined || one.room === line.room)) one.closed = true;
+            if (!one.closed) Object.assign(one, { askedAt: at, askedBy: line.ask, via: line.via, room: line.room });
+        } else if (one.askedBy !== undefined && one.via === line.via && (line.room === undefined || one.room === line.room)) one.closed = true;
     }
 }
 
@@ -220,6 +222,7 @@ export function heldAfterSkill(name: string, turn: SkillTurn | undefined, args: 
     if (!refused) {
         same.until = now + HELD_MS;
         delete same.askedAt;
+        delete same.askedBy;
         delete same.via;
         delete same.room;
         // What cannot be taken back is asked about on its own, so one yes is never for two of them

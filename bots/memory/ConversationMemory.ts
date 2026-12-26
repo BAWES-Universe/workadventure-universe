@@ -486,7 +486,7 @@ export class ConversationMemory {
             const direct = spaceName === DM_SPACE_NAME;
             const reply = direct ? asks : memory.worldReplyAsk?.room === spaceName ? memory.worldReplyAsk : undefined;
             if (!direct) delete memory.worldReplyAsk;
-            heldLineDelivered(memory.skillHeld, { via: direct ? 'dm' : 'world', room: direct ? asks?.room : spaceName, ask: reply?.ask }, now);
+            heldLineDelivered(memory.skillHeld, { via: direct ? 'dm' : 'world', room: direct ? asks?.room : spaceName, ask: reply?.ask }, direct ? undefined : now);
         }
 
         // Add message to history
