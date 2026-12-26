@@ -1,0 +1,569 @@
+/**
+ * What Orbit has not taken when a bot server stops waits in the shared store for the next one: nothing a person said is lost
+ * to a redeploy while Orbit is away, and nothing they forgot comes back with it.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { PersistentMemory } from '../memory/PersistentMemory';
+import { HeldSaves, type HeldSavesRedis } from '../memory/HeldSaves';
+import type { BotPlayerMemory } from '../memory/ConversationMemory';
+import { memoryItemKey } from '../memory/MemoryItems';
+
+const BOT = 'bot-1';
+const NUMBER = 7;
+
+/** One hash, as the shared store keeps it. */
+function store() {
+    const hash = new Map<string, string>();
+    const client: HeldSavesRedis = {
+        hGetAll: async () => Object.fromEntries(hash),
+        // The one script asked of it: take out each field that still holds the value given with it, '' for any
+        eval: async (_script, { arguments: args }) => {
+            for (let at = 0; at < args.length; at += 2) if (args[at + 1] === '' || hash.get(args[at]) === args[at + 1]) hash.delete(args[at]);
+            return 1;
+        },
+        multi: () => {
+            const writes: Array<() => void> = [];
+            return {
+                hSet: (_key: string, field: string, value: string) => writes.push(() => hash.set(field, value)),
+                hDel: (_key: string, field: string) => writes.push(() => hash.delete(field)),
+                expire: () => undefined,
+                exec: async () => writes.forEach((write) => write()),
+            };
+        },
+    };
+    return { hash, client, saves: new HeldSaves(() => client) };
+}
+
+describe('PersistentMemory: saves left for the next bot server', () => {
+    let taken: BotPlayerMemory[];
+
+    beforeEach(() => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', '');
+        vi.useFakeTimers();
+        taken = [];
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+    });
+
+    function server(orbit: { away: boolean; holds?: () => BotPlayerMemory[] }): PersistentMemory {
+        const memory = new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false });
+        const storage = memory.getMemoryStorage();
+        vi.spyOn(storage, 'saveMemory').mockImplementation(async (_bot: string, one: BotPlayerMemory) => {
+            if (orbit.away) return false;
+            taken.push(structuredClone(one));
+            return true;
+        });
+        vi.spyOn(storage, 'loadMemories').mockImplementation(async () => {
+            if (orbit.away) throw new Error('Orbit is away');
+            return orbit.holds?.() ?? [];
+        });
+        return memory;
+    }
+
+    async function annaSays(memory: PersistentMemory, line: string): Promise<void> {
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.addMessage(BOT, NUMBER, line, 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+    }
+
+    /** The bot server stops as BotManager stops it. */
+    async function stop(memory: PersistentMemory, saves: HeldSaves): Promise<void> {
+        await memory.flushAllPendingSaves();
+        await memory.keepForNextServer(saves);
+    }
+
+    const lines = (one?: BotPlayerMemory) => one?.conversationHistory.map((m) => m.message);
+
+    it('sends what Orbit did not take once the next server has read the bot', async () => {
+        const { hash, saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        expect(taken).toEqual([]);
+        expect(hash.size).toBe(1);
+
+        // The first process has ended: what it sees of Orbit no longer matters
+        const later = { ...orbit };
+        orbit.away = true;
+        const next = server(later);
+        await next.takeFromLastServer(saves);
+        // Still there while Orbit has not taken it
+        expect(hash.size).toBe(1);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken).toEqual([]);
+        expect(hash.size).toBe(1);
+        later.away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(lines(taken.at(-1))).toEqual(['I like green tea']);
+        expect(taken.at(-1)?.personalInfo.preferences).toEqual(['green tea']);
+        expect(hash.size).toBe(0);
+    });
+
+    it('puts what was begun without Orbit on top of what Orbit holds', async () => {
+        const { saves } = store();
+        let older: BotPlayerMemory;
+        {
+            const before = server({ away: false });
+            await annaSays(before, 'I like jazz');
+            older = taken.at(-1)!;
+            taken = [];
+        }
+        vi.setSystemTime(Date.now() + 60_000);
+        const orbit = { away: true, holds: () => [{ ...structuredClone(older), personalInfo: older.personalInfo }] };
+        const first = server(orbit);
+        await first.loadMemories(BOT).catch(() => undefined);
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+
+        // The first process has ended: what it sees of Orbit no longer matters
+        const later = { ...orbit };
+        orbit.away = true;
+        const next = server(later);
+        await next.takeFromLastServer(saves);
+        later.away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(lines(taken.at(-1))).toEqual(['I like jazz', 'I like green tea']);
+        expect(taken.at(-1)?.personalInfo.preferences).toEqual(expect.arrayContaining(['jazz', 'green tea']));
+    });
+
+    it('leaves nothing behind of a person who was forgotten before it stopped', async () => {
+        const { hash, saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        first.forget(BOT, { everyone: false, userUuids: ['anna'] });
+        await stop(first, saves);
+        expect(hash.size).toBe(0);
+    });
+
+    it('lets a Forget that reaches the next server take what was left', async () => {
+        const { saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+
+        // The first process has ended: what it sees of Orbit no longer matters
+        const later = { ...orbit };
+        orbit.away = true;
+        const next = server(later);
+        await next.takeFromLastServer(saves);
+        next.forget(BOT, { everyone: false, userUuids: ['anna'] });
+        later.away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken).toEqual([]);
+    });
+
+    it('drops a thing forgotten since from what was left', async () => {
+        const { saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea and jazz');
+        await annaSays(first, 'I like jazz');
+        await stop(first, saves);
+
+        // The first process has ended: what it sees of Orbit no longer matters
+        const later = { ...orbit };
+        orbit.away = true;
+        const next = server(later);
+        await next.takeFromLastServer(saves);
+        const like = memoryItemKey('pref', null, 'jazz');
+        next.forgetItems(BOT, [{ id: 'f1', userUuid: 'anna', itemKey: like, at: Date.now() }]);
+        later.away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken.at(-1)?.personalInfo.preferences ?? []).not.toContain('jazz');
+    });
+
+    it('takes out what it left once Orbit has it', async () => {
+        const { hash, saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        expect(hash.size).toBe(1);
+        orbit.away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken.length).toBe(1);
+        await stop(first, saves);
+        expect(hash.size).toBe(0);
+    });
+    it('leaves nothing of a person who was forgotten after it had left them there', async () => {
+        const { hash, saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        first.forget(BOT, { everyone: false, userUuids: ['anna'] });
+        await stop(first, saves);
+        const next = server({ away: false });
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken).toEqual([]);
+        expect(hash.size).toBe(0);
+    });
+    it('leaves nothing of a person who was forgotten while their save was on its way', async () => {
+        const { hash, saves } = store();
+        const first = server({ away: false });
+        await first.loadMemories(BOT);
+        vi.spyOn(first.getMemoryStorage(), 'saveMemory').mockImplementation(() => new Promise<boolean>(() => undefined));
+        await annaSays(first, 'I like green tea');
+        first.forget(BOT, { everyone: false, userUuids: ['anna'] });
+        await first.keepForNextServer(saves);
+        expect(hash.size).toBe(0);
+    });
+    it('does not bring back a person Orbit had and no longer has', async () => {
+        const { saves } = store();
+        const orbit = { away: false, holds: () => [] as BotPlayerMemory[] };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        await annaSays(first, 'my door code is 4711');
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        taken = [];
+        const next = server({ away: false, holds: () => [] });
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken).toEqual([]);
+    });
+
+    it('keeps what a forgotten person has said to the new server since, and nothing from before', async () => {
+        const { saves } = store();
+        const orbit = { away: false, holds: () => [] as BotPlayerMemory[] };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        await annaSays(first, 'my door code is 4711');
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        taken = [];
+        const later = { away: true, holds: () => [] as BotPlayerMemory[] };
+        const next = server(later);
+        await next.takeFromLastServer(saves);
+        await annaSays(next, 'good morning');
+        later.away = false;
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(lines(taken.at(-1))).toEqual(['good morning']);
+        expect(taken.at(-1)?.personalInfo.preferences ?? []).toEqual([]);
+    });
+
+    it('keeps nothing the Brick has said since from what was kept of a forgotten person', async () => {
+        const { saves } = store();
+        const orbit = { away: false, holds: () => [] as BotPlayerMemory[] };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        await annaSays(first, 'my door code is 4711');
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        taken = [];
+        const later = { away: true, holds: () => [] as BotPlayerMemory[] };
+        const next = server(later);
+        await next.takeFromLastServer(saves);
+        await annaSays(next, 'what do you know of me?');
+        next.addMessage(BOT, NUMBER, 'You like green tea.', 'bot', 'bubble');
+        later.away = false;
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(lines(taken.at(-1))).toEqual(['what do you know of me?']);
+    });
+
+    it('keeps what a forgotten person has said since also when they have left again', async () => {
+        const { saves } = store();
+        const orbit = { away: false, holds: () => [] as BotPlayerMemory[] };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        await annaSays(first, 'my door code is 4711');
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        taken = [];
+        const later = { away: true, holds: () => [] as BotPlayerMemory[] };
+        const next = server(later);
+        await next.takeFromLastServer(saves);
+        await annaSays(next, 'good morning');
+        // Her number goes to somebody else
+        next.setUserUuid(BOT, NUMBER, 'omar', true);
+        later.away = false;
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(taken.map((one) => [one.userUuid, lines(one)])).toEqual([['anna', ['good morning']]]);
+        expect(taken[0].personalInfo.preferences ?? []).toEqual([]);
+    });
+
+    it('leaves a Forget to the next server once it has handed its copies over', async () => {
+        const { saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        const report = vi.spyOn(first.getMemoryStorage(), 'acknowledgeForgets').mockResolvedValue(true);
+        const notice = (id: string) => ({ everyone: false, userUuids: ['anna'], rows: [{ id, userUuid: 'anna' }] });
+        await first.loadMemories(BOT);
+        first.forget(BOT, notice('forget-1'));
+        expect(report).toHaveBeenCalledTimes(1);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        first.forget(BOT, notice('forget-2'));
+        expect(report).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not write again what the next server has taken and sent', async () => {
+        const { hash, client, saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        const next = server({ away: false });
+        await next.takeFromLastServer(new HeldSaves(() => client));
+        await vi.advanceTimersByTimeAsync(31_000);
+        await stop(first, saves);
+        expect(hash.size).toBe(0);
+    });
+
+    it('keeps what it took in the store until Orbit has it, so a server that stops in between loses nothing', async () => {
+        const { hash, client, saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+
+        // It reads the entry and is gone before the bot is read and the save made: nothing of its own is written
+        await server({ away: true }).takeFromLastServer(new HeldSaves(() => client));
+        expect(hash.size).toBe(1);
+
+        const third = server({ away: false });
+        await third.takeFromLastServer(new HeldSaves(() => client));
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(lines(taken.at(-1))).toEqual(['I like green tea']);
+        expect(hash.size).toBe(0);
+    });
+
+    it('takes a forgotten person out of the store before it reports the Forget', async () => {
+        const { hash, client, saves } = store();
+        const first = server({ away: true });
+        vi.mocked(first.getMemoryStorage().loadMemories).mockResolvedValueOnce([]);
+        await first.loadMemories(BOT);
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+
+        const next = server({ away: true });
+        const report = vi.spyOn(next.getMemoryStorage(), 'acknowledgeForgets').mockResolvedValue(true);
+        await next.takeFromLastServer(new HeldSaves(() => client));
+        const drop = client.eval;
+        client.eval = async () => {
+            throw new Error('store is away');
+        };
+        const notice = { everyone: false, userUuids: ['anna'], rows: [{ id: 'forget-1', userUuid: 'anna' }] };
+        next.forget(BOT, notice);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(report).not.toHaveBeenCalled();
+        expect(hash.size).toBe(1);
+        client.eval = drop;
+        // Orbit keeps sending it until it is reported
+        next.forget(BOT, notice);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(hash.size).toBe(0);
+        expect(report).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves a newer copy that was written over the one it read', async () => {
+        const { hash, client, saves } = store();
+        const first = server({ away: true });
+        vi.mocked(first.getMemoryStorage().loadMemories).mockResolvedValueOnce([]);
+        await first.loadMemories(BOT);
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        const taking = new HeldSaves(() => client);
+        const [held] = await taking.take();
+        hash.set(held.claim.field, `${held.claim.raw} `);
+        await taking.drop([held.claim]);
+        expect(hash.size).toBe(1);
+    });
+
+    /** Orbit holding a copy that the next save does not come after: it refuses it, as `saveMemory` tells. */
+    function refusing(memory: PersistentMemory, orbit: { refuses: boolean }) {
+        vi.mocked(memory.getMemoryStorage().saveMemory).mockImplementation(async (_bot, one, _type, _stands, onRefused) => {
+            if (orbit.refuses) {
+                onRefused?.();
+                return false;
+            }
+            taken.push(structuredClone(one));
+            return true;
+        });
+    }
+
+    /** What a bot server that could not send leaves in the store, and the copy of the same person another one saved since. */
+    async function leftAndSavedSince(saves: HeldSaves): Promise<BotPlayerMemory> {
+        const first = server({ away: true });
+        vi.mocked(first.getMemoryStorage().loadMemories).mockResolvedValueOnce([]);
+        await first.loadMemories(BOT);
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        await annaSays(server({ away: false }), 'I like jazz');
+        const since = taken.at(-1)!;
+        taken = [];
+        // Older by its time of change than what was left, so only the refusal says it holds something else
+        return { ...since, lastUpdated: 1 };
+    }
+
+    it('keeps a save Orbit refused, reads what Orbit holds, and sends both', async () => {
+        const { hash, saves } = store();
+        const since = await leftAndSavedSince(saves);
+        const orbit = { refuses: true };
+        const next = server({ away: false, holds: () => [structuredClone(since)] });
+        refusing(next, orbit);
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken).toEqual([]);
+        expect(hash.size).toBe(1);
+
+        orbit.refuses = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(lines(taken.at(-1))).toEqual(expect.arrayContaining(['I like green tea', 'I like jazz']));
+        expect(taken.at(-1)?.personalInfo.preferences).toEqual(expect.arrayContaining(['green tea', 'jazz']));
+        expect(hash.size).toBe(0);
+    });
+
+    it('still reads before it sends when the server stops between the refusal and the next try', async () => {
+        const { hash, saves } = store();
+        const since = await leftAndSavedSince(saves);
+        const next = server({ away: false, holds: () => [structuredClone(since)] });
+        refusing(next, { refuses: true });
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        await stop(next, saves);
+        expect(hash.size).toBe(1);
+        expect([...hash.values()][0]).toContain('"behind":true');
+
+        await server({ away: false, holds: () => [structuredClone(since)] }).takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(lines(taken.at(-1))).toEqual(expect.arrayContaining(['I like green tea', 'I like jazz']));
+        expect(hash.size).toBe(0);
+    });
+
+    it('sends nothing over a copy it was refused for and cannot read', async () => {
+        const { hash, saves } = store();
+        await leftAndSavedSince(saves);
+        const orbit = { refuses: true };
+        const next = server({ away: false });
+        refusing(next, orbit);
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        orbit.refuses = false;
+        vi.mocked(next.getMemoryStorage().loadMemories).mockRejectedValue(new Error('Orbit is away'));
+        await vi.advanceTimersByTimeAsync(62_000);
+        expect(taken).toEqual([]);
+        expect(hash.size).toBe(1);
+    });
+
+    it('leaves a copy that replaced the one it read, once its own is taken', async () => {
+        const { hash, saves } = store();
+        const since = await leftAndSavedSince(saves);
+        const next = server({ away: false, holds: () => [structuredClone(since)] });
+        await next.takeFromLastServer(saves);
+        const [field, raw] = [...hash][0];
+        hash.set(field, `${raw} `);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken.length).toBeGreaterThan(0);
+        expect(hash.size).toBe(1);
+    });
+
+    it('still sends a person Orbit never had', async () => {
+        const { saves } = store();
+        const first = server({ away: true });
+        vi.mocked(first.getMemoryStorage().loadMemories).mockResolvedValueOnce([]);
+        await first.loadMemories(BOT);
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        const next = server({ away: false });
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(lines(taken.at(-1))).toEqual(['I like green tea']);
+    });
+
+    it('still sends what they said after they were forgotten', async () => {
+        const { saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        await annaSays(first, 'my door code is 4711');
+        first.forget(BOT, { everyone: false, userUuids: ['anna'] });
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        const next = server({ away: false });
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(lines(taken.at(-1))).toEqual(['I like green tea']);
+    });
+
+    it('does not lay an entry over Orbit again when the server that sent it stopped before it was out of the store', async () => {
+        const { hash, client, saves } = store();
+        await annaSays(server({ away: false }), 'I like jazz');
+        let row = taken.at(-1)!;
+        taken = [];
+        vi.setSystemTime(Date.now() + 60_000);
+        const first = server({ away: true });
+        await first.loadMemories(BOT).catch(() => undefined);
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+
+        // Orbit takes it, and the store is away until this server is gone
+        const drop = client.eval;
+        client.eval = async () => {
+            throw new Error('store is away');
+        };
+        await server({ away: false, holds: () => [structuredClone(row)] }).takeFromLastServer(new HeldSaves(() => client));
+        await vi.advanceTimersByTimeAsync(31_000);
+        row = structuredClone(taken.at(-1)!);
+        expect(row.relationship.totalMessages).toBe(2);
+        client.eval = drop;
+        expect(hash.size).toBe(1);
+
+        await server({ away: false, holds: () => [structuredClone(row)] }).takeFromLastServer(new HeldSaves(() => client));
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken.at(-1)?.relationship.totalMessages).toBe(2);
+        expect(lines(taken.at(-1))).toEqual(['I like jazz', 'I like green tea']);
+        expect(hash.size).toBe(0);
+    });
+
+    it('takes a forgotten person out of the store also when the stopping server wrote them there again', async () => {
+        const { hash, client, saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        orbit.away = true;
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        const next = server({ away: true });
+        const report = vi.spyOn(next.getMemoryStorage(), 'acknowledgeForgets').mockResolvedValue(true);
+        await next.takeFromLastServer(new HeldSaves(() => client));
+        // A stop writes twice: the last lines come after the next server has read
+        first.addMessage(BOT, NUMBER, 'and jazz', 'person', 'bubble');
+        await stop(first, saves);
+
+        next.forget(BOT, { everyone: false, userUuids: ['anna'], rows: [{ id: 'forget-1', userUuid: 'anna' }] });
+        await vi.advanceTimersByTimeAsync(100);
+        expect(hash.size).toBe(0);
+        expect(report).toHaveBeenCalledTimes(1);
+    });
+});
