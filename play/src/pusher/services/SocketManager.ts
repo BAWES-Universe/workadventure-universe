@@ -1,3 +1,4 @@
+import { Metadata } from "@grpc/grpc-js";
 import Jwt from "jsonwebtoken";
 import Debug from "debug";
 import type {
@@ -112,6 +113,9 @@ import {
 } from "./FriendsService";
 
 const debug = Debug("socket");
+
+/** How long a back has to say it did what was asked, before the call is reported as not done. */
+const BACK_ANSWERS_MS = 3000;
 
 export type AdminSocket = WebSocket<AdminSocketData>;
 export type Socket = WebSocket<SocketData>;
@@ -1016,6 +1020,8 @@ export class SocketManager implements ZoneEventListener {
         await new Promise<void>((resolve, reject) => {
             backConnection.ban(
                 { message: "", roomId, recipientUuid: userUuid, type: "turnAway", errorScreen },
+                new Metadata(),
+                { deadline: Date.now() + BACK_ANSWERS_MS },
                 (error: Error | null) => (error !== null ? reject(error) : resolve())
             );
         });
@@ -1028,8 +1034,11 @@ export class SocketManager implements ZoneEventListener {
     public async emitRoomRule(roomId: string, openTo: string, roomPrivate: boolean): Promise<void> {
         const backConnection = await apiClientRepository.getClient(roomId, GRPC_MAX_MESSAGE_SIZE);
         await new Promise<void>((resolve, reject) => {
-            backConnection.setRoomRule({ roomId, openTo, roomPrivate }, (error: Error | null) =>
-                error !== null ? reject(error) : resolve()
+            backConnection.setRoomRule(
+                { roomId, openTo, roomPrivate },
+                new Metadata(),
+                { deadline: Date.now() + BACK_ANSWERS_MS },
+                (error: Error | null) => (error !== null ? reject(error) : resolve())
             );
         });
     }
