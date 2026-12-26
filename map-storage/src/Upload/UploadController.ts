@@ -265,11 +265,25 @@ export class UploadController {
                     const promises: Promise<void>[] = [];
                     const wamToPurge: string[] = [];
                     const copiesLeftUnchanged: string[] = [];
+                    const copiesRenamed: string[] = [];
+                    // The rooms written here are listed all together at the end: until then a stopping process
+                    // notes them in the list.
+                    let listed = () => {};
+                    const untilListed = new Promise<void>((resolve) => {
+                        listed = resolve;
+                    });
+                    const writingRoom = (entryPath: string) =>
+                        void this.mapListService.whileWriting(
+                            storageDomain(req),
+                            path.join(directory, entryPath),
+                            () => untilListed
+                        );
                     // Iterate over the entries in the ZIP archive
                     for (const zipEntry of zipEntries) {
                         const key = mapPath(path.join(directory, zipEntry.path), req);
                         if (path.extname(key) === ".wam") {
                             const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
+                            writingRoom(zipEntry.path);
                             // Retire the old editor copy before another edit or URL patch can use it.
                             promises.push(
                                 editionLocks.waitForLock(key, async () => {
@@ -299,8 +313,10 @@ export class UploadController {
                             // A kept copy can be the only one of an edit: a ZIP can put a missing one back, never
                             // change one.
                             promises.push(
-                                this.restoreRecoveryCopy(key, zipEntry).then((held) => {
-                                    if (!held) copiesLeftUnchanged.push(zipEntry.path);
+                                this.restoreRecoveryCopy(key, zipEntry).then((heldAs) => {
+                                    if (heldAs === undefined) copiesLeftUnchanged.push(zipEntry.path);
+                                    else if (heldAs !== key)
+                                        copiesRenamed.push(`${zipEntry.path} as ${path.basename(heldAs)}`);
                                 })
                             );
                         } else {
@@ -316,6 +332,7 @@ export class UploadController {
                             ) {
                                 const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
                                 const domain = storageDomain(req);
+                                writingRoom(zipEntry.path.replace(/\.tmj$/, ".wam"));
                                 promises.push(
                                     this.createWAMFileIfMissing(key, zipEntry, zipDirectory, () =>
                                         this.announceReplacement(wamUrl.replace(".tmj", ".wam"), domain, wamPath)
@@ -349,24 +366,29 @@ export class UploadController {
                     } catch (error) {
                         if (!failed) throw error;
                         Sentry.captureException(error);
+                    } finally {
+                        listed();
                     }
                     if (failed) throw failed.reason;
 
-                    if (copiesLeftUnchanged.length === 0) {
+                    const renamed = copiesRenamed.length
+                        ? ` Restored under another name: ${copiesRenamed.sort().join(", ")}.`
+                        : "";
+                    if (copiesLeftUnchanged.length === 0 && !renamed) {
                         res.send("File successfully uploaded.");
                         return;
                     }
                     const names = copiesLeftUnchanged.sort();
-                    console.warn(
-                        `[${new Date().toISOString()}] ZIP upload left recovery copies unchanged, different ones exist`,
-                        JSON.stringify({ directory: virtualDirectory, names })
-                    );
+                    if (names.length)
+                        console.warn(
+                            `[${new Date().toISOString()}] ZIP upload left recovery copies unchanged, different ones exist`,
+                            JSON.stringify({ directory: virtualDirectory, names })
+                        );
+                    const unchanged = names.length
+                        ? ` Left unchanged, a different recovery copy already exists: ${names.join(", ")}`
+                        : "";
                     // The names come from the ZIP: never let a browser read them as HTML.
-                    res.type("text/plain").send(
-                        `File successfully uploaded. Left unchanged, a different recovery copy already exists: ${names.join(
-                            ", "
-                        )}`
-                    );
+                    res.type("text/plain").send(`File successfully uploaded.${renamed}${unchanged}`);
                 });
 
                 if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
@@ -575,8 +597,11 @@ export class UploadController {
         );
     }
 
-    /** Puts a missing copy back. Returns false if the copy there is not the same as the ZIP's: it stays as it is. */
-    private async restoreRecoveryCopy(zipKey: string, zipEntry: unzipper.File): Promise<boolean> {
+    /**
+     * Puts a missing copy back, and returns the key that holds it. Undefined if the copy there is not the same as the
+     * ZIP's: it stays as it is.
+     */
+    private async restoreRecoveryCopy(zipKey: string, zipEntry: unzipper.File): Promise<string | undefined> {
         const content = (await zipEntry.buffer()).toString("utf-8");
         // The name comes from the ZIP and need not follow from the content. Where the store cannot refuse a second
         // write, two uploads under one name could replace each other, so a missing copy is named by what it holds.
@@ -587,13 +612,13 @@ export class UploadController {
         );
         if (!refuses) {
             const held = await this.fileSystem.readFileAsString(zipKey, undefined, true).catch(() => undefined);
-            if (held !== undefined) return held === content;
+            if (held !== undefined) return held === content ? zipKey : undefined;
             key = recoveryCopyNamedByContent(zipKey, content);
         }
-        if (await this.fileSystem.writeStringAsFileIfAbsent(key, content)) return true;
+        if (await this.fileSystem.writeStringAsFileIfAbsent(key, content)) return key;
         // Read only: telling the caller must not write anything, or fail an upload that has already landed.
         const stored = await this.fileSystem.readFileAsString(key, undefined, true).catch(() => undefined);
-        return stored === content;
+        return stored === content ? key : undefined;
     }
 
     /**

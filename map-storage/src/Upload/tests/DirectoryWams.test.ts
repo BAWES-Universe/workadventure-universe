@@ -170,17 +170,50 @@ describe("folder changes and unsaved edits", () => {
             const body = new FormData();
             body.append("directory", "rooms/a");
             body.append("file", new Blob([Buffer.concat(chunks)]), "rooms.zip");
-            return (await fetch(url + "/upload", { method: "POST", body })).status;
+            const upload = await fetch(url + "/upload", { method: "POST", body });
+            expect(upload.status).toBe(200);
+            return upload.text();
         };
 
-        expect(await restore("one edit")).toBe(200);
-        expect(await restore("another edit")).toBe(200);
-        expect(await restore("one edit")).toBe(200);
+        const renamed = `Restored under another name: ${path.basename(copy)} as map.wam.unsaved-`;
+        expect(await restore("one edit")).toContain(renamed);
+        expect(await restore("another edit")).toContain(renamed);
+        expect(await restore("one edit")).toContain(renamed);
 
         const names = (await disk.listFiles("rooms/a")).filter((name) => name.endsWith(".bak"));
         expect(names).not.toContain(path.basename(copy));
         const held = await Promise.all(names.map((name) => disk.readFileAsString(`rooms/a/${name}`)));
         expect(held.sort()).toEqual(["another edit", "one edit"]);
+    });
+
+    it("counts a ZIP's rooms as being written until the list made from them is stored", async () => {
+        let writing = 0;
+        vi.spyOn(mapList, "whileWriting").mockImplementation((_domain, _path, write) => {
+            writing++;
+            const running = write();
+            void running.then(() => writing--);
+            return running;
+        });
+        let whileListing = -1;
+        vi.spyOn(mapList, "generateCacheFile").mockImplementation(() => {
+            whileListing = writing;
+            return Promise.resolve();
+        });
+        const chunks: Buffer[] = [];
+        const archive = archiver("zip");
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        const finished = once(archive, "end");
+        archive.append(blank, { name: "map.wam" });
+        await archive.finalize();
+        await finished;
+        const body = new FormData();
+        body.append("directory", "rooms/a");
+        body.append("file", new Blob([Buffer.concat(chunks)]), "rooms.zip");
+
+        expect((await fetch(url + "/upload", { method: "POST", body })).status).toBe(200);
+
+        expect(whileListing).toBe(1);
+        expect(writing).toBe(0);
     });
 
     it("says which recovery copies a ZIP left unchanged, and only those", async () => {

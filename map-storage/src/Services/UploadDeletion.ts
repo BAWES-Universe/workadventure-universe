@@ -83,9 +83,12 @@ export async function deleteUploadEverywhere({
                         Sentry.captureException(saveError);
                     });
                 for (const room of removed) {
-                    // A room can have left memory since: it is read again, or its copies would have nowhere to go.
-                    // eslint-disable-next-line no-await-in-loop
-                    await putBack(room.mapKey, () => mapsManager.loadLatest(room.mapKey));
+                    // A room can have left memory since: it is read again, or its copies would have nowhere to go. One
+                    // still in memory is not: its file can be half written, and reading that would drop the good copy.
+                    if (!mapsManager.getGameMap(room.mapKey)) {
+                        // eslint-disable-next-line no-await-in-loop
+                        await putBack(room.mapKey, () => mapsManager.loadLatest(room.mapKey));
+                    }
                     restoreCopies([room], (key) => mapsManager.getGameMap(key));
                     // eslint-disable-next-line no-await-in-loop
                     await putBack(room.mapKey, () => mapsManager.saveMapNow(room.mapKey));
