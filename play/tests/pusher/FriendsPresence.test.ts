@@ -608,6 +608,50 @@ describe("FriendsPresence", () => {
             });
         });
 
+        it.each(["yes first", "failure first"])(
+            "keeps the name when the question asked again fails, %s",
+            async (order) => {
+                const kept: FriendPlace = { universe: "Acme", world: "Office", room: "Private room", restricted: true };
+                const yes = { ...kept, room: "Finance", restricted: false };
+                const answers: { succeed: () => void; fail: () => void }[] = [];
+                const lookup = vi.fn((uris: string[], viewerUuid?: string) => {
+                    const answer = (place: FriendPlace) => Object.fromEntries(uris.map((uri) => [uri, place]));
+                    if (!viewerUuid) return Promise.resolve(answer(kept));
+                    return new Promise<Record<string, FriendPlace | null>>((resolve, reject) => {
+                        answers.push({
+                            succeed: () => resolve(answer(yes)),
+                            fail: () => reject(new Error("Orbit is slow")),
+                        });
+                    });
+                });
+                const { presence, sent } = setup(lookup);
+                const carol = new FakeSocket("carol");
+                presence.watch(carol, [{ uuid: "alice", shareLocation: true }]);
+                presence.track(inFinance());
+                await vi.advanceTimersByTimeAsync(10_000);
+                const ask = () => presence.presencesOf([{ uuid: "alice", shareLocation: true }], "carol");
+                const listed = ask();
+                await vi.advanceTimersByTimeAsync(10_000);
+                await listed;
+                expect(answers).toHaveLength(2);
+
+                if (order === "yes first") {
+                    answers[0]?.succeed();
+                    await vi.advanceTimersByTimeAsync(1_000);
+                    answers[1]?.fail();
+                } else {
+                    answers[1]?.fail();
+                    await vi.advanceTimersByTimeAsync(1_000);
+                    answers[0]?.succeed();
+                }
+                await vi.advanceTimersByTimeAsync(1_000);
+
+                const named = { playUri: ROOM_A, roomName: "Finance" };
+                expect((await ask()).get("alice")?.sessions[0]).toMatchObject(named);
+                expect(presencesSentTo(sent, carol).at(-1)?.presence?.sessions[0]).toMatchObject(named);
+            }
+        );
+
         it("names the room though every answer is slow, and asks no more for a late one", async () => {
             const kept: FriendPlace = { universe: "Acme", world: "Office", room: "Private room", restricted: true };
             const yes = { ...kept, room: "Finance", restricted: false };

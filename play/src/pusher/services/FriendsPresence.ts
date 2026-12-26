@@ -719,8 +719,12 @@ export class FriendsPresence<S extends FriendsSocket> {
             // Keep any older names and do not ask again for a while. Not a viewer's: an older yes may not stand.
             const expiresAt = this.now() + this.placesFailureTtlMs;
             for (const uri of chunk.filter(stillWanted)) {
-                const older = viewerUuid ? null : this.places.get(keyOf(uri))?.place ?? null;
-                this.places.set(keyOf(uri), { place: older, expiresAt, order: asked.order });
+                const known = this.places.get(keyOf(uri));
+                // What a viewer was told and is still within its time is not taken back by a question that failed
+                if (viewerUuid && known?.place && known.expiresAt > this.now()) continue;
+                const older = viewerUuid ? null : known?.place ?? null;
+                // A failure is no answer: an earlier question that answers after it is still kept
+                this.places.set(keyOf(uri), { place: older, expiresAt, order: known?.order ?? 0 });
             }
         }
         this.sweepPlaces();
