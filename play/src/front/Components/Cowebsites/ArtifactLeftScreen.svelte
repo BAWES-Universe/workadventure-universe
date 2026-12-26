@@ -64,6 +64,8 @@
         line-height: 1.25;
         font-weight: 700;
         text-wrap: balance;
+        /* The game sets its headings in capitals; this one reads as a sentence, as approved */
+        text-transform: none;
     }
     .site {
         display: inline-flex;
