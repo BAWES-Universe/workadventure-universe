@@ -20,7 +20,10 @@ import type { IEvent, MatrixClient, MatrixEvent, Room } from "matrix-js-sdk";
 import type { Readable } from "svelte/store";
 import { writable } from "svelte/store";
 import {
+    endNotSent,
+    forgetOldOver,
     hasNotSent,
+    isNotSentOver,
     notSentGeneration,
     onNotSentElsewhere,
     readNotSent,
@@ -98,8 +101,6 @@ export class NotSentOutbox {
     private readonly restoring = new Set<string>();
     /** Which of them this page wrote to the device or read back from it. */
     private readonly stored = new Set<string>();
-    /** Which of them another tab took away from there, also when this page has yet to hear that its own send of it was refused. */
-    private readonly takenAway = new Set<string>();
     private readonly list = writable<readonly NotSentEntry[]>([]);
     readonly entries: Readable<readonly NotSentEntry[]> = { subscribe: this.list.subscribe };
     /** Settled once what the device kept from before is back. */
@@ -141,9 +142,8 @@ export class NotSentOutbox {
 
     /** Lets go what another tab deleted or saw go, now and whenever one does. Returns how to stop. */
     followOtherTabs(): () => void {
-        const letGo = (takenAway?: string) => {
+        const letGo = () => {
             this.clearAfterSignOut();
-            if (takenAway !== undefined) this.takenAway.add(takenAway);
             // One on its way is left to its outcome
             for (const txnId of Array.from(this.records.keys())) if (this.isOver(txnId)) this.discard(txnId);
         };
@@ -151,11 +151,11 @@ export class NotSentOutbox {
         return onNotSentElsewhere(this.userId, this.room.roomId, letGo);
     }
 
-    /** Kept on the device before and gone from there: another tab deleted it or saw it go. A sign-out empties the device too. */
+    /** Another tab deleted it or saw it go. A sign-out empties the device too, and says nothing of the kind. */
     private isOver(txnId: string): boolean {
         if (this.generation !== notSentGeneration()) return false;
-        // Also when this page wrote it a moment before it heard
-        if (this.takenAway.has(txnId)) return true;
+        if (isNotSentOver(this.userId, this.room.roomId, txnId)) return true;
+        // Said so long ago that it is forgotten
         return this.stored.has(txnId) && !hasNotSent(this.userId, this.room.roomId, txnId);
     }
 
@@ -182,9 +182,13 @@ export class NotSentOutbox {
         this.forget(txnId);
     }
 
-    /** Lets go what the SDK read back that is not mine: it saves what is on its way by chat, not by person. */
-    dropIfNotMine(event: MatrixEvent): boolean {
-        if (event.getSender() === this.userId) return false;
+    /**
+     * Lets go what the SDK read back that is not mine (it saves what is on its way by chat, not by person), or that another tab
+     * deleted or saw go.
+     */
+    dropStray(event: MatrixEvent): boolean {
+        const txnId = event.getTxnId();
+        if (event.getSender() === this.userId && !(txnId && this.isOver(txnId))) return false;
         this.client.cancelPendingEvent(event);
         return true;
     }
@@ -227,7 +231,7 @@ export class NotSentOutbox {
                 if (event.status === null || event.status === EventStatus.CANCELLED) this.forget(txnId);
                 else {
                     // Taken, only waiting for its copy to come back: nothing to bring back after a reload
-                    if (event.status === EventStatus.SENT) removeNotSent(this.userId, this.room.roomId, txnId);
+                    if (event.status === EventStatus.SENT) this.end(txnId);
                     this.changed();
                 }
             } else if (oldStatus === undefined && isMessage(event) && !this.owned.has(txnId)) {
@@ -270,7 +274,7 @@ export class NotSentOutbox {
         } else if (owned === "drop" || this.isOver(txnId)) {
             this.client.cancelPendingEvent(event);
         } else if (readBack) {
-            if (!this.dropIfNotMine(event) && !this.recover(event)) this.onLeftover?.();
+            if (!this.dropStray(event) && !this.recover(event)) this.onLeftover?.();
         } else if (isMessage(event)) {
             this.keep(txnId, event);
         } else {
@@ -291,8 +295,12 @@ export class NotSentOutbox {
         if (id) this.room.removePendingEvent(id);
     }
 
+    private end(txnId: string): void {
+        endNotSent(this.userId, this.room.roomId, txnId, this.generation);
+    }
+
     private forget(txnId: string): void {
-        removeNotSent(this.userId, this.room.roomId, txnId);
+        this.end(txnId);
         if (this.records.delete(txnId)) this.changed();
     }
 
@@ -313,6 +321,8 @@ export class NotSentOutbox {
 
     private async restore(): Promise<void> {
         const stored = readNotSent(this.userId, this.room.roomId);
+        // Only now: until here it can still tell that one of these is over
+        forgetOldOver(this.userId, this.room.roomId);
         if (stored.length === 0) return;
         const mapper = this.client.getEventMapper({ toDevice: false, decrypt: false });
         const arrived = new Set(
@@ -325,7 +335,7 @@ export class NotSentOutbox {
             try {
                 // The server had it after all, and the chat shows it already
                 if (arrived.has(txnId)) {
-                    removeNotSent(this.userId, this.room.roomId, txnId);
+                    this.end(txnId);
                     continue;
                 }
                 if (this.room.getEventForTxnId(txnId)) continue;
