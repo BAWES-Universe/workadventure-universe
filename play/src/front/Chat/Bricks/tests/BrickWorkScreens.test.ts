@@ -202,6 +202,53 @@ describe("the job card", () => {
     });
 });
 
+describe("Stop, when Orbit cannot be read again", () => {
+    it("shows the job stopped on the card and the page, and keeps asking for the rest", async () => {
+        game.getBrickWorkRecord
+            .mockResolvedValueOnce({ record: job("claimed") })
+            .mockRejectedValue(new Error("offline"));
+        game.getMyBrickWork.mockResolvedValueOnce({ cards: [job("claimed")] }).mockRejectedValue(new Error("offline"));
+        game.stopBrickWork.mockResolvedValue({ status: "stopped" });
+        const card = show(BrickWorkCard, { workId: "job-1" });
+        const page = show(BricksNow, {});
+        await settle();
+        one(card, "brickWorkStop")?.click();
+        await settle();
+        expect(one(card, "brickWorkState")?.textContent).toBe("Stopped");
+        expect(one(card, "brickWorkStop")).toBeNull();
+        expect(one(page, "bricksWorking")).toBeNull();
+
+        game.getBrickWorkRecord.mockResolvedValue({
+            record: job("stopped", { reason: "stopped", effects: ["done"] }),
+        });
+        await settle(BRICK_WORK_POLL_MS * 3);
+        expect(card.textContent).toContain("The approved App step already ran.");
+        const asked = game.getBrickWorkRecord.mock.calls.length;
+        await settle(BRICK_WORK_POLL_MS * 10);
+        expect(game.getBrickWorkRecord).toHaveBeenCalledTimes(asked);
+    });
+
+    it("says nothing of a Stop pressed under the account before", async () => {
+        let answer: (value: unknown) => void = () => undefined;
+        game.stopBrickWork.mockReturnValue(
+            new Promise<unknown>((resolve) => {
+                answer = resolve;
+            })
+        );
+        game.getBrickWorkRecord
+            .mockResolvedValueOnce({ record: job("claimed") })
+            .mockRejectedValue(new Error("offline"));
+        const followed = followBrickJob("job-1");
+        await settle();
+        const stopped = stopBrickJob("job-1");
+        switched.forEach((listener) => listener());
+        answer({ status: "stopped" });
+        await stopped;
+        expect(get(followed.job)).toBeUndefined();
+        followed.release();
+    });
+});
+
 describe("answers that arrive late", () => {
     /** An answer from Orbit that the test lets through when it wants to. */
     function late() {
