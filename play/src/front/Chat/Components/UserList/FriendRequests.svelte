@@ -59,6 +59,16 @@
                             <span class="truncate text-xs text-white/70">{detail(request)}</span>
                         </div>
                     </div>
+                    {#if request.reason}
+                        <!-- Their own words ("Ask to meet") -->
+                        <blockquote
+                            class="m-0 rounded-[10px] border-0 bg-white/5 px-2.5 py-2 text-xs leading-[17px] [overflow-wrap:anywhere]"
+                            dir="auto"
+                            data-testid="requestReason"
+                        >
+                            {request.reason}
+                        </blockquote>
+                    {/if}
                     <div class="flex items-center gap-1.5">
                         <button
                             type="button"

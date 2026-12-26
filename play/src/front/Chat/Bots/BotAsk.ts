@@ -91,11 +91,19 @@ export interface BotAsk {
      * link to what the Brick may do with it. Shown only on the viewer's own Brick, while the card waits.
      */
     app?: BotAskApp;
+    /** The send card of "Ask to meet": who it goes to and the exact words, for Edit and for what happens after. */
+    meet?: BotAskMeet;
     /** When the card closes, on THIS device's clock. */
     expiresAt: number;
     /** How long a card waits, for "No answer in 10 min". */
     waitMinutes: number;
     answer?: BotAskAnswer;
+}
+
+export interface BotAskMeet {
+    uuid: string;
+    name: string;
+    hello: string;
 }
 
 export interface BotAskApp {
@@ -198,6 +206,15 @@ function parseCheckAt(value: unknown): BotAsk["checkAt"] {
 
 const ID = /^[\w-]{1,64}$/;
 
+function parseMeet(value: unknown): BotAskMeet | undefined {
+    if (!value || typeof value !== "object") return undefined;
+    const o = value as Record<string, unknown>;
+    const uuid = clip(o.uuid, 100);
+    const name = clip(o.name, 100);
+    const hello = clip(o.hello, TEXT_MAX);
+    return uuid && name && hello ? { uuid, name, hello } : undefined;
+}
+
 function parseApp(value: unknown): BotAskApp | undefined {
     if (!value || typeof value !== "object") return undefined;
     const o = value as Record<string, unknown>;
@@ -265,6 +282,7 @@ function parseAskField(field: unknown, receivedAt: number): BotAsk | undefined {
         unfolded: o.unfolded === true || undefined,
         checkAt: parseCheckAt(o.checkAt),
         app: isQuestion ? undefined : parseApp(o.app),
+        meet: isQuestion ? undefined : parseMeet(o.meet),
         expiresAt: receivedAt + (o.expiresAt - o.now),
         waitMinutes,
         answer: parseAnswer(o.answer),

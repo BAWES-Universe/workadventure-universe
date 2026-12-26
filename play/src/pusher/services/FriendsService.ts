@@ -37,6 +37,8 @@ export const OrbitFriendsList = z.object({
             shareLocation: z.boolean(),
             since: z.string().nullable(),
             lastSeenAt: z.string().nullable(),
+            // The words of the request that made them friends ("Ask to meet"). Missing from an Orbit that does not send it yet.
+            hello: z.object({ text: z.string(), fromMe: z.boolean() }).nullable().optional(),
         })
     ),
     incoming: z.array(
@@ -49,6 +51,8 @@ export const OrbitFriendsList = z.object({
             characterTextures: z.array(z.object({ id: z.string(), url: z.string() })).optional(),
             sharedWorld: z.string().nullable(),
             requestedAt: z.string(),
+            // Their own words ("Ask to meet"). Missing from an Orbit that does not send it yet.
+            reason: z.string().nullable().optional(),
         })
     ),
     outgoing: z.array(

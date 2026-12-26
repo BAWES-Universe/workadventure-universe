@@ -12,6 +12,7 @@ import type { ToolHeading } from './ToolCatalog';
 import { fitAppAnswer, RUN_ANSWER_MAX } from '../server/BrickAppAnswer';
 import { fileCardWords, isBuiltInFileAction } from './ComputerFileCard';
 import { batchCalls, batchExtras, describeBatch, plainLabel, plainList, plainWords, readsAsWords, withoutProvider } from './AppBatch';
+import { PEOPLE_SERVER, peopleCardWords } from './PeopleCard';
 
 export const ASK_KEY = 'universe.ask';
 /** The event a tap sends to the room. */
@@ -49,6 +50,7 @@ export interface AskField {
     /** Drawn open, not folded to its first lines. */
     unfolded?: boolean;
     checkAt?: { label: string; url: string };
+    meet?: MeetCard;
     /**
      * A ready-made App's action on the person's own Brick (game "Ask, Do, Ignore" for Bricks): the card links to what the Brick may do
      * with that App. `botId` is the Brick, `serverId` its grant of the App, `name` the App's name. The game shows the link only on
@@ -136,6 +138,14 @@ export interface CardWords {
     buttons?: ButtonWords;
     /** The card is drawn open, not folded to its first lines: its lines are what the person decides on (a file going to the computer). */
     unfolded?: boolean;
+    /** The send card of "Ask to meet": who it goes to and the words, for the game's Edit button and what happens after. */
+    meet?: MeetCard;
+}
+
+export interface MeetCard {
+    uuid: string;
+    name: string;
+    hello: string;
 }
 
 /**
@@ -148,6 +158,8 @@ export function cardWords(toolName: string, toolTitle: string | undefined, args:
     // The cards of a chat file going to the Brick's computer have their own words (file reading, steps 6 and 7): only when the action is ours (an App's tool of the same name is read as that App's)
     const file = isBuiltInFileAction(toolName, serverId) ? fileCardWords(toolName, args) : null;
     if (file) return file;
+    const people = serverId === PEOPLE_SERVER ? peopleCardWords(toolName, args) : null;
+    if (people) return people;
     const batch = describeBatch(args, appName);
     if (!batch) return { title: cardTitle(toolName, toolTitle), lines: argumentLines(args, inputSchema) };
     const title = clip(batch.title, TITLE_MAX);
@@ -245,6 +257,7 @@ export interface CardFacts {
     app?: { botId: string; serverId: string; name: string };
     /** Drawn open, not folded to its first lines. */
     unfolded?: boolean;
+    meet?: MeetCard;
 }
 
 /** The `universe.ask` field for an action as it stands. `answer` is set once the card has ended. */
@@ -263,6 +276,7 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
         ...(facts.notReviewed ? { notReviewed: true } : {}),
         ...(facts.unfolded ? { unfolded: true } : {}),
         ...(facts.checkAt ? { checkAt: facts.checkAt } : {}),
+        ...(facts.meet ? { meet: facts.meet } : {}),
         ...(facts.app ? { app: { botId: facts.app.botId, serverId: facts.app.serverId, name: clip(facts.app.name, 120) } } : {}),
         // A number the game can count from, whatever Orbit sent: a card without a usable end would be dropped there
         expiresAt: Number.isFinite(Date.parse(facts.action.reviewExpiresAt)) ? Date.parse(facts.action.reviewExpiresAt) : now,

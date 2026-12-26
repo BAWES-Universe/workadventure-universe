@@ -15,6 +15,8 @@ function list(names: string[] = []): FriendsListAnswer {
             chatId: "",
             characterTextures: [],
             lastSeenAt: "",
+            hello: "",
+            helloFromMe: false,
             presence: { online: false, locationHidden: false, availabilityStatus: 0, sessions: [] },
         })),
         incoming: [],
@@ -163,9 +165,11 @@ describe("friendsStore", () => {
 describe("relationshipsOf", () => {
     it("reads each person's standing from the list", () => {
         const answer = list(["Sara"]);
-        answer.incoming = [{ uuid: "uuid-in", name: "In", chatId: "", characterTextures: [], sharedWorld: "", at: "" }];
+        answer.incoming = [
+            { uuid: "uuid-in", name: "In", chatId: "", characterTextures: [], sharedWorld: "", at: "", reason: "" },
+        ];
         answer.outgoing = [
-            { uuid: "uuid-out", name: "Out", chatId: "", characterTextures: [], sharedWorld: "", at: "" },
+            { uuid: "uuid-out", name: "Out", chatId: "", characterTextures: [], sharedWorld: "", at: "", reason: "" },
         ];
         answer.blocked = [{ uuid: "uuid-b", name: "B" }];
         expect(Object.fromEntries(relationshipsOf(answer))).toEqual({

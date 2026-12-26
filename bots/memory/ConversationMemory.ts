@@ -185,6 +185,10 @@ export interface BotPlayerMemory {
      * continuation would be refused again). Set for the turn only. Runtime only.
      */
     newJobAsked?: { title: string };
+    /** This turn is the person's tap on "Ask to meet" or on Save on the send card. Set for the turn only. Runtime only. */
+    meet?: import('../ai/PeopleTools').MeetTap;
+    /** The people this chat was shown when they asked about someone, newest last. Runtime only. */
+    metPeople?: Array<{ uuid: string; name: string }>;
     /** The artifacts the person pointed at by replying to their card in the turn being answered (game #1781), from the
      * chat app. Their pasted links come from the history. Started fresh with each turn. Runtime only. */
     pointedArtifacts?: string[];
