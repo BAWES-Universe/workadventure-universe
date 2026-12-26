@@ -17,6 +17,10 @@ const game = vi.hoisted(() => ({
     getMyAppThings: vi.fn<(id: string) => Promise<unknown>>(),
     disconnectMyApp: vi.fn<(id: string) => Promise<unknown>>(),
     reconnect: vi.fn<(app: string | Promise<string>, options?: { signal?: AbortSignal }) => Promise<string>>(),
+    findAppLink: vi.fn<(address: string, signal?: AbortSignal) => Promise<unknown>>(),
+    getAppDirectory: vi.fn<(query: unknown) => Promise<unknown>>(),
+    openBrickChat: vi.fn<(id: string) => Promise<unknown>>(),
+    sendMessage: vi.fn<(words: string) => void>(),
 }));
 // The tests run Svelte's server build, where onMount does nothing
 // eslint-disable-next-line svelte/no-svelte-internal
@@ -29,8 +33,23 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
         addMyApp: game.addMyApp,
         getMyAppThings: game.getMyAppThings,
         disconnectMyApp: game.disconnectMyApp,
+        findAppLink: game.findAppLink,
+        getAppDirectory: game.getAppDirectory,
+        appLogoUrl: (path: string) => `https://orbit.test${path}`,
     },
 }));
+vi.mock("../../BrickChat", () => ({ openBrickChat: game.openBrickChat }));
+vi.mock("../../MyBricksStore", async () => {
+    const store = await import("svelte/store");
+    return {
+        loadMyBricks: () => Promise.resolve(),
+        myBricksStore: store.writable([{ id: "brick-1", name: "Scout", isDefault: true, characterTextureId: null }]),
+    };
+});
+vi.mock("../../BrickLookPicture", async () => {
+    const store = await import("svelte/store");
+    return { brickPicture: () => store.readable("") };
+});
 vi.mock("../../../../Stores/MenuStore", async () => {
     const store = await import("svelte/store");
     return { userIsConnected: store.writable(true) };
@@ -128,6 +147,11 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         target = document.createElement("div");
         document.body.appendChild(target);
         game.getMyApps.mockResolvedValue({ apps: [], bricks: [] });
+        // unless a test says otherwise, Orbit did not know the address: the sheet asks the App how it signs in
+        game.findAppLink.mockReset();
+        game.findAppLink.mockImplementation((address) => Promise.resolve({ status: "unknown", serverUrl: address }));
+        game.getAppDirectory.mockResolvedValue({ apps: [] });
+        game.openBrickChat.mockResolvedValue({ sendMessage: game.sendMessage });
         game.discoverMcpOAuthEndpoints.mockResolvedValue(found);
         // tries queued by one test must not reach the next
         game.addMyApp.mockReset();
@@ -155,26 +179,255 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         document.body.innerHTML = "";
     });
 
-    it("starts with only the link, and Next waits for a link", async () => {
+    it("starts with one box for a website or an MCP link, and checks nothing until it holds an address", async () => {
         await open();
-        expect(words(byId("addAppSheet"))).toContain("Add a custom App");
-        expect(words(byId("addAppSheet"))).toContain(
-            "Connect an App that has its own MCP server. MCP is the standard way AI assistants like your Bricks connect to Apps."
+        expect(words(byId("addAppSheet"))).toContain("Add a custom App (MCP)");
+        expect(words(byId("addAppSheet"))).toContain("App website or MCP link");
+        expect((byId("addAppLink") as HTMLInputElement).placeholder).toBe("linear.app");
+        expect(words(byId("addAppPaste"))).toBe("Paste");
+        expect(words(byId("addAppEither"))).toBe(
+            "Either one worksWith a website, Universe looks for the MCP link. The MCP link itself is in the App's help pages and usually ends in /mcp."
         );
-        expect((byId("addAppName") as HTMLInputElement).value).toBe("");
-        expect(words(byId("addAppLinkHelp"))).toContain("It's not the App's website.");
-        expect(words(byId("addAppWhatIsMcp"))).toBe("What is MCP? ↗");
-        expect(byId("addAppWhatIsMcp")?.getAttribute("href")).toBe(
-            "https://modelcontextprotocol.io/docs/getting-started/intro"
-        );
-        expect(byId("addAppWhatIsMcp")?.getAttribute("rel")).toContain("noopener");
         expect(words(byId("addAppWarning"))).toContain(
             "Custom Apps aren't checked by Universe. Only add ones you trust."
         );
-        expect((byId("addAppNext") as HTMLButtonElement).disabled).toBe(true);
         await type("addAppLink", "not a link");
-        expect((byId("addAppNext") as HTMLButtonElement).disabled).toBe(true);
+        await new Promise((resolve) => {
+            setTimeout(resolve, 700);
+        });
+        expect(game.findAppLink).not.toHaveBeenCalled();
         expect(game.discoverMcpOAuthEndpoints).not.toHaveBeenCalled();
+    });
+
+    const linear = {
+        status: "found",
+        serverUrl: "https://mcp.linear.app/mcp",
+        auth: "signIn",
+        name: "Linear",
+        logo: null,
+        foundBy: "registry",
+    };
+    const quay = {
+        status: "found",
+        serverUrl: "https://tools.quaybakery.example/mcp",
+        auth: "key",
+        name: "Quay Bakery",
+        logo: null,
+        foundBy: "card",
+    };
+
+    it("finds the link from a website, shows the address, and adds nothing until the person signs in", async () => {
+        game.findAppLink.mockResolvedValue(linear);
+        game.discoverMcpOAuthEndpoints.mockResolvedValue({ ...found, name: "Linear", signsInWith: "Linear" });
+        await open();
+        await paste("linear.app");
+        expect(game.findAppLink.mock.calls[0][0]).toBe("https://linear.app");
+        expect(game.discoverMcpOAuthEndpoints.mock.calls[0][0]).toBe("https://mcp.linear.app/mcp");
+        expect(words(byId("addAppFoundLink"))).toBe("Found Linear's MCP link");
+        expect(words(byId("addAppAddressFound"))).toBe("mcp.linear.app/mcp");
+        expect(words(byId("addAppHow"))).toBe(
+            "You sign in once, on Linear's own page. No Universe fee. Linear may charge you."
+        );
+        expect(words(byId("addAppSignIn"))).toBe("Sign in with Linear");
+        expect(words(byId("addAppNotThis"))).toBe("Not this one? Paste the MCP link");
+        expect(game.addMyApp).not.toHaveBeenCalled();
+
+        await click("addAppSignIn");
+        expect(game.addMyApp).toHaveBeenCalledWith(
+            expect.objectContaining({ name: "Linear", serverUrl: "https://mcp.linear.app/mcp", authType: "oauth" })
+        );
+    });
+
+    it("clears the box for the MCP link when the person says it is not this one", async () => {
+        game.findAppLink.mockResolvedValue(linear);
+        await open();
+        await paste("linear.app");
+        await click("addAppNotThis");
+        expect((byId("addAppLink") as HTMLInputElement).value).toBe("");
+        expect(byId("addAppFound")).toBeNull();
+        expect(byId("addAppEither")).not.toBeNull();
+    });
+
+    it("asks for the key of an App that takes one, and sends it only with Add", async () => {
+        game.findAppLink.mockResolvedValue(quay);
+        await open();
+        await paste("quaybakery.example");
+        expect(game.discoverMcpOAuthEndpoints).not.toHaveBeenCalled();
+        expect(words(byId("addAppHow"))).toBe(
+            "It asks for a key instead of a sign-in. No Universe fee. Quay Bakery may charge you."
+        );
+        expect(words(byId("addAppAdd"))).toBe("Add Quay Bakery");
+        expect((byId("addAppAdd") as HTMLButtonElement).disabled).toBe(true);
+        await type("addAppKey", "qb-key");
+        expect(game.addMyApp).not.toHaveBeenCalled();
+        await click("addAppAdd");
+        expect(game.addMyApp).toHaveBeenCalledWith(
+            expect.objectContaining({
+                name: "Quay Bakery",
+                serverUrl: "https://tools.quaybakery.example/mcp",
+                authType: "bearer",
+                authConfig: "qb-key",
+            })
+        );
+    });
+
+    it("does not send a key typed for one App to the App another website leads to", async () => {
+        game.findAppLink.mockResolvedValueOnce(quay).mockResolvedValueOnce({
+            ...quay,
+            serverUrl: "https://tools.other.example/mcp",
+            name: "Other",
+        });
+        await open();
+        await paste("quaybakery.example");
+        await type("addAppKey", "qb-key");
+        await paste("other.example");
+        expect((byId("addAppKey") as HTMLInputElement).value).toBe("");
+    });
+
+    it("adds an App that needs no sign-in with one tap", async () => {
+        game.findAppLink.mockResolvedValue({ ...quay, auth: "none", foundBy: "given" });
+        await open();
+        await paste("https://tools.quaybakery.example/mcp");
+        expect(byId("addAppAsGiven")).not.toBeNull();
+        expect(byId("addAppFoundLink")).toBeNull();
+        expect(byId("addAppNotThis")).toBeNull();
+        expect(words(byId("addAppHow"))).toBe("It needs no sign-in or key. No Universe fee.");
+        await click("addAppAdd");
+        expect(game.addMyApp).toHaveBeenCalledWith(expect.objectContaining({ authType: "none" }));
+    });
+
+    it("says when a website has no MCP link, and asks the person's Brick to find it", async () => {
+        game.findAppLink.mockResolvedValue({ status: "not_found", website: "quaybakery.example" });
+        await open();
+        await paste("quaybakery.example");
+        expect(words(byId("addAppNotFound"))).toBe(
+            "No MCP link on this websiteThe App may not have one yet, or only shows it after you sign in there."
+        );
+        expect(words(byId("addAppAskBrick"))).toBe("Ask Scout to find it");
+        expect(words(byId("addAppPasteLink"))).toBe("Paste the MCP link");
+        await click("addAppAskBrick");
+        expect(onClose).toHaveBeenCalled();
+        expect(game.openBrickChat).toHaveBeenCalledWith("brick-1");
+        expect(game.sendMessage).toHaveBeenCalledWith("Can you find the MCP link for quaybakery.example?");
+        expect(game.addMyApp).not.toHaveBeenCalled();
+    });
+
+    it("asks the Brick with the website's host only, never with what was typed after it", async () => {
+        game.findAppLink.mockResolvedValue({ status: "not_found", website: "quaybakery.example" });
+        await open();
+        await paste("https://quaybakery.example/start?key=s3cret#part");
+        await click("addAppAskBrick");
+        expect(game.sendMessage).toHaveBeenCalledWith("Can you find the MCP link for quaybakery.example?");
+    });
+
+    it("says so when an address is private, and offers to try again", async () => {
+        game.findAppLink.mockResolvedValueOnce({ status: "refused", reason: "private_address" });
+        await open();
+        await paste("intranet.example.com");
+        expect(words(byId("addAppRefused"))).toContain("That address is private, so Universe can't reach it.");
+        expect(game.discoverMcpOAuthEndpoints).not.toHaveBeenCalled();
+        game.findAppLink.mockResolvedValue(linear);
+        await click("addAppRetry");
+        expect(byId("addAppRefused")).toBeNull();
+        expect(byId("addAppSignIn")).not.toBeNull();
+    });
+
+    it("does not take a website for an MCP link when Orbit cannot look it up", async () => {
+        game.findAppLink.mockRejectedValue(new Error("no route"));
+        await open();
+        await paste("linear.app");
+        expect(words(byId("addAppRefused"))).toContain("Universe couldn't look that website up.");
+        expect(game.discoverMcpOAuthEndpoints).not.toHaveBeenCalled();
+    });
+
+    it("still checks a link typed in full when Orbit cannot look it up", async () => {
+        game.findAppLink.mockRejectedValue(new Error("no route"));
+        await open();
+        await paste(ZAPIER);
+        expect(game.discoverMcpOAuthEndpoints.mock.calls[0][0]).toBe(ZAPIER);
+        expect(byId("addAppSignIn")).not.toBeNull();
+    });
+
+    it("asks before using a link that is not secure, also when a website led to it", async () => {
+        game.findAppLink.mockResolvedValue({ ...linear, serverUrl: "http://mcp.linear.app/mcp" });
+        await open();
+        await paste("linear.app");
+        expect(words(byId("addAppNotSecure"))).toContain("This address isn't secure.");
+        expect(game.discoverMcpOAuthEndpoints).not.toHaveBeenCalled();
+        await click("addAppUseAnyway");
+        expect(game.discoverMcpOAuthEndpoints.mock.calls[0][0]).toBe("http://mcp.linear.app/mcp");
+        expect(byId("addAppSignIn")).not.toBeNull();
+    });
+
+    it("pastes what was copied with the Paste button and checks it", async () => {
+        game.findAppLink.mockResolvedValue(linear);
+        const readText = vi.fn().mockResolvedValue(" linear.app ");
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
+        await open();
+        await click("addAppPaste");
+        expect((byId("addAppLink") as HTMLInputElement).value).toBe("linear.app");
+        expect(byId("addAppSignIn")).not.toBeNull();
+    });
+
+    it("sends nothing to an address that is not secure until the person says to use it anyway", async () => {
+        await open();
+        await paste("http://tools.example.com/mcp");
+        expect(words(byId("addAppNotSecure"))).toContain("This address isn't secure.");
+        expect(game.discoverMcpOAuthEndpoints).not.toHaveBeenCalled();
+        expect(game.findAppLink).not.toHaveBeenCalled();
+
+        await click("addAppUseAnyway");
+        expect(game.discoverMcpOAuthEndpoints).toHaveBeenCalledTimes(1);
+        // The warning stays while the address is the one in use; the question is not asked twice
+        expect(byId("addAppNotSecure")).not.toBeNull();
+        expect(byId("addAppUseAnyway")).toBeNull();
+
+        // Another address that is not secure is asked about again
+        await paste("http://other.example.com/mcp");
+        expect(byId("addAppUseAnyway")).not.toBeNull();
+        expect(game.discoverMcpOAuthEndpoints).toHaveBeenCalledTimes(1);
+
+        await paste(ZAPIER);
+        expect(byId("addAppNotSecure")).toBeNull();
+        expect(game.discoverMcpOAuthEndpoints).toHaveBeenCalledTimes(2);
+    });
+
+    it("holds the sign-in when the link is secure but the sign-in it names is not", async () => {
+        game.discoverMcpOAuthEndpoints.mockResolvedValue({ ...found, tokenUrl: "http://zapier.com/token" });
+        await open();
+        await paste(ZAPIER);
+        expect(words(byId("addAppSignInNotSecure"))).toContain("The sign-in address isn't secure.");
+        expect((byId("addAppSignIn") as HTMLButtonElement).disabled).toBe(true);
+        await click("addAppSignIn");
+        expect(game.addMyApp).not.toHaveBeenCalled();
+
+        await click("addAppUseSignInAnyway");
+        expect(byId("addAppUseSignInAnyway")).toBeNull();
+        expect((byId("addAppSignIn") as HTMLButtonElement).disabled).toBe(false);
+        await click("addAppSignIn");
+        expect(game.addMyApp).toHaveBeenCalledTimes(1);
+    });
+
+    it("holds a sign-in that finishes at another site until the person says so, and keeps who it says it is", async () => {
+        game.discoverMcpOAuthEndpoints.mockResolvedValue({
+            ...found,
+            tokenUrl: "https://codes.other.example/token",
+            issuer: "https://other.example",
+            tokenHost: "codes.other.example",
+            tokenElsewhere: true,
+        });
+        await open();
+        await paste(ZAPIER);
+        expect(words(byId("addAppSignInElsewhere"))).toContain("Your sign-in finishes at codes.other.example");
+        expect((byId("addAppSignIn") as HTMLButtonElement).disabled).toBe(true);
+        await click("addAppSignIn");
+        expect(game.addMyApp).not.toHaveBeenCalled();
+
+        await click("addAppUseElsewhereAnyway");
+        expect((byId("addAppSignIn") as HTMLButtonElement).disabled).toBe(false);
+        await click("addAppSignIn");
+        const sent = game.addMyApp.mock.calls[0][0] as { authConfig: string };
+        expect(JSON.parse(sent.authConfig)).toMatchObject({ issuer: "https://other.example" });
     });
 
     it("checks a pasted link at once and, when the app says how it signs in, offers one button", async () => {
@@ -182,14 +435,14 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await paste(ZAPIER);
         expect(game.discoverMcpOAuthEndpoints).toHaveBeenCalledTimes(1);
         expect(game.discoverMcpOAuthEndpoints.mock.calls[0][0]).toBe(ZAPIER);
-        expect((byId("addAppName") as HTMLInputElement).value).toBe("Zapier");
-        expect(words(byId("addAppNameHint"))).toBe("From the App. Change it any time.");
-        expect(words(byId("addAppFound"))).toBe(
-            "Signs in with Zapier Found at that address. You sign in on Zapier's own page, so Universe never sees your password."
+        expect(words(byId("addAppAppName"))).toBe("Zapier");
+        expect(words(byId("addAppAddressFound"))).toBe("mcp.zapier.com/api/mcp/mcp");
+        expect(words(byId("addAppHow"))).toBe(
+            "You sign in once, on Zapier's own page. No Universe fee. Zapier may charge you."
         );
         expect(words(byId("addAppSignIn"))).toBe("Sign in with Zapier");
         expect(byId("addAppHowOauth")).toBeNull();
-        expect(words(byId("addAppExtra"))).toBe("Advanced settings OAuth client ID and secret, extra headers");
+        expect(words(byId("addAppExtra"))).toBe("Advanced settings");
     });
 
     it("makes the app, opens its own sign-in page, then says what it can do and opens its page on Done", async () => {
@@ -213,7 +466,8 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         expect(words(byId("addAppConnected"))).toBe(
             "Connected · it can do 3 things Google Calendar: Find Events, Gmail: Find Email, Gmail: Send Email. Next you choose which of your Bricks use it."
         );
-        expect((byId("addAppLink") as HTMLInputElement).disabled).toBe(true);
+        expect(words(byId("addAppAppName"))).toBe("Zapier");
+        expect(byId("addAppRename")).toBeNull();
         expect(byId("addAppExtra")).toBeNull();
         await click("addAppDone");
         expect(onDone).toHaveBeenCalledWith("app-1");
@@ -235,8 +489,9 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         game.discoverMcpOAuthEndpoints.mockResolvedValue({ discovered: false });
         await open();
         await paste("https://tools.example.com/mcp");
-        // The name and the address were on the first screen: the next one only asks how it signs in
-        expect(byId("addAppName")).toBeNull();
+        // The address was on the first screen: this one shows it, and asks how it signs in
+        expect(byId("addAppLink")).toBeNull();
+        expect(words(byId("addAppAddressFound"))).toBe("tools.example.com/mcp");
         expect(words(byId("addAppSheet"))).toContain(
             "How does this MCP server sign in? The server didn't say. Pick the one its docs describe."
         );
@@ -326,10 +581,10 @@ describe("Add your own app (#2001, mock Part 13)", () => {
     it("keeps a name the person typed when the check finds another", async () => {
         await open();
         await type("addAppLink", "https://tools.example.com/x", "insertFromPaste");
+        await click("addAppRename");
         await type("addAppName", "Our Zapier");
-        await paste(ZAPIER);
-        expect((byId("addAppName") as HTMLInputElement).value).toBe("Our Zapier");
-        expect(byId("addAppNameHint")).toBeNull();
+        await pasteAnother(ZAPIER);
+        expect(words(byId("addAppAppName"))).toBe("Our Zapier");
     });
 
     it("starts again from the check when the link is changed", async () => {
@@ -350,7 +605,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await open();
         await paste("https://www.example.com");
         expect(words(byId("addAppRefused"))).toContain("That's a website");
-        await click("addAppNext");
+        await click("addAppRetry");
         expect(byId("addAppRefused")).toBeNull();
         expect(byId("addAppSignIn")).not.toBeNull();
     });
@@ -359,7 +614,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         game.discoverMcpOAuthEndpoints.mockResolvedValueOnce(found).mockResolvedValueOnce({ discovered: false });
         await open();
         await paste(ZAPIER);
-        expect((byId("addAppName") as HTMLInputElement).value).toBe("Zapier");
+        expect(words(byId("addAppAppName"))).toBe("Zapier");
         await pasteAnother("https://tools.example.com/mcp");
         await click("addAppHowNone");
         await click("addAppAdd");
@@ -450,7 +705,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await paste(ZAPIER);
         void click("addAppSignIn");
         await settle();
-        await click("addAppCancel");
+        await click("appSheetClose");
         answer({ id: "late-1" });
         await settle();
         expect(game.disconnectMyApp).toHaveBeenCalledWith("late-1");
@@ -507,7 +762,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         void click("addAppSignIn");
         await settle();
         expect(game.getMyAppThings).toHaveBeenCalledTimes(1);
-        await click("addAppCancel");
+        await click("appSheetClose");
         expect(onClose).toHaveBeenCalledTimes(1);
         expect(game.disconnectMyApp).not.toHaveBeenCalled();
     });
@@ -573,7 +828,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await open();
         await paste(ZAPIER);
         await click("addAppSignIn");
-        await click("addAppCancel");
+        await click("appSheetClose");
         expect(game.disconnectMyApp).toHaveBeenCalledWith("app-1");
         expect(onClose).toHaveBeenCalledTimes(1);
     });
@@ -582,7 +837,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await open();
         await paste(ZAPIER);
         await click("addAppSignIn");
-        await click("addAppCancel");
+        await click("appSheetClose");
         expect(game.disconnectMyApp).not.toHaveBeenCalled();
         expect(onClose).toHaveBeenCalledTimes(1);
     });
@@ -596,7 +851,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         expect(byId("addAppUnsure")).toBeNull();
         expect(byId("addAppConnected")).toBeNull();
         // closing the sheet must not replay a refused try
-        await click("addAppCancel");
+        await click("appSheetClose");
         await settle();
         expect(game.addMyApp).toHaveBeenCalledTimes(1);
         expect(game.disconnectMyApp).not.toHaveBeenCalled();
@@ -827,7 +1082,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await click("addAppSignIn");
         await click("addAppSignIn");
         expect(game.addMyApp).toHaveBeenCalledTimes(2);
-        await click("addAppCancel");
+        await click("appSheetClose");
         // the first try may have made the app after all: the same key finds it, and it is taken away
         expect(game.addMyApp).toHaveBeenCalledTimes(3);
         expect(keyOfCall(2)).toBe(keyOfCall(0));
@@ -842,7 +1097,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await paste(ZAPIER);
         await click("addAppSignIn");
         expect(words(byId("addAppUnsure"))).toContain("couldn't tell whether that went through");
-        await click("addAppCancel");
+        await click("appSheetClose");
         expect(game.addMyApp).toHaveBeenCalledTimes(2);
         expect(keyOfCall(1)).toBe(keyOfCall(0));
         expect(game.disconnectMyApp).toHaveBeenCalledWith("app-1");
@@ -891,7 +1146,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await paste(ZAPIER);
         byId("addAppSignIn")?.click();
         await settle();
-        await click("addAppCancel");
+        await click("appSheetClose");
         fail(new Error("Orbit did not answer in time"));
         await settle();
         expect(game.addMyApp).toHaveBeenCalledTimes(2);
@@ -951,7 +1206,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await open();
         await paste(ZAPIER);
         await click("addAppSignIn");
-        await click("addAppCancel");
+        await click("appSheetClose");
         sheet?.$destroy();
         sheet = undefined;
         await vi.waitFor(() => expect(game.disconnectMyApp).toHaveBeenCalledTimes(3));
@@ -970,7 +1225,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await open();
         await paste(ZAPIER);
         await click("addAppSignIn");
-        await click("addAppCancel");
+        await click("appSheetClose");
         await vi.waitFor(() => expect(cleanupsInProgress()).toBe(0));
         expect(game.disconnectMyApp).toHaveBeenCalledTimes(1);
     });
@@ -1059,7 +1314,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await settle();
         expect(signals).toHaveLength(1);
         expect(signals[0]?.aborted).toBe(false);
-        await click("addAppCancel");
+        await click("appSheetClose");
         expect(signals[0]?.aborted).toBe(true);
     });
 

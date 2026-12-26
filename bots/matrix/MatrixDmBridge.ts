@@ -3158,10 +3158,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const appTopic = appOffer && appOffer.kind === 'app' && reply.claimApp && alone() ? await reply.claimApp() : null;
             if (appOffer && appOffer.kind === 'app' && appTopic && !alone()) await reply.releaseApp?.().catch(() => undefined);
             else if (appOffer && appOffer.kind === 'app' && appTopic) {
-                const { app, name, connectKind, state, connectionId, ask, asked, other } = appOffer;
+                const { app, name, connectKind, state, connectionId, ask, asked, other, ownSignIn } = appOffer;
                 const txnId = randomUUID();
                 // The card carries its transaction id, so a card that got through while its answer was lost can be found in the room (Sentry on 21de3f046)
-                const content = { msgtype: 'm.text', body: ask || name, [APP_OFFER_KEY]: { topic: appTopic, app, name, connectKind, state, connectionId, ask, asked, other }, [NOTICE_TXN_KEY]: txnId };
+                const content = { msgtype: 'm.text', body: ask || name, [APP_OFFER_KEY]: { topic: appTopic, app, name, connectKind, state, connectionId, ask, asked, other, ...(ownSignIn ? { ownSignIn } : {}) }, [NOTICE_TXN_KEY]: txnId };
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
                     .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))

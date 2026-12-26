@@ -93,6 +93,7 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
     },
 }));
 // A Brick wearing a WOKA is drawn by the game's picture loader, which has nothing to do with these pages
+vi.mock("../../BrickChat", () => ({ openBrickChat: () => Promise.resolve(undefined) }));
 vi.mock("../../BrickLookPicture", async () => {
     const store = await import("svelte/store");
     return { brickPicture: () => store.readable(undefined) };

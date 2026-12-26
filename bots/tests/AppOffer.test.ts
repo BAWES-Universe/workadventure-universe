@@ -61,6 +61,27 @@ describe('What the bot server asks Orbit about Apps', () => {
     });
 });
 
+describe('An App that signs people in on its own', () => {
+    const tokenBefore = process.env.BOT_SERVICE_TOKEN;
+    beforeEach(() => {
+        request.mockReset();
+        process.env.BOT_SERVICE_TOKEN = 'service-token';
+    });
+    afterAll(() => {
+        if (tokenBefore === undefined) delete process.env.BOT_SERVICE_TOKEN;
+        else process.env.BOT_SERVICE_TOKEN = tokenBefore;
+    });
+
+    it('keeps where Orbit says it signs in, and takes an address not called secure as not secure', async () => {
+        request.mockResolvedValue({
+            status: 200,
+            data: { apps: [{ ...NOTION, ownSignIn: { host: 'mcp.notion.example', secure: true } }, { ...CALENDAR, ownSignIn: { host: 'mcp.cal.example' } }, { ...GMAIL, ownSignIn: {} }] },
+        });
+        const apps = await new AdminApiService('http://orbit.test', 'admin-token').appsOfferableFor(BRICK, 'uuid-alice');
+        expect(apps.map((app) => app.ownSignIn)).toEqual([{ host: 'mcp.notion.example', secure: true }, { host: 'mcp.cal.example', secure: false }, undefined]);
+    });
+});
+
 describe('Which call connects an App', () => {
     const tokenBefore = process.env.BOT_SERVICE_TOKEN;
     beforeEach(() => {

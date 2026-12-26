@@ -99,6 +99,7 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
     },
 }));
 // A Brick wearing a WOKA is drawn by the game's picture loader, which has nothing to do with these pages
+vi.mock("../../BrickChat", () => ({ openBrickChat: () => Promise.resolve(undefined) }));
 vi.mock("../../BrickLookPicture", async () => {
     const store = await import("svelte/store");
     return { brickPicture: () => store.readable(undefined) };
@@ -391,6 +392,20 @@ describe("the Apps home and the page of an App that is not connected", () => {
             const sent = game.getAppDirectory.mock.calls.at(-1)?.[0] as { q?: string; group?: string };
             expect(sent.q).toBe("str");
             expect(sent.group).toBeUndefined();
+        });
+
+        it("offers to add a custom App right under Search, without scrolling past the list", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            const button = byId("appsAddOwnTop");
+            expect(words(button)).toBe("Add a custom App (MCP) Paste its website or MCP link");
+            const follows = (first: HTMLElement | null, second: HTMLElement | null) =>
+                !!first && !!second && !!(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+            expect(follows(byId("appsSearch"), button)).toBe(true);
+            expect(follows(button, allById("appsListRow")[0])).toBe(true);
+            expect(byId("addAppSheet")).toBeNull();
+            await click("appsAddOwnTop");
+            expect(byId("addAppSheet")).not.toBeNull();
         });
 
         it("says no App is called that, and offers to ask for it by name and to add a custom App", async () => {
@@ -837,6 +852,47 @@ describe("the Apps home and the page of an App that is not connected", () => {
                 await click("appDirectoryConnect");
                 expect(game.connect).toHaveBeenCalledWith(expect.objectContaining({ kind: "listed", key: "github" }));
             });
+        });
+    });
+
+    describe("an App that uses its own sign-in", () => {
+        const open = async (ownSignIn: unknown) => {
+            game.getAppDirectoryApp.mockResolvedValue(
+                detail({ key: "sap", name: "SAP", connect: "signIn", ownSignIn })
+            );
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            requestAppKey("sap");
+            await settle();
+        };
+
+        it("says, in three lines, that they sign in once, what follows and that there is no Universe fee", async () => {
+            await open({ host: "mcp.sap.com", secure: true });
+            const steps = words(byId("appDirectoryOwnSteps"));
+            expect(steps).toContain("Sign in to SAP once");
+            expect(steps).toContain("On SAP's own page. Universe never sees your password.");
+            expect(steps).toContain("That's it");
+            expect(steps).toContain("can use SAP as you.");
+            expect(words(byId("appDirectoryOwnFee"))).toContain("No Universe fee");
+            expect(words(byId("appDirectoryOwnFee"))).toContain("It uses your own SAP account. SAP may charge you.");
+            expect(words(byId("appDirectoryOwnAddress"))).toBe("Connects to mcp.sap.com");
+            expect(words(byId("appDirectoryConnect"))).toBe("Connect SAP");
+            expect(byId("appDirectoryOwnInsecure")).toBeNull();
+            // The page is those lines and Connect: not the list of what the ready-made way can do
+            expect(byId("appDirectoryCan")).toBeNull();
+            expect(byId("appDirectoryDescription")).toBeNull();
+        });
+
+        it("warns when that address is not secure", async () => {
+            await open({ host: "mcp.sap.com", secure: false });
+            expect(words(byId("appDirectoryOwnInsecure"))).toContain("This address isn't secure.");
+        });
+
+        it("says none of it for any other App", async () => {
+            await open(undefined);
+            expect(byId("appDirectoryOwnSteps")).toBeNull();
+            expect(byId("appDirectoryOwnAddress")).toBeNull();
+            expect(byId("appDirectoryCan")).not.toBeNull();
         });
     });
 
