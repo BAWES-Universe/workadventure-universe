@@ -348,7 +348,7 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
                 files: {
                     attached: ['f1', 'f5'],
                     missed: [
-                        { id: 'f2', name: 'big.zip', again: false },
+                        { id: 'f2', name: 'big.zip', again: false, tooBig: true },
                         { id: 'f3', name: 'gone.pdf', again: false, gone: true },
                         { id: 'f4', name: 'orbit-down.pdf', again: true },
                     ],
