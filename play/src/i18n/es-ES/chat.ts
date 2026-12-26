@@ -225,6 +225,8 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "No se {{failed:pudo|pudieron}} eliminar {failed} de {total} archivos. {{failed:Sigue|Siguen}} en el chat.",
     deleteRetry: "Intentar de nuevo",
+    messageNotSent: "No enviado.",
+    delete: "Eliminar",
     sendTo: {
         title: "Enviar a…",
         titleTo: "Enviar a {who}",
@@ -436,7 +438,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         removeFailed: "No se pudo quitar la clave ahora. Inténtalo de nuevo.",
         lineIn: "{bot} puede seguir con el trabajo.",
         lineSent: "Se le dijo a {bot} que continúe.",
-        lineRetryInChat: "Tu mensaje a {bot} aún no se envió. Toca «Refresh Chat» en tus chats para enviarlo.",
+        lineRetryInChat:
+            "Tu mensaje a {bot} aún no se envió. Toca «Intentar de nuevo» debajo del mensaje en el chat para enviarlo.",
         lineNotSent: "Tu mensaje a {bot} no se envió. Toca Continuar para enviarlo de nuevo.",
         sending: "Enviando…",
         lineUnknown: "No se pudo consultar a GitHub ahora. Aun así puedes dar acceso a Universe.",

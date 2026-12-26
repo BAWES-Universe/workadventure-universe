@@ -131,6 +131,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailed: "Hašenje njeje so poradźiło. Je hišće w chaće.",
     deleteFailedFiles: "{failed} z {total} datajow njeda so zhašeć. {{failed:Su|Je|Su|Su|Su|Su}} hišće w chaće.",
     deleteRetry: "Hišće raz spytać",
+    messageNotSent: "Njepósłane.",
     emoji: {
         icon: "Symbol k wočinjenju abo zawrjenju wuzwoleneho emoji-popupa",
         search: "Emojije pytać...",
@@ -578,7 +579,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} móže z dźěłom dale činić.",
         lineSent: "{bot} je so prajiło, zo móže dale činić.",
         lineRetryInChat:
-            "Twoja powěsć {bot} hišće njeje wotesłana. Tłóč w swojich chatach na „Refresh Chat“, zo by ju wotpósłał.",
+            "Twoja powěsć {bot} hišće njeje wotesłana. Tłóč w chaće pod powěsću na „Hišće raz spytać“, zo by ju wotpósłał.",
         lineNotSent: "Twoja powěsć {bot} njeje wotesłana. Tłóč na Dale, zo by ju znowa pósłał.",
         sending: "Sćele so…",
         lineUnknown: "GitHub njeda so runje prašeć. Móžeš Universe přiwšěm přistup dać.",
