@@ -582,6 +582,33 @@ describe("FriendsPresence", () => {
         });
     });
 
+    it.each<[string, () => Promise<Record<string, FriendPlace | null>>]>([
+        ["fails", () => Promise.reject(new Error("Orbit is down"))],
+        ["finds nothing", () => Promise.resolve({})],
+    ])("keeps a private room from a friend when the lookup %s", async (_name, lookup) => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { presence, sent } = setup(vi.fn(lookup));
+        const watcher = new FakeSocket("bob");
+        presence.watch(watcher, [{ uuid: "alice", shareLocation: true }]);
+        presence.track(new FakeSocket("alice", ROOM_A, { roomName: "Boardroom", roomPrivate: true }));
+        await vi.advanceTimersByTimeAsync(600);
+
+        expect(presencesSentTo(sent, watcher).at(-1)?.presence?.sessions[0]).toMatchObject({
+            playUri: "",
+            roomName: "Private room",
+        });
+    });
+
+    it("names a private room to a friend Orbit says may be told", async () => {
+        const { presence, sent } = setup(vi.fn((uris: string[]) => Promise.resolve(lookupFrom(uris))));
+        const watcher = new FakeSocket("bob");
+        presence.watch(watcher, [{ uuid: "alice", shareLocation: true }]);
+        presence.track(new FakeSocket("alice", ROOM_A, { roomPrivate: true }));
+        await vi.advanceTimersByTimeAsync(600);
+
+        expect(presencesSentTo(sent, watcher).at(-1)?.presence?.sessions[0]).toMatchObject({ playUri: ROOM_A });
+    });
+
     it("sends the tab's room name when the lookup fails", async () => {
         const { presence, sent } = setup(vi.fn(() => Promise.reject(new Error("Orbit is down"))));
         vi.spyOn(console, "warn").mockImplementation(() => {});

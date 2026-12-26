@@ -79,6 +79,8 @@ export type SocketData = {
     roomName: string;
     // The role keys that open this room, joined by commas; unset or empty when it is not open to chosen roles only
     roomOpenTo?: string;
+    // The room, its world or its universe is private, as the door answered when this tab came in
+    roomPrivate?: boolean;
     microphoneState: boolean;
     cameraState: boolean;
     // The broadcast channels of the room, by the space name the front joins them with, and whether this user may go

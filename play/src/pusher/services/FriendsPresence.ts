@@ -12,6 +12,7 @@ type FriendsSocketData = Pick<
     | "roomId"
     | "roomName"
     | "roomOpenTo"
+    | "roomPrivate"
     | "availabilityStatus"
     | "disconnecting"
     | "tags"
@@ -50,7 +51,10 @@ export interface FriendWatch {
 export interface PresenceSession {
     playUri: string;
     roomName: string;
-    /** The room is open to chosen roles only, as the door said when this tab came in (or the room's rule since). */
+    /**
+     * The room is kept from people Orbit has not said may be told: open to chosen roles only, or private, as the door
+     * said when this tab came in (or the room's rule since).
+     */
     restricted?: boolean;
     availabilityStatus: AvailabilityStatus;
     joinedAt: number;
@@ -253,7 +257,7 @@ export class FriendsPresence<S extends FriendsSocket> {
         userSessions.set(socket, {
             playUri: data.roomId,
             roomName: cleanRoomName(data.roomName),
-            restricted: !!data.roomOpenTo,
+            restricted: !!data.roomOpenTo || !!data.roomPrivate,
             availabilityStatus: data.availabilityStatus,
             joinedAt: this.now(),
             woka: data.characterTextures.map((texture) => texture.url).filter(Boolean),
@@ -299,12 +303,12 @@ export class FriendsPresence<S extends FriendsSocket> {
 
     /** The rule of the room this tab is in changed: forget what was answered about it and tell the watchers. */
     updateRoomRule(socket: S): void {
-        const { userUuid, roomOpenTo } = socket.getUserData();
+        const { userUuid, roomOpenTo, roomPrivate } = socket.getUserData();
         const session = this.sessions.get(userUuid)?.get(socket);
         if (!session) {
             return;
         }
-        session.restricted = !!roomOpenTo;
+        session.restricted = !!roomOpenTo || !!roomPrivate;
         // An answer already on its way is about the old rule: it is not kept, and the next push asks again
         for (const answers of [this.places, this.placesInFlight]) {
             for (const key of answers.keys()) {
