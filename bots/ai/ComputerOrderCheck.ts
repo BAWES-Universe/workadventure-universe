@@ -97,3 +97,30 @@ export function typedByThem(text: string): string {
         .join('\n')
         .trim();
 }
+
+/** Words that make a message a yes or a "go ahead", and words that may go with them. Anything else in it says something of its own. */
+const GO_AHEAD = new Set(['yes', 'yeah', 'yep', 'sure', 'ok', 'okay', 'go', 'ahead', 'do', 'proceed', 'start', 'نعم', 'اي', 'ايه', 'ايوه', 'تمام', 'ماشي', 'اكيد', 'اوكي', 'كمل', 'نفذ', 'يلا', 'ابدا']);
+const GO_AHEAD_WITH = new Set(['please', 'pls', 'it', 'that', 'this', 'now', 'then', 'just', 'for', 'and', 'lets', 'let', 's', 'لو', 'سمحت']);
+
+/** A message that is only a go-ahead: it points at something said before and asks for nothing by itself. */
+export function onlyGoAhead(text: string): boolean {
+    const words = text
+        .toLowerCase()
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f\u0640\u064b-\u065f]/g, '')
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(Boolean);
+    return words.some((word) => GO_AHEAD.has(word)) && words.every((word) => GO_AHEAD.has(word) || GO_AHEAD_WITH.has(word));
+}
+
+/**
+ * What they typed, for a message sent before the Brick's last line reached them: a go-ahead at its end answers nothing they had seen, so it is left out (with any go-ahead just
+ * before it) and what they asked before it stands on its own.
+ */
+export function withoutGoAhead(said: readonly string[]): readonly string[] {
+    if (!onlyGoAhead(said.at(-1) ?? '')) return said;
+    let end = said.length - 1;
+    while (end > 0 && (!said[end - 1] || onlyGoAhead(said[end - 1]))) end--;
+    return said.slice(0, end);
+}
+

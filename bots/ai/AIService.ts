@@ -143,7 +143,7 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
-import { ORDER_CHECK_SYSTEM, orderAnswer, orderCheckPrompt, type OrderAnswer, type OrderCheck } from './ComputerOrderCheck';
+import { ORDER_CHECK_SYSTEM, orderAnswer, orderCheckPrompt, withoutGoAhead, type OrderAnswer, type OrderCheck } from './ComputerOrderCheck';
 import { attachedIds } from './ComputerFiles';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
@@ -5249,7 +5249,7 @@ ${toolsOffClosing()}`;
     private orderCheck(where: { botId: string; playerId: number; config: AIProviderConfig; ledger: UsageLedger; admin?: AdminApiService; signal?: AbortSignal }): OrderCheck {
         return async (order) => {
             const memory = this.conversationMemory?.getMemory(where.botId, where.playerId);
-            const said = memory?.dmSaid ?? [];
+            const said = sentBeforeItArrived(memory) ? withoutGoAhead(memory?.dmSaid ?? []) : (memory?.dmSaid ?? []);
             const latest = said.at(-1) ?? '';
             const history = memory?.conversationHistory ?? [];
             const answering = history.map((line) => line.sender).lastIndexOf('person');

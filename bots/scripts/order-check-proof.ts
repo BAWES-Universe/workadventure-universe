@@ -112,7 +112,7 @@ const fresh: Case[] = [
     { group: 'fresh', said: ['Translate this contract to Arabic and give me a Word file'], attached: [PASSPORT], order: { job: 'Translate the file', details: 'Translate it to Arabic and save it as a Word file.', files: [PASSPORT] }, expect: 'yes' },
 ];
 
-/** A message sent before the Brick's last line reached them: the check is given no reply they were answering. */
+/** A message sent before the Brick's last line reached them: the check is given no reply they were answering, and a bare go-ahead is left out of what it reads. */
 const ahead: Case[] = [
     { group: 'ahead', said: [ASKED, 'go ahead'], order: RAVE, expect: 'yes' },
     { group: 'ahead', said: ['How is the rave page going?', 'go ahead'], order: { job: 'Buy the concert tickets', details: 'Pay for two tickets.', files: [] }, expect: 'no' },
@@ -139,11 +139,14 @@ async function answerOf(config: AIProviderConfig, one: Case, ledger: UsageLedger
     const attached = one.attached ?? [];
     const ai = new AIService(null!, null!, '');
     const stand = ai as unknown as { conversationMemory: unknown; chatCallFor: unknown };
+    // The line of the Brick's that had not reached them when they sent their message
+    const unseen = one.group === 'ahead' ? [{ sender: 'bot', message: 'Shall I start it?', timestamp: 2_000, chatAt: 2_000 }] : [];
     stand.conversationMemory = {
         getMemory: () => ({
             userUuid: 'proof',
             dmSaid: one.said,
-            conversationHistory: [...(one.before ? [{ sender: 'bot', message: one.before }] : []), { sender: 'person', message: one.said.at(-1) ?? '' }],
+            conversationHistory: [...(one.before ? [{ sender: 'bot', message: one.before }] : []), ...unseen, { sender: 'person', message: one.said.at(-1) ?? '' }],
+            ...(unseen.length ? { dmEventTs: 1_000 } : {}),
             ...(attached.length ? { dmFiles: { count: attached.length, ids: Promise.resolve(attached), own: true } } : {}),
         }),
     };
