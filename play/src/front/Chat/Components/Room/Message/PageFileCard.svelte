@@ -441,9 +441,11 @@
 {/if}
 
 <style>
+    /* The same size as an artifact's card (Message.svelte). */
     .brick-page {
-        width: 20rem;
-        max-width: 100%;
+        width: 300px;
+        max-width: calc(100% - 16px);
+        margin: 8px;
     }
 
     .page-card {
