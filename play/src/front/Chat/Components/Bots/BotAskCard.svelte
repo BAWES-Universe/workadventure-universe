@@ -86,23 +86,14 @@
 
     // The words being edited on an "Ask to meet" card; undefined while they are not
     let draft: string | undefined;
-    // The server counts code points (an emoji is one); a textarea's own limit counts an emoji as two. Words past
-    // the limit are not taken, and nothing already written is cut
-    function typeDraft(event: Event) {
-        const box = event.currentTarget as HTMLTextAreaElement;
-        const typed = box.value;
-        if ([...typed.replace(/\s+/g, " ").trim()].length <= HELLO_MAX) {
-            draft = typed;
-            return;
-        }
-        const caret = Math.max(0, box.selectionStart - (typed.length - (draft ?? "").length));
-        box.value = draft ?? "";
-        box.setSelectionRange(caret, caret);
-    }
+    // Counted as the server counts it (code points, so an emoji is one; a textarea's own limit counts it as two).
+    // Too long is never cut: the words stay, and they cannot be saved until they fit
+    $: draftLength = [...(draft ?? "").replace(/\s+/g, " ").trim()].length;
+    $: draftTooLong = draftLength > HELLO_MAX;
     function saveDraft() {
         const meet = shown.meet;
         const hello = draft?.replace(/\s+/g, " ").trim();
-        if (!meet || !hello || !onEditMeet || sending) return;
+        if (!meet || !hello || draftTooLong || !onEditMeet || sending) return;
         if (hello === meet.hello) {
             draft = undefined;
             return;
@@ -270,14 +261,17 @@
                 rows="4"
                 aria-label={$LL.chat.meet.noteLabel({ name: shown.meet.name })}
                 data-testid="botAskMeetDraft"
-                value={draft}
-                on:input={typeDraft}
+                aria-invalid={draftTooLong}
+                bind:value={draft}
             />
+            {#if draftTooLong}
+                <span class="ask-over" role="status" data-testid="botAskMeetOver">{draftLength}/{HELLO_MAX}</span>
+            {/if}
             <div class="ask-options">
                 <button
                     type="button"
                     class="ask-option main"
-                    disabled={sending || !draft.trim()}
+                    disabled={sending || !draft.trim() || draftTooLong}
                     data-testid="botAskMeetSave"
                     on:click={saveDraft}>{$LL.chat.meet.save()}</button
                 >
@@ -623,6 +617,15 @@
         line-height: 18px;
         color: #fff;
         resize: vertical;
+    }
+    .ask-edit[aria-invalid="true"] {
+        border-color: #fca5a5;
+    }
+    .ask-over {
+        align-self: flex-end;
+        font-size: 12px;
+        line-height: 17px;
+        color: #fca5a5;
     }
     .ask-lines {
         display: flex;

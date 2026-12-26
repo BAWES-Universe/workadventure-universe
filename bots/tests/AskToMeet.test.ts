@@ -393,6 +393,11 @@ describe('Save on the send card, as a reply', () => {
             const reply = (await service.reply(BRICK, person, 'Change the note to Lina', [], { roomId: ROOM, meet }))!;
             expect(reply.text).toBe(words);
             expect(reply.bricks).toEqual([{ kind: 'people', people: [lina()] }]);
+            // Remembered as shown only when the bridge says their cards went out
+            const metBefore = memory.getMemory(BRICK, service.playerIdFor(ADAM))?.metPeople ?? [];
+            if (save === 0) expect(metBefore).toEqual([]);
+            reply.peopleShown?.();
+            expect(memory.getMemory(BRICK, service.playerIdFor(ADAM))?.metPeople).toEqual([{ uuid: 'uuid-lina', name: 'Lina' }]);
             reply.keep?.();
         }
         expect(generate).not.toHaveBeenCalled();
@@ -491,6 +496,11 @@ describe("in a Brick's chat", () => {
         const tap = { v: 1, uuid: 'uuid-lina', name: 'Lina', hello: 'My words' };
         const kept = await (bridge as any).prepareRecord(BRICK, event('m.room.message', { msgtype: 'm.text', body: 'Change the note to Lina', [MEET_KEY]: tap }), 0, undefined, 'waiting');
         expect(kept.record.content[MEET_KEY]).toEqual(tap);
+        // What was kept is read on waking as a live message is
+        const woken = makeBridge();
+        await woken.bridge.onEvent(invite());
+        await woken.bridge.onEvent(event('m.room.message', kept.record.content));
+        expect(woken.deps.reply.mock.calls[0][4].meet).toEqual({ uuid: 'uuid-lina', name: 'Lina', hello: 'My words' });
         const junk = await (bridge as any).prepareRecord(BRICK, event('m.room.message', { msgtype: 'm.text', body: 'x', [MEET_KEY]: { v: 9 } }), 0, undefined, 'waiting');
         expect(junk.record.content).not.toHaveProperty(MEET_KEY);
     });

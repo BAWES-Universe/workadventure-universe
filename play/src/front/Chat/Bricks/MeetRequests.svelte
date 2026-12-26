@@ -5,8 +5,9 @@
     import { profileCardStore, type ProfileCardState } from "../../Components/VisitCard/ProfileCard";
     import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import { friendNoticeStore, runFriendAction } from "../Components/UserList/FriendActions";
-    import { waitingMeetRequests } from "./MeetStores";
-    import { openChatWithFriend } from "./MeetActions";
+    import { friendsStore } from "../Stores/FriendsStore";
+    import { unopenedChatsStore, waitingMeetRequests } from "./MeetStores";
+    import { friendOf, openChatWithFriend } from "./MeetActions";
 
     /**
      * In the person's own Brick chat: someone asked to meet them, with their own words (approved mock step 17). Nothing
@@ -18,8 +19,6 @@
     let blocked: string | undefined;
     // Why the last tap did not go through, in the words the People list uses
     let problem: string | undefined;
-    // Said yes, and the chat could not be opened yet: who to open it with
-    let unopened: string | undefined;
     // Answered here and not yet gone from the list, which reloads a moment later. By the request, not the person:
     // someone who asks again later is shown again
     let answered = new Set<string>();
@@ -55,13 +54,21 @@
             });
     }
 
-    async function openChat(uuid: string) {
-        unopened = undefined;
+    async function openChat(uuid: string, name: string) {
+        // A line already there stays, and waits, while the chat is tried again
+        unopenedChatsStore.update((chats) =>
+            chats.has(uuid) ? new Map(chats).set(uuid, { name, opening: true }) : chats
+        );
         const opened = await openChatWithFriend(uuid).catch((error) => {
             console.error("Could not open the chat", error);
             return false;
         });
-        if (!opened) unopened = uuid;
+        unopenedChatsStore.update((chats) => {
+            const next = new Map(chats);
+            if (opened) next.delete(uuid);
+            else next.set(uuid, { name, opening: false });
+            return next;
+        });
     }
 
     async function answer(key: string, uuid: string, name: string, action: "accept" | "ignore" | "block") {
@@ -72,7 +79,7 @@
         }
         answered = new Set(answered).add(key);
         if (action === "block") blocked = name;
-        if (action === "accept") await openChat(uuid);
+        if (action === "accept") await openChat(uuid, name);
     }
 </script>
 
@@ -81,14 +88,18 @@
         {$LL.chat.meet.blocked({ name: blocked })}
     </p>
 {/if}
-{#if unopened}
-    <p class="small mx-4 mb-2 text-center" data-testid="meetOpenChat">
-        {$LL.chat.meet.friendsNow()}
-        <button type="button" class="quiet" on:click={() => unopened && openChat(unopened)}
-            >{$LL.chat.meet.openChat()}</button
-        >
-    </p>
-{/if}
+{#each [...$unopenedChatsStore] as [uuid, chat] (uuid)}
+    <!-- Gone once a loaded list no longer has them as a friend -->
+    {#if $friendsStore.status !== "ready" || friendOf($friendsStore, uuid)}
+        <p class="small mx-4 mb-2 text-center" data-testid="meetOpenChat">
+            <b dir="auto">{chat.name}</b>
+            {$LL.chat.meet.friendsNow()}
+            <button type="button" class="quiet" disabled={chat.opening} on:click={() => openChat(uuid, chat.name)}
+                >{$LL.chat.meet.openChat()}</button
+            >
+        </p>
+    {/if}
+{/each}
 {#if request}
     {#key request.uuid}
         <section class="meet mx-4 mb-2 flex flex-col" data-testid="meetRequest">

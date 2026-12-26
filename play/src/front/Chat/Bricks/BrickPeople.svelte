@@ -4,7 +4,13 @@
     import LL from "../../../i18n/i18n-svelte";
     import FriendAvatar from "../Components/UserList/FriendAvatar.svelte";
     import { createLayerPictures } from "../Components/UserList/LayerPictures";
-    import { friendsStore, relationshipsStore } from "../Stores/FriendsStore";
+    import {
+        friendsStore,
+        ownRequestsStore,
+        relationshipsStore,
+        type OwnRequest,
+        type Relationship,
+    } from "../Stores/FriendsStore";
     import type { PersonProfile } from "./Meet";
 
     /**
@@ -29,9 +35,31 @@
     let accepting = new Set<string>();
     let problems = new Map<string, string>();
 
-    // Once the list is here, someone missing from it is no longer what the card said (cancelled, removed).
-    // A request of theirs answered "Not now" is the exception: no list shows it.
-    $: listed = $friendsStore.status !== "signedOut" && !!$friendsStore.list;
+    // The card keeps what was true when it was written. Someone missing from the list is "none" again only when
+    // you ended it yourself or the friendship is gone: a request of yours that just disappears may be a block,
+    // which is never shown, and their request answered "Not now" is in no list either
+    function standingOf(
+        person: PersonProfile,
+        listed: Relationship | undefined,
+        own: OwnRequest | undefined,
+        loaded: boolean
+    ): Relationship | PersonProfile["relationship"] {
+        if (listed) return listed;
+        if (own === "sent") return "request_sent";
+        if (own === "over") return "none";
+        return loaded && person.relationship === "friends" ? "none" : person.relationship;
+    }
+    $: standings = new Map(
+        people.map((person) => [
+            person.uuid,
+            standingOf(
+                person,
+                $relationshipsStore.get(person.uuid),
+                $ownRequestsStore.get(person.uuid),
+                $friendsStore.status === "ready"
+            ),
+        ])
+    );
 
     async function accept(person: PersonProfile) {
         accepting = new Set(accepting).add(person.uuid);
@@ -65,9 +93,7 @@
 
 <div class="people" data-testid="brickPeople" hidden={$deleted}>
     {#each $deleted ? [] : people as person (person.uuid)}
-        {@const relationship =
-            $relationshipsStore.get(person.uuid) ??
-            (listed && person.relationship !== "request_received" ? "none" : person.relationship)}
+        {@const relationship = standings.get(person.uuid)}
         <article class="person" data-testid={`brickPerson-${person.name}`}>
             <header class="head">
                 <FriendAvatar size="face" picture={pictureOf({ uuid: person.uuid, characterTextures: person.look })} />
