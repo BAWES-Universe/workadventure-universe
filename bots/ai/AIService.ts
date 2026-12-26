@@ -319,6 +319,9 @@ interface SharedUsage {
     held?: { providerId: string; tokensUsed: number; promptTokens: number; completionTokens: number; cacheReadTokens: number; cacheWriteTokens: number; latency: number; error: boolean };
 }
 
+/** The tools whose answers carry titles of the person's jobs and tasks, which may name someone a lookup told them about. */
+const titledTools = (): Set<string> => new Set([MY_TASKS_TOOL, CHANGE_TASK_TOOL, ...computerControlToolDefinitions().map((tool) => tool.function.name)]);
+
 /** How one answer of a turn differs from an ordinary one (#1993). */
 interface TurnOptions {
     /** Other people read this answer: nothing of the person's own from other chats is put in front of the model. */
@@ -2279,6 +2282,8 @@ export class AIService {
             // Carry-on words refuse a fresh start only when there is a job to carry on, read just now by `computerOnFor`
             const turnUser = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.userUuid : undefined;
             settleCarryOn(computerTurn, turnUser ? this.computerOnCache.get(`${botId}|${turnUser}`) : undefined);
+            // No job is named to them here, so "try again" has none to carry on (not the one an earlier turn named)
+            if (options?.othersInChat && botId && playerId !== undefined) delete this.conversationMemory?.getMemory(botId, playerId)?.computerRetry;
             if (!computerOn) {
                 computerTurn.destination = false;
                 computerTurn.offer = undefined;
@@ -2336,6 +2341,10 @@ export class AIService {
                 // A voice bot with others in the bubble tells, by its own judgement, when this person is done talking with it (#1670)
                 endFollowUp: channel === 'world' && !!spaceName && playerId !== undefined && !!botClient?.mayEndFollowUp?.(spaceName, playerId),
             });
+            // Job titles went in front of the model: the reply is kept as a lookup's words are
+            if (channel === 'dm' && !forOthers && !options?.onlyForThem && !options?.othersInChat && botId && playerId !== undefined && this.readsJobTitles(botId, playerId)) {
+                yield { content: '', done: false, usedPeople: true };
+            }
 
             // Check if Qwen model (for /no_think directive)
             const isQwenModel = config.model.toLowerCase().includes('qwen');
@@ -2380,6 +2389,10 @@ export class AIService {
                     if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name) || isShowCardsTool(name)) tools.splice(at, 1);
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
+            }
+            if (options?.othersInChat) {
+                const titled = titledTools();
+                for (let at = tools.length - 1; at >= 0; at--) if (titled.has(tools[at]?.function?.name ?? '')) tools.splice(at, 1);
             }
             const canOffer = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
             const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
@@ -3000,7 +3013,7 @@ export class AIService {
                                 yield { content: '', done: false, usedReviewNotes: true };
                             }
                             // What a people lookup said is the person's own (who they asked, who asked them): the words are checked the same way
-                            if (channel === 'dm' && toolResults.some((tr) => isPeopleTool(tr.name))) {
+                            if (channel === 'dm' && toolResults.some((tr) => isPeopleTool(tr.name) || titledTools().has(tr.name))) {
                                 yield { content: '', done: false, usedPeople: true };
                             }
                             const sharedLine = sharedLineOf(toolResults) || (readForTheGroup && this.someoneCameSince(botClient, spaceName, playerId, present) ? SOMEONE_CAME_READING : '');
@@ -5069,6 +5082,13 @@ ${toolsOffClosing()}`;
         if (!known || known.read !== true) return '';
         if (known.on) return known.jobs ? computerJobsNote(known.jobs) : '';
         return known.available === true ? NO_COMPUTER_NOTE : '';
+    }
+
+    /** Whether this turn's notes name a job of theirs by its title. */
+    private readsJobTitles(botId: string, playerId: number): boolean {
+        const memory = this.conversationMemory?.getMemory(botId, playerId);
+        const known = memory?.userUuid && this.ownBricks.has(botId) ? this.computerOnCache.get(`${botId}|${memory.userUuid}`) : undefined;
+        return !!memory?.computerRetry || (!!known?.on && !!known.jobs && known.jobs.live.length + known.jobs.ended.length > 0);
     }
 
     /**
