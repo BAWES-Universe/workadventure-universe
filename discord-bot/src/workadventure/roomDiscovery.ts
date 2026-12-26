@@ -1,5 +1,4 @@
 import axios, { AxiosError } from "axios";
-import { UNAVAILABLE_ROOM } from "../types";
 import type { RoomDetailsMap, RoomMetadata, RoomStats } from "../types";
 
 export class RoomDiscovery {
@@ -137,7 +136,7 @@ export class RoomDiscovery {
      * Get room metadata (names) from room path
      * Calls the public API endpoint /api/room/info
      */
-    async getRoomMetadata(roomPath: string): Promise<RoomMetadata> {
+    async getRoomMetadata(roomPath: string): Promise<RoomMetadata | null> {
         try {
             // Use ADMIN_API_URL if provided, otherwise use pusherUrl base
             let baseUrl: string;
@@ -159,13 +158,15 @@ export class RoomDiscovery {
             );
             return response.data;
         } catch (error) {
-            // A 404 is no answer either: it does not say the room has no rule, so nothing of it is posted.
             if (axios.isAxiosError(error)) {
-                console.error(`Failed to fetch room metadata: ${error.message}`);
+                // Don't log 404s as errors - room might not exist in database yet
+                if (error.response?.status !== 404) {
+                    console.error(`Failed to fetch room metadata: ${error.message}`);
+                }
             } else {
                 console.error("Unexpected error fetching room metadata:", error);
             }
-            return UNAVAILABLE_ROOM;
+            return null;
         }
     }
 }

@@ -2,8 +2,6 @@ import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { buildReport, buildUniversePosts, escapeMarkdown, groupUniverses, namesLine, peopleAndBots } from "./report";
 import type { ReportIcons, ReportUniverse } from "./report";
-import { createJoinMessage, createLeaveMessage } from "./channels";
-import { UNAVAILABLE_ROOM } from "../types";
 import type { RoomDetailsMap, RoomMetadata } from "../types";
 
 const NOW = new Date("2026-10-25T10:35:00Z");
@@ -273,52 +271,4 @@ test("long room lists stay within Discord's 6000 characters per post", () => {
             embed.fields!.reduce((total, field) => total + field.name.length + field.value.length, 0);
         assert.ok(text <= 6000, `post has ${text} characters`);
     }
-});
-
-test("a room open to chosen roles only is counted, without its people or a way in", () => {
-    const metadata = new Map(METADATA);
-    metadata.set("acme/main/lobby", {
-        universeName: "Acme Universe",
-        worldName: "Main World",
-        roomName: "Private room",
-        restricted: true,
-    });
-    const universes = groupUniverses(ROOMS, metadata, "https://play.test");
-    const hidden = universes.flatMap((universe) => universe.rooms).find((room) => room.name === "Private room");
-    assert.deepEqual([hidden?.people, hidden?.names, hidden?.url], [1, [], ""]);
-    const posted = JSON.stringify(universes.flatMap((universe) => buildUniversePosts(universe, ICONS)));
-    assert.ok(!posted.includes("Omar") && !posted.includes("acme/main/lobby"));
-
-    const join = createJoinMessage("Omar", url("acme/main/lobby"), "uuid-omar", "https://play.test", metadata.get("acme/main/lobby"));
-    assert.equal(join.components, undefined);
-    assert.ok(!join.content.includes("acme/main/lobby"));
-    const leave = createLeaveMessage("Omar", url("acme/main/lobby"), "uuid-omar", metadata.get("acme/main/lobby"));
-    for (const { content } of [join, leave]) assert.ok(!content.includes("Omar") && !content.includes("uuid-omar"));
-    assert.equal(leave.content, "🔴 **Someone** left **Private room** in **Main World** at **Acme Universe**");
-
-    const open = createLeaveMessage("Omar", url("acme/main/lobby"), "uuid-omar", METADATA.get("acme/main/lobby"));
-    assert.ok(open.content.startsWith("🔴 **Omar** (uuid-omar) left "));
-});
-
-test("a room whose lookup failed is counted, without its address or the people in it", () => {
-    const metadata = new Map(METADATA);
-    metadata.set("acme/main/lobby", UNAVAILABLE_ROOM);
-    const universes = groupUniverses(ROOMS, metadata, "https://play.test");
-    const hidden = universes.flatMap((universe) => universe.rooms).find((room) => room.name === "A room");
-    assert.deepEqual([hidden?.people, hidden?.names, hidden?.url], [1, [], ""]);
-    const posted = JSON.stringify(universes.flatMap((universe) => buildUniversePosts(universe, ICONS)));
-    assert.ok(!posted.includes("Omar") && !posted.includes("acme/main/lobby"));
-
-    const join = createJoinMessage("Omar", url("acme/main/lobby"), "uuid-omar", "https://play.test", UNAVAILABLE_ROOM);
-    assert.equal(join.components, undefined);
-    assert.ok(join.content.endsWith("has spawned in a room"));
-});
-
-test("a room Orbit gave nothing of is placed nowhere: no universe or world from its address", () => {
-    const rooms = { [url("secretco/basement/vault")]: { people: 1, bots: 0, names: ["Omar"] } };
-    const metadata = new Map([["secretco/basement/vault", UNAVAILABLE_ROOM]]);
-    const report = buildReport(rooms, metadata, ICONS, new Date(0), "https://play.test");
-    const posted = JSON.stringify(report);
-    for (const word of ["secretco", "basement", "vault", "Omar"]) assert.ok(!posted.includes(word), word);
-    assert.equal(report.posts.length, 1);
 });

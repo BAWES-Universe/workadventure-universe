@@ -73,11 +73,6 @@ function formatUserIdentifier(uuid: string): string {
     return isEmail(uuid) ? "member" : uuid;
 }
 
-/** Who a join or leave line is about. Who is in a room open to chosen roles only is not posted. */
-function subjectOf(userName: string, uuid: string, roomMetadata?: { restricted?: boolean } | null): string {
-    return roomMetadata?.restricted ? "**Someone**" : `**${userName}** (${formatUserIdentifier(uuid)})`;
-}
-
 /**
  * Create compact one-line join message with button
  */
@@ -86,26 +81,24 @@ export function createJoinMessage(
     roomId: string,
     uuid: string,
     baseUrl?: string,
-    roomMetadata?: { universeName: string; worldName: string; roomName: string; restricted?: boolean } | null
+    roomMetadata?: { universeName: string; worldName: string; roomName: string } | null
 ): { content: string; components?: DiscordActionRow[] } {
     const roomPath = parseRoomUrl(roomId);
     const clickableUrl = getRoomClickableUrl(roomId, baseUrl);
+    const userIdentifier = formatUserIdentifier(uuid);
     
     // Use metadata if available, otherwise fallback to path
     let locationText: string;
     if (roomMetadata) {
-        locationText = roomMetadata.roomName
-            ? `in **${roomMetadata.roomName}** in **${roomMetadata.worldName}** at **${roomMetadata.universeName}**`
-            : "in a room";
+        locationText = `in **${roomMetadata.roomName}** in **${roomMetadata.worldName}** at **${roomMetadata.universeName}**`;
     } else {
         // Fallback to path format
         locationText = `\`${roomPath}\``;
     }
     
     return {
-        content: `🟢 ${subjectOf(userName, uuid, roomMetadata)} has spawned ${locationText}`,
-        // A room open to chosen roles only gets no Join button: it would carry its address
-        components: roomMetadata?.restricted ? undefined : [
+        content: `🟢 **${userName}** (${userIdentifier}) has spawned ${locationText}`,
+        components: [
             {
                 type: 1, // ActionRow
                 components: [
@@ -171,23 +164,22 @@ export function createLeaveMessage(
     userName: string,
     roomId: string,
     uuid: string,
-    roomMetadata?: { universeName: string; worldName: string; roomName: string; restricted?: boolean } | null
+    roomMetadata?: { universeName: string; worldName: string; roomName: string } | null
 ): { content: string } {
     const roomPath = parseRoomUrl(roomId);
+    const userIdentifier = formatUserIdentifier(uuid);
     
     // Use metadata if available, otherwise fallback to path
     let locationText: string;
     if (roomMetadata) {
-        locationText = roomMetadata.roomName
-            ? `left **${roomMetadata.roomName}** in **${roomMetadata.worldName}** at **${roomMetadata.universeName}**`
-            : "left a room";
+        locationText = `left **${roomMetadata.roomName}** in **${roomMetadata.worldName}** at **${roomMetadata.universeName}**`;
     } else {
         // Fallback to path format
         locationText = `left \`${roomPath}\``;
     }
     
     return {
-        content: `🔴 ${subjectOf(userName, uuid, roomMetadata)} ${locationText}`
+        content: `🔴 **${userName}** (${userIdentifier}) ${locationText}`
     };
 }
 
