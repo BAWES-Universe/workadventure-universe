@@ -1,0 +1,166 @@
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import * as fs from "fs-extra";
+import type * as unzipper from "unzipper";
+import type { Response } from "express";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DiskFileSystem } from "../DiskFileSystem";
+
+vi.hoisted(() => {
+    process.env.API_URL = "localhost:50051";
+    process.env.PUSHER_URL = "http://localhost";
+    process.env.MAP_STORAGE_API_TOKEN = "test";
+});
+
+describe("a disk write that stops partway", () => {
+    let directory: string;
+    let disk: DiskFileSystem;
+
+    beforeEach(async () => {
+        directory = await fs.mkdtemp(path.join(os.tmpdir(), "map-storage-"));
+        disk = new DiskFileSystem(directory);
+        await disk.writeStringAsFile("room/map.wam", "earlier");
+    });
+    afterEach(async () => {
+        vi.restoreAllMocks();
+        await fs.rm(directory, { recursive: true, force: true });
+    });
+
+    const untouched = async () => {
+        expect(await disk.readFileAsString("room/map.wam")).toBe("earlier");
+        expect(await fs.readdir(path.join(directory, "room"))).toEqual(["map.wam"]);
+    };
+
+    it("leaves the earlier file when a ZIP entry breaks off", async () => {
+        const entry = {
+            stream: () =>
+                Readable.from(
+                    (function* () {
+                        yield "half";
+                        throw new Error("disk full");
+                    })()
+                ),
+        } as unknown as unzipper.File;
+        await expect(disk.writeFile(entry, "room/map.wam")).rejects.toThrow("disk full");
+        await untouched();
+    });
+
+    it.each(["text", "bytes"])("leaves the earlier file when %s cannot be put in place", async (kind) => {
+        vi.spyOn(fs.promises, "rename").mockRejectedValueOnce(new Error("disk full"));
+        const write =
+            kind === "text"
+                ? disk.writeStringAsFile("room/map.wam", "later")
+                : disk.writeByteArrayAsFile("room/map.wam", new TextEncoder().encode("later"));
+        await expect(write).rejects.toThrow("disk full");
+        await untouched();
+    });
+
+    it.each(["text", "bytes", "ZIP entry"])("rejects, never throws, for a bad path (%s)", async (kind) => {
+        const bad = "room/a..b.png";
+        const write = () =>
+            kind === "text"
+                ? disk.writeStringAsFile(bad, "x")
+                : kind === "bytes"
+                ? disk.writeByteArrayAsFile(bad, new Uint8Array())
+                : disk.writeFile({} as unzipper.File, bad);
+        // A throw here would skip the caller's wait for the writes already started.
+        const started = write();
+        await expect(started).rejects.toThrow("Invalid path");
+    });
+
+    it("keeps who may read a file, and writes through a link", async () => {
+        const file = path.join(directory, "room/map.wam");
+        await fs.chmod(file, 0o666);
+        await fs.symlink(file, path.join(directory, "linked.wam"));
+        await disk.writeStringAsFile("linked.wam", "later");
+        expect((await fs.lstat(path.join(directory, "linked.wam"))).isSymbolicLink()).toBe(true);
+        expect(await disk.readFileAsString("room/map.wam")).toBe("later");
+        expect((await fs.stat(file)).mode & 0o777).toBe(0o666);
+    });
+
+    it("creates the target of a link that points nowhere, and keeps the link", async () => {
+        const link = path.join(directory, "linked.wam");
+        await fs.symlink(path.join(directory, "room/absent.wam"), link);
+        await disk.writeStringAsFile("linked.wam", "later");
+        expect((await fs.lstat(link)).isSymbolicLink()).toBe(true);
+        expect(await disk.readFileAsString("room/absent.wam")).toBe("later");
+    });
+
+    it("creates through a link that points nowhere, and never over a file", async () => {
+        const link = path.join(directory, "linked.wam");
+        await fs.symlink(path.join(directory, "room/absent.wam"), link);
+        await expect(disk.writeStringAsFileIfAbsent("linked.wam", "new")).resolves.toBe(true);
+        expect((await fs.lstat(link)).isSymbolicLink()).toBe(true);
+        expect(await disk.readFileAsString("room/absent.wam")).toBe("new");
+        await expect(disk.writeStringAsFileIfAbsent("linked.wam", "other")).resolves.toBe(false);
+    });
+
+    it("creates from the folder a link really is in, through a chain of broken links", async () => {
+        await fs.mkdirp(path.join(directory, "real/deep"));
+        await fs.symlink(path.join(directory, "real/deep"), path.join(directory, "alias"));
+        await fs.symlink("../second.wam", path.join(directory, "real/deep/first.wam"));
+        await fs.symlink("room/absent.wam", path.join(directory, "real/second.wam"));
+        await fs.mkdirp(path.join(directory, "real/room"));
+        await expect(disk.writeStringAsFileIfAbsent("alias/first.wam", "new")).resolves.toBe(true);
+        expect(await disk.readFileAsString("real/room/absent.wam")).toBe("new");
+        expect(await disk.readFileAsString("alias/first.wam")).toBe("new");
+    });
+
+    it("creates on a disk without hard links, never over a file", async () => {
+        const refused = Object.assign(new Error("EPERM"), { code: "EPERM" });
+        vi.spyOn(fs.promises, "link").mockRejectedValue(refused);
+        await expect(disk.assertCanCreate()).resolves.toBeUndefined();
+        await expect(disk.writeStringAsFileIfAbsent("room/new.wam", "new")).resolves.toBe(true);
+        await expect(disk.writeStringAsFileIfAbsent("room/map.wam", "other")).resolves.toBe(false);
+        expect(await disk.readFileAsString("room/new.wam")).toBe("new");
+        expect(await fs.readdir(path.join(directory, "room"))).toEqual(["map.wam", "new.wam"]);
+    });
+
+    it("does not copy a file that is still being written", async () => {
+        await fs.writeFile(path.join(directory, "room/.wam-create-00000000-0000-0000-0000-000000000000.tmp"), "half");
+        await disk.copy("room", "copy");
+        expect(await fs.readdir(path.join(directory, "copy"))).toEqual(["map.wam"]);
+    });
+
+    it.each(["EBUSY", "EACCES"])("writes in place where the file cannot be swapped (%s)", async (code) => {
+        vi.spyOn(fs.promises, "rename").mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+        await disk.writeStringAsFile("room/map.wam", "later");
+        expect(await disk.readFileAsString("room/map.wam")).toBe("later");
+        expect(await fs.readdir(path.join(directory, "room"))).toEqual(["map.wam"]);
+    });
+
+    it("replaces the file when the write completes", async () => {
+        await disk.writeStringAsFile("room/map.wam", "later");
+        expect(await disk.readFileAsString("room/map.wam")).toBe("later");
+        expect(await disk.listFiles("room")).toEqual(["map.wam"]);
+    });
+});
+
+describe("serving a file from disk", () => {
+    let directory: string;
+
+    beforeEach(async () => {
+        directory = await fs.mkdtemp(path.join(os.tmpdir(), "map-storage-"));
+    });
+    afterEach(async () => {
+        await fs.rm(directory, { recursive: true, force: true });
+    });
+
+    async function served(key: string) {
+        const next = vi.fn();
+        new DiskFileSystem(directory).serveStaticFile(key, {} as Response, next);
+        await vi.waitFor(() => expect(next).toHaveBeenCalled());
+        return next.mock.calls[0] as unknown[];
+    }
+
+    it("serves an absent room file as not found", async () => {
+        await expect(served("room/map.wam")).resolves.toEqual([]);
+    });
+
+    it("does not serve a file it cannot look up as not found", async () => {
+        // A link to itself: the lookup fails without saying whether a file is there.
+        await fs.symlink("map.wam", path.join(directory, "map.wam"));
+        expect((await served("map.wam"))[0]).toMatchObject({ code: "ELOOP" });
+    });
+});
