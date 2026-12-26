@@ -1727,6 +1727,7 @@ message ServerToClientMessage {
 message RoomRuleMessage {
   string openTo = 1;
   optional bool roomPrivate = 2; // The room, its world or its universe is private; absent when not said
+  optional bool held = 3; // Replayed to somebody who arrived after it was told: their door may know better
 }
 
 

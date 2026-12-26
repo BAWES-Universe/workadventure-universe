@@ -46,17 +46,18 @@ describe("a rule that names nobody for a room still private", () => {
     const socket = (data: Record<string, unknown>) =>
         ({ getUserData: () => ({ spaces: new Set(), userUuid: "ali", ...data }) } as unknown as Socket);
 
-    it.each<[string, string, boolean | undefined, string]>([
-        ["keeps what already hides the name", "", true, "admin"],
-        ["keeps it when the one telling does not say whether it is private", "", undefined, "admin"],
-        ["lifts it once the room is public", "", false, ""],
-        ["takes the new roles", "finance", true, "finance"],
-    ])("%s", (_name, openTo, roomPrivate, expected) => {
+    it.each<[string, string, boolean | undefined, boolean, string]>([
+        ["keeps what already hides the name against a replayed rule", "", true, true, "admin"],
+        ["keeps it when the one telling does not say whether it is private", "", undefined, false, "admin"],
+        ["lifts it when told now that every member may enter", "", true, false, ""],
+        ["lifts it once the room is public", "", false, false, ""],
+        ["takes the new roles", "finance", true, false, "finance"],
+    ])("%s", (_name, openTo, roomPrivate, held, expected) => {
         const client = socket({ roomOpenTo: "admin", roomPrivate: true });
         const data = client.getUserData();
         vi.spyOn(client, "getUserData").mockReturnValue(data);
 
-        socketManager.applyRoomRule(client, openTo, roomPrivate);
+        socketManager.applyRoomRule(client, openTo, roomPrivate, held);
 
         expect(data.roomOpenTo).toBe(expected);
     });

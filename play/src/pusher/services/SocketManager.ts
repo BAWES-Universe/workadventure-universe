@@ -364,8 +364,8 @@ export class SocketManager implements ZoneEventListener {
                             break;
                         }
                         case "roomRuleMessage": {
-                            const { openTo, roomPrivate } = message.message.roomRuleMessage;
-                            this.applyRoomRule(client, openTo, roomPrivate);
+                            const { openTo, roomPrivate, held } = message.message.roomRuleMessage;
+                            this.applyRoomRule(client, openTo, roomPrivate, held);
                             // The room's rule is the pusher's own business
                             return;
                         }
@@ -1044,12 +1044,14 @@ export class SocketManager implements ZoneEventListener {
     }
 
     /** From now on this person is shown to others as their room's new rule says. */
-    public applyRoomRule(client: Socket, openTo: string, roomPrivate?: boolean): void {
+    public applyRoomRule(client: Socket, openTo: string, roomPrivate?: boolean, held?: boolean): void {
         const socketData = client.getUserData();
         if (roomPrivate !== undefined) socketData.roomPrivate = roomPrivate;
-        // A rule that leaves the room private and lists nobody lifts nothing by itself: it may be older than what their
-        // door said. Whatever hides the name stays, and Orbit says who may be told it.
-        const rule = openTo || (socketData.roomPrivate ? socketData.roomOpenTo ?? "" : "");
+        // A replayed rule that leaves the room private and lists nobody lifts nothing: it may be older than what their
+        // door said. So may one that does not say whether it is private. A rule told now is taken as it is, as when a
+        // room of chosen roles opens to every member of a private world.
+        const keeps = (held || roomPrivate === undefined) && socketData.roomPrivate;
+        const rule = openTo || (keeps ? socketData.roomOpenTo ?? "" : "");
         socketData.roomOpenTo = rule;
         this.friendsPresence.updateRoomRule(client);
         for (const spaceName of socketData.spaces) {

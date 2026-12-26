@@ -277,8 +277,20 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
     private askThenShow(watcher: Socket, spaceUserId: string, playUri: string, whatever: boolean, tries = 0) {
         void this.verdicts.ask(watcher.getUserData().userUuid, playUri).then((may) => {
             if (may || whatever) this.showAgain(watcher, spaceUserId);
+            if (may) this.showWaiting(watcher, spaceUserId, playUri);
             if (may === undefined) this.askLater(watcher, spaceUserId, playUri, tries);
         });
+    }
+
+    /** A yes for one person of a room is a yes for the others this viewer was still waiting to hear about. */
+    private showWaiting(watcher: Socket, answeredId: string, playUri: string) {
+        const waiting = this.retries.get(`${watcher.getUserData().spaceUserId} ${playUri}`);
+        if (!waiting) return;
+        for (const id of waiting) {
+            if (id !== answeredId) this.showAgain(watcher, id);
+        }
+        // The next try stays set, for anybody who could not be answered about after this
+        waiting.clear();
     }
 
     /** One next try for each viewer and room, however many people are in it. */
@@ -296,7 +308,10 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
             if (!this.stillWatching(watcher)) return;
             for (const id of people) {
                 const user = this._space.users.get(id);
-                if (user) this.confirm(watcher, user, tries + 1);
+                if (!user) continue;
+                // Answered meanwhile, for somebody else in that room: these are still shown without its name
+                if (this.verdicts.known(watcher.getUserData().userUuid, user.playUri)) this.showAgain(watcher, id);
+                else this.confirm(watcher, user, tries + 1);
             }
         }, Math.min(ASK_AGAIN_MS * 2 ** tries, ASK_AGAIN_MAX_MS));
     }

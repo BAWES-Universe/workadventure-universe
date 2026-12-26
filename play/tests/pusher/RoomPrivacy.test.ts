@@ -308,6 +308,35 @@ describe("a room kept to chosen roles, in the world's people list", () => {
         expect(holder.told()).toEqual([hidden, "removeSpaceUserMessage", shown]);
     });
 
+    it.each([
+        ["at once when the yes comes with somebody else of that room", true],
+        ["at the next try when the yes was asked for elsewhere", false],
+    ])("shows somebody Orbit failed to answer about %s", async (_name, someoneElse) => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const holder = watcher("holder", LOBBY, ["finance"]);
+        const verdicts = new RoomVerdicts();
+        verdicts.lookup = vi.fn().mockRejectedValueOnce(new Error("Orbit is down")).mockResolvedValue(true);
+        const dispatcher = dispatcherFor({ holder: holder.socket }, verdicts);
+        dispatcher.handleMessage(add(amira));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(holder.told()).toEqual([hidden]);
+        holder.received.length = 0;
+
+        if (someoneElse) {
+            dispatcher.handleMessage(add({ ...amira, spaceUserId: "3f2a9c41d07be5a8c1b2e4f6a9d0c7e1_15" }));
+            await vi.advanceTimersByTimeAsync(0);
+        } else {
+            // An answer is kept for a short while: this one is still kept when the next try comes
+            await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS - 1000);
+            await verdicts.ask("u-holder", FINANCE);
+            await vi.advanceTimersByTimeAsync(1000);
+        }
+
+        // One name for each of the people of that room this viewer can see
+        const named = holder.told().filter((entry) => JSON.stringify(entry) === JSON.stringify(shown));
+        expect(named).toHaveLength(someoneElse ? 2 : 1);
+    });
+
     it("keeps a room private in a public world from everybody outside whom Orbit has not said yes to", async () => {
         const visitor = watcher("visitor", LOBBY, []);
         const member = watcher("member", LOBBY, ["member"]);

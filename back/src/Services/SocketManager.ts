@@ -141,7 +141,7 @@ export class SocketManager {
         const told = this.rulesJustTold.get(joinRoomMessage.roomId);
         if (told && Date.now() - told.toldAt < JUST_TOLD_MS) {
             const { openTo, roomPrivate } = told;
-            user.write({ $case: "roomRuleMessage", roomRuleMessage: { openTo, roomPrivate } });
+            user.write({ $case: "roomRuleMessage", roomRuleMessage: { openTo, roomPrivate, held: true } });
         }
         try {
             return await this.sendRoomJoinedMessage(socket, joinRoomMessage, room, user);

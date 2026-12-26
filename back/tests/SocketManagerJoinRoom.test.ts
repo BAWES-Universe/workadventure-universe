@@ -98,7 +98,7 @@ describe("SocketManager and somebody on their way in", () => {
 
         expect(written).toHaveBeenCalledWith({
             $case: "roomRuleMessage",
-            roomRuleMessage: { openTo: "admin,finance", roomPrivate: undefined },
+            roomRuleMessage: { openTo: "admin,finance", roomPrivate: undefined, held: true },
         });
     });
 
@@ -119,7 +119,9 @@ describe("SocketManager and somebody on their way in", () => {
         join.mockRestore();
 
         const rules = written.mock.calls.map(([message]) => message).filter((m) => m.$case === "roomRuleMessage");
-        expect(rules).toEqual(held ? [{ $case: "roomRuleMessage", roomRuleMessage: { openTo, roomPrivate } }] : []);
+        expect(rules).toEqual(
+            held ? [{ $case: "roomRuleMessage", roomRuleMessage: { openTo, roomPrivate, held: true } }] : []
+        );
     });
 
     it("turns them away with the screen on the wire at once, not held until they are in", async () => {
