@@ -221,13 +221,16 @@ describe("when a web page file in the chat waits instead", () => {
         answer("<title>Orders this week</title><script>document.title = 'ran'</script><p>hi</p>");
         mount({ uuid: "sara", messageId: "$brick", brickDirect: true });
         await vi.waitFor(() => expect(find("brickPageOpen")?.textContent).toContain("Orders this week"));
-        expect(find("brickPageOpen")?.textContent).toContain("week.html");
         expect(frames()).toBe(0);
         expect(find("pageCardLoad")).toBeNull();
 
         find("brickPageOpen")?.click();
         expect(actions.openChatFileInViewer).toHaveBeenCalledWith(
-            expect.objectContaining({ url: "https://elsewhere.test/week.html", name: "week.html" })
+            expect.objectContaining({
+                url: "https://elsewhere.test/week.html",
+                name: "week.html",
+                card: expect.objectContaining({ title: "Orders this week" }),
+            })
         );
         expect(frames()).toBe(0);
     });

@@ -296,9 +296,19 @@
         };
     }
 
+    /** The words of an artifact's card. The size shows only where it helps before the tap. */
+    function brickLine(maker: string | undefined, bytes: number | undefined, opened: boolean): string {
+        if (maker === undefined) return kindWords;
+        if (opened) return $LL.chat.artifacts.linkCardLineOpen({ maker });
+        if (bytes !== undefined && (url === undefined || bytes > PAGE_AUTO_BYTES))
+            return `${$LL.chat.artifacts.by({ maker })} · ${formatFileSize(bytes)}`;
+        return $LL.chat.artifacts.linkCardLine({ maker });
+    }
+
     function openBrickPage(): void {
         if (address === undefined) return;
-        openChatFileInViewer({ url: address, name, senderName: sender?.name, sentByMe: false });
+        const card = { title: pageTitle ?? name, badge: artifactBadge("page", $LL) };
+        openChatFileInViewer({ url: address, name, card, senderName: sender?.name, sentByMe: false });
     }
 
     function open(showCode: boolean): void {
@@ -326,12 +336,8 @@
         <ChatCardButton
             badge={artifactBadge("page", $LL)}
             title={pageTitle ?? name}
-            sub={address === undefined
-                ? $LL.chat.loader()
-                : [pageTitle ? name : kindWords, shownSize === undefined ? undefined : formatFileSize(shownSize)]
-                      .filter((part) => part !== undefined)
-                      .join(" · ")}
-            ariaLabel={$LL.chat.fileViewer.openFile({ name })}
+            sub={address === undefined ? $LL.chat.loader() : brickLine(sender?.name, shownSize, isOpen)}
+            ariaLabel={$LL.chat.fileViewer.openFile({ name: pageTitle ?? name })}
             open={isOpen}
             disabled={address === undefined}
             testid="brickPageOpen"
