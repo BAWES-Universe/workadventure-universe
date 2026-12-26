@@ -1680,9 +1680,27 @@ export class BotApiService {
         return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}`, { method: "DELETE" });
     }
 
-    /** What one of the person's pages sold; `before` asks for the ones before what was shown, of real or test payments. */
-    async getPageSales(jobId: string, before?: { kind: "live" | "test"; time: string }): Promise<unknown> {
-        const query = before ? `?${new URLSearchParams({ kind: before.kind, before: before.time }).toString()}` : "";
+    /**
+     * What one of the person's pages sold, as asked: a filter, words to find, the start of their day and week (for the
+     * totals), the ones `before` what was shown, or everything at once for an export.
+     */
+    async getPageSales(
+        jobId: string,
+        ask: {
+            filter?: "all" | "tosend" | "sent" | "refunded";
+            q?: string;
+            today?: string;
+            week?: string;
+            kind?: "live" | "test";
+            before?: string;
+            all?: boolean;
+        } = {}
+    ): Promise<unknown> {
+        const entries: [string, string][] = [];
+        for (const [key, value] of Object.entries(ask)) {
+            if (value) entries.push([key, value === true ? "1" : value]);
+        }
+        const query = entries.length > 0 ? `?${new URLSearchParams(entries).toString()}` : "";
         return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}/sales${query}`);
     }
 
@@ -1697,6 +1715,14 @@ export class BotApiService {
             method: "PATCH",
             body: JSON.stringify({ sent }),
         });
+    }
+
+    /** The seller marks an item of a page sold out, or back on sale. */
+    async markItemSoldOut(jobId: string, itemId: string, soldOut: boolean): Promise<unknown> {
+        return await this.appsCall(
+            `/api/me/apps/pages/${encodeURIComponent(jobId)}/items/${encodeURIComponent(itemId)}`,
+            { method: "PATCH", body: JSON.stringify({ soldOut }) }
+        );
     }
 
     /** What the safe form for a key shows (game #2044): the service, where the key will be sent, and what is checked. Only for the person it was opened for. */

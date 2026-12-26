@@ -238,11 +238,14 @@
     }
 
     function pageLine(one: PageUse): string {
-        const price = `${one.amount} ${one.currency}`;
+        // A page with items has no one price to name
+        const price = one.items ? "" : `${one.amount} ${one.currency}`;
         const opens = one.active && one.takesPayments;
         return [
             opens
-                ? text.pages.opens({ app: app?.name ?? "", amount: price })
+                ? one.items
+                    ? text.sales.sells({ count: one.items, app: app?.name ?? "" })
+                    : text.pages.opens({ app: app?.name ?? "", amount: price })
                 : one.active
                 ? text.pages.notTaking()
                 : text.pages.stopped(),
@@ -535,16 +538,7 @@
     onDestroy(() => (left = true));
 </script>
 
-{#if salesFor}
-    <PageSalesScreen
-        jobId={salesFor}
-        onBack={() => {
-            salesFor = undefined;
-            // A page stopped there, or paid since: the lines here are read again
-            load().catch((error) => console.error(error));
-        }}
-    />
-{:else if brickScreen && app}
+{#if brickScreen && app}
     <AppBrickScreen
         botId={brickScreen.botId}
         botName={brickScreen.botName}
@@ -903,6 +897,18 @@
             </div>
         {/if}
     </AppsShell>
+{/if}
+
+<!-- Over everything, not instead of this page: the panel on a computer, a sheet on a phone -->
+{#if salesFor}
+    <PageSalesScreen
+        jobId={salesFor}
+        onBack={() => {
+            salesFor = undefined;
+            // A page stopped there, or paid since: the lines here are read again
+            load().catch((error) => console.error(error));
+        }}
+    />
 {/if}
 
 {#if app && sheet?.kind === "lend"}

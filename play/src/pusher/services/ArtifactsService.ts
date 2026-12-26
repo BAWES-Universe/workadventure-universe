@@ -110,8 +110,24 @@ export type SharedArtifact = z.infer<typeof Shared>;
  * A page that takes payments, as the game's window may know it (game #2044): whether it does, the checkout the owner's amount
  * made, and where an order stands. Nothing of the key, the amount's terms or the service's own answer comes through.
  */
+/** What a page with items sells, as Orbit says it. */
+const PayMenu = z.object({
+    currency: z.string(),
+    exponent: z.number().int().min(0).max(4),
+    seller: z.string().nullable(),
+    items: z.array(
+        z.object({
+            id: z.string(),
+            name: z.string(),
+            amount: z.string(),
+            amountMinor: z.number().int().positive(),
+            soldOut: z.boolean(),
+        })
+    ),
+});
 const PayAnswer = z.object({
     enabled: z.boolean().optional(),
+    menu: PayMenu.optional(),
     orderId: z.string().nullable().optional(),
     checkoutUrl: z.string().nullable().optional(),
     app: z.string().optional(),
@@ -140,6 +156,11 @@ const PayAnswer = z.object({
     reused: z.boolean().optional(),
     /** The buyer's word to the seller was kept */
     saved: z.boolean().optional(),
+    /** The seller holds a contact or a note from this buyer. Only `true` is kept: anything else never costs the answer its status */
+    sentWords: z
+        .unknown()
+        .transform((value) => (value === true ? true : undefined))
+        .optional(),
     /** What Orbit used for the person who asked (a real account, or the recovery code): the asking person's kind, not the order's */
     // A word this does not know is dropped (see `pay`), never a reason to lose the rest of the answer (a paid status)
     buyer: z.string().optional(),
@@ -162,6 +183,10 @@ export interface ArtifactPayRequest {
     receiptCode?: string;
     /** With a start: the version the window has open (Orbit never charges terms set on a newer one on it) */
     shownVersion?: number;
+    /** With a start: the buyer was told that the seller sees their name, so it is kept for the seller */
+    named?: boolean;
+    /** With a start, on a page with items: what was picked and the total the buyer was shown */
+    basket?: { items: { id: string; qty: number }[]; total: number; currency: string; note?: string; contact?: string };
     /** After paying: how the seller can reach the buyer, and a note with the order */
     reach?: { contact?: string; note?: string };
 }

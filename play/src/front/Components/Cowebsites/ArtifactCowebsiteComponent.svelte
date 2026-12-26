@@ -19,6 +19,7 @@
     import { artifactBadge } from "../../Artifacts/artifactBadge";
     import { pagePayments } from "../../Artifacts/PagePayments";
     import PayContactForm from "../../Artifacts/PayContactForm.svelte";
+    import OrderCheck from "../../Artifacts/OrderCheck.svelte";
     import { describePayLine, type PayAction } from "../../Artifacts/payLineView";
     import { nearbyPeopleNames } from "../../Artifacts/nearbyPeople";
     import type { ArtifactKind } from "../../Artifacts/artifactCard";
@@ -1658,7 +1659,14 @@
                         on:load={onFrameLoad}
                     />
                 {/key}
-                {#if payView}
+                {#if $payLine.basket}
+                    <OrderCheck
+                        basket={$payLine.basket}
+                        guest={$payLine.buyer === "guest"}
+                        onBack={(note, contact) => payments.cancelBasket(note, contact)}
+                        onPay={(note, contact) => payments.confirmBasket(note, contact)}
+                    />
+                {:else if payView}
                     <div class="pay-line" class:closable={payView.closable} role="status" data-testid="artifactPayLine">
                         {#if payView.closable}
                             <button
@@ -1700,6 +1708,8 @@
                             <PayContactForm
                                 saved={() => payments.savedWords()}
                                 send={(contact, note) => payments.leaveContact(contact, note)}
+                                sent={() => payments.hasSent()}
+                                remove={() => payments.removeSent()}
                             />
                         {/if}
                         {#if receiptByHand}
