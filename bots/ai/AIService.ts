@@ -5422,6 +5422,8 @@ ${toolsOffClosing()}`;
         permit: (paidBy?: 'universe') => Promise<boolean>;
         runTool: (name: string, args: Record<string, unknown>, last?: boolean) => Promise<string>;
         final: string;
+        /** Asked before the last round: true leaves `final` as its only tool, so a run with work already done says where it stands. */
+        closeOnLast?: () => boolean;
         usage: { runId: string; attempt: number; userId?: string };
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
         // Asked as the owner, as their own reply is: a Brick that is out visiting is otherwise asked about for nobody, and would be served
@@ -5448,8 +5450,13 @@ ${toolsOffClosing()}`;
             let meta: AIStreamChunk['metadata'] | undefined;
             const calls = new Map<string, { id: string; name: string; arguments: string }>();
             let failed: string | null = null;
+            const closing = round === opts.maxSteps && !!opts.closeOnLast?.();
+            const tools = closing ? opts.tools.filter((tool) => tool?.function?.name === opts.final) : opts.tools;
+            const said = closing
+                ? `${user}\n\nThis is your last step: end the check now by calling ${opts.final}. Raise only what you handled, and do not call the look complete if anything is left.`
+                : user;
             try {
-                for await (const chunk of this.meteredStream(ledger, config.providerId, opts.system, user, config, opts.tools, opts.signal, undefined, rounds.steps.length > 0 ? rounds : undefined)) {
+                for await (const chunk of this.meteredStream(ledger, config.providerId, opts.system, said, config, tools, opts.signal, undefined, rounds.steps.length > 0 ? rounds : undefined)) {
                     if (chunk.content) content += chunk.content;
                     for (const call of chunk.toolCalls ?? []) {
                         // A call that only began (its arguments are still being written) is not a call: nothing here shows a steps line, and a

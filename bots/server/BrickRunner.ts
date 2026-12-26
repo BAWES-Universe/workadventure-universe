@@ -164,7 +164,7 @@ export type DecidedResult = Exclude<TaskResult, { kind: 'reached' }>;
 
 export type TaskOutcome =
     /** `drafts` puts the check's drafts in the chat (approved 26 Dec 2026); it is called after the check's words, when it has some. */
-    | { kind: 'result'; result: DecidedResult; drafts?: (first?: Record<string, unknown>) => Promise<void> } | { kind: 'stopped' } | { kind: 'unsure' } | { kind: 'failed'; error: string };
+    | { kind: 'result'; result: DecidedResult; drafts?: (first?: Record<string, unknown>) => Promise<void>; more?: boolean } | { kind: 'stopped' } | { kind: 'unsure' } | { kind: 'failed'; error: string };
 
 /**
  * What came of saying it. `no_chat` and `not_allowed` are certain answers that will not fix themselves; `unsure` is "could not tell"
@@ -634,7 +634,7 @@ export class BrickRunner {
             await outcome.drafts?.(spoke || !run.wake ? undefined : { [WAKE_KEY]: captionOf(run.wake) });
         };
         if (result.kind === 'cannot') {
-            if (outcome.drafts && (await permit())) await showDrafts(false);
+            // Its drafts are not shown: the look is tried again, and would show them a second time
             await this.reportFailure(run, result.reason);
             return;
         }
@@ -644,7 +644,7 @@ export class BrickRunner {
                 await showDrafts(false);
             }
             await this.sayAboutWake(run, !!outcome.drafts);
-            await this.api.report(run.runId, { attempt: run.attempt, state: 'done', outcome: 'quiet', result: (result.progress.statusLine ?? 'Nothing new').slice(0, RESULT_MAX), ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}), ...recordsOfReport(result.records) });
+            await this.api.report(run.runId, { attempt: run.attempt, state: 'done', outcome: 'quiet', ...(outcome.more ? { more: true } : {}), result: (result.progress.statusLine ?? 'Nothing new').slice(0, RESULT_MAX), ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}), ...recordsOfReport(result.records) });
             return;
         }
         // Something to say: nothing goes out for a run that was changed while the model worked
@@ -658,7 +658,7 @@ export class BrickRunner {
             state: 'done',
             outcome: result.needsYou ? 'waiting' : 'spoke',
             result: result.message.slice(0, RESULT_MAX),
-            ...(result.more ? { more: true } : {}),
+            ...(result.more || outcome.more ? { more: true } : {}),
             ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}),
             ...recordsOfReport(result.records),
         };

@@ -244,6 +244,24 @@ describe('what a watch already told', () => {
         expect(showDrafts).toHaveBeenCalledTimes(2);
     });
 
+    it('says there may be more when it could only finish on its last step with drafts written', async () => {
+        const apps = { open: async () => ({ has: () => true, call: async () => '{}', waiting: () => false, drafts: () => 7, showDrafts: async () => {}, definitions: [] }) };
+        const finishing = (last: boolean) => new ModelTaskRunner({
+            ai: { runBrickTask: vi.fn(async (opts: any) => {
+                expect(opts.closeOnLast()).toBe(true);
+                await opts.runTool('finish_check', { result: 'nothing_new', complete: true }, last);
+                return { ended: 'final' };
+            }) } as never,
+            brick: async () => brick, readPage: async () => ({}), apps: apps as never,
+        });
+        const cut = await finishing(true).run(run(), async () => true);
+        expect(cut).toMatchObject({ kind: 'result', more: true });
+        expect(JSON.stringify(cut)).not.toContain('"complete":true');
+        const whole = await finishing(false).run(run(), async () => true);
+        expect(whole).toMatchObject({ kind: 'result' });
+        expect(whole).not.toHaveProperty('more');
+    });
+
     it('takes a payment marked as given back as refunded, whatever status it keeps', async () => {
         const page = { receipts: [{ id: 'inv_00042', status: 'paid', refunded: true, date: '2026-12-22' }] };
         const still = { result: 'nothing_new', held: [thing('inv_00042', 'paid')], complete: true };

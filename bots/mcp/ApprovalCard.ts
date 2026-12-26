@@ -118,6 +118,15 @@ export const DRAFT_BODY_MAX = 16_000;
 /** The inputs that hold a message's words, the surest first. */
 const BODY_INPUTS = ['body', 'message_body', 'markdown_text', 'message', 'text', 'comment', 'content', 'reply', 'reply_text', 'message_text', 'html_body', 'email_body'];
 
+/** What an action's slug says it does: without the App's name, which is one word or two. */
+function actionOfSlug(slug: string): string {
+    const words = slug.split('_').slice(1);
+    // The second word is still the App's name when the send or reply only starts after it
+    const named = words.length > 1 && !ACTION_VERB.test(words[0]) && /^(send|sends|reply)$/i.test(words[1]);
+    return words.slice(named ? 1 : 0).join(' ');
+}
+const ACTION_VERB = /^(add|archive|cancel|create|delete|draft|edit|fetch|find|forward|get|list|mark|move|pin|post|read|remove|reschedule|resend|schedule|search|set|share|star|test|trash|unsend|update|upload)$/i;
+
 /**
  * The lines of a message a woken Brick would send, its words marked, for the card that shows it as a draft with Send, Edit and
  * Skip. Null when the action is not plainly a message, or not all of it can be shown: Edit puts these words in the message box,
@@ -127,8 +136,9 @@ export function draftLines(title: string, args: Record<string, unknown>, inputSc
     // A ready-made App is reached through its batch tool: one action in it is that message, several are not one draft
     const batch = batchCalls(args);
     if (batch && batch.length !== 1) return null;
-    // Its action is read from the slug without the App's name, whatever the person called the App ("GMAIL_SEND_EMAIL" is "send email")
-    const action = batch ? batch[0].slug.replace(/^[A-Za-z0-9]+_/, '').replace(/_+/g, ' ') : title;
+    // Its action is read from the slug without the App's name, whatever the person called the App ("GMAIL_SEND_EMAIL" is "send email",
+    // "GOOGLE_CHAT_SEND_MESSAGE" is "send message")
+    const action = batch ? actionOfSlug(batch[0].slug) : title;
     if (!/^reply\b|^sends?\b.*\b(e-?mail|mail|message|reply|dm)\b/i.test(action) || /invoice|payment|money|invit/i.test(`${title} ${action}`)) return null;
     if (batch) return messageLines({ ...batchExtras(args), ...batch[0].args });
     return messageLines(args, inputSchema);

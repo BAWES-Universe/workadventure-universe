@@ -718,6 +718,21 @@ describe('each model call of a run is on the books, one row each, under the runâ
         expect(seen[2][1].content.length).toBeLessThan(700);
     });
 
+    it('leaves only the finish as a tool on the last step when asked to', async () => {
+        const finish = [{ content: '', done: false, toolCalls: [{ id: 'f', name: 'finish_check', arguments: '{"result":"nothing_new"}' }] }, done(50)];
+        const search = [{ content: '', done: false, toolCalls: [{ id: 's', name: 'search', arguments: '{}' }] }, done(50)];
+        const { ai } = service([search, finish]);
+        const offered: string[][] = [];
+        const original = (ai as any).meteredStream;
+        (ai as any).meteredStream = function (...args: any[]) {
+            offered.push(args[5].map((tool: any) => tool.function.name));
+            return original.apply(this, args);
+        };
+        const tools = ['search', 'finish_check'].map((name) => ({ type: 'function', function: { name, description: name, parameters: {} } }));
+        expect(await ai.runBrickTask({ ...base, tools, maxSteps: 2, closeOnLast: () => true, permit: async () => true, runTool: async () => '{"ok":true}' })).toEqual({ ended: 'final' });
+        expect(offered).toEqual([['search', 'finish_check'], ['finish_check']]);
+    });
+
     it('never takes more calls than a run has: a finish sent back on the last one ends the run there', async () => {
         const finish = [{ content: '', done: false, toolCalls: [{ id: 'f', name: 'finish_check', arguments: '{"result":"nothing_new"}' }] }, done(50)];
         const { ai, tracked } = service([finish, finish, finish]);

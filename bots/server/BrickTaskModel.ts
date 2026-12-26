@@ -84,6 +84,8 @@ export class ModelTaskRunner implements BrickTaskModel {
         // so what it read cannot be carried out in an address. The quoted last message may carry such text from the run's first step
         let readApp = !!run.history?.lastMessage;
         let askedShorter = false;
+        // Ended on the last step with drafts written: there may be messages it did not reach, so it is looked at again
+        let cut = false;
         // `last`: no round comes after this one, so a finish is judged as it is and nothing more is asked of it
         const runTool = async (name: string, args: Record<string, unknown>, last = false): Promise<string> => {
             if (name === READ_PAGE_TOOL) {
@@ -114,6 +116,8 @@ export class ModelTaskRunner implements BrickTaskModel {
                 }
                 finish = args;
                 result = read.result;
+                cut = last && !!apps && apps.drafts() > 0;
+                if (cut && result.kind !== 'cannot' && result.records) result = { ...result, records: { ...result.records, complete: false } };
                 return JSON.stringify({ ok: true });
             }
             if (apps?.has(name)) {
@@ -142,6 +146,7 @@ export class ModelTaskRunner implements BrickTaskModel {
             permit,
             runTool,
             final: FINISH_CHECK_TOOL,
+            closeOnLast: () => !!apps && apps.drafts() > 0,
             usage: { runId: run.runId, attempt: run.attempt, userId: run.userId },
         });
         switch (ended.ended) {
@@ -151,7 +156,7 @@ export class ModelTaskRunner implements BrickTaskModel {
                 // A briefing is always delivered, so it keeps its own message.
                 const held = result as TaskResult;
                 // Drafts go under the check's own words, once those are said
-                const drafts = apps && apps.drafts() > 0 ? { drafts: (first?: Record<string, unknown>) => apps.showDrafts(first) } : {};
+                const drafts = { ...(apps && apps.drafts() > 0 ? { drafts: (first?: Record<string, unknown>) => apps.showDrafts(first) } : {}), ...(cut ? { more: true as const } : {}) };
                 if (apps?.waiting() && held.kind !== 'cannot' && run.kind !== 'schedule') return { kind: 'result', result: { kind: 'nothing_new', progress: held.progress }, ...drafts };
                 return { kind: 'result', result: decideCheck(run, held, reads, finish, asked()), ...drafts };
             }
