@@ -4,16 +4,17 @@ import { BlackListManager } from "../../../src/front/WebRtc/BlackListManager";
 import type { FriendsState } from "../../../src/front/Chat/Stores/FriendsStore";
 import { startRequestBlockSync } from "../../../src/front/Chat/Services/RequestBlockSync";
 import { forgetSentRequestBlocks } from "../../../src/front/Chat/Services/UnsentRequestBlocks";
+import type { ChoiceFrom } from "../../../src/front/Chat/Services/UnsentRequestBlocks";
 
 vi.mock("../../../src/front/Chat/Stores/FriendsStore", () => ({ friendsStore: {} }));
 vi.mock("../../../src/front/Connection/LocalUserStore", () => ({
     localUserStore: { getLocalUser: () => JSON.parse(localStorage.getItem("localUser") ?? "null") },
 }));
 
-const ready = (requestBlocked: string[]) =>
+const ready = (requestBlocked: string[], readAt?: number) =>
     ({
         status: "ready",
-        list: { friends: [], incoming: [], outgoing: [], blocked: [], requestBlocked },
+        list: { friends: [], incoming: [], outgoing: [], blocked: [], requestBlocked, readAt },
     } as FriendsState);
 
 const settle = () =>
@@ -25,7 +26,11 @@ function setup(act = vi.fn().mockResolvedValue({ relationship: "none", error: ""
     const state = writable<FriendsState>({ status: "signedOut" });
     const blocks = new BlackListManager();
     const refresh = vi.fn();
-    const sync = startRequestBlockSync({ subscribe: state.subscribe, act, refresh }, blocks);
+    // `act` is told who and what; when each choice was made is asked about on its own
+    const sync = startRequestBlockSync(
+        { subscribe: state.subscribe, act: (who: string, action: string) => act(who, action), refresh },
+        blocks
+    );
     return { state, act, blocks, refresh, sync };
 }
 
@@ -414,6 +419,31 @@ describe("startRequestBlockSync", () => {
         other.sync.stop();
     });
 
+    it("still owes a newer Block from another tab when the answer is for an older one that says the same", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        let answer: () => void = () => {};
+        const first = setup();
+        first.act.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = () => resolve({ relationship: "none", error: "" });
+                })
+        );
+        const other = setup(vi.fn(offline));
+        first.blocks.blackList("omar");
+        other.blocks.blackList("omar");
+        await settle();
+        // That tab closes before its Block gets through, then the older answer arrives
+        other.sync.stop();
+        answer();
+        await settle();
+        first.sync.stop();
+        const next = setup();
+        await settle();
+        expect(next.act.mock.calls).toEqual([["omar", "block_requests"]]);
+        next.sync.stop();
+    });
+
     it("sends a Block chosen again while the first was on its way, after what was chosen in between", async () => {
         const { act, blocks, sync } = setup();
         blocks.blackList("@omar:chat");
@@ -582,5 +612,288 @@ describe("startRequestBlockSync", () => {
         await settle();
         await settle();
         expect(act.mock.calls.map(([who]) => who)).toEqual(["omar"]);
+    });
+
+    /**
+     * Orbit as it keeps the everyday Block: both names are Omar. One browser's choices go by its count, and one heard before
+     * changes nothing; an unblock lifts a Block of its own browser alone, or one stored before the list its maker had was read;
+     * and a Block is refused only for a later lift.
+     */
+    function orbit() {
+        type Row = { block: boolean; at: number; device?: string; writtenAt: number };
+        const omar = { blocked: false, row: undefined as Row | undefined, counts: {} as Record<string, number> };
+        const away = new Set<string>();
+        const said: Array<{ who: string; action: string; from?: ChoiceFrom }> = [];
+        const act = (who: string, action: string, chosenAt = Date.now(), from: ChoiceFrom = {}) => {
+            said.push({ who, action, from });
+            if (away.has(`${who} ${action}`)) return Promise.reject(new Error("not connected"));
+            const block = action === "block_requests";
+            const { row } = omar;
+            const heard = from.device === undefined ? undefined : omar.counts[from.device];
+            if (heard !== undefined && from.seq !== undefined && from.seq <= heard) {
+                return Promise.resolve({ relationship: "none", error: row?.block === block ? "" : "superseded" });
+            }
+            if (row && row.block !== block && (from.device === undefined || row.device !== from.device)) {
+                const stands = block ? !(chosenAt < row.at) : from.seen !== undefined && row.writtenAt < from.seen;
+                if (!stands) return Promise.resolve({ relationship: "", error: "superseded" });
+            }
+            const same = row?.block === block ? row : undefined;
+            const at = !block && from.seen !== undefined ? Math.min(from.seen, chosenAt) : chosenAt;
+            if (from.device !== undefined && from.seq !== undefined) omar.counts[from.device] = from.seq;
+            omar.row = {
+                block,
+                at: Math.max(at, same?.at ?? 0),
+                device: !same || same.device === from.device ? from.device : undefined,
+                writtenAt: Date.now(),
+            };
+            omar.blocked = block;
+            return Promise.resolve({ relationship: "none", error: "" });
+        };
+        let lost = false;
+        /** `road`: how much later than it was made a choice looks when it arrives. */
+        const tab = ({ road = 0 } = {}) => {
+            const state = writable<FriendsState>({ status: "signedOut" });
+            const blocks = new BlackListManager();
+            const over = async (who: string, action: string, chosenAt?: number, from?: ChoiceFrom) => {
+                const answer = await act(who, action, chosenAt === undefined ? undefined : chosenAt + road, from);
+                if (lost) throw new Error("not connected");
+                return answer;
+            };
+            const sync = startRequestBlockSync({ subscribe: state.subscribe, act: over, refresh: vi.fn() }, blocks);
+            const list = () => state.set(ready(omar.blocked ? ["omar"] : [], Date.now()));
+            const loseAnswers = (now: boolean) => {
+                lost = now;
+            };
+            return { state, blocks, sync, list, loseAnswers };
+        };
+        return { omar, away, said, tab };
+    }
+
+    it("says the same place on every try, and the list it chose from, not a later one", async () => {
+        vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const { omar, away, said, tab } = orbit();
+        // Blocked on another device, and this page's list says so
+        omar.row = { block: true, at: 500_000, device: "phone", writtenAt: 500_000 };
+        omar.blocked = true;
+        const one = tab();
+        one.list();
+        vi.setSystemTime(2_000_000);
+        away.add("omar unblock_requests");
+        one.blocks.cancelBlackList("omar");
+        await settle();
+        // Blocked again on the phone before this gets through
+        vi.setSystemTime(3_000_000);
+        omar.row = { block: true, at: 3_000_000, device: "phone", writtenAt: 3_000_000 };
+        away.clear();
+        vi.setSystemTime(4_000_000);
+        one.list();
+        await settle();
+        const tries = said.filter((call) => call.action === "unblock_requests").map((call) => call.from);
+        expect(tries.length).toBeGreaterThan(1);
+        expect(new Set(tries.map((from) => JSON.stringify(from))).size).toBe(1);
+        expect(tries[0]).toEqual({ device: expect.any(String), seq: 2_000_000, seen: 1_000_000 });
+        expect(omar.blocked).toBe(true);
+        one.list();
+        await settle();
+        expect(one.blocks.isBlackListed("omar")).toBe(true);
+        // Chosen again, having seen it: it goes
+        vi.setSystemTime(5_000_000);
+        one.blocks.cancelBlackList("omar");
+        await settle();
+        expect(omar.blocked).toBe(false);
+        one.sync.stop();
+        vi.useRealTimers();
+    });
+
+    it("does not put a Block back that another device lifted when its answer was lost", async () => {
+        vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const { omar, said, tab } = orbit();
+        const one = tab();
+        one.list();
+        one.loseAnswers(true);
+        one.blocks.blackList("omar");
+        await settle();
+        expect(omar.blocked).toBe(true);
+        // Seen and lifted on the phone right after
+        omar.row = { block: false, at: 1_000_050, device: "phone", writtenAt: 1_000_050 };
+        omar.blocked = false;
+        one.sync.stop();
+        // The next page sends it again, over a slower road
+        one.loseAnswers(false);
+        vi.setSystemTime(1_000_400);
+        const next = tab({ road: 400 });
+        next.list();
+        await settle();
+        await settle();
+        expect(said.filter((call) => call.action === "block_requests").length).toBeGreaterThan(1);
+        expect(omar.blocked).toBe(false);
+        next.list();
+        await settle();
+        expect(next.blocks.isBlackListed("omar")).toBe(false);
+        next.sync.stop();
+        vi.useRealTimers();
+    });
+
+    it.each([
+        ["@omar:chat", "omar"],
+        ["omar", "@omar:chat"],
+    ])(
+        "keeps a Block made in one tab as %s from an older unblock that another tab, as %s, sends late",
+        async (lifted, blocked) => {
+            vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+            localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+            const { omar, away, tab } = orbit();
+            const one = tab();
+            const other = tab();
+            one.blocks.blackList(lifted);
+            await settle();
+            vi.setSystemTime(2_000_000);
+            away.add(`${lifted} unblock_requests`);
+            one.blocks.cancelBlackList(lifted);
+            await settle();
+            vi.setSystemTime(3_000_000);
+            other.blocks.blackList(blocked);
+            await settle();
+            away.clear();
+            one.list();
+            await settle();
+            one.list();
+            await settle();
+            expect(omar.blocked).toBe(true);
+            expect(one.blocks.isBlackListed("omar")).toBe(true);
+            one.sync.stop();
+            other.sync.stop();
+            vi.useRealTimers();
+        }
+    );
+
+    it.each([
+        ["@omar:chat", "omar"],
+        ["omar", "@omar:chat"],
+    ])(
+        "keeps an unblock made in one tab as %s from an older Block that another tab, as %s, sends late",
+        async (blocked, lifted) => {
+            vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+            localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+            const { omar, away, tab } = orbit();
+            const one = tab();
+            const other = tab();
+            away.add(`${blocked} block_requests`);
+            one.blocks.blackList(blocked);
+            await settle();
+            vi.setSystemTime(2_000_000);
+            other.blocks.blackList(lifted);
+            other.blocks.cancelBlackList(lifted);
+            await settle();
+            await settle();
+            away.clear();
+            one.list();
+            await settle();
+            one.list();
+            await settle();
+            expect(omar.blocked).toBe(false);
+            expect(one.blocks.isBlackListed("omar")).toBe(false);
+            expect(one.blocks.isBlackListed("@omar:chat")).toBe(false);
+            one.sync.stop();
+            other.sync.stop();
+            vi.useRealTimers();
+        }
+    );
+
+    it("says when each choice was made, the same after a reload, and 0 for an old chat Block it has no note of", async () => {
+        vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const act = vi.fn().mockRejectedValue(new Error("not connected"));
+        const start = () =>
+            startRequestBlockSync(
+                { subscribe: writable<FriendsState>({ status: "signedOut" }).subscribe, act, refresh: vi.fn() },
+                new BlackListManager()
+            );
+        const first = start();
+        const ignored = writable<string[]>(["@lina:chat"]);
+        first.watchChatBlocks(ignored);
+        await settle();
+        vi.setSystemTime(2_000_000);
+        ignored.set(["@lina:chat", "@omar:chat"]);
+        await settle();
+        first.stop();
+
+        vi.setSystemTime(3_000_000);
+        act.mockClear();
+        act.mockResolvedValue({ relationship: "none", error: "" });
+        const second = start();
+        second.watchChatBlocks(writable(["@lina:chat", "@omar:chat"]));
+        await settle();
+        await settle();
+        expect(act.mock.calls.map((call) => call.slice(0, 3))).toEqual([
+            ["@lina:chat", "block_requests", 0],
+            ["@omar:chat", "block_requests", 2_000_000],
+        ]);
+        // The one with no note has no place among the others either; the other keeps the one it was given
+        expect(act.mock.calls.map((call) => call[3])).toEqual([
+            undefined,
+            { device: expect.any(String), seq: 2_000_000 },
+        ]);
+        second.stop();
+        vi.useRealTimers();
+    });
+
+    it("dates a Block made in a chat that had no Blocks yet, so it holds after an earlier unblock", async () => {
+        vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const { omar, tab } = orbit();
+        const earlier = tab();
+        earlier.blocks.blackList("omar");
+        await settle();
+        earlier.blocks.cancelBlackList("omar");
+        await settle();
+        earlier.sync.stop();
+
+        vi.setSystemTime(2_000_000);
+        const { sync } = tab();
+        let online = false;
+        const ignored = writable<string[]>([]);
+        sync.watchChatBlocks(ignored, () => online);
+        online = true;
+        ignored.set([]);
+        ignored.set(["@omar:chat"]);
+        await settle();
+        expect(omar.blocked).toBe(true);
+        sync.stop();
+        vi.useRealTimers();
+    });
+
+    it("keeps when a chat Block was made over a sign-out, if Orbit was not told of it", async () => {
+        vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const { omar, away, tab } = orbit();
+        const one = tab();
+        const ignored = writable<string[]>([]);
+        one.sync.watchChatBlocks(ignored, () => true);
+        one.blocks.blackList("omar");
+        await settle();
+        one.blocks.cancelBlackList("omar");
+        await settle();
+        vi.setSystemTime(2_000_000);
+        away.add("@omar:chat block_requests");
+        ignored.set(["@omar:chat"]);
+        await settle();
+        one.sync.stop();
+        forgetSentRequestBlocks("me");
+
+        away.clear();
+        vi.setSystemTime(3_000_000);
+        const next = tab();
+        next.sync.watchChatBlocks(writable(["@omar:chat"]), () => true);
+        await settle();
+        await settle();
+        expect(omar.blocked).toBe(true);
+        // Orbit has it now: nothing about them stays on the device after the next sign-out
+        forgetSentRequestBlocks("me");
+        expect(localStorage.getItem("unsentRequestBlocks:me")).toBeNull();
+        next.sync.stop();
+        vi.useRealTimers();
     });
 });
