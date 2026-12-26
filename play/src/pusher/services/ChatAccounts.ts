@@ -725,6 +725,8 @@ export interface RemovalGuard {
 interface Turn {
     epoch: number;
     owed: Set<string>;
+    /** Rooms left, as an earlier turn or this one counted them. */
+    roomsLeft?: number;
 }
 
 /**
@@ -870,9 +872,12 @@ export class ChatAccountJobs {
             // A server that stopped may have left an account to lock again: nothing is said before that was tried
             const left: Turn = { epoch: job.epoch ?? 0, owed: new Set(job.relock) };
             await this.lockOwed(key, left);
-            // What outlives the answer: how many turns there have been, and any lock still owed
+            // What outlives the answer: how many turns there have been, and any lock still owed. Locking can take long: a
+            // turn that began meanwhile has its own note
             const relock = left.owed.size > 0 ? [...left.owed] : undefined;
-            await this.records.write(key, this.carried({ ...job, relock }));
+            if (!(await this.records.claimed(key, left.epoch + 1))) {
+                await this.records.write(key, this.carried({ ...job, relock }));
+            }
             this.unnoted.delete(key);
             if (job.state === "done") return job.roomsLeft ? { roomsLeft: job.roomsLeft } : "done";
             if (job.notTheirs) throw new NotTheirChatAccount();
@@ -882,7 +887,8 @@ export class ChatAccountJobs {
         // Asked twice at once
         if (this.running.has(key)) return "working";
         this.running.add(key);
-        const mine: Turn = { epoch: 0, owed: new Set(job?.relock) };
+        // Rooms an earlier turn at this job left stay noted: the accounts are closed by now, so this turn cannot count them
+        const mine: Turn = { epoch: 0, owed: new Set(job?.relock), roomsLeft: job?.roomsLeft };
         try {
             const epoch = await this.claim(key, job?.epoch ?? 0);
             if (epoch === undefined) {
@@ -938,7 +944,8 @@ export class ChatAccountJobs {
 
     private carried(job: JobRecord): JobRecord | undefined {
         if (job.epoch === undefined) return undefined;
-        return { owner: job.owner, beat: job.beat, epoch: job.epoch, ...(job.relock ? { relock: job.relock } : {}) };
+        const { owner, beat, epoch, relock, roomsLeft } = job;
+        return { owner, beat, epoch, ...(relock ? { relock } : {}), ...(roomsLeft ? { roomsLeft } : {}) };
     }
 
     private note(state: JobRecord["state"], turn: Turn, error?: unknown): JobRecord {
@@ -948,6 +955,7 @@ export class ChatAccountJobs {
             beat: this.options.now(),
             epoch: turn.epoch,
             ...(turn.owed.size > 0 ? { relock: [...turn.owed] } : {}),
+            ...(turn.roomsLeft ? { roomsLeft: turn.roomsLeft } : {}),
             ...(error === undefined ? {} : { error: error instanceof Error ? error.message : "Unknown failure" }),
             ...(error instanceof NotTheirChatAccount ? { notTheirs: true } : {}),
         };
@@ -1053,19 +1061,17 @@ export class ChatAccountJobs {
         // Owed from a server that stopped half way
         await this.lockOwed(key, turn);
         let failure: { error: unknown } | undefined;
-        let roomsLeft = 0;
         try {
             const result = await work(guard);
-            if (result) roomsLeft = result.roomsLeft;
+            // Kept on the turn, so every note of it from here on carries it
+            if (result && result.roomsLeft > (turn.roomsLeft ?? 0)) turn.roomsLeft = result.roomsLeft;
         } catch (error) {
             failure = { error: error ?? "Unknown failure" };
         } finally {
             clearInterval(beat);
         }
         await this.lockOwed(key, turn);
-        const ended: JobRecord = failure
-            ? this.note("failed", turn, failure.error)
-            : { ...this.note("done", turn), ...(roomsLeft > 0 ? { roomsLeft } : {}) };
+        const ended: JobRecord = failure ? this.note("failed", turn, failure.error) : this.note("done", turn);
         // A beat on its way must not land on top of the end
         await beating;
         this.lockLater(key, turn);

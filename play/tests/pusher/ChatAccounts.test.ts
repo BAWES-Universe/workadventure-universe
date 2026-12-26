@@ -455,6 +455,40 @@ describe("a long job", () => {
         expect(notes.get("a")?.relock).toBeUndefined();
     });
 
+    it("does not write an old end over what a newer turn noted while an account was being locked again", async () => {
+        const { server, notes, secure } = shared();
+        notes.set("a", { state: "failed", owner: "gone", beat: 1, epoch: 1, error: "away", relock: ["@sam:chat"] });
+        let locked = () => {};
+        secure.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    locked = resolve;
+                })
+        );
+        const slow = server().ask("a", () => Promise.resolve());
+        await tick();
+        // Orbit asks again elsewhere meanwhile: told how it ended, then a new turn does it all
+        const other = server();
+        await expect(other.ask("a", () => Promise.resolve())).rejects.toThrow("away");
+        expect(await other.ask("a", () => Promise.resolve({ roomsLeft: 2 }))).toBe("working");
+        await tick();
+        expect(notes.get("a")?.state).toBe("done");
+        locked();
+        await expect(slow).rejects.toThrow("away");
+        expect(await other.ask("a", () => Promise.resolve())).toEqual({ roomsLeft: 2 });
+    });
+
+    it("still says how many rooms show their name when the answer was lost and the job is asked again", async () => {
+        const jobs = shared().server();
+        expect(await jobs.ask("a", () => Promise.resolve({ roomsLeft: 2 }))).toBe("working");
+        await tick();
+        expect(await jobs.ask("a", () => Promise.resolve())).toEqual({ roomsLeft: 2 });
+        // Orbit never heard that: asked again, the turn finds the account closed and counts nothing
+        expect(await jobs.ask("a", () => Promise.resolve({ roomsLeft: 0 }))).toBe("working");
+        await tick();
+        expect(await jobs.ask("a", () => Promise.resolve())).toEqual({ roomsLeft: 2 });
+    });
+
     it("says with done how many rooms still show their name", async () => {
         const jobs = shared().server();
         expect(await jobs.ask("a", () => Promise.resolve({ roomsLeft: 2 }))).toBe("working");
