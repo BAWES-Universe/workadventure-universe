@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { Metadata } from "@grpc/grpc-js";
 import type { sendUnaryData, ServerUnaryCall } from "@grpc/grpc-js";
 import * as Sentry from "@sentry/node";
 import _ from "lodash";
@@ -19,6 +21,7 @@ import {
     UpdateWAMSettingCommand,
     uploaderOfNewPicture,
 } from "@workadventure/map-editor";
+import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
 import type {
     EditMapCommandMessage,
     EditMapCommandsArrayMessage,
@@ -41,8 +44,9 @@ import { deleteUploadEverywhere } from "./Services/UploadDeletion";
 import { uploadDeletionNotifier } from "./Services/UploadDeletionNotifier";
 import { entitiesManager } from "./EntitiesManager";
 import { mapsManager } from "./MapsManager";
+import { fileSystem } from "./fileSystem";
 import { mapPathUsingDomainWithPrefix } from "./Services/PathMapper";
-import { editionLocksFor } from "./Services/EditionLocks";
+import { editionLocks, editionLocksFor } from "./Services/EditionLocks";
 import { DeleteAreaMapStorageCommand } from "./Commands/Area/DeleteAreaMapStorageCommand";
 import { UpdateAreaMapStorageCommand } from "./Commands/Area/UpdateAreaMapStorageCommand";
 import { DeleteEntityMapStorageCommand } from "./Commands/Entity/DeleteEntityMapStorageCommand";
@@ -141,6 +145,26 @@ async function mayDeleteUpload(
     return true;
 }
 
+// Recovery alone needs to detect a replacement that cleared the command queue. HTTP
+// may have returned either the file as stored or the migrated copy in an editor.
+async function verifyRecoverySnapshot(key: string, expected: string | Buffer): Promise<void> {
+    if (
+        !key.endsWith(".wam") ||
+        key.includes("..") ||
+        typeof expected !== "string" ||
+        !/^[a-f0-9]{64}$/.test(expected)
+    ) {
+        throw new Error("Invalid WAM recovery request");
+    }
+    const stored: unknown = JSON.parse(await fileSystem.readFileAsString(key));
+    const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    const accepted = new Set([digest(stored), digest(wamFileMigration.migrate(stored))]);
+    const editor = mapsManager.getGameMap(key)?.getWam();
+    if (!accepted.has(expected) || (editor && !accepted.has(digest(editor)))) {
+        throw new Error("WAM changed during recovery");
+    }
+}
+
 const mapStorageServer: MapStorageServer = {
     ping(call: ServerUnaryCall<PingMessage, Empty>, callback: sendUnaryData<PingMessage>): void {
         callback(null, call.request);
@@ -152,8 +176,10 @@ const mapStorageServer: MapStorageServer = {
         const wamUrl = call.request.wamUrl;
         const url = new URL(wamUrl);
         const wamKey = mapPathUsingDomainWithPrefix(url.pathname, url.hostname);
-        mapsManager.clearAfterUpload(wamKey);
-        callback(null);
+        mapsManager.clearAfterUploadNotification(wamKey).then(
+            () => callback(null),
+            (error: unknown) => callback(asError(error))
+        );
     },
     handleUpdateMapToNewestMessage(
         call: ServerUnaryCall<UpdateMapToNewestWithKeyMessage, Empty>,
@@ -162,6 +188,7 @@ const mapStorageServer: MapStorageServer = {
         try {
             const mapUrl = new URL(call.request.mapKey);
             const mapKey = mapPathUsingDomainWithPrefix(mapUrl.pathname, mapUrl.hostname);
+            mapsManager.rememberWamUrl(mapKey, call.request.mapKey);
             const updateMapToNewestMessage = call.request.updateMapToNewestMessage;
             if (!updateMapToNewestMessage) {
                 callback({ name: "MapStorageError", message: "UpdateMapToNewest message does not exist" }, null);
@@ -176,6 +203,22 @@ const mapStorageServer: MapStorageServer = {
             const editMapCommandsArrayMessage: EditMapCommandsArrayMessage = {
                 editMapCommands: commandsToApply,
             };
+            const expected = call.metadata.get("x-wam-sha256")[0];
+            if (expected !== undefined && commandsToApply.length === 0) {
+                editionLocks
+                    .waitForLock(mapKey, async () => {
+                        if (call.cancelled) throw new Error("WAM recovery cancelled");
+                        await verifyRecoverySnapshot(mapKey, expected);
+                        const confirmation = new Metadata();
+                        confirmation.set("x-wam-verified-sha256", expected);
+                        call.sendMetadata(confirmation);
+                    })
+                    .then(
+                        () => callback(null, editMapCommandsArrayMessage),
+                        (error: unknown) => callback(asError(error), null)
+                    );
+                return;
+            }
             callback(null, editMapCommandsArrayMessage);
         } catch (e: unknown) {
             const error = asError(e);
@@ -237,6 +280,7 @@ const mapStorageServer: MapStorageServer = {
             // The mapKey is the complete URL to the map. Let's map it to our virtual path.
             const mapUrl = new URL(call.request.mapKey);
             const mapKey = mapPathUsingDomainWithPrefix(mapUrl.pathname, mapUrl.hostname);
+            mapsManager.rememberWamUrl(mapKey, call.request.mapKey);
 
             // Extract universe/world from pathname - REQUIRED (throws if invalid)
             let universeWorldPath: string;

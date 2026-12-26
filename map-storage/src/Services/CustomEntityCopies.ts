@@ -2,6 +2,7 @@ import path from "path";
 import { EntityPermissions } from "@workadventure/map-editor";
 import type { GameMap, WAMEntityData } from "@workadventure/map-editor";
 import { fileSystem } from "../fileSystem";
+import { FileNotFoundError } from "../Upload/FileNotFoundError";
 
 /**
  * Every map of the world a map belongs to, the map itself included.
@@ -26,6 +27,14 @@ export async function listWorldMapKeys(
     return { mapKeys, worldDirectory };
 }
 
+/** Undefined for a room another writer removed meanwhile: there is nothing in it to check or take out. */
+export function unlessRemoved<T>(read: Promise<T>): Promise<T | undefined> {
+    return read.catch((error: unknown) => {
+        if (error instanceof FileNotFoundError) return undefined;
+        throw error;
+    });
+}
+
 /**
  * Deleting an upload removes every placed copy of it. Its uploader may do that only while every copy, in every room
  * of the world, sits in a place they can edit, such as their own desk (#1628). Otherwise only map editors can, so
@@ -46,7 +55,8 @@ export async function hasCopyOutsideUserRights(
 
     for (const key of mapKeys.keys()) {
         // eslint-disable-next-line no-await-in-loop
-        const gameMap = await loadGameMap(key);
+        const gameMap = await unlessRemoved(loadGameMap(key));
+        if (!gameMap) continue;
         const gameMapEntities = gameMap.getGameMapEntities();
         const gameMapAreas = gameMap.getGameMapAreas();
         const copies = gameMapEntities?.findEntitiesByPrefabId(prefabId) ?? [];
@@ -91,7 +101,7 @@ export async function countCopiesByRoom(
     const rooms: CopiesInRoom[] = [];
     for (const [key, pathInWorld] of mapKeys) {
         // eslint-disable-next-line no-await-in-loop
-        const entities = (await loadGameMap(key)).getGameMapEntities();
+        const entities = (await unlessRemoved(loadGameMap(key)))?.getGameMapEntities();
         const count = pictureIds.reduce((sum, id) => sum + (entities?.findEntitiesByPrefabId(id).length ?? 0), 0);
         if (count > 0) {
             rooms.push({ mapKey: key, pathInWorld, count });
@@ -104,26 +114,25 @@ export async function countCopiesByRoom(
 export type RemovedCopies = { mapKey: string; entities: Record<string, WAMEntityData> };
 
 /**
- * Takes every copy of the pictures out of every map of the world, in memory, and gives back what was taken. Every map
- * is read, and each one that holds a copy is loaded for editing, before the first one changes: a map that can't be
- * read stops the delete with nothing changed.
+ * Takes every copy of the pictures out of the given maps, in memory, and gives back what was taken. Every map is read,
+ * and each one that holds a copy is loaded for editing, before the first one changes: a map that can't be read stops
+ * the delete with nothing changed.
  *
+ * @param mapKeys The maps to change, each already locked for editing.
  * @param readGameMap Gives a map to read from, without keeping it in memory.
  * @param editGameMap Gives the map to change, the one the editor and the autosave work on.
- * @returns What each map lost, and the path inside the world of every map of it.
+ * @returns What each map lost.
  */
 export async function removeCopiesEverywhere(
-    mapKey: string,
-    universeWorldPath: string,
+    mapKeys: Iterable<string>,
     pictureIds: string[],
     readGameMap: (key: string) => Promise<GameMap>,
     editGameMap: (key: string) => Promise<GameMap>
-): Promise<{ removed: RemovedCopies[]; pathsInWorld: Map<string, string> }> {
-    const { mapKeys } = await listWorldMapKeys(mapKey, universeWorldPath);
+): Promise<RemovedCopies[]> {
     const withCopies: string[] = [];
-    for (const key of mapKeys.keys()) {
+    for (const key of mapKeys) {
         // eslint-disable-next-line no-await-in-loop
-        const entities = (await readGameMap(key)).getGameMapEntities();
+        const entities = (await unlessRemoved(readGameMap(key)))?.getGameMapEntities();
         if (pictureIds.some((id) => (entities?.findEntitiesByPrefabId(id).length ?? 0) > 0)) {
             withCopies.push(key);
         }
@@ -131,28 +140,35 @@ export async function removeCopiesEverywhere(
     const maps: { key: string; entities: NonNullable<ReturnType<GameMap["getGameMapEntities"]>> }[] = [];
     for (const key of withCopies) {
         // eslint-disable-next-line no-await-in-loop
-        const entities = (await editGameMap(key)).getGameMapEntities();
+        const entities = (await unlessRemoved(editGameMap(key)))?.getGameMapEntities();
         if (entities) {
             maps.push({ key, entities });
         }
     }
     const removed: RemovedCopies[] = [];
     for (const { key, entities } of maps) {
-        const taken: Record<string, WAMEntityData> = {};
-        for (const id of pictureIds) {
-            for (const copyId of entities.findEntitiesByPrefabId(id)) {
-                const copy = entities.getEntity(copyId);
-                if (copy) {
-                    taken[copyId] = structuredClone(copy);
-                }
-            }
-            entities.deleteCustomEntities(id);
-        }
+        const taken = takeCopies(entities, pictureIds);
         if (Object.keys(taken).length > 0) {
             removed.push({ mapKey: key, entities: taken });
         }
     }
-    return { removed, pathsInWorld: mapKeys };
+    return removed;
+}
+
+/** Takes every copy of the pictures out of one map, and gives back what was taken. */
+export function takeCopies(
+    entities: ReturnType<GameMap["getGameMapEntities"]>,
+    pictureIds: string[]
+): Record<string, WAMEntityData> {
+    const taken: Record<string, WAMEntityData> = {};
+    for (const id of pictureIds) {
+        for (const copyId of entities?.findEntitiesByPrefabId(id) ?? []) {
+            const copy = entities?.getEntity(copyId);
+            if (copy) taken[copyId] = structuredClone(copy);
+        }
+        entities?.deleteCustomEntities(id);
+    }
+    return taken;
 }
 
 /** Puts back what removeCopiesEverywhere took. */
