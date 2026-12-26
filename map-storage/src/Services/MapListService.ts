@@ -73,7 +73,7 @@ function forgetUnrepaired(list: MapsCacheFileFormat, paths: string[]): void {
 
 // A store that names no version of what it returned cannot be asked to refuse a stale write.
 function ifNamed(version: FileVersion): FileVersion | undefined {
-    return version.etag ? version : undefined;
+    return version.etag || version.absent ? version : undefined;
 }
 
 /**
@@ -102,27 +102,33 @@ export class MapListService {
     ) {}
 
     public generateCacheFile(domain: string): Promise<void> {
-        return this.limit(domain, () => {
-            return this.generateCacheFileNoLimit(domain);
+        return this.limit(domain, async () => {
+            await this.generateCacheFileNoLimit(domain);
         });
     }
 
-    private async generateCacheFileNoLimit(domain: string): Promise<void> {
+    /** Gives the list back only if another writer's changes kept it from being stored. */
+    private async generateCacheFileNoLimit(domain: string): Promise<MapsCacheFileFormat | undefined> {
         const cacheFilePath = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+        let unstored: MapsCacheFileFormat | undefined;
         /* eslint-disable no-await-in-loop -- each attempt depends on what the last one found */
         for (let attempt = 1; ; attempt++) {
             // Looked at before the rooms are read: whatever another map-storage lists from now on refuses this write.
             const { noted, version } = await this.readNotedNoLimit(cacheFilePath);
             const built = await this.readAllRoomsNoLimit(domain);
-            const list = noted.length ? { ...built, version: UNREPAIRED_VERSION, unrepaired: noted } : built;
+            // Looked at again: where the store cannot refuse the write, a repair noted during the scan would be lost.
+            const since = await this.readNotedNoLimit(cacheFilePath);
+            const unrepaired = [...new Set([...noted, ...since.noted])];
+            const list = unrepaired.length ? { ...built, version: UNREPAIRED_VERSION, unrepaired } : built;
             try {
-                await this.writeCacheFileNoLimit(domain, list, version.absent ? version : ifNamed(version));
+                await this.writeCacheFileNoLimit(domain, list, ifNamed(version));
                 break;
             } catch (error) {
                 if (!isWriteConflict(error)) throw error;
                 if (attempt < 5) continue;
                 // Never left out of date: the next reader builds it again from the files.
                 await this.fileSystem.deleteFiles(cacheFilePath);
+                unstored = list;
                 break;
             }
         }
@@ -130,6 +136,7 @@ export class MapListService {
         if (ENABLE_WEB_HOOK) {
             this.webHookService.callWebHook(domain, undefined, "update");
         }
+        return unstored;
     }
 
     /** The repairs noted in the list that is about to be replaced, and the version of that list. */
@@ -469,10 +476,15 @@ export class MapListService {
             if (nbTry === 0) {
                 console.info(`[${new Date().toISOString()}] Trying to regenerate the cache file`);
                 // The file does not exist. Let's generate it
-                await this.generateCacheFileNoLimit(domain).catch((error: unknown) => {
+                const unstored = await this.generateCacheFileNoLimit(domain).catch((error: unknown) => {
                     this.reportUnreadableList(domain, error);
                     throw error;
                 });
+                if (unstored) {
+                    // Answer with what the files say. A write based on it may only create the list, never replace one.
+                    if (version) Object.assign(version, { etag: undefined, absent: true });
+                    return unstored;
+                }
                 return this.readCacheFileNoLimit(domain, version, nbTry + 1);
             }
             this.reportUnreadableList(domain, e);

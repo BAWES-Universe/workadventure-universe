@@ -602,4 +602,53 @@ describe("a map list that two processes write", () => {
 
         expect(JSON.parse(store.cache)).toMatchObject({ maps: { "room.wam": { mapUrl: "new.tmj" } } });
     });
+
+    it("keeps a repair noted during the room scan where the store cannot refuse the write", async () => {
+        const store = shared();
+        const service = new MapListService(
+            {
+                listFiles: () => Promise.resolve(["room.wam"]),
+                readFileAsString: (path: string) => {
+                    if (path !== "room.wam") return Promise.resolve(store.cache);
+                    store.cache = JSON.stringify({
+                        version: `${WAMVersionHash}-unrepaired`,
+                        maps: {},
+                        unrepaired: ["other.wam"],
+                    });
+                    return Promise.resolve(JSON.stringify(wam));
+                },
+                writeStringAsFile: (_path: string, content: string) => {
+                    store.cache = content;
+                    return Promise.resolve();
+                },
+            } as unknown as FileSystemInterface,
+            new WebHookService(undefined)
+        );
+
+        await service.generateCacheFile("host");
+
+        expect(JSON.parse(store.cache)).toMatchObject({ unrepaired: ["other.wam"] });
+    });
+
+    it("answers from the rooms when another writer keeps the list from being stored", async () => {
+        const deleteFiles = vi.fn().mockResolvedValue(undefined);
+        const readFileAsString = (path: string) =>
+            path.endsWith("room.wam")
+                ? Promise.resolve(JSON.stringify(wam))
+                : Promise.reject(new FileNotFoundError("none"));
+        const service = new MapListService(
+            {
+                listFiles: () => Promise.resolve(["room.wam"]),
+                readFileAsString,
+                writeStringAsFile: () => Promise.reject(conflict()),
+                deleteFiles,
+            } as unknown as FileSystemInterface,
+            new WebHookService(undefined)
+        );
+
+        await expect(service.readCacheFile("host")).resolves.toMatchObject({
+            maps: { "room.wam": { mapUrl: "new.tmj" } },
+        });
+        expect(deleteFiles).toHaveBeenCalledTimes(1);
+    });
 });

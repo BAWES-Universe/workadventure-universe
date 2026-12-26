@@ -15,8 +15,11 @@ const { maps, saved, failSaveFor, onSave, queued, collection, files, removedElse
 
 vi.mock("../../MapsManager", () => ({
     mapsManager: {
-        readGameMap: (key: string) =>
-            maps.has(key) ? Promise.resolve(maps.get(key)) : Promise.reject(new Error(`No map ${key}`)),
+        readGameMap: (key: string) => {
+            const gone = removedElsewhere.get(key);
+            if (gone) return Promise.reject(gone);
+            return maps.has(key) ? Promise.resolve(maps.get(key)) : Promise.reject(new Error(`No map ${key}`));
+        },
         getOrLoadGameMap: (key: string) =>
             maps.has(key) ? Promise.resolve(maps.get(key)) : Promise.reject(new Error(`No map ${key}`)),
         getGameMap: (key: string) => maps.get(key),
@@ -42,7 +45,7 @@ vi.mock("../../fileSystem", () => ({
 
 import { FileNotFoundError } from "../../Upload/FileNotFoundError";
 import { deleteUploadEverywhere } from "../UploadDeletion";
-import { countCopiesByRoom } from "../CustomEntityCopies";
+import { countCopiesByRoom, hasCopyOutsideUserRights } from "../CustomEntityCopies";
 import { editionLocks } from "../EditionLocks";
 
 const OFFICE = "host/universe/world/office/map.wam";
@@ -176,6 +179,55 @@ describe("deleting an upload everywhere (#1690)", () => {
         await run();
 
         expect(collection.deleted).toHaveLength(1);
+    });
+
+    it("counts, checks and deletes past a room removed after it was listed", async () => {
+        removedElsewhere.set(ATTIC, new FileNotFoundError("gone"));
+        const read = async (key: string) => {
+            const gone = removedElsewhere.get(key);
+            if (gone) throw gone;
+            return Promise.resolve(maps.get(key) as GameMap);
+        };
+
+        await expect(countCopiesByRoom(OFFICE, "universe/world", ["bookcase"], read)).resolves.toHaveLength(2);
+        const user = { tags: ["admin"], uuid: "admin" };
+        await expect(hasCopyOutsideUserRights(OFFICE, "universe/world", "chair", user, read)).resolves.toBeDefined();
+        await run();
+
+        expect(collection.deleted).toHaveLength(1);
+    });
+
+    it("changes a room made while the other locks were awaited only under its own lock", async () => {
+        const NEW = "host/universe/world/new/map.wam";
+        const releases = new Map<string, () => void>();
+        const hold = (key: string) =>
+            editionLocks.waitForLock(key, () => {
+                const released = new Promise<void>((resolve) => {
+                    releases.set(key, resolve);
+                });
+                return released;
+            });
+        const tick = () =>
+            new Promise<void>((resolve) => {
+                setImmediate(resolve);
+            });
+        const lounge = hold(LOUNGE);
+        const made = hold(NEW);
+
+        const running = run();
+        await tick();
+        maps.set(NEW, makeMap({ z: "bookcase" }));
+        files.push("new/map.wam");
+        releases.get(LOUNGE)?.();
+        await lounge;
+        await vi.waitFor(() => expect(saved).toContain(LOUNGE));
+        await tick();
+
+        const whileHeld = copiesIn(NEW);
+        releases.get(NEW)?.();
+        await Promise.all([made, running]);
+        expect(whileHeld).toEqual(["z"]);
+        expect(copiesIn(NEW)).toEqual([]);
     });
 
     it("takes the copy out of a room made while the delete ran", async () => {
