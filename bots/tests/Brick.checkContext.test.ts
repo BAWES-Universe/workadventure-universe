@@ -128,6 +128,26 @@ it('requires an actual second read of that invoice from that App before announci
     expect(await model.run(run(), async () => true)).toMatchObject({ result: { kind: 'tell', records: { raised: [bill] } } });
 });
 
+it('asks for that second read also of a bill listed past what one report keeps', async () => {
+    const paid = Array.from({ length: 60 }, (_one, index) => ({ source: news.source, ref: `inv-${1000 + index}`, state: 'paid' }));
+    const bill = { ...news, state: 'failed' };
+    const finish = { ...proposed, raised: [...paid, bill] };
+    const app = { definitions: [], waiting: () => false, has: () => true, call: async (_name: string, args: { first?: boolean }, source: (id: string) => void) => {
+        source(old.source);
+        return args.first ? JSON.stringify({ ids: [...paid.map((one) => one.ref), bill.ref] }) : '{"items":[]}';
+    } };
+    const model = new ModelTaskRunner({
+        ai: { runBrickTask: async ({ runTool }) => {
+            await runTool('inbox', { first: true });
+            expect(await runTool('finish_check', finish)).toContain('Look again');
+            await runTool('inbox', { search: 'receipt ' + bill.ref });
+            expect(await runTool('finish_check', finish)).toContain('"ok"');
+            return { ended: 'final' };
+        } }, brick: async () => brick, apps: { open: async () => app }, readPage: async () => ({}),
+    });
+    await model.run(run(), async () => true);
+});
+
 it('does not take a partial empty receipt search for a lookup that found no later receipt', async () => {
     const bill = { ...news, state: 'failed' };
     const finish = { ...proposed, raised: [bill] };
