@@ -47,6 +47,8 @@ import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { linkOfStore } from '../services/ChatFiles';
 import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, fileJobEntry, fileJobVerdict, isBuiltInFileAction } from '../mcp/ComputerFileCard';
+import { askToMeetEntry, askToMeetVerdict, isAskToMeetAction } from '../mcp/PeopleCard';
+import { sendAskToMeet } from '../ai/PeopleTools';
 import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
 import { createMatrixAppServiceRouter, type MatrixAppServiceRouter } from '../matrix/MatrixAppServiceRouter';
 import { createEventInbox, RECOVER_EVERY_MS } from '../matrix/MatrixEventInbox';
@@ -197,10 +199,20 @@ const approvals = new ToolApprovals({
     nearby: nearbyAsks,
     questions,
     // The two cards of a chat file going to the Brick's computer are asked and run here, never through a tool server: the gate always says "ask" for them
-    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : aiService.gate.decide(call)) },
+    gate: {
+        decide: async (call) => {
+            if (isBuiltInFileAction(call.toolName, call.serverId)) return fileJobVerdict(call.toolName);
+            return isAskToMeetAction(call.toolName, call.serverId) ? askToMeetVerdict() : aiService.gate.decide(call);
+        },
+    },
     tools: {
-        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
+        find: async (botId, toolName, serverId) => {
+            if (isBuiltInFileAction(toolName, serverId)) return fileJobEntry(botId, toolName);
+            return isAskToMeetAction(toolName, serverId) ? askToMeetEntry(botId) : aiService.findToolEntry(botId, toolName, serverId);
+        },
         run: async (botId, entry, toolName, args, playerUuid, use) => {
+            // The tap on "Send" (Ask to meet): the words the card was saved with, as the person who tapped
+            if (isAskToMeetAction(toolName, entry.serverId)) return sendAskToMeet((targetUuid, hello) => adminApiService.askToMeet(botId, playerUuid, targetUuid, hello), args);
             // The tap on "Start on the computer": the job starts from the arguments the card was saved with
             if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId, Date.now(), use.afterCard, use.approvedAt);
             // The tap on "It's on, ask me again": the first card is asked again, only if the computer is on

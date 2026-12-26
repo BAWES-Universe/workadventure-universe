@@ -1542,6 +1542,8 @@ export class SocketManager implements ZoneEventListener {
                         characterTextures: friend.characterTextures ?? [],
                         presence: presences.get(friend.uuid),
                         lastSeenAt: friend.lastSeenAt ?? "",
+                        hello: friend.hello?.text ?? "",
+                        helloFromMe: friend.hello?.fromMe ?? false,
                     })),
                     incoming: list.incoming.map((request) => ({
                         uuid: request.uuid,
@@ -1550,6 +1552,7 @@ export class SocketManager implements ZoneEventListener {
                         characterTextures: request.characterTextures ?? [],
                         sharedWorld: request.sharedWorld ?? "",
                         at: request.requestedAt,
+                        reason: request.reason ?? "",
                     })),
                     outgoing: list.outgoing.map((request) => ({
                         uuid: request.uuid,
@@ -1558,6 +1561,7 @@ export class SocketManager implements ZoneEventListener {
                         characterTextures: request.characterTextures ?? [],
                         sharedWorld: "",
                         at: request.sentAt,
+                        reason: "",
                     })),
                     blocked: list.blocked.map((person) => ({ uuid: person.uuid, name: person.name ?? "" })),
                 },
@@ -1602,6 +1606,13 @@ export class SocketManager implements ZoneEventListener {
                 return { $case: "friendActionAnswer", friendActionAnswer: { relationship: "", error: e.code } };
             }
             return this.friendsErrorAnswer("handleFriendActionQuery", e);
+        }
+    }
+
+    /** Two people's lists changed outside the game (a Brick sent a request): whoever of them is online loads theirs again. */
+    tellFriendsChanged(userUuids: string[]): void {
+        for (const socket of userUuids.flatMap((userUuid) => this.friendsPresence.socketsOf(userUuid))) {
+            this.sendFriendsUpdate(socket, { update: { $case: "listChanged", listChanged: {} } });
         }
     }
 
