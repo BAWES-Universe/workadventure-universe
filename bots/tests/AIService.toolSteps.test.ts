@@ -196,7 +196,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
         const results = chunks.filter((chunk) => chunk.toolStepResults).flatMap((chunk) => chunk.toolStepResults);
         expect(results).toMatchObject([
             { id: "c1", ok: true },
-            { id: "c2", ok: false, note: "Not run: the bot reached its step limit" },
+            { id: "c2", ok: false, note: "Not run: the Brick reached its step limit" },
         ]);
         expect(mockExecuteToolCall).toHaveBeenCalledTimes(1);
     });

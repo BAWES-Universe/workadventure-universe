@@ -1,3 +1,48 @@
+<script context="module" lang="ts">
+    import { writable } from "svelte/store";
+    import type { UnsentVoiceNote } from "../../VoiceNote/VoiceNote";
+    import { selectedChatMessageToReply } from "../../Stores/ChatStore";
+    import type { UploadFailure as VoiceFailure } from "./UploadFailure";
+
+    // The chats that have a message box right now, one entry per box: there are two for one chat while the layout slides
+    // between phone and desktop, and the box that goes must not take the reply from the one that stays.
+    const openBoxes: {
+        roomId: string;
+        // Marks the draft a box saves as it goes
+        boxId: string;
+        holdsWords: () => boolean;
+        restoreReply: (messageId: string) => Promise<void>;
+    }[] = [];
+
+    // Per chat, two counts that say whether a reply waited for (a lookup, an upload) is still wanted: `touches` goes up
+    // when a message is picked to reply to and when the chat's box opens (not for the second one of a slide), `sends` when
+    // anything is sent.
+    const touches = new Map<string, number>();
+    const sends = new Map<string, number>();
+    const countUp = (counts: Map<string, number>, chat: string) => counts.set(chat, (counts.get(chat) ?? 0) + 1);
+    // Chats that sent something since their draft was last written: the reply that draft still names is over
+    const sentSinceSaved = new Set<string>();
+    type VoiceNoteNotSent = {
+        failure: VoiceFailure;
+        // Whether there is still something to send: not once the guest's chat ran out or became another one, nor once
+        // the note showed up in the chat after all
+        stillToSend?: () => boolean;
+        // The message it was a reply to
+        replyId?: string;
+    };
+    type KeptVoiceNote = VoiceNoteNotSent & { draftId: string; note: UnsentVoiceNote };
+    // Voice notes that did not go and have no recorder to wait in: each waits, for this page, until its chat (and account)
+    // is opened again
+    const keptVoiceNotes = writable<KeptVoiceNote[]>([]);
+    // Every time a message is picked to reply to, also the same one again. Unlike `touches`, a box opening is not counted
+    let picks = 0;
+    // Kept for as long as the page: there is nothing to let go of
+    // eslint-disable-next-line svelte/no-ignored-unsubscribe
+    selectedChatMessageToReply.subscribe((picked) => {
+        if (picked) picks += 1;
+    });
+</script>
+
 <script lang="ts">
     import { onDestroy, onMount, tick } from "svelte";
     import { slide } from "svelte/transition";
@@ -9,7 +54,6 @@
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import type { ChatMessage, ChatRoom } from "../../Connection/ChatConnection";
     import type { ProximitySession } from "../../Connection/Proximity/ProximitySessions";
-    import { selectedChatMessageToReply } from "../../Stores/ChatStore";
     import LL from "../../../../i18n/i18n-svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
@@ -139,6 +183,52 @@
         failedFiles = new Map();
     }
 
+    /**
+     * After a send: only what went leaves the box. A file attached while it was going up stays, and so does one that did
+     * not upload (given by its place in what was sent), with the error line and the reply it was to carry.
+     */
+    function keepNotUploaded(
+        sentFiles: typeof files,
+        notUploaded: number[],
+        reply: ChatMessage | undefined,
+        sentAt: ReturnType<typeof replyCounts>
+    ) {
+        const failed = notUploaded.map((at) => sentFiles[at]).filter((one) => one !== undefined);
+        const keptIds = new Set(failed.map(({ id }) => id));
+        const sentIds = new Set(sentFiles.map(({ id }) => id).filter((id) => !keptIds.has(id)));
+        files = files.filter(({ id }) => !sentIds.has(id));
+        filesPreview = filesPreview.filter(({ id }) => !sentIds.has(id));
+        if (failed.length === 0) return;
+        keepReplyForFiles(failed, reply, sentAt);
+        const failure = new UploadFailure("other", undefined, "matrix-error");
+        showUploadError(
+            uploadFailureLine(
+                failed.map(({ file }) => file),
+                [failure]
+            ),
+            new Map(failed.map(({ id }) => [id, failure]))
+        );
+        reportUploadFailure([failure], failed.length);
+    }
+
+    // Files left to send again after the rest went with a reply, and the pick that gave them that reply back: until
+    // something else is picked, the reply ends with them (removed, or gone with this box)
+    let keptFilesReply: { ids: Set<string>; pick: number } | undefined;
+    // Set as the box leaves
+    let goesWithFiles = false;
+
+    function keepReplyForFiles(
+        kept: typeof files,
+        reply: ChatMessage | undefined,
+        sentAt: ReturnType<typeof replyCounts>
+    ) {
+        // Not once the box is gone: the files went with it, so there is nothing left to send again
+        if (destroyed || !reply) return;
+        const before = picks;
+        giveReplyBack(reply, sentAt);
+        if (picks !== before) keptFilesReply = { ids: new Set(kept.map(({ id }) => id)), pick: picks };
+    }
+
     /** One line: what wasn't sent, then the reason the user can act on. */
     function uploadFailureLine(failedFiles: File[], failures: UploadFailure[]): string {
         const main = mainUploadFailure(failures) ?? new UploadFailure("other");
@@ -171,11 +261,35 @@
     }
 
     let replyMessageId: string | null = null;
+    // Until the saved draft is read, this box does not hold what is saved
+    let draftRead = false;
+    let sentFromHere = false;
+    // A message was picked to reply to while this box was here: the reply the saved draft names is then superseded,
+    // also when the pick is cancelled again
+    let replyPickedHere = false;
+    // What had been sent when a draft's reply was taken up to be looked for
+    let heldAtSends: number | undefined;
+    const replyCounts = () => ({ touches: touches.get(draftRoomId), sends: sends.get(draftRoomId), picks });
     // Drafts are kept per conversation.
     // - Saved rooms and DMs: in IndexedDB, as always, so they survive a reload.
     // - The proximity chat: in this tab's memory only (ComposerDraftStore), tied to the space it was written in,
     //   so clones never share it and it never shows up in a later bubble.
     const draftRoomId = room.id;
+    // Asked for as it is needed, so it covers every way words get into or out of a box. A held key is not words to answer
+    // A box opening beside another of the same chat is the layout sliding: the same box moving, not the chat opened again,
+    // so it marks its drafts the same and a send still going up keeps its claim on the reply
+    const beside = openBoxes.find((box) => box.roomId === draftRoomId);
+    const boxId = beside?.boxId ?? uuid();
+    const thisBox = {
+        roomId: draftRoomId,
+        boxId,
+        holdsWords: () => !keyHeld && !isEmptyMessage(message),
+        restoreReply,
+    };
+    openBoxes.push(thisBox);
+    // Words in any box of this chat (two are open while the layout slides): the reply showing is then for them
+    const chatHoldsWords = () => openBoxes.some((box) => box.roomId === draftRoomId && box.holdsWords());
+    if (!beside) countUp(touches, draftRoomId);
     const draftId = `${room.id}-${localUserStore.getChatId() ?? "0"}`;
     const hasSpaceDrafts = spaceGenerationOf(room) !== undefined;
     // The chat with the Brick for guests is kept on the device for a guest and goes with them: an unsent line is not saved
@@ -219,12 +333,46 @@
         voiceRestored = true;
     }
 
+    // The picked reply is one value for every chat. It is this chat's only while a box of this chat is here: it goes into
+    // the chat's draft when the box goes, and is then let go, so the next chat's box never starts with it.
+    let destroyed = false;
     const selectedChatChatMessageToReplyUnsubscriber = selectedChatMessageToReply.subscribe((chatMessage) => {
-        if (chatMessage !== null) {
-            messageInput.focus();
-            replyMessageId = chatMessage.id;
-        }
+        replyMessageId = chatMessage?.id ?? null;
+        if (chatMessage === null) return;
+        replyPickedHere = true;
+        countUp(touches, draftRoomId);
+        // Also called at once, before the field is drawn: there is nothing to focus yet then
+        messageInput?.focus();
     });
+
+    /** Picks again the message this chat's draft was replying to. */
+    async function restoreReply(messageId: string) {
+        if (get(selectedChatMessageToReply) !== null) return;
+        // Held at once: a box left before the message is found still keeps it in the draft
+        replyMessageId = messageId;
+        const asked = replyCounts();
+        heldAtSends = asked.sends;
+        let found: ChatMessage | undefined;
+        try {
+            found =
+                room instanceof MatrixChatRoom
+                    ? await room.getMessageById(messageId)
+                    : room instanceof ProximityChatRoom
+                    ? room.messages.get(messageId)
+                    : undefined;
+        } catch (error) {
+            console.warn("Could not find the message a draft was replying to:", error);
+            // Offline, say: the draft keeps the reply for the next time the chat is opened. Only a message the server
+            // says is not there is let go of.
+            if ((error as { errcode?: string } | undefined)?.errcode !== "M_NOT_FOUND") return;
+        }
+        // By now the box may be gone, another message picked, the chat opened again or something sent without this one
+        const now = replyCounts();
+        if (destroyed || now.touches !== asked.touches || now.sends !== asked.sends) return;
+        if (get(selectedChatMessageToReply) !== null) return;
+        if (found) selectedChatMessageToReply.set(found);
+        else replyMessageId = null;
+    }
 
     function isEmptyMessage(value: string | undefined): boolean {
         // A message made only of line breaks and spaces is empty: the same blanks sending drops (#1139), so the Send
@@ -277,9 +425,17 @@
         const submittedDraft = message;
 
         const hasSomethingToSend = files.length > 0 || messageToSend.trim().length !== 0;
+        // A draft's reply this send goes without: it is this chat's again if nothing goes out
+        let unshown: string | undefined;
         if (hasSomethingToSend) {
+            unshown = startSend();
             analyticsClient.chatMessageSent(room instanceof ProximityChatRoom ? "proximity" : "matrix");
         }
+
+        const sentAt = replyCounts();
+
+        // Set when this send takes the reply before an upload: its text, sent further down, still carries it
+        let takenReply: { reply: ChatMessage | undefined } | undefined;
 
         // send files
         if (files && files.length > 0) {
@@ -287,6 +443,10 @@
                 // Proximity chat: upload files to uploader, then send URL as message
                 const proximityRoom = destination.room;
                 const pendingFiles = files;
+                const reply = takeReply();
+                takenReply = { reply };
+                const sendWithReply = (...line: Parameters<ProximityChatRoom["sendMessage"]>) =>
+                    proximityRoom.quoting(reply, () => proximityRoom.sendMessage(...line));
                 let userToken: string | undefined;
                 try {
                     userToken = gameManager.getCurrentGameScene().connection?.userRoomToken;
@@ -341,6 +501,8 @@
                             failures
                         );
                         reportUploadFailure([...failures.values()], failedIds.length);
+                        // The files left to send again keep their reply, when something goes now
+                        if (succeeded.length > 0 || messageToSend.trim()) keepReplyForFiles(files, reply, sentAt);
                         // Don't return — still send text and successful uploads below
                     } else {
                         // All succeeded — clear and send messages
@@ -352,10 +514,12 @@
                     // First file goes in the url field (backwards compatible), additional files
                     // go in galleryUrls. User's typed text becomes the message body.
                     const messageText = messageToSend.trim();
+                    // Nothing goes out: the message stays picked for the next try
+                    if (succeeded.length === 0 && !messageText) giveReplyBack(reply ?? unshown, sentAt);
                     if (succeeded.length === 1 && messageText) {
                         // 1 file + text: merge into one message
                         const first = succeeded[0];
-                        proximityRoom.sendMessage(
+                        sendWithReply(
                             messageText,
                             "proximity",
                             true,
@@ -370,7 +534,7 @@
                     } else if (succeeded.length === 1) {
                         // 1 file, no text: send file with filename only (no duplicate caption)
                         const first = succeeded[0];
-                        proximityRoom.sendMessage(
+                        sendWithReply(
                             "",
                             "proximity",
                             true,
@@ -385,7 +549,7 @@
                         const first = succeeded[0];
                         const extraUrls = succeeded.slice(1).map((f) => f.location);
                         const allNames = succeeded.map((f) => f.name);
-                        proximityRoom.sendMessage(
+                        sendWithReply(
                             messageText,
                             "proximity",
                             true,
@@ -403,7 +567,7 @@
                         const first = succeeded[0];
                         const extraUrls = succeeded.slice(1).map((f) => f.location);
                         const allNames = succeeded.map((f) => f.name);
-                        proximityRoom.sendMessage(
+                        sendWithReply(
                             "",
                             "proximity",
                             true,
@@ -427,6 +591,11 @@
                         new Map(pendingFiles.map(({ id }) => [id, failure]))
                     );
                     reportUploadFailure(failures, pendingFiles.length);
+                    if (isSendDestinationOpen(destination)) {
+                        if (!messageToSend.trim()) giveReplyBack(reply ?? unshown, sentAt);
+                        // The words go on below with the reply, and the files left in the box keep it too
+                        else keepReplyForFiles(pendingFiles, reply, sentAt);
+                    }
                     // Don't return — still send text message below
                 } finally {
                     isUploading = false;
@@ -444,30 +613,19 @@
                     // Files with words in a chat room (a Brick's chat too): ONE message, the words as the first file's caption.
                     // Sent apart, the Brick would answer the file alone before it ever read the question.
                     // When it fails nothing was sent, so the words and the files stay in the box for another try.
+                    let reply: ChatMessage | undefined;
                     try {
-                        const notUploaded = await destination.room.sendFilesWithWords(fileList, messageToSend);
-                        // Only what went leaves the box: a file attached while this one was going up stays, and so does
-                        // a later file that did not upload (the words went with the first file, so they are cleared)
-                        const failedFiles = notUploaded.map((at) => sentFiles[at]).filter((one) => one !== undefined);
-                        const keptIds = new Set(failedFiles.map(({ id }) => id));
-                        const sentIds = new Set(sentFiles.map(({ id }) => id).filter((id) => !keptIds.has(id)));
-                        files = files.filter(({ id }) => !sentIds.has(id));
-                        filesPreview = filesPreview.filter(({ id }) => !sentIds.has(id));
+                        const sending = destination.room.sendFilesWithWords(fileList, messageToSend);
+                        // The room read the picked reply as it was called: this send has it now
+                        reply = takeReply();
+                        const notUploaded = await sending;
+                        // The words went with the first file, so they are cleared whatever else failed
+                        keepNotUploaded(sentFiles, notUploaded, reply, sentAt);
                         clearComposerIfUnchanged(submittedDraft);
                         const moment = partner ? replyMoment(partner, get(destination.room.name)) : undefined;
                         if (moment) askForNotifications(moment);
-                        if (failedFiles.length > 0) {
-                            const failure = new UploadFailure("other", undefined, "matrix-error");
-                            showUploadError(
-                                uploadFailureLine(
-                                    failedFiles.map(({ file }) => file),
-                                    [failure]
-                                ),
-                                new Map(failedFiles.map(({ id }) => [id, failure]))
-                            );
-                            reportUploadFailure([failure], failedFiles.length);
-                        }
                     } catch (error: unknown) {
+                        giveReplyBack(reply ?? unshown, sentAt);
                         console.error("Error sending files with words:", error);
                         const failure =
                             error instanceof UploadFailure
@@ -488,13 +646,13 @@
                     // The words went with the file, or stay in the box: either way none is sent on their own below.
                     return;
                 }
-                destination.room
-                    .sendFiles(fileList)
-                    .then(() => {
-                        files = [];
-                        filesPreview = [];
-                    })
+                const sending = destination.room.sendFiles(fileList);
+                // As above: read by the room as it was called
+                const reply = takeReply();
+                sending
+                    .then((notUploaded) => keepNotUploaded(sentFiles, notUploaded ?? [], reply, sentAt))
                     .catch((error) => {
+                        giveReplyBack(reply ?? unshown, sentAt);
                         console.error("Error sending files:", error);
                         // The Brick for guests uploads here too: its refusal (too big, turned off) keeps its reason
                         const failure =
@@ -525,7 +683,12 @@
                     destination.room.addNotSentMessage(messageToSend.trim(), [], submittedAt);
                 }
             } else {
-                destination.room.sendMessage(messageToSend);
+                const target = destination.room;
+                if (target instanceof ProximityChatRoom && takenReply) {
+                    target.quoting(takenReply.reply, () => target.sendMessage(messageToSend));
+                } else {
+                    target.sendMessage(messageToSend);
+                }
                 const moment = partner ? replyMoment(partner, get(destination.room.name)) : undefined;
                 if (moment) askForNotifications(moment);
             }
@@ -561,6 +724,68 @@
     function unselectChatMessageToReply() {
         selectedChatMessageToReply.set(null);
         replyMessageId = null;
+    }
+
+    /**
+     * Takes the picked reply for a send that uploads first: it belongs to that send from the start, so closing this box or
+     * picking another message meanwhile neither changes it nor leaves it in the draft.
+     */
+    function takeReply(): ChatMessage | undefined {
+        // The nearby chat quotes only its own messages: it checks that itself
+        if (room instanceof ProximityChatRoom) return room.takeMessageToReplyTo();
+        const reply = get(selectedChatMessageToReply) ?? undefined;
+        if (reply) unselectChatMessageToReply();
+        return reply;
+    }
+
+    /**
+     * Nothing went: the reply taken (or still unshown, given by its id) is this chat's again, unless another message was
+     * picked or the chat opened again since: in this box, when it is gone in the one the layout slid to, else in its draft.
+     * An unshown one is also over once something else was sent without it.
+     */
+    function giveReplyBack(reply: ChatMessage | string | undefined, sentAt: ReturnType<typeof replyCounts>) {
+        const now = replyCounts();
+        // Not once the box left and took the files this reply was kept for: a retry of them that fails later adds nothing
+        if (!reply || goesWithFiles || now.touches !== sentAt.touches) return;
+        if (typeof reply === "string" && now.sends !== sentAt.sends) return;
+        // The box that sent may be gone with the chat still on screen: the layout slid to another box while it uploaded
+        const staying = destroyed ? openBoxes.find((box) => box.roomId === draftRoomId) : undefined;
+        if (destroyed && !staying) keepReplyInDraft(typeof reply === "string" ? reply : reply.id);
+        else if (get(selectedChatMessageToReply) !== null) return;
+        else if (typeof reply !== "string") {
+            selectedChatMessageToReply.set(reply);
+            // A retry of the kept files that failed altogether: the reply is still theirs
+            if (keptFilesReply && keptFilesReply.pick === sentAt.picks) keptFilesReply.pick = picks;
+        } else (staying ?? thisBox).restoreReply(reply).catch((error) => console.error(error));
+    }
+
+    /** Puts the reply into the draft this box saved as it was left, unless that was saved over or deleted since. */
+    function keepReplyInDraft(messageId: string) {
+        if (!keepsDraft) return;
+        sentSinceSaved.delete(draftRoomId);
+        if (hasSpaceDrafts) {
+            composerDraftStore.addReplyIfSavedBy(draftRoomId, boxId, messageId);
+            return;
+        }
+        draftMessageService
+            .addReplyIfSavedBy(draftId, boxId, messageId)
+            .catch((error) => console.error("Could not keep the reply with the draft:", error));
+    }
+
+    /**
+     * Every send is counted, and goes without a draft's reply not looked up (yet): that one is over once
+     * something is sent. Returns its id, for a send that may turn out not to go.
+     */
+    function startSend(): string | undefined {
+        sentFromHere = true;
+        // The other box of this chat may have sent without it already
+        const stillHeld = sends.get(draftRoomId) === heldAtSends;
+        countUp(sends, draftRoomId);
+        sentSinceSaved.add(draftRoomId);
+        if (get(selectedChatMessageToReply) !== null || replyMessageId === null) return undefined;
+        const id = replyMessageId;
+        replyMessageId = null;
+        return stillHeld ? id : undefined;
     }
 
     // A cleared or sent message box starts again with every preview on.
@@ -635,28 +860,46 @@
         // A request made before this box existed: the subscription ran before the input did.
         focusOnRequest(get(chatComposerFocusRequestStore));
         checkedTextOnly = textOnly;
+        // Taken before anything is waited for: the field takes typing from the start
+        const typedBeforeRead = message;
         await checkUploads(textOnly);
-        const draft = !keepsDraft
-            ? undefined
-            : hasSpaceDrafts
-            ? composerDraftStore.load(draftRoomId, spaceGenerationOf(room))
-            : await draftMessageService.loadDraft(draftId);
+        // The reply a draft names is over if something was sent since it was written: before this read, or during it
+        const sentBeforeRead = sentSinceSaved.has(draftRoomId);
+        const sendsBeforeRead = sends.get(draftRoomId);
+        let draft:
+            | ReturnType<typeof composerDraftStore.load>
+            | Awaited<ReturnType<typeof draftMessageService.loadDraft>>;
+        try {
+            draft = !keepsDraft
+                ? undefined
+                : hasSpaceDrafts
+                ? composerDraftStore.load(draftRoomId, spaceGenerationOf(room))
+                : await draftMessageService.loadDraft(draftId);
+            draftRead = true;
+        } catch (error) {
+            // It stays unread, so leaving writes nothing over it that this box does not hold. The box works without it
+            console.warn("Could not read the saved draft:", error);
+        }
         if (draft) {
             // A draft saved as a lone <br> counts as empty: the hint shows again.
             // A key is never kept as a draft: one saved by an earlier version is written over at once, not when the chat closes
             const draftHoldsAKey = keysHeldHere && looksLikeAKeyPastedWords(draft.message);
             if (draftHoldsAKey) forgetSavedDraft();
-            message = isEmptyMessage(draft.message) || draftHoldsAKey ? "" : draft.message;
-            if (draft.replyingToMessageId) {
-                if (room instanceof MatrixChatRoom) {
-                    let loadReplyMessage = await room.getMessageById(draft.replyingToMessageId);
-                    selectedChatMessageToReply.set(loadReplyMessage ?? null);
-                }
+            // Never over something typed while the box was getting ready
+            if (message === typedBeforeRead) {
+                message = isEmptyMessage(draft.message) || draftHoldsAKey ? "" : draft.message;
+            }
+            const replyIsOver = sentBeforeRead || sends.get(draftRoomId) !== sendsBeforeRead;
+            if (draft.replyingToMessageId && !destroyed && !replyIsOver && !replyPickedHere) {
+                await restoreReply(draft.replyingToMessageId);
             }
         }
         // The screen of a Brick's chat being made, shown again: what was typed and not sent when it was left comes back
-        if (room instanceof PendingBrickChatRoom) {
+        // Not into a box already gone: what was kept stays for the screen shown next
+        if (room instanceof PendingBrickChatRoom && !destroyed) {
             const kept = room.takeLeftTyped();
+            // Not worked out from the message as it was before the wait
+            // eslint-disable-next-line require-atomic-updates
             if (kept) message = kept;
         }
         draftLoaded = true;
@@ -701,8 +944,36 @@
         ) {
             keepVoiceNoteIn(room, voiceSessionId);
         }
+        // A note that did not go is not dropped with the box
+        const notSent = voiceNotSent;
+        if (notSent && voiceActive && !sendingVoice) {
+            voiceComposer
+                ?.takeNote()
+                .then((note) => {
+                    if (note) keepVoiceNote(note, notSent);
+                })
+                .catch((error) => console.error(error));
+        }
+        // A reply still unshown is over once something was sent without it, also from the other box of this chat
+        const stillHeld = get(selectedChatMessageToReply) !== null || sends.get(draftRoomId) === heldAtSends;
         // A key held in the box is never kept as a draft, on screen or on this device (game #2044)
         const draftText = keyHeld ? "" : message;
+        // A reply picked again for files left to send goes with them, and they go with this box, unless a line stays
+        goesWithFiles =
+            !chatHoldsWords() && keptFilesReply?.pick === picks && files.some(({ id }) => keptFilesReply?.ids.has(id));
+        const savedReply = stillHeld && !goesWithFiles ? replyMessageId : null;
+        // Left before the saved draft was read (a quick switch between chats): only what the box does hold is written
+        // over it, and a box that holds nothing writes nothing
+        const unread = !draftRead && !keyHeld;
+        const untouched =
+            unread && isEmptyMessage(draftText) && savedReply === null && !sentFromHere && !replyPickedHere;
+        const replyIsOver = sentSinceSaved.has(draftRoomId) || replyPickedHere;
+        const over = (saved: { message: string; replyingToMessageId?: string | null } | null | undefined) => ({
+            message: unread && isEmptyMessage(draftText) ? saved?.message ?? "" : draftText,
+            replyingToMessageId: savedReply ?? (unread && !replyIsOver ? saved?.replyingToMessageId ?? null : null),
+            savedBy: boxId,
+        });
+        if (!untouched) sentSinceSaved.delete(draftRoomId);
         if (
             room instanceof ProximityChatRoom &&
             mountSessionId !== undefined &&
@@ -710,28 +981,36 @@
         ) {
             // The stay ended while the composer was open: what it still holds belongs to that stay.
             room.keepUnsentDraft(mountSessionId, draftText);
+        } else if (untouched) {
+            // The saved draft stays as it is
         } else if (hasSpaceDrafts) {
             // Stamped with the space the composer is in now: while the thread stayed open, the text was visible
             // under that space's "Now" line.
-            composerDraftStore.save(draftRoomId, {
-                message: draftText,
-                replyingToMessageId: replyMessageId ?? null,
-                spaceGeneration: spaceGenerationOf(room),
-            });
+            const generation = spaceGenerationOf(room);
+            const saved = unread ? composerDraftStore.load(draftRoomId, generation) : undefined;
+            composerDraftStore.save(draftRoomId, { ...over(saved), spaceGeneration: generation });
         } else if (keepsDraft) {
-            draftMessageService.saveDraft({
-                id: draftId,
-                roomId: room.id,
-                userId: localUserStore.getChatId(),
-                message: draftText,
-                replyingToMessageId: replyMessageId ?? null,
-            });
+            const where = { id: draftId, roomId: room.id, userId: localUserStore.getChatId() };
+            if (unread) {
+                draftMessageService
+                    .updateDraft(draftId, (saved) => ({ ...where, ...over(saved) }))
+                    .catch((error) => console.error("Could not save the draft:", error));
+            } else draftMessageService.saveDraft({ ...where, ...over(undefined) });
         }
         hideGifPicker();
         if (emojiPickerOpen) emoteMenuStore.closeEmoteMenu();
         emojiPicker?.destroy();
         emojiPicker = undefined;
+        destroyed = true;
         selectedChatChatMessageToReplyUnsubscriber();
+        openBoxes.splice(openBoxes.indexOf(thisBox), 1);
+        // A reply that goes with this box's files is not left to another box of the chat either
+        const staying = openBoxes.find((box) => box.roomId === draftRoomId);
+        if (goesWithFiles || !staying) selectedChatMessageToReply.set(null);
+        // A reply not on screen yet (still being looked up) moves to the box that stays, which looks it up itself
+        if (staying && savedReply && get(selectedChatMessageToReply) === null) {
+            staying.restoreReply(savedReply).catch((error) => console.error(error));
+        }
     });
 
     // The picker is built once and then shown and hidden. Built again on each open, a new picker could find its
@@ -804,6 +1083,7 @@
         const destination = captureSendDestination(room);
         if (!isSendDestinationOpen(destination)) return;
         analyticsClient.chatMessageSent(room instanceof ProximityChatRoom ? "proximity" : "matrix");
+        startSend();
         destination.room.sendMessage(url);
         // Only with a mouse: on a phone, focusing the box would open the keyboard after a GIF.
         if (canHover()) messageInput?.focus();
@@ -932,6 +1212,10 @@
     function deleteFile(id: string) {
         files = files.filter((file) => file.id !== id);
         filesPreview = filesPreview.filter((filePreview) => filePreview.id !== id);
+        if (keptFilesReply?.ids.delete(id) && keptFilesReply.ids.size === 0) {
+            if (keptFilesReply.pick === picks && !chatHoldsWords()) unselectChatMessageToReply();
+            keptFilesReply = undefined;
+        }
         if (failedFiles.has(id)) {
             failedFiles.delete(id);
             if (failedFiles.size === 0) {
@@ -972,6 +1256,11 @@
     let sendingVoice = false;
     // True when the note in the recorder is one kept unsent and put back, not one recorded here.
     let voiceRestored = false;
+    // Set while the recorder holds a note the chat did not take: it then stays with its chat until it is sent or deleted.
+    // The nearby chat keeps its notes with the stay they were for instead.
+    let voiceNotSent: VoiceNoteNotSent | undefined;
+    // Only where a note could be recorded now: nothing typed, attached or recorded here, and the chat takes voice notes
+    $: loadKeptVoiceNote($keptVoiceNotes, draftLoaded && canRecordVoice && !voiceActive, voiceComposer);
     $: if ($proximitySessions) {
         keepVoiceNoteOfEndedStay();
         // The stay a note started alone is for gets its id once that stay has one (just after the space is joined).
@@ -980,7 +1269,24 @@
         }
     }
 
+    function keepVoiceNote(note: UnsentVoiceNote, notSent: VoiceNoteNotSent) {
+        keptVoiceNotes.update((kept) => [...kept, { ...notSent, draftId, note }]);
+    }
+
+    // Back in the recorder, to send again or delete
+    function loadKeptVoiceNote(kept: KeptVoiceNote[], free: boolean, composer: VoiceNoteComposer | undefined) {
+        if (destroyed || !free || !composer?.canLoad()) return;
+        const next = kept.find((one) => one.draftId === draftId);
+        if (!next) return;
+        keptVoiceNotes.update((all) => all.filter((one) => one !== next));
+        if (next.stillToSend && !next.stillToSend()) return;
+        composer.load(next.note);
+        voiceNotSent = next;
+        showUploadError(uploadFailureLine([next.note.file], [next.failure]), new Map());
+    }
+
     function startVoiceNote() {
+        voiceNotSent = undefined;
         voiceRestored = false;
         voiceSpaceGeneration = spaceGenerationOf(room);
         voiceSessionId = room instanceof ProximityChatRoom ? room.currentSessionId : undefined;
@@ -1020,13 +1326,35 @@
     async function sendVoiceNote(file: File, details: VoiceNoteDetails): Promise<boolean> {
         stopTypingNow();
         if (keepVoiceNoteOfEndedStay()) return false;
+        // Asked again before a retry: saying it went takes it out of the recorder
+        const tried = voiceNotSent;
+        if (tried?.stillToSend && !tried.stillToSend()) {
+            voiceNotSent = undefined;
+            clearUploadError();
+            if (tried.replyId && get(selectedChatMessageToReply)?.id === tried.replyId) unselectChatMessageToReply();
+            return true;
+        }
         const destination = captureSendDestination(room);
         const stayId = voiceSessionId;
         clearUploadError();
+        const unshown = startSend();
+        const sentAt = replyCounts();
         isUploading = true;
         sendingVoice = true;
+        // The guest's chat is noted as it is sent: by the time it fails, it may be another one
+        const target = destination.room;
+        const stillToSend =
+            target instanceof GuestBrickChatRoom
+                ? tried?.stillToSend ?? target.sameChatCheck()
+                : target instanceof MatrixChatRoom
+                ? () => !target.voiceNoteArrived(file)
+                : undefined;
+        voiceNotSent = undefined;
+        let reply: ChatMessage | undefined;
         try {
             if (destination.room instanceof ProximityChatRoom) {
+                const proximityRoom = destination.room;
+                reply = takeReply();
                 const userToken = gameManager.getCurrentGameScene().connection?.userRoomToken;
                 const uploaded = await uploadToUploader(file, userToken);
                 if (!isSendDestinationOpen(destination)) {
@@ -1034,32 +1362,36 @@
                     if (stayId !== undefined) destination.room.keepUnsentVoiceNote(stayId, { file, details });
                     else destination.room.addNotSentMessage("", [file.name], new Date());
                 } else {
-                    destination.room.sendMessage(
-                        "",
-                        "proximity",
-                        true,
-                        uploaded.location,
-                        "file",
-                        uploaded.type,
-                        undefined,
-                        uploaded.name,
-                        undefined,
-                        undefined,
-                        details
+                    proximityRoom.quoting(reply, () =>
+                        proximityRoom.sendMessage(
+                            "",
+                            "proximity",
+                            true,
+                            uploaded.location,
+                            "file",
+                            uploaded.type,
+                            undefined,
+                            uploaded.name,
+                            undefined,
+                            undefined,
+                            details
+                        )
                     );
                 }
             } else if (destination.room instanceof MatrixChatRoom) {
-                await destination.room.sendVoiceNote(file, details);
+                const sending = destination.room.sendVoiceNote(file, details);
+                // The room read the picked reply as it was called: the note has it, the next message does not
+                reply = takeReply();
+                await sending;
             } else if (destination.room instanceof GuestBrickChatRoom) {
                 await destination.room.sendVoiceNote(file, details);
             } else {
                 return false;
             }
             analyticsClient.chatMessageSent(destination.room instanceof ProximityChatRoom ? "proximity" : "matrix");
-            // The note went as a reply when one was chosen: the next message does not reply again.
-            unselectChatMessageToReply();
             return true;
         } catch (error: unknown) {
+            if (isSendDestinationOpen(destination)) giveReplyBack(reply ?? unshown, sentAt);
             console.error("Error sending a voice note:", error);
             if (
                 destination.room instanceof ProximityChatRoom &&
@@ -1074,6 +1406,12 @@
                 error instanceof UploadFailure ? error : new UploadFailure("other", undefined, "unexpected-error");
             showUploadError(uploadFailureLine([file], [failure]), new Map());
             reportUploadFailure([failure], 1);
+            if (!(destination.room instanceof ProximityChatRoom)) {
+                // The box may be gone, and its recorder with it: the note then waits for its chat to be opened again
+                const notSent = { failure, stillToSend, replyId: reply?.id };
+                if (destroyed) keepVoiceNote({ file, details }, notSent);
+                else voiceNotSent = notSent;
+            }
             return false;
         } finally {
             sendingVoice = false;

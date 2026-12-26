@@ -17,6 +17,7 @@
     import { mapEditorMenuVisibleStore } from "../../Stores/MenuStore";
     import { mapExplorerSearchinputFocusStore } from "../../Stores/UserInputStore";
     import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
+    import { isBroadcastingMediaStore } from "../../Stores/StreamableCollectionStore";
     import { analyticsClient } from "../../Administration/AnalyticsClient";
     import { connectionManager } from "../../Connection/ConnectionManager";
     import { gameManager } from "../../Phaser/Game/GameManager";
@@ -36,6 +37,7 @@
         IconAdjustements,
         IconChevronDown,
         IconChevronRight,
+        IconChevronUp,
         IconEdit,
         IconLocation,
         IconSearch,
@@ -50,6 +52,17 @@
     export let onClose: () => void;
     /** On a phone the sheet steps aside while a place card is open, and comes back as it was. */
     export let hidden = false;
+    export let phoneBarHeight = 0;
+
+    let collapsed = false;
+    let panelHeight = 0;
+    let searchInput: HTMLInputElement;
+
+    function togglePlaces() {
+        // Touch browsers need not move focus to the tapped button. Release keyboard input back to the camera.
+        if (!collapsed) searchInput.blur();
+        collapsed = !collapsed;
+    }
 
     // The chat sheet's three heights (ChatSheetSizes.ts): low, half, and the screen minus a 104px gap.
     type Snap = "low" | "half" | "full";
@@ -63,9 +76,13 @@
     } as Record<Snap, number>;
     let snap: Snap = "half";
     let dragStartY: number | undefined;
-    // The map overlay keeps its "You" tab above the sheet.
-    $: lookAroundBottomCoverStore.set($mobileLayoutStore && !hidden ? heights[snap] : 0);
-    onDestroy(() => lookAroundBottomCoverStore.set(0));
+    // Keep the call controls usable and the "You" tab above the actual footprint, including the compact row.
+    $: bottom = $mobileLayoutStore && (collapsed || $isBroadcastingMediaStore) ? phoneBarHeight : 0;
+    $: lookAroundBottomCoverStore.set($mobileLayoutStore && !hidden ? panelHeight + bottom : 0);
+    onDestroy(() => {
+        mapExplorerSearchinputFocusStore.set(false);
+        lookAroundBottomCoverStore.set(0);
+    });
 
     function gripDown(event: PointerEvent) {
         // The pointer stays with the grip while it moves, so the release lands here even far from it.
@@ -205,11 +222,15 @@
     class="places u-surface pointer-events-auto"
     class:phone={$mobileLayoutStore}
     class:gone={hidden}
+    class:raised={bottom > 0}
+    class:collapsed
+    bind:offsetHeight={panelHeight}
     transition:fly={$mobileLayoutStore ? { y: 80, duration: 220 } : { x: 60, duration: 220 }}
-    style={$mobileLayoutStore ? `height: ${heights[snap]}px` : ""}
+    style:bottom={$mobileLayoutStore ? `${bottom}px` : undefined}
+    style:height={$mobileLayoutStore && !collapsed ? `${Math.min(heights[snap], heights.full - bottom)}px` : undefined}
     data-testid="look-around-places"
 >
-    {#if $mobileLayoutStore}
+    {#if $mobileLayoutStore && !collapsed}
         <button
             type="button"
             class="sheet-handle"
@@ -222,28 +243,48 @@
         >
     {/if}
     <div class="places-head">
-        <div class="places-title">
+        <div class="places-title" hidden={collapsed}>
             <div class="places-ttl">{$LL.mapEditor.lookAround.sheetTitle()}</div>
             <div class="places-sub" data-testid="look-around-room-line">{roomLine}</div>
         </div>
         <button
             type="button"
-            class="u-close"
-            aria-label={$LL.mapEditor.lookAround.closeAndBack()}
+            class="chip places-toggle"
+            aria-expanded={!collapsed}
+            aria-controls="look-around-list"
+            data-testid="look-around-toggle"
+            on:click={togglePlaces}
+        >
+            {#if collapsed}
+                <IconChevronUp font-size="16" />
+                {$LL.mapEditor.lookAround.showPlaces()}
+            {:else}
+                <IconChevronDown font-size="16" />
+                {$LL.mapEditor.lookAround.hidePlaces()}
+            {/if}
+        </button>
+        <button
+            type="button"
+            class:u-close={!collapsed}
+            class:chip={collapsed}
+            class:places-back={collapsed}
+            aria-label={collapsed ? $LL.mapEditor.lookAround.backToMe() : $LL.mapEditor.lookAround.closeAndBack()}
             data-testid="look-around-back"
             on:click={onClose}
         >
             <IconX font-size="18" />
+            {#if collapsed}{$LL.mapEditor.lookAround.backToMe()}{/if}
         </button>
     </div>
 
-    <div class="places-searchrow">
+    <div class="places-searchrow" hidden={collapsed}>
         <label class="places-search">
             <IconSearch font-size="16" />
             <input
                 type="search"
                 class="places-search-input"
                 placeholder={$LL.mapEditor.lookAround.searchPlaces()}
+                bind:this={searchInput}
                 bind:value={search}
                 on:focusin={focusin}
                 on:focusout={focusout}
@@ -265,8 +306,8 @@
     </div>
 
     {#if filtersOpen && presentFilters.length + presentApps.length > 0}
-        <div class="places-filters-label">{$LL.mapEditor.lookAround.showOnlyWith()}</div>
-        <div class="places-filters">
+        <div class="places-filters-label" hidden={collapsed}>{$LL.mapEditor.lookAround.showOnlyWith()}</div>
+        <div class="places-filters" hidden={collapsed}>
             {#each presentFilters as filter (filter)}
                 <button
                     type="button"
@@ -286,7 +327,7 @@
         </div>
     {/if}
 
-    <div class="places-list">
+    <div class="places-list" id="look-around-list" hidden={collapsed}>
         {#if roomAreaCount === 0 && roomObjectCount === 0}
             <div class="places-empty">{$LL.mapEditor.lookAround.nothingFound()}</div>
         {/if}
@@ -348,7 +389,7 @@
             </div>{/if}
     </div>
 
-    {#if $mapEditorMenuVisibleStore}
+    {#if !collapsed && $mapEditorMenuVisibleStore}
         <button type="button" class="places-edit u-cta-secondary" on:click={editRoom} data-testid="look-around-edit">
             <IconEdit font-size="16" />
             {$LL.mapEditor.lookAround.editRoom()}
@@ -362,8 +403,8 @@
     .places {
         position: absolute;
         top: calc(var(--tiles-clear, 0px) + 12px);
-        right: 92px;
-        width: 360px;
+        right: var(--places-offset);
+        width: var(--places-width);
         max-width: calc(100% - 24px);
         max-height: calc(100% - var(--tiles-clear, 0px) - 40px);
         display: flex;
@@ -374,7 +415,7 @@
         color: #fff;
         z-index: 1;
     }
-    /* Phones: like the chat, the full width from the bottom edge, over the bar. The height comes from the snap. */
+    /* The open sheet spans the phone. In a call the controls stay below it. */
     .places.phone {
         position: fixed;
         top: auto;
@@ -388,6 +429,46 @@
         border-radius: 24px 24px 0 0;
         transition: height 200ms ease;
     }
+    .places.phone.raised:not(.collapsed) {
+        padding-bottom: 14px;
+        border-radius: 24px;
+    }
+    .places.collapsed {
+        width: fit-content;
+        padding: 6px;
+        border-radius: 999px;
+    }
+    .places.phone.collapsed {
+        left: max(12px, env(safe-area-inset-left, 0px));
+        right: auto;
+        max-width: calc(100% - var(--places-offset));
+    }
+    .places.collapsed .places-head {
+        flex-wrap: wrap;
+        justify-content: center;
+    }
+    .places-toggle:focus-visible,
+    .places-back:focus-visible {
+        outline: 2px solid #ddd6fe;
+    }
+    :global([dir="rtl"]) .places-edit :global(svg:last-child) {
+        transform: scaleX(-1);
+    }
+    .places .places-toggle,
+    .places .places-back {
+        height: 40px;
+        gap: 4px;
+        padding: 0 10px;
+        font-weight: 600;
+    }
+    .places .places-toggle {
+        color: #ddd6fe;
+    }
+    .places .places-back {
+        background: transparent;
+        box-shadow: none;
+    }
+    .places [hidden],
     .places.gone {
         display: none;
     }
@@ -472,7 +553,7 @@
         font-size: 12px;
     }
     .group-chev {
-        margin-left: auto;
+        margin-inline-start: auto;
         display: grid;
         transition: transform 150ms ease;
     }

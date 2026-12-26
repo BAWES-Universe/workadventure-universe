@@ -786,7 +786,7 @@
             if (isAuthError) {
                 error = (e as Error).message;
             } else {
-                error = e instanceof Error ? e.message : "Failed to save bot";
+                error = e instanceof Error ? e.message : "Failed to save Brick";
             }
         } finally {
             isLoading = false;
@@ -828,7 +828,7 @@
             if (isAuthError) {
                 error = (e as Error).message;
             } else {
-                error = e instanceof Error ? e.message : "Failed to delete bot";
+                error = e instanceof Error ? e.message : "Failed to delete Brick";
             }
         } finally {
             isLoading = false;
@@ -959,7 +959,7 @@
             ? {
                   onBack: () => (usageScreen = null),
                   label: $LL.mapEditor.edit.bots.page.companion.back({ name: selectedBot.name ?? "" }),
-                  title: usageScreenTitle(usageScreen, selectedBot.name || "Bot"),
+                  title: usageScreenTitle(usageScreen, selectedBot.name || "Brick"),
                   subtitle: usageScreenSubtitle(usageScreen, $botUsageStore, selectedBot.id),
               }
             : currentMode === "detail" && selectedBot && toolsScreen
@@ -1113,7 +1113,7 @@
         <div class="flex items-center justify-center h-full">
             <div class="text-center">
                 <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-white mx-auto mb-2" />
-                <p class="text-white/70 text-sm">Loading bots...</p>
+                <p class="text-white/70 text-sm">Loading Bricks...</p>
             </div>
         </div>
     {:else if currentMode === "list" || currentMode === "placing"}
@@ -1149,7 +1149,7 @@
             />
         {:else}
             <div class="flex items-center justify-center h-full text-white/60">
-                <p>No bot selected</p>
+                <p>No Brick selected</p>
             </div>
         {/if}
     {/if}

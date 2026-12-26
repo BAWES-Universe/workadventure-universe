@@ -17,6 +17,6 @@
     <div
         class="bg-contrast/90 backdrop-blur-xl text-white tooltip absolute text-nowrap p-2 invisible opacity-0 transition-all peer-hover:visible peer-hover:opacity-100 rounded top-1/2 -translate-y-1/2 right-[130%]"
     >
-        Bot Editor
+        Brick Editor
     </div>
 </div>

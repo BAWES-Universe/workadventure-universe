@@ -30,7 +30,7 @@
             const titleAttr = title ? `title="${title}"` : "";
             // A picture inside a link is already drawn as a link: keep only its words, so links never nest
             const words = brick ? text.replace(/<\/?a\b[^>]*>/gi, "") : text;
-            return `<a href="${href}" target="_blank" rel="noopener noreferrer" ${titleAttr} style="color: white;">${words}</a>`;
+            return `<a href="${href}" target="_blank" rel="noopener noreferrer" ${titleAttr}>${words}</a>`;
         };
         // A picture a Brick writes is a link to it, never a request for it
         if (brick) renderer.image = brickImageLink;
@@ -141,7 +141,7 @@
     bind:this={bubble}
 >
     <!-- One box around the text, so its first and last block can drop the browser's outer margins. -->
-    <div class="message-body">{@html brick ? sanitizeBrickHTML(html) : sanitizeHTML(html)}</div>
+    <div class="message-body">{@html sanitizeHTML(brick ? sanitizeBrickHTML(html) : html)}</div>
     <style>
         /* A message of several paragraphs (or one starting with a list) kept 14px above its first line. */
         .message-body > :first-child {
@@ -159,6 +159,12 @@
         }
         .message-bubble p:last-of-type {
             margin: 0;
+        }
+        /* Links are white. */
+        .message-bubble a,
+        .message-bubble a:visited,
+        .message-bubble a:hover {
+            color: white;
         }
         .message-bubble a {
             text-decoration: underline;
