@@ -623,7 +623,7 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         expect(admin.startComputerJob.mock.calls[0][2]).not.toHaveProperty('continuesJobId');
     });
 
-    it.each([['people', true], ['people-echo', true], [true, false]] as const)(
+    it.each([['people', true], [true, false]] as const)(
         'takes a yes to an offer in a reply marked %s: %s (only a file review\'s words offer nothing)',
         (fromReview, offers) => {
             const line = { sender: 'bot' as const, message: 'Want me to start a new job to get the Lagoon links?', timestamp: toldAt + 1, fromReview };

@@ -956,7 +956,7 @@ export class PersistentMemory extends ConversationMemory {
         learn = true,
         arrived?: { heard: Heard | undefined },
         /** The line was made from a file review's notes: kept marked, so a later reply that reads it from the history is held to the same check. */
-        fromReview: boolean | PeopleMark | { people: string[] } = false
+        fromReview: boolean | PeopleMark = false
     ): void {
         // Get state before update
         const memory = this.getOrCreateMemory(botId, playerId);

@@ -1014,7 +1014,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 { matrixUserId: person.matrixUserId, uuid: person.uuid, name: person.name ?? null, isGuest: person.isGuest ?? false },
                 note,
                 [],
-                { roomId, note: true, ...(outcome.namesFile ? { namesFile: true } : {}), ...(outcome.theirsOnly ? { theirsOnly: true, ...(outcome.about ? { about: outcome.about } : {}) } : {}) }
+                { roomId, onlyThem: () => this.stillTheirs(roomId, botUserId, person.matrixUserId!), note: true, ...(outcome.namesFile ? { namesFile: true } : {}), ...(outcome.theirsOnly ? { theirsOnly: true } : {}) }
             );
             if (reply?.text && !reply.failed) {
                 // The reply was written from a card title that names the person's file: asked again right before it goes (the check before it was written is not enough, someone may have joined while it was)
@@ -2944,6 +2944,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             paidBegun = true;
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
+                onlyThem: () => this.stillTheirs(event.room_id, botUserId, person.matrixUserId),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
                 // resting Brick that had none (`universe_no_ts`), has none: no clock (this try's, the inbox's arrival) may stand in for it, so a redelivery can never gain new spending permission

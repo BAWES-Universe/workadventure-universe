@@ -21,7 +21,7 @@ import { AdminApiService } from '../server/AdminApiService';
 import { MEET_OUTCOME_ELSEWHERE_LINE } from '../mcp/ToolApprovals';
 import { MEET_KEY, PEOPLE_KEY, MatrixDmBridge, SOMEONE_JOINED_PEOPLE_LINE } from '../matrix/MatrixDmBridge';
 import { DmReplyService } from '../server/DmReplyService';
-import { ConversationMemory, namesSaid } from '../memory/ConversationMemory';
+import { ConversationMemory } from '../memory/ConversationMemory';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 
 const request = axios.request as unknown as ReturnType<typeof vi.fn>;
@@ -448,6 +448,7 @@ describe('how long a reply stays theirs alone after a lookup', () => {
     function talk(memory: ConversationMemory) {
         let looks = false;
         let answer: string | undefined;
+        let read = '';
         const service = Object.create(DmReplyService.prototype) as any;
         Object.assign(service, {
             queues: new Map(),
@@ -459,8 +460,10 @@ describe('how long a reply stays theirs alone after a lookup', () => {
             getBotConfig: async () => ({ botId: BRICK, name: 'Brick', aiProviderRef: 'p', roomUrl: '' }),
             shouldShowToolCalls: async () => false,
             aiService: {
-                generateBotResponseStream: async function* () {
-                    if (looks) yield { content: '', done: false, usedPeople: true, peopleNames: ['Lina Haddad'] };
+                generateBotResponseStream: async function* (...args: unknown[]) {
+                    // The history the model is given
+                    read = String(args.find((arg) => typeof arg === 'string' && arg.includes('Recent conversation:')) ?? '');
+                    if (looks) yield { content: '', done: false, usedPeople: true };
                     yield { content: answer ?? `Answer ${Math.random()}`, done: true };
                 },
                 botLimitsFor: () => ({ fileTextChars: 2_000_000 }),
@@ -471,58 +474,44 @@ describe('how long a reply stays theirs alone after a lookup', () => {
             conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
             collectImageUrls: async () => [],
         });
-        return async (text: string, hooks: { lookUp?: boolean; theirsOnly?: boolean; answer?: string } = {}) => {
+        return async (text: string, hooks: { lookUp?: boolean; theirsOnly?: boolean; answer?: string; othersHere?: boolean } = {}) => {
             looks = hooks.lookUp === true;
             answer = hooks.answer;
-            const reply = await service.reply(BRICK, person, text, [], { roomId: ROOM, ...(hooks.theirsOnly ? { note: true, theirsOnly: true } : {}) });
+            const reply = await service.reply(BRICK, person, text, [], {
+                roomId: ROOM,
+                onlyThem: () => hooks.othersHere !== true,
+                ...(hooks.theirsOnly ? { note: true, theirsOnly: true } : {}),
+            });
             reply.keep?.('$evt');
             const history = memory.getMemory(BRICK, service.playerIdFor(ADAM))!.conversationHistory;
-            return { checked: reply.usedPeople === true, history };
+            return { checked: reply.usedPeople === true, history, read };
         };
     }
 
-    it('marks an echo once, and the mark ends when the lookup and its echoes have left the history', async () => {
+    it('marks every reply that could repeat a lookup, however it spells the name and however long the chat', async () => {
         const say = talk(new ConversationMemory());
-        const first = await say("who's Lina?", { lookUp: true });
-        expect(first.checked).toBe(true);
-        expect(first.history.at(-1)!.fromReview).toBe('people');
-        const second = await say('and what else?');
-        expect(second.checked).toBe(true);
-        expect(second.history.at(-1)!.fromReview).toBe('people-echo');
-        // The lookup's own line ages out: the echo is still checked, and marks nothing new
-        second.history.splice(second.history.findIndex((line) => line.fromReview === 'people'), 1);
-        const third = await say('the weather?');
-        expect(third.checked).toBe(true);
-        expect(third.history.at(-1)!.fromReview).toBeUndefined();
-        third.history.splice(third.history.findIndex((line) => line.fromReview === 'people-echo'), 1);
-        const fourth = await say('thanks');
-        expect(fourth.checked).toBe(false);
-    });
-
-    it('stays theirs alone for as long as the Brick keeps saying the name, past the lookup line itself', async () => {
-        const say = talk(new ConversationMemory());
-        await say("who's Lina?", { lookUp: true });
-        for (let turn = 0; turn < 80; turn++) {
-            const again = await say('and?', { answer: `As I said, Lina plays chess. ${turn}` });
+        await say("who's Lina?", { lookUp: true, answer: 'Lina Haddad plays chess.' });
+        for (const answer of ['lina likes it', 'Ms Haddad does', 'لينا تلعب', 'She plays chess', ...Array.from({ length: 80 }, (_, turn) => `More ${turn}`)]) {
+            const again = await say('and?', { answer });
             expect(again.checked).toBe(true);
-            expect(again.history.at(-1)).toMatchObject({ fromReview: 'people', people: ['Lina Haddad'] });
+            expect(again.history.at(-1)!.fromReview).toBe('people');
         }
-        // Once the name is no longer said, the mark ends as the lines that hold it leave the history
-        let last = await say('thanks', { answer: 'You are welcome.' });
-        expect(last.history.at(-1)!.fromReview).toBe('people-echo');
-        for (let turn = 0; turn < 60; turn++) last = await say('the weather?', { answer: 'Sunny.' });
-        expect(last.checked).toBe(false);
-        expect(last.history.some((line) => line.fromReview !== undefined)).toBe(false);
     });
 
-    it('knows a name said again, and not the same word in small letters', () => {
-        expect(namesSaid('lina haddad is there', ['Lina Haddad'])).toEqual(['Lina Haddad']);
-        expect(namesSaid('Ask Lina.', ['Lina Haddad'])).toEqual(['Lina Haddad']);
-        expect(namesSaid('I will ask', ['Will Smith', 'Will'])).toEqual([]);
-        expect(namesSaid('Ask Will.', ['Will'])).toEqual(['Will']);
-        expect(namesSaid('Ask Khalid.', ['khalid'])).toEqual(['khalid']);
-        expect(namesSaid('Selina and Linas are others', ['Lina'])).toEqual([]);
-        expect(namesSaid('اسأل ولينا', ['لينا'])).toEqual(['لينا']);
+    it('reads none of it back while someone else is in the chat, and reads it again once they have gone', async () => {
+        const say = talk(new ConversationMemory());
+        await say("who's Lina?", { lookUp: true, answer: 'Lina Haddad plays chess.' });
+        await say('and?', { answer: 'She is often at the board.' });
+        const shared = await say('what did we say about the weather?', { othersHere: true, answer: 'It is sunny.' });
+        expect(shared.read).toContain('what did we say about the weather?');
+        expect(shared.read).not.toContain('Lina Haddad');
+        expect(shared.read).not.toContain('often at the board');
+        // Nothing to hold back, so it goes as any reply does, and is not marked
+        expect(shared.checked).toBe(false);
+        expect(shared.history.at(-1)!.fromReview).toBeUndefined();
+        const alone = await say('and Lina?');
+        expect(alone.read).toContain('often at the board');
+        expect(alone.checked).toBe(true);
     });
 
     it('keeps the note about a request to meet, and its answer, as theirs alone with no lookup in the history', async () => {
@@ -613,7 +602,7 @@ describe("in a Brick's chat", () => {
         await bridge.onEvent(invite());
         const stillTheirs = vi.spyOn(bridge as any, 'stillTheirs').mockReturnValue(false);
         await bridge.sayHowItEnded({ botId: BRICK, roomId: ROOM, title: 'Ask to meet Lina', state: 'done', theirsOnly: true, person: { uuid: 'uuid-adam', matrixUserId: ADAM } });
-        expect(deps.reply.mock.calls.at(-1)![4 as never]).toEqual({ roomId: ROOM, note: true, theirsOnly: true });
+        expect(deps.reply.mock.calls.at(-1)![4 as never]).toEqual({ roomId: ROOM, onlyThem: expect.any(Function), note: true, theirsOnly: true });
         expect(client.sendText.mock.calls).toEqual([[BRICK_USER, ROOM, MEET_OUTCOME_ELSEWHERE_LINE]]);
         stillTheirs.mockRestore();
     });

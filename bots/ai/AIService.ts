@@ -214,7 +214,7 @@ import {
 import { brickFollowUpRules } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
-import { FIND_PERSON_TOOL, PROPOSE_MEET_TOOL, formatPeopleResult, isPeopleTool, peopleNamesIn, peopleToolDefinitions, runFindPerson, runProposeMeet, tappedMeetWords } from './PeopleTools';
+import { FIND_PERSON_TOOL, PROPOSE_MEET_TOOL, formatPeopleResult, isPeopleTool, peopleToolDefinitions, runFindPerson, runProposeMeet, tappedMeetWords } from './PeopleTools';
 import { ASK_TO_MEET_TOOL, askToMeetEntry, askToMeetVerdict } from '../mcp/PeopleCard';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
@@ -2997,7 +2997,7 @@ export class AIService {
                             }
                             // What a people lookup said is the person's own (who they asked, who asked them): the words are checked the same way
                             if (channel === 'dm' && toolResults.some((tr) => isPeopleTool(tr.name))) {
-                                yield { content: '', done: false, usedPeople: true, peopleNames: peopleNamesIn(pendingToolCalls, toolResults) };
+                                yield { content: '', done: false, usedPeople: true };
                             }
                             const sharedLine = sharedLineOf(toolResults) || (readForTheGroup && this.someoneCameSince(botClient, spaceName, playerId, present) ? SOMEONE_CAME_READING : '');
                             const sharedLineIds = sharedLineIdsOf(toolResults);

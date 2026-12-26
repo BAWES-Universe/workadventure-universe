@@ -17,7 +17,7 @@ import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionPar
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
-import { namesSaid, type ConversationMessage, type PendingMedia } from '../memory/ConversationMemory';
+import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
 import { ReplySteps, type StepsField } from '../ai/ToolSteps';
 import type { ReplyLimitReached } from '../ai/types';
@@ -151,6 +151,8 @@ export interface DmReplyHooks {
     note?: boolean;
     /** The line is about the person's own file (a file card's result names it): the reply, and the history that keeps it, are held to the same room check as one made from a file review's notes. */
     namesFile?: boolean;
+    /** Whether the chat still holds only the person and the bot, asked as the reply's history is read. */
+    onlyThem?: () => boolean;
     /** The App the person just connected from a Brick's card (game #2001): the reply's steps line starts with "Connected {name}". */
     connectedApp?: { app: string; name: string };
     /** The person tapped this starter under a Brick's hello (#1995): the message is the starter's own words. */
@@ -164,8 +166,6 @@ export interface DmReplyHooks {
     newJobAsked?: { title: string };
     /** This answer is for this person alone (a "friend request sent" follow-up): it is never answered together with other words. */
     theirsOnly?: boolean;
-    /** With `theirsOnly`: who the follow-up is about. */
-    about?: string;
     /** The person tapped "Ask to meet" under a profile, or saved new words on the send card: who is meant, and their own words. */
     meet?: MeetTap;
 }
@@ -605,7 +605,7 @@ export class DmReplyService extends BaseBehavior {
             const keep = () => {
                 if (said) return;
                 said = true;
-                memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME, true, undefined, { people: hooks.meet ? [hooks.meet.name] : [] });
+                memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME, true, undefined, 'people');
             };
             const keepWarning = (line: string, eventId?: string) => {
                 if (!eventId || said) return;
@@ -688,7 +688,7 @@ export class DmReplyService extends BaseBehavior {
             // A forwarded message's words are somebody else's: they stay in the history (the Brick reads them as material) but nothing is learned about the person from them, only from what they wrote themselves
             const own = withoutForwardedMaterial(text);
             // `theirsOnly`: the line names who they asked to meet, so it is kept as a lookup's words are
-            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text, undefined, hooks.namesFile === true || (hooks.theirsOnly ? { people: hooks.about ? [hooks.about] : [] } : false));
+            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text, undefined, hooks.namesFile === true || (hooks.theirsOnly ? 'people' : false));
             if (!hooks.note && own !== '') memory.extractPersonalInfo(botId, playerId, own, DM_SPACE_NAME);
             noted?.keep();
         }
@@ -723,7 +723,9 @@ export class DmReplyService extends BaseBehavior {
             else delete turnMemory.meet;
         }
 
-        const context = memory.getConversationContext(botId, playerId);
+        // Someone else is in this chat: the reply is built without anything that came from a people lookup, so it has nothing of it to repeat
+        const othersHere = hooks.onlyThem?.() === false;
+        const context = memory.getConversationContext(botId, playerId, 'all', othersHere);
         const peopleInRoom = this.peopleInRoom(botId);
         const startTime = Date.now();
         let fullMessage = '';
@@ -737,10 +739,7 @@ export class DmReplyService extends BaseBehavior {
         let usedReviewNotes = hooks.namesFile === true || memory.holdsReviewWords?.(botId, playerId) === true;
         // This reply's own lookup (or a note that names who), as against one it only reads back from the history
         let lookedUp = hooks.theirsOnly === true;
-        const namedNow: string[] = hooks.theirsOnly && hooks.about ? [hooks.about] : [];
-        const namesHeld = memory.peopleNamesHeld?.(botId, playerId) ?? [];
-        const readsPeople = memory.holdsPeopleWords?.(botId, playerId) === true;
-        const readsLookup = memory.holdsPeopleLookup?.(botId, playerId) === true;
+        const readsPeople = !othersHere && memory.holdsPeopleWords?.(botId, playerId) === true;
         const forThemOnly = () => usedReviewNotes || lookedUp || readsPeople;
         let toolSignInDelivery: ToolSignInDelivery | undefined;
         let githubAccess: GitHubAccessCard | undefined;
@@ -814,7 +813,6 @@ export class DmReplyService extends BaseBehavior {
                 }
                 if (chunk.usedPeople) {
                     lookedUp = true;
-                    namedNow.push(...(chunk.peopleNames ?? []));
                     continue;
                 }
                 if (chunk.githubAccess) {
@@ -942,7 +940,6 @@ export class DmReplyService extends BaseBehavior {
                 // Notes of a file review read only by the retry count too: the first try's flag and the retry's are one
                 usedReviewNotes = usedReviewNotes || regenerated.usedReviewNotes === true;
                 lookedUp = lookedUp || regenerated.usedPeople === true;
-                namedNow.push(...(regenerated.peopleNames ?? []));
             }
 
             // The bot marks a reply that answers where it is: the person asked, so it always gets the card. Read from the
@@ -968,10 +965,7 @@ export class DmReplyService extends BaseBehavior {
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
-            // A reply that says a looked-up name again is marked as the lookup was, for as long as it is read; one that only read it back is an echo
-            const repeated = namesSaid(replyText, namesHeld);
-            const mark = lookedUp || repeated.length ? { people: [...new Set([...namedNow, ...repeated])] } : readsLookup ? 'people-echo' : false;
-            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes || mark);
+            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes || (lookedUp || readsPeople ? 'people' : false));
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed

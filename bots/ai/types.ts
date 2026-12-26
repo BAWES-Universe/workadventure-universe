@@ -170,8 +170,6 @@ export interface AIStreamChunk {
     usedReviewNotes?: boolean;
     /** The reply holds what a people lookup told this person (who they asked, who asked them): for them alone. */
     usedPeople?: boolean;
-    /** With `usedPeople`: who was looked up, by name. */
-    peopleNames?: string[];
     /** A direct message's GitHub card for the Brick's owner (GitHub said no, permission card 7 Dec 2026): sent after the reply. */
     githubAccess?: import('../mcp/GitHubAccessCard').GitHubAccessCard;
     /**

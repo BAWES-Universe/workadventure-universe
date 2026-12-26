@@ -167,23 +167,6 @@ function described(person: FoundPerson): Record<string, unknown> {
     };
 }
 
-/** Who the people calls of a round were about: the names asked for and the names found. */
-export function peopleNamesIn(calls: Array<{ name: string; arguments?: unknown }>, results: Array<{ name: string; result?: unknown }>): string[] {
-    const names: unknown[] = [];
-    for (const call of calls.filter((one) => isPeopleTool(one.name))) {
-        try {
-            names.push((typeof call.arguments === 'string' ? (JSON.parse(call.arguments) as { name?: unknown }) : (call.arguments as { name?: unknown } | undefined))?.name);
-        } catch {
-            // Arguments cut short name nobody
-        }
-    }
-    for (const { result } of results.filter((one) => isPeopleTool(one.name))) {
-        const people = (result as { people?: unknown } | undefined)?.people;
-        if (Array.isArray(people)) names.push(...people.map((person) => (person as { name?: unknown } | null)?.name));
-    }
-    return [...new Set(names.flatMap((name) => nameOf(name) ?? []))];
-}
-
 export async function runFindPerson(args: Record<string, unknown>, context: FindContext): Promise<Record<string, unknown>> {
     const name = nameOf(args.name);
     if (!name) return { error: 'Give the name to look up (2 characters or more).' };
