@@ -1,5 +1,6 @@
 <script lang="ts">
     import { readable, type Readable } from "svelte/store";
+    import EmojiWords from "../../../../Components/EmojiPicker/EmojiWords.svelte";
     import { getAttachmentOpenUrl, isSvgAttachmentUrl } from "../../../../Utils/AttachmentUrls";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import LL from "../../../../../i18n/i18n-svelte";
@@ -472,7 +473,9 @@
 
     <!-- Caption/text below gallery -->
     {#if $content.body && $content.body.trim()}
-        <div dir="auto" class="px-2 py-1 text-sm text-white/90">{$content.body}</div>
+        <div dir="auto" class="px-2 py-1 text-sm text-white/90">
+            <EmojiWords content={$content} words={$content.body} />
+        </div>
     {/if}
 </div>
 

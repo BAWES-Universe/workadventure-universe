@@ -8,6 +8,7 @@ import {
     universeEmojisByName,
 } from "../../../Components/EmojiPicker/customEmoji";
 import type { CustomEmoji } from "../../../Components/EmojiPicker/customEmoji";
+import { findEmojiNames } from "../../../../common/CustomEmoji";
 
 /** Which emoji of which universe each name in the message is, so that one removed later shows as its name there. */
 export const UNIVERSE_EMOJIS_KEY = "com.bawes.emojis";
@@ -22,17 +23,13 @@ export interface MessageEmoticon {
     url?: string;
 }
 
-const NAME = /:([a-z0-9_]{2,32}):/g;
-
 /** The universe's emojis that the words name. */
 export function universeEmojisIn(words: string): CustomEmoji[] {
     const byName = get(universeEmojisByName);
     const found = new Map<string, CustomEmoji>();
-    NAME.lastIndex = 0;
-    for (let match = NAME.exec(words); match; match = NAME.exec(words)) {
-        const emoji = byName.get(match[1]);
-        if (emoji) found.set(emoji.name, emoji);
-        else NAME.lastIndex = match.index + match[0].length - 1;
+    for (const { name } of findEmojiNames(words, (candidate) => byName.has(candidate))) {
+        const emoji = byName.get(name);
+        if (emoji) found.set(name, emoji);
     }
     return [...found.values()];
 }
@@ -94,12 +91,19 @@ export async function emoticonContent(
         })
     );
     if (pictures.size === 0) return undefined;
-    const formatted = words.replace(/\n/g, "<br>").replace(NAME, (typed, name: string) => {
-        const picture = pictures.get(name);
-        return picture
-            ? `<img data-mx-emoticon src="${picture.mxc}" alt="${typed}" title="${typed}" height="32">`
-            : typed;
-    });
+    const lines = words.replace(/\n/g, "<br>");
+    let formatted = "";
+    let kept = 0;
+    for (const { name, start, end } of findEmojiNames(lines, (candidate) => pictures.has(candidate))) {
+        const typed = lines.slice(start, end);
+        const mxc = pictures.get(name)?.mxc;
+        formatted += `${lines.slice(
+            kept,
+            start
+        )}<img data-mx-emoticon src="${mxc}" alt="${typed}" title="${typed}" height="32">`;
+        kept = end;
+    }
+    formatted += lines.slice(kept);
     return {
         format: "org.matrix.custom.html",
         formatted_body: formatted,
@@ -132,6 +136,8 @@ export function readEmoticons(content: Record<string, unknown>): Record<string, 
 /** Formatted words with each emoji picture back as its name, for where the formatted words are the words shown. */
 export function emoticonsAsNames(formatted: string): string {
     return formatted.replace(/<img\b[^>]*\bdata-mx-emoticon\b[^>]*>/gi, (picture) => {
-        return /\balt="(:?[a-z0-9_]{2,32}:?)"/.exec(picture)?.[1] ?? "";
+        // Another app may give the name without its colons
+        const name = /\balt=":?([a-z0-9_]{2,32}):?"/.exec(picture)?.[1];
+        return name ? `:${name}:` : "";
     });
 }

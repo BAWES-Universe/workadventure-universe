@@ -197,6 +197,15 @@ describe("EmojiPicker", () => {
             await vi.waitFor(() => expect(emojiButtons()[0].getAttribute("title")).toBe(":karak:"));
         });
 
+        it("opens on the list again after being left on the Add sheet", async () => {
+            await open();
+            byTestId("emojiAdd")!.click();
+            await vi.waitFor(() => expect(byTestId("addEmojiSheet")).not.toBeNull());
+            document.body.click();
+            await vi.waitFor(() => expect(byTestId("addEmojiSheet")).toBeNull());
+            expect(onClose).toHaveBeenCalled();
+        });
+
         it("offers to add one only to whoever may, and Escape leaves the sheet before the panel", async () => {
             universeEmojis.set({ ...universe, canAdd: false });
             await open();

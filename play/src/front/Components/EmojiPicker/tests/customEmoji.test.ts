@@ -9,6 +9,8 @@ import {
     universeEmojisByName,
 } from "../customEmoji";
 import { drawCustomEmojis } from "../customEmojiHtml";
+import EmojiWords from "../EmojiWords.svelte";
+import type { ChatMessageContent } from "../../../Chat/Connection/ChatConnection";
 import {
     emoticonContent,
     emoticonsAsNames,
@@ -104,6 +106,31 @@ describe("a universe's own emojis", () => {
             karak: { mxc: "mxc://matrix.test/abc", id: "e1", universeId: "u1" },
         });
         expect(emoticonsAsNames(String(content!.formatted_body))).toBe("tea :karak:<br>and :nope:");
+    });
+
+    it("take another app's emoji name without its colons, and names written back to back", async () => {
+        const bare = '<img data-mx-emoticon src="mxc://matrix.test/abc" alt="karak">';
+        expect(emoticonsAsNames(`tea ${bare}`)).toBe("tea :karak:");
+        const client = {
+            getHomeserverUrl: () => "http://matrix.test",
+            uploadContent: vi.fn(() => Promise.resolve({ content_uri: "mxc://matrix.test/abc" })),
+        };
+        const content = await emoticonContent(client as never, ":nope:karak:", universeEmojisIn(":nope:karak:"));
+        expect(content?.formatted_body).toMatch(/^:nope<img data-mx-emoticon [^>]*alt=":karak:"[^>]*>$/);
+    });
+
+    it("are drawn in the words under a file, and left as typed when they are not the universe's", () => {
+        const target = document.createElement("div");
+        const words = new EmojiWords({
+            target,
+            props: {
+                content: { body: "", universeEmoji: true } as ChatMessageContent,
+                words: "tea :karak: :nope:",
+            },
+        });
+        expect(target.textContent).toBe("tea  :nope:");
+        expect(target.querySelector("img")?.getAttribute("src")).toBe(KARAK.url);
+        words.$destroy();
     });
 
     it("take no picture from anywhere but the chat's server", () => {

@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { Readable } from "svelte/store";
+    import EmojiWords from "../../../../Components/EmojiPicker/EmojiWords.svelte";
     import { getAttachmentOpenUrl } from "../../../../Utils/AttachmentUrls";
     import { getMediaCaption, getSaveableFiles } from "../MessageActions/messageActions";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
@@ -59,7 +60,7 @@
 </a>
 
 {#if caption}
-    <div class="px-2 py-1 text-sm text-white/90">{caption}</div>
+    <div class="px-2 py-1 text-sm text-white/90"><EmojiWords content={$content} words={caption} /></div>
 {/if}
 
 <Lightbox

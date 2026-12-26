@@ -44,6 +44,7 @@ import type {
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
 import { emoticonContent, emoticonsAsNames, readEmoticons, universeEmojisIn } from "./MatrixEmoticons";
+import type { MessageEmoticon } from "./MatrixEmoticons";
 import { chatUserFactory } from "./MatrixChatUser";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
@@ -159,6 +160,7 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
                 !loading && ready.length === 0 && items.every((item) => item.content.mediaGone) ? true : undefined,
             // The send was a forward: its label and note are drawn over the gallery as over any forwarded message.
             forwarded: first.forwarded,
+            emoticons: first.emoticons,
         };
     }
     // A file that could not be fetched, beside files that could: it stays in the gallery as a line that says so
@@ -177,6 +179,7 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
         itemTypes: ready.map((item) => galleryItemType(item.type)),
         unavailable: unavailable.length > 0 ? unavailable : undefined,
         forwarded: first.forwarded,
+        emoticons: first.emoticons,
     };
 }
 
@@ -660,6 +663,8 @@ export class MatrixChatMessage implements ChatMessage {
         Object.assign(this, cards);
         this.content.set(this.getMessageContent());
         this.loadMediaUrl();
+        // Which emojis the message carries is only known now
+        if (this.isShown) this.loadEmoticons((change) => this.content.update(change));
         if (changed) this.onCardsChanged?.();
         if (this.groupTag === undefined && this.groupMembers === undefined) {
             this.groupTag = readMediaGroup(this.event.getOriginalContent());
@@ -722,11 +727,13 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     private emoticonHolds: MatrixMediaHold[] = [];
+    /** The custom emojis of the words shown now. */
+    private emoticons: Record<string, MessageEmoticon> | undefined;
 
     /** Fetches the pictures of the custom emojis the message carries, while it is shown. */
     private loadEmoticons(update: (change: (content: ChatMessageContent) => ChatMessageContent) => void) {
         this.releaseEmoticons();
-        for (const [name, emoticon] of Object.entries(this.readOwnEmoticons() ?? {})) {
+        for (const [name, emoticon] of Object.entries(this.emoticons ?? {})) {
             const hold = holdMatrixMedia(this.room.client, emoticon.mxc, "image/webp");
             this.emoticonHolds.push(hold);
             hold.url
@@ -752,8 +759,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** From the newest words: an edit's own emojis, never the ones of the words it replaced. */
     private readOwnEmoticons() {
         if (this.event.isDecryptionFailure() || this.event.isRedacted()) return undefined;
-        const edited = this.event.getUnsigned()["m.relations"]?.["m.replace"]?.content?.["m.new_content"];
-        return readEmoticons((edited ?? this.event.getOriginalContent()) as Record<string, unknown>);
+        return readEmoticons(this.newestEdit().content ?? this.event.getOriginalContent());
     }
 
     private releaseMedia() {
@@ -763,8 +769,8 @@ export class MatrixChatMessage implements ChatMessage {
 
     private getMessageContent(): ChatMessageContent {
         const read = this.readMessageContent();
-        const emoticons = this.readOwnEmoticons();
-        const content = emoticons ? { ...read, emoticons } : read;
+        this.emoticons = this.readOwnEmoticons();
+        const content = this.emoticons ? { ...read, emoticons: this.emoticons } : read;
         // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
         if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
         const original = this.event.getOriginalContent();
@@ -1196,7 +1202,9 @@ export class MatrixChatMessage implements ChatMessage {
         if (ask) this.ask.set(ask);
     }
 
-    public modifyContent(newContent: string) {
+    /** `edit` is the content of a live edit, which may carry custom emojis of its own. */
+    public modifyContent(newContent: string, edit?: Record<string, unknown>) {
+        this.emoticons = edit ? readEmoticons(edit) : undefined;
         this.content.set({
             body: newContent,
             // A live edit of a reply: Forward sends on its own words, as it does after a reload
@@ -1205,7 +1213,9 @@ export class MatrixChatMessage implements ChatMessage {
             urls: undefined,
             filename: undefined,
             fileNames: undefined,
+            ...(this.emoticons ? { emoticons: this.emoticons } : {}),
         });
+        if (this.isShown) this.loadEmoticons((change) => this.content.update(change));
         this.isModified.set(true);
     }
 
@@ -1213,9 +1223,16 @@ export class MatrixChatMessage implements ChatMessage {
      * The words of a file message are edited: its file stays as it is (an edit of a gallery's file must not make it, and with it every
      * other file of the gallery, load again).
      */
-    public modifyWords(newContent: string) {
+    public modifyWords(newContent: string, edit?: Record<string, unknown>) {
+        this.emoticons = edit ? readEmoticons(edit) : undefined;
         // A forwarded label is not kept: the edited event has none, as when the chat is opened again
-        this.content.update((content) => ({ ...content, body: newContent, forwarded: undefined }));
+        this.content.update((content) => ({
+            ...content,
+            body: newContent,
+            forwarded: undefined,
+            emoticons: this.emoticons,
+        }));
+        if (this.isShown) this.loadEmoticons((change) => this.content.update(change));
         this.isModified.set(true);
     }
 

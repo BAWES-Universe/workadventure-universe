@@ -11,3 +11,21 @@ export function customEmojiName(value: string): string | undefined {
 
 /** The largest picture sent to be made into an emoji; Orbit resizes it. */
 export const MAX_EMOJI_UPLOAD_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Where the words name an emoji that `known` accepts. A name that is not accepted gives up its closing colon, which
+ * may open the next one (":nope:tea:").
+ */
+export function findEmojiNames(
+    words: string,
+    known: (name: string) => boolean
+): { name: string; start: number; end: number }[] {
+    const name = /:([a-z0-9_]{2,32}):/g;
+    const found: { name: string; start: number; end: number }[] = [];
+    for (let match = name.exec(words); match; match = name.exec(words)) {
+        const end = match.index + match[0].length;
+        if (known(match[1])) found.push({ name: match[1], start: match.index, end });
+        else name.lastIndex = end - 1;
+    }
+    return found;
+}

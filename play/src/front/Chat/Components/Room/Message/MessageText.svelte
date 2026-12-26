@@ -10,8 +10,7 @@
     import { openChatLinkHere } from "../../../LinkPreview/openChatLinkHere";
     import { brickImageLink, sanitizeBrickHTML } from "../../../Bots/BrickText";
     import { universeEmojis } from "../../../../Components/EmojiPicker/customEmoji";
-    import type { UniverseEmojis } from "../../../../Components/EmojiPicker/customEmoji";
-    import { drawCustomEmojis } from "../../../../Components/EmojiPicker/customEmojiHtml";
+    import { drawCustomEmojis, emojiPictureFor } from "../../../../Components/EmojiPicker/customEmojiHtml";
     import { sanitizeHTML } from "./WA-HTML-Sanitizer";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
     export let content: Readable<ChatMessageContent>;
@@ -107,26 +106,9 @@
             });
     }
 
-    // The picture a ":name:" is drawn with. Nearby, the universe's emoji of that name. A Matrix message says which
-    // emoji it meant: from this universe it is drawn while it still exists (removed, it reads as its name); from
-    // another it is drawn from the copy on the chat's server.
-    function pictureFor(message: ChatMessageContent, universe: UniverseEmojis | undefined) {
-        return (name: string): string | undefined => {
-            const carried = message.emoticons?.[name];
-            if (carried) {
-                if (carried.universeId && carried.universeId === universe?.universeId) {
-                    return universe.emojis.find((emoji) => emoji.id === carried.id)?.url;
-                }
-                return carried.url;
-            }
-            if (!message.universeEmoji) return undefined;
-            return universe?.emojis.find((emoji) => emoji.name === name)?.url;
-        };
-    }
-
     $: shown = drawCustomEmojis(
         sanitizeHTML(brick ? sanitizeBrickHTML(html) : html),
-        pictureFor($content, $universeEmojis)
+        emojiPictureFor($content, $universeEmojis)
     );
     // A picture drawn once the list arrives can make the message taller
     $: if (shown.includes('class="custom-emoji"')) tick().then(bodyUpdated).catch(console.error);

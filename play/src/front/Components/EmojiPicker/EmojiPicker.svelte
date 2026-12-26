@@ -295,6 +295,8 @@
     }
 
     function close(event?: Event) {
+        // Opened again, the panel starts on its list
+        adding = false;
         if (!isShown()) return;
         emoteMenuStore.closeEmoteMenu();
         onClose(event);

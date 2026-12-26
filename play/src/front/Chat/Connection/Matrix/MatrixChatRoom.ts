@@ -861,8 +861,8 @@ export class MatrixChatRoom
                 const edited = this.messages.get(event_id) ?? this.mediaGroups.find(event_id);
                 // The words of a file message (a gallery, one of its files, a file held for one) change; the file itself stays
                 if (edited && ["image", "file", "audio", "video", "gallery"].includes(edited.type))
-                    edited.modifyWords(newBody);
-                else edited?.modifyContent(newBody);
+                    edited.modifyWords(newBody, newContent);
+                else edited?.modifyContent(newBody, newContent);
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);
@@ -871,7 +871,7 @@ export class MatrixChatRoom
                 const heard = notice ? readNoteTranscript(event.getSender(), newContent) : undefined;
                 if (heard && event.getSender() === notice?.sender?.chatId) this.applyTranscript(heard);
                 // A pinned message loaded on its own, outside the loaded conversation, gets the edit too.
-                this.detachedMessages.get(event_id)?.modifyContent(newBody);
+                this.detachedMessages.get(event_id)?.modifyContent(newBody, newContent);
             }
         }
     }
@@ -1694,6 +1694,11 @@ export class MatrixChatRoom
             content.body = caption;
             content.formatted_body = caption;
             Object.assign(content, { filename: file.name });
+        }
+        // Words under a file name the universe's emojis like any others; a voice message has no written words
+        const emojis = caption !== undefined && !voice ? universeEmojisIn(caption) : [];
+        if (caption !== undefined && emojis.length > 0) {
+            Object.assign(content, await emoticonContent(this.matrixRoom.client, caption, emojis));
         }
         if (voice) {
             // What Element X and Element Web write for a voice message (MSC3245 flag, MSC1767 length and shape). A caption (a forward's note) stays the body.
