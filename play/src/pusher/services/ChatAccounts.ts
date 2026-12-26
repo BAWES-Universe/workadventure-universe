@@ -38,6 +38,8 @@ interface Account {
 interface Room {
     id: string;
     localMembers: number;
+    /** From this server and others. */
+    members: number;
     name: string;
     encrypted: boolean;
 }
@@ -152,15 +154,17 @@ export class ChatAccounts {
     }
 
     /** `guard`: given when this is one server's turn at a removal that another may take over. */
-    async remove(person: ChatPerson, erase: boolean, guard?: RemovalGuard): Promise<void> {
+    async remove(person: ChatPerson, erase: boolean, guard?: RemovalGuard): Promise<RemovalLeft> {
         const mine = guard ? this.fenced(guard) : this;
         const { accounts, byAddressOnly } = await mine.accountsOf(person);
+        let roomsLeft = 0;
         for (const account of accounts) {
-            if (!account.deactivated) await mine.close(account.name, erase, guard);
+            if (!account.deactivated) roomsLeft += await mine.close(account.name, erase, guard);
             await mine.unlink(account);
         }
         // Theirs are closed, but it is not done while an account is left that may be theirs
         if (byAddressOnly) throw new NotTheirChatAccount();
+        return { roomsLeft };
     }
 
     /** Locks an account a removal had to unlock, unless it is closed or gone. */
@@ -356,7 +360,8 @@ export class ChatAccounts {
         await this.expect("put", `_synapse/admin/v2/users/${encode(userId)}`, { locked });
     }
 
-    private async close(userId: string, erase: boolean, guard?: RemovalGuard): Promise<void> {
+    /** How many rooms still show their name or picture somewhere: nobody could take those lines back. */
+    private async close(userId: string, erase: boolean, guard?: RemovalGuard): Promise<number> {
         await this.setLocked(userId, true);
         const failed = erase ? await this.redactEverything(userId) : 0;
 
@@ -369,6 +374,7 @@ export class ChatAccounts {
         // A locked account cannot act, and the last steps are taken as the account itself. Whatever fails from here, the
         // closing included, locks it again. That it has to be is noted first, so it is done even if this server stops here
         await guard?.owe(userId);
+        let roomsLeft = 0;
         try {
             await this.setLocked(userId, false);
             await this.expect("post", `_synapse/admin/v1/users/${encode(userId)}/override_ratelimit`, {
@@ -387,7 +393,7 @@ export class ChatAccounts {
                 const path = `_matrix/client/v3/profile/${encode(userId)}`;
                 await this.expect("put", `${path}/displayname`, { displayname: "" }, token);
                 await this.expect("put", `${path}/avatar_url`, { avatar_url: "" }, token);
-                await this.sweep(userId, token, erase, pictures);
+                roomsLeft = await this.sweep(userId, token, erase, pictures);
                 await this.removeFiles(userId, erase, pictures);
             } finally {
                 await this.call("post", "_matrix/client/v3/logout", {}, token);
@@ -405,6 +411,7 @@ export class ChatAccounts {
             throw error;
         }
         await guard?.paid(userId);
+        return roomsLeft;
     }
 
     private async rooms(): Promise<Room[]> {
@@ -419,6 +426,7 @@ export class ChatAccounts {
                 rooms.push({
                     id: String(room.room_id),
                     localMembers: Number(room.joined_local_members),
+                    members: Number(room.joined_members),
                     name: typeof room.name === "string" ? room.name : "",
                     encrypted: typeof room.encryption === "string",
                 });
@@ -457,7 +465,7 @@ export class ChatAccounts {
      * were put out of, one where they may only read) somebody running the room does, so nobody sees them come and go. Only in a
      * room nobody runs do they go back in for a moment.
      */
-    private async sweep(userId: string, token: string, erase: boolean, pictures: Set<string>): Promise<void> {
+    private async sweep(userId: string, token: string, erase: boolean, pictures: Set<string>): Promise<number> {
         const own = await this.expect("get", "_matrix/client/v3/joined_rooms", undefined, token);
         const stillIn = new Set(list(own.joined_rooms));
         let unreachable = 0;
@@ -465,8 +473,12 @@ export class ChatAccounts {
         for (const room of await this.rooms()) {
             let events = await this.leftovers(room.id, userId, erase, pictures);
             if (events.length > 0 && stillIn.has(room.id)) events = await this.redact(room.id, events, token);
-            // Nobody left to see it
-            if (events.length === 0 || (room.localMembers === 0 && !stillIn.has(room.id))) continue;
+            if (events.length === 0) continue;
+            if (room.localMembers === 0 && !stillIn.has(room.id)) {
+                // No account here is in it, so nobody here can take the lines back. People from another server still see them
+                if (room.members > 0) unreachable += 1;
+                continue;
+            }
 
             events = await this.redactAsRunner(room.id, userId, events);
             if (events.length > 0 && !stillIn.has(room.id) && (await this.comeBack(room.id, userId, token))) {
@@ -483,6 +495,7 @@ export class ChatAccounts {
                 `Closing a chat account: their name could not be taken off some lines in ${unreachable} room(s)`
             );
         }
+        return unreachable;
     }
 
     /** Takes lines back as somebody who runs the room: the server's own admin first. Gives back what is left. */
@@ -682,6 +695,13 @@ export interface JobRecord {
     epoch?: number;
     /** Accounts that were unlocked for the last steps and are not yet known to be locked or closed again. */
     relock?: string[];
+    /** Said with "done": rooms that still show their name or picture somewhere. */
+    roomsLeft?: number;
+}
+
+/** What a removal could not do, though it is finished. */
+export interface RemovalLeft {
+    roomsLeft: number;
 }
 
 export interface JobRecords {
@@ -806,6 +826,9 @@ const pause = (ms: number) =>
         setTimeout(resolve, ms);
     });
 
+/** The work of one job. */
+export type RemovalWork = (guard: RemovalGuard) => Promise<RemovalLeft | void>;
+
 /**
  * Closing an account can take minutes, longer than a request should wait: it runs here, and Orbit asks again until it is
  * done. The next ask may reach another game server, so where the job stands is kept where they all see it: one of them
@@ -835,7 +858,7 @@ export class ChatAccountJobs {
     ) {}
 
     /** `work` is given what keeps a server that another has taken over from changing anything. */
-    async ask(key: string, work: (guard: RemovalGuard) => Promise<void>): Promise<"working" | "done"> {
+    async ask(key: string, work: RemovalWork): Promise<"working" | "done" | RemovalLeft> {
         if (this.running.has(key)) return "working";
         const asked = this.options.now();
         let job = await this.records.read(key);
@@ -844,10 +867,14 @@ export class ChatAccountJobs {
         if (unnoted && job?.owner === this.owner) job = unnoted;
         else this.unnoted.delete(key);
         if (job?.state === "done" || job?.state === "failed") {
+            // A server that stopped may have left an account to lock again: nothing is said before that was tried
+            const left: Turn = { epoch: job.epoch ?? 0, owed: new Set(job.relock) };
+            await this.lockOwed(key, left);
             // What outlives the answer: how many turns there have been, and any lock still owed
-            await this.records.write(key, this.carried(job));
+            const relock = left.owed.size > 0 ? [...left.owed] : undefined;
+            await this.records.write(key, this.carried({ ...job, relock }));
             this.unnoted.delete(key);
-            if (job.state === "done") return "done";
+            if (job.state === "done") return job.roomsLeft ? { roomsLeft: job.roomsLeft } : "done";
             if (job.notTheirs) throw new NotTheirChatAccount();
             throw new Error(job.error ?? "Unknown failure");
         }
@@ -975,7 +1002,7 @@ export class ChatAccountJobs {
         timer.unref?.();
     }
 
-    private async run(key: string, turn: Turn, work: (guard: RemovalGuard) => Promise<void>): Promise<void> {
+    private async run(key: string, turn: Turn, work: RemovalWork): Promise<void> {
         try {
             if (this.options.settleMs > 0) {
                 await pause(this.options.settleMs);
@@ -987,7 +1014,7 @@ export class ChatAccountJobs {
         }
     }
 
-    private async doAndNote(key: string, turn: Turn, work: (guard: RemovalGuard) => Promise<void>): Promise<void> {
+    private async doAndNote(key: string, turn: Turn, work: RemovalWork): Promise<void> {
         // One after another, so an earlier one never lands on a later one. Taken over by another server, it is theirs to note
         let beating: Promise<unknown> = Promise.resolve();
         const noteIfMine = async (job: JobRecord): Promise<boolean> => {
@@ -1026,15 +1053,19 @@ export class ChatAccountJobs {
         // Owed from a server that stopped half way
         await this.lockOwed(key, turn);
         let failure: { error: unknown } | undefined;
+        let roomsLeft = 0;
         try {
-            await work(guard);
+            const result = await work(guard);
+            if (result) roomsLeft = result.roomsLeft;
         } catch (error) {
             failure = { error: error ?? "Unknown failure" };
         } finally {
             clearInterval(beat);
         }
         await this.lockOwed(key, turn);
-        const ended = failure ? this.note("failed", turn, failure.error) : this.note("done", turn);
+        const ended: JobRecord = failure
+            ? this.note("failed", turn, failure.error)
+            : { ...this.note("done", turn), ...(roomsLeft > 0 ? { roomsLeft } : {}) };
         // A beat on its way must not land on top of the end
         await beating;
         this.lockLater(key, turn);

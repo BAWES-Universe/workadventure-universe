@@ -501,7 +501,8 @@ export class AdminController extends BaseHttpController {
                         JSON.stringify([action, person.subject, person.createdBefore ?? null]),
                         (guard) => accounts.remove(person, action === "erase", guard)
                     );
-                    res.json({ state });
+                    // Done, and what could not be done with it: Orbit keeps a note of that
+                    res.json(typeof state === "string" ? { state } : { state: "done", ...state });
                 }
             } catch (error) {
                 this.chatAccountFailed(res, action, error);

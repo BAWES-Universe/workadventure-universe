@@ -13,7 +13,13 @@ function chatServer(users: Record<string, Record<string, unknown>>) {
     const calls: { method: string; path: string; body?: unknown; token?: string }[] = [];
     const rooms: Record<
         string,
-        { members: string[]; events: Record<string, unknown>[]; openToAll?: boolean; runners?: string[] }
+        {
+            members: string[];
+            events: Record<string, unknown>[];
+            openToAll?: boolean;
+            runners?: string[];
+            elsewhere?: number;
+        }
     > = {};
     const joined = new Map<string, Set<string>>();
     /** Parts of paths this chat server answers with a fault. */
@@ -58,6 +64,7 @@ function chatServer(users: Record<string, Record<string, unknown>>) {
                 rooms: Object.entries(rooms).map(([id, room]) => ({
                     room_id: id,
                     joined_local_members: room.members.length,
+                    joined_members: room.members.length + (room.elsewhere ?? 0),
                     name: `name of ${id}`,
                 })),
             });
@@ -324,6 +331,20 @@ describe("the chat side of deleting an account", () => {
         // The other person's token is given up straight away
         expect(did("logout").map((c) => c.token)).toContain("token of @kim:chat");
     });
+
+    it("counts a room only people from another server are in, and not one nobody is in", async () => {
+        const { chat, did, rooms } = chatServer({ "@sam:chat": me() });
+        const name = {
+            event_id: "$join",
+            type: "m.room.member",
+            state_key: "@sam:chat",
+            content: { membership: "join", displayname: "Sam" },
+        };
+        rooms["!far:chat"] = { members: [], elsewhere: 1, events: [name] };
+        rooms["!empty:chat"] = { members: [], events: [name] };
+        expect(await chat.remove(person, false)).toEqual({ roomsLeft: 1 });
+        expect(did("rooms/!far:chat/redact/")).toEqual([]);
+    });
 });
 
 describe("the chat part of Download my data", () => {
@@ -425,6 +446,21 @@ describe("a long job", () => {
         );
         return { work, finish: () => finish() };
     }
+
+    it("locks an account a stopped server left unlocked before it says how the job ended", async () => {
+        const { server, notes, secure } = shared();
+        notes.set("a", { state: "failed", owner: "gone", beat: 1, epoch: 1, error: "away", relock: ["@sam:chat"] });
+        await expect(server().ask("a", () => Promise.resolve())).rejects.toThrow("away");
+        expect(secure).toHaveBeenCalledWith("@sam:chat");
+        expect(notes.get("a")?.relock).toBeUndefined();
+    });
+
+    it("says with done how many rooms still show their name", async () => {
+        const jobs = shared().server();
+        expect(await jobs.ask("a", () => Promise.resolve({ roomsLeft: 2 }))).toBe("working");
+        await tick();
+        expect(await jobs.ask("a", () => Promise.resolve())).toEqual({ roomsLeft: 2 });
+    });
 
     it("is working until it finishes, then says so once", async () => {
         const jobs = shared().server();
