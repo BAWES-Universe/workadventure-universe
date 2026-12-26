@@ -296,6 +296,9 @@ const NEEDS_NEXT: Record<Waiting, string> = {
     answer: 'I need something from you. Tap Take over to see what, then hand it back.',
 };
 
+/** A job that never ran made nothing, so nothing is said to have been kept. */
+const keptOf = (report: ComputerReport): string => (report.seconds > 0 ? ' My computer kept what I had ready.' : '');
+
 /** What Brick says, in its own voice. The first sentence is the news: a locked phone shows it as the title. */
 export function reportText(report: ComputerReport): string {
     const name = nameOf(report.title);
@@ -320,7 +323,7 @@ export function reportText(report: ComputerReport): string {
             const why = report.why ? ` ${capital(sentence(report.why))}` : '';
             // A refund that is still pending is said in the receipt as pending: the try is not said to be given back until it is
             const back = report.givenBack && report.refundPendingMicros <= 0 ? " This try won't count against your month." : '';
-            return `I couldn't finish ${name}.${why}${thenReceipt(receiptOf(report))} My computer kept what I had ready.${back} Want me to try again, or would you rather do that step yourself?`;
+            return `I couldn't finish ${name}.${why}${thenReceipt(receiptOf(report))}${keptOf(report)}${back} Want me to try again, or would you rather do that step yourself?`;
         }
         case 'unanswered': {
             const step = report.waitedFor ? `the ${STEP_NAME[report.waitedFor]}` : 'a step that needed you';
@@ -330,7 +333,7 @@ export function reportText(report: ComputerReport): string {
             return `My computer time for this month ran out partway through ${name}. What I'd done is saved.${thenReceipt(receiptOf(report))} To go on, tap Ask for more in Usage, then ask me to carry on.`;
         case 'rule': {
             const said = report.why ? ` You said: “${report.why.replace(/[.!?]+$/, '')}”.` : '';
-            return `I stopped ${name} because of a rule you set.${said}${thenReceipt(receiptOf(report))} My computer kept what I had ready.`;
+            return `I stopped ${name} because of a rule you set.${said}${thenReceipt(receiptOf(report))}${keptOf(report)}`;
         }
         // A job Orbit paused by itself mid-job (decisions 23 Nov, section 1): said once, with no number and no price; nothing of it is lost and it carries on by itself
         case 'paused':

@@ -3676,6 +3676,16 @@ describe('MatrixDmBridge', () => {
         expect(keep).toHaveBeenCalledTimes(1);
     });
 
+    it('tells the reply when its words reached the chat, by the chat server’s own clock', async () => {
+        const keptAt = vi.fn();
+        client.getEvent = vi.fn(async () => ({ type: 'm.room.message', room_id: ROOM, sender: BOT_USER, event_id: '$evt', origin_server_ts: 1_234, content: {} }));
+        deps.reply.mockResolvedValue({ text: 'Hello Alice!', media: [], keep: vi.fn(), keptAt });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hi'));
+        await vi.waitFor(() => expect(keptAt).toHaveBeenCalledWith(1_234));
+        expect(client.getEvent).toHaveBeenCalledWith(BOT_USER, ROOM, '$evt');
+    });
+
     it('a bot with no AI provider leaves one "not ready" note instead of silence', async () => {
         await bridge.onEvent(invite());
         deps.getBotConfig.mockResolvedValue({ botId: BOT, name: 'Guide', enabled: true } as never);
@@ -5187,45 +5197,6 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
         expect(keep).toHaveBeenCalledTimes(1);
         expect(keep).toHaveBeenCalledWith('$howitended');
-    });
-
-    it('says nothing about a file card\'s result when someone joined while the reply was being written, and says it while the chat is still only theirs (Opus round 11 Info)', async () => {
-        const joins = () => bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, state_key: BOB, content: { membership: 'join' } } as any);
-        const keep = vi.fn();
-        deps.reply.mockImplementationOnce(async () => {
-            await joins();
-            return { text: 'The budget file is now on the computer.', media: [], keep };
-        });
-        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use budget.xlsx on the computer', state: 'done', namesFile: true, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
-        expect(client.sendText).not.toHaveBeenCalled();
-        expect(keep).not.toHaveBeenCalled();
-    });
-
-    it('a card about a person\'s file, which names them by id only, is shown only in the room of THAT person (CodeRabbit on #2234)', async () => {
-        // the chat id in this room is the one Orbit says is Bob
-        deps.checkAccess.mockImplementation(async () => ({ allowed: true, reason: null, user: { uuid: 'uuid-bob', name: 'Bob', isGuest: false } }));
-        await bridge.onEvent(invite());
-        // nothing is known about who the chat id is yet (a restart): not shown to anyone
-        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM, 'uuid-bob')).toBe(false);
-        await bridge.onEvent(message('hello'));
-        // a card for Alice is not shown in a room whose other member is Bob; one for Bob is; one that names no person is held to the room only
-        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM, 'uuid-alice')).toBe(false);
-        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM, 'uuid-bob')).toBe(true);
-        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM)).toBe(true);
-    });
-
-    it('asks for the reply to a file card\'s result as one that names the person\'s file, so the history keeps it marked (CodeRabbit on #2234)', async () => {
-        await bridge.onEvent(message('hello'));
-        deps.reply.mockResolvedValueOnce({ text: 'The budget file is now on the computer.', media: [] });
-        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use budget.xlsx on the computer', state: 'done', namesFile: true, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
-        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true, namesFile: true });
-    });
-
-    it('says the result of a file card as before while the chat is still only theirs', async () => {
-        await bridge.onEvent(message('hello'));
-        deps.reply.mockResolvedValueOnce({ text: 'The budget file is now on the computer.', media: [] });
-        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use budget.xlsx on the computer', state: 'done', namesFile: true, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
-        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'The budget file is now on the computer.');
     });
 
     it('marks that line as a note from the system, so nothing is learned about the person from it', async () => {

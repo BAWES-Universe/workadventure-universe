@@ -2559,7 +2559,7 @@ export abstract class BaseBehavior {
         personRef: string | null;
         /** Everyone else who was in the bubble or meeting room when the files were sent (#1993). Nobody in a direct message. */
         others?: string[];
-    }): { line: string; keep: () => void } {
+    }): { line: string; keep: (given?: Array<string | undefined>) => Promise<string[]> } {
         const files = where.uploads.map((upload) => {
             const parsed = where.read.get(upload.url) ?? null;
             const kind = kindOf(upload);
@@ -2567,20 +2567,26 @@ export abstract class BaseBehavior {
             return { upload, parsed, kind, pages, note: fileNote({ name: upload.name, kind, pages, lengthSeconds: upload.lengthSeconds }) };
         });
         const line = withFileNotes(where.text, files.map((file) => file.note));
-        const keep = () => {
+        // Resolves with the ids Orbit gave the files, as soon as each has one: a computer job ordered with them takes them (`ComputerFiles`)
+        // `given` holds each file's id by its place: a later call with the same array lists only the files that have none yet (a message tried again after Orbit could not list one)
+        const keep = (given: Array<string | undefined> = []): Promise<string[]> => {
             const admin = this.adminApiService;
-            if (!where.call || !admin || files.length === 0) return;
+            if (!where.call || !admin || files.length === 0) return Promise.resolve([]);
+            for (let at = 0; at < files.length; at++) given[at] ??= undefined;
+            let done!: () => void;
+            const all = new Promise<void>((resolve) => (done = resolve));
             // The line as it is in the history now: the ids go into its notes as Orbit gives them
             const entry = this.conversationMemory?.lastPersonLine?.(where.botId, where.playerId);
             const maxTextChars = this.aiService?.botLimitsFor(where.botId).fileTextChars ?? 0;
             const readChars = this.aiService?.readCharsFor(where.botId) ?? 0;
-            const jobs: FileJob[] = files.map((file) => {
+            const jobs: FileJob[] = files.flatMap((file, at): FileJob[] => {
+                if (given[at]) return [];
                 // A file with text to keep: one FileParser read as text, or a document it could not read this time
                 const textual = file.parsed ? file.parsed.type === 'text' || file.parsed.type === 'document' : file.kind === 'document';
                 // All of it was read for the reply; or only part, so the whole file is read again afterwards
                 // A read the file reader was too busy to do for the reply is also made again afterwards, where the keeper's own retries apply
                 const readAgain = textual && maxTextChars > 0 && (file.parsed?.outcome === 'busy' || (!!file.parsed?.truncated && maxTextChars > readChars));
-                return {
+                return [{
                     call: where.call!,
                     personRef: where.personRef,
                     upload: file.upload,
@@ -2590,13 +2596,18 @@ export abstract class BaseBehavior {
                     ...(where.others?.length ? { others: where.others } : {}),
                     ...(!textual ? {} : readAgain ? { readAgain: { mimeType: file.parsed!.mimeType } } : { text: keptTextOf(file.parsed) }),
                     onRef: (ref) => {
+                        given[at] = ref;
+                        if (given.every(Boolean)) done();
                         if (entry?.message.includes(file.note)) {
                             entry.message = entry.message.replace(file.note, () => fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds }));
                         }
                     },
-                };
+                }];
             });
-            void chatFileKeeper.keepAll(admin, jobs);
+            if (jobs.length === 0) return Promise.resolve(given.filter((ref): ref is string => !!ref));
+            // Done once each file has been tried for the list; the text of a long document is still being written then
+            void Promise.resolve(chatFileKeeper.keepAll(admin, jobs, done)).then(done, done);
+            return all.then(() => given.filter((ref): ref is string => !!ref));
         };
         return { line, keep };
     }

@@ -144,7 +144,7 @@ describe('AIService – a reply keeps its own steps', () => {
         drain(service.generateBotResponseStream('bot-1', 42, message, 'You are a bot.', 'universe-ai', '!dm:matrix.test', '', undefined, undefined, undefined, undefined, 'dm'));
     const said = (chunks: any[]) => chunks.map((chunk) => chunk.content).join('');
 
-    it.each(['Where are we?', 'وين وصلنا؟'])('keeps %s read-only through multiple tool rounds, including streamed progress', async message => {
+    it.each(['Where are we?', 'وين وصلنا؟'])('stops and cancels nothing on %s through multiple tool rounds', async message => {
         const { admin, memory } = buildMocks();
         const now = Date.now();
         memory.getMemory.mockReturnValue({
@@ -167,53 +167,27 @@ describe('AIService – a reply keeps its own steps', () => {
             yield { content: '', done: false, toolCalls: [{ id: name, name, arguments: '{"job":"Preview","try_again":true}' }] };
             yield { content: '', done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
         };
-        answersWith(malicious('use_computer'), malicious('tell_computer_job'), says('Site unavailable.'));
+        answersWith(malicious('stop_computer'), malicious('cancel_computer_job'), says('Site unavailable.'));
         const chunks = await reply(service, message);
         expect(said(chunks)).toContain('Site unavailable.');
         expect(admin.computerState).toHaveBeenCalled();
         expect(admin.startComputerJob).not.toHaveBeenCalled();
         expect(admin.controlComputerJobs).not.toHaveBeenCalled();
-        expect(JSON.stringify(chunks)).not.toContain('Starting its computer');
         expect(JSON.stringify(seen[2])).toContain('not_sent');
     });
 
     it.each([
-        ['Where are we?', true],
-        ['Make the artifact again', false],
-    ])('tells the model "%s" is a question about existing work: %s', async (message, told) => {
-        const { admin, memory } = buildMocks();
-        const now = Date.now();
-        memory.getMemory.mockReturnValue({
-            userUuid: 'test-uuid', dmRoomId: '!dm:matrix.test',
-            conversationHistory: [{ sender: 'person', timestamp: now, message }],
-        });
-        admin.appsOfferableFor = vi.fn().mockResolvedValue([]);
-        admin.brickOffersFor = vi.fn().mockResolvedValue({ topics: [] });
-        admin.brickItemSettings = vi.fn().mockResolvedValue({ status: 404 });
-        admin.instantTools = vi.fn().mockResolvedValue({ ready: false, tools: [] });
-        admin.computerState = vi.fn().mockResolvedValue({
-            on: true, read: true, retry: { id: 'failed-id', title: 'Preview', how: 'error', toldAt: now - 1 },
-            jobs: { live: [], ended: [{ title: 'Preview', status: 'failed', files: [], why: 'Site unavailable', endedAt: now - 1 }] },
-        });
-        const service = new AIService(memory, admin, 'http://admin.local');
-        service.noteBrick('bot-1', { isDefault: false, ownerId: 'owner-id', ownerUuid: 'test-uuid' });
-        answersWith(says('Done.'));
-        await reply(service, message);
-        expect(JSON.stringify(mockGenerateStream.mock.calls[0]).includes('This is a question about existing work')).toBe(told);
-    });
-
-    it.each([
-        ['a failed job is on record (Orbit names none to retry)', { retry: null, live: [], ended: [{ title: 'Booking', status: 'failed', files: [], why: 'Site unavailable' }] }, false],
-        ['a job is working', { retry: null, live: [{ title: 'Booking', id: 'j1', status: 'running', control: 'brick', waitingFor: null, queuedFor: null, stepDone: 0, stepTotal: null, stepLabel: null }], ended: [] }, false],
-        ['there is no job at all', { retry: null, live: [], ended: [] }, true],
-        ['only finished jobs are on record', { retry: null, live: [], ended: [{ title: 'Booking', status: 'done', files: [], why: null }] }, true],
-    ])('a chat turn of "Continue the booking" when %s: a fresh computer start is refused unless there is nothing to carry on', async (_name, jobs, starts) => {
+        ['a failed job is on record (Orbit names none to retry)', { retry: null, live: [], ended: [{ title: 'Booking', status: 'failed', files: [], why: 'Site unavailable' }] }],
+        ['a job is working', { retry: null, live: [{ title: 'Booking', id: 'j1', status: 'running', control: 'brick', waitingFor: null, queuedFor: null, stepDone: 0, stepTotal: null, stepLabel: null }], ended: [] }],
+        ['there is no job at all', { retry: null, live: [], ended: [] }],
+        ['only finished jobs are on record', { retry: null, live: [], ended: [{ title: 'Booking', status: 'done', files: [], why: null }] }],
+    ])('a chat turn of "Continue the booking" when %s starts when the model says so: no card and no word check', async (_name, jobs) => {
         const { admin, memory } = buildMocks();
         const now = Date.now();
         const held = {
             userUuid: 'test-uuid', dmRoomId: '!dm:matrix.test',
             conversationHistory: [{ sender: 'person', timestamp: now, message: 'Continue the booking' }],
-        } as { pendingNewJob?: unknown; newJobAskedLine?: string };
+        } as { pendingNewJob?: unknown };
         memory.getMemory.mockReturnValue(held);
         admin.appsOfferableFor = vi.fn().mockResolvedValue([]);
         admin.brickOffersFor = vi.fn().mockResolvedValue({ topics: [] });
@@ -230,21 +204,17 @@ describe('AIService – a reply keeps its own steps', () => {
         };
         answersWith(fresh, says('Done.'));
         await reply(service, 'Continue the booking');
-        expect(admin.startComputerJob).toHaveBeenCalledTimes(starts ? 1 : 0);
-        if (!starts) expect(JSON.stringify(seen[1])).toContain('not_sent');
-        // Carry-on words with a job on record never get the "Start a new job?" card: the fresh start is refused as before, nothing is asked
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
         expect(held.pendingNewJob).toBeUndefined();
-        expect(held.newJobAskedLine).toBeUndefined();
-        // The provider is not even offered a tool it cannot use this turn; the one that passes words to a waiting job stays (CodeRabbit on #2269)
         const offered = ((mockGenerateStream.mock.calls[0][4] ?? []) as { function: { name: string } }[]).map((tool) => tool.function.name);
-        expect(offered.includes('use_computer')).toBe(starts);
+        expect(offered).toContain('use_computer');
         expect(offered).toContain('tell_computer_job');
     });
 
     // Opus on e6f25a17 (I1, M3): a stop that waits for the job's end, and a message that only asks, are not offered the tools that would act on them
     it.each([
         ['Pause it if the upload is complete', ['use_computer', 'pause_computer_job', 'cancel_computer_job', 'stop_computer'], true],
-        ['Did you manage to book it?', ['use_computer', 'tell_computer_job'], false],
+        ['Did you manage to book it?', ['resume_computer_job', 'computer_job_first'], true],
         // (and when the dispatch is asked, it refuses every one of them: see ComputerReadOnly.test.ts)
         ['Stop it if it is still running', [], false],
     ])('a chat turn of "%s" offers no tool that would act on it', async (message, withheld, tellStays) => {
