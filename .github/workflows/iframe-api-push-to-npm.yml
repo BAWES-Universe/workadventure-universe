@@ -2,7 +2,10 @@ name: Push @workadventure/iframe-api-typings to NPM
 on:
   release:
     types: [created]
+  # Only a release publishes. A push builds the package on the long-lived and release branches; pull requests
+  # build the same package in continuous_integration.yml.
   push:
+    branches: [master, develop, universe, universe-develop, "release/**"]
 
 permissions:
   id-token: write

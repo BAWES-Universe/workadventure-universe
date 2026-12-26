@@ -162,6 +162,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "Não foi possível excluir {failed} de {total} arquivos. {{failed:Ele ainda está|Eles ainda estão}} na conversa.",
     deleteRetry: "Tentar de novo",
+    messageNotSent: "Não enviada.",
     emoji: {
         icon: "Ícone para abrir ou fechar popup de emoji selecionado",
         search: "Procurar emojis...",
@@ -470,11 +471,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     reconnect: "Reconectar",
     failedToJoinRoom: "Falha ao entrar na sala",
     failedToLeaveRoom: "Falha ao sair da sala",
-    refreshChat: "Atualizar Chat",
-    dismiss: "Dispensar",
-    whoops: "Ops! algo deu errado",
     failedToOpenRoom: "Falha ao abrir sala: {roomId}",
-    refreshChatError: "Falha ao atualizar chat",
     discord: {
         chatBand: {
             configure: "Configurar",
@@ -508,7 +505,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Remover",
                 repoKeyRemoveFailed: "Não foi possível remover a chave agora. Tente de novo.",
             },
-            lead: "Conecte um App uma única vez. Depois escolha quais dos seus Bricks e bots podem usá-lo.",
+            lead: "Conecte um App uma única vez. Depois escolha quais dos seus Bricks podem usá-lo.",
             directory: {
                 searchCount: "Pesquisar entre {count} Apps",
                 search: "Pesquisar Apps",
@@ -609,7 +606,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 keyWhere: "Onde encontrá-la",
                 keyGuide: "Guia de {app}",
                 keySafe:
-                    "Vai direto para o login seguro de {app} e nunca é salva pelo Universe. Nenhum Brick, bot, chat ou página a vê.",
+                    "Vai direto para o login seguro de {app} e nunca é salva pelo Universe. Nenhum Brick, chat ou página a vê.",
                 keyRefused: "{app} não aceitou essa chave. Confira se você copiou tudo.",
                 keyMissing: "Preencha tudo o que {app} pede.",
                 keyUnavailable: "Não foi possível acessar {app} agora. Tente de novo em instantes.",
@@ -745,18 +742,18 @@ const chat: DeepPartial<Translation["chat"]> = {
         kindPage: "Página",
         kindMarkdown: "Documento",
         kindSvg: "Desenho",
-        kindUnknown: "Criado por um bot",
+        kindUnknown: "Criado por um Brick",
         badgeApp: "APP",
         badgePage: "PÁGINA",
         badgeMarkdown: "DOC",
         badgeSvg: "SVG",
-        cardLine: "{kind} · Versão {version} · Toque para abrir",
-        linkCardLine: "{kind} · Por {maker} · Toque para abrir",
-        linkCardLineOpen: "{kind} · Por {maker} · Abrir",
+        cardLine: "Versão {version} · Toque para abrir",
+        linkCardLine: "Por {maker} · Toque para abrir",
+        linkCardLineOpen: "Por {maker} · Abrir",
         cardAria: "Abrir {title}, versão {version}",
         by: "Por {maker}",
         yours: "Seus artefatos",
-        yoursLine: "{count} de todos os bots e conversas",
+        yoursLine: "{count} de todos os Bricks e conversas",
         opening: "Abrindo…",
         cantOpen: "Não foi possível abrir",
         cantOpenHelp:
@@ -893,7 +890,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} pode continuar o trabalho.",
         lineSent: "{bot} foi avisado para continuar.",
         lineRetryInChat:
-            'Sua mensagem para {bot} ainda não foi. Toque em "Atualizar Chat" nas suas conversas para enviá-la.',
+            'Sua mensagem para {bot} ainda não foi. Toque em "Tentar de novo" abaixo da mensagem no chat para enviá-la.',
         lineNotSent: "Sua mensagem para {bot} não foi. Toque em Continuar para enviar de novo.",
         sending: "Enviando…",
         lineUnknown: "Não foi possível consultar o GitHub agora. Você ainda pode liberar o Universe.",

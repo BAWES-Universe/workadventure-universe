@@ -90,9 +90,10 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
                 if (!active.speaks) return null;
                 const session = await settings.sessionSettings(active);
                 if (!session) return null;
-                return { recognition: session.recognition, providerId: active.providers.recognition.providerId, owner: active.providers.recognition.owner };
+                const { providerId, owner, keyVersion } = active.providers.recognition;
+                return { recognition: session.recognition, providerId, owner, ...(keyVersion ? { keyVersion } : {}) };
             },
-            report: (providerId, part, outcome) => settings.report(providerId, part, outcome),
+            report: (providerId, part, outcome, keyVersion) => settings.report(providerId, part, outcome, keyVersion),
         };
         const hearing = new NoteHearing({
             fetchClip: async (url, maxBytes) => new Uint8Array(await FileParser.fetchBytes(url, maxBytes)),
@@ -141,7 +142,7 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
             return longest.value;
         },
         maxBytes: limits.maxBytes,
-        report: (botId, providerId, outcome) => forBot(botId).settings.report(providerId, 'recognition', outcome),
+        report: (botId, providerId, outcome, keyVersion) => forBot(botId).settings.report(providerId, 'recognition', outcome, keyVersion),
         timeoutMs: orbit.timeoutMs,
         log,
     });
