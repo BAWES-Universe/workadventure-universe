@@ -89,6 +89,15 @@ describe("turning people away from a room", () => {
         expect(await response.json()).toMatchObject({ talking: ["sara"] });
     });
 
+    it("does not count a talk in another room against somebody idle in the room asked about", async () => {
+        getRooms.mockReturnValue([
+            room("https://play.test/@/u/w/finance", ["ali"]),
+            { ...room("https://play.test/@/u/w/lobby", ["ali"]), talkingUuids: ["ali"] },
+        ]);
+        const response = await askWho(["https://play.test/@/u/w/finance"]);
+        expect(await response.json()).toMatchObject({ talking: [] });
+    });
+
     it("asks for the admin token", async () => {
         const response = await fetch(`${base}/room/people`, { method: "POST" });
         expect(response.status).toBe(401);

@@ -438,20 +438,20 @@ export class AdminController extends BaseHttpController {
                 return;
             }
             const inside = new Map<string, Set<string>>();
+            const asked = new Set(body.roomUrls.map((url) => pathOf(url)));
+            // A talk in a room nobody asked about says nothing, even of somebody who also sits in one that was
             const talking = new Set<string>();
             for (const room of rooms) {
                 const path = pathOf(room.roomId);
                 const people = inside.get(path) ?? new Set<string>();
                 for (const userUuid of room.peopleUuids) people.add(userUuid);
                 inside.set(path, people);
-                for (const userUuid of room.talkingUuids) talking.add(userUuid);
+                if (asked.has(path)) for (const userUuid of room.talkingUuids) talking.add(userUuid);
             }
             res.setHeader("Cache-Control", "no-store");
             res.json({
                 people: Object.fromEntries(body.roomUrls.map((url) => [url, [...(inside.get(pathOf(url)) ?? [])]])),
-                talking: [...talking].filter((userUuid) =>
-                    body.roomUrls.some((url) => inside.get(pathOf(url))?.has(userUuid))
-                ),
+                talking: [...talking],
             });
         });
     }
