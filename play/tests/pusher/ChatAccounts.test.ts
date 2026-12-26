@@ -6,7 +6,7 @@ import {
     NotTheirChatAccount,
     storedFileLink,
 } from "../../src/pusher/services/ChatAccounts";
-import type { ChatServerCall, JobRecord, JobRecords } from "../../src/pusher/services/ChatAccounts";
+import type { ChatServerCall, JobRecord, JobRecords, RemovalGuard } from "../../src/pusher/services/ChatAccounts";
 
 /** A small stand-in for the chat server. The steps were also run against a real Synapse 1.140.0. */
 function chatServer(users: Record<string, Record<string, unknown>>) {
@@ -122,7 +122,14 @@ describe("the chat side of deleting an account", () => {
     it("leaves the lock to the server that has taken the removal over", async () => {
         const { chat, did, refuses } = chatServer({ "@sam:chat": me() });
         refuses.push("/deactivate/");
-        await expect(chat.remove(person, true, () => Promise.resolve(true))).rejects.toThrow("500");
+        // Taken over once the last step has been tried
+        const guard = {
+            check: () => (did("/deactivate/").length > 0 ? Promise.reject(new Error("taken over")) : Promise.resolve()),
+            owe: () => Promise.resolve(),
+            paid: vi.fn(() => Promise.resolve()),
+        };
+        await expect(chat.remove(person, true, guard)).rejects.toThrow("500");
+        expect(guard.paid).not.toHaveBeenCalled();
         const locks = did("admin/v2/users/@sam:chat").flatMap((c) => (c.method === "put" ? [c.body] : []));
         expect(locks.at(-1)).toEqual({ locked: false });
     });
@@ -330,7 +337,14 @@ describe("a long job", () => {
     /** What every game server sees. */
     function shared() {
         const notes = new Map<string, JobRecord>();
+        const claims = new Set<string>();
         const records: JobRecords = {
+            claim: (key, epoch) => {
+                const taken = claims.has(`${key} ${epoch}`);
+                claims.add(`${key} ${epoch}`);
+                return Promise.resolve(!taken);
+            },
+            claimed: (key, epoch) => Promise.resolve(claims.has(`${key} ${epoch}`)),
             read: (key) => Promise.resolve(notes.get(key)),
             write: (key, note) => {
                 if (note) notes.set(key, note);
@@ -339,9 +353,10 @@ describe("a long job", () => {
             },
         };
         const clock = { now: 1_000 };
+        const secure = vi.fn((_userId: string) => Promise.resolve());
         const server = (settleMs = 0) =>
-            new ChatAccountJobs(records, { beatMs: 5, staleMs: 100, settleMs, now: () => clock.now });
-        return { notes, records, server, clock };
+            new ChatAccountJobs(records, { beatMs: 5, staleMs: 100, settleMs, now: () => clock.now }, secure);
+        return { notes, records, server, clock, secure };
     }
 
     function held() {
@@ -456,8 +471,8 @@ describe("a long job", () => {
             setTimeout(resolve, 20);
         });
         records.write = write;
-        // Another server did it over and said so: the note is gone, and this is a new request
-        notes.delete("a");
+        // Another server did it over and said so: only the count of turns is left, and this is a new request
+        notes.set("a", { owner: "other", beat: 1, epoch: 2 });
         expect(await jobs.ask("a", work)).toBe("working");
         expect(work).toHaveBeenCalledTimes(2);
         finish();
@@ -476,21 +491,115 @@ describe("a long job", () => {
         expect(work).not.toHaveBeenCalled();
     });
 
-    it("tells the work when another server has started on it, not when one only claimed it", async () => {
-        const { server, notes, clock } = shared();
-        const { work, finish } = held();
-        let taken = () => Promise.resolve(false);
-        await server().ask("a", (ask) => {
-            taken = ask;
+    it("refuses the work of a server another has taken the job over from, however quiet the first one was", async () => {
+        const { server, clock } = shared();
+        const guards: RemovalGuard[] = [];
+        const work = held().work;
+        const keep = (guard: RemovalGuard) => {
+            guards.push(guard);
             return work();
+        };
+        await server().ask("a", keep);
+        await tick();
+        await expect(guards[0].check()).resolves.toBeUndefined();
+        // Past the time after which a quiet one is taken over, its work still running
+        clock.now += 120_001;
+        const other = server();
+        await other.ask("a", keep);
+        await tick();
+        expect(guards).toHaveLength(2);
+        await expect(guards[0].check()).rejects.toThrow("taken this job over");
+        await expect(guards[0].owe("@sam:chat")).rejects.toThrow("taken this job over");
+        await expect(guards[1].check()).resolves.toBeUndefined();
+    });
+
+    it("lets only one of two servers that saw the same quiet job take it over", async () => {
+        const { server, notes, clock } = shared();
+        notes.set("a", { state: "working", owner: "gone", beat: clock.now, epoch: 1 });
+        clock.now += 1_000;
+        const work = held().work;
+        await Promise.all([server().ask("a", work), server().ask("a", work)]);
+        await tick();
+        expect(work).toHaveBeenCalledTimes(1);
+    });
+
+    it("passes over a turn whose taker stopped before noting it, after as long as a quiet job", async () => {
+        const { server, records, clock } = shared();
+        await records.claim("a", 1);
+        const { work } = held();
+        const jobs = server();
+        expect(await jobs.ask("a", work)).toBe("working");
+        clock.now += 99;
+        expect(await jobs.ask("a", work)).toBe("working");
+        expect(work).not.toHaveBeenCalled();
+        clock.now += 1;
+        await jobs.ask("a", work);
+        await tick();
+        expect(work).toHaveBeenCalledTimes(1);
+    });
+
+    it("notes an account as owed a lock before the work goes on, and clears it once it is locked or closed", async () => {
+        const { server, notes, secure } = shared();
+        let seen: string[] | undefined;
+        await server().ask("a", async (guard) => {
+            await guard.owe("@sam:chat");
+            seen = notes.get("a")?.relock;
+            await guard.paid("@sam:chat");
         });
         await tick();
-        notes.set("a", { state: "working", owner: "other", beat: clock.now });
-        expect(await taken()).toBe(false);
-        notes.set("a", { state: "working", owner: "other", beat: clock.now, started: true });
-        expect(await taken()).toBe(true);
-        finish();
+        expect(seen).toEqual(["@sam:chat"]);
+        expect(notes.get("a")?.relock).toBeUndefined();
+        expect(secure).not.toHaveBeenCalled();
+    });
+
+    it("keeps a lock it could not give back, and keeps trying until it can", async () => {
+        const { server, notes, secure } = shared();
+        secure.mockRejectedValueOnce(new Error("down")).mockRejectedValueOnce(new Error("down"));
+        const jobs = new ChatAccountJobs(
+            {
+                ...shared().records,
+                read: (key) => Promise.resolve(notes.get(key)),
+                write: (key, note) => {
+                    if (note) notes.set(key, note);
+                    else notes.delete(key);
+                    return Promise.resolve();
+                },
+            },
+            { beatMs: 5, staleMs: 20, settleMs: 0, now: () => 1_000 },
+            secure
+        );
+        await jobs.ask("a", async (guard) => {
+            await guard.owe("@sam:chat");
+            throw new Error("the chat server is away");
+        });
         await tick();
+        expect(notes.get("a")).toMatchObject({ state: "failed", relock: ["@sam:chat"] });
+        // Said to whoever asks, and still noted
+        await expect(server().ask("a", () => Promise.resolve())).rejects.toThrow("away");
+        expect(notes.get("a")?.relock).toEqual(["@sam:chat"]);
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 80);
+        });
+        expect(secure).toHaveBeenCalledTimes(3);
+        expect(notes.get("a")?.relock).toBeUndefined();
+    });
+
+    it("locks what a server that stopped half way left unlocked, before it does anything else", async () => {
+        const { server, notes, secure, clock } = shared();
+        notes.set("a", { state: "working", owner: "gone", beat: clock.now, epoch: 1, relock: ["@sam:chat"] });
+        clock.now += 1_000;
+        const order: string[] = [];
+        secure.mockImplementation((userId) => {
+            order.push(`lock ${userId}`);
+            return Promise.resolve();
+        });
+        await server().ask("a", () => {
+            order.push("work");
+            return Promise.resolve();
+        });
+        await tick();
+        expect(order).toEqual(["lock @sam:chat", "work"]);
+        expect(notes.get("a")?.relock).toBeUndefined();
     });
 
     it("does not repeat finished work whose end the chat server would not take", async () => {
@@ -559,15 +668,47 @@ describe("a long job", () => {
         };
         const records = chatJobRecords(call);
         const key = JSON.stringify(["erase", "sam@corp.com", 5]);
+        const note = "account_data";
         expect(await records.read(key)).toBeUndefined();
         await records.write(key, { state: "done", owner: "me", beat: 1 });
         expect(await records.read(key)).toEqual({ state: "done", owner: "me", beat: 1 });
         await records.write(key, undefined);
         expect(await records.read(key)).toBeUndefined();
-        const [path] = kept.keys();
+        const [path] = [...kept.keys()].filter((one) => one.includes(note));
         expect(decodeURIComponent(path)).toMatch(
             /^_matrix\/client\/v3\/user\/@admin:chat\/account_data\/universe\.chat_removal\.[0-9a-f]{64}$/
         );
+    });
+
+    it("takes a turn at a job by a name only one can give to a room, in a private room made once", async () => {
+        const aliases = new Map<string, string>();
+        const made: unknown[] = [];
+        const call: ChatServerCall = (method, path, body) => {
+            const url = decodeURIComponent(path);
+            const ok = (data: unknown) => Promise.resolve({ status: 200, data });
+            const no = (status: number) => Promise.resolve({ status, data: {} });
+            if (url.endsWith("whoami")) return ok({ user_id: "@admin:chat" });
+            if (url.endsWith("createRoom")) {
+                made.push(body);
+                aliases.set("#universe-removal-claims:chat", "!claims:chat");
+                return ok({ room_id: "!claims:chat" });
+            }
+            const name = url.split("/directory/room/")[1];
+            if (method === "get") return aliases.has(name) ? ok({ room_id: aliases.get(name) }) : no(404);
+            if (aliases.has(name)) return no(409);
+            aliases.set(name, (body as { room_id: string }).room_id);
+            return ok({});
+        };
+        const records = chatJobRecords(call);
+        const key = JSON.stringify(["erase", "sam@corp.com", 5]);
+        expect(await records.claimed(key, 1)).toBe(false);
+        expect(await records.claim(key, 1)).toBe(true);
+        expect(await chatJobRecords(call).claim(key, 1)).toBe(false);
+        expect(await records.claimed(key, 1)).toBe(true);
+        expect(await records.claim(key, 2)).toBe(true);
+        expect(made).toHaveLength(1);
+        expect(made[0]).toMatchObject({ preset: "private_chat" });
+        expect([...aliases.keys()].join()).not.toContain("sam");
     });
 });
 

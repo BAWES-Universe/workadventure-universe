@@ -55,7 +55,9 @@ function roomPath(roomId: string): string {
 
 export class AdminController extends BaseHttpController {
     private readonly chatAccountJobs = new ChatAccountJobs(
-        chatJobRecords((method, path, data, token) => matrixProvider.call(method, path, data, token))
+        chatJobRecords((method, path, data, token) => matrixProvider.call(method, path, data, token)),
+        undefined,
+        (userId) => chatAccounts(MATRIX_DOMAIN ?? "").secure(userId)
     );
 
     constructor(app: Application, private readonly GRPC_MAX_MESSAGE_SIZE: number) {
@@ -496,7 +498,7 @@ export class AdminController extends BaseHttpController {
                     // A later erasure of the same sign-in has its own moment, so it is another job
                     const state = await this.chatAccountJobs.ask(
                         JSON.stringify([action, person.subject, person.createdBefore ?? null]),
-                        (taken) => accounts.remove(person, action === "erase", taken)
+                        (guard) => accounts.remove(person, action === "erase", guard)
                     );
                     res.json({ state });
                 }

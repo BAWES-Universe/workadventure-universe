@@ -151,12 +151,34 @@ export class ChatAccounts {
         }
     }
 
-    /** `taken`: whether another game server has taken this removal over, and with it the account's lock. */
-    async remove(person: ChatPerson, erase: boolean, taken?: () => Promise<boolean>): Promise<void> {
-        for (const account of await this.accountsOf(person)) {
-            if (!account.deactivated) await this.close(account.name, erase, taken);
-            await this.unlink(account);
+    /** `guard`: given when this is one server's turn at a removal that another may take over. */
+    async remove(person: ChatPerson, erase: boolean, guard?: RemovalGuard): Promise<void> {
+        const mine = guard ? this.fenced(guard) : this;
+        for (const account of await mine.accountsOf(person)) {
+            if (!account.deactivated) await mine.close(account.name, erase, guard);
+            await mine.unlink(account);
         }
+    }
+
+    /** Locks an account a removal had to unlock, unless it is closed or gone. */
+    async secure(userId: string): Promise<void> {
+        const answer = await this.call("get", `_synapse/admin/v2/users/${encode(userId)}`);
+        if (answer.status === 404) return;
+        if (answer.status !== 200) throw new Error(`Looking up the account answered ${answer.status}`);
+        const user = record(answer.data);
+        if (user.deactivated !== true && user.deactivated !== 1) await this.setLocked(userId, true);
+    }
+
+    /** Changes nothing once another server has the job. Signing out of what it signed in to is still done. */
+    private fenced(guard: RemovalGuard): ChatAccounts {
+        return new ChatAccounts(
+            async (method, path, body, token) => {
+                if (method !== "get" && !path.endsWith("/logout")) await guard.check();
+                return this.call(method, path, body, token);
+            },
+            this.domain,
+            this.options
+        );
     }
 
     /** What they sent, room by room, for "Download my data". Only what they wrote themselves. */
@@ -324,7 +346,7 @@ export class ChatAccounts {
         await this.expect("put", `_synapse/admin/v2/users/${encode(userId)}`, { locked });
     }
 
-    private async close(userId: string, erase: boolean, taken?: () => Promise<boolean>): Promise<void> {
+    private async close(userId: string, erase: boolean, guard?: RemovalGuard): Promise<void> {
         await this.setLocked(userId, true);
         const failed = erase ? await this.redactEverything(userId) : 0;
 
@@ -335,9 +357,10 @@ export class ChatAccounts {
         });
 
         // A locked account cannot act, and the last steps are taken as the account itself. Whatever fails from here, the
-        // closing included, locks it again
-        await this.setLocked(userId, false);
+        // closing included, locks it again. That it has to be is noted first, so it is done even if this server stops here
+        await guard?.owe(userId);
         try {
+            await this.setLocked(userId, false);
             await this.expect("post", `_synapse/admin/v1/users/${encode(userId)}/override_ratelimit`, {
                 messages_per_second: 0,
                 burst_count: 0,
@@ -362,10 +385,16 @@ export class ChatAccounts {
             if (failed > 0) throw new Error(`${failed} messages could not be erased`);
             await this.expect("post", `_synapse/admin/v1/deactivate/${encode(userId)}`, { erase });
         } catch (error) {
-            // Locking it under the server that is now closing it would make that one fail
-            if (!(await taken?.())) await this.setLocked(userId, true).catch(() => {});
+            // Refused once another server has the job: locking it under that one would make it fail, and it has the note
+            try {
+                await this.setLocked(userId, true);
+                await guard?.paid(userId);
+            } catch {
+                // Still owed
+            }
             throw error;
         }
+        await guard?.paid(userId);
     }
 
     private async rooms(): Promise<Room[]> {
@@ -628,7 +657,8 @@ export class ChatAccounts {
 
 /** Where a long job stands, for every game server to see. */
 export interface JobRecord {
-    state: "working" | "done" | "failed";
+    /** Not there once an end has been said: then only the two fields after `started` still count. */
+    state?: "working" | "done" | "failed";
     /** The game server doing it. */
     owner: string;
     /** When that server last said it was still at it (ms). */
@@ -638,11 +668,33 @@ export interface JobRecord {
     notTheirs?: boolean;
     /** The work itself is under way: a claim that was never started does not say so. */
     started?: boolean;
+    /** How many turns there have been at this job: a later one takes over from an earlier one. */
+    epoch?: number;
+    /** Accounts that were unlocked for the last steps and are not yet known to be locked or closed again. */
+    relock?: string[];
 }
 
 export interface JobRecords {
     read(key: string): Promise<JobRecord | undefined>;
     write(key: string, record: JobRecord | undefined): Promise<void>;
+    /** Takes this turn at the job. Only one of all who ask gets it. */
+    claim(key: string, epoch: number): Promise<boolean>;
+    claimed(key: string, epoch: number): Promise<boolean>;
+}
+
+/** What one server's turn at a removal is held to. */
+export interface RemovalGuard {
+    /** Throws once another server has the job. */
+    check(): Promise<void>;
+    /** Before an account is unlocked: noted where every server sees it, or this throws. */
+    owe(userId: string): Promise<void>;
+    /** It is locked or closed again. */
+    paid(userId: string): Promise<void>;
+}
+
+interface Turn {
+    epoch: number;
+    owed: Set<string>;
 }
 
 /**
@@ -650,23 +702,72 @@ export interface JobRecords {
  * a person's sign-in.
  */
 export function chatJobRecords(call: ChatServerCall): JobRecords {
-    const path = async (key: string) => {
+    const adminId = async () => {
         const who = await call("get", "_matrix/client/v3/account/whoami");
         const admin = record(who.data).user_id;
         if (who.status !== 200 || typeof admin !== "string") {
             throw new Error(`The chat server answered ${who.status} to whoami`);
         }
+        return admin;
+    };
+    const path = async (key: string) => {
+        const admin = await adminId();
         const type = `universe.chat_removal.${createHash("sha256").update(key).digest("hex")}`;
         return `_matrix/client/v3/user/${encode(admin)}/account_data/${type}`;
     };
+    // One name of this kind can be given to a room only once, however many ask at the same moment: that is the claim
+    const turn = async (key: string, epoch: number) => {
+        const admin = await adminId();
+        const domain = admin.slice(admin.indexOf(":") + 1);
+        const name = `universe-removal-${createHash("sha256").update(key).digest("hex").slice(0, 32)}-${epoch}`;
+        return { domain, path: `_matrix/client/v3/directory/room/${encode(`#${name}:${domain}`)}` };
+    };
+    /** The private room those names point at, made the first time it is needed. */
+    let claimsRoom: string | undefined;
+    const roomForClaims = async (domain: string) => {
+        if (claimsRoom) return claimsRoom;
+        const alias = "universe-removal-claims";
+        const find = () => call("get", `_matrix/client/v3/directory/room/${encode(`#${alias}:${domain}`)}`);
+        let found = await find();
+        if (found.status === 404) {
+            const made = await call("post", "_matrix/client/v3/createRoom", {
+                room_alias_name: alias,
+                preset: "private_chat",
+                name: "Account removals",
+            });
+            // Refused when another server made it in the meantime
+            found = made.status === 200 ? made : await find();
+        }
+        const roomId = record(found.data).room_id;
+        if (found.status !== 200 || typeof roomId !== "string") {
+            throw new Error(`The chat server answered ${found.status} to looking up the room for removals`);
+        }
+        // The same room whoever looked it up: two asking at once store the same
+        claimsRoom ??= roomId;
+        return claimsRoom;
+    };
     return {
+        async claim(key, epoch) {
+            const { domain, path } = await turn(key, epoch);
+            const answer = await call("put", path, { room_id: await roomForClaims(domain) });
+            if (answer.status === 409) return false;
+            if (answer.status !== 200) throw new Error(`Claiming a job answered ${answer.status}`);
+            return true;
+        },
+        async claimed(key, epoch) {
+            const answer = await call("get", (await turn(key, epoch)).path);
+            if (answer.status === 404) return false;
+            if (answer.status !== 200) throw new Error(`Looking up a claim answered ${answer.status}`);
+            return true;
+        },
         async read(key) {
             const answer = await call("get", await path(key));
             if (answer.status === 404) return undefined;
             if (answer.status !== 200) throw new Error(`Looking up a job answered ${answer.status}`);
             const data = record(answer.data);
             // Account data cannot be removed, only emptied
-            return typeof data.state === "string" ? (data as unknown as JobRecord) : undefined;
+            const kept = typeof data.state === "string" || typeof data.epoch === "number";
+            return kept ? (data as unknown as JobRecord) : undefined;
         },
         async write(key, job) {
             const answer = await call("put", await path(key), job ?? {});
@@ -696,6 +797,10 @@ export class ChatAccountJobs {
     private readonly running = new Set<string>();
     /** Ends this server could not note: said when it is asked again, so finished work is not done over. */
     private readonly unnoted = new Map<string, JobRecord>();
+    /** Turns somebody else claimed and has not noted, and since when this server has seen them. */
+    private readonly blocked = new Map<string, { epoch: number; since: number }>();
+    /** Jobs with an account still to lock again, being tried from here. */
+    private readonly retrying = new Set<string>();
     private readonly owner = randomUUID();
 
     constructor(
@@ -705,11 +810,13 @@ export class ChatAccountJobs {
             staleMs: STALE_MS,
             settleMs: SETTLE_MS,
             now: () => Date.now(),
-        }
+        },
+        /** Locks an account again that a removal unlocked (ChatAccounts.secure). */
+        private readonly secure: (userId: string) => Promise<void> = () => Promise.resolve()
     ) {}
 
-    /** `work` is told how to find out that another server has taken the job over. */
-    async ask(key: string, work: (taken: () => Promise<boolean>) => Promise<void>): Promise<"working" | "done"> {
+    /** `work` is given what keeps a server that another has taken over from changing anything. */
+    async ask(key: string, work: (guard: RemovalGuard) => Promise<void>): Promise<"working" | "done"> {
         if (this.running.has(key)) return "working";
         const asked = this.options.now();
         let job = await this.records.read(key);
@@ -717,19 +824,27 @@ export class ChatAccountJobs {
         // Only while the record is still this server's: without it, or under another's, it could answer a later request
         if (unnoted && job?.owner === this.owner) job = unnoted;
         else this.unnoted.delete(key);
-        if (job && job.state !== "working") {
-            await this.records.write(key, undefined);
+        if (job?.state === "done" || job?.state === "failed") {
+            // What outlives the answer: how many turns there have been, and any lock still owed
+            await this.records.write(key, this.carried(job));
             this.unnoted.delete(key);
             if (job.state === "done") return "done";
             if (job.notTheirs) throw new NotTheirChatAccount();
             throw new Error(job.error ?? "Unknown failure");
         }
-        if (job && this.options.now() - job.beat < this.options.staleMs) return "working";
+        if (job?.state === "working" && this.options.now() - job.beat < this.options.staleMs) return "working";
         // Asked twice at once
         if (this.running.has(key)) return "working";
         this.running.add(key);
+        const mine: Turn = { epoch: 0, owed: new Set(job?.relock) };
         try {
-            await this.records.write(key, this.note("working"));
+            const epoch = await this.claim(key, job?.epoch ?? 0);
+            if (epoch === undefined) {
+                this.running.delete(key);
+                return "working";
+            }
+            mine.epoch = epoch;
+            await this.records.write(key, this.note("working", mine));
             // A claim this slow to be noted may have landed after another server had looked and started
             if (this.options.settleMs > 0 && this.options.now() - asked > this.options.settleMs) {
                 throw new Error("The chat server was too slow to note a job");
@@ -743,76 +858,162 @@ export class ChatAccountJobs {
             this.running.delete(key);
             throw error;
         }
-        this.run(key, work).catch((error: unknown) => {
+        this.run(key, mine, work).catch((error: unknown) => {
             // Nothing is noted as done: the record goes quiet, and a later ask starts the job again
             console.warn("A chat account job could not be noted:", error instanceof Error ? error.message : "unknown");
         });
         return "working";
     }
 
+    /**
+     * The next turn at a job, taken by one server only. A turn whose taker stopped before noting it is passed over after as
+     * long as a quiet job is.
+     */
+    private async claim(key: string, noted: number): Promise<number | undefined> {
+        const stuck = this.blocked.get(key);
+        const passed = stuck && stuck.epoch > noted && this.options.now() - stuck.since >= this.options.staleMs;
+        const epoch = passed ? stuck.epoch + 1 : noted + 1;
+        if (await this.records.claim(key, epoch)) {
+            this.blocked.delete(key);
+            return epoch;
+        }
+        if (!stuck || stuck.epoch < epoch) this.blocked.set(key, { epoch, since: this.options.now() });
+        return undefined;
+    }
+
     private async isMine(key: string): Promise<boolean> {
         return (await this.records.read(key))?.owner === this.owner;
     }
 
-    private note(state: JobRecord["state"], error?: unknown): JobRecord {
+    private carried(job: JobRecord): JobRecord | undefined {
+        if (job.epoch === undefined) return undefined;
+        return { owner: job.owner, beat: job.beat, epoch: job.epoch, ...(job.relock ? { relock: job.relock } : {}) };
+    }
+
+    private note(state: JobRecord["state"], turn: Turn, error?: unknown): JobRecord {
         return {
             state,
             owner: this.owner,
             beat: this.options.now(),
+            epoch: turn.epoch,
+            ...(turn.owed.size > 0 ? { relock: [...turn.owed] } : {}),
             ...(error === undefined ? {} : { error: error instanceof Error ? error.message : "Unknown failure" }),
             ...(error instanceof NotTheirChatAccount ? { notTheirs: true } : {}),
         };
     }
 
-    private async takenOver(key: string): Promise<boolean> {
-        try {
-            const job = await this.records.read(key);
-            return !!job?.started && job.state === "working" && job.owner !== this.owner;
-        } catch {
-            // Not known: the work goes on as its own
-            return false;
+    /** Refuses once a later turn has been claimed, and when that cannot be looked up. */
+    private async stillMine(key: string, turn: Turn): Promise<void> {
+        if (await this.records.claimed(key, turn.epoch + 1)) {
+            throw new Error("Another server has taken this job over");
         }
     }
 
-    private async run(key: string, work: (taken: () => Promise<boolean>) => Promise<void>): Promise<void> {
+    private async lockOwed(key: string, turn: Turn): Promise<void> {
+        for (const userId of turn.owed) {
+            try {
+                await this.stillMine(key, turn);
+                await this.secure(userId);
+                turn.owed.delete(userId);
+            } catch (error) {
+                console.warn(
+                    "A chat account could not be locked again:",
+                    error instanceof Error ? error.message : "unknown"
+                );
+            }
+        }
+    }
+
+    /** Tried until the account is locked or closed, or another server has the job (and with it the note). */
+    private lockLater(key: string, turn: Turn): void {
+        if (turn.owed.size === 0 || this.retrying.has(key)) return;
+        this.retrying.add(key);
+        const timer = setTimeout(() => {
+            void (async () => {
+                await this.stillMine(key, turn);
+                await this.lockOwed(key, turn);
+                const now = await this.records.read(key);
+                if (now && now.epoch === turn.epoch) {
+                    await this.records.write(key, { ...now, relock: turn.owed.size > 0 ? [...turn.owed] : undefined });
+                }
+            })()
+                .catch(() => {})
+                .finally(() => {
+                    this.retrying.delete(key);
+                    void this.records
+                        .claimed(key, turn.epoch + 1)
+                        .catch(() => false)
+                        .then((theirs) => {
+                            if (!theirs) this.lockLater(key, turn);
+                        });
+                });
+        }, this.options.staleMs);
+        timer.unref?.();
+    }
+
+    private async run(key: string, turn: Turn, work: (guard: RemovalGuard) => Promise<void>): Promise<void> {
         try {
             if (this.options.settleMs > 0) {
                 await pause(this.options.settleMs);
                 if (!(await this.isMine(key))) return;
             }
-            await this.doAndNote(key, work);
+            await this.doAndNote(key, turn, work);
         } finally {
             this.running.delete(key);
         }
     }
 
-    private async doAndNote(key: string, work: (taken: () => Promise<boolean>) => Promise<void>): Promise<void> {
+    private async doAndNote(key: string, turn: Turn, work: (guard: RemovalGuard) => Promise<void>): Promise<void> {
         // One after another, so an earlier one never lands on a later one. Taken over by another server, it is theirs to note
-        let beating: Promise<void> = Promise.resolve();
-        const noteIfMine = async (job: JobRecord) => {
+        let beating: Promise<unknown> = Promise.resolve();
+        const noteIfMine = async (job: JobRecord): Promise<boolean> => {
             const now = await this.records.read(key);
             // A claim that never started work, landed late over this one, does not take it away
-            if (now?.owner === this.owner || (now?.state === "working" && !now.started)) {
-                await this.records.write(key, job);
-            }
+            const mine = now?.owner === this.owner || (now?.state === "working" && !now.started);
+            if (!mine || (now?.epoch ?? 0) > turn.epoch) return false;
+            await this.records.write(key, job);
+            return true;
         };
-        const working = () => ({ ...this.note("working"), started: true });
+        const working = () => ({ ...this.note("working", turn), started: true });
+        const noteNow = () => {
+            const noted = beating.then(() => noteIfMine(working()));
+            beating = noted.catch(() => {});
+            return noted;
+        };
         const beat = setInterval(() => {
-            beating = beating.then(() => noteIfMine(working())).catch(() => {});
+            noteNow().catch(() => {});
         }, this.options.beatMs);
         // Said at once, so a server this one took over from knows it
-        beating = noteIfMine(working()).catch(() => {});
-        let ended: JobRecord;
+        noteNow().catch(() => {});
+        const guard: RemovalGuard = {
+            check: () => this.stillMine(key, turn),
+            owe: async (userId) => {
+                await this.stillMine(key, turn);
+                turn.owed.add(userId);
+                // Not noted, not unlocked
+                if (!(await noteNow())) throw new Error("Another server has taken this job over");
+            },
+            paid: async (userId) => {
+                turn.owed.delete(userId);
+                // Left noted if this fails: locking a closed account again does nothing
+                await noteNow().catch(() => {});
+            },
+        };
+        // Owed from a server that stopped half way
+        await this.lockOwed(key, turn);
+        let failure: { error: unknown } | undefined;
         try {
-            await work(() => this.takenOver(key));
-            ended = this.note("done");
+            await work(guard);
         } catch (error) {
-            ended = this.note("failed", error ?? "Unknown failure");
+            failure = { error: error ?? "Unknown failure" };
         } finally {
             clearInterval(beat);
         }
+        await this.lockOwed(key, turn);
+        const ended = failure ? this.note("failed", turn, failure.error) : this.note("done", turn);
         // A beat on its way must not land on top of the end
         await beating;
+        this.lockLater(key, turn);
         for (let attempt = 1; ; attempt += 1) {
             try {
                 await noteIfMine(ended);
