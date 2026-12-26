@@ -587,30 +587,40 @@ const roomManager = {
          * We are not sure this particular mapstorage has this particular WAM map in memory. But since the message
          * is dispatched to all back servers, one of the back servers will be connected to the correct map storage.
          */
-        getMapStorageClient().handleClearAfterUpload(
-            {
-                wamUrl: call.request.wamUrl,
-            },
-            (err) => {
-                if (err) {
-                    console.error(err);
-                    Sentry.captureException(err);
-                    return;
-                }
-                Promise.all(socketManager.getWorlds().values())
-                    .then((gameRooms) => {
-                        for (const gameRoom of gameRooms) {
-                            if (gameRoom.wamUrl === call.request.wamUrl) {
-                                gameRoom.sendRefreshRoomMessageToUsers();
-                            }
-                        }
-                    })
-                    .catch((error) => {
-                        console.error(error);
-                        Sentry.captureException(error);
-                    });
+        const { wamUrl } = call.request;
+        const report = (error: unknown) => {
+            console.error(error);
+            Sentry.captureException(error);
+        };
+        // Each room by itself: one that is slow to open, or fails to, must not hold back the others.
+        const forEachRoom = (act: (gameRoom: GameRoom) => void) => {
+            for (const opening of socketManager.getWorlds().values()) {
+                Promise.resolve(opening)
+                    .then(
+                        (gameRoom) => {
+                            if (gameRoom.wamUrl === wamUrl) act(gameRoom);
+                        },
+                        // A room that does not open has no rules to drop.
+                        () => undefined
+                    )
+                    .catch(report);
             }
-        );
+        };
+        // Which replacement each room was told of, so that an answer settles only its own.
+        const told = new Map<GameRoom, number>();
+        // The file is replaced whatever map-storage answers, and however long it takes: its earlier rules must not
+        // stay in force meanwhile.
+        forEachRoom((gameRoom) => told.set(gameRoom, gameRoom.reloadReplacedWam()));
+        getMapStorageClient().handleClearAfterUpload({ wamUrl }, (err) => {
+            if (err) report(err);
+            // Looked up again: a room opened since the notice read the ordinary address, which could still hold
+            // the replaced file.
+            forEachRoom((gameRoom) => {
+                const replacement = told.get(gameRoom) ?? gameRoom.reloadReplacedWam();
+                // Also reaches the rooms whose file is gone, which will never read back.
+                if (!err) gameRoom.askOwedReload(replacement);
+            });
+        });
     },
     handleMapStorageUploadDeleted(call, callback) {
         /**

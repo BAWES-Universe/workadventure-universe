@@ -55,6 +55,11 @@
             : undefined;
     $: if (exit) forgetDeniedRoom(exit).catch((e) => console.error(e));
 
+    // A room that just changed or is not ready: opening it again is the way out, and an installed app has no
+    // reload of its own.
+    const RELOAD_CODES = ["ROOM_CHANGED", "WAM_NOT_READY"];
+    $: canReload = errorScreen?.type === "error" && RELOAD_CODES.includes(errorScreen.code ?? "");
+
     function leaveMembersOnly() {
         if (exit) window.location.assign(exit.href);
     }
@@ -200,9 +205,21 @@
                         {offline ? $LL.warning.offlineTitle() : $errorScreenStore.title}
                     </h2>{/if}
                 {#if $errorScreenStore.subtitle && !offline}<p>{$errorScreenStore.subtitle}</p>{/if}
-                {#if $errorScreenStore.type !== "retry" && $errorScreenStore.type !== "reconnecting"}<p class="code">
+                {#if $errorScreenStore.type !== "retry" && $errorScreenStore.type !== "reconnecting" && !canReload}<p
+                        class="code"
+                    >
                         Code : {$errorScreenStore.code}
                     </p>{/if}
+                {#if canReload}
+                    <button
+                        type="button"
+                        class="u-cta mt-2 mb-4 inline-flex h-11 min-w-[180px] items-center justify-center rounded-full px-5 text-sm font-bold"
+                        data-testid="roomReloadButton"
+                        on:click={click}
+                    >
+                        {$LL.warning.reload()}
+                    </button>
+                {/if}
                 {#if $errorScreenStore.type === "reconnecting"}
                     <!-- The text, then the spinner under it: both centred. -->
                     <div
