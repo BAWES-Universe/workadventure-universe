@@ -59,6 +59,7 @@ const closeAllModals = () => {
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
+import arabic from "../../../../i18n/ar-SA/chat";
 import BrickScreen from "../Computer/BrickScreen.svelte";
 import BrickScreenHost from "../Computer/BrickScreenHost.svelte";
 import { brickScreenStore, closeBrickScreen, openBrickScreen } from "../Computer/BrickScreenStore";
@@ -714,6 +715,12 @@ describe("Stop inside the Watch dialog (#2252)", () => {
     });
 
     describe("Watch on a phone fills the window, with Expand and Restore (#2172)", () => {
+        it("has Arabic words for Expand and Restore", () => {
+            const ar = (arabic as unknown as { brick: { computer: Record<string, string> } }).brick.computer;
+            for (const key of ["screenExpand", "screenRestore"])
+                expect([key, /[\u0600-\u06FF]/.test(ar[key] ?? "")]).toEqual([key, true]);
+        });
+
         let chat: HTMLElement;
         const width = (px: number) => {
             Object.defineProperty(document.documentElement, "clientWidth", { value: px, configurable: true });

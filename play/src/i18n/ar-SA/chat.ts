@@ -1006,8 +1006,6 @@ const chat: DeepPartial<Translation["chat"]> = {
             screenInControl: "أنت المتحكم · {name} ينتظر",
             screenNone: "الشاشة غير متاحة الآن.",
             screenBack: "العودة إلى المحادثة",
-            screenExpand: "تكبير",
-            screenRestore: "استعادة",
             readyFor: "جاهز لهذه الصفحة",
             readyLine: "{what}. بضغطة واحدة تُرسل إلى {where}.",
             fillIn: "أدخِل بياناتي",
@@ -1039,6 +1037,8 @@ const chat: DeepPartial<Translation["chat"]> = {
             notReady: "تعذّر تجهيز الحاسوب. لم يتغيّر شيء عليه. حاول مرة أخرى.",
             takeOverShared:
                 "يعمل {name} على أكثر من مهمة واحدة على هذا الحاسوب. يمكنك تولّي التحكم عندما تبقى مهمة واحدة، أو أوقف المهام الأخرى مؤقتًا أولًا.",
+            screenExpand: "توسيع",
+            screenRestore: "استعادة",
         },
         memory: {
             close: "إغلاق",
