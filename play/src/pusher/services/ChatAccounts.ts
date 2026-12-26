@@ -1,0 +1,829 @@
+/* eslint-disable no-await-in-loop -- one call at a time on purpose: the chat server is shared with everyone chatting */
+import { createHash, randomUUID } from "crypto";
+/**
+ * The chat side of deleting an account (Orbit #509): lock it while the person can still change their mind, and at the end
+ * close it on the chat server. Orbit asks, the game server does it, because the chat server's admin sign-in lives here.
+ *
+ * "Erase" takes what they sent, in every room, with its files. "Keep" leaves what they sent and takes their name and
+ * picture. Both take their name off the lines that say they were invited or joined, also in rooms they had left, close the account,
+ * and cut the link to their sign-in, so signing in later starts a new, empty chat account.
+ *
+ * Every step can be run again: a run that stops half way is finished by the next one.
+ */
+
+export interface ChatPerson {
+    /** The sign-in subject: what the chat server knows them by when they sign in. */
+    subject: string;
+    email?: string | null;
+    /** The chat ID the game last checked for them. */
+    chatId?: string | null;
+    /** An account made after this moment (ms) is somebody starting again, and is left alone. */
+    createdBefore?: number;
+}
+
+/** One call to the chat server: as its admin, or with the token given. Only a network fault throws. */
+export type ChatServerCall = (
+    method: "get" | "post" | "put" | "delete",
+    path: string,
+    body?: unknown,
+    token?: string
+) => Promise<{ status: number; data: unknown }>;
+
+interface Account {
+    name: string;
+    deactivated: boolean;
+    externalIds: { auth_provider: string; external_id: string }[];
+}
+
+interface Room {
+    id: string;
+    localMembers: number;
+    name: string;
+    encrypted: boolean;
+}
+
+interface ChatEvent {
+    event_id: string;
+    type: string;
+    state_key?: string;
+    content: {
+        membership?: string;
+        displayname?: string;
+        avatar_url?: string;
+        body?: unknown;
+        url?: unknown;
+        "m.relates_to"?: { key?: unknown; "m.in_reply_to"?: unknown };
+    };
+    unsigned?: { redacted_because?: unknown };
+}
+
+/** Where a page of what they sent stops, and the next begins. */
+export interface MessageCursor {
+    room: string;
+    from?: string;
+}
+
+export interface SentMessage {
+    at: string;
+    /** "message", "reaction", "sticker", or "encrypted" (which cannot be read). */
+    kind: string;
+    text?: string;
+    /** A file that was sent as a web link rather than kept by the chat server. */
+    link?: string;
+}
+
+export interface SentFile {
+    id: string;
+    name: string;
+    size: number;
+}
+
+/** About this many messages in one page. */
+const MESSAGES_PER_PAGE = 1000;
+/** Rooms looked through for one page at most, so one request never walks the whole server. */
+const ROOMS_PER_PAGE = 200;
+const SENT_TYPES = ["m.room.message", "m.sticker", "m.reaction", "m.room.encrypted"];
+
+/** The account recorded for them cannot be shown to be theirs, so nothing of it is touched. */
+export class NotTheirChatAccount extends Error {
+    constructor() {
+        super("The chat account recorded for this person could not be checked as theirs");
+    }
+}
+
+const PAGE = 500;
+/** More than anyone has sent in one room: the chat server's own limit is 1000. */
+const EVERY_EVENT = 1_000_000;
+const REDACT_GIVE_UP_MS = 60 * 60_000;
+
+const encode = encodeURIComponent;
+const record = (value: unknown): Record<string, unknown> =>
+    typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+/**
+ * The uploader's lasting link to a file a Brick keeps as a bucket and id (it sends on to wherever the file is). The uploader's
+ * address may be given relative to where the game is served.
+ */
+export const storedFileLink = (
+    stored: { bucket: string; fileId: string },
+    uploaderUrl: string,
+    servedAt: string
+): string =>
+    new URL(
+        `chat-file/${encode(stored.bucket)}/${encode(stored.fileId)}`,
+        new URL(uploaderUrl.replace(/\/*$/, "/"), servedAt || undefined)
+    ).href;
+
+const sameEmail = (a: unknown, b: string | null | undefined): boolean =>
+    typeof a === "string" && !!b && a.toLowerCase() === b.toLowerCase();
+
+function sentMessage(event: {
+    type: string;
+    origin_server_ts?: number;
+    content: { body?: unknown; url?: unknown; "m.relates_to"?: { key?: unknown; "m.in_reply_to"?: unknown } };
+}): SentMessage {
+    const at = new Date(event.origin_server_ts ?? 0).toISOString();
+    if (event.type === "m.room.encrypted") return { at, kind: "encrypted" };
+    if (event.type === "m.reaction") {
+        const key = event.content["m.relates_to"]?.key;
+        return { at, kind: "reaction", text: typeof key === "string" ? key : "" };
+    }
+    const body = typeof event.content.body === "string" ? event.content.body : "";
+    // Some chat apps put the message being answered, in somebody else's words, on top of the answer
+    const text = event.content["m.relates_to"]?.["m.in_reply_to"] ? body.replace(/^> <@.*\n(?:>.*\n)*\n?/, "") : body;
+    const url = event.content.url;
+    const link = typeof url === "string" && url.startsWith("https://") ? { link: url } : {};
+    return { at, kind: event.type === "m.sticker" ? "sticker" : "message", text, ...link };
+}
+
+export class ChatAccounts {
+    private transaction = 0;
+
+    constructor(
+        private readonly call: ChatServerCall,
+        private readonly domain: string,
+        private readonly options: { pollMs: number; now: () => number } = { pollMs: 2000, now: () => Date.now() }
+    ) {}
+
+    async lock(person: ChatPerson, locked: boolean): Promise<void> {
+        for (const account of await this.accountsOf(person)) {
+            if (!account.deactivated) await this.setLocked(account.name, locked);
+        }
+    }
+
+    /** `taken`: whether another game server has taken this removal over, and with it the account's lock. */
+    async remove(person: ChatPerson, erase: boolean, taken?: () => Promise<boolean>): Promise<void> {
+        for (const account of await this.accountsOf(person)) {
+            if (!account.deactivated) await this.close(account.name, erase, taken);
+            await this.unlink(account);
+        }
+    }
+
+    /** What they sent, room by room, for "Download my data". Only what they wrote themselves. */
+    async messages(
+        person: ChatPerson,
+        cursor?: MessageCursor
+    ): Promise<{ chats: { id: string; name: string; messages: SentMessage[] }[]; next?: MessageCursor }> {
+        const senders = (await this.accountsOf(person)).map((account) => account.name);
+        const chats: { id: string; name: string; messages: SentMessage[] }[] = [];
+        if (senders.length === 0) return { chats };
+        const filter = encode(JSON.stringify({ senders, types: SENT_TYPES }));
+        const rooms = (await this.rooms()).sort((a, b) => (a.id < b.id ? -1 : 1));
+        let count = 0;
+        let looked = 0;
+        for (const room of rooms) {
+            if (cursor && room.id < cursor.room) continue;
+            if (looked++ >= ROOMS_PER_PAGE) return { chats, next: { room: room.id } };
+            let from = room.id === cursor?.room ? cursor.from : undefined;
+            const messages: SentMessage[] = [];
+            const close = () => {
+                if (messages.length > 0) chats.push({ id: room.id, name: room.name, messages });
+            };
+            for (;;) {
+                if (count >= MESSAGES_PER_PAGE) {
+                    close();
+                    return { chats, next: { room: room.id, ...(from ? { from } : {}) } };
+                }
+                const page = await this.expect(
+                    "get",
+                    `_synapse/admin/v1/rooms/${encode(room.id)}/messages?dir=f&limit=100&filter=${filter}` +
+                        (from ? `&from=${encode(from)}` : "")
+                );
+                const chunk = list(page.chunk) as (ChatEvent & { origin_server_ts?: number })[];
+                for (const event of chunk) {
+                    if (event.unsigned?.redacted_because) continue;
+                    messages.push(sentMessage(event));
+                    count += 1;
+                }
+                if (chunk.length === 0 || typeof page.end !== "string" || page.end === from) break;
+                from = page.end;
+            }
+            close();
+        }
+        return { chats };
+    }
+
+    /** The files they uploaded to chats. */
+    async files(person: ChatPerson): Promise<SentFile[]> {
+        const files: SentFile[] = [];
+        for (const account of await this.accountsOf(person)) {
+            let from: unknown = 0;
+            while (from !== undefined) {
+                const page: Record<string, unknown> = await this.expect(
+                    "get",
+                    `_synapse/admin/v1/users/${encode(account.name)}/media?limit=1000&from=${Number(from)}`
+                );
+                for (const media of list(page.media).map(record)) {
+                    files.push({
+                        id: String(media.media_id),
+                        name: typeof media.upload_name === "string" ? media.upload_name : "",
+                        size: Number(media.media_length) || 0,
+                    });
+                }
+                from = page.next_token;
+            }
+        }
+        return files;
+    }
+
+    /** Whether this file is one they uploaded: the only kind handed out. */
+    async uploaded(person: ChatPerson, fileId: string): Promise<boolean> {
+        const accounts = await this.accountsOf(person);
+        const answer = await this.call("get", `_synapse/admin/v1/media/${encode(this.domain)}/${encode(fileId)}`);
+        if (answer.status === 404) return false;
+        if (answer.status !== 200) throw new Error(`Looking up a file answered ${answer.status}`);
+        const owner = record(record(answer.data).media_info).user_id;
+        return accounts.some((account) => account.name === owner);
+    }
+
+    /** Only accounts the chat server itself ties to this sign-in or address. */
+    private async accountsOf(person: ChatPerson): Promise<Account[]> {
+        const ids = new Set<string>();
+        const recorded = person.chatId?.endsWith(`:${this.domain}`) ? person.chatId : undefined;
+        if (recorded) ids.add(recorded);
+        if (person.email) {
+            const found = await this.call(
+                "get",
+                `_synapse/admin/v1/threepid/email/users/${encode(person.email.toLowerCase())}`
+            );
+            const userId = record(found.data).user_id;
+            if (found.status === 200 && typeof userId === "string") ids.add(userId);
+            else if (found.status !== 404) throw new Error(`Looking up the address answered ${found.status}`);
+        }
+        // Also by the sign-in itself: an account can have neither an address nor been written down for them
+        for (const id of await this.signedInWith(person)) ids.add(id);
+
+        const accounts: Account[] = [];
+        let refused = false;
+        for (const id of ids) {
+            const answer = await this.call("get", `_synapse/admin/v2/users/${encode(id)}`);
+            if (answer.status === 404) continue;
+            if (answer.status !== 200) throw new Error(`Looking up the account answered ${answer.status}`);
+            const user = record(answer.data);
+            // creation_ts is in seconds
+            if (person.createdBefore && Number(user.creation_ts) * 1000 > person.createdBefore) continue;
+            const externalIds = list(user.external_ids) as Account["externalIds"];
+            const threepids = list(user.threepids).map(record);
+            // An account tied to a sign-in is that sign-in's, also when it still carries an address that is now somebody else's
+            const theirs =
+                externalIds.length > 0
+                    ? externalIds.some(
+                          (link) => link.external_id === person.subject || sameEmail(link.external_id, person.email)
+                      )
+                    : threepids.some((threepid) => sameEmail(threepid.address, person.email));
+            const deactivated = user.deactivated === true || user.deactivated === 1;
+            if (theirs) {
+                // Never the server's own admin or a Brick's account
+                if (user.admin || user.appservice_id) throw new NotTheirChatAccount();
+                accounts.push({ name: id, deactivated, externalIds });
+            } else if (id === recorded && !(deactivated && externalIds.length === 0 && threepids.length === 0)) {
+                // (A closed account with no links left is one an earlier run finished)
+                refused = true;
+            }
+        }
+        // What was written down is somebody else's: never touched, and only a reason to stop when nothing is shown to be theirs
+        if (refused && accounts.length === 0) throw new NotTheirChatAccount();
+        return accounts;
+    }
+
+    /** The accounts the chat server ties to this sign-in, whichever sign-in service it came through. */
+    private async signedInWith(person: ChatPerson): Promise<string[]> {
+        const flows = list((await this.expect("get", "_matrix/client/v3/login")).flows).map(record);
+        const services = flows.flatMap((flow) => list(flow.identity_providers).map((service) => record(service).id));
+        const found: string[] = [];
+        for (const service of services) {
+            for (const subject of [person.subject, person.email]) {
+                if (typeof service !== "string" || !subject) continue;
+                const answer = await this.call(
+                    "get",
+                    `_synapse/admin/v1/auth_providers/${encode(service)}/users/${encode(subject)}`
+                );
+                const userId = record(answer.data).user_id;
+                if (answer.status === 200 && typeof userId === "string") found.push(userId);
+                else if (answer.status !== 404) throw new Error(`Looking up the sign-in answered ${answer.status}`);
+            }
+        }
+        return found;
+    }
+
+    private async expect(
+        method: "get" | "post" | "put" | "delete",
+        path: string,
+        body?: unknown,
+        token?: string
+    ): Promise<Record<string, unknown>> {
+        const answer = await this.call(method, path, body, token);
+        if (answer.status !== 200) {
+            // The path holds chat IDs, which hold part of an address: only the kind of call is logged
+            throw new Error(`The chat server answered ${answer.status} to ${method} ${path.split("/")[3] ?? ""}`);
+        }
+        return record(answer.data);
+    }
+
+    private async setLocked(userId: string, locked: boolean): Promise<void> {
+        await this.expect("put", `_synapse/admin/v2/users/${encode(userId)}`, { locked });
+    }
+
+    private async close(userId: string, erase: boolean, taken?: () => Promise<boolean>): Promise<void> {
+        await this.setLocked(userId, true);
+        const failed = erase ? await this.redactEverything(userId) : 0;
+
+        // Unlocking would wake their open chats, and what those send now would stay: they are signed out first
+        const devices = await this.expect("get", `_synapse/admin/v2/users/${encode(userId)}/devices`);
+        await this.expect("post", `_synapse/admin/v2/users/${encode(userId)}/delete_devices`, {
+            devices: list(devices.devices).map((device) => record(device).device_id),
+        });
+
+        // A locked account cannot act, and the last steps are taken as the account itself. Whatever fails from here, the
+        // closing included, locks it again
+        await this.setLocked(userId, false);
+        try {
+            await this.expect("post", `_synapse/admin/v1/users/${encode(userId)}/override_ratelimit`, {
+                messages_per_second: 0,
+                burst_count: 0,
+            });
+            const login = await this.expect("post", `_synapse/admin/v1/users/${encode(userId)}/login`, {
+                valid_until_ms: this.options.now() + 6 * 60 * 60_000,
+            });
+            const token = String(login.access_token);
+            try {
+                const pictures = new Set<string>();
+                const profile = await this.call("get", `_matrix/client/v3/profile/${encode(userId)}`);
+                const picture = record(profile.data).avatar_url;
+                if (typeof picture === "string") pictures.add(picture);
+                const path = `_matrix/client/v3/profile/${encode(userId)}`;
+                await this.expect("put", `${path}/displayname`, { displayname: "" }, token);
+                await this.expect("put", `${path}/avatar_url`, { avatar_url: "" }, token);
+                await this.sweep(userId, token, erase, pictures);
+                await this.removeFiles(userId, erase, pictures);
+            } finally {
+                await this.call("post", "_matrix/client/v3/logout", {}, token);
+            }
+            if (failed > 0) throw new Error(`${failed} messages could not be erased`);
+            await this.expect("post", `_synapse/admin/v1/deactivate/${encode(userId)}`, { erase });
+        } catch (error) {
+            // Locking it under the server that is now closing it would make that one fail
+            if (!(await taken?.())) await this.setLocked(userId, true).catch(() => {});
+            throw error;
+        }
+    }
+
+    private async rooms(): Promise<Room[]> {
+        const rooms: Room[] = [];
+        let from: unknown = 0;
+        while (from !== undefined) {
+            const page: Record<string, unknown> = await this.expect(
+                "get",
+                `_synapse/admin/v1/rooms?limit=${PAGE}&from=${Number(from)}`
+            );
+            for (const room of list(page.rooms).map(record)) {
+                rooms.push({
+                    id: String(room.room_id),
+                    localMembers: Number(room.joined_local_members),
+                    name: typeof room.name === "string" ? room.name : "",
+                    encrypted: typeof room.encryption === "string",
+                });
+            }
+            from = page.next_batch;
+        }
+        return rooms;
+    }
+
+    /** The chat server's own "redact everything they sent", in every room it has, also ones they left. */
+    private async redactEverything(userId: string): Promise<number> {
+        const rooms = (await this.rooms()).map((room) => room.id);
+        if (rooms.length === 0) return 0;
+        const started = await this.expect("post", `_synapse/admin/v1/user/${encode(userId)}/redact`, {
+            rooms,
+            limit: EVERY_EVENT,
+        });
+        const giveUp = this.options.now() + REDACT_GIVE_UP_MS;
+        for (;;) {
+            const status = await this.expect(
+                "get",
+                `_synapse/admin/v1/user/redact_status/${encode(String(started.redact_id))}`
+            );
+            if (status.status === "complete") return Object.keys(record(status.failed_redactions)).length;
+            if (status.status === "failed") throw new Error("The chat server could not erase the messages");
+            if (this.options.now() > giveUp) throw new Error("Erasing the messages is taking too long");
+            await new Promise<void>((resolve) => {
+                setTimeout(resolve, this.options.pollMs);
+            });
+        }
+    }
+
+    /**
+     * What "redact everything" leaves: their name and picture on join lines and on the invitations others sent them, and (for
+     * "erase") reactions and stickers. What they cannot take back themselves (somebody else's invitation, a room they left or
+     * were put out of, one where they may only read) somebody running the room does, so nobody sees them come and go. Only in a
+     * room nobody runs do they go back in for a moment.
+     */
+    private async sweep(userId: string, token: string, erase: boolean, pictures: Set<string>): Promise<void> {
+        const own = await this.expect("get", "_matrix/client/v3/joined_rooms", undefined, token);
+        const stillIn = new Set(list(own.joined_rooms));
+        let unreachable = 0;
+
+        for (const room of await this.rooms()) {
+            let events = await this.leftovers(room.id, userId, erase, pictures);
+            if (events.length > 0 && stillIn.has(room.id)) events = await this.redact(room.id, events, token);
+            // Nobody left to see it
+            if (events.length === 0 || (room.localMembers === 0 && !stillIn.has(room.id))) continue;
+
+            events = await this.redactAsRunner(room.id, userId, events);
+            if (events.length > 0 && !stillIn.has(room.id) && (await this.comeBack(room.id, userId, token))) {
+                try {
+                    events = await this.redact(room.id, events, token);
+                } finally {
+                    await this.call("post", `_matrix/client/v3/rooms/${encode(room.id)}/leave`, {}, token);
+                }
+            }
+            if (events.length > 0) unreachable += 1;
+        }
+        if (unreachable > 0) {
+            console.warn(
+                `Closing a chat account: their name could not be taken off some lines in ${unreachable} room(s)`
+            );
+        }
+    }
+
+    /** Takes lines back as somebody who runs the room: the server's own admin first. Gives back what is left. */
+    private async redactAsRunner(roomId: string, userId: string, events: ChatEvent[]): Promise<ChatEvent[]> {
+        const path = `_synapse/admin/v1/rooms/${encode(roomId)}`;
+        const state = list((await this.expect("get", `${path}/state`)).state).map(record);
+        const powers = record(state.find((event) => event.type === "m.room.power_levels")?.content);
+        const creator = state.find((event) => event.type === "m.room.create")?.sender;
+        const users = record(powers.users);
+        const level = (value: unknown, otherwise: number) => (typeof value === "number" ? value : otherwise);
+        const needed = Math.max(
+            level(powers.redact, 50),
+            level(record(powers.events)["m.room.redaction"], level(powers.events_default, 0))
+        );
+        const power = (member: string) =>
+            // In the newest rooms whoever made the room is not listed, and can do everything
+            level(users[member], member === creator ? 100 : level(powers.users_default, 0));
+
+        const admin = await this.adminId();
+        const runners = list((await this.expect("get", `${path}/members`)).members)
+            .map(String)
+            .filter((member) => member !== userId && member.endsWith(`:${this.domain}`) && power(member) >= needed)
+            .sort((a, b) => Number(b === admin) - Number(a === admin) || power(b) - power(a))
+            .slice(0, 5);
+        let left = events;
+        for (const runner of runners) {
+            const asked = left;
+            left = await this.as(runner, admin, asked, (token) => this.redact(roomId, asked, token));
+            if (left.length === 0) break;
+        }
+        return left;
+    }
+
+    private async adminId(): Promise<string> {
+        return String((await this.expect("get", "_matrix/client/v3/account/whoami")).user_id);
+    }
+
+    /** Does one thing with a short sign-in as this member, given up straight away. */
+    private async as<T>(member: string, admin: string, refused: T, act: (token?: string) => Promise<T>): Promise<T> {
+        if (member === admin) return act();
+        const login = await this.call("post", `_synapse/admin/v1/users/${encode(member)}/login`, {
+            valid_until_ms: this.options.now() + 5 * 60_000,
+        });
+        if (login.status !== 200) return refused;
+        const token = String(record(login.data).access_token);
+        try {
+            return await act(token);
+        } finally {
+            await this.call("post", "_matrix/client/v3/logout", {}, token);
+        }
+    }
+
+    /** Joins a room they left: straight in where anyone may, else after somebody still in it invites them. */
+    private async comeBack(roomId: string, userId: string, token: string): Promise<boolean> {
+        const path = encode(roomId);
+        const join = async () => (await this.call("post", `_matrix/client/v3/join/${path}`, {}, token)).status === 200;
+        if (await join()) return true;
+
+        // Put out for good: nobody can invite them
+        const state = list((await this.expect("get", `_synapse/admin/v1/rooms/${path}/state`)).state).map(record);
+        const mine = state.find((event) => event.type === "m.room.member" && event.state_key === userId);
+        if (record(mine?.content).membership === "ban") return false;
+
+        const answer = await this.expect("get", `_synapse/admin/v1/rooms/${path}/members`);
+        const admin = await this.adminId();
+        const members = list(answer.members)
+            .map(String)
+            .filter((member) => member !== userId && member.endsWith(`:${this.domain}`))
+            // The server's own admin first: nobody else is acted for
+            .sort((a, b) => Number(b === admin) - Number(a === admin))
+            .slice(0, 5);
+        for (const member of members) {
+            const invited = await this.as(member, admin, false, async (theirs) => {
+                const answered = await this.call(
+                    "post",
+                    `_matrix/client/v3/rooms/${path}/invite`,
+                    { user_id: userId },
+                    theirs
+                );
+                return answered.status === 200;
+            });
+            if (invited) return join();
+        }
+        return false;
+    }
+
+    private async leftovers(
+        roomId: string,
+        userId: string,
+        erase: boolean,
+        pictures: Set<string>
+    ): Promise<ChatEvent[]> {
+        // The invitations others sent them carry their name and picture too, so member lines are looked at whoever wrote them
+        const members = await this.linesOf(roomId, { types: ["m.room.member"] });
+        const found: ChatEvent[] = [];
+        for (const event of members) {
+            if (event.state_key !== userId) continue;
+            if (event.content.avatar_url) pictures.add(event.content.avatar_url);
+            if (event.unsigned?.redacted_because) continue;
+            if (event.content.displayname || event.content.avatar_url) found.push(event);
+        }
+        if (!erase) return found;
+        const sent = await this.linesOf(roomId, { senders: [userId], types: ["m.reaction", "m.sticker"] });
+        return [...found, ...sent.filter((event) => !event.unsigned?.redacted_because)];
+    }
+
+    private async linesOf(roomId: string, only: { senders?: string[]; types: string[] }): Promise<ChatEvent[]> {
+        const filter = encode(JSON.stringify(only));
+        const found: ChatEvent[] = [];
+        let from: string | undefined;
+        for (;;) {
+            const page = await this.expect(
+                "get",
+                `_synapse/admin/v1/rooms/${encode(roomId)}/messages?dir=b&limit=100&filter=${filter}` +
+                    (from ? `&from=${encode(from)}` : "")
+            );
+            const chunk = list(page.chunk) as ChatEvent[];
+            found.push(...chunk);
+            if (chunk.length === 0 || typeof page.end !== "string" || page.end === from) return found;
+            from = page.end;
+        }
+    }
+
+    /** Gives back the ones that this account may not take back. */
+    private async redact(roomId: string, events: ChatEvent[], token?: string): Promise<ChatEvent[]> {
+        const refused: ChatEvent[] = [];
+        for (const event of events) {
+            this.transaction += 1;
+            const path = `_matrix/client/v3/rooms/${encode(roomId)}/redact/${encode(
+                event.event_id
+            )}/leaving-${this.options.now()}-${this.transaction}`;
+            let answer = await this.call("put", path, {}, token);
+            // Somebody running the room is held to the chat server's pace like anyone
+            for (let tries = 0; answer.status === 429 && tries < 5; tries++) {
+                const wait = Number(record(answer.data).retry_after_ms) || 5000;
+                await new Promise<void>((resolve) => {
+                    setTimeout(resolve, Math.min(wait, 30_000));
+                });
+                answer = await this.call("put", path, {}, token);
+            }
+            if (answer.status === 403) refused.push(event);
+            else if (answer.status !== 200) throw new Error(`The chat server answered ${answer.status} to put redact`);
+        }
+        return refused;
+    }
+
+    /** "Erase": every file they uploaded. "Keep": only their pictures. */
+    private async removeFiles(userId: string, erase: boolean, pictures: Set<string>): Promise<void> {
+        const path = `_synapse/admin/v1/users/${encode(userId)}/media`;
+        if (erase) {
+            for (;;) {
+                const answer = await this.expect("delete", `${path}?limit=1000`);
+                if (list(answer.deleted_media).length === 0) return;
+            }
+        }
+        const theirs = new Set<string>();
+        let from: unknown = 0;
+        while (from !== undefined) {
+            const page: Record<string, unknown> = await this.expect("get", `${path}?limit=1000&from=${Number(from)}`);
+            for (const media of list(page.media).map(record)) theirs.add(String(media.media_id));
+            from = page.next_token;
+        }
+        for (const picture of pictures) {
+            const [server, id] = picture.replace(/^mxc:\/\//, "").split("/");
+            // A picture they did not upload (the sign-in's own, somebody else's) is not theirs to take
+            if (server !== this.domain || !id || !theirs.has(id)) continue;
+            await this.expect("delete", `_synapse/admin/v1/media/${encode(server)}/${encode(id)}`);
+        }
+    }
+
+    /**
+     * Cuts the link between the closed account and the sign-in, so the same person gets a new account next time. The chat
+     * server forgets a link it has remembered only when it is written again, so it is written once before it is removed.
+     */
+    private async unlink(account: Account): Promise<void> {
+        if (account.externalIds.length === 0) return;
+        const path = `_synapse/admin/v2/users/${encode(account.name)}`;
+        await this.expect("put", path, { external_ids: account.externalIds });
+        await this.expect("put", path, { external_ids: [] });
+    }
+}
+
+/** Where a long job stands, for every game server to see. */
+export interface JobRecord {
+    state: "working" | "done" | "failed";
+    /** The game server doing it. */
+    owner: string;
+    /** When that server last said it was still at it (ms). */
+    beat: number;
+    error?: string;
+    /** It failed because the account could not be shown to be theirs. */
+    notTheirs?: boolean;
+    /** The work itself is under way: a claim that was never started does not say so. */
+    started?: boolean;
+}
+
+export interface JobRecords {
+    read(key: string): Promise<JobRecord | undefined>;
+    write(key: string, record: JobRecord | undefined): Promise<void>;
+}
+
+/**
+ * Kept on the chat server, which every game server shares, as account data of its own admin. The key is hashed: it names
+ * a person's sign-in.
+ */
+export function chatJobRecords(call: ChatServerCall): JobRecords {
+    const path = async (key: string) => {
+        const who = await call("get", "_matrix/client/v3/account/whoami");
+        const admin = record(who.data).user_id;
+        if (who.status !== 200 || typeof admin !== "string") {
+            throw new Error(`The chat server answered ${who.status} to whoami`);
+        }
+        const type = `universe.chat_removal.${createHash("sha256").update(key).digest("hex")}`;
+        return `_matrix/client/v3/user/${encode(admin)}/account_data/${type}`;
+    };
+    return {
+        async read(key) {
+            const answer = await call("get", await path(key));
+            if (answer.status === 404) return undefined;
+            if (answer.status !== 200) throw new Error(`Looking up a job answered ${answer.status}`);
+            const data = record(answer.data);
+            // Account data cannot be removed, only emptied
+            return typeof data.state === "string" ? (data as unknown as JobRecord) : undefined;
+        },
+        async write(key, job) {
+            const answer = await call("put", await path(key), job ?? {});
+            if (answer.status !== 200) throw new Error(`Noting a job answered ${answer.status}`);
+        },
+    };
+}
+
+/** How often a running job says so, and after how long of silence another server takes it over. */
+const BEAT_MS = 30_000;
+const STALE_MS = 4 * BEAT_MS;
+/** The chat server has no "only if nobody has": a claim made at the same moment shows by then, and the last one noted stands. */
+const SETTLE_MS = 3_000;
+
+const pause = (ms: number) =>
+    new Promise<void>((resolve) => {
+        setTimeout(resolve, ms);
+    });
+
+/**
+ * Closing an account can take minutes, longer than a request should wait: it runs here, and Orbit asks again until it is
+ * done. The next ask may reach another game server, so where the job stands is kept where they all see it: one of them
+ * does it, and only its finishing says "done". A server that stops half way goes quiet, and the next ask starts it again.
+ */
+export class ChatAccountJobs {
+    /** The jobs running in this process. */
+    private readonly running = new Set<string>();
+    /** Ends this server could not note: said when it is asked again, so finished work is not done over. */
+    private readonly unnoted = new Map<string, JobRecord>();
+    private readonly owner = randomUUID();
+
+    constructor(
+        private readonly records: JobRecords,
+        private readonly options: { beatMs: number; staleMs: number; settleMs: number; now: () => number } = {
+            beatMs: BEAT_MS,
+            staleMs: STALE_MS,
+            settleMs: SETTLE_MS,
+            now: () => Date.now(),
+        }
+    ) {}
+
+    /** `work` is told how to find out that another server has taken the job over. */
+    async ask(key: string, work: (taken: () => Promise<boolean>) => Promise<void>): Promise<"working" | "done"> {
+        if (this.running.has(key)) return "working";
+        const asked = this.options.now();
+        let job = await this.records.read(key);
+        const unnoted = this.unnoted.get(key);
+        // Only while the record is still this server's: without it, or under another's, it could answer a later request
+        if (unnoted && job?.owner === this.owner) job = unnoted;
+        else this.unnoted.delete(key);
+        if (job && job.state !== "working") {
+            await this.records.write(key, undefined);
+            this.unnoted.delete(key);
+            if (job.state === "done") return "done";
+            if (job.notTheirs) throw new NotTheirChatAccount();
+            throw new Error(job.error ?? "Unknown failure");
+        }
+        if (job && this.options.now() - job.beat < this.options.staleMs) return "working";
+        // Asked twice at once
+        if (this.running.has(key)) return "working";
+        this.running.add(key);
+        try {
+            await this.records.write(key, this.note("working"));
+            // A claim this slow to be noted may have landed after another server had looked and started
+            if (this.options.settleMs > 0 && this.options.now() - asked > this.options.settleMs) {
+                throw new Error("The chat server was too slow to note a job");
+            }
+            // Another server claimed it at the same moment, and noted it last: it is theirs
+            if (!(await this.isMine(key))) {
+                this.running.delete(key);
+                return "working";
+            }
+        } catch (error) {
+            this.running.delete(key);
+            throw error;
+        }
+        this.run(key, work).catch((error: unknown) => {
+            // Nothing is noted as done: the record goes quiet, and a later ask starts the job again
+            console.warn("A chat account job could not be noted:", error instanceof Error ? error.message : "unknown");
+        });
+        return "working";
+    }
+
+    private async isMine(key: string): Promise<boolean> {
+        return (await this.records.read(key))?.owner === this.owner;
+    }
+
+    private note(state: JobRecord["state"], error?: unknown): JobRecord {
+        return {
+            state,
+            owner: this.owner,
+            beat: this.options.now(),
+            ...(error === undefined ? {} : { error: error instanceof Error ? error.message : "Unknown failure" }),
+            ...(error instanceof NotTheirChatAccount ? { notTheirs: true } : {}),
+        };
+    }
+
+    private async takenOver(key: string): Promise<boolean> {
+        try {
+            const job = await this.records.read(key);
+            return !!job?.started && job.state === "working" && job.owner !== this.owner;
+        } catch {
+            // Not known: the work goes on as its own
+            return false;
+        }
+    }
+
+    private async run(key: string, work: (taken: () => Promise<boolean>) => Promise<void>): Promise<void> {
+        try {
+            if (this.options.settleMs > 0) {
+                await pause(this.options.settleMs);
+                if (!(await this.isMine(key))) return;
+            }
+            await this.doAndNote(key, work);
+        } finally {
+            this.running.delete(key);
+        }
+    }
+
+    private async doAndNote(key: string, work: (taken: () => Promise<boolean>) => Promise<void>): Promise<void> {
+        // One after another, so an earlier one never lands on a later one. Taken over by another server, it is theirs to note
+        let beating: Promise<void> = Promise.resolve();
+        const noteIfMine = async (job: JobRecord) => {
+            const now = await this.records.read(key);
+            // A claim that never started work, landed late over this one, does not take it away
+            if (now?.owner === this.owner || (now?.state === "working" && !now.started)) {
+                await this.records.write(key, job);
+            }
+        };
+        const working = () => ({ ...this.note("working"), started: true });
+        const beat = setInterval(() => {
+            beating = beating.then(() => noteIfMine(working())).catch(() => {});
+        }, this.options.beatMs);
+        // Said at once, so a server this one took over from knows it
+        beating = noteIfMine(working()).catch(() => {});
+        let ended: JobRecord;
+        try {
+            await work(() => this.takenOver(key));
+            ended = this.note("done");
+        } catch (error) {
+            ended = this.note("failed", error ?? "Unknown failure");
+        } finally {
+            clearInterval(beat);
+        }
+        // A beat on its way must not land on top of the end
+        await beating;
+        for (let attempt = 1; ; attempt += 1) {
+            try {
+                await noteIfMine(ended);
+                return;
+            } catch (error) {
+                if (attempt === 3) {
+                    this.unnoted.set(key, ended);
+                    throw error;
+                }
+                await pause(this.options.settleMs);
+            }
+        }
+    }
+}

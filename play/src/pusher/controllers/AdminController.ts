@@ -1,16 +1,48 @@
+import { pipeline } from "stream";
 import { Metadata } from "@grpc/grpc-js";
 import type { Application, Request, Response } from "express";
 import type { RoomDescription, RoomsList } from "@workadventure/messages";
 import { z } from "zod";
+import axios from "axios";
 import Debug from "debug";
 import { apiClientRepository } from "../services/ApiClientRepository";
 import { socketManager } from "../services/SocketManager";
 import { adminToken } from "../middlewares/AdminToken";
 import { validatePostQuery } from "../services/QueryValidator";
 import { toRoomDetails } from "../services/RoomDetails";
+import {
+    ChatAccountJobs,
+    chatJobRecords,
+    ChatAccounts,
+    NotTheirChatAccount,
+    storedFileLink,
+} from "../services/ChatAccounts";
+import { matrixProvider } from "../services/MatrixProvider";
+import { FRONT_URL, MATRIX_API_URI, MATRIX_DOMAIN, PUSHER_URL, UPLOADER_URL } from "../enums/EnvironmentVariable";
 import { BaseHttpController } from "./BaseHttpController";
 
 const debug = Debug("pusher:requests");
+
+/** Who a chat account request is about, as Orbit knows them. */
+const chatPersonSchema = z.object({
+    subject: z.string().min(1),
+    email: z.string().nullish(),
+    chatId: z.string().nullish(),
+    createdBefore: z.number().optional(),
+});
+
+const chatFileSchema = chatPersonSchema.extend({
+    id: z.string().min(1).optional(),
+    stored: z
+        .object({
+            bucket: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/),
+            fileId: z.string().regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(\.[a-z0-9]{1,16})?$/i),
+        })
+        .optional(),
+});
+
+const chatAccounts = (domain: string) =>
+    new ChatAccounts((method, path, data, token) => matrixProvider.call(method, path, data, token), domain);
 
 /** A room URL's path, the part that names the room whatever host it was reached on. */
 function roomPath(roomId: string): string {
@@ -22,6 +54,10 @@ function roomPath(roomId: string): string {
 }
 
 export class AdminController extends BaseHttpController {
+    private readonly chatAccountJobs = new ChatAccountJobs(
+        chatJobRecords((method, path, data, token) => matrixProvider.call(method, path, data, token))
+    );
+
     constructor(app: Application, private readonly GRPC_MAX_MESSAGE_SIZE: number) {
         super(app);
     }
@@ -36,6 +72,7 @@ export class AdminController extends BaseHttpController {
         this.dispatchExternalModuleEvent();
         this.banKickUser();
         this.friendsChanged();
+        this.chatAccount();
     }
 
     /**
@@ -435,6 +472,113 @@ export class AdminController extends BaseHttpController {
             res.setHeader("Cache-Control", "no-store");
             res.json(toRoomDetails(await this.describeOpenRooms()));
         });
+    }
+
+    /**
+     * @openapi
+     * /chat-account:
+     *   post:
+     *     description: The chat side of "Download my data" and of deleting an account. "lock" and "unlock" answer "done".
+     *       "keep" and "erase" take a while and answer "working" until asked again after they finish. "messages" (paged by
+     *       "cursor") and "files" answer what the person sent; POST /chat-account/file {id} answers one file's bytes.
+     *     tags:
+     *      - Admin endpoint
+     *     parameters:
+     *      - name: "authorization"
+     *        in: "header"
+     *        required: true
+     *        type: "string"
+     *        description: The token to be allowed to access this API (in ADMIN_API_TOKEN environment variable)
+     *     responses:
+     *       200:
+     *         description: '{ "state": "done" } or { "state": "working" }'
+     *       409:
+     *         description: The recorded chat account could not be checked as theirs, so nothing was touched
+     */
+    chatAccount(): void {
+        this.app.post("/chat-account", [adminToken], async (req: Request, res: Response) => {
+            const body = validatePostQuery(
+                req,
+                res,
+                chatPersonSchema.extend({
+                    action: z.enum(["lock", "unlock", "keep", "erase", "messages", "files"]),
+                    cursor: z.object({ room: z.string(), from: z.string().optional() }).optional(),
+                })
+            );
+            if (body === undefined) {
+                return;
+            }
+            res.setHeader("Cache-Control", "no-store");
+            const { action, cursor, ...person } = body;
+            // No chat server, no chat account
+            if (!MATRIX_API_URI) {
+                res.json({ state: "done", chats: [], files: [] });
+                return;
+            }
+            try {
+                if (!MATRIX_DOMAIN) {
+                    throw new Error("MATRIX_DOMAIN is not set");
+                }
+                const accounts = chatAccounts(MATRIX_DOMAIN);
+                if (action === "lock" || action === "unlock") {
+                    await accounts.lock(person, action === "lock");
+                    res.json({ state: "done" });
+                } else if (action === "messages") {
+                    res.json({ state: "done", ...(await accounts.messages(person, cursor)) });
+                } else if (action === "files") {
+                    res.json({ state: "done", files: await accounts.files(person) });
+                } else {
+                    // A later erasure of the same sign-in has its own moment, so it is another job
+                    const state = await this.chatAccountJobs.ask(
+                        JSON.stringify([action, person.subject, person.createdBefore ?? null]),
+                        (taken) => accounts.remove(person, action === "erase", taken)
+                    );
+                    res.json({ state });
+                }
+            } catch (error) {
+                this.chatAccountFailed(res, action, error);
+            }
+        });
+
+        this.app.post("/chat-account/file", [adminToken], async (req: Request, res: Response) => {
+            const body = validatePostQuery(req, res, chatFileSchema);
+            if (body === undefined) {
+                return;
+            }
+            const { id, stored, ...person } = body;
+            try {
+                let file: NodeJS.ReadableStream;
+                if (stored) {
+                    // A file a Brick keeps for them: Orbit, which keeps that record, says which and that it is theirs
+                    const link = storedFileLink(stored, UPLOADER_URL, PUSHER_URL || FRONT_URL);
+                    file = (await axios.get<NodeJS.ReadableStream>(link, { responseType: "stream", timeout: 60_000 }))
+                        .data;
+                } else if (
+                    id &&
+                    MATRIX_API_URI &&
+                    MATRIX_DOMAIN &&
+                    (await chatAccounts(MATRIX_DOMAIN).uploaded(person, id))
+                ) {
+                    file = await matrixProvider.downloadFile(MATRIX_DOMAIN, id);
+                } else {
+                    res.status(404).json({ error: "Not a file of theirs" });
+                    return;
+                }
+                res.setHeader("Cache-Control", "no-store");
+                res.setHeader("Content-Type", "application/octet-stream");
+                pipeline(file, res, (error) => {
+                    if (error) console.warn("A chat file stopped part way:", error.message);
+                });
+            } catch (error) {
+                this.chatAccountFailed(res, "file", error);
+            }
+        });
+    }
+
+    private chatAccountFailed(res: Response, action: string, error: unknown): void {
+        const message = error instanceof Error ? error.message : "Unknown failure";
+        console.error(`A chat account request (${action}) failed:`, message);
+        res.status(error instanceof NotTheirChatAccount ? 409 : 502).json({ error: message });
     }
 
     /**
