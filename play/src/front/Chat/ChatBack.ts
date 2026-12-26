@@ -1,7 +1,7 @@
 import { derived, get, writable } from "svelte/store";
 import type { Readable } from "svelte/store";
 import { chatVisibilityStore } from "../Stores/ChatStore";
-import { selectedChatMessageToReply, shouldRestoreChatStateStore } from "./Stores/ChatStore";
+import { shouldRestoreChatStateStore } from "./Stores/ChatStore";
 import { selectedRoomStore } from "./Stores/SelectRoomStore";
 import { openProfileRoomIdStore } from "./Stores/PartnerProfileStore";
 import { openArtifactsListStore, openRoomDetailsIdStore, openSharedItemsStore } from "./Stores/ChatDetailsStore";
@@ -43,13 +43,15 @@ export const chatDepthStore: Readable<number> = derived(
         chatDepth($visible, $room?.id, $profile, $details, $shared?.roomId, $artifacts)
 );
 
-/** Leaves the conversation for all chats, closing whatever was open over it. */
+/**
+ * Leaves the conversation for all chats, closing whatever was open over it. A picked reply is not touched here: the
+ * message box saves it with this chat's draft and lets it go as it closes.
+ */
 export function leaveChat(): void {
     openProfileRoomIdStore.set(undefined);
     openRoomDetailsIdStore.set(undefined);
     openSharedItemsStore.set(undefined);
     openArtifactsListStore.set(undefined);
-    selectedChatMessageToReply.set(null);
     selectedRoomStore.set(undefined);
     shouldRestoreChatStateStore.set(false);
 }

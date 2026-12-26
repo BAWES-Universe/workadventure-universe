@@ -2,8 +2,7 @@
  * Sentry's SDK attaches the request an error or a trace happened in: every header, the cookies, the body and the
  * address with its query string. Those carry sign-in tokens and keys, so they are taken out before anything is sent.
  *
- * A copy of libs/shared-utils/src/Sentry/withoutCredentials.ts: the uploader image does not ship libs/. A test keeps the
- * two the same.
+ * For `beforeSend` and `beforeSendTransaction`. It depends on nothing, so any service can use it.
  */
 const FILTERED = "[Filtered]";
 

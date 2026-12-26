@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
+import { reasonOf } from './redactAxiosErrors';
 import { reviewAnswerOf, type ReviewAnswer } from '../ai/FileReviewTypes';
 import * as Sentry from '@sentry/node';
 import { parseForgetNotice, parseItemForgets, type ItemForgetHandler, type MemoryForgetHandler } from '../memory/ForgetNotice';
@@ -320,6 +321,8 @@ export type ItemAnswer<T extends object> = ({ ok: true } & T) | ItemRefused;
 /** A reminder, schedule, watch or goal as Orbit shows it (the fields a Brick reads). */
 export interface BrickItemView {
     id: string;
+    /** It waits and its person has no Universe AI usage at all: Orbit then gives no next time. */
+    noUsage?: true;
     kind: 'reminder' | 'schedule' | 'watch' | 'goal';
     words: string;
     /** A watch: when it speaks. A goal: the outcome that counts as reached. */
@@ -592,6 +595,10 @@ export type GuestBrickAllowance =
     | { allowed: false; limit: 'guest' | 'universe'; resetsAt: string };
 
 const BRICK_CALL_TIMEOUT_MS = 8_000;
+/** Claiming due checks reads what each was told before, for a batch of up to fifty. */
+const BRICK_CLAIM_TIMEOUT_MS = 30_000;
+/** What this bot server can do that Orbit must know before it hands the work out. */
+export const BRICK_ACCEPTS_HEADER = 'X-Brick-Accepts';
 /** Ending a computer job: Orbit hands its files over before it answers, which can take up to about four minutes. */
 const COMPUTER_FINISH_TIMEOUT_MS = 6 * 60_000;
 /**
@@ -993,6 +1000,8 @@ export type BotAiCredentialsAnswer =
           keyAddressTyped?: boolean;
           /** Own key only: the number of the Brick's choice of key and model this answer is for; a report of the reply names it back (Orbit #1102). */
           assignment?: number;
+          /** Own key only: which address and secret of the key this answer is for; a report of the reply names it back. */
+          keyVersion?: string;
           standingInFor?: string;
           movedFromKey?: string;
           /** Orbit says the answer is for someone the Brick does not belong to (#2005): its owner's apps, files and computer stay out of the reply. */
@@ -1033,6 +1042,10 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
     providerId?: string;
     model?: string;
     assignment?: number;
+    /** The model the reply went out on, whoever it was served to: Orbit keeps health for each model of a key. */
+    sentModel?: string;
+    /** Which address and secret of the key it went out on, as Orbit served it. */
+    keyVersion?: string;
 };
 
 export class AdminApiService {
@@ -1126,7 +1139,7 @@ export class AdminApiService {
             console.error('[AdminApiService] Error saving bot configuration:', error);
             if ((process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') && axios.isAxiosError(error) && error.response) {
                 console.error('[AdminApiService] Response status:', error.response.status);
-                console.error('[AdminApiService] Response data:', error.response.data);
+                console.error('[AdminApiService] Response reason:', reasonOf(error.response.data));
             }
             captureException(error);
             throw error;
@@ -1813,7 +1826,10 @@ export class AdminApiService {
      * be asked: nothing is lost, the runs are handed out again.
      */
     async claimDueItems(kinds: readonly DueRun['kind'][]): Promise<{ runs: DueRun[]; held: HeldNotice[]; failed: FailedNotice[] }> {
-        const response = await this.brickCall<{ runs?: unknown; held?: unknown; failed?: unknown }>('post', 'api/bricks/items/due', { kinds });
+        // Up to fifty checks come back with what each was told before, so this call has longer than the others (polls never overlap).
+        // The header says this server sends a picked reminder without a model: Orbit hands those out only to a server that says so. A header,
+        // not a body field, because an Orbit from before refuses a body field it does not know.
+        const response = await this.brickCall<{ runs?: unknown; held?: unknown; failed?: unknown }>('post', 'api/bricks/items/due', { kinds }, undefined, BRICK_CLAIM_TIMEOUT_MS, { [BRICK_ACCEPTS_HEADER]: 'item_reminder, no_usage_notice' });
         const runs = Array.isArray(response.data?.runs) ? response.data.runs : [];
         const held = Array.isArray(response.data?.held) ? response.data.held : [];
         // An Orbit from before has no `failed`: none
@@ -1826,9 +1842,9 @@ export class AdminApiService {
     }
 
     /** May this run take its next step? No once its item was paused, finished, deleted or changed, or its Brick switched off or deleted. */
-    async checkItemRun(runId: string, attempt: number): Promise<RunCheck> {
+    async checkItemRun(runId: string, attempt: number, paidBy?: 'universe'): Promise<RunCheck> {
         try {
-            const response = await this.brickCall<{ ok?: unknown; reason?: unknown }>('get', `api/bricks/items/runs/${encodeURIComponent(runId)}`, undefined, { attempt: String(attempt) });
+            const response = await this.brickCall<{ ok?: unknown; reason?: unknown }>('get', `api/bricks/items/runs/${encodeURIComponent(runId)}`, undefined, { attempt: String(attempt), ...(paidBy ? { paidBy } : {}) });
             return response.data?.ok === true ? { ok: true } : { ok: false, reason: typeof response.data?.reason === 'string' ? response.data.reason : 'no' };
         } catch (error) {
             // A 404 or 409 answer says no; anything else says nothing, and the run goes on again when its lease is over
@@ -3707,7 +3723,7 @@ export class AdminApiService {
             console.error('[AdminApiService] Error tracking AI usage:', error);
             if (error.response) {
                 console.error('[AdminApiService] Error response status:', error.response.status);
-                console.error('[AdminApiService] Error response data:', error.response.data);
+                console.error('[AdminApiService] Error response reason:', reasonOf(error.response.data));
             } else if (error.message) {
                 console.error('[AdminApiService] Error message:', error.message);
             }
@@ -3788,7 +3804,7 @@ export class AdminApiService {
             console.error('[AdminApiService] Error saving bot metrics:', error);
             if (error.response) {
                 console.error('[AdminApiService] Error response status:', error.response.status);
-                console.error('[AdminApiService] Error response data:', error.response.data);
+                console.error('[AdminApiService] Error response reason:', reasonOf(error.response.data));
             }
         }
     }
@@ -3850,7 +3866,7 @@ export class AdminApiService {
             console.error('[AdminApiService] Error saving test results:', error);
             if (error.response) {
                 console.error('[AdminApiService] Error response status:', error.response.status);
-                console.error('[AdminApiService] Error response data:', error.response.data);
+                console.error('[AdminApiService] Error response reason:', reasonOf(error.response.data));
             }
         }
     }

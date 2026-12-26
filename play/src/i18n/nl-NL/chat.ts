@@ -141,6 +141,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "{failed} van {total} bestanden {{failed:kon|konden}} niet worden verwijderd. {{failed:Het staat|Ze staan}} nog in de chat.",
     deleteRetry: "Opnieuw proberen",
+    messageNotSent: "Niet verzonden.",
     emoji: {
         icon: "Icoon om het emoji-selectiepopup te openen of te sluiten",
         search: "Zoek emoji's...",
@@ -286,7 +287,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Verwijderen",
                 repoKeyRemoveFailed: "Kon de sleutel nu niet verwijderen. Probeer het opnieuw.",
             },
-            lead: "Koppel een App één keer. Kies daarna welke van je Bricks en bots hem mogen gebruiken.",
+            lead: "Koppel een App één keer. Kies daarna welke van je Bricks hem mogen gebruiken.",
             directory: {
                 searchCount: "Zoek in {count} Apps",
                 search: "Apps zoeken",
@@ -387,7 +388,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 keyWhere: "Waar vind je hem",
                 keyGuide: "De eigen gids van {app}",
                 keySafe:
-                    "Gaat rechtstreeks naar de beveiligde inlog van {app} en wordt nooit door Universe opgeslagen. Geen enkele Brick, bot, chat of pagina ziet hem.",
+                    "Gaat rechtstreeks naar de beveiligde inlog van {app} en wordt nooit door Universe opgeslagen. Geen enkele Brick, chat of pagina ziet hem.",
                 keyRefused: "{app} heeft die sleutel niet geaccepteerd. Controleer of je hem helemaal hebt gekopieerd.",
                 keyMissing: "Vul alles in wat {app} vraagt.",
                 keyUnavailable: "{app} was nu niet bereikbaar. Probeer het zo opnieuw.",
@@ -524,18 +525,18 @@ const chat: DeepPartial<Translation["chat"]> = {
         kindPage: "Pagina",
         kindMarkdown: "Document",
         kindSvg: "Tekening",
-        kindUnknown: "Gemaakt door een bot",
+        kindUnknown: "Gemaakt door een Brick",
         badgeApp: "APP",
         badgePage: "PAGINA",
         badgeMarkdown: "DOC",
         badgeSvg: "SVG",
-        cardLine: "{kind} · Versie {version} · Tik om te openen",
-        linkCardLine: "{kind} · Door {maker} · Tik om te openen",
-        linkCardLineOpen: "{kind} · Door {maker} · Openen",
+        cardLine: "Versie {version} · Tik om te openen",
+        linkCardLine: "Door {maker} · Tik om te openen",
+        linkCardLineOpen: "Door {maker} · Openen",
         cardAria: "Open {title}, versie {version}",
         by: "Door {maker}",
         yours: "Jouw artefacten",
-        yoursLine: "{count} van alle bots en chats",
+        yoursLine: "{count} van alle Bricks en chats",
         opening: "Openen…",
         cantOpen: "Kan dit niet openen",
         cantOpenHelp:
@@ -674,7 +675,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} kan verder met het werk.",
         lineSent: "{bot} is verteld verder te gaan.",
         lineRetryInChat:
-            "Je bericht aan {bot} is nog niet verstuurd. Tik in je chats op ‘Refresh Chat’ om het te versturen.",
+            "Je bericht aan {bot} is nog niet verstuurd. Tik in de chat onder het bericht op ‘Opnieuw proberen’ om het te versturen.",
         lineNotSent: "Je bericht aan {bot} is niet verstuurd. Tik op Doorgaan om het opnieuw te sturen.",
         sending: "Versturen…",
         lineUnknown: "GitHub kon nu niet worden gevraagd. Je kunt Universe toch toegang geven.",

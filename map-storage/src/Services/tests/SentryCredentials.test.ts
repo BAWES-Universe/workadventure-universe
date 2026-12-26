@@ -187,14 +187,13 @@ describe("what Sentry is sent", () => {
         expect(withoutCredentials({ message }).message).toBe(expected);
     });
 
-    it("is cleaned the same way by the uploader's copy", () => {
-        const code = (path: string) => {
-            const source = readFileSync(resolve(__dirname, path), "utf8");
-            return source.slice(source.indexOf("const FILTERED"));
-        };
-        expect(code("../../../../uploader/src/Service/withoutCredentials.ts")).toBe(
-            code("../../../../libs/shared-utils/src/Sentry/withoutCredentials.ts")
-        );
+    it("is what the uploader sends through, and what its images are built with", () => {
+        const read = (path: string) => readFileSync(resolve(__dirname, "../../../../", path), "utf8");
+        expect(read("uploader/server.ts")).toContain("beforeSend: cleanSentryRequest");
+        expect(read("libs/shared-utils/src/SentryRequest.ts")).toContain('from "./Sentry/withoutCredentials"');
+        for (const image of ["uploader/Dockerfile", "uploader/Dockerfile.universe"]) {
+            expect(read(image)).toContain("COPY libs/shared-utils/src/Sentry/withoutCredentials.ts");
+        }
     });
 });
 

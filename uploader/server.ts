@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/node";
+import { cleanSentryRequest, withoutConsoleLines } from "../libs/shared-utils/src/SentryRequest";
 import App from "./src/App";
 import {
     SENTRY_DSN,
@@ -6,7 +7,6 @@ import {
     SENTRY_ENVIRONMENT,
     SENTRY_TRACES_SAMPLE_RATE,
 } from "./src/Enum/EnvironmentVariable";
-import { withoutCredentials } from "./src/Service/withoutCredentials";
 
 // Sentry integration
 if (SENTRY_DSN) {
@@ -17,8 +17,11 @@ if (SENTRY_DSN) {
             environment: SENTRY_ENVIRONMENT,
             tracesSampleRate: SENTRY_TRACES_SAMPLE_RATE,
             attachStacktrace: true,
-            beforeSend: withoutCredentials,
-            beforeSendTransaction: withoutCredentials,
+            // A request goes to Sentry as its method, path and a few harmless headers; its body is never read
+            beforeBreadcrumb: withoutConsoleLines,
+            beforeSend: cleanSentryRequest,
+            beforeSendTransaction: cleanSentryRequest,
+            integrations: [Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" })],
         };
 
         Sentry.init(sentryOptions);

@@ -7,6 +7,7 @@
 
 import type { BotPlayerMemory } from './ConversationMemory';
 import axios from 'axios';
+import { reasonOf } from '../server/redactAxiosErrors';
 import { parseForgetNotice, parseItemForgets, type ItemForgetHandler, type MemoryForgetHandler } from './ForgetNotice';
 import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
@@ -328,7 +329,7 @@ export class MemoryStorage {
             }
 
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                console.warn(`[MemoryStorage] Admin API returned no memories data for bot ${botId}:`, response.data ? JSON.stringify(response.data).substring(0, 200) : 'empty body');
+                console.warn(`[MemoryStorage] Admin API returned no memories data for bot ${botId}:`, response.data ? 'an answer without them' : 'an empty answer');
             }
 
             return [];
@@ -346,7 +347,7 @@ export class MemoryStorage {
                 return [];
             }
             if (error.response) {
-                console.error(`[MemoryStorage] Admin API error loading memories for bot ${botId}: status=${error.response.status}, body=${JSON.stringify(error.response.data || '')}`);
+                console.error(`[MemoryStorage] Admin API error loading memories for bot ${botId}: status=${error.response.status}, reason=${reasonOf(error.response.data)}`);
             } else {
                 console.error('[MemoryStorage] Error loading memories:', error.message);
             }
