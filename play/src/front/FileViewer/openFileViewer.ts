@@ -9,6 +9,7 @@ import {
 } from "../WebRtc/CoWebsite/FileViewerCoWebsite";
 import { saveMessageFiles, sendFileTo } from "../Chat/Components/Room/MessageActions/availableActions";
 import { extensionOf, fileKindOf, fileKindOfLink, MAP_VIEWER_KINDS, textEncodingOf } from "./fileKinds";
+import { resolveFileAddress } from "./laterFiles";
 
 /** The keys of the files the viewer has open now, for the cards of those files. */
 export const openFileViewerKeys: Readable<ReadonlySet<string>> = derived(coWebsites, ($coWebsites) => {
@@ -147,7 +148,8 @@ export function openChatFileInViewer(file: ChatFileToOpen): void {
                   openOther: openChatFileInViewer,
               }
             : undefined,
-        load: async (signal) => readBytes(await fetch(file.url, { signal })),
+        // A file the chat still holds back is fetched as the window asks for it.
+        load: async (signal) => readBytes(await fetch(await resolveFileAddress(file.url), { signal })),
         // The same save as the card's Download button and the message menu: the share sheet on phones.
         download: () => saveMessageFiles([{ url: file.url, name: file.name }]),
         // The same pick of who and what as the card's menu: the file is read again when Send is pressed

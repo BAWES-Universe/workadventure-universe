@@ -123,6 +123,12 @@ export function isPageFile(name: string | undefined): boolean {
     return extension === "html" || extension === "htm";
 }
 
+/** The name a page gives itself, read without running it or loading anything it names. */
+export function titleOfPage(html: string): string | undefined {
+    const title = new DOMParser().parseFromString(html, "text/html").title.trim();
+    return title ? title.slice(0, 120) : undefined;
+}
+
 function asAttribute(text: string): string {
     return text.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 }
