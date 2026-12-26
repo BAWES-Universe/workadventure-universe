@@ -585,8 +585,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         loadingVersions: "De versies laden…",
         frameTitle: "{title}, door {maker}",
         leftTitle: "Deze pagina probeerde je naar een andere website te sturen",
-        leftNotPartOf: "Die hoort niet bij de pagina van {owner}. Typ daar geen wachtwoord als je de site niet kent.",
-        leftNotPart: "Die hoort niet bij deze pagina. Typ daar geen wachtwoord als je de site niet kent.",
+        leftNotPartOf:
+            "Die hoort niet bij de pagina van {owner}. Typ daar geen wachtwoord als je die website niet kent.",
+        leftNotPart: "Die hoort niet bij deze pagina. Typ daar geen wachtwoord als je die website niet kent.",
         leftBack: "Terug naar de pagina",
         leftOpen: "{site} openen",
         payChecking: "Je betaling wordt gecontroleerd…",

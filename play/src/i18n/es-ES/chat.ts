@@ -347,8 +347,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         loadingVersions: "Cargando las versiones…",
         frameTitle: "{title}, por {maker}",
         leftTitle: "Esta página intentó enviarte a otro sitio web",
-        leftNotPartOf: "No forma parte de la página de {owner}. No escribas ninguna contraseña allí si no lo conoces.",
-        leftNotPart: "No forma parte de esta página. No escribas ninguna contraseña allí si no lo conoces.",
+        leftNotPartOf:
+            "No forma parte de la página de {owner}. No escribas ninguna contraseña allí si no conoces ese sitio web.",
+        leftNotPart: "No forma parte de esta página. No escribas ninguna contraseña allí si no conoces ese sitio web.",
         leftBack: "Volver a la página",
         leftOpen: "Abrir {site}",
         payChecking: "Comprobando tu pago…",
