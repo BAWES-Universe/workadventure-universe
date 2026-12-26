@@ -481,4 +481,30 @@ describe("a map list that two processes write", () => {
             unrepaired: ["room.wam"],
         });
     });
+
+    it("saves a repair where the store names no version of what it returned", async () => {
+        const store = shared();
+        store.cache = JSON.stringify({ version: `${WAMVersionHash}-unrepaired`, maps: {}, unrepaired: ["room.wam"] });
+        const service = new MapListService(
+            {
+                readFileAsString: (path: string, version?: FileVersion) => {
+                    if (path === "room.wam") return Promise.resolve(JSON.stringify(wam));
+                    if (version) version.etag = undefined;
+                    return Promise.resolve(store.cache);
+                },
+                // As the S3 store does: a write asked to be conditional needs a version to compare with.
+                writeStringAsFile: (_path: string, content: string, version?: FileVersion) => {
+                    if (version && !version.etag) return Promise.reject(new Error("no ETag"));
+                    store.cache = content;
+                    return Promise.resolve();
+                },
+            } as unknown as FileSystemInterface,
+            new WebHookService(undefined)
+        );
+
+        await service.readCacheFile("host");
+
+        expect(JSON.parse(store.cache)).toMatchObject({ maps: { "room.wam": { mapUrl: "new.tmj" } } });
+        expect(JSON.parse(store.cache)).not.toHaveProperty("unrepaired");
+    });
 });

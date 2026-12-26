@@ -64,6 +64,11 @@ function forgetUnrepaired(list: MapsCacheFileFormat, paths: string[]): void {
     }
 }
 
+// A store that names no version of what it returned cannot be asked to refuse a stale write.
+function ifNamed(version: FileVersion): FileVersion | undefined {
+    return version.etag ? version : undefined;
+}
+
 /**
  * Manages the cache file containing the list of maps.
  * Also, will call the webhook automatically when an update is made to the cache file.
@@ -274,8 +279,7 @@ export class MapListService {
             const list = await this.readCacheFileNoLimit(domain, version);
             change(list);
             try {
-                // A store that names no version of what it returned cannot be asked to refuse a stale write.
-                await this.writeCacheFileNoLimit(domain, list, version.etag ? version : undefined);
+                await this.writeCacheFileNoLimit(domain, list, ifNamed(version));
                 return;
             } catch (error) {
                 if (attempt >= 3 || !isWriteConflict(error)) throw error;
@@ -364,7 +368,7 @@ export class MapListService {
             if (!repaired.size) return cache;
             forgetUnrepaired(next, [...repaired.keys()]);
             try {
-                await this.writeCacheFileNoLimit(domain, next, version);
+                await this.writeCacheFileNoLimit(domain, next, ifNamed(version));
             } catch (error) {
                 Sentry.captureException(error);
                 console.error("Could not persist repaired map list", key, error);
