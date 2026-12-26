@@ -1816,6 +1816,8 @@ export abstract class BaseBehavior {
         homeRoomUrl?: string;
         /** Who is in that room right now, so the retry sees the same people. */
         peopleInRoom?: string[] | null;
+        /** Someone else is in the direct message, as for the first try. */
+        othersInChat?: boolean;
         /**
          * A reply's cards stand aside while its answer checks run. Given for a direct message: it is asked for each replacement attempt's
          * answer (an attempt may make cards of its own), and `restore` puts them back into what the checks gave. Without it the checks see the text as it is.
@@ -1908,7 +1910,8 @@ export abstract class BaseBehavior {
                     params.toolTimeoutSeconds,
                     params.homeRoomUrl,
                     params.peopleInRoom,
-                    true
+                    true,
+                    ...(params.othersInChat ? ([false, false, true] as const) : ([] as const))
                 ), spaceName, botId, playerId, abortSignal)) {
                     if (chunk.usedReviewNotes) {
                         usedReviewNotes = true;

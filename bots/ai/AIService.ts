@@ -330,6 +330,8 @@ interface TurnOptions {
     present?: readonly string[];
     /** This answer goes to its person alone: no tools, and none of its words in PostHog or Sentry. */
     onlyForThem?: boolean;
+    /** A direct message someone else has joined: nothing of the person's jobs or tasks, whose titles may name who was looked up. */
+    othersInChat?: boolean;
     /** Rules for this answer, added at the end of the prompt, after what a provider caches. */
     rules?: string[];
     usage?: SharedUsage;
@@ -1488,7 +1490,9 @@ export class AIService {
         // True only when this is what a person said to the bot: a greeting, an arrival or a goodbye is the bot's own prompt
         personSaid = false,
         // A greeting the bot makes on its own (see generateGreetingStream): free for the person
-        greeting = false
+        greeting = false,
+        /** A direct message someone else has joined (`TurnOptions.othersInChat`). */
+        othersInChat = false
     ): AsyncGenerator<AIStreamChunk> {
         const turn: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false };
         // Direct messages have no bot on the map: their first answer passes no client, and their second try (after a repeat) a null one
@@ -1510,7 +1514,7 @@ export class AIService {
         // an answer of its own: then, and only for what a person said, the reply is watched for the marker
         const watch = others && personSaid && !isRetry && !greeting && this.conversationMemory.leavesOut(botId, playerId, others) ? new MarkerWatch() : undefined;
         const usage: SharedUsage | undefined = watch ? { ledger: new UsageLedger(), hold: false } : undefined;
-        const shared: TurnOptions | undefined = others ? { shared: true, present: others.present, rules: personSaid ? [othersHereRule(name)] : [] } : undefined;
+        const shared: TurnOptions | undefined = others ? { shared: true, present: others.present, rules: personSaid ? [othersHereRule(name)] : [] } : othersInChat ? { othersInChat: true } : undefined;
         const attempt = (text: string, retry: boolean, facts: TurnFacts, options = shared) =>
             this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
         // A card waits for this person in the bubble (#1658): a yes never sends, and anything else closes it
@@ -2280,7 +2284,7 @@ export class AIService {
                 computerTurn.offer = undefined;
             }
             // The owner, in their own Brick's direct messages (#2002): Orbit says whether this person may ask it to keep reminders
-            const taskSettings = !options?.onlyForThem && channel === 'dm' && botId && playerId !== undefined ? await this.taskSettingsOf(botId, playerId, botClient, adminApiService) : null;
+            const taskSettings = !options?.onlyForThem && !options?.othersInChat && channel === 'dm' && botId && playerId !== undefined ? await this.taskSettingsOf(botId, playerId, botClient, adminApiService) : null;
 
             // Anyone but the owner, in a Brick standing in a room: nothing of the owner's Apps goes into what the model is told (#2005)
             const forOthers = visit?.forOthers === true || (resolved as { forOthers?: boolean }).forOthers === true;
@@ -2317,9 +2321,9 @@ export class AIService {
                     computerOn && computerTurn.readOnly && !computerTurn.requestedArtifact ? READ_ONLY_NOTE : '',
                     computerTurn.offer ? 'They accepted your last offer for a new computer job. Call use_computer without try_again for that task only.' : '',
                     // What is on its computer right now, and what ended lately, read fresh with this message: it never claims a job that is not there (the Brick chat audit, 26 Nov)
-                    channel === 'dm' && !forOthers && !options?.onlyForThem && botId && playerId !== undefined ? this.computerJobsNoteFor(botId, playerId) : '',
+                    channel === 'dm' && !forOthers && !options?.onlyForThem && !options?.othersInChat && botId && playerId !== undefined ? this.computerJobsNoteFor(botId, playerId) : '',
                     // "Try again" carries on the job that failed as ours or that we ended, only when the person asks for it (piece 8)
-                    computerOn && !forOthers && !options?.onlyForThem && botId && playerId !== undefined ? await this.tryAgainNoteFor(botId, playerId, adminApiService) : '',
+                    computerOn && !forOthers && !options?.onlyForThem && !options?.othersInChat && botId && playerId !== undefined ? await this.tryAgainNoteFor(botId, playerId, adminApiService) : '',
                     instantListing ? instantToolsNote(instantListing) : '',
                     // The owner, in their own Brick's direct messages: it can set reminders when they ask (#2002)
                     taskSettings ? taskToolsNote(taskSettings, Date.now()) : '',

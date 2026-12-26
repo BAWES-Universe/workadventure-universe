@@ -116,4 +116,33 @@ describe("AIService: a reply made from a people lookup", () => {
         expect(marked).toBeGreaterThanOrEqual(0);
         expect(marked).toBeLessThan(words);
     });
+
+    it('puts no job or task of theirs in front of the model once someone else is in the chat', async () => {
+        const { AIService } = await import("../ai/AIService");
+        const memory: any = { getMemory: vi.fn(() => ({ userUuid: "uuid-adam", dmRoomId: "!dm:matrix.test", isGuest: false })), getPendingMediaNotice: vi.fn(() => "") };
+        const admin: any = {
+            getAIProviderCredentials: vi.fn().mockResolvedValue({
+                providerId: "test-provider", name: "TestBot", type: "lmstudio", enabled: true, endpoint: "http://localhost:1234",
+                apiKeyEncrypted: null, model: "llama3", temperature: 0.7, maxTokens: 512, supportsStreaming: true, settings: {},
+            }),
+            trackAIUsage: vi.fn().mockResolvedValue(undefined),
+            getAvailableAIProviders: vi.fn().mockResolvedValue([]),
+            computerIsOn: vi.fn().mockResolvedValue(false),
+        };
+        const service = new AIService(memory, admin, "http://admin.local") as any;
+        const jobs = vi.spyOn(service, "computerJobsNoteFor").mockReturnValue("");
+        const tasks = vi.spyOn(service, "taskSettingsOf").mockResolvedValue(null);
+        const run = async (othersInChat: boolean) => {
+            mockGenerateStream.mockImplementationOnce(plainAnswer);
+            for await (const chunk of service.streamBotResponse(
+                "bot-1", -1, "hello", "You are a Brick.", "test-provider", "matrix-dm", "", undefined, admin, undefined, undefined, "dm", undefined, undefined, undefined, false, false, false, othersInChat
+            )) void chunk;
+        };
+        await run(false);
+        expect(jobs).toHaveBeenCalledTimes(1);
+        expect(tasks).toHaveBeenCalledTimes(1);
+        await run(true);
+        expect(jobs).toHaveBeenCalledTimes(1);
+        expect(tasks).toHaveBeenCalledTimes(1);
+    });
 });

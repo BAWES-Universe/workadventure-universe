@@ -9,6 +9,7 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
+import { DM_SPACE_NAME } from '../memory/Heard';
 import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
@@ -39,7 +40,7 @@ import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
-export const DM_SPACE_NAME = 'matrix-dm';
+export { DM_SPACE_NAME };
 const DEFAULT_INSTRUCTIONS = 'You are a helpful bot.';
 
 /** How a Brick talks until its owner writes its own instructions (#1995). */
@@ -588,7 +589,8 @@ export class DmReplyService extends BaseBehavior {
             const lastMet = memory.getMemory(botId, playerId)?.relationship?.lastMet ?? 0;
             if (Date.now() - lastMet > NEW_CONVERSATION_AFTER_MS) memory.startConversation(botId, playerId);
             // Their tap, not words they typed: nothing is learned about them from it
-            memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
+            // Marked as a lookup's words are: it names who they mean
+            memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false, undefined, 'people');
             if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
                 withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
             }
@@ -687,9 +689,9 @@ export class DmReplyService extends BaseBehavior {
         if (!alreadyKept) {
             // A forwarded message's words are somebody else's: they stay in the history (the Brick reads them as material) but nothing is learned about the person from them, only from what they wrote themselves
             const own = withoutForwardedMaterial(text);
-            // `theirsOnly`: the line names who they asked to meet, so it is kept as a lookup's words are
-            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text, undefined, hooks.namesFile === true || (hooks.theirsOnly ? 'people' : false));
-            if (!hooks.note && own !== '') memory.extractPersonalInfo(botId, playerId, own, DM_SPACE_NAME);
+            // `theirsOnly` and `meet`: the line names who they asked to meet, so it is kept as a lookup's words are, and nothing is learned from a tap
+            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && !hooks.meet && own === text, undefined, hooks.namesFile === true || (hooks.theirsOnly || hooks.meet ? 'people' : false));
+            if (!hooks.note && !hooks.meet && own !== '') memory.extractPersonalInfo(botId, playerId, own, DM_SPACE_NAME);
             noted?.keep();
         }
         // A first message creates the memory after the uuid was set, so it starts as "temp-<id>": name it now, before
@@ -784,7 +786,9 @@ export class DmReplyService extends BaseBehavior {
                 'dm',
                 config.toolTimeoutSeconds,
                 config.roomUrl,
-                peopleInRoom
+                peopleInRoom,
+                // Someone else is in this chat: no title of their jobs or tasks goes in front of the model either (one may name who was looked up)
+                ...(othersHere ? ([false, false, false, true] as const) : ([] as const))
             )) {
                 if (chunk.reset || chunk.toolSteps?.length) {
                     // The model said something before calling tools: in a bubble that stays as its own bubble. Calls that
@@ -917,6 +921,7 @@ export class DmReplyService extends BaseBehavior {
                     toolTimeoutSeconds: config.toolTimeoutSeconds,
                     homeRoomUrl: config.roomUrl,
                     peopleInRoom,
+                    othersInChat: othersHere,
                     // A replacement attempt may make cards of its own: they stand aside for its checks the same way
                     shieldReplacement: (replacement) => {
                         dropLeakingCards();

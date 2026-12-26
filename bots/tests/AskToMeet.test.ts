@@ -449,6 +449,7 @@ describe('how long a reply stays theirs alone after a lookup', () => {
         let looks = false;
         let answer: string | undefined;
         let read = '';
+        let othersTold: unknown;
         const service = Object.create(DmReplyService.prototype) as any;
         Object.assign(service, {
             queues: new Map(),
@@ -461,6 +462,7 @@ describe('how long a reply stays theirs alone after a lookup', () => {
             shouldShowToolCalls: async () => false,
             aiService: {
                 generateBotResponseStream: async function* (...args: unknown[]) {
+                    othersTold = args[18];
                     // The history the model is given
                     read = String(args.find((arg) => typeof arg === 'string' && arg.includes('Recent conversation:')) ?? '');
                     if (looks) yield { content: '', done: false, usedPeople: true };
@@ -484,7 +486,7 @@ describe('how long a reply stays theirs alone after a lookup', () => {
             });
             reply.keep?.('$evt');
             const history = memory.getMemory(BRICK, service.playerIdFor(ADAM))!.conversationHistory;
-            return { checked: reply.usedPeople === true, history, read };
+            return { checked: reply.usedPeople === true, history, read, othersTold };
         };
     }
 
@@ -509,9 +511,50 @@ describe('how long a reply stays theirs alone after a lookup', () => {
         // Nothing to hold back, so it goes as any reply does, and is not marked
         expect(shared.checked).toBe(false);
         expect(shared.history.at(-1)!.fromReview).toBeUndefined();
+        // And the model is told, so no title of a job or task goes in front of it
+        expect(shared.othersTold).toBe(true);
         const alone = await say('and Lina?');
         expect(alone.read).toContain('often at the board');
         expect(alone.checked).toBe(true);
+    });
+
+    it('keeps a tapped "Ask to meet" as theirs alone: it names who', async () => {
+        const memory = new ConversationMemory();
+        const service = Object.create(DmReplyService.prototype) as any;
+        const say = talk(memory);
+        await say('hi');
+        const meet = { uuid: 'uuid-lina', name: 'Lina Haddad', hello: 'Hello' };
+        Object.assign(service, {
+            queues: new Map(),
+            waiting: new Map(),
+            playerIds: new Map(),
+            nextPlayerId: -1,
+            loadedBots: new Set([BRICK]),
+            botManager: { getBot: () => null },
+            getBotConfig: async () => ({ botId: BRICK, name: 'Brick', aiProviderRef: 'p', roomUrl: '' }),
+            conversationMemory: memory,
+            conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
+            aiService: { tappedMeetReply: async () => 'Check the card.' },
+        });
+        await service.reply(BRICK, person, 'Ask to meet Lina Haddad', [], { roomId: ROOM, meet });
+        const history = memory.getMemory(BRICK, service.playerIdFor(ADAM))!.conversationHistory;
+        expect(history.at(-1)).toMatchObject({ message: 'Ask to meet Lina Haddad', fromReview: 'people' });
+    });
+
+    it("marks what a Brick says on the map with nobody else there, once a lookup is in what it read", () => {
+        const memory = new ConversationMemory();
+        memory.addMessage(BRICK, 7, 'Lina Haddad plays chess.', 'bot', 'matrix-dm', true, undefined, 'people');
+        const last = () => memory.getMemory(BRICK, 7)!.conversationHistory.at(-1)!;
+        memory.addMessage(BRICK, 7, 'As I said, she plays.', 'bot', 'bubble-1');
+        expect(last().fromReview).toBe('people');
+        // With someone else there it was made without those lines
+        memory.addMessage(BRICK, 7, 'Nice weather.', 'bot', 'bubble-1', true, { heard: { place: 'nearby', with: ['uuid-sara'] } });
+        expect(last().fromReview).toBeUndefined();
+        // A direct message's replies are marked by what they read, and what a person says is their own words
+        memory.addMessage(BRICK, 7, 'Sunny.', 'bot', 'matrix-dm');
+        expect(last().fromReview).toBeUndefined();
+        memory.addMessage(BRICK, 7, 'What a day', 'person', 'bubble-1');
+        expect(last().fromReview).toBeUndefined();
     });
 
     it('keeps the note about a request to meet, and its answer, as theirs alone with no lookup in the history', async () => {

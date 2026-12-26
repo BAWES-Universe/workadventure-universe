@@ -15,7 +15,7 @@ import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, p
 
 /** How many things they do not like are kept. */
 const MAX_DISLIKES = 10;
-import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, type MemoryView } from './Heard';
+import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, type MemoryView, DM_SPACE_NAME } from './Heard';
 
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
 const DEFAULT_HISTORY_WINDOW = 20;
@@ -482,6 +482,10 @@ export class ConversationMemory {
         // Where it is said and who else is there (#1993): kept with the line, and with what is learned from it
         const heard = arrived ? copyHeard(arrived.heard) : this.heardIn(botId, playerId, spaceName, sender);
 
+        // A Brick's words said on the map with nobody else there were made from the whole history, a lookup's lines included: marked as they are
+        // (a direct message's replies are marked by `DmReplyService`, which knows what it read)
+        const readPeople = sender === 'bot' && !fromReview && spaceName !== DM_SPACE_NAME && !heard?.with?.length && this.holdsPeopleWords(botId, playerId);
+
         // Add message to history
         memory.conversationHistory.push({
             message: cleanedMessage,
@@ -489,7 +493,7 @@ export class ConversationMemory {
             timestamp: now,
             spaceName,
             ...(heard ? { heard } : {}),
-            ...(fromReview ? { fromReview } : {}),
+            ...(fromReview ? { fromReview } : readPeople ? { fromReview: 'people' as const } : {}),
         });
 
         // Trim history if too long: never below what this bot's replies read
