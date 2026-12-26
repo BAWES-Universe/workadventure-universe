@@ -240,10 +240,13 @@ let carryGuestChat: ((botId: string, chatId: string, carryId: string, lines: Gue
 let carryBrick: ((botId: string) => Promise<boolean>) | undefined;
 /** How often Orbit is asked to remove deleted Bricks whose days are over (#1996). Nothing depends on when it runs. */
 const BRICK_SWEEP_EVERY_MS = 60 * 60 * 1000;
+/** How often Orbit is asked to settle what Instant Apps runs left open. Orbit allows it to run twice at once. */
+const INSTANT_SWEEP_EVERY_MS = 5 * 60 * 1000;
 // A job that stopped renewing its room is stopped safely and jobs in line are tried again (#2000)
 const COMPUTER_SWEEP_EVERY_MS = 60 * 1000;
 const COMPUTER_RUNNER_EVERY_MS = 10 * 1000;
 let brickSweepInterval: NodeJS.Timeout | undefined;
+let instantSweepInterval: NodeJS.Timeout | undefined;
 let matrixRecoverInterval: NodeJS.Timeout | undefined;
 let computerSweepInterval: NodeJS.Timeout | undefined;
 let computerRunner: ComputerRunner | undefined;
@@ -275,6 +278,11 @@ function resumeEvidence(attempt = 0): void {
         const timer = setTimeout(() => resumeEvidence(attempt + 1), delays[attempt + 1]);
         timer.unref?.();
     });
+}
+
+function startInstantSweep(): void {
+    instantSweepInterval = setInterval(() => void adminApiService.sweepInstant(), INSTANT_SWEEP_EVERY_MS);
+    instantSweepInterval.unref?.();
 }
 
 function startComputers(): void {
@@ -554,6 +562,8 @@ async function start() {
         screenGateway = createScreenGateway({ orbit: screenOrbitFor(adminApiService) });
         botAPI.addUpgradeHandler((request, socket, head) => screenGateway?.handleUpgrade(request, socket, head) ?? false);
         startComputers();
+        // Held credit and late Instant Apps runs are Orbit's to settle, with or without chat
+        startInstantSweep();
         matrixBridge?.start();
 
         console.log(`[BotServer] Bot server started on port ${BOT_SERVER_PORT}`);
@@ -699,6 +709,7 @@ function stopGameLoop(): void {
     if (gameLoopInterval) {
         clearInterval(gameLoopInterval);
         if (brickSweepInterval) clearInterval(brickSweepInterval);
+        if (instantSweepInterval) clearInterval(instantSweepInterval);
         if (matrixRecoverInterval) clearInterval(matrixRecoverInterval);
         if (computerSweepInterval) clearInterval(computerSweepInterval);
         computerRunner?.stop();
