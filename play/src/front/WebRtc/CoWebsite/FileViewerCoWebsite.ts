@@ -16,12 +16,20 @@ export interface FileViewerAudio {
     openOther: (file: ChatFileToOpen) => void;
 }
 
+/** The badge and title of a file the chat shows as a card. */
+export interface FileViewerCard {
+    title: string;
+    badge: { label: string; color: string };
+}
+
 /** Where a file the viewer shows comes from, and what its Download and Open in new tab buttons do. */
 export interface FileViewerSource {
     /** Identifies the file, so the chat card of the file that is open shows as open. */
     key: string;
     /** The file's real name, shown in the header and used when saving. */
     name: string;
+    /** For a file opened from a card: the window wears the card's badge and title. Saving keeps the real name. */
+    card?: FileViewerCard;
     /** Who sent the file, for chat files. */
     senderName?: string;
     /** The file was sent by the person looking at it ("From you"). */

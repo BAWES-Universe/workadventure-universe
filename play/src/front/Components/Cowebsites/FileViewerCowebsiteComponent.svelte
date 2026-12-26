@@ -111,11 +111,13 @@
     $: pageListShown = controller?.pageList?.shown ?? readable(false);
     $: matches = controller?.search?.matches ?? readable(undefined);
 
-    const badge = fileBadgeFor(source.name);
+    const badge = source.card?.badge ?? fileBadgeFor(source.name);
     const isOldWord = fileKindOf(source.name) === "oldword";
     // A song plays from the link chat already holds: nothing is read first. Its name is the chat player's title.
     const audio = source.audio;
-    const shownName = audio ? audioFileTitle(source.name) ?? $LL.chat.audioFile.untitled() : source.name;
+    const shownName = audio
+        ? audioFileTitle(source.name) ?? $LL.chat.audioFile.untitled()
+        : source.card?.title ?? source.name;
     let audioDuration: number | undefined;
     $: sender = source.sentByMe
         ? $LL.chat.fileViewer.fromYou()
@@ -300,7 +302,7 @@
     class:compact
     class:hidden={!visible}
     role="dialog"
-    aria-label={source.name}
+    aria-label={source.card?.title ?? source.name}
     tabindex="-1"
     on:focusin={onFocusIn}
     on:focusout={onFocusOut}

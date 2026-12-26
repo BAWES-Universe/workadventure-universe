@@ -92,6 +92,8 @@ export interface ChatFileToOpen {
     /** The blob: URL chat already fetched the file into (with the sign-in token, so none goes into a link). */
     url: string;
     name: string;
+    /** For a file the chat shows as a card: see `FileViewerSource.card`. */
+    card?: FileViewerSource["card"];
     senderName?: string;
     sentByMe?: boolean;
     /** For an audio file: see `FileViewerAudio`. */
@@ -136,6 +138,7 @@ export function openChatFileInViewer(file: ChatFileToOpen): void {
     const source: FileViewerSource = {
         key,
         name: file.name,
+        card: file.card,
         senderName: file.senderName,
         sentByMe: file.sentByMe,
         showCode: file.showCode,
