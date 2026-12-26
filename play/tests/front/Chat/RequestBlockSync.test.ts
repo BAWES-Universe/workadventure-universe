@@ -590,12 +590,13 @@ describe("startRequestBlockSync", () => {
     });
 
     /**
-     * Orbit as it keeps the everyday Block: both names are Omar. One browser's choices go by its count; otherwise an unblock
-     * lifts only a Block stored before the list its maker had was read, and a Block is refused only for a later lift.
+     * Orbit as it keeps the everyday Block: both names are Omar. One browser's choices go by its count, and one heard before
+     * changes nothing; an unblock lifts a Block of its own browser alone, or one stored before the list its maker had was read;
+     * and a Block is refused only for a later lift.
      */
     function orbit() {
-        type Row = { block: boolean; at: number; device?: string; seq?: number; writtenAt: number };
-        const omar = { blocked: false, row: undefined as Row | undefined };
+        type Row = { block: boolean; at: number; device?: string; writtenAt: number };
+        const omar = { blocked: false, row: undefined as Row | undefined, counts: {} as Record<string, number> };
         const away = new Set<string>();
         const said: Array<{ who: string; action: string; from?: ChoiceFrom }> = [];
         const act = (who: string, action: string, chosenAt = Date.now(), from: ChoiceFrom = {}) => {
@@ -603,27 +604,42 @@ describe("startRequestBlockSync", () => {
             if (away.has(`${who} ${action}`)) return Promise.reject(new Error("not connected"));
             const block = action === "block_requests";
             const { row } = omar;
-            if (row && row.block !== block) {
-                const later =
-                    from.seq !== undefined && row.device === from.device && row.seq !== undefined
-                        ? from.seq > row.seq
-                        : undefined;
-                const stands = block
-                    ? later ?? !(chosenAt < row.at)
-                    : later ?? (from.seen !== undefined && row.writtenAt < from.seen);
+            const heard = from.device === undefined ? undefined : omar.counts[from.device];
+            if (heard !== undefined && from.seq !== undefined && from.seq <= heard) {
+                return Promise.resolve({ relationship: "none", error: row?.block === block ? "" : "superseded" });
+            }
+            if (row && row.block !== block && (from.device === undefined || row.device !== from.device)) {
+                const stands = block ? !(chosenAt < row.at) : from.seen !== undefined && row.writtenAt < from.seen;
                 if (!stands) return Promise.resolve({ relationship: "", error: "superseded" });
             }
+            const same = row?.block === block ? row : undefined;
             const at = !block && from.seen !== undefined ? Math.min(from.seen, chosenAt) : chosenAt;
-            omar.row = { block, at, device: from.device, seq: from.seq, writtenAt: Date.now() };
+            if (from.device !== undefined && from.seq !== undefined) omar.counts[from.device] = from.seq;
+            omar.row = {
+                block,
+                at: Math.max(at, same?.at ?? 0),
+                device: !same || same.device === from.device ? from.device : undefined,
+                writtenAt: Date.now(),
+            };
             omar.blocked = block;
             return Promise.resolve({ relationship: "none", error: "" });
         };
-        const tab = () => {
+        let lost = false;
+        /** `road`: how much later than it was made a choice looks when it arrives. */
+        const tab = ({ road = 0 } = {}) => {
             const state = writable<FriendsState>({ status: "signedOut" });
             const blocks = new BlackListManager();
-            const sync = startRequestBlockSync({ subscribe: state.subscribe, act, refresh: vi.fn() }, blocks);
+            const over = async (who: string, action: string, chosenAt?: number, from?: ChoiceFrom) => {
+                const answer = await act(who, action, chosenAt === undefined ? undefined : chosenAt + road, from);
+                if (lost) throw new Error("not connected");
+                return answer;
+            };
+            const sync = startRequestBlockSync({ subscribe: state.subscribe, act: over, refresh: vi.fn() }, blocks);
             const list = () => state.set(ready(omar.blocked ? ["omar"] : [], Date.now()));
-            return { state, blocks, sync, list };
+            const loseAnswers = (now: boolean) => {
+                lost = now;
+            };
+            return { state, blocks, sync, list, loseAnswers };
         };
         return { omar, away, said, tab };
     }
@@ -633,7 +649,7 @@ describe("startRequestBlockSync", () => {
         localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
         const { omar, away, said, tab } = orbit();
         // Blocked on another device, and this page's list says so
-        omar.row = { block: true, at: 500_000, device: "phone", seq: 1, writtenAt: 500_000 };
+        omar.row = { block: true, at: 500_000, device: "phone", writtenAt: 500_000 };
         omar.blocked = true;
         const one = tab();
         one.list();
@@ -643,7 +659,7 @@ describe("startRequestBlockSync", () => {
         await settle();
         // Blocked again on the phone before this gets through
         vi.setSystemTime(3_000_000);
-        omar.row = { block: true, at: 3_000_000, device: "phone", seq: 2, writtenAt: 3_000_000 };
+        omar.row = { block: true, at: 3_000_000, device: "phone", writtenAt: 3_000_000 };
         away.clear();
         vi.setSystemTime(4_000_000);
         one.list();
@@ -662,6 +678,36 @@ describe("startRequestBlockSync", () => {
         await settle();
         expect(omar.blocked).toBe(false);
         one.sync.stop();
+        vi.useRealTimers();
+    });
+
+    it("does not put a Block back that another device lifted when its answer was lost", async () => {
+        vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const { omar, said, tab } = orbit();
+        const one = tab();
+        one.list();
+        one.loseAnswers(true);
+        one.blocks.blackList("omar");
+        await settle();
+        expect(omar.blocked).toBe(true);
+        // Seen and lifted on the phone right after
+        omar.row = { block: false, at: 1_000_050, device: "phone", writtenAt: 1_000_050 };
+        omar.blocked = false;
+        one.sync.stop();
+        // The next page sends it again, over a slower road
+        one.loseAnswers(false);
+        vi.setSystemTime(1_000_400);
+        const next = tab({ road: 400 });
+        next.list();
+        await settle();
+        await settle();
+        expect(said.filter((call) => call.action === "block_requests").length).toBeGreaterThan(1);
+        expect(omar.blocked).toBe(false);
+        next.list();
+        await settle();
+        expect(next.blocks.isBlackListed("omar")).toBe(false);
+        next.sync.stop();
         vi.useRealTimers();
     });
 
