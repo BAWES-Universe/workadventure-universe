@@ -18,7 +18,9 @@ function isPrivateIPv4(a: number, b: number): boolean {
 export function isPrivateHttp(url: URL): boolean {
     if (url.protocol !== "http:") return false;
 
-    const hostname = url.hostname.toLowerCase();
+    const written = url.hostname.toLowerCase();
+    // A closing dot (a fully qualified name) reaches the same host, so the names below are read without it
+    const hostname = written.replace(/\.$/, "");
     // An IPv6 address has no dot, so it is judged before the single-label names: loopback, unique local, link local,
     // and an IPv4 address written as IPv6 (which URL turns into two hex groups)
     if (hostname.startsWith("[")) {
@@ -33,7 +35,8 @@ export function isPrivateHttp(url: URL): boolean {
     // Names kept for private networks: Docker and cloud hosts (.internal), mDNS (.local), home routers (.lan) and
     // Kubernetes services (.svc)
     if ([".internal", ".local", ".lan", ".svc"].some((suffix) => hostname.endsWith(suffix))) return true;
-    if (!hostname.includes(".")) return true; // docker compose service name, e.g. http://admin:3000
+    // A docker compose service name, e.g. http://admin:3000. With a closing dot it would be asked of public DNS
+    if (!written.includes(".")) return true;
 
     const ipv4 = hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
     if (!ipv4) return false;

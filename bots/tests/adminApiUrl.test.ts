@@ -22,6 +22,9 @@ describe("where the bot server may send its secrets", () => {
             "http://[fd00::1]:3000",
             "http://[fe80::1]",
             "http://admin.ns.svc:3000",
+            "http://admin.ns.svc.cluster.local.:3000",
+            "http://localhost.:3000",
+            "http://orbit.lan.",
             "http://orbit.lan",
             "http://100.64.0.1",
             "http://100.127.255.254",
@@ -41,11 +44,13 @@ describe("where the bot server may send its secrets", () => {
             "http://[2001:db8::1]:3000",
             "http://[::ffff:8.8.8.8]",
             "http://100.128.0.1",
+            "http://orbit.example.com.",
+            "http://ai.",
             "orbit.example.com",
         ]) {
             expect(kept(url), url).toBe(false);
         }
-        expect(error).toHaveBeenCalledTimes(6);
+        expect(error).toHaveBeenCalledTimes(8);
     });
 
     it("leaves an unset address alone", () => {
