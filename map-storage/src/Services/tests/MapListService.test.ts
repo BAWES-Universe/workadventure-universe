@@ -436,7 +436,8 @@ describe("a map list that two processes write", () => {
     const shared = () => {
         const store = {
             cache: JSON.stringify({ version: WAMVersionHash, maps: {} }),
-            readFileAsString: (_path: string, version?: FileVersion) => {
+            readFileAsString: (path: string, version?: FileVersion) => {
+                if (path === "room.wam") return Promise.resolve(JSON.stringify(wam));
                 if (version) version.etag = store.cache;
                 return Promise.resolve(store.cache);
             },
@@ -506,5 +507,35 @@ describe("a map list that two processes write", () => {
 
         expect(JSON.parse(store.cache)).toMatchObject({ maps: { "room.wam": { mapUrl: "new.tmj" } } });
         expect(JSON.parse(store.cache)).not.toHaveProperty("unrepaired");
+    });
+
+    it("does not put an older entry back over the one another writer listed", async () => {
+        const store = shared();
+        store.writeStringAsFile.mockImplementationOnce(() => {
+            store.cache = JSON.stringify({ version: WAMVersionHash, maps: { "room.wam": { mapUrl: "new.tmj" } } });
+            return Promise.reject(conflict());
+        });
+        const service = new MapListService(store as unknown as FileSystemInterface, new WebHookService(undefined));
+
+        await service.updateWAMFileInCache("host", "room.wam", { ...wam, mapUrl: "older.tmj" });
+
+        expect(JSON.parse(store.cache)).toMatchObject({ maps: { "room.wam": { mapUrl: "new.tmj" } } });
+    });
+
+    it("keeps a noted repair when it rebuilds the list from the files", async () => {
+        const store = shared();
+        store.cache = JSON.stringify({ version: `${WAMVersionHash}-unrepaired`, maps: {}, unrepaired: ["room.wam"] });
+        const service = new MapListService(
+            { ...store, listFiles: () => Promise.resolve([]) } as unknown as FileSystemInterface,
+            new WebHookService(undefined)
+        );
+
+        await service.generateCacheFile("host");
+
+        expect(store.writeStringAsFile.mock.calls[0][2]).toBeDefined();
+        expect(JSON.parse(store.writeStringAsFile.mock.calls[0][1])).toMatchObject({
+            version: `${WAMVersionHash}-unrepaired`,
+            unrepaired: ["room.wam"],
+        });
     });
 });

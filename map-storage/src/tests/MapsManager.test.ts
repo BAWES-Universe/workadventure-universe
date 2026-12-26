@@ -94,6 +94,27 @@ describe("saving loaded maps", () => {
         expect(queued).toHaveBeenCalledWith("localhost", [key]);
     });
 
+    it("has the map list checked when the merge keeps the editor's copy as it is", async () => {
+        vi.mocked(fileSystem.readFileAsString).mockImplementation((_path, version) => {
+            if (version) version.etag = '"etag"';
+            return Promise.resolve(stored);
+        });
+        const refresh = vi.spyOn(uploadDetector, "refresh").mockResolvedValue(undefined);
+        const queued = vi.spyOn(mapsManager.mapListService, "queueRemovalRepairs").mockResolvedValue(undefined);
+        mapsManager.rememberWamUrl(key, `http://localhost/${key}`);
+        await edit();
+        // Another writer's file, which adds nothing the editor copy lacks or differs from.
+        stored = JSON.stringify(JSON.parse(initial), null, 4);
+        vi.mocked(fileSystem.writeStringAsFile).mockRejectedValueOnce(
+            Object.assign(new Error("changed"), { $metadata: { httpStatusCode: 412 } })
+        );
+
+        await mapsManager.saveMapNow(key);
+
+        expect(queued).toHaveBeenCalledWith("localhost", [key]);
+        expect(refresh).not.toHaveBeenCalled();
+    });
+
     it.each([false, true])("verifies an uncertain delete before repairing metadata (present: %s)", async (present) => {
         const wam = (await mapsManager.getOrLoadGameMap(key)).getWam();
         if (!wam) throw new Error("Missing WAM");

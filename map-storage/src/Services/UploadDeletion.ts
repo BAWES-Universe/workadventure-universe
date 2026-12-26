@@ -3,6 +3,7 @@ import * as Sentry from "@sentry/node";
 import { mapsManager } from "../MapsManager";
 import type { CustomEntityCollectionService } from "./CustomEntityCollectionService";
 import { listWorldMapKeys, removeCopiesEverywhere, restoreCopies, takeCopies } from "./CustomEntityCopies";
+import type { RemovedCopies } from "./CustomEntityCopies";
 import { withEditionLocks } from "./EditionLocks";
 
 /**
@@ -46,17 +47,11 @@ export async function deleteUploadEverywhere({
                 (key) => mapsManager.getOrLoadGameMap(key)
             );
             try {
-                for (const room of removed) {
-                    for (let attempt = 1; ; attempt++) {
-                        // eslint-disable-next-line no-await-in-loop
-                        await mapsManager.saveMapNow(room.mapKey);
-                        // The save can have merged another writer's file, with a new copy in it.
-                        const left = takeCopies(mapsManager.getGameMap(room.mapKey)?.getGameMapEntities(), pictureIds);
-                        if (Object.keys(left).length === 0) break;
-                        Object.assign(room.entities, left);
-                        if (attempt === 3) throw new Error(`Copies keep appearing in ${room.mapKey}`);
-                    }
+                for (const { mapKey: key } of removed) {
+                    // eslint-disable-next-line no-await-in-loop
+                    await mapsManager.saveMapNow(key);
                 }
+                await removeLateCopies([...pathsInWorld.keys()], pictureIds, removed);
                 await uploads.deleteEntities(pictureIds);
             } catch (e) {
                 // Nothing is deleted: the copies come back in memory and in the files.
@@ -95,4 +90,30 @@ export async function deleteUploadEverywhere({
             return [...pathsInWorld.entries()].filter(([key]) => key !== mapKey).map(([, path]) => path);
         }
     );
+}
+
+/**
+ * Another map-storage can place a copy while the delete runs, in any room of the world, also one that held none. Looks
+ * at every room's file until none holds one, and adds what it takes out to what a failed delete puts back.
+ */
+async function removeLateCopies(mapKeys: string[], pictureIds: string[], removed: RemovedCopies[]): Promise<void> {
+    /* eslint-disable no-await-in-loop -- one room at a time, and each look depends on the last */
+    for (let look = 1; ; look++) {
+        const holding: string[] = [];
+        for (const key of mapKeys) {
+            const entities = (await mapsManager.readStoredGameMap(key)).getGameMapEntities();
+            if (pictureIds.some((id) => (entities?.findEntitiesByPrefabId(id).length ?? 0) > 0)) holding.push(key);
+        }
+        if (holding.length === 0) return;
+        if (look > 3) throw new Error(`Copies keep appearing in ${holding.join(", ")}`);
+        for (const key of holding) {
+            await mapsManager.loadLatest(key);
+            const taken = takeCopies(mapsManager.getGameMap(key)?.getGameMapEntities(), pictureIds);
+            const room = removed.find((candidate) => candidate.mapKey === key);
+            if (room) Object.assign(room.entities, taken);
+            else removed.push({ mapKey: key, entities: taken });
+            await mapsManager.saveMapNow(key);
+        }
+    }
+    /* eslint-enable no-await-in-loop */
 }

@@ -224,6 +224,19 @@ describe("WAM writes", () => {
         expect(noteUnrepaired).toHaveBeenCalledWith(expect.any(String), `/${key}`);
     });
 
+    it("saves any other PATCH even when the map list cannot take it, and notes it", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        updateWAMFileInCache.mockRejectedValueOnce(new Error("offline"));
+        await disk.writeStringAsFile(key, JSON.stringify(blank));
+        const response = await fetch(url, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json-patch+json" },
+            body: JSON.stringify([{ op: "add", path: "/metadata", value: { name: "Lobby" } }]),
+        });
+        expect(response.status).toBe(200);
+        expect(noteUnrepaired).toHaveBeenCalledWith(expect.any(String), `/${key}`);
+    });
+
     it("refuses a room file name that ends in a slash", async () => {
         const response = await fetch(url + "/", {
             method: "PUT",

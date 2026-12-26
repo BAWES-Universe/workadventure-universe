@@ -136,10 +136,34 @@ export class MapListService {
             }
         }
 
-        await this.writeCacheFileNoLimit(domain, wamFiles);
+        await this.replaceCacheFileNoLimit(domain, wamFiles);
         if (ENABLE_WEB_HOOK) {
             this.webHookService.callWebHook(domain, undefined, "update");
         }
+    }
+
+    /** Writes a list built from the files, keeping the repairs another map-storage noted in the one it replaces. */
+    private async replaceCacheFileNoLimit(domain: string, built: MapsCacheFileFormat): Promise<void> {
+        const cacheFilePath = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+        /* eslint-disable no-await-in-loop -- each attempt depends on what the last one found */
+        for (let attempt = 1; ; attempt++) {
+            const version: FileVersion = {};
+            let noted: string[] = [];
+            try {
+                const current = await this.fileSystem.readFileAsString(cacheFilePath, version);
+                noted = MapsCacheFileFormat.parse(JSON.parse(current)).unrepaired ?? [];
+            } catch {
+                // No list, or one that cannot be read: there is nothing to keep.
+            }
+            const list = noted.length ? { ...built, version: UNREPAIRED_VERSION, unrepaired: noted } : built;
+            try {
+                await this.writeCacheFileNoLimit(domain, list, ifNamed(version));
+                return;
+            } catch (error) {
+                if (attempt >= 3 || !isWriteConflict(error)) throw error;
+            }
+        }
+        /* eslint-enable no-await-in-loop */
     }
 
     private async readWamFile(
@@ -272,12 +296,15 @@ export class MapListService {
     }
 
     /** Changes one thing in the list, and keeps what another map-storage wrote there in the meantime. */
-    private async changeCacheFileNoLimit(domain: string, change: (list: MapsCacheFileFormat) => void): Promise<void> {
+    private async changeCacheFileNoLimit(
+        domain: string,
+        change: (list: MapsCacheFileFormat, retried: boolean) => void | Promise<void>
+    ): Promise<void> {
         /* eslint-disable no-await-in-loop -- each attempt depends on what the last one found */
         for (let attempt = 1; ; attempt++) {
             const version: FileVersion = {};
             const list = await this.readCacheFileNoLimit(domain, version);
-            change(list);
+            await change(list, attempt > 1);
             try {
                 await this.writeCacheFileNoLimit(domain, list, ifNamed(version));
                 return;
@@ -291,12 +318,9 @@ export class MapListService {
     public async updateWAMFileInCache(domain: string, wamFilePath: string, wamFile: WAMFileFormat): Promise<void> {
         if (wamFilePath.startsWith("/")) wamFilePath = wamFilePath.substring(1);
         return this.refresh(domain, wamFilePath, async () => {
-            await this.changeCacheFileNoLimit(domain, (cacheFile) => {
-                cacheFile.maps[wamFilePath] = cacheEntry(wamFile);
-                forgetUnrepaired(cacheFile, [wamFilePath]);
-            });
+            const listed = await this.changeEntryNoLimit(domain, wamFilePath, cacheEntry(wamFile));
             if (ENABLE_WEB_HOOK) {
-                this.webHookService.callWebHook(domain, wamFilePath, "update");
+                this.webHookService.callWebHook(domain, wamFilePath, listed ? "update" : "delete");
             }
         });
     }
@@ -306,14 +330,28 @@ export class MapListService {
             if (wamFilePath.startsWith("/")) {
                 wamFilePath = wamFilePath.substring(1);
             }
-            await this.changeCacheFileNoLimit(domain, (cacheFile) => {
-                delete cacheFile.maps[wamFilePath];
-                forgetUnrepaired(cacheFile, [wamFilePath]);
-            });
+            const listed = await this.changeEntryNoLimit(domain, wamFilePath, undefined);
             if (ENABLE_WEB_HOOK) {
-                this.webHookService.callWebHook(domain, wamFilePath, "delete");
+                this.webHookService.callWebHook(domain, wamFilePath, listed ? "update" : "delete");
             }
         });
+    }
+
+    /** Sets or removes one room's entry, and says whether the room is listed afterwards. */
+    private async changeEntryNoLimit(
+        domain: string,
+        path: string,
+        wanted: MapsCacheSingleMapFormat | undefined
+    ): Promise<boolean> {
+        let entry = wanted;
+        await this.changeCacheFileNoLimit(domain, async (list, retried) => {
+            // Another writer got there first: this change can be older than what they listed. Look at the room.
+            if (retried) entry = await this.readRepairEntry(path, domain);
+            if (entry) list.maps[path] = entry;
+            else delete list.maps[path];
+            forgetUnrepaired(list, [path]);
+        });
+        return entry !== undefined;
     }
 
     private async readRepairEntry(path: string, domain: string): Promise<MapsCacheSingleMapFormat | undefined> {

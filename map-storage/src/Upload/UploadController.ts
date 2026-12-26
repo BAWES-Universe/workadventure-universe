@@ -730,7 +730,7 @@ export class UploadController {
             ]);
             clearTimeout(timer);
         };
-        return { notify, notifyLater, updateBriefly };
+        return { update, notifyLater, updateBriefly };
     }
 
     private patch() {
@@ -792,7 +792,7 @@ export class UploadController {
                         return;
                     }
 
-                    const { notify, notifyLater, updateBriefly } = this.patchNotifications(
+                    const { update, notifyLater, updateBriefly } = this.patchNotifications(
                         this.getFullUrlFromRequest(req),
                         storageDomain(req),
                         filePath,
@@ -844,9 +844,9 @@ export class UploadController {
                     mapsManager.clearAfterUpload(virtualPath);
 
                     // A cache rebuild can outlast Orbit's timeout, and a failed one is repaired later: neither
-                    // makes a durable map switch an error.
+                    // makes a durable change an error.
                     if (linkOnly) await updateBriefly();
-                    else await notify();
+                    else await update();
                     res.json({ success: true });
                 });
             })().catch((e) => {

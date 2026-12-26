@@ -287,12 +287,14 @@ class MapsManager {
         Sentry.captureMessage(message, { level: "warning", extra: { key, clashed } });
         // The command queue cannot describe the other writer's changes: ask the people in the room to reload.
         const wamUrl = this.wamUrls.get(key);
-        if (wamUrl && !isDeepStrictEqual(next.getWam(), ours)) {
-            // The list still shows what this editor last published.
+        if (wamUrl) {
+            // The list shows what one of the two writers last published, whichever side the merge kept.
             this.mapListService.queueRemovalRepairs(new URL(wamUrl).hostname, [key]).catch((error) => {
                 console.error(`Could not queue the map list entry of ${key}`, error);
                 Sentry.captureException(error);
             });
+        }
+        if (wamUrl && !isDeepStrictEqual(next.getWam(), ours)) {
             uploadDetector.refresh(wamUrl).catch((error) => {
                 console.error(`Could not ask the room to reload ${key}`, error);
                 Sentry.captureException(error);
@@ -566,6 +568,20 @@ class MapsManager {
         }
         const wam = WAMFileFormat.parse(JSON.parse(await fileSystem.readFileAsString(key)));
         return new GameMap(this.getMockITiledMap(), wam);
+    }
+
+    /** The room as its file has it now, whatever this process holds in memory. */
+    public async readStoredGameMap(key: string): Promise<GameMap> {
+        const wam = WAMFileFormat.parse(wamFileMigration.migrate(JSON.parse(await fileSystem.readFileAsString(key))));
+        return new GameMap(this.getMockITiledMap(), wam);
+    }
+
+    /** Loads the room and merges into it what another writer put in its file. Under the edition lock. */
+    public async loadLatest(key: string): Promise<void> {
+        await this.getOrLoadGameMap(key);
+        const version: FileVersion = {};
+        const stored = await fileSystem.readFileAsString(key, version);
+        await this.syncWithStore(key, stored, version);
     }
 
     public getGameMap(key: string): GameMap | undefined {

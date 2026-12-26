@@ -19,6 +19,9 @@ vi.mock("../../MapsManager", () => ({
             maps.has(key) ? Promise.resolve(maps.get(key)) : Promise.reject(new Error(`No map ${key}`)),
         getGameMap: (key: string) => maps.get(key),
         getLoadedMaps: () => [...maps.keys()],
+        // The mock has one copy of each room: what its file has is what the editor holds.
+        readStoredGameMap: (key: string) => Promise.resolve(maps.get(key)),
+        loadLatest: () => Promise.resolve(),
         saveMapNow: (key: string) => {
             if (failSaveFor.has(key)) return Promise.reject(new Error(`Could not write ${key}`));
             saved.push(key);
@@ -128,16 +131,32 @@ describe("deleting an upload everywhere (#1690)", () => {
         expect(collection.deleted).toHaveLength(1);
     });
 
+    it("also takes a copy placed meanwhile in a room that held none", async () => {
+        onSave.set(LOUNGE, () => {
+            onSave.delete(LOUNGE);
+            (maps.get(ATTIC) as GameMap).getGameMapEntities()?.addEntity("late", {
+                x: 2,
+                y: 2,
+                prefabRef: { id: "bookcase-red", collectionName: "custom entities" },
+                properties: [],
+            });
+        });
+
+        await run();
+
+        expect(copiesIn(ATTIC)).toEqual(["e"]);
+        expect(saved).toContain(ATTIC);
+        expect(queued.map((command) => command.key)).toContain(ATTIC);
+    });
+
     it("keeps the upload, and every copy, when copies keep appearing in a room", async () => {
         let placed = 0;
-        onSave.set(LOUNGE, () => {
-            if (placed < 3) placeInLounge(`peer${placed++}`);
-        });
+        onSave.set(LOUNGE, () => placeInLounge(`peer${placed++}`));
 
         await expect(run()).rejects.toThrow("Copies keep appearing");
 
         expect(collection.deleted).toEqual([]);
-        expect(copiesIn(LOUNGE).sort()).toEqual(["b", "c", "d", "peer0", "peer1", "peer2"]);
+        expect(copiesIn(LOUNGE)).toEqual(expect.arrayContaining(["b", "c", "d", "peer0", "peer1", "peer2"]));
     });
 
     it("takes every copy out of every room, saves those rooms, then removes the upload", async () => {
