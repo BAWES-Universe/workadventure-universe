@@ -591,7 +591,9 @@ describe("GameRoom after a map-storage restart", () => {
         await manager.getOrCreateRoom(roomId);
         expect(http.mock.calls[3][0]).not.toBe(http.mock.calls[1][0]);
         expect(room.wamUrl).toBe(wamUrl);
-        expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(false);
+        const policy = await room.getAreaSpacePolicyFor(player);
+        expect(policy.areaSpacesUnknown).toBe(false);
+        expect(policy.refusedAreaSpaces).toHaveLength(1);
     });
 
     it("applies rules written after recovery confirmed the file, and again on an upload notice", async () => {
