@@ -48,9 +48,10 @@ export function resolveAdminApiEndpoint(adminApiUrl: string | URL, endpoint: str
 }
 
 let warnedInsecureAdminUrl = false;
+let warnedInsecureRoomLookup = false;
 
 /**
- * Whether an Orbit session may be sent to this Admin API URL. Production needs https. Outside production,
+ * Whether an Orbit session, or the admin token on a room lookup, may be sent to this Admin API URL. Production needs https. Outside production,
  * plain http is also allowed to hosts that only exist on a local or docker network (loopback, *.localhost,
  * single-label docker service names, host.docker.internal and private IPv4 ranges), never to public hosts.
  */
@@ -3972,12 +3973,23 @@ export class AdminApiService {
             if (pathMatch) {
                 const slug = pathMatch[1]; // "bawes/bawes/headquarters"
                 
-                // Call Admin API's /api/room/info endpoint (public, no auth required)
+                // Call Admin API's /api/room/info endpoint, as the game server (admin token)
                 const adminApiUrl = this.adminApiUrl || process.env.ADMIN_API_URL;
                 if (adminApiUrl) {
                     const infoUrl = `${adminApiUrl}/api/room/info?slug=${encodeURIComponent(slug)}`;
                     
+                    // The token goes where a session may go: https, or a local or private host outside production
+                    const sendToken = !!this.adminApiToken && canSendSessionTo(new URL(adminApiUrl));
+                    if (this.adminApiToken && !sendToken && !warnedInsecureRoomLookup) {
+                        warnedInsecureRoomLookup = true;
+                        console.warn(
+                            '[AdminApiService] Reading room names without the admin token: ' +
+                                'ADMIN_API_URL must be https, or http to a local or private host outside production'
+                        );
+                    }
+
                     const response = await axios.get(infoUrl, {
+                        headers: sendToken ? { Authorization: `Bearer ${this.adminApiToken}` } : {},
                         timeout: 10000,
                     });
 
