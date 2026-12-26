@@ -285,7 +285,7 @@ function checkMessage(run: DueRun, raised?: RaisedRef[], names?: (string | null)
 
 const ERROR_MAX = 300;
 /** Runs on a model at once on this server (a model call takes a while, and a reminder never waits behind them). Infrastructure, not a product limit. */
-const MODEL_RUNS_AT_ONCE = 3;
+export const MODEL_RUNS_AT_ONCE = 3;
 /** How many said-but-unreported results are kept in memory to be reported whole when the run is handed out again. */
 const UNREPORTED_MAX = 200;
 /** The receipts a round offers to Orbit again: a slow Orbit holds up this many calls, never every one waiting. */

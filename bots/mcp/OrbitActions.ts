@@ -21,6 +21,8 @@ export interface RememberScope {
 }
 
 export interface SavedAction {
+    /** Sent by Orbit only for a current, private work card. */
+    work?: { toId: string; roomId: string; matrixUserId: string };
     id: string;
     botId: string;
     status: ActionStatus;
@@ -44,6 +46,7 @@ export interface SavedAction {
 }
 
 export interface NewAction {
+    work?: { toId: string; roomId: string; claim: string };
     proposalKey: string;
     requesterKey: string;
     conversationKey: string;
@@ -93,6 +96,7 @@ export const DEFAULT_CARD_SETTINGS: CardSettings = {
 };
 
 const TIMEOUT_MS = 8_000;
+export { TIMEOUT_MS as ORBIT_ACTION_TIMEOUT_MS };
 const SETTINGS_FRESH_MS = 30_000;
 
 /** The two "allow more" times, each on its own: a missing or odd one keeps the last value (or stays missing). */
