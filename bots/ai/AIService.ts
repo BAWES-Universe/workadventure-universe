@@ -1370,7 +1370,11 @@ export class AIService {
         } catch (error) {
             console.error('[AIService] Vision describe failed:', error);
             // A call that was sent and failed is reported too (a real zero, as for a reply that failed); one never sent is not
-            if (called) report?.({ ...called, response: null });
+            if (called) {
+                // Sent and answered, then lost: what it cost is not known, which is not the same as nothing
+                const unknown = (error as { costUnknown?: boolean })?.costUnknown === true;
+                report?.({ ...called, response: unknown ? { content: '', tokensUsed: 0, latency: Date.now() - called.sentAt.getTime(), error: true, costUnknown: true } : null });
+            }
             return '';
         }
     }
@@ -1386,7 +1390,7 @@ export class AIService {
             const { response, config, sentAt } = call;
             const failed = !response || response.error === true;
             const ledger = new UsageLedger();
-            ledger.add(priceMetadata(config, response ? { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error } : { error: true }, sentAt));
+            ledger.add(priceMetadata(config, response ? { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error, costUnknown: response.costUnknown } : { error: true }, sentAt));
             this.trackUsage(
                 readFor.botId,
                 config.providerId,
