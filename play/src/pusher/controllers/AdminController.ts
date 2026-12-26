@@ -460,7 +460,8 @@ export class AdminController extends BaseHttpController {
      *       200:
      *         description: '{ "state": "done" } or { "state": "working" }'
      *       409:
-     *         description: The recorded chat account could not be checked as theirs, so nothing was touched
+     *         description: A chat account that may be theirs (the one recorded, or one only their address leads to) could not
+     *           be checked as theirs, so that one was not read or changed
      */
     chatAccount(): void {
         this.app.post("/chat-account", [adminToken], async (req: Request, res: Response) => {

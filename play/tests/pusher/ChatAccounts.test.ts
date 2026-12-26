@@ -173,6 +173,62 @@ describe("the chat side of deleting an account", () => {
         expect(calls.every((c) => c.method === "get")).toBe(true);
     });
 
+    // The address has passed on: the accounts carrying it are known to other sign-ins, or to nothing but the address
+    const leftBehind = {
+        "known by the address as its sign-in": {
+            external_ids: [{ auth_provider: "oidc", external_id: "sam@corp.com" }],
+            threepids: [],
+        },
+        "carrying the address and no sign-in": {
+            external_ids: [],
+            threepids: [{ medium: "email", address: "sam@corp.com" }],
+        },
+    };
+
+    for (const [kind, links] of Object.entries(leftBehind)) {
+        it(`gives nothing of and changes nothing on an account only ${kind}`, async () => {
+            const { chat, calls, rooms } = chatServer({ "@sam:chat": { ...me(), ...links } });
+            rooms["!a:chat"] = { members: ["@sam:chat"], events: [{ event_id: "$1", type: "m.room.message" }] };
+            const next = { ...person, subject: "the next holder", chatId: null };
+            const asked = [
+                chat.messages(next),
+                chat.files(next),
+                chat.uploaded(next, "mine"),
+                chat.lock(next, true),
+                chat.remove(next, true),
+            ];
+            await Promise.all(asked.map((one) => expect(one).rejects.toBeInstanceOf(NotTheirChatAccount)));
+            expect(calls.every((c) => c.method === "get")).toBe(true);
+            expect(calls.filter((c) => c.path.includes("/messages") || c.path.includes("/media"))).toEqual([]);
+        });
+    }
+
+    it("still knows their account by the sign-in after their address has changed", async () => {
+        const { chat, did } = chatServer({
+            "@sam:chat": { ...me(), external_ids: [{ auth_provider: "oidc", external_id: "sam's sign-in" }] },
+        });
+        await chat.remove({ subject: "sam's sign-in", email: "new@corp.com", chatId: null }, true);
+        expect(did("deactivate/@sam:chat")).toHaveLength(1);
+    });
+
+    it("closes what is shown to be theirs, leaves what only the address leads to, and does not say it is done", async () => {
+        const { chat, did } = chatServer({
+            "@sam:chat": {
+                ...me(),
+                threepids: [],
+                external_ids: [{ auth_provider: "oidc", external_id: "sam's sign-in" }],
+            },
+            "@old:chat": { ...me(), external_ids: [] },
+        });
+        const sam = { subject: "sam's sign-in", email: "sam@corp.com", chatId: "@sam:chat" };
+        await expect(chat.uploaded(sam, "mine")).resolves.toBe(true);
+        await expect(chat.remove(sam, true)).rejects.toBeInstanceOf(NotTheirChatAccount);
+        expect(did("deactivate/").map((c) => decodeURIComponent(c.path))).toEqual([
+            expect.stringContaining("@sam:chat"),
+        ]);
+        expect(did("admin/v2/users/@old:chat").every((c) => c.method === "get")).toBe(true);
+    });
+
     it("finds an account by its sign-in when it has no address and was never written down", async () => {
         const { chat, did } = chatServer({
             "@sam:chat": {

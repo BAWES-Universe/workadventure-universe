@@ -84,10 +84,10 @@ const MESSAGES_PER_PAGE = 1000;
 const ROOMS_PER_PAGE = 200;
 const SENT_TYPES = ["m.room.message", "m.sticker", "m.reaction", "m.room.encrypted"];
 
-/** The account recorded for them cannot be shown to be theirs, so nothing of it is touched. */
+/** An account that may be theirs cannot be shown to be, so nothing of it is read or changed. */
 export class NotTheirChatAccount extends Error {
     constructor() {
-        super("The chat account recorded for this person could not be checked as theirs");
+        super("A chat account could not be checked as this person's");
     }
 }
 
@@ -146,7 +146,7 @@ export class ChatAccounts {
     ) {}
 
     async lock(person: ChatPerson, locked: boolean): Promise<void> {
-        for (const account of await this.accountsOf(person)) {
+        for (const account of (await this.accountsOf(person)).accounts) {
             if (!account.deactivated) await this.setLocked(account.name, locked);
         }
     }
@@ -154,10 +154,13 @@ export class ChatAccounts {
     /** `guard`: given when this is one server's turn at a removal that another may take over. */
     async remove(person: ChatPerson, erase: boolean, guard?: RemovalGuard): Promise<void> {
         const mine = guard ? this.fenced(guard) : this;
-        for (const account of await mine.accountsOf(person)) {
+        const { accounts, byAddressOnly } = await mine.accountsOf(person);
+        for (const account of accounts) {
             if (!account.deactivated) await mine.close(account.name, erase, guard);
             await mine.unlink(account);
         }
+        // Theirs are closed, but it is not done while an account is left that may be theirs
+        if (byAddressOnly) throw new NotTheirChatAccount();
     }
 
     /** Locks an account a removal had to unlock, unless it is closed or gone. */
@@ -186,7 +189,7 @@ export class ChatAccounts {
         person: ChatPerson,
         cursor?: MessageCursor
     ): Promise<{ chats: { id: string; name: string; messages: SentMessage[] }[]; next?: MessageCursor }> {
-        const senders = (await this.accountsOf(person)).map((account) => account.name);
+        const senders = (await this.accountsOf(person)).accounts.map((account) => account.name);
         const chats: { id: string; name: string; messages: SentMessage[] }[] = [];
         if (senders.length === 0) return { chats };
         const filter = encode(JSON.stringify({ senders, types: SENT_TYPES }));
@@ -228,7 +231,7 @@ export class ChatAccounts {
     /** The files they uploaded to chats. */
     async files(person: ChatPerson): Promise<SentFile[]> {
         const files: SentFile[] = [];
-        for (const account of await this.accountsOf(person)) {
+        for (const account of (await this.accountsOf(person)).accounts) {
             let from: unknown = 0;
             while (from !== undefined) {
                 const page: Record<string, unknown> = await this.expect(
@@ -250,7 +253,7 @@ export class ChatAccounts {
 
     /** Whether this file is one they uploaded: the only kind handed out. */
     async uploaded(person: ChatPerson, fileId: string): Promise<boolean> {
-        const accounts = await this.accountsOf(person);
+        const { accounts } = await this.accountsOf(person);
         const answer = await this.call("get", `_synapse/admin/v1/media/${encode(this.domain)}/${encode(fileId)}`);
         if (answer.status === 404) return false;
         if (answer.status !== 200) throw new Error(`Looking up a file answered ${answer.status}`);
@@ -258,8 +261,12 @@ export class ChatAccounts {
         return accounts.some((account) => account.name === owner);
     }
 
-    /** Only accounts the chat server itself ties to this sign-in or address. */
-    private async accountsOf(person: ChatPerson): Promise<Account[]> {
+    /**
+     * Only accounts the chat server ties to this sign-in itself. An address helps find them and proves nothing: it can pass
+     * to somebody else, or stay on an older account. `byAddressOnly`: one was found that only the address ties to them, so
+     * it is neither read nor changed.
+     */
+    private async accountsOf(person: ChatPerson): Promise<{ accounts: Account[]; byAddressOnly: boolean }> {
         const ids = new Set<string>();
         const recorded = person.chatId?.endsWith(`:${this.domain}`) ? person.chatId : undefined;
         if (recorded) ids.add(recorded);
@@ -277,6 +284,7 @@ export class ChatAccounts {
 
         const accounts: Account[] = [];
         let refused = false;
+        let byAddressOnly = false;
         for (const id of ids) {
             const answer = await this.call("get", `_synapse/admin/v2/users/${encode(id)}`);
             if (answer.status === 404) continue;
@@ -286,26 +294,28 @@ export class ChatAccounts {
             if (person.createdBefore && Number(user.creation_ts) * 1000 > person.createdBefore) continue;
             const externalIds = list(user.external_ids) as Account["externalIds"];
             const threepids = list(user.threepids).map(record);
-            // An account tied to a sign-in is that sign-in's, also when it still carries an address that is now somebody else's
-            const theirs =
-                externalIds.length > 0
-                    ? externalIds.some(
-                          (link) => link.external_id === person.subject || sameEmail(link.external_id, person.email)
-                      )
-                    : threepids.some((threepid) => sameEmail(threepid.address, person.email));
+            const theirs = externalIds.some((link) => link.external_id === person.subject);
+            // An account tied to another sign-in is that one's, also when it still carries their address
+            const addressOnly =
+                !theirs &&
+                (externalIds.length > 0
+                    ? externalIds.some((link) => sameEmail(link.external_id, person.email))
+                    : threepids.some((threepid) => sameEmail(threepid.address, person.email)));
             const deactivated = user.deactivated === true || user.deactivated === 1;
             if (theirs) {
                 // Never the server's own admin or a Brick's account
                 if (user.admin || user.appservice_id) throw new NotTheirChatAccount();
                 accounts.push({ name: id, deactivated, externalIds });
+            } else if (addressOnly) {
+                byAddressOnly = true;
             } else if (id === recorded && !(deactivated && externalIds.length === 0 && threepids.length === 0)) {
                 // (A closed account with no links left is one an earlier run finished)
                 refused = true;
             }
         }
         // What was written down is somebody else's: never touched, and only a reason to stop when nothing is shown to be theirs
-        if (refused && accounts.length === 0) throw new NotTheirChatAccount();
-        return accounts;
+        if ((refused || byAddressOnly) && accounts.length === 0) throw new NotTheirChatAccount();
+        return { accounts, byAddressOnly };
     }
 
     /** The accounts the chat server ties to this sign-in, whichever sign-in service it came through. */
