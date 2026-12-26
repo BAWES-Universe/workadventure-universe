@@ -1,5 +1,5 @@
 /** The checks' final decision is local. Model text alone cannot establish a read, identify a sender or settle an item. */
-import { toldWord, meaning, sameState, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
+import { toldWord, meaning, sameState, keyOf, MAX_RAISED, MAX_TOLD_KEPT, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
 import type { CheckReads } from './BrickCheckReads';
 import type { DecidedResult, DueRun } from './BrickRunner';
 import type { TaskResult } from './BrickTaskRun';
@@ -15,8 +15,8 @@ const line = (raw: unknown, max: number) => typeof raw === 'string' ? hideSecret
 
 type Display = { name: string | null; detail: string };
 
-/** As many rows of one list as a check looks at. */
-const MAX_ROWS = MAX_RAISED * 2;
+/** As many rows of one list as a check looks at: past all it can have been told, so a new thing listed after those is still reached. */
+const MAX_ROWS = MAX_TOLD_KEPT + MAX_RAISED;
 
 /** Every thing the model listed as new, each once (the last state wins). What they were already told is taken out before the report's limit. */
 function listed(list: unknown): RaisedRef[] {
@@ -39,7 +39,7 @@ function displayFor(args: Record<string, unknown>) {
     const pieces: string[] = [];
     for (const list of [args.held, args.raised]) {
         if (!Array.isArray(list)) continue;
-        for (const row of list.slice(0, MAX_RAISED * 2)) {
+        for (const row of list.slice(0, MAX_ROWS)) {
             const one = refOf(row);
             if (!one) continue;
             const name = line(row.name, NAME_MAX) || null;
@@ -51,7 +51,7 @@ function displayFor(args: Record<string, unknown>) {
     }
     // Re-read adjacent fields as a stream. One credential broken across labels loses all its pieces.
     const joined = pieces.join('');
-    const gathered = [args.held, args.raised].flatMap((list) => Array.isArray(list) ? list.slice(0, MAX_RAISED * 2) : []);
+    const gathered = [args.held, args.raised].flatMap((list) => Array.isArray(list) ? list.slice(0, MAX_ROWS) : []);
     const names = gathered.map((row) => typeof row?.name === 'string' ? row.name : '').join('');
     const crossing = [joined, names, line(args.message, MESSAGE_MAX) + names, names + line(args.message, MESSAGE_MAX)].some((value) => hideSecrets(value) !== value);
     if (crossing) display.clear();
@@ -141,6 +141,8 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const unverified = named.length !== verified.length || droppedRows(args.raised, MAX_ROWS) || droppedRows(args.held, MAX_RAISED);
     const quiet = !raised.length && !unverified && (named.length || held.size);
     const uncertain = partial && !raised.length;
+    // More was listed than is looked at and none of what was looked at is new: the rest may be, so this is no look a watch can end on
+    if (run.kind === 'watch' && !raised.length && Array.isArray(args.raised) && args.raised.length > MAX_ROWS) return { kind: 'cannot', reason: INCOMPLETE };
     // A watch that has spoken and is still on gets one more look for the rest. Something was read and nothing is new: that is its look,
     // not a failed check (Orbit ends it after a few such looks), so an App that always answers in pages never keeps it on for good
     const spokeBefore = !!run.history?.lastMessage;
