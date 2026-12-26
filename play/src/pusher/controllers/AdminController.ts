@@ -486,7 +486,7 @@ export class AdminController extends BaseHttpController {
      *         description: Will always return "ok".
      *         example: "ok"
      *       503:
-     *         description: A back server did not answer; nobody may have been reached.
+     *         description: A back server did not answer; not everybody may have been reached.
      */
     turnAwayFromRoom(): void {
         this.app.post("/room/turn-away", [adminToken], async (req: Request, res: Response) => {
@@ -532,6 +532,10 @@ export class AdminController extends BaseHttpController {
                 if (result.status === "rejected") {
                     console.warn("Could not turn one player away: ", result.reason);
                 }
+            }
+            if (results.some((result) => result.status === "rejected")) {
+                res.status(503).send("Could not tell every back server");
+                return;
             }
 
             res.send("ok");

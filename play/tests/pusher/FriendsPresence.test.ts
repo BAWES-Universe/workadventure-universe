@@ -523,6 +523,38 @@ describe("FriendsPresence", () => {
             });
         });
 
+        it("keeps no yes asked before the room's rule was told again", async () => {
+            const kept: FriendPlace = { universe: "Acme", world: "Office", room: "Private room", restricted: true };
+            const allowed: FriendPlace = { ...kept, room: "Finance", restricted: false };
+            let answerOld: () => void = () => {};
+            let mayEnter = true;
+            const answer = (uris: string[], place: FriendPlace): Record<string, FriendPlace | null> =>
+                Object.fromEntries(uris.map((uri) => [uri, place]));
+            const lookup = vi.fn((uris: string[], viewerUuid?: string) => {
+                if (!viewerUuid) return Promise.resolve(answer(uris, kept));
+                if (!mayEnter) return Promise.resolve(answer(uris, kept));
+                // Carol's first question: still on its way while her role is taken away
+                return new Promise<Record<string, FriendPlace | null>>((resolve) => {
+                    answerOld = () => resolve(answer(uris, allowed));
+                });
+            });
+            const { presence } = setup(lookup);
+            const alice = new FakeSocket("alice", ROOM_A, { roomOpenTo: "admin,finance" });
+            presence.track(alice);
+            const ask = async () =>
+                (await presence.presencesOf([{ uuid: "alice", shareLocation: true }], "carol")).get("alice")
+                    ?.sessions[0];
+            const first = ask();
+            await vi.advanceTimersByTimeAsync(0);
+
+            mayEnter = false;
+            presence.updateRoomRule(alice);
+            answerOld();
+            await first;
+
+            expect(await ask()).toMatchObject({ playUri: "", roomName: "Private room" });
+        });
+
         it("asks again about such a room after half a minute", async () => {
             const kept: FriendPlace = { universe: "Acme", world: "Office", room: "Private room", restricted: true };
             let mayEnter = true;

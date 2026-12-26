@@ -133,6 +133,19 @@ describe("turning people away from a room", () => {
         expect(emitTurnAway).not.toHaveBeenCalled();
     });
 
+    it("says so when a player could not be sent out, after trying the others", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        emitTurnAway.mockRejectedValueOnce(new Error("back is gone"));
+        const screen = { code: "MEMBERS_ONLY", title: "t", subtitle: "s", details: "d" };
+        const response = await fetch(`${base}/room/turn-away`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ roomUrl: "https://play.test/@/u/w/finance", userUuids: ["ali", "sara"], screen }),
+        });
+        expect(response.status).toBe(503);
+        expect(emitTurnAway).toHaveBeenCalledTimes(2);
+    });
+
     it("has the back tell everybody in the room its new rule, with the admin token only", async () => {
         const body = JSON.stringify({ roomUrl: "http://other.host/@/u/w/finance", openTo: "admin,finance" });
         const refused = await fetch(`${base}/room/rule`, {

@@ -204,7 +204,7 @@ export class FriendsPresence<S extends FriendsSocket> {
     // socket => where a guest or a bot is: counted per room, never named
     private readonly visitors = new Map<S, { playUri: string; bot: boolean }>();
     private readonly places = new Map<string, { place: FriendPlace | null; expiresAt: number }>();
-    private readonly placesInFlight = new Map<string, Promise<void>>();
+    private readonly placesInFlight = new Map<string, { done: Promise<void> }>();
     // A friends list loaded before a block or a removal still has that person in it. Loads and unlinks are numbered on
     // one clock, so a load can tell it began before an unlink. Unlinks are only remembered while such a load runs.
     private clock = 0;
@@ -305,9 +305,12 @@ export class FriendsPresence<S extends FriendsSocket> {
             return;
         }
         session.restricted = !!roomOpenTo;
-        for (const key of this.places.keys()) {
-            if (key === session.playUri || key.endsWith(` ${session.playUri}`)) {
-                this.places.delete(key);
+        // An answer already on its way is about the old rule: it is not kept, and the next push asks again
+        for (const answers of [this.places, this.placesInFlight]) {
+            for (const key of answers.keys()) {
+                if (key === session.playUri || key.endsWith(` ${session.playUri}`)) {
+                    answers.delete(key);
+                }
             }
         }
         this.schedulePush(userUuid);
@@ -610,19 +613,22 @@ export class FriendsPresence<S extends FriendsSocket> {
         });
         for (let i = 0; i < missing.length; i += FRIEND_PLACES_MAX_URIS) {
             const chunk = missing.slice(i, i + FRIEND_PLACES_MAX_URIS);
-            const lookup: Promise<void> = this.lookupPlaces(chunk, viewerUuid).finally(() => {
+            const asked = { done: Promise.resolve() };
+            for (const uri of chunk) {
+                this.placesInFlight.set(keyOf(uri), asked);
+            }
+            asked.done = this.lookupPlaces(chunk, asked, viewerUuid).finally(() => {
                 for (const uri of chunk) {
-                    if (this.placesInFlight.get(keyOf(uri)) === lookup) {
+                    if (this.placesInFlight.get(keyOf(uri)) === asked) {
                         this.placesInFlight.delete(keyOf(uri));
                     }
                 }
             });
-            for (const uri of chunk) {
-                this.placesInFlight.set(keyOf(uri), lookup);
-            }
         }
 
-        const lookups = new Set(uris.map((uri) => this.placesInFlight.get(keyOf(uri))).filter((lookup) => !!lookup));
+        const lookups = new Set(
+            uris.map((uri) => this.placesInFlight.get(keyOf(uri))?.done).filter((lookup) => !!lookup)
+        );
         if (lookups.size > 0) {
             let timeout: ReturnType<typeof setTimeout> | undefined;
             await Promise.race([
@@ -637,13 +643,15 @@ export class FriendsPresence<S extends FriendsSocket> {
         return new Map(uris.map((uri) => [uri, this.places.get(keyOf(uri))?.place ?? null]));
     }
 
-    private async lookupPlaces(chunk: string[], viewerUuid?: string): Promise<void> {
+    private async lookupPlaces(chunk: string[], asked: { done: Promise<void> }, viewerUuid?: string): Promise<void> {
         const keyOf = (uri: string) => (viewerUuid ? `${viewerUuid} ${uri}` : uri);
+        // False once the room's rule changed since this was asked
+        const stillWanted = (uri: string) => this.placesInFlight.get(keyOf(uri)) === asked;
         try {
             const found = await (viewerUuid
                 ? this.deps.lookupPlaces(chunk, viewerUuid)
                 : this.deps.lookupPlaces(chunk));
-            for (const uri of chunk) {
+            for (const uri of chunk.filter(stillWanted)) {
                 const place = found[uri] ?? null;
                 const ttl = viewerUuid || place?.restricted ? this.placesPrivateTtlMs : this.placesTtlMs;
                 this.places.set(keyOf(uri), { place, expiresAt: this.now() + ttl });
@@ -652,7 +660,7 @@ export class FriendsPresence<S extends FriendsSocket> {
             console.warn("FriendsPresence => could not look up room names", e);
             // Keep any older names and do not ask again for a while. Not a viewer's: an older yes may not stand.
             const expiresAt = this.now() + this.placesFailureTtlMs;
-            for (const uri of chunk) {
+            for (const uri of chunk.filter(stillWanted)) {
                 const older = viewerUuid ? null : this.places.get(keyOf(uri))?.place ?? null;
                 this.places.set(keyOf(uri), { place: older, expiresAt });
             }
