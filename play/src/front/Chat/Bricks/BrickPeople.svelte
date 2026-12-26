@@ -18,7 +18,7 @@
     export let onAsk: (person: PersonProfile) => Promise<unknown>;
     export let onMessage: (person: PersonProfile) => void;
     /** "Say yes" to a request of theirs, also one answered "Not now" that no list shows any more. Resolves to why not. */
-    export let onAccept: (person: PersonProfile) => Promise<string | undefined>;
+    export let onAccept: (person: PersonProfile) => Promise<{ problem?: string; withdrawn?: boolean } | undefined>;
 
     const pictureOf = createLayerPictures();
     let asked = new Set<string>();
@@ -28,33 +28,42 @@
     onDestroy(() => timers.forEach(clearTimeout));
     let accepting = new Set<string>();
     let problems = new Map<string, string>();
+    // Their request turned out to be taken back when you said yes: no list could have told the card
+    let withdrawn = new Set<string>();
 
     // The card keeps what was true when it was written, the list says how things stand now. Someone a loaded list
     // does not have is "none": a request of yours stays on it until you take it back or they say yes, also when
     // they block you (Orbit keeps showing it). Their request answered "Not now" is in no list, so that one stays
+    // until "Say yes" finds it gone
     function standingOf(
         person: PersonProfile,
         listed: Relationship | undefined,
-        loaded: boolean
+        loaded: boolean,
+        gone: boolean
     ): Relationship | PersonProfile["relationship"] {
         if (listed) return listed;
-        return loaded && person.relationship !== "request_received" ? "none" : person.relationship;
+        if (person.relationship === "request_received") return gone ? "none" : person.relationship;
+        return loaded ? "none" : person.relationship;
     }
+    // A list that is being read again still says how things stood a moment ago; one that could not be read does not
+    $: loaded =
+        $friendsStore.status === "ready" || ($friendsStore.status === "loading" && $friendsStore.list !== undefined);
     $: standings = new Map(
         people.map((person) => [
             person.uuid,
-            standingOf(person, $relationshipsStore.get(person.uuid), $friendsStore.status === "ready"),
+            standingOf(person, $relationshipsStore.get(person.uuid), loaded, withdrawn.has(person.uuid)),
         ])
     );
 
     async function accept(person: PersonProfile) {
         accepting = new Set(accepting).add(person.uuid);
         problems.delete(person.uuid);
-        const problem = await onAccept(person).catch((error) => {
+        const refused = await onAccept(person).catch((error) => {
             console.error("Could not say yes", error);
             return undefined;
         });
-        if (problem) problems.set(person.uuid, problem);
+        if (refused?.withdrawn) withdrawn = new Set(withdrawn).add(person.uuid);
+        if (refused?.problem) problems.set(person.uuid, refused.problem);
         problems = new Map(problems);
         accepting.delete(person.uuid);
         accepting = new Set(accepting);

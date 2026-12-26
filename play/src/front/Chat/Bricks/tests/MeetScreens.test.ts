@@ -130,7 +130,9 @@ afterEach(() => {
 
 describe("the profile under the answer", () => {
     it('offers "Say yes" when they asked first, and says why when it did not go through', async () => {
-        const onAccept = vi.fn(() => Promise.resolve<string | undefined>("That did not work."));
+        const onAccept = vi.fn(() =>
+            Promise.resolve<{ problem?: string } | undefined>({ problem: "That did not work." })
+        );
         const person = lina({ relationship: "request_received", canAsk: false });
         const target = show(BrickPeople, { people: [person], onAsk: vi.fn(), onMessage: vi.fn(), onAccept });
         expect(target.textContent).toContain("Lina asked to be your friend");
@@ -222,6 +224,30 @@ describe("a profile card that is older than the friends list", () => {
         await tick();
         expect(by("brickPersonMessage")).not.toBeNull();
         friends.set({ status: "ready", list: emptyList });
+        await tick();
+        expect(by("brickPersonMessage")).toBeNull();
+        expect(by("brickPersonAsk")).not.toBeNull();
+    });
+
+    it('takes "Say yes" away once saying it finds the request taken back', async () => {
+        const onAccept = vi.fn(() => Promise.resolve({ problem: "Gone", withdrawn: true }));
+        show(BrickPeople, {
+            people: [lina({ relationship: "request_received", canAsk: false })],
+            onAsk: vi.fn(),
+            onMessage: vi.fn(),
+            onAccept,
+        });
+        by("brickPersonSayYes")?.click();
+        await settle();
+        expect(by("brickPersonSayYes")).toBeNull();
+        expect(by("brickPersonAsk")).not.toBeNull();
+    });
+
+    it("holds steady while the list is read again", async () => {
+        friends.set({ status: "ready", list: emptyList });
+        show1({ relationship: "friends", canAsk: false });
+        await tick();
+        friends.set({ status: "loading", list: emptyList });
         await tick();
         expect(by("brickPersonMessage")).toBeNull();
         expect(by("brickPersonAsk")).not.toBeNull();

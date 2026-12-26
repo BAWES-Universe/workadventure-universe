@@ -690,8 +690,12 @@
         }
     }
     /** "Say yes" on their profile card, then the chat opens. Resolves to why it did not go through. */
-    async function acceptMeet(person: PersonProfile): Promise<string | undefined> {
-        if (!(await runFriendAction(person.uuid, person.name, "accept"))) return get(friendNoticeStore);
+    async function acceptMeet(person: PersonProfile): Promise<{ problem?: string; withdrawn?: boolean } | undefined> {
+        let withdrawn = false;
+        const accepted = await runFriendAction(person.uuid, person.name, "accept", (code) => {
+            withdrawn = code === "no_request";
+        });
+        if (!accepted) return { problem: get(friendNoticeStore), withdrawn };
         messageFriend(person);
         return undefined;
     }
