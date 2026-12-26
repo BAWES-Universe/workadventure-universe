@@ -51,7 +51,7 @@ import { BotSpeech } from '../voice/BotSpeech';
 import { OrbitTurnGate, pausedLine } from '../voice/VoiceAllowance';
 import { ListeningBudget } from '../voice/VoiceListening';
 import { sharedNoteHearing } from '../voice/NoteHearingWiring';
-import { holdsAKey, keyInChatReply } from '../matrix/KeyInChat';
+import { holdsAKey, keyNearbyReply } from '../matrix/KeyInChat';
 import { detectLanguage } from '../matrix/BotStatusNotes';
 import { tidyTranscript } from '../voice/NoteHearing';
 import { pausedAtCapacityEvent } from '../voice/VoiceLoad';
@@ -2662,7 +2662,7 @@ export class BotClient {
      */
     private refusedKey(spaceName: string, playerId: number, ...words: Array<string | undefined>): boolean {
         if (!words.some(holdsAKey)) return false;
-        const reply = keyInChatReply(detectLanguage(words[0] ?? ''));
+        const reply = keyNearbyReply(detectLanguage(words[0] ?? ''));
         // No chat shows what is written into a call: the Brick says it there
         if (isCallSpaceName(spaceName)) this.sayToBubble(spaceName, reply);
         else this.sendChatMessage(spaceName, reply);

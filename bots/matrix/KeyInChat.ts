@@ -144,3 +144,24 @@ const WORDS: Record<NoteLanguage, string> = {
 export function keyInChatReply(language: NoteLanguage): string {
     return WORDS[language] ?? WORDS.en;
 }
+
+// The same words without what is not true where a message cannot be deleted and no form follows: nearby, to a guest, in a call
+const NEARBY_WORDS: Record<NoteLanguage, string> = {
+    en: "That looks like a key, so I didn't read it or keep it. Please change that key, because anyone who can see it could use it. Keys don't go in chat.",
+    ar: "يبدو هذا كمفتاح، لذلك لم أقرأه ولم أحتفظ به. يرجى تغيير ذلك المفتاح، لأن أي شخص يراه يمكنه استخدامه. المفاتيح لا توضع في الدردشة.",
+    ca: "Això sembla una clau, així que no l'he llegida ni l'he conservada. Canvia aquesta clau, perquè qualsevol que la vegi podria fer-la servir. Les claus no van al xat.",
+    de: "Das sieht nach einem Schlüssel aus, deshalb habe ich es nicht gelesen und nicht behalten. Bitte ändere den Schlüssel, denn jeder, der ihn sieht, könnte ihn nutzen. Schlüssel gehören nicht in den Chat.",
+    es: "Eso parece una clave, así que no la leí ni la conservé. Cambia esa clave, porque cualquiera que la vea podría usarla. Las claves no van en el chat.",
+    fr: "Cela ressemble à une clé : je ne l'ai pas lue et je ne l'ai pas gardée. Change cette clé, car toute personne qui la voit pourrait l'utiliser. Les clés ne vont pas dans le chat.",
+    it: "Sembra una chiave, quindi non l'ho letta né conservata. Cambia quella chiave, perché chiunque la veda potrebbe usarla. Le chiavi non vanno nella chat.",
+    ja: "これはキーのようなので、読まず、保存もしていません。見える人なら誰でも使えてしまうので、そのキーを新しいものに変更してください。キーはチャットには入力しないでください。",
+    ko: "키처럼 보여서 읽지 않았고 보관하지도 않았어요. 보이는 사람은 누구나 쓸 수 있으니 그 키를 새로 바꿔 주세요. 키는 채팅에 입력하지 마세요.",
+    nl: "Dat lijkt op een sleutel, dus ik heb het niet gelezen en niet bewaard. Vervang die sleutel, want iedereen die hem ziet kan hem gebruiken. Sleutels horen niet in de chat.",
+    pt: "Isso parece uma chave, então não li nem guardei. Troque essa chave, porque qualquer pessoa que a veja poderia usá-la. Chaves não vão no chat.",
+    zh: "这看起来像是密钥，所以我没有读取，也没有保存。请更换该密钥，因为任何看到它的人都可能使用它。密钥不要发在聊天里。",
+};
+
+/** What the Brick says about a key outside its direct chat: nearby, to a guest, or in a call. */
+export function keyNearbyReply(language: NoteLanguage): string {
+    return NEARBY_WORDS[language] ?? NEARBY_WORDS.en;
+}

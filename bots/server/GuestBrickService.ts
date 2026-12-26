@@ -15,7 +15,7 @@
  */
 import { hideSecrets } from './hideSecretsInChat';
 import { detectLanguage } from '../matrix/BotStatusNotes';
-import { holdsAKey, holdsAKeyAnywhere, keyInChatReply } from '../matrix/KeyInChat';
+import { holdsAKey, holdsAKeyAnywhere, keyNearbyReply } from '../matrix/KeyInChat';
 import { createHash, createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { AIProviderRegistry } from '../ai/AIProviderRegistry';
@@ -261,9 +261,9 @@ export function turnContentHash(parts: { note?: string; text: string; files: str
     return createHash('sha256').update(JSON.stringify({ note: parts.note ?? null, text: parts.text, files: parts.files, history })).digest('hex');
 }
 
-/** What a guest is told when what they sent holds a key (game #2044): the same words as every Brick's. */
+/** What a guest is told when what they sent holds a key (game #2044): without what only a direct chat can do. */
 function keyRefusal(words: string): { kind: 'reply'; text: string; needsAccount: false } {
-    return { kind: 'reply', text: keyInChatReply(detectLanguage(words)), needsAccount: false };
+    return { kind: 'reply', text: keyNearbyReply(detectLanguage(words)), needsAccount: false };
 }
 
 /** The turn can only fail in these ways, and the guest only ever hears "try again". */
