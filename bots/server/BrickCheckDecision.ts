@@ -1,5 +1,5 @@
 /** The checks' final decision is local. Model text alone cannot establish a read, identify a sender or settle an item. */
-import { toldWord, meaning, sameState, keyOf, MAX_RAISED, MAX_TOLD_KEPT, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
+import { toldWord, meaning, sameState, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
 import type { CheckReads } from './BrickCheckReads';
 import type { DecidedResult, DueRun } from './BrickRunner';
 import type { TaskResult } from './BrickTaskRun';
@@ -15,8 +15,8 @@ const line = (raw: unknown, max: number) => typeof raw === 'string' ? hideSecret
 
 type Display = { name: string | null; detail: string };
 
-/** As many rows of one list as a check looks at: past all it can have been told, so a new thing listed after those is still reached. */
-const MAX_ROWS = MAX_TOLD_KEPT + MAX_RAISED;
+/** As many rows of one list as a check looks at: more than a model writes in one answer, so a new thing listed after old ones is reached. */
+const MAX_ROWS = MAX_RAISED * 100;
 
 /** Every thing the model listed as new, each once (the last state wins). What they were already told is taken out before the report's limit. */
 function listed(list: unknown): RaisedRef[] {
@@ -246,6 +246,10 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     let message = compose(fit);
     // Hiding a secret that crosses two lines can make the text longer: fewer whole lines go out, never a line cut in the middle
     while (rebuild && fit > 0 && message.length > MESSAGE_MAX) message = compose(--fit);
+    // Nothing to say and something it could not match: it has not seen that there is nothing new, so a watch is not ended by it. That is
+    // said once; a watch that has spoken keeps it as a check that could not finish
+    const unmatched = run.kind === 'watch' && message === UNMATCHED;
+    if (unmatched && spokeBefore) return { kind: 'cannot', reason: INCOMPLETE };
     // Which of the new things the message carries: those are told
     let at = untold ? [] : raised.map((_, index) => index).slice(0, rebuild ? fit : raised.length);
     // What the cut words of a watch lost is written under them now, as far as it fits. A watch that has spoken before lists a thing with no
@@ -262,7 +266,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     // (`fresh` is every new thing, also past what one report records; rows past what is looked at count as left when this one carried some)
     const left = carried.length < fresh.size || (carried.length > 0 && Array.isArray(args.raised) && args.raised.length > MAX_ROWS);
     const once = !spokeBefore && (partial || (untold && carried.length === 0));
-    const more = run.kind === 'watch' && (left || once);
+    const more = run.kind === 'watch' && (left || once || unmatched);
     return {
         kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou, ...(more ? { more: true } : {}),
         message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: at.map((index) => names[index]) } : {}),
