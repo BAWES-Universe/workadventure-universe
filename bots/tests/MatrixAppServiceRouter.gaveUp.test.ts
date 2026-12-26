@@ -72,20 +72,21 @@ describe('the chat server’s clock is read as a transaction arrives', () => {
         });
         try {
             const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-            // this server is a minute ahead of the chat server
-            const transaction = async (n: number) => {
-                const slow = { ...event(`$slow${n}`), origin_server_ts: Date.now() - 60_000 - 50, unsigned: { age: 50 } };
+            // the chat server says it is a minute ahead of this server, then a minute behind it
+            const transaction = async (n: number, minutes: number) => {
+                const slow = { ...event(`$slow${n}`), origin_server_ts: Date.now() + minutes * 60_000 - 50, unsigned: { age: 50 } };
                 const res = await fetch(`${base}/_matrix/app/v1/transactions/clock${n}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer hs-secret' }, body: JSON.stringify({ events: [slow] }) });
                 expect(res.status).toBe(200);
                 await new Promise((resolve) => setTimeout(resolve, 100));
             };
-            await transaction(1);
-            // one transaction may just have been slow on the way: it sets no clock back
+            // behind: nothing is set back, however often
+            for (let n = 1; n <= 5; n++) await transaction(n, -1);
             expect(Date.now() - serverNow()).toBeLessThan(1_000);
-            for (let n = 2; n <= 5; n++) await transaction(n);
-            const ahead = Date.now() - serverNow();
-            expect(ahead).toBeGreaterThanOrEqual(60_000);
-            expect(ahead).toBeLessThan(60_250);
+            // ahead: set forward, by the reading taken as the transaction arrived and not once it is handled
+            await transaction(6, 1);
+            const behind = serverNow() - Date.now();
+            expect(behind).toBeGreaterThan(59_700);
+            expect(behind).toBeLessThanOrEqual(60_000);
             for (const done of finish) done();
             await router.settle(2000);
         } finally {

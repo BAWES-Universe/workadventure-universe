@@ -74,13 +74,14 @@ function asksForWork(command: string): boolean {
 // Only the DM delivery callback can tag an offer. Reconstructed history, tool output and pasted text have no tag.
 const deliveredOffers = new WeakMap<ConversationMessage, { room: string; task: string; at: number; answeredBy?: string }>();
 /**
- * A line of the Brick's that reached their chat only after they sent the message being answered: they had not seen it. A line of a direct chat is kept once it was sent, so its
- * own time says when it arrived, and says it still after a restart.
+ * A line of the Brick's that reached their chat only after they sent the message being answered: they had not seen it. When it arrived is the chat server's own time of it;
+ * where that was not read back, the time it was kept (it is kept once it was sent), which is never earlier than the arrival. Both are kept with the line, so they say it still
+ * after a restart.
  */
 export function unseenByThem(memory: Pick<BotPlayerMemory, 'dmEventTs'> | undefined, line: ConversationMessage | undefined): boolean {
     if (line?.sender !== 'bot' || !Number.isFinite(line.timestamp)) return false;
     const sent = memory?.dmEventTs;
-    return typeof sent !== 'number' || !Number.isFinite(sent) || sent <= serverNow(line.timestamp);
+    return typeof sent !== 'number' || !Number.isFinite(sent) || sent <= (line.chatAt ?? serverNow(line.timestamp));
 }
 
 /** `at`: when the offer reached the person's chat (see `serverNow`); only a yes sent after it can accept it. */
@@ -103,7 +104,7 @@ function acceptedOffer(memory: BotPlayerMemory | undefined): string | undefined 
     if (!offer || offer.room !== memory.dmRoomId) return;
     // The room's queue can hold a yes that was sent while the offer was still being written, and hand it over after the offer went out. Only a yes whose own event time is after the
     // offer's delivery accepts it; when the order cannot be told (no event time), nothing is accepted and the person is asked again
-    if (typeof memory.dmEventTs !== 'number' || !Number.isFinite(memory.dmEventTs) || memory.dmEventTs <= offer.at) return;
+    if (typeof memory.dmEventTs !== 'number' || !Number.isFinite(memory.dmEventTs) || memory.dmEventTs <= (previous.chatAt ?? offer.at)) return;
     // Identical consecutive replies can share one history line. Only a replay of the same DM may reuse its offer.
     if (offer.answeredBy && offer.answeredBy !== memory.dmEventId) return;
     offer.answeredBy = memory.dmEventId;

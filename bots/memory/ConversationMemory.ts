@@ -35,6 +35,8 @@ export interface ConversationMessage {
     heard?: Heard;
     /** A reply of the bot made from a file review's notes (the person's own file material): a later reply that reads this line is made from them too, and is held back from a room someone joined. */
     fromReview?: boolean;
+    /** The chat server's own time of this line of a direct chat, once it was read back: a message sent before then is no answer to it. */
+    chatAt?: number;
 }
 
 export interface EmotionalWound {

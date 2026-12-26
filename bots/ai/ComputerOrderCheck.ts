@@ -56,10 +56,12 @@ export const ORDER_CHECK_SYSTEM = [
 const oneLine = (text: string, max = Infinity): string => text.replace(/\s+/g, ' ').trim().slice(0, max);
 
 export function orderCheckPrompt(theirs: TheirSide, order: OrderToCheck): string {
-    const file = (ref: string): string => `${oneLine(theirs.names.get(ref) ?? ref, 200)} (${theirs.attached.includes(ref) ? 'attached to their latest message' : 'sent earlier in the chat'})`;
+    // Named with its id as well: two uploads of one name are two files, and a person may say which by its id
+    const named = (ref: string): string => (theirs.names.has(ref) ? `${oneLine(theirs.names.get(ref)!, 200)} [${ref}]` : ref);
+    const file = (ref: string): string => `${named(ref)} (${theirs.attached.includes(ref) ? 'attached to their latest message' : 'sent earlier in the chat'})`;
     return JSON.stringify({
         their_latest_message: theirs.latest,
-        ...(theirs.sentAlone ? { they_sent_these_files_with_no_words: theirs.attached.map((ref) => oneLine(theirs.names.get(ref) ?? ref, 200)) } : {}),
+        ...(theirs.sentAlone ? { they_sent_these_files_with_no_words: theirs.attached.map(named) } : {}),
         ...(theirs.earlier.length ? { typed_earlier_oldest_first: theirs.earlier.map((line) => oneLine(line, EARLIER_MAX)) } : {}),
         ...(theirs.before ? { the_reply_they_were_answering: oneLine(theirs.before, BEFORE_MAX) } : {}),
         // Whole: whatever is sent is judged, so nothing can hide past a cut

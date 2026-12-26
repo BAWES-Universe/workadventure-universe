@@ -419,6 +419,22 @@ describe('a file the person gave a job that is already running', () => {
         expect(seen.turns[0]).not.toContain('could not be put on the computer');
     });
 
+    it.each([
+        ['that has no link', 'out:song.mp3', [ADDED_PENDING] as BringAnswer[], {}],
+        ['that is on the computer', 'at:Inputs/job-1/song.mp3', [{ ok: true, ready: [], pending: [] }, { ok: true, ready: [{ name: 'song.mp3', path: 'Inputs/job-1/song.mp3', added: true }], pending: [] }] as BringAnswer[], { hasTurn: true, files: ['old.txt'] }],
+    ])('a file %s is not told again to an agent that already heard of it', async (_name, said, answers, job) => {
+        const mark = createHash('sha256').update(`job-1\n${said}`).digest('hex');
+        const toldStore = { read: vi.fn(async () => [mark]), add: vi.fn(async () => undefined), drop: vi.fn(async () => undefined) };
+        const { orbit, seen } = withNote(answers);
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, toldStore, fileLink: async () => null, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0] } });
+        orbit.running = async () => [{ ...NOTED, ...job }];
+        await runner.tick();
+        await runner.idle();
+        expect(seen.turns[0]).toContain('use this song');
+        expect(seen.turns[0]).not.toContain('song.mp3)');
+        expect(seen.turns[0]).not.toContain('Inputs/job-1/song.mp3');
+    });
+
     it('keeps what was told where the next worker reads it', async () => {
         const toldStore = { read: vi.fn(async () => []), add: vi.fn(async (_jobId: string, _marks: string[]) => undefined), drop: vi.fn(async () => undefined) };
         const { orbit } = withNote([{ ok: true, ready: [], pending: [], skipped: ['song.mp3'] }]);

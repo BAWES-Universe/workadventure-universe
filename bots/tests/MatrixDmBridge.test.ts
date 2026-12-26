@@ -3676,6 +3676,16 @@ describe('MatrixDmBridge', () => {
         expect(keep).toHaveBeenCalledTimes(1);
     });
 
+    it('tells the reply when its words reached the chat, by the chat server’s own clock', async () => {
+        const keptAt = vi.fn();
+        client.getEvent = vi.fn(async () => ({ type: 'm.room.message', room_id: ROOM, sender: BOT_USER, event_id: '$evt', origin_server_ts: 1_234, content: {} }));
+        deps.reply.mockResolvedValue({ text: 'Hello Alice!', media: [], keep: vi.fn(), keptAt });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hi'));
+        await vi.waitFor(() => expect(keptAt).toHaveBeenCalledWith(1_234));
+        expect(client.getEvent).toHaveBeenCalledWith(BOT_USER, ROOM, '$evt');
+    });
+
     it('a bot with no AI provider leaves one "not ready" note instead of silence', async () => {
         await bridge.onEvent(invite());
         deps.getBotConfig.mockResolvedValue({ botId: BOT, name: 'Guide', enabled: true } as never);

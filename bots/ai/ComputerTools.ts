@@ -868,6 +868,10 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
                 await dropKey();
                 return { started: false, success: false, note: FILE_NOT_ARRIVED_NOTE };
             }
+            // A message that carries a file never sends kept words that hold none (a restart may have left them before the missing file was refused). The key stays, to be looked up
+            if (priorSend && context.origin && (context.attached?.count ?? 0) > 0 && !firstWords.files?.length) {
+                return fileMissing ? { started: false, success: false, note: FILE_NOT_ARRIVED_NOTE } : { started: false, unknown: true, note: COULD_NOT_CHECK_NOTE };
+            }
             // Before any paid send, the model's words are held against theirs, unless these very words were cleared before. A record taken up from the store may never have been (the server that made
             // it stopped while it was checking). (It waits before the guards below, so they cover it)
             if (context.asked && !firstWords.checked) {

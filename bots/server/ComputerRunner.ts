@@ -380,6 +380,8 @@ const BRING_LINKS_MAX = 4;
 
 /** The most asks of one look, one for each batch of links or each added file left out (a person gives files one message at a time). */
 const BRING_ROUNDS_MAX = 25;
+/** What the agent is told when Orbit could not say which files a job has: no file of that name, so it is never taken as said before. */
+const UNNAMED_FILE = 'a file that may have come with their message';
 
 /** How many jobs the runner remembers another worker's lease for (finding 3). The oldest is forgotten first; a job forgotten early is read again and held off afresh. */
 const HELD_KEPT = 5000;
@@ -952,6 +954,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         // Added files this look is done with (no link could be made, or the ask with its link did not copy it): not tried again for the next batch, and named whatever ends the look
         const setAside = new Map<string, string>();
         await readTold(job.jobId);
+        // A file the agent was already told is not on the computer is not said again (the line about a file nobody could name is said every time: it may be another one)
+        const untold = (): string[] => [...notCopied].filter((name) => name === UNNAMED_FILE || !heard(job.jobId, `out:${name}`));
         // Orbit sets an added file that failed aside, so asking again is about what is left. Bounded: the same answer for ever must not keep a job waiting
         for (let round = 0; ; round++) {
             const got = await bringOnce(job, epoch, signal, mode, setAside);
@@ -959,19 +963,19 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             if (got.kind === 'left_out') {
                 notCopied.add(got.file);
                 if (round < BRING_ROUNDS_MAX) continue;
-                return { kind: 'ready', copies: [], notCopied: [...notCopied] };
+                return { kind: 'ready', copies: [], notCopied: untold() };
             }
             if (got.kind === 'ready' || got.kind === 'more') {
                 for (const name of got.notCopied) notCopied.add(name);
                 // Orbit names a file it could not copy on every ask: the agent is told of it once
-                for (const name of got.skipped) if (!heard(job.jobId, `out:${name}`)) notCopied.add(name);
+                for (const name of got.skipped) notCopied.add(name);
                 if (got.kind === 'more' && round < BRING_ROUNDS_MAX) continue;
                 // At the bound, a file never tried is not on the computer either: it is named with the others
                 for (const name of got.kind === 'more' ? got.untried : []) notCopied.add(name);
-                return { kind: 'ready', copies: got.copies, notCopied: [...notCopied] };
+                return { kind: 'ready', copies: got.copies, notCopied: untold() };
             }
             // What earlier rounds could not copy is kept for the words that go after the job is looked at again
-            if (got.kind === 'look') return { kind: 'look', notCopied: [...notCopied] };
+            if (got.kind === 'look') return { kind: 'look', notCopied: untold() };
             return got.kind === 'failed' ? got : { kind: got.kind };
         }
     }
@@ -1007,7 +1011,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             if (answer.reason === 'superseded') return { kind: 'superseded' };
             if (answer.reason === 'file_failed') return answer.added ? { kind: 'left_out', file: answer.file ?? 'the file' } : failed(answer.file ?? named, answer.why ?? 'machine');
             // A message reached a running job and Orbit could not say what files it has: the job goes on, and the agent is told it may not have one
-            if (answer.reason === 'failed' && mode === 'added') return { kind: 'ready', copies: [], notCopied: ['a file that may have come with their message'], skipped: [] };
+            if (answer.reason === 'failed' && mode === 'added') return { kind: 'ready', copies: [], notCopied: [UNNAMED_FILE], skipped: [] };
             // Not Brick's to work on now (taken over, over): looked at again, nothing is ended
             return answer.reason === 'failed' ? failed(named, 'machine') : { kind: 'look' };
         };
@@ -2002,7 +2006,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 }
                 const got = came as { kind: 'ready'; copies: JobCopy[]; notCopied: string[] };
                 const had = new Set((copies ?? []).map((one) => one.path));
-                const news = got.copies.filter((one) => !had.has(one.path) && !newCopies.some((queued) => queued.path === one.path));
+                const news = got.copies.filter((one) => !had.has(one.path) && !heard(job.jobId, `at:${one.path}`) && !newCopies.some((queued) => queued.path === one.path));
                 if (got.copies.length > 0) copies = got.copies;
                 // One that was left out before and is on the computer now is no longer one the agent does not have
                 leftOut = [...new Set([...leftOut.filter((name) => !news.some((one) => one.name === name)), ...got.notCopied])];

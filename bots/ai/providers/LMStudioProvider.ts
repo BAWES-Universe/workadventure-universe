@@ -399,6 +399,8 @@ export class LMStudioProvider implements AIProvider {
                 return {
                     content,
                     tokensUsed,
+                    // The split, only when the server said it: a call with no reply of its own (the order check) records what it used
+                    ...(typeof data.usage?.prompt_tokens === 'number' && typeof data.usage?.completion_tokens === 'number' ? { usage: { promptTokens, completionTokens } } : {}),
                     latency,
                     error: false,
                     truncated: data.choices?.[0]?.finish_reason === 'length',

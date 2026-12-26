@@ -67,6 +67,20 @@ describe('a file goes with a start', () => {
         const { start } = await run({ job: 'Rave page', files: ['f2'] }, { origin: undefined, attached: attached('f4') });
         expect(start.mock.calls[0][2]).not.toHaveProperty('files');
     });
+    it.each([
+        ['the file has not arrived', { count: 1, ids: Promise.resolve([] as string[]) }],
+        ['the file has arrived and the kept words hold none', attached('f4')],
+    ])('never sends kept words that hold no file for a message that carries one, when %s', async (_name, files) => {
+        const start = vi.fn();
+        const held = { key: 'held-key-00000001', at: Date.now(), payload: { title: 'Rave page', origin, checked: true as const }, mine: false };
+        const store = { claim: vi.fn().mockResolvedValue(held), delete: vi.fn() };
+        const context = { admin: { startComputerJob: start, lookUpComputerStart: vi.fn().mockResolvedValue('none') }, botId: BRICK, userId: 'u', origin, attached: files, startKeys: new Map(), startKeyStore: store } as unknown as ComputerToolContext;
+        const result = await runComputerTool({ job: 'Rave page' }, context);
+        expect(result.started).toBe(false);
+        expect(start).not.toHaveBeenCalled();
+        // the key may have gone out before: it stays, to be looked up again
+        expect(store.delete).not.toHaveBeenCalled();
+    });
     it('starts one job for one message, however many times the model calls', async () => {
         const startKeys = new Map<string, StartKeyEntry>();
         const start = vi.fn().mockResolvedValue({ ok: true, job: { id: 'job-1', status: 'running' }, continued: false });
@@ -124,6 +138,17 @@ describe('a file goes into a job that is running', () => {
         // and a third time it is the one already sent
         await say({ message: 'Use both', files: ['f1'] });
         expect(sent()).toHaveLength(2);
+    });
+
+    it('a note that went with a file is told again from its record, when the jobs cannot be read', async () => {
+        const { say, context, sent } = running({ attached: attached('f3') });
+        const first = await say({ message: 'Use this' });
+        const control = context.admin.controlComputerJobs as ReturnType<typeof vi.fn>;
+        control.mockImplementation(async () => ({ ok: false, reason: 'failed' }));
+        const again = await say({ message: 'Use this' });
+        expect(again).toMatchObject({ done: true, file_given: 'f3' });
+        expect(again.note).toBe(first.note);
+        expect(sent()).toHaveLength(1);
     });
 
     it('two attached files and the same words twice, naming none, give both; then nothing more is sent', async () => {

@@ -1,14 +1,12 @@
 /**
- * The chat server's clock as this server reads it. A person's message carries the chat server's time, so what it is compared with (when a line of a Brick's reached them) is
- * timed on the same clock. A reading is taken the moment a transaction reaches this server: an event's `age` was fixed when the chat server sent it, so one read after it had
- * waited its turn, or had its files read, would put this server further ahead than it is, and a line stamped too early lets a message sent before it pass for an answer to it.
+ * The chat server's clock as this server reads it, for a line of a Brick's whose own time in the chat is not known (`ConversationMessage.chatAt`). A person's message carries
+ * the chat server's time, so what it is compared with is timed on the same clock, and never too early: a line timed before it arrived lets a message sent before it pass for an
+ * answer to it. A reading is how far this server is ahead PLUS the way here, so one that says ahead may be nothing but a slow transaction: the clock is never set back by it,
+ * only forward, for a server that is behind. A reading is taken the moment a transaction reaches this server: an event's `age` was fixed when the chat server sent it.
  */
 
 // One reading for each of the last few transactions, and the least of them: what is over the least is the way here, not the clocks
 const behind: number[] = [];
-
-/** Timing a line early is the unsafe way, so one slow transaction never does it: the clock is set back only once this many have been read. Set forward at once. */
-export const READINGS_TO_TRUST = 5;
 
 /** The events of one transaction, as it arrives. */
 export function noteServerTime(events: ReadonlyArray<{ origin_server_ts?: unknown; unsigned?: { age?: unknown } } | null | undefined>, now = Date.now()): void {
@@ -26,7 +24,5 @@ export function noteServerTime(events: ReadonlyArray<{ origin_server_ts?: unknow
 }
 
 export function serverNow(now = Date.now()): number {
-    if (!behind.length) return now;
-    const least = Math.min(...behind);
-    return least > 0 && behind.length < READINGS_TO_TRUST ? now : now - least;
+    return behind.length ? now - Math.min(0, ...behind) : now;
 }

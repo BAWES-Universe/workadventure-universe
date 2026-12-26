@@ -56,8 +56,8 @@ export interface StoredStartKey {
 export function startPayloadOf(raw: unknown): StoredStartPayload | undefined {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
     const stored = raw as Record<string, unknown>;
-    // A record with a file keeps its title under another name (`asStored`)
-    const one = stored.title === undefined && stored.files !== undefined ? { ...stored, title: stored.fileTitle } : stored;
+    // A record keeps its title under another name (`asStored`)
+    const one = stored.title === undefined ? { ...stored, title: stored.askTitle } : stored;
     if (typeof one.title !== 'string' || one.title === '' || one.title.length > 1000) return undefined;
     const out: StoredStartPayload = { title: one.title };
     if (one.brief !== undefined) {
@@ -93,13 +93,12 @@ export function startPayloadOf(raw: unknown): StoredStartPayload | undefined {
 }
 
 /**
- * A payload as it is written. One with a file keeps its title as `fileTitle`, so a server from before files (after a roll back) finds no words it can read in the record: it only
- * looks the key up and never sends the start again without the file.
+ * A payload as it is written: its title as `askTitle`, so a server from before (beside this one while servers are replaced, or after a roll back) finds no words it can read in
+ * the record. It only looks the key up and never sends the start again, which it would do without the file and without holding the words against the person's own.
  */
 function asStored(payload: StoredStartPayload): object {
-    if (!payload.files) return payload;
     const { title, ...rest } = payload;
-    return { fileTitle: title, ...rest };
+    return { askTitle: title, ...rest };
 }
 
 /** What `runComputerTool` asks of the place the keys are kept. Every call answers or fails within a short time and never throws to its caller. */

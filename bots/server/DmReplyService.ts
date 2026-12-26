@@ -178,6 +178,8 @@ export interface DmReply {
     keyFailure?: KeyFailure;
     /** Remembers the text as said. Call it once the text reached the person, so an answer that never arrived isn't. */
     keep?: (eventId?: string) => void;
+    /** The chat server's own time of the words `keep` kept, once it is read back: a yes sent before then is no answer to them. */
+    keptAt?: (at: number) => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
@@ -946,6 +948,7 @@ export class DmReplyService extends BaseBehavior {
         // The computer jobs this reply names are confirmed to Orbit once it is delivered to the person's chat (the bridge calls `keep` after a send without error), never before. A reply that
         // failed or was not sent never calls it, and a newer message drops them
         const confirmations = memory.getMemory(botId, playerId)?.computerConfirmations;
+        let keptLine: ConversationMessage | undefined;
         const keep = (eventId?: string) => {
             // Only the event Matrix accepted (its id) confirms the jobs whose lines it carries: a send that was suppressed, or that gave no id, confirmed nothing
             if (replyText.trim()) void confirmations?.deliver(eventId);
@@ -1032,10 +1035,14 @@ export class DmReplyService extends BaseBehavior {
                 // Inspect only the words actually kept by the delivery callback, after any edits to the outgoing reply.
                 const wasKept = kept;
                 keep(...args);
+                if (!wasKept && kept) keptLine = turnMemory?.conversationHistory.at(-1);
                 if (!wasKept && kept && args[0] && !hooks.note && turnMemory?.computerConfirmations === confirmations) {
                     // With a “Start a new job” button under the reply, the words alone are no offer a typed yes can accept
                     if (!newJob) rememberComputerOffer(turnMemory?.conversationHistory.at(-1), hooks.roomId);
                 }
+            },
+            keptAt: (at: number) => {
+                if (keptLine) keptLine.chatAt = at;
             },
             keepWarning,
             mediaSent,

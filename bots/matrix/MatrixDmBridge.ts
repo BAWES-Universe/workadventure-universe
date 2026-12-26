@@ -1009,10 +1009,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (!sent) return;
                 // The id Matrix gave the event: the job this reply names is confirmed (and a control question counted as asked) by that event, as in an ordinary reply
                 keep?.(typeof sent === 'string' ? sent : undefined);
+                if (typeof sent === 'string' && words === reply.text) this.timeWords(reply, botUserId, roomId, sent);
             }
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not say how an approved action ended in ${roomId}:`, error?.message ?? error);
         }
+    }
+
+    /**
+     * Reads back when a reply's words reached the chat, on the chat server's own clock. Nothing waits for it: until it is known (or when it cannot be read) the time the line was
+     * kept stands in, which is never earlier.
+     */
+    private timeWords(reply: { keptAt?: (at: number) => void }, botUserId: string, roomId: string, eventId: string): void {
+        if (!reply.keptAt) return;
+        void (async () => {
+            const sent = await this.client.getEvent(botUserId, roomId, eventId);
+            if (typeof sent?.origin_server_ts === 'number') reply.keptAt?.(sent.origin_server_ts);
+        })().catch(() => undefined);
     }
 
     /**
@@ -3081,7 +3094,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Kept (and the computer jobs it names confirmed to Orbit) only once Matrix took the words of the reply AND gave the event's id: a card or a file that comes after, and fails, changes nothing
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
-            if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
+            if (reply.text && wordsEvent) {
+                reply.keep?.(wordsEvent);
+                this.timeWords(reply, botUserId, event.room_id, wordsEvent);
+            }
             // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
             // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
             // no item wants one

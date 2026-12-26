@@ -575,6 +575,17 @@ function pickedJob(args: Record<string, unknown>, words: string, jobs: ComputerC
 /** One message for one job, with the file that goes with it (never just the one the model named): the same again in a turn sends nothing, and the same words with a further file are a further message. */
 const noteKey = (jobId: string, message: string, file: string | undefined): string => `note|${jobId}|${JSON.stringify(message)}|${file ?? ''}`;
 
+/** The same for a message that may carry one of the files on theirs: which one goes is known only once Orbit has given them ids. */
+async function recordedNote(args: Record<string, unknown>, context: ComputerControlContext): Promise<string | null> {
+    const job = context.state.resolved.get(resolvedKeyOf(TELL_JOB_TOOL, clean(args.job, JOB_WORDS_MAX), args));
+    const message = cleanMessage(args.message);
+    if (!job || !message) return null;
+    const file = filesInOrder(await attachedIds(context.attached), fileRefs(args.files), context.attached?.given)[0];
+    // With no further file to give, the message is the one already sent, whatever went with it
+    const key = file ? noteKey(job.id, message, file) : [...context.state.calls.keys()].find((one) => one.startsWith(noteKey(job.id, message, undefined)));
+    return key && context.state.calls.has(key) ? key : null;
+}
+
 /** The key this turn already holds for the control being asked (the job it first went to, and the control it sent), when it was sent. */
 function recordedControl(name: string, args: Record<string, unknown>, state: ControlState, attached: boolean): string | null {
     if (name === STOP_COMPUTER_TOOL) return [...state.calls.keys()].find((one) => one.startsWith('stop|')) ?? null;
@@ -602,7 +613,12 @@ async function control(name: string, args: Record<string, unknown>, context: Com
         door({ ...ask, commandId: commandIdOf(context.state, context.inbound?.eventId, ask.action, ask.jobId ?? '', extra) });
     // A control this turn already sent (a reply written again) says what it did from the record of it, BEFORE the list is read: a list that cannot be read now must not make an accepted
     // cancel read as "nothing changed"
-    const recorded = recordedControl(name, args, context.state, !!context.attached?.count);
+    let recorded = recordedControl(name, args, context.state, !!context.attached?.count);
+    if (name === TELL_JOB_TOOL && context.attached?.count) {
+        recorded = await recordedNote(args, context);
+        // Waiting for the file's id takes a while: a call overtaken by a newer message of theirs says and sends nothing
+        if (context.state.turn !== turn) return STALE_CALL;
+    }
     if (recorded) return once(context, recorded, () => Promise.reject(new Error('unused')));
     const listed = await door({ action: 'list' });
     if (!listed.ok || !listed.view) {
