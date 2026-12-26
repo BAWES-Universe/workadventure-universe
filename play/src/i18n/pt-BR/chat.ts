@@ -162,6 +162,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "Não foi possível excluir {failed} de {total} arquivos. {{failed:Ele ainda está|Eles ainda estão}} na conversa.",
     deleteRetry: "Tentar de novo",
+    messageNotSent: "Não enviada.",
     emoji: {
         icon: "Ícone para abrir ou fechar popup de emoji selecionado",
         search: "Procurar emojis...",
@@ -470,11 +471,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     reconnect: "Reconectar",
     failedToJoinRoom: "Falha ao entrar na sala",
     failedToLeaveRoom: "Falha ao sair da sala",
-    refreshChat: "Atualizar Chat",
-    dismiss: "Dispensar",
-    whoops: "Ops! algo deu errado",
     failedToOpenRoom: "Falha ao abrir sala: {roomId}",
-    refreshChatError: "Falha ao atualizar chat",
     discord: {
         chatBand: {
             configure: "Configurar",
@@ -893,7 +890,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} pode continuar o trabalho.",
         lineSent: "{bot} foi avisado para continuar.",
         lineRetryInChat:
-            'Sua mensagem para {bot} ainda não foi. Toque em "Atualizar Chat" nas suas conversas para enviá-la.',
+            'Sua mensagem para {bot} ainda não foi. Toque em "Tentar de novo" abaixo da mensagem no chat para enviá-la.',
         lineNotSent: "Sua mensagem para {bot} não foi. Toque em Continuar para enviar de novo.",
         sending: "Enviando…",
         lineUnknown: "Não foi possível consultar o GitHub agora. Você ainda pode liberar o Universe.",
