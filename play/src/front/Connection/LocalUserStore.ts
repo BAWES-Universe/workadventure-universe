@@ -11,6 +11,7 @@ import { isAndroid, isIOS } from "../WebRtc/DeviceUtils";
 import type { InstallCardRecord } from "../Install/InstallApp";
 import type { VoiceChoice } from "../Chat/Bots/VoiceMode";
 import { DEFAULT_VOICE_CHOICE, VOICE_CHOICES } from "../Chat/Bots/VoiceMode";
+import { walkThroughOf } from "../Components/WalkThrough/walkThrough";
 import type { LocalUser } from "./LocalUser";
 import { areCharacterTexturesValid, isUserNameValid } from "./LocalUserUtils";
 
@@ -361,6 +362,8 @@ class LocalUserStore {
     }
 
     async setLastRoomUrl(roomUrl: string): Promise<void> {
+        // A walk through a map is not a place to come back to: the game opens where you were before it.
+        if (walkThroughOf(roomUrl.toString())) return;
         localStorage.setItem(lastRoomUrl, roomUrl.toString());
         if ("caches" in window) {
             try {

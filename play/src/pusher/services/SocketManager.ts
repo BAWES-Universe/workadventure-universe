@@ -2091,7 +2091,9 @@ export class SocketManager implements ZoneEventListener {
     async handleMapStorageJwtQuery(socket: Socket): Promise<string> {
         const userData = socket.getUserData();
 
-        const mapDetails = await adminService.fetchMapDetails(userData.roomId);
+        // For someone already let into the room. Without saying the game server asks, a members-only room is answered
+        // with "sign in" and no file address, and map storage refuses the pass: uploaded files would not open there.
+        const mapDetails = await adminService.fetchMapDetails(userData.roomId, undefined, undefined, true);
 
         const wamUrl = !("wamUrl" in mapDetails) ? "" : mapDetails.wamUrl;
 
