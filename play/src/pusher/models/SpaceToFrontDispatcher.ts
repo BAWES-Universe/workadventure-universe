@@ -235,7 +235,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
         debug(`${this._space.name} : user added ${spaceUser.spaceUserId}. User count ${this._space.users.size}`);
 
         if (spaceUser.roomOpenTo === undefined) {
-            this.notifyAll(this.addMessage(spaceUser));
+            this.notifyAll(this.addMessage({ ...spaceUser }));
             return;
         }
         // In a room kept to chosen roles, each watcher gets their own view
@@ -244,7 +244,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
 
     /** Somebody as one viewer may see them, by what has been answered so far. */
     private viewFor<T extends SpaceUser>(viewer: RoomViewer, user: T): T {
-        const told = mayBeAllowed(viewer, user) && this.verdicts.known(viewer.userUuid, user.playUri);
+        const told = !!user.roomOpenTo && this.verdicts.known(viewer.userUuid, user.playUri);
         return asSeenBy(viewer, user, told);
     }
 
@@ -261,10 +261,10 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
         return this._space.localName === WORLD_SPACE_NAME;
     }
 
-    /** Somebody who may hold a way into the room is shown it once Orbit says they may be told. */
+    /** Somebody outside the room is shown it once Orbit says they may be told: a role may be newer than they are. */
     private confirm(watcher: Socket, user: SpaceUser) {
         const viewer = watcher.getUserData();
-        if (!this.filesPeopleByRoom || !mayBeAllowed(viewer, user) || isInRoom(viewer, user)) return;
+        if (!this.filesPeopleByRoom || !user.roomOpenTo || isInRoom(viewer, user)) return;
         if (this.verdicts.known(viewer.userUuid, user.playUri) !== undefined) return;
         this.askThenShow(watcher, user.spaceUserId, user.playUri, false);
     }
@@ -306,14 +306,14 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
     /** The room somebody is in was told its rule: who sees its name may have changed. */
     private ruleTold(before: SpaceUserExtended, after: SpaceUserExtended) {
         if (!this.filesPeopleByRoom || (!before.roomOpenTo && !after.roomOpenTo)) return;
-        // Whoever has no way in now is dealt with at once; the others after Orbit has been asked again
+        // First, so that nothing answered about the old rule is used from here on
+        this.askAgain(after.playUri, after.spaceUserId);
+        // Whoever holds no way in by their tags is dealt with at once: Orbit may have shown them the name before
         this.forEachWatcher((watcher) => {
             const viewer = watcher.getUserData();
             if (isInRoom(viewer, after) || mayBeAllowed(viewer, after)) return;
-            const wasHidden = !!before.roomOpenTo && !mayBeAllowed(viewer, before);
-            if (!wasHidden || !after.roomOpenTo) this.showAgain(watcher, after.spaceUserId);
+            this.showAgain(watcher, after.spaceUserId);
         });
-        this.askAgain(after.playUri, after.spaceUserId);
     }
 
     /** A rule is told once for each person inside: those are gathered, so each viewer asks Orbit once. */
@@ -323,6 +323,8 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
             gathered.add(spaceUserId);
             return;
         }
+        // Nothing answered about the old rule is shown to anybody from here on
+        this.verdicts.forget(playUri);
         const people = new Set([spaceUserId]);
         this.toldRooms.set(playUri, people);
         setTimeout(() => {
@@ -332,8 +334,9 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
                 const viewer = watcher.getUserData();
                 for (const id of people) {
                     const user = this._space.users.get(id);
-                    if (user && !isInRoom(viewer, user) && mayBeAllowed(viewer, user)) {
-                        this.askThenShow(watcher, id, playUri, true);
+                    if (user?.roomOpenTo && !isInRoom(viewer, user)) {
+                        // Those hidden at once are only shown again if Orbit says yes
+                        this.askThenShow(watcher, id, playUri, mayBeAllowed(viewer, user));
                     }
                 }
             });
@@ -376,7 +379,11 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
                 $case: "updateSpaceUserMessage",
                 updateSpaceUserMessage: {
                     spaceName: this._space.localName,
-                    user: SpaceUser.fromPartial({ ...spaceUser, roomOpenTo: undefined }),
+                    // Only what changed: the back may send the whole record, room and address included
+                    user: SpaceUser.fromPartial({
+                        ...(applyFieldMask(spaceUser, passedOn) as Partial<SpaceUser>),
+                        spaceUserId: spaceUser.spaceUserId,
+                    }),
                     updateMask: passedOn,
                 },
             },

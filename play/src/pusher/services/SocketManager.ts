@@ -1027,9 +1027,8 @@ export class SocketManager implements ZoneEventListener {
     public async emitRoomRule(roomId: string, openTo: string): Promise<void> {
         const backConnection = await apiClientRepository.getClient(roomId, GRPC_MAX_MESSAGE_SIZE);
         await new Promise<void>((resolve, reject) => {
-            backConnection.ban(
-                { message: openTo, roomId, recipientUuid: "", type: "roomRule", errorScreen: undefined },
-                (error: Error | null) => (error !== null ? reject(error) : resolve())
+            backConnection.setRoomRule({ roomId, openTo }, (error: Error | null) =>
+                error !== null ? reject(error) : resolve()
             );
         });
     }

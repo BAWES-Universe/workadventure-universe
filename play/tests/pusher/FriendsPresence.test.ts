@@ -555,6 +555,62 @@ describe("FriendsPresence", () => {
             expect(await ask()).toMatchObject({ playUri: "", roomName: "Private room" });
         });
 
+        it("gives no expired yes while Orbit is slow to say it again", async () => {
+            const kept: FriendPlace = { universe: "Acme", world: "Office", room: "Private room", restricted: true };
+            let slow = false;
+            const lookup = vi.fn((uris: string[], viewerUuid?: string) => {
+                if (viewerUuid && slow) return new Promise<Record<string, FriendPlace | null>>(() => {});
+                const place = viewerUuid ? { ...kept, room: "Finance", restricted: false } : kept;
+                return Promise.resolve(Object.fromEntries(uris.map((uri) => [uri, place])));
+            });
+            const { presence } = setup(lookup);
+            presence.track(inFinance());
+            const ask = async () =>
+                (await presence.presencesOf([{ uuid: "alice", shareLocation: true }], "carol")).get("alice")
+                    ?.sessions[0];
+            expect(await ask()).toMatchObject({ playUri: ROOM_A, roomName: "Finance" });
+
+            slow = true;
+            await vi.advanceTimersByTimeAsync(31_000);
+            const second = ask();
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(await second).toMatchObject({ playUri: "", roomName: "Private room" });
+        });
+
+        it("sends nothing by an answer that was waiting when the room's rule was told", async () => {
+            const kept: FriendPlace = { universe: "Acme", world: "Office", room: "Private room", restricted: true };
+            let answerBob: () => void = () => {};
+            let mayEnter = true;
+            const lookup = vi.fn((uris: string[], viewerUuid?: string) => {
+                const answer = (place: FriendPlace) => Object.fromEntries(uris.map((uri) => [uri, place]));
+                if (!viewerUuid || !mayEnter) return Promise.resolve(answer(kept));
+                if (viewerUuid === "carol") return Promise.resolve(answer({ ...kept, restricted: false }));
+                return new Promise<Record<string, FriendPlace | null>>((resolve) => {
+                    answerBob = () => resolve(answer({ ...kept, restricted: false }));
+                });
+            });
+            const { presence, sent } = setup(lookup);
+            const bob = new FakeSocket("bob");
+            const carol = new FakeSocket("carol");
+            const alice = inFinance();
+            presence.watch(carol, [{ uuid: "alice", shareLocation: true }]);
+            presence.watch(bob, [{ uuid: "alice", shareLocation: true }]);
+            presence.track(alice);
+            // Carol has her yes; the push still waits for Bob's
+            await vi.advanceTimersByTimeAsync(600);
+
+            mayEnter = false;
+            presence.updateRoomRule(alice);
+            answerBob();
+            await vi.advanceTimersByTimeAsync(600);
+
+            for (const socket of [bob, carol]) {
+                for (const presenceSent of presencesSentTo(sent, socket)) {
+                    expect(presenceSent?.presence?.sessions[0]?.playUri ?? "").toBe("");
+                }
+            }
+        });
+
         it("asks again about such a room after half a minute", async () => {
             const kept: FriendPlace = { universe: "Acme", world: "Office", room: "Private room", restricted: true };
             let mayEnter = true;

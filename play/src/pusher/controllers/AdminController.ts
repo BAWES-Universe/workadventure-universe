@@ -582,10 +582,11 @@ export class AdminController extends BaseHttpController {
                 res.status(503).send("Could not check every back server");
                 return;
             }
+            // The address itself too: somebody on their way into an empty room is not yet in any back's list
+            const roomIds = new Set(rooms.map((room) => room.roomId).filter((roomId) => pathOf(roomId) === wanted));
+            if (roomIds.size === 0) roomIds.add(body.roomUrl);
             const results = await Promise.allSettled(
-                rooms
-                    .filter((room) => pathOf(room.roomId) === wanted)
-                    .map((room) => socketManager.emitRoomRule(room.roomId, body.openTo))
+                [...roomIds].map((roomId) => socketManager.emitRoomRule(roomId, body.openTo))
             );
             if (results.some((result) => result.status === "rejected")) {
                 res.status(503).send("Could not tell every back server");

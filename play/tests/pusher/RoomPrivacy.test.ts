@@ -104,7 +104,7 @@ describe("a room kept to chosen roles, in the world's people list", () => {
         expect(mayBeAllowed({ ...viewer, tags: [], userUuid: "u-owner" }, amira)).toBe(true);
     });
 
-    it("shows it once Orbit says yes, asks about nobody without a way in, and never sends the rule", async () => {
+    it("shows it once Orbit says yes, keeps it from whom Orbit says no, and never sends the rule", async () => {
         const holder = watcher("holder", LOBBY, ["finance"]);
         const member = watcher("member", LOBBY, ["member"]);
         const { verdicts, lookup } = orbit("u-holder");
@@ -113,7 +113,66 @@ describe("a room kept to chosen roles, in the world's people list", () => {
 
         expect(holder.told()).toEqual([hidden, "removeSpaceUserMessage", shown]);
         expect(member.told()).toEqual([hidden]);
-        expect(lookup).toHaveBeenCalledTimes(1);
+        expect(lookup).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows it to somebody given a role since they connected, and takes it back with the role", async () => {
+        const granted = watcher("granted", LOBBY, ["member"]);
+        const { verdicts, allowed } = orbit("u-granted");
+        const dispatcher = dispatcherFor({ granted: granted.socket }, verdicts);
+        dispatcher.handleMessage(add(amira));
+        await settle();
+        expect(granted.told()).toEqual([hidden, "removeSpaceUserMessage", shown]);
+        granted.received.length = 0;
+
+        allowed.delete("u-granted");
+        dispatcher.handleMessage(newRule("admin,finance"));
+        expect(granted.told()).toEqual(["removeSpaceUserMessage", hidden]);
+        await settle();
+        expect(granted.told()).toEqual(["removeSpaceUserMessage", hidden]);
+    });
+
+    it("uses no earlier yes for somebody who arrives while the new rule is being gathered", async () => {
+        const holder = watcher("holder", LOBBY, ["finance"]);
+        const { verdicts, allowed } = orbit("u-holder");
+        const dispatcher = dispatcherFor({ holder: holder.socket }, verdicts);
+        dispatcher.handleMessage(add(amira));
+        await settle();
+        holder.received.length = 0;
+
+        allowed.delete("u-holder");
+        dispatcher.handleMessage(newRule("admin,finance"));
+        dispatcher.handleMessage(add({ ...amira, spaceUserId: "3f2a9c41d07be5a8c1b2e4f6a9d0c7e1_14" }));
+        expect(holder.told()).toEqual([hidden]);
+    });
+
+    it("never lets what waits to be sent pick up a rule given later", () => {
+        const member = watcher("member", LOBBY, ["member"]);
+        const dispatcher = dispatcherFor({ member: member.socket }, orbit().verdicts);
+        dispatcher.handleMessage(add({ ...amira, roomOpenTo: undefined }));
+        dispatcher.handleMessage(newRule("admin,finance"));
+
+        expect(member.told()[0]).toEqual(shown);
+    });
+
+    it("passes on only what changed of a record the back sends whole", () => {
+        const member = watcher("member", LOBBY, ["member"]);
+        const dispatcher = dispatcherFor({ member: member.socket }, orbit().verdicts);
+        dispatcher.handleMessage(add(amira));
+        member.received.length = 0;
+        dispatcher.handleMessage({
+            message: {
+                $case: "updateSpaceUserMessage",
+                updateSpaceUserMessage: {
+                    spaceName: "world",
+                    user: SpaceUser.fromPartial({ ...amira, megaphoneState: true }),
+                    updateMask: ["megaphoneState"],
+                },
+            },
+        });
+
+        expect(member.received).toHaveLength(1);
+        expect(JSON.stringify(member.received)).not.toMatch(/finance/i);
     });
 
     it("keeps the address out of everything sent to somebody who may not go in", async () => {

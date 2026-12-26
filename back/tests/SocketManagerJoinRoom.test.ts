@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { JoinRoomMessage, PositionMessage_Direction } from "@workadventure/messages";
+import { ErrorScreenMessage, JoinRoomMessage, PositionMessage_Direction } from "@workadventure/messages";
 import type { ConnectCallback, DisconnectCallback } from "../src/Model/GameRoom";
 import { GameRoom } from "../src/Model/GameRoom";
 import type { Group } from "../src/Model/Group";
@@ -40,7 +40,7 @@ function createJoinRoomMessage(uuid: string, x: number, y: number): JoinRoomMess
 
 const emote: EmoteCallback = (emoteEventMessage, listener): void => {};
 
-async function createRoomWithWam(): Promise<GameRoom> {
+async function createRoomWithWam(wamUrl: string | undefined = "http://map-storage/test.wam"): Promise<GameRoom> {
     const connect: ConnectCallback = (user: User, group: Group): void => {};
     const disconnect: DisconnectCallback = (user: User, group: Group): void => {};
     const room = await GameRoom.create(
@@ -58,7 +58,7 @@ async function createRoomWithWam(): Promise<GameRoom> {
         () => {}
     );
     // The room's map is stored in map-storage, so joining asks map-storage for the latest edits.
-    (room as unknown as { _wamUrl: string })._wamUrl = "http://map-storage/test.wam";
+    (room as unknown as { _wamUrl: string | undefined })._wamUrl = wamUrl;
     return room;
 }
 
@@ -79,5 +79,45 @@ describe("SocketManager.handleJoinRoom", () => {
         expect(room.getUsersByUuid("bot").size).toBe(0);
         expect([...room.getUsers().values()]).toEqual([present]);
         expect(present.group).toBeUndefined();
+    });
+});
+
+describe("SocketManager and somebody on their way in", () => {
+    it("gives them a room rule told before they were inside", async () => {
+        const room = await createRoomWithWam();
+        vi.spyOn(socketManager, "getOrCreateRoom").mockResolvedValue(room);
+        const joinRoomMessage = createJoinRoomMessage("late", 100, 100);
+        await socketManager.tellRoomRule(joinRoomMessage.roomId, "admin,finance");
+
+        const socket = createMockUserSocket();
+        const user = await room.join(socket, joinRoomMessage);
+        const join = vi.spyOn(room, "join").mockResolvedValue(user);
+        const written = vi.spyOn(user, "write");
+        await expect(socketManager.handleJoinRoom(socket, joinRoomMessage)).rejects.toThrow("UNAVAILABLE");
+        join.mockRestore();
+
+        expect(written).toHaveBeenCalledWith({
+            $case: "roomRuleMessage",
+            roomRuleMessage: { openTo: "admin,finance" },
+        });
+    });
+
+    it("turns them away with the screen on the wire at once, not held until they are in", async () => {
+        const room = await createRoomWithWam();
+        const write = vi.fn();
+        const end = vi.fn();
+        const socket = { writable: true, write, end } as unknown as UserSocket;
+        await room.join(socket, createJoinRoomMessage("turned", 100, 100));
+        const rooms = (socketManager as unknown as { roomsPromises: Map<string, Promise<GameRoom>> }).roomsPromises;
+        rooms.set("turned-room", Promise.resolve(room));
+        const errorScreen = ErrorScreenMessage.fromPartial({ type: "error", code: "ROOM" });
+
+        await socketManager.banUser("turned-room", "turned", "", errorScreen);
+
+        expect(write).toHaveBeenCalledWith({
+            message: { $case: "errorScreenMessage", errorScreenMessage: errorScreen },
+        });
+        expect(end).toHaveBeenCalled();
+        rooms.delete("turned-room");
     });
 });

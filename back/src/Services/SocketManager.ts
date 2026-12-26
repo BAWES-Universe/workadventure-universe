@@ -96,6 +96,9 @@ function emitZoneMessage(subMessage: SubToPusherRoomMessage, socket: RoomSocket)
     socket.write(batchMessage);
 }
 
+/** How long a told rule is also given to whoever arrives: far longer than the way from the door into the room. */
+const JUST_TOLD_MS = 60 * 1000;
+
 export class SocketManager {
     /**
      * Helper to generate a SubToPusherRoomMessage zoneMessage
@@ -123,6 +126,8 @@ export class SocketManager {
     private resolvedRooms = new Map<string, GameRoom>();
     // List of rooms (or rooms in process of loading).
     private roomsPromises = new Map<string, PromiseLike<GameRoom>>();
+    // Room url => the rule just told for it, for whoever was still on their way in
+    private readonly rulesJustTold = new Map<string, { openTo: string; toldAt: number }>();
 
     private spaces = new Map<string, Space>();
 
@@ -132,6 +137,11 @@ export class SocketManager {
     ): Promise<{ room: GameRoom; user: User }> {
         //join new previous room
         const { room, user } = await this.joinRoom(socket, joinRoomMessage);
+        // Their door may have been answered before the rule changed, and they were not inside to be told
+        const told = this.rulesJustTold.get(joinRoomMessage.roomId);
+        if (told && Date.now() - told.toldAt < JUST_TOLD_MS) {
+            user.write({ $case: "roomRuleMessage", roomRuleMessage: { openTo: told.openTo } });
+        }
         try {
             return await this.sendRoomJoinedMessage(socket, joinRoomMessage, room, user);
         } catch (e) {
@@ -1128,6 +1138,11 @@ export class SocketManager {
 
     /** A room's "Who can enter" changed: the pusher of everybody inside is told, and shows them to others by it. */
     public async tellRoomRule(roomId: string, openTo: string): Promise<void> {
+        const now = Date.now();
+        for (const [id, { toldAt }] of this.rulesJustTold) {
+            if (now - toldAt >= JUST_TOLD_MS) this.rulesJustTold.delete(id);
+        }
+        this.rulesJustTold.set(roomId, { openTo, toldAt: now });
         const room = await this.roomsPromises.get(roomId);
         for (const user of room?.getUsers().values() ?? []) {
             user.write({ $case: "roomRuleMessage", roomRuleMessage: { openTo } });
@@ -1179,11 +1194,14 @@ export class SocketManager {
             room.leave(recipient);
 
             // Let's close the connection when the user is banned, or turned away from a room closed to them.
-            recipient.write(
-                errorScreen
-                    ? { $case: "errorScreenMessage", errorScreenMessage: errorScreen }
-                    : { $case: "banUserMessage", banUserMessage: { message, type: "banned" } }
-            );
+            if (errorScreen) {
+                // Sent at once: one still on their way in would have it held back, then lost with the connection
+                recipient.socket.write({
+                    message: { $case: "errorScreenMessage", errorScreenMessage: errorScreen },
+                });
+            } else {
+                recipient.write({ $case: "banUserMessage", banUserMessage: { message, type: "banned" } });
+            }
             recipient.socket.end();
         }
     }

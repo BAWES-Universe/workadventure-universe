@@ -56,6 +56,8 @@ export interface PresenceSession {
      * said when this tab came in (or the room's rule since).
      */
     restricted?: boolean;
+    /** The number of the last room rule told for this session. */
+    ruleTold?: number;
     availabilityStatus: AvailabilityStatus;
     joinedAt: number;
     /** The Woka's layer images, as the player wears it in this tab. */
@@ -213,6 +215,8 @@ export class FriendsPresence<S extends FriendsSocket> {
     // one clock, so a load can tell it began before an unlink. Unlinks are only remembered while such a load runs.
     private clock = 0;
     private readonly listLoadsRunning = new Set<number>();
+    // Room rules told so far, so whoever waited on Orbit can tell that one came meanwhile
+    private rulesTold = 0;
     private readonly unlinkedAt = new Map<string, number>();
 
     private readonly now: () => number;
@@ -309,6 +313,7 @@ export class FriendsPresence<S extends FriendsSocket> {
             return;
         }
         session.restricted = !!roomOpenTo || !!roomPrivate;
+        session.ruleTold = ++this.rulesTold;
         // An answer already on its way is about the old rule: it is not kept, and the next push asks again
         for (const answers of [this.places, this.placesInFlight]) {
             for (const key of answers.keys()) {
@@ -457,10 +462,15 @@ export class FriendsPresence<S extends FriendsSocket> {
         const shared = () =>
             friends.filter((friend) => friend.shareLocation).flatMap((friend) => this.sessionsOf(friend.uuid));
         const playUris = () => shared().map((session) => session.playUri);
+        const rulesAtStart = this.rulesTold;
         const asked = await this.resolvePlaces(playUris());
         const allowed = viewerUuid ? await this.placesAllowedTo(viewerUuid, shared(), asked) : undefined;
         // Somebody may have changed rooms while that was asked
         const places = allowed ? await this.resolvePlaces(playUris()) : asked;
+        // A room whose rule was told while we waited is named to nobody by the old answer; a push follows
+        for (const session of shared()) {
+            if ((session.ruleTold ?? 0) > rulesAtStart) allowed?.delete(session.playUri);
+        }
         return new Map(
             friends.map((friend) => [
                 friend.uuid,
@@ -514,6 +524,7 @@ export class FriendsPresence<S extends FriendsSocket> {
         if (!watchersBefore || watchersBefore.size === 0) {
             return;
         }
+        const rulesAtStart = this.rulesTold;
         const before = await this.placesFor(userUuid, watchersBefore, new Map());
 
         // Sessions and watchers may have changed while the names were looked up: use the latest,
@@ -543,6 +554,10 @@ export class FriendsPresence<S extends FriendsSocket> {
             }
         }
         const sessions = this.sessionsOf(userUuid);
+        // A rule told while we waited: these answers are about the old one, and its push is already set
+        if (sessions.some((session) => (session.ruleTold ?? 0) > rulesAtStart)) {
+            return;
+        }
         const visible = computePresence(sessions, true, places);
         const hidden = computePresence(sessions, false, places);
         for (const [socket, watch] of userWatchers) {
@@ -644,7 +659,14 @@ export class FriendsPresence<S extends FriendsSocket> {
             clearTimeout(timeout);
         }
 
-        return new Map(uris.map((uri) => [uri, this.places.get(keyOf(uri))?.place ?? null]));
+        return new Map(
+            uris.map((uri) => {
+                const cached = this.places.get(keyOf(uri));
+                // What a viewer may be told does not outlive its time, also while it is being asked again
+                const stale = !!viewerUuid && !!cached && cached.expiresAt <= this.now();
+                return [uri, stale ? null : cached?.place ?? null];
+            })
+        );
     }
 
     private async lookupPlaces(chunk: string[], asked: { done: Promise<void> }, viewerUuid?: string): Promise<void> {

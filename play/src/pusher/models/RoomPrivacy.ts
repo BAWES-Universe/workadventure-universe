@@ -25,8 +25,8 @@ export function isInRoom(viewer: RoomViewer, user: Placed): boolean {
 }
 
 /**
- * Whether this viewer holds something that may open the room (a role, or one of the accounts listed with the roles).
- * Only they are worth asking Orbit about: the tags are as old as the viewer's connection, so they never decide alone.
+ * Whether this viewer holds something that opens the room (a role, or one of the accounts listed with the roles). The
+ * tags are as old as the viewer's connection, so they only say whom to hide it from at once while Orbit is asked.
  */
 export function mayBeAllowed(viewer: RoomViewer, user: Placed): boolean {
     if (!user.roomOpenTo) return false;
@@ -39,8 +39,9 @@ export function mayBeAllowed(viewer: RoomViewer, user: Placed): boolean {
  * are in it and to those Orbit said may be told (`told`); which roles those are goes to no browser.
  */
 export function asSeenBy<T extends Placed>(viewer: RoomViewer, user: T, told?: boolean): T {
+    // Always a copy: what waits to be sent must not pick up a rule the stored one is given later
     if (user.roomOpenTo === undefined) {
-        return user;
+        return { ...user };
     }
     return !user.roomOpenTo || told === true || isInRoom(viewer, user)
         ? { ...user, roomOpenTo: undefined }
