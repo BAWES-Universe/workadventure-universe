@@ -26,8 +26,10 @@ import form from "./form";
 import messageScreen from "./messageScreen";
 import say from "./say";
 import locate from "./locate";
+import dailyPublishing from "./dailyPublishing";
 
 const ar_SA = merge(en_US, {
+    dailyPublishing,
     area,
     audio,
     camera,
