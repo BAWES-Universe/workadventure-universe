@@ -42,6 +42,8 @@ export interface BrickPageWay extends BrickDeleteAsk {
     openApps?: (search: string) => void;
     /** Opens this Brick's own Apps screen: the apps it can use, and what it may do with each. Without it the row is not shown. */
     openBrickApps?: () => void;
+    /** Opens this Brick's own Skills screen. Without it the row is not shown. */
+    openSkills?: () => void;
     /** Opens "Everything Brick did", the page of every run this Brick made by itself (game #2002). */
     openDid?: () => void;
 }

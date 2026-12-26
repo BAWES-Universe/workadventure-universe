@@ -81,7 +81,7 @@ export class TaskApps {
     constructor(private readonly deps: TaskAppsDeps) {}
 
     /** The Apps this run may use: every tool the gate does not refuse for the owner, and none an unreviewed App gives. Null when there are none. */
-    async open(run: DueRun): Promise<TaskAppsSession | null> {
+    async open(run: DueRun, mustAsk: () => boolean = () => false): Promise<TaskAppsSession | null> {
         let found: Awaited<ReturnType<TaskAppsDeps['discover']>>;
         try {
             found = await this.deps.discover(run.brickId);
@@ -117,7 +117,7 @@ export class TaskApps {
         return {
             definitions: offered,
             has: (name) => servers.has(name),
-            call: (name, args, onSource) => (state.waiting ? Promise.resolve(HELD_BY_CARD) : this.call(run, name, args, servers.get(name), state, onSource)),
+            call: (name, args, onSource) => (state.waiting ? Promise.resolve(HELD_BY_CARD) : this.call(run, name, args, servers.get(name), state, mustAsk, onSource)),
             waiting: () => state.waiting,
         };
     }
@@ -173,7 +173,7 @@ export class TaskApps {
         return null;
     }
 
-    private async call(run: DueRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: { waiting: boolean }, onSource?: (id: string) => void): Promise<string> {
+    private async call(run: DueRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: { waiting: boolean }, mustAsk: () => boolean, onSource?: (id: string) => void): Promise<string> {
         if (!entry) return JSON.stringify({ error: 'That is not something a check can do.' });
         // Every App under this name, for what the link's lookups answer, whichever App the step goes through
         const listed = entry;
@@ -194,7 +194,8 @@ export class TaskApps {
             if (why !== null) return refused(why);
             if (verdict.kind === 'refuse') return refused(verdict.line);
             const heading = verdict.heading!;
-            const asks = verdict.kind === 'ask' || TASK_ALWAYS_ASK.includes(heading);
+            // After a skill someone else wrote, anything but looking up asks first
+            const asks = verdict.kind === 'ask' || TASK_ALWAYS_ASK.includes(heading) || (mustAsk() && heading !== 'looksUp');
             if (!asks) {
                 const answer = await this.callWithSessionFallback(run.brickId, entry, name, args, run.userId, { heading, callId: stepId(run.runId, name, args) });
                 // The actual connection after routing, never the model's guess. Tool discovery is not a source of items.

@@ -38,6 +38,7 @@
     import BrickFilesGroup from "../../../Chat/Bricks/BrickFilesGroup.svelte";
     import BrickGoalsGroup from "../../../Chat/Bricks/BrickGoalsGroup.svelte";
     import BrickMemoryGroup from "../../../Chat/Bricks/BrickMemoryGroup.svelte";
+    import BrickSkillsRow from "../../../Chat/Bricks/Skills/BrickSkillsRow.svelte";
     import BrickAppsRow from "../../../Chat/Bricks/Apps/BrickAppsRow.svelte";
     import ComputerGroup from "../../../Chat/Bricks/Computer/ComputerGroup.svelte";
     import BrickMadeFrom from "../../../Chat/Bricks/Templates/BrickMadeFrom.svelte";
@@ -1058,6 +1059,16 @@
                         onToggle={toggleGroup}
                     />
                 {/key}
+                <!-- How it does certain jobs: a row that opens the Brick's own Skills screen -->
+                {#if currentBot?.id && brick.openSkills}
+                    {#key currentBot.id}
+                        <BrickSkillsRow
+                            botId={currentBot.id}
+                            name={currentBot.name || "Brick"}
+                            onOpen={brick.openSkills}
+                        />
+                    {/key}
+                {/if}
                 {#key currentBot.id}
                     <BrickFilesGroup
                         brickId={currentBot.id}

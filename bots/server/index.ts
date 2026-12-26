@@ -19,6 +19,7 @@ import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
+import { BrickSkillChecks } from './BrickSkillChecks';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
@@ -254,6 +255,7 @@ let stopBrickListening: (() => void) | undefined;
 /** How often Orbit is asked for the goals and tasks that fell due (#2002). Nothing depends on exactly when: Orbit is the scheduler. */
 const BRICK_DUE_EVERY_MS = 60 * 1000;
 let brickRunner: BrickRunner | undefined;
+let brickSkillChecks: BrickSkillChecks | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
@@ -372,7 +374,13 @@ async function setupMatrix(): Promise<void> {
     directChat = (botId, chatId) => bridge.directChatFor(botId, chatId);
     // A Brick that was just deleted, or taken back with Undo, is read again before its next message (#1996)
     // On every bot server, not only this one
-    brickChanged = brickChangedEverywhere(botRegistry, (botId, ownerId) => dmReplyService.forgetBrickOf(botId, ownerId));
+    brickChanged = brickChangedEverywhere(botRegistry, (botId, ownerId) => {
+        // A copy standing on a map is not in the chats' cache: its skills are read again for it
+        void botManager.refreshBrickSkills(botId, ownerId);
+        // A skill waiting to be checked is looked at now, not at the next half minute
+        void brickSkillChecks?.tick();
+        return dmReplyService.forgetBrickOf(botId, ownerId);
+    });
     // A guest's chat is brought into the Brick they now have (#1997), and only into the one Brick everyone gets
     carryBrick = async (botId) => {
         const config = await dmReplyService.getBotConfig(botId);
@@ -409,8 +417,9 @@ async function setupMatrix(): Promise<void> {
             brick: async (brickId) => {
                 const config = await dmReplyService.getBotConfig(brickId);
                 if (!config || !config.brick) return null;
-                return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
+                return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true, skills: config.brick.skills };
             },
+            skillFile: (body) => adminApiService.skillCall(body),
             readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId)),
             // The owner's Apps, used as their own chat would, a step that makes, sends or deletes asking on a card first
             apps: new TaskApps({
@@ -426,6 +435,17 @@ async function setupMatrix(): Promise<void> {
         })
     );
     brickRunner.start(BRICK_DUE_EVERY_MS);
+    // Every skill is read on the Brick's own AI before it is added
+    brickSkillChecks = new BrickSkillChecks({
+        orbit: (body) => adminApiService.skillCall(body),
+        ai: aiService,
+        brick: async (brickId) => {
+            const config = await dmReplyService.getBotConfig(brickId, true);
+            if (!config || !config.brick) return null;
+            return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
+        },
+    });
+    brickSkillChecks.start();
     // A computer job that ended or waits for its person: Brick says so in the same chat, as it says a goal's news. Nothing to switch on.
     computerReports = new ComputerReports(
         { reports: () => adminApiService.computerReports(), keepTold: (report) => adminApiService.keepComputerReportTold(report), keepUndeliverable: (report, why) => adminApiService.keepComputerReportUndeliverable(report, why), keepFileDelivered: (jobId, fileId) => adminApiService.keepComputerFileDelivered(jobId, fileId), file: (jobId, fileId) => adminApiService.computerReportFile(jobId, fileId) },
@@ -478,6 +498,7 @@ async function shutdown(signal: string) {
         // No more tries at hearing Brick changes, even when the game loop never started
         stopBrickListening?.();
         brickRunner?.stop();
+        brickSkillChecks?.stop();
         computerReports?.stop();
         
         // Stop movement analysis
@@ -543,7 +564,10 @@ async function start() {
         const replies = dmReplies;
         if (replies) {
             // The stop is kept before the first try ends, so a shutdown meanwhile ends the retries too
-            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId));
+            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => {
+                void botManager.refreshBrickSkills(botId, ownerId);
+                replies.forgetBrickOf(botId, ownerId);
+            });
             stopBrickListening = listening.stop;
             await listening.firstTry;
         }

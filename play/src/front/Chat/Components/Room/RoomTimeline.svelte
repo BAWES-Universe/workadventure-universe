@@ -114,6 +114,7 @@
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
+    import BrickSkillOfferCard from "../../Bricks/Skills/BrickSkillOfferCard.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
     import PendingBrickTitle from "../../Bricks/PendingBrickTitle.svelte";
@@ -1840,6 +1841,13 @@
                             {/key}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
+                            {/if}
+                            {#if entry.message.brickSkillOffer}
+                                <BrickSkillOfferCard
+                                    offer={entry.message.brickSkillOffer}
+                                    messageId={entry.message.id}
+                                    deleted={entry.message.isDeleted}
+                                />
                             {/if}
                             {#if entry.message.brickReports?.length}
                                 <BrickReportLine

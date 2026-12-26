@@ -1516,6 +1516,30 @@ export class BotApiService {
         return response.json();
     }
 
+    /** The skills of one of the person's own Bricks, and what comes ready from Universe (Orbit answers only its owner). */
+    async brickSkills(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/skills`, { method: "GET" });
+    }
+
+    /** One skill, or one being checked, with every file. */
+    async brickSkill(brickId: string, skillId: string): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/skills?skill=${encodeURIComponent(skillId)}`,
+            { method: "GET" }
+        );
+    }
+
+    /**
+     * Looks at a link or a file, or adds, switches, removes or saves a skill. A look answers `{ id }`; the rest answer with the
+     * skills as they are now. Throws with Orbit's word for why as `code`.
+     */
+    async changeBrickSkills(brickId: string, change: Record<string, string | boolean>): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/skills`, {
+            method: "POST",
+            body: JSON.stringify(change),
+        });
+    }
+
     /** Turns one of the person's own Bricks on or off. Answers with the Brick as it is now. */
     async setBrickEnabled(brickId: string, enabled: boolean): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {

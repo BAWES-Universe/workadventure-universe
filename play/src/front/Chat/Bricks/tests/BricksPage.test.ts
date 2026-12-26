@@ -80,6 +80,8 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         setBrickEnabled: game.setBrickEnabled,
         deleteMyBrick: game.deleteMyBrick,
         undoMyBrick: game.undoMyBrick,
+        // The Skills row reads the Brick's skills (approved item 21); its screens are tested in Skills/tests
+        brickSkills: () => Promise.resolve({ skills: [], universe: [] }),
         tellBrickChanged: game.tellBrickChanged,
         getBot: game.getBot,
         changeMyBrick: game.changeMyBrick,
@@ -697,6 +699,7 @@ describe("the Bricks page (#1995)", () => {
                 "bot-page-group-apps",
                 "bot-page-group-goals",
                 "bot-page-group-memory",
+                "bot-page-group-skills",
                 "bot-page-group-files",
                 "bot-page-group-access",
                 "bot-page-group-companion",

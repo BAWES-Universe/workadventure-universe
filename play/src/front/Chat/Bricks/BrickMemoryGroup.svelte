@@ -6,7 +6,7 @@
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { botMemoryList, type MemoryItem } from "./BotMemory";
     import MemoryRows from "./MemoryRows.svelte";
-    import { IconBrain, IconChevronRight, IconSparkles } from "@wa-icons";
+    import { IconChevronRight, IconHeartHandshake, IconSparkles } from "@wa-icons";
     import "./BrickGroups.css";
 
     /**
@@ -32,7 +32,7 @@
     $: brief =
         $state === "ready"
             ? $items.length > 0
-                ? $LL.chat.brick.memory.brief({ count: $items.length })
+                ? $LL.chat.brick.memory.brief({ name, count: $items.length })
                 : $LL.chat.brick.memory.briefNone()
             : "";
 
@@ -63,7 +63,7 @@
     }
 </script>
 
-<PageGroup id="memory" icon={IconBrain} title={$LL.chat.brick.memory.title()} {brief} {open} {onToggle}>
+<PageGroup id="memory" icon={IconHeartHandshake} title={$LL.chat.brick.memory.title()} {brief} {open} {onToggle}>
     <div class="bkg" data-testid="brickMemory">
         {#if $state === "failed"}
             <div class="bkg-retry">

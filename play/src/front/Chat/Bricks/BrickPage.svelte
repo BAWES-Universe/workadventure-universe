@@ -13,6 +13,7 @@
     import BrickDidPage from "./BrickDidPage.svelte";
     import BrickPicture from "./BrickPicture.svelte";
     import BrickVisitCard from "./BrickVisitCard.svelte";
+    import BrickSkillsPage from "./Skills/BrickSkillsPage.svelte";
     import { brickUndoDays, changeMyBrick, deleteMyBrick } from "./MyBricksStore";
 
     /**
@@ -40,6 +41,7 @@
     let didOpen = false;
     // The Brick's Apps screen (the apps it can use and what it may do with each), open over the page the same way
     let appsOpen = false;
+    let skillsOpen = false;
     $: if (brick.id !== loadedFor) {
         didOpen = false;
         appsOpen = false;
@@ -74,6 +76,9 @@
         openBrickApps: () => {
             appsOpen = true;
         },
+        openSkills: () => {
+            skillsOpen = true;
+        },
         undoLine: undoUntil ? $LL.chat.brick.undoUntil({ day: undoUntil }) : $LL.chat.brick.undoLater(),
         // Its computer's files are offered here once a Brick has a computer (game #2000)
         files: undefined,
@@ -100,7 +105,10 @@
 {#if appsOpen}
     <BrickAppsPage botId={brick.id} botName={brick.name} onBack={() => (appsOpen = false)} />
 {/if}
-<div class="bkp flex h-full min-h-0 flex-col" class:hidden={didOpen || appsOpen} data-testid="brickPage">
+{#if skillsOpen}
+    <BrickSkillsPage botId={brick.id} name={brick.name} onBack={() => (skillsOpen = false)} />
+{/if}
+<div class="bkp flex h-full min-h-0 flex-col" class:hidden={didOpen || appsOpen || skillsOpen} data-testid="brickPage">
     <PanelHeader
         title={backTitle ?? $LL.chat.brick.bricks()}
         {onBack}

@@ -6,6 +6,7 @@
  */
 
 import type { BotPlayerMemory } from './ConversationMemory';
+import type { HeldCall } from '../ai/BrickSkills';
 import axios from 'axios';
 import { parseForgetNotice, parseItemForgets, type ItemForgetHandler, type MemoryForgetHandler } from './ForgetNotice';
 
@@ -376,6 +377,8 @@ export class MemoryStorage {
                 conversationHistory: memory.conversationHistory,
                 lastUpdated: memory.lastUpdated,
                 createdAt: memory.createdAt,
+                // What waits for their yes outlives a restart: forgetting it would let the call run unasked
+                ...(memory.skillHeld?.some((one) => one.until > Date.now()) ? { skillHeld: memory.skillHeld.filter((one) => one.until > Date.now()) } : {}),
             },
             
             // Emotions at top level (matches Admin API expectation)
@@ -424,6 +427,14 @@ export class MemoryStorage {
             },
             lastUpdated: memoryData.lastUpdated || Date.now(),
             createdAt: memoryData.createdAt || Date.now(),
+            ...(Array.isArray(memoryData.skillHeld)
+                ? {
+                      // Read back after a restart, none can be answered: the copy may be from before its yes was used
+                      skillHeld: (memoryData.skillHeld as HeldCall[])
+                          .filter((one) => typeof one?.name === 'string' && typeof one.args === 'string' && one.until > Date.now())
+                          .map((one) => ({ ...one, asking: undefined, closed: true })),
+                  }
+                : {}),
         };
     }
 

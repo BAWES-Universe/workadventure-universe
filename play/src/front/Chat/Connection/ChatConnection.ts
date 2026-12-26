@@ -5,6 +5,7 @@ import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
+import type { SkillOffer } from "../Bricks/Skills/BrickSkill";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
 import type { BotReplyLimit } from "../Bots/BotReplyLimit";
@@ -267,6 +268,8 @@ export interface ChatMessage {
     brickMade?: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"): "Sent to the Universe team" under it. */
     brickReports?: BrickReport[];
+    /** A skill the Brick offers to keep, with Save skill, Change and No under its answer. */
+    brickSkillOffer?: SkillOffer;
     /**
      * Set on the one message a Brick leaves when someone signs in with a chat they had with the Brick for guests
      * (#1997): the lines of that chat, which the chat draws as they were said, then the Brick's welcome.

@@ -1,0 +1,172 @@
+import { tick } from "svelte";
+import { writable } from "svelte/store";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** The Skills screens of a Brick (approved item 21): the list, adding one from a link, what is shown before it is added, and Cancel. */
+const game = vi.hoisted(() => ({
+    brickSkills: vi.fn<() => Promise<unknown>>(),
+    brickSkill: vi.fn<() => Promise<unknown>>(),
+    changeBrickSkills: vi.fn<(id: string, change: Record<string, unknown>) => Promise<unknown>>(),
+    tellBrickChanged: vi.fn<() => Promise<void>>(),
+}));
+// eslint-disable-next-line svelte/no-svelte-internal
+vi.mock("svelte", async () => await import("svelte/internal"));
+vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
+vi.mock("../../BrickChat", () => ({ openBrickChat: vi.fn() }));
+vi.mock("../../MyBricksStore", async () => ({
+    myBricksStore: (await import("svelte/store")).writable([{ id: "brick-1", name: "Scout" }]),
+}));
+
+import { loadLocale } from "../../../../../i18n/i18n-util.sync";
+import { setLocale } from "../../../../../i18n/i18n-svelte";
+import BrickSkillOfferCard from "../BrickSkillOfferCard.svelte";
+import BrickSkillsPage from "../BrickSkillsPage.svelte";
+
+const skill = {
+    id: "s1",
+    title: "Check supplier invoices",
+    description: "Add up the lines.",
+    source: "taught",
+    origin: null,
+    on: true,
+    addedAt: "2026-12-12T10:00:00.000Z",
+    programs: 0,
+    files: 1,
+};
+const list = { skills: [skill], universe: [] };
+
+let target: HTMLElement;
+let page: BrickSkillsPage | undefined;
+
+const byId = <T extends HTMLElement = HTMLElement>(id: string) => target.querySelector<T>(`[data-testid="${id}"]`);
+const settle = async () => {
+    for (let i = 0; i < 5; i++) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 0);
+        });
+        // eslint-disable-next-line no-await-in-loop
+        await tick();
+    }
+};
+
+async function paste(link: string) {
+    byId("skillAdd")?.click();
+    await tick();
+    const input = byId<HTMLInputElement>("skillLink")!;
+    input.value = link;
+    input.dispatchEvent(new Event("input"));
+    await tick();
+    byId("skillLook")?.click();
+    await settle();
+}
+
+beforeAll(() => {
+    loadLocale("en-US");
+    setLocale("en-US");
+});
+
+beforeEach(() => {
+    game.brickSkills.mockResolvedValue(list);
+    game.tellBrickChanged.mockResolvedValue(undefined);
+    target = document.createElement("div");
+    document.body.appendChild(target);
+    page = new BrickSkillsPage({ target, props: { botId: "brick-1", name: "Scout", onBack: vi.fn() } });
+});
+
+afterEach(() => {
+    page?.$destroy();
+    target.remove();
+    vi.clearAllMocks();
+});
+
+describe("a Brick's Skills", () => {
+    it("lists each with where it came from, and switches one off", async () => {
+        await settle();
+        expect(target.textContent).toContain("A skill is a set of steps Scout follows for one kind of job.");
+        expect(byId("skillRow")?.textContent).toContain("Taught by you, ");
+        game.changeBrickSkills.mockResolvedValue({ skills: [{ ...skill, on: false }], universe: [] });
+        byId("skillOn")?.click();
+        await settle();
+        expect(game.changeBrickSkills).toHaveBeenCalledWith("brick-1", { action: "on", id: "s1", on: false });
+        expect(game.tellBrickChanged).toHaveBeenCalledWith("brick-1");
+    });
+
+    it("shows what a linked skill does before it is added, then adds it", async () => {
+        await settle();
+        game.changeBrickSkills.mockResolvedValueOnce({ id: "d1" }).mockResolvedValue(list);
+        game.brickSkill.mockResolvedValue({
+            ...skill,
+            id: "d1",
+            title: "PDF forms",
+            source: "link",
+            origin: "github.com/anthropics/skills",
+            programs: 2,
+            status: "checked",
+            reason: null,
+            files: [{ path: "SKILL.md", text: "# PDF" }],
+        });
+        await paste("github.com/anthropics/skills/pdf");
+        expect(game.changeBrickSkills).toHaveBeenCalledWith("brick-1", {
+            action: "look",
+            link: "github.com/anthropics/skills/pdf",
+        });
+        const text = byId("skillChecked")?.textContent ?? "";
+        expect(text).toContain("Nothing harmful found");
+        expect(text).toContain("Runs 2 small programs");
+        expect(text).toContain("No new access");
+        expect(byId("skillReadFiles")?.textContent).toContain("Read the 1 file");
+        byId("skillAddTo")?.click();
+        await settle();
+        expect(game.changeBrickSkills).toHaveBeenLastCalledWith("brick-1", { action: "add", id: "d1" });
+        expect(byId("skillRow")).not.toBeNull();
+    });
+
+    it("offers no Add for a refused one, and says why", async () => {
+        await settle();
+        game.changeBrickSkills.mockResolvedValue({ id: "d2" });
+        game.brickSkill.mockResolvedValue({
+            ...skill,
+            id: "d2",
+            source: "link",
+            status: "refused",
+            reason: "It sends your files away.",
+            files: [],
+        });
+        await paste("github.com/x/y");
+        expect(byId("skillRefused")?.textContent).toContain("It sends your files away.");
+        expect(byId("skillAddTo")).toBeNull();
+    });
+
+    it("says a link it cannot use in plain words", async () => {
+        await settle();
+        game.changeBrickSkills.mockRejectedValue(Object.assign(new Error("bad_link"), { code: "bad_link" }));
+        await paste("example.com/x");
+        expect(byId("skillProblem")?.textContent).toContain("Paste a GitHub link to a skill.");
+    });
+});
+
+describe("the Brick's offer to keep the steps", () => {
+    it("saves them on Save skill, and goes when the message is deleted", async () => {
+        const deleted = writable(false);
+        const holder = document.createElement("div");
+        document.body.appendChild(holder);
+        const offer = { botId: "brick-1", title: "Check invoices", steps: "Add up the lines." };
+        const card = new BrickSkillOfferCard({ target: holder, props: { offer, messageId: "$m1", deleted } });
+        await settle();
+        game.changeBrickSkills.mockResolvedValue(list);
+        holder.querySelector<HTMLButtonElement>(`[data-testid="skillOfferSave"]`)?.click();
+        await settle();
+        expect(game.changeBrickSkills).toHaveBeenCalledWith("brick-1", {
+            action: "teach",
+            title: offer.title,
+            steps: offer.steps,
+        });
+        expect(holder.textContent).toContain("Saved to Scout's skills");
+        deleted.set(true);
+        await tick();
+        expect(holder.querySelector(`[data-testid="brickSkillOffer"]`)).toBeNull();
+        card.$destroy();
+        holder.remove();
+    });
+});

@@ -529,6 +529,7 @@ export class SocialBehavior extends BaseBehavior {
                 }
                 this.bot?.sendStreamMessage(spaceName, responseId, '', true, greeting);
                 // Record bot's message in memory
+                this.conversationMemory?.dropUnasked?.(botId, playerId);
                 this.conversationMemory?.addMessage(botId, playerId, greeting, 'bot', spaceName);
             } catch (error) {
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {

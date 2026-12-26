@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 /**
  * Answers a direct message to a bot the same way the bot answers in a bubble on the map: same personality, memory,
  * emotions, tools (minus the map ones), knowledge of the room it lives in, and repetition checks. The bot does not need
@@ -16,6 +17,8 @@ import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
+import { DM_SPACE_NAME } from '../memory/Heard';
+import { heldUnasked, type HeldCall } from '../ai/BrickSkills';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
@@ -38,7 +41,7 @@ import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
-export const DM_SPACE_NAME = 'matrix-dm';
+export { DM_SPACE_NAME };
 const DEFAULT_INSTRUCTIONS = 'You are a helpful bot.';
 
 /** How a Brick talks until its owner writes its own instructions (#1995). */
@@ -178,6 +181,9 @@ export interface DmReply {
     keep?: (eventId?: string) => void;
     /** Called once the “Start a new job?” card (`newJob.ask`) reached the chat: only then does a typed yes accept it. */
     newJobDelivered?: () => void;
+    /** Whether the kept line asked for a yes to a held call (BrickSkills.ts), and the chat's own time of that line once it is known. */
+    askedYes?: () => boolean;
+    askedAt?: (at: number | undefined) => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
@@ -194,6 +200,8 @@ export interface DmReply {
     ideas?: boolean;
     /** What this turn did about Bricks (#1996): Bricks it made go with the text, a suggestion goes out as a card after it. */
     bricks?: BrickNote[];
+    /** A skill the Brick offers to keep, for its owner to save, change or turn down. */
+    skillOffer?: { botId: string; title: string; steps: string };
     /**
      * For a reply with notes to the Universe team: tells Orbit, once, that the message carrying their receipts (and Take it back) went out.
      * Call it only once Matrix took that message. A note never confirmed is withdrawn by Orbit after 15 minutes, so none stays that the
@@ -655,7 +663,10 @@ export class DmReplyService extends BaseBehavior {
 
         // Artifacts made this turn go back as cards in this room; cards left from a turn that failed are dropped
         const turnMemory = memory.getMemory(botId, playerId);
+        // This reply's own name, for what it may hold for their yes (BrickSkills.ts)
+        const askId = hooks.eventId ?? randomUUID();
         if (turnMemory) {
+            turnMemory.dmAsk = askId;
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
@@ -663,6 +674,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
+            delete turnMemory.pendingSkillOffer;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
             // Cards of a turn that failed are never sent with a later reply
@@ -902,18 +914,25 @@ export class DmReplyService extends BaseBehavior {
         // The computer jobs this reply names are confirmed to Orbit once it is delivered to the person's chat (the bridge calls `keep` after a send without error), never before. A reply that
         // failed or was not sent never calls it, and a newer message drops them
         const confirmations = memory.getMemory(botId, playerId)?.computerConfirmations;
+        // What this reply asks their yes for: its line is the question, and the chat's own time of that line is when it reached them
+        let askedCalls: HeldCall[] = [];
         const keep = (eventId?: string) => {
             // Only the event Matrix accepted (its id) confirms the jobs whose lines it carries: a send that was suppressed, or that gave no id, confirmed nothing
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
-            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
+            // A line with no event id reached nobody: what it held stays unasked
+            if (eventId) askedCalls = turnMemory?.skillHeld?.filter((one) => one.asking === askId) ?? [];
+            else heldUnasked(turnMemory?.skillHeld, askId);
+            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes, { ask: askId, room: hooks.roomId });
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed
         const keepWarning = (words: string, eventId?: string) => {
             if (!eventId || kept) return;
             kept = true;
+            // The question was held back with the words: the line that went instead asks nothing
+            heldUnasked(turnMemory?.skillHeld, askId);
             memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
         };
 
@@ -930,6 +949,8 @@ export class DmReplyService extends BaseBehavior {
         // Reply cards the turn made (`show_cards`): taken whatever the words turned out to be, so none is left for the next reply
         const pendingCards = playerMemory?.pendingCards;
         if (playerMemory) delete playerMemory.pendingCards;
+        const offered = playerMemory?.pendingSkillOffer;
+        if (playerMemory) delete playerMemory.pendingSkillOffer;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
         // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
@@ -985,6 +1006,16 @@ export class DmReplyService extends BaseBehavior {
         return {
             text: replyText,
             media,
+            askedYes: () => askedCalls.length > 0,
+            askedAt: (at: number | undefined) => {
+                for (const one of askedCalls) {
+                    // Asked again since, or never asked (a later line got there first): this time is not its question's
+                    if (one.askedBy !== askId || one.asking !== undefined) continue;
+                    // Without the chat's own time for the question, no yes can be told to have come after it
+                    if (at === undefined) one.closed = true;
+                    else one.askedAt = at;
+                }
+            },
             newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
             },
@@ -1006,6 +1037,7 @@ export class DmReplyService extends BaseBehavior {
             ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
+            ...(offered && replyText.trim() ? { skillOffer: { botId: config.botId, ...offered } } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
             ...(claimOffer ? { claimOffer } : {}),
             ...(claimApp ? { claimApp } : {}),
