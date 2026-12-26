@@ -119,6 +119,12 @@ describe('dropItems: a forgotten thing goes, with what was built from it', () =>
         say(memory, "I'm tired", 4000);
     });
 
+    it('also forgets what the computer check kept of their words, all but the message being answered', () => {
+        mine().dmSaid = ['call me Sara', 'make me a page'];
+        dropItems(mine(), new Set([memoryItemKey('name', null, 'Sara')]));
+        expect(mine().dmSaid).toEqual(['make me a page']);
+    });
+
     it('takes the thing, the line it was said in, the bot lines that say it back, and where it was said', () => {
         const removed = dropItems(mine(), new Set([memoryItemKey('name', null, 'Sara')]));
         expect(removed).toBe(1);

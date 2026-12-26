@@ -187,6 +187,10 @@ export const CONTROL_WORDS = {
 export const CONTROL_REFUSALS = {
     /** `taken_over`: the person holds the screen. */
     takenOver: 'You have the screen right now. Hand it back first, or say stop.',
+    /** Orbit would not take the file named for a job (`note`): nothing was passed on. */
+    fileGone: "That file isn't there any more, so I didn't pass anything on.",
+    fileNotHere: "That file can't go from this chat, so I didn't pass anything on.",
+    fileTooBig: "That file is bigger than my computer takes (25 MB), so I didn't pass anything on.",
     /** `ending`: a finish is already kept, or Orbit decided to end it. */
     ending: {
         titled: (title) => `${title} is already ending, so nothing changed. I'll tell you here how it went.`,
