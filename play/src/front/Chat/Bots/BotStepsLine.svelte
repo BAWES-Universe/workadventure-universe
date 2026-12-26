@@ -79,8 +79,8 @@
                     {/each}
                 </ol>
             {/if}
-        {:else if single && single.shows?.length}
-            <!-- A lone step that sent something still opens to say what it did (#2061), also when the reply was stopped: what it sent stays reachable -->
+        {:else if single && (single.shows?.length || single.open || single.gmail)}
+            <!-- A lone step that sent something still opens to say what it did (#2061), or to its file or mail, also when the reply was stopped: all of it stays reachable -->
             <ol class="bot-steps-list alone" data-testid="botStepsSingleOpen">
                 <BotStepItem step={single} iconSize={16} />
             </ol>

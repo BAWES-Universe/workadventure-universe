@@ -988,6 +988,7 @@
                     brickId={currentBot.id}
                     name={currentBot.name || "Brick"}
                     onConnect={(label) => brick?.openApps?.(label)}
+                    onAddApp={(label) => brick?.addApp?.(label)}
                     refreshKey={`${openGroup}:${computerOn}`}
                     onTaken={takeFromTemplate}
                     onOpenGroup={(id) => {
