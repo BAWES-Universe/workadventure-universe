@@ -100,6 +100,28 @@ describe("ExpressButton", () => {
         expect(button()?.getAttribute("aria-expanded")).toBe("false");
     });
 
+    it("stays open while the emoji panel beside it is used, and closes on a click elsewhere", async () => {
+        const target = document.createElement("div");
+        document.body.appendChild(target);
+        component = new ExpressButton({ target });
+        // The panel floats outside the tray, marked so that the tray knows it
+        const panel = document.createElement("div");
+        panel.setAttribute("data-emoji-picker", "");
+        const tab = document.createElement("button");
+        panel.appendChild(tab);
+        document.body.appendChild(panel);
+
+        expressTrayStore.edit();
+        await settle();
+        tab.click();
+        await settle();
+        expect(trayState()).toBe("editing");
+
+        document.body.click();
+        await settle();
+        expect(trayState()).toBe("closed");
+    });
+
     it("opens ready to type when pressed from the keyboard, in Think mode with Ctrl+Enter", async () => {
         const target = document.createElement("div");
         document.body.appendChild(target);

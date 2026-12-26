@@ -21,11 +21,13 @@ import { ProtobufClientUtils } from "../../Network/ProtobufClientUtils";
 import { SpeakerIcon } from "../Components/SpeakerIcon";
 import { RAISED_HAND_BADGE_HEIGHT, RaisedHandBadge } from "../Components/RaisedHandBadge";
 
+import { customEmojiName } from "../../../common/CustomEmoji";
 import { lazyLoadPlayerCharacterTextures } from "./PlayerTexturesLoadingManager";
 import { reportWokaLoadFailure } from "./WokaLoadReporter";
 import { SpeechDomElement } from "./SpeechDomElement";
 import { SayStack } from "./SayStack";
 import { SayStackDomView } from "./SayStackView";
+import { drawCustomEmote } from "./CustomEmote";
 import Container = Phaser.GameObjects.Container;
 import Sprite = Phaser.GameObjects.Sprite;
 import DOMElement = Phaser.GameObjects.DOMElement;
@@ -555,6 +557,7 @@ export abstract class Character extends Container implements OutlineableInterfac
         const span = document.createElement("span");
         // Remote players control this value. Display it as text even if the server is older or compromised.
         span.textContent = emote;
+        if (customEmojiName(emote)) drawCustomEmote(span, emote);
         this.emote = new DOMElement(this.scene, -1, emoteY - EMOTE_Y, span, "z-index:10;");
         // Phaser writes the depth as the z-index, so this keeps the emote in front of every player name.
         this.emote.setDepth(DEPTH_EMOTE_INDEX);

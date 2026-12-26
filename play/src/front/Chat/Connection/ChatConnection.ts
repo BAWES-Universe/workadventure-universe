@@ -19,6 +19,7 @@ import type { RoomConnection } from "../../Connection/RoomConnection";
 import type { PictureStore } from "../../Stores/PictureStore";
 import type { HeldRole } from "../Roles/WorldRoles";
 import type { ChatPusher } from "../../Notification/Push/PushChat";
+import type { MessageEmoticon } from "./Matrix/MatrixEmoticons";
 
 export type memberTypingInformation = { id: string; name: string | null; pictureStore: PictureStore };
 /**
@@ -348,6 +349,10 @@ export type ChatMessageType =
     | "video"
     | "gallery";
 export type ChatMessageContent = {
+    /** ":name:" in the words is the universe's emoji of that name (nearby chat, where all are in one universe). */
+    universeEmoji?: boolean;
+    /** The custom emojis a Matrix message carries, by name. */
+    emoticons?: Record<string, MessageEmoticon>;
     /**
      * The body can contain HTML. It will be run against DOMPurify before being outputted to the user.
      */

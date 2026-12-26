@@ -1,5 +1,6 @@
 import { get, writable } from "svelte/store";
 import type { ExpressionSource } from "../Administration/AnalyticsClient";
+import { customEmojiName } from "../../common/CustomEmoji";
 import { analyticsClient } from "../Administration/AnalyticsClient";
 import { localUserStore } from "../Connection/LocalUserStore";
 import type { Emoji } from "./Utils/emojiSchema";
@@ -85,7 +86,8 @@ export const isEmoteIndex = (value: number): value is EmoteIndex => {
 export const displayEmote = (emoteIndex: EmoteIndex, source: ExpressionSource) => {
     const emoji: Emoji | null | undefined = get(emoteDataStore).get(emoteIndex);
     if (emoji) {
-        analyticsClient.launchEmote(emoji, source);
+        // A universe's own emoji is its people's words: only that one was used is counted
+        analyticsClient.launchEmote(customEmojiName(emoji.emoji) ? { emoji: "custom", name: "custom" } : emoji, source);
         emoteStore.set(emoji);
         emotePlayedStore.set({ emoji: emoji.emoji, source, at: Date.now() });
     }

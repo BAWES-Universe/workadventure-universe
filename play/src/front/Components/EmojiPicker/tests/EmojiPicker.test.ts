@@ -20,7 +20,15 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
             chat: {
                 emojiPicker: {
                     ...named(["title", "search", "results", "noResults", "frequentlyUsed", "skinTone"]),
-                    ...named(["loading", "loadError", "retry"]),
+                    ...named(["loading", "loadError", "retry", "addEmoji"]),
+                    add: {
+                        ...named(["choosePicture", "changePicture", "pictureHint", "name", "howItLooks"]),
+                        ...named(["previewMessage", "cancel", "adding", "tooBig", "nameRules", "full", "notAPicture"]),
+                        ...named(["forbidden", "failed"]),
+                        title: ({ universe }: { universe: string }) => `addTo ${universe}`,
+                        nameTaken: ({ name }: { name: string }) => `nameTaken ${name}`,
+                        nameStandard: ({ name }: { name: string }) => `nameStandard ${name}`,
+                    },
                     skinTones: named(["default", "light", "mediumLight", "medium", "mediumDark", "dark"]),
                     groups: named([
                         "smileysPeople",
@@ -51,6 +59,7 @@ vi.mock("../../../Stores/EmoteStore", async () => {
 });
 
 import { emoteMenuStore } from "../../../Stores/EmoteStore";
+import { universeEmojis } from "../customEmoji";
 import EmojiPicker from "../EmojiPicker.svelte";
 
 const onPick = vi.fn();
@@ -155,5 +164,54 @@ describe("EmojiPicker", () => {
 
         await open();
         expect(get(emoteMenuStore)).toBe(true);
+    });
+
+    describe("with the universe's own", () => {
+        const karak = {
+            id: "e1",
+            name: "karak",
+            url: "http://cdn.test/karak.webp",
+            animated: false,
+            addedByName: null,
+            canRemove: false,
+        };
+        const universe = { universeId: "u1", universeName: "BAWES", emojis: [karak], canAdd: true };
+        const byTestId = <T extends HTMLElement = HTMLElement>(id: string) =>
+            document.querySelector<T>(`[data-testid=${id}]`);
+
+        beforeEach(() => universeEmojis.set(universe));
+        afterEach(() => universeEmojis.set(undefined));
+
+        it("lists them in the universe's own section, draws the picture and gives the typed name", async () => {
+            await open();
+            expect(byTestId("emojiTab-universe")?.getAttribute("aria-label")).toBe("BAWES");
+            const own = emojiButtons().find((button) => button.getAttribute("title") === ":karak:")!;
+            expect(own.querySelector("img")?.getAttribute("src")).toBe(karak.url);
+            own.click();
+            expect(onPick).toHaveBeenCalledWith({ emoji: ":karak:", name: "karak" });
+        });
+
+        it("finds them in a search, ahead of the standard ones", async () => {
+            await open();
+            await type("karak");
+            await vi.waitFor(() => expect(emojiButtons()[0].getAttribute("title")).toBe(":karak:"));
+        });
+
+        it("offers to add one only to whoever may, and Escape leaves the sheet before the panel", async () => {
+            universeEmojis.set({ ...universe, canAdd: false });
+            await open();
+            expect(byTestId("emojiAdd")).toBeNull();
+
+            universeEmojis.set(universe);
+            await vi.waitFor(() => expect(byTestId("emojiAdd")).not.toBeNull());
+            byTestId("emojiAdd")!.click();
+            await vi.waitFor(() => expect(byTestId("addEmojiSheet")?.textContent).toContain("addTo BAWES"));
+            expect(byTestId<HTMLButtonElement>("addEmojiSave")?.disabled).toBe(true);
+            expect(onClose).not.toHaveBeenCalled();
+
+            key(window, "Escape");
+            await vi.waitFor(() => expect(byTestId("addEmojiSheet")).toBeNull());
+            expect(onClose).not.toHaveBeenCalled();
+        });
     });
 });

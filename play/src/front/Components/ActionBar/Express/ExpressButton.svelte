@@ -10,6 +10,7 @@
     import { longpress } from "../../../Utils/longpress";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import LL from "../../../../i18n/i18n-svelte";
+    import EmojiGlyph from "../../EmojiPicker/EmojiGlyph.svelte";
     import type { ExpressSent } from "./ExpressTray.svelte";
     import ExpressTray from "./ExpressTray.svelte";
 
@@ -97,7 +98,8 @@
     function onClickOutside(event: Event) {
         if (!open) return;
         // The emoji picker of edit mode floats outside the tray: picking an emoji isn't a click outside.
-        if (event.composedPath().some((el) => el instanceof HTMLElement && el.tagName === "EMOJI-PICKER")) return;
+        if (event.composedPath().some((el) => el instanceof HTMLElement && el.hasAttribute("data-emoji-picker")))
+            return;
         expressTrayStore.close();
     }
 
@@ -160,7 +162,7 @@
                     <span class="flex gap-2">
                         {#each emotes as [index, emote] (index)}
                             <span class="relative text-lg leading-none"
-                                >{emote.emoji}<kbd class="express-hint-digit">{index}</kbd></span
+                                ><EmojiGlyph value={emote.emoji} /><kbd class="express-hint-digit">{index}</kbd></span
                             >
                         {/each}
                     </span>
@@ -197,7 +199,9 @@
             on:animationend={() => (pulse = false)}
         >
             <span class="express-halo" aria-hidden="true" />
-            <span class="express-face text-[1.9rem] leading-none" aria-hidden="true">{faceEmoji}</span>
+            <span class="express-face text-[1.9rem] leading-none" aria-hidden="true"
+                ><EmojiGlyph value={faceEmoji} /></span
+            >
             <span class="express-close" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2"
                     ><path stroke-linecap="round" d="M6 6l12 12M18 6L6 18" /></svg
@@ -208,7 +212,7 @@
         {#each bursts as burst (burst.id)}
             <span
                 class="express-burst pointer-events-none absolute inset-x-0 top-0 text-center text-3xl"
-                aria-hidden="true">{burst.glyph}</span
+                aria-hidden="true"><EmojiGlyph value={burst.glyph} /></span
             >
         {/each}
     </div>

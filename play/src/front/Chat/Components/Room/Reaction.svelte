@@ -2,6 +2,7 @@
     import { createEventDispatcher } from "svelte";
     import type { ChatMessageReaction } from "../../Connection/ChatConnection";
     import LL from "../../../../i18n/i18n-svelte";
+    import EmojiGlyph from "../../../Components/EmojiPicker/EmojiGlyph.svelte";
     import { LONG_PRESS_MS } from "./MessageActions/messageGestures";
 
     export let reaction: ChatMessageReaction;
@@ -62,7 +63,7 @@
         aria-pressed={$reacted}
         data-testid={`${key}_reactionButton`}
     >
-        <span class="emoji">{key}</span>
+        <span class="emoji"><EmojiGlyph value={key} /></span>
         <span class="count">{$users.size}</span>
     </button>
 {/if}

@@ -21,6 +21,7 @@
     import { showFloatingUi } from "../../../Utils/svelte-floatingui-show";
     import LazyEmote, { warmEmojiPicker } from "../../EmoteMenu/LazyEmote.svelte";
     import type { PickedEmoji } from "../../EmojiPicker/emojiData";
+    import EmojiGlyph from "../../EmojiPicker/EmojiGlyph.svelte";
     import { availabilityStatusStore, requestedStatusStore } from "../../../Stores/MediaStore";
     import { inputFormFocusStore } from "../../../Stores/UserInputStore";
     import { popupJustClosed } from "../../../Phaser/Game/Say/SayManager";
@@ -551,7 +552,7 @@
                 data-testid="express-emote-{index}"
                 on:click={(event) => onEmoteClick(event, index, emote.emoji)}
             >
-                <span class="emote-glyph text-[1.75rem] leading-none">{emote.emoji}</span>
+                <span class="emote-glyph text-[1.75rem] leading-none"><EmojiGlyph value={emote.emoji} /></span>
                 {#if editing}
                     <span
                         class="edit-badge absolute -top-0.5 end-0 flex h-4 w-4 items-center justify-center rounded-full"

@@ -74,6 +74,7 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
+import { emoticonContent, universeEmojisIn } from "./MatrixEmoticons";
 import { NotSentOutbox } from "./NotSentOutbox";
 import { NotSentRows } from "./NotSentRows";
 import { MatrixChatMessage } from "./MatrixChatMessage";
@@ -1110,10 +1111,35 @@ export class MatrixChatRoom
         // The reply is this message's from now on. Let go when the server answers, it would stay in the draft of a chat
         // left meanwhile, and the answer would clear a reply picked since in another chat.
         if (content["m.relates_to"]) selectedChatMessageToReply.set(null);
-        this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content).catch((error) => {
-            console.error(error);
-        });
+        const { client, roomId } = this.matrixRoom;
+        const send = (sent: RoomMessageEventContent) => {
+            client.sendMessage(roomId, sent).catch((error) => {
+                console.error(error);
+            });
+        };
+        const emojis = universeEmojisIn(message);
+        if (emojis.length === 0 && !this.emojiSend) {
+            send(content);
+            return;
+        }
+        // The universe's own emojis go with their pictures; without them the message goes as its words. A message typed
+        // while pictures are on their way waits its turn, so that they arrive in the order they were written.
+        const queued: Promise<void> = (this.emojiSend ?? Promise.resolve())
+            .then(() => (emojis.length > 0 ? emoticonContent(client, message, emojis) : undefined))
+            .catch((error) => {
+                console.warn(error);
+                return undefined;
+            })
+            .then((extra) => send({ ...content, ...extra } as RoomMessageEventContent))
+            .catch((error) => console.error(error))
+            .finally(() => {
+                if (this.emojiSend === queued) this.emojiSend = undefined;
+            });
+        this.emojiSend = queued;
     }
+
+    /** The last message still waiting for its emojis' pictures, or nothing. */
+    private emojiSend: Promise<void> | undefined;
 
     /** The account this chat is open for: a card acts only for the account it was drawn for. */
     accountId(): string | null {

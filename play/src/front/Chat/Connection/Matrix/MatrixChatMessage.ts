@@ -43,6 +43,7 @@ import type {
 } from "../ChatConnection";
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
+import { emoticonContent, emoticonsAsNames, readEmoticons, universeEmojisIn } from "./MatrixEmoticons";
 import { chatUserFactory } from "./MatrixChatUser";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
@@ -359,9 +360,11 @@ export class MatrixChatMessage implements ChatMessage {
         return writable(this.getMessageContent(), (set, update) => {
             this.isShown = true;
             this.loadMediaUrl();
+            this.loadEmoticons(update);
             return () => {
                 this.isShown = false;
                 this.releaseMedia();
+                this.releaseEmoticons();
                 // Its URL may be released from now on: shown again, the message waits for a fresh one.
                 update((content) =>
                     content.url === undefined && !content.mediaFailed
@@ -718,13 +721,50 @@ export class MatrixChatMessage implements ChatMessage {
             });
     }
 
+    private emoticonHolds: MatrixMediaHold[] = [];
+
+    /** Fetches the pictures of the custom emojis the message carries, while it is shown. */
+    private loadEmoticons(update: (change: (content: ChatMessageContent) => ChatMessageContent) => void) {
+        this.releaseEmoticons();
+        for (const [name, emoticon] of Object.entries(this.readOwnEmoticons() ?? {})) {
+            const hold = holdMatrixMedia(this.room.client, emoticon.mxc, "image/webp");
+            this.emoticonHolds.push(hold);
+            hold.url
+                .then((url) => {
+                    if (!url || !this.emoticonHolds.includes(hold)) return;
+                    update((content) => {
+                        const known = content.emoticons?.[name];
+                        return known
+                            ? { ...content, emoticons: { ...content.emoticons, [name]: { ...known, url } } }
+                            : content;
+                    });
+                })
+                .catch((error) => console.warn(error));
+        }
+    }
+
+    private releaseEmoticons() {
+        const holds = this.emoticonHolds;
+        this.emoticonHolds = [];
+        holds.forEach((hold) => hold.release());
+    }
+
+    /** From the newest words: an edit's own emojis, never the ones of the words it replaced. */
+    private readOwnEmoticons() {
+        if (this.event.isDecryptionFailure() || this.event.isRedacted()) return undefined;
+        const edited = this.event.getUnsigned()["m.relations"]?.["m.replace"]?.content?.["m.new_content"];
+        return readEmoticons((edited ?? this.event.getOriginalContent()) as Record<string, unknown>);
+    }
+
     private releaseMedia() {
         this.mediaHold?.release();
         this.mediaHold = undefined;
     }
 
     private getMessageContent(): ChatMessageContent {
-        const content = this.readMessageContent();
+        const read = this.readMessageContent();
+        const emoticons = this.readOwnEmoticons();
+        const content = emoticons ? { ...read, emoticons } : read;
         // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
         if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
         const original = this.event.getOriginalContent();
@@ -807,7 +847,7 @@ export class MatrixChatMessage implements ChatMessage {
                 // A picture's text is plain: the reply fallback comes off its body, and its HTML form is not shown.
                 body:
                     this.type === "text"
-                        ? content.formatted_body.replace(/^(<mx-reply>).*(<\/mx-reply>)/, "")
+                        ? emoticonsAsNames(content.formatted_body.replace(/^(<mx-reply>).*(<\/mx-reply>)/, ""))
                         : this.withoutQuote(content.body) ?? "",
                 // What Forward sends on: the words without the quoted lines and without HTML
                 plainBody: this.type === "text" ? this.withoutQuote(content.body) : undefined,
@@ -1067,10 +1107,12 @@ export class MatrixChatMessage implements ChatMessage {
 
     async edit(newContent: string): Promise<void> {
         try {
+            const emojis = universeEmojisIn(newContent);
+            const extra = emojis.length > 0 ? await emoticonContent(this.room.client, newContent, emojis) : undefined;
             await this.room.client.sendEvent(this.room.roomId, EventType.RoomMessage, {
                 msgtype: MsgType.Text,
                 "m.relates_to": { rel_type: RelationType.Replace, event_id: this.id },
-                "m.new_content": { msgtype: MsgType.Text, body: newContent },
+                "m.new_content": { msgtype: MsgType.Text, body: newContent, ...extra },
                 body: newContent,
             });
         } catch (error) {

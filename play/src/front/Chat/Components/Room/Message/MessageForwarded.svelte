@@ -14,7 +14,15 @@
     export let part: "label" | "body";
 
     function textOf(body: string): Readable<ChatMessageContent> {
-        return readable({ body, url: undefined, urls: undefined, filename: undefined, fileNames: undefined });
+        // Forwarded words travel without pictures: the universe's own emojis are drawn by name
+        return readable({
+            body,
+            url: undefined,
+            urls: undefined,
+            filename: undefined,
+            fileNames: undefined,
+            universeEmoji: true,
+        });
     }
 
     $: words = textOf(forwarded.words);

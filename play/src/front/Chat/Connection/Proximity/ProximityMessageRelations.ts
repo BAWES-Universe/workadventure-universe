@@ -3,6 +3,7 @@ import type { Writable } from "svelte/store";
 import { writable } from "svelte/store";
 import type { SpaceMessageQuote } from "@workadventure/messages";
 import type { AnyKindOfUser, ChatMessage, ChatMessageContent, ChatMessageReaction, ChatUser } from "../ChatConnection";
+import { customEmojiName } from "../../../../common/CustomEmoji";
 
 /** Longest quoted text a reply carries: enough for the two lines a quote shows. */
 export const QUOTE_MAX_LENGTH = 280;
@@ -19,9 +20,14 @@ export function isUsableSharedId(id: string | undefined | null): id is string {
     return typeof id === "string" && SHARED_ID_PATTERN.test(id);
 }
 
-/** Whether a received reaction key looks like one emoji (possibly with skin tone or joiners), not arbitrary text. */
+/**
+ * Whether a received reaction key looks like one emoji (possibly with skin tone or joiners) or a universe's own by
+ * name, not arbitrary text.
+ */
 export function isUsableReaction(reaction: string | undefined | null): reaction is string {
-    if (typeof reaction !== "string" || reaction.length === 0 || reaction.length > 32) return false;
+    if (typeof reaction !== "string" || reaction.length === 0) return false;
+    if (customEmojiName(reaction)) return true;
+    if (reaction.length > 32) return false;
     return /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(reaction) && !/[\p{L}\s<>]/u.test(reaction);
 }
 
