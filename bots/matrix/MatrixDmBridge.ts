@@ -1004,7 +1004,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 { matrixUserId: person.matrixUserId, uuid: person.uuid, name: person.name ?? null, isGuest: person.isGuest ?? false },
                 note,
                 [],
-                { roomId, note: true, ...(outcome.namesFile ? { namesFile: true } : {}) }
+                { roomId, note: true, ...(outcome.namesFile ? { namesFile: true } : {}), ...(outcome.theirsOnly ? { theirsOnly: true } : {}) }
             );
             if (reply?.text && !reply.failed) {
                 // The reply was written from a card title that names the person's file: asked again right before it goes (the check before it was written is not enough, someone may have joined while it was)
@@ -3113,6 +3113,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
             if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
+            // Only people whose cards went out count as shown: the next "ask to meet" picks among them
+            if (wordsEvent && PEOPLE_KEY in peopleField) reply.peopleShown?.();
             // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
             // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
             // no item wants one
@@ -3647,6 +3649,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (typeof content[SEND_GROUP_KEY] === 'string') kept[SEND_GROUP_KEY] = sendGroupOf(content[SEND_GROUP_KEY]);
         const mark = sendMarkOf(content);
         if (mark) kept[SEND_TOTAL_KEY] = mark.total;
+        // Who they tapped "Ask to meet" for, and their own words, are still there when a resting Brick answers
+        const meet = meetTapOf(content[MEET_KEY]);
+        if (meet) kept[MEET_KEY] = { v: 1, ...meet };
         const info: Record<string, unknown> = {};
         if (typeof content.info?.mimetype === 'string') info.mimetype = content.info.mimetype;
         // What a voice note needs when it is answered later: that it is a note, and how long it is

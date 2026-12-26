@@ -30,7 +30,7 @@ import { chatFileKeeper, sentMediaJob } from '../services/ChatFileKeeper';
 import type { BotConfiguration } from './AdminApiService';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
-import type { MeetTap } from '../ai/PeopleTools';
+import { rememberShown, type MeetTap, type PeopleNote } from '../ai/PeopleTools';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
@@ -162,6 +162,8 @@ export interface DmReplyHooks {
      * is an ORDINARY new one (its own key, no continuation), so "try again" is not offered to the model in this turn.
      */
     newJobAsked?: { title: string };
+    /** This answer is for this person alone (a "friend request sent" follow-up): it is never answered together with other words. */
+    theirsOnly?: boolean;
     /** The person tapped "Ask to meet" under a profile, or saved new words on the send card: who is meant, and their own words. */
     meet?: MeetTap;
 }
@@ -203,6 +205,8 @@ export interface DmReply {
      * chat cannot see or take back. Never throws.
      */
     reportsDelivered?: () => Promise<void>;
+    /** Called once the reply's profile cards are in the chat: only then are those people the ones this person was shown. */
+    peopleShown?: () => void;
     /**
      * Orbit refused to carry a job on and a new job is a sensible next step (GPT's sixth answer, finding 6): a card with one "Start a new job" button goes out after the text, for
      * the job of this title. Nothing was started; the tap is an ordinary new start.
@@ -367,7 +371,8 @@ export class DmReplyService extends BaseBehavior {
         // Nor is a starter they tapped (#1995): its answer is fixed words, which would leave what they typed unanswered
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.meet) {
+        // Nor a follow-up for this person alone: only its own sender checks that the chat is still theirs before it goes
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.meet && !hooks.theirsOnly) {
             waiting.texts.push(text);
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
@@ -378,7 +383,7 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked || !!hooks.meet } as {
+        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked || !!hooks.meet || !!hooks.theirsOnly } as {
             texts: string[];
             pointed: string[];
             note: boolean;
@@ -598,7 +603,7 @@ export class DmReplyService extends BaseBehavior {
                 said = true;
                 memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
             };
-            return { text: words, media: [], keep, ...(bricks.length ? { bricks } : {}) };
+            return { text: words, media: [], keep, ...(bricks.length ? { bricks, ...this.peopleShownOf(bricks, turn) } : {}) };
         }
         // A direct message takes the media its tools made with its answer, so anything still here is from a turn that
         // failed, or was queued in a bubble: it is dropped, never sent with an answer it doesn't belong to. After the
@@ -1037,7 +1042,7 @@ export class DmReplyService extends BaseBehavior {
             ...(roomLink ? { roomLink } : {}),
             ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
             ...(artifacts.length ? { artifacts } : {}),
-            ...(bricks.length ? { bricks } : {}),
+            ...(bricks.length ? { bricks, ...this.peopleShownOf(bricks, playerMemory) } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
             ...(claimOffer ? { claimOffer } : {}),
             ...(claimApp ? { claimApp } : {}),
@@ -1048,6 +1053,12 @@ export class DmReplyService extends BaseBehavior {
             ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
             ...(githubAccess ? { githubAccess } : {}),
         };
+    }
+
+    /** For a reply with profile cards: what notes them as shown, once the bridge has sent them. */
+    private peopleShownOf(bricks: Array<{ kind: string }>, memory: { metPeople?: Array<{ uuid: string; name: string }> } | null | undefined): { peopleShown?: () => void } {
+        const people = bricks.flatMap((note) => (note.kind === 'people' ? (note as PeopleNote).people : []));
+        return memory && people.length > 0 ? { peopleShown: () => rememberShown((memory.metPeople ??= []), people) } : {};
     }
 
     /** Why the reply that just failed did, when it ran on the person's own key; nothing otherwise (read once). */

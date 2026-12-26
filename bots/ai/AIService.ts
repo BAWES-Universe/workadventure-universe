@@ -86,7 +86,8 @@ const isAppAnswer = (name: string): boolean => isBatchTool(name) || linkToolHead
 export function readsData(name: string, servers: Map<string, ToolServerEntry>): boolean {
     const entry = servers.get(name);
     if (entry?.appAction) return !appActionMakesFiles(entry.appAction.slug);
-    return isAppAnswer(name) || entry?.readyMade === true || LOOKS_UP.test(name);
+    // What people wrote on their profiles is read too: a picture link there is never sent as a file
+    return isPeopleTool(name) || isAppAnswer(name) || entry?.readyMade === true || LOOKS_UP.test(name);
 }
 
 /**

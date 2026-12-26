@@ -13,8 +13,8 @@ vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 vi.mock('../mcp/MCPConnector', () => ({ MCPConnector: { clearCache: vi.fn() } }));
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 
-import { AIService } from '../ai/AIService';
-import { FIND_PERSON_TOOL, PROPOSE_MEET_TOOL, formatPeopleResult, meetTapOf, peopleToolDefinitions, runFindPerson, runProposeMeet, sendAskToMeet, tappedMeetWords, type FoundPerson, type PeopleNote } from '../ai/PeopleTools';
+import { AIService, readsData } from '../ai/AIService';
+import { FIND_PERSON_TOOL, PROPOSE_MEET_TOOL, rememberShown, formatPeopleResult, meetTapOf, peopleToolDefinitions, runFindPerson, runProposeMeet, sendAskToMeet, tappedMeetWords, type FoundPerson, type PeopleNote } from '../ai/PeopleTools';
 import { ASK_TO_MEET_TOOL, askToMeetArgsOf, askToMeetEntry, askToMeetVerdict, cleanHello, peopleCardWords } from '../mcp/PeopleCard';
 import { ToolApprovals } from '../mcp/ToolApprovals';
 import { AdminApiService } from '../server/AdminApiService';
@@ -61,6 +61,9 @@ describe('looking someone up', () => {
         expect(result.people).toEqual([{ name: 'Lina', alsoIn: 'Sunset Studio', about: 'Lighting designer.', beenTo: ['Harbour Hall'] }]);
         expect(JSON.stringify(result)).not.toContain('uuid-lina');
         expect(ctx.notes).toEqual([{ kind: 'people', people: [lina()] }]);
+        // Shown only once the card is in the chat, not when it was looked up
+        expect(ctx.met).toEqual([]);
+        rememberShown(ctx.met, ctx.notes[0].people);
         expect(ctx.met).toEqual([{ uuid: 'uuid-lina', name: 'Lina' }]);
     });
 
@@ -168,6 +171,11 @@ describe('asking to meet', () => {
         const ctx = context();
         expect((await runProposeMeet({ name: 'Lina', hello: 'x'.repeat(301) }, ctx)).error).toMatch(/1 to 300/);
         expect(ctx.propose).not.toHaveBeenCalled();
+    });
+
+    it('takes a tap for someone whose name is one letter', () => {
+        expect(meetTapOf({ v: 1, uuid: 'u', name: 'X' })).toEqual({ uuid: 'u', name: 'X' });
+        expect(meetTapOf({ v: 1, uuid: 'u', name: '  ' })).toBeUndefined();
     });
 
     it('reads a tap only when it is exactly one', () => {
@@ -298,6 +306,9 @@ describe('what the bot server asks Orbit', () => {
     it('takes a refusal as an answer and anything else as not knowing', async () => {
         request.mockRejectedValueOnce({ isAxiosError: true, response: { status: 403, data: { error: 'cannot_ask' } } });
         expect(await orbit().askToMeet(BRICK, 'uuid-adam', 'uuid-lina', HELLO)).toEqual({ refused: 'cannot_ask' });
+        // A gateway that gave up waiting is not a no: Orbit may have the request already
+        request.mockRejectedValueOnce({ isAxiosError: true, response: { status: 408, data: { error: 'Request Timeout' } } });
+        await expect(orbit().askToMeet(BRICK, 'uuid-adam', 'uuid-lina', HELLO)).rejects.toBeDefined();
         request.mockRejectedValueOnce({ isAxiosError: true, response: { status: 500, data: { error: 'Internal server error' } } });
         await expect(orbit().askToMeet(BRICK, 'uuid-adam', 'uuid-lina', HELLO)).rejects.toBeDefined();
         expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ url: `http://orbit.test/api/bots/${BRICK}/people/ask`, data: { userId: 'uuid-adam', targetUuid: 'uuid-lina', reason: HELLO }, headers: expect.objectContaining({ Authorization: 'Bearer admin-token' }) }));
@@ -325,6 +336,11 @@ describe('who has the two tools', () => {
         expect(find).toHaveBeenCalledTimes(1);
         expect(propose).toHaveBeenCalledWith(expect.objectContaining({ args: { targetUuid: 'uuid-lina', name: 'Lina', hello: 'My words' } }));
         expect(words).toBe('Here it is with your words. Nothing is sent until you tap Send.');
+    });
+
+    it('never have a link on a profile sent as a file', () => {
+        expect(readsData(FIND_PERSON_TOOL, new Map())).toBe(true);
+        expect(readsData(PROPOSE_MEET_TOOL, new Map())).toBe(true);
     });
 
     it('are for a Brick, never a room bot and never where others hear', () => {
@@ -385,6 +401,34 @@ describe('Save on the send card, as a reply', () => {
     });
 });
 
+describe('a follow-up about a request to meet', () => {
+    const person = { matrixUserId: ADAM, uuid: 'uuid-adam', name: 'Adam', isGuest: false };
+
+    it('is never answered together with anything else', async () => {
+        const service = Object.create(DmReplyService.prototype) as any;
+        const asked: Array<{ text: string; theirsOnly?: boolean }> = [];
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        Object.assign(service, {
+            queues: new Map(),
+            waiting: new Map(),
+            replyNow: vi.fn(async (_b: string, _p: unknown, text: string, _a: unknown, hooks: { theirsOnly?: boolean }) => {
+                asked.push({ text, ...(hooks.theirsOnly ? { theirsOnly: true } : {}) });
+                if (asked.length === 1) await held;
+                return { text: `re: ${text}`, media: [] };
+            }),
+        });
+        const active = service.reply(BRICK, person, 'hello', [], {});
+        const ordinary = service.reply(BRICK, person, 'an app card ran', [], { note: true });
+        const meet = service.reply(BRICK, person, 'sent to Lina', [], { note: true, theirsOnly: true });
+        const after = service.reply(BRICK, person, 'another card ran', [], { note: true });
+        release();
+        const replies = await Promise.all([active, ordinary, meet, after]);
+        expect(asked).toEqual([{ text: 'hello' }, { text: 'an app card ran' }, { text: 'sent to Lina', theirsOnly: true }, { text: 'another card ran' }]);
+        expect(replies.map((reply) => reply.text)).toEqual(['re: hello', 're: an app card ran', 're: sent to Lina', 're: another card ran']);
+    });
+});
+
 describe("in a Brick's chat", () => {
     function makeBridge() {
         const rooms = new Map<string, string>();
@@ -430,6 +474,39 @@ describe("in a Brick's chat", () => {
         await bridge.onEvent(event('m.room.message', { msgtype: 'm.text', body: 'Ask to meet Lina', [MEET_KEY]: { v: 1, uuid: 'uuid-lina', name: 'Lina' } }));
         expect(deps.reply.mock.calls[0][4].meet).toEqual({ uuid: 'uuid-lina', name: 'Lina' });
         expect(client.sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Here is what Lina shares with people:', [PEOPLE_KEY]: { v: 1, people: [lina()] } });
+    });
+
+    it('marks its follow-up as theirs alone, and says nothing once someone joined', async () => {
+        const { bridge, client, deps } = makeBridge();
+        await bridge.onEvent(invite());
+        const stillTheirs = vi.spyOn(bridge as any, 'stillTheirs').mockReturnValue(false);
+        await bridge.sayHowItEnded({ botId: BRICK, roomId: ROOM, title: 'Ask to meet Lina', state: 'done', theirsOnly: true, person: { uuid: 'uuid-adam', matrixUserId: ADAM } });
+        expect(deps.reply.mock.calls.at(-1)![4 as never]).toEqual({ roomId: ROOM, note: true, theirsOnly: true });
+        expect(client.sendText).not.toHaveBeenCalled();
+        stillTheirs.mockRestore();
+    });
+
+    it('keeps who was tapped, and their words, while a message waits for a resting Brick', async () => {
+        const { bridge } = makeBridge();
+        const tap = { v: 1, uuid: 'uuid-lina', name: 'Lina', hello: 'My words' };
+        const kept = await (bridge as any).prepareRecord(BRICK, event('m.room.message', { msgtype: 'm.text', body: 'Change the note to Lina', [MEET_KEY]: tap }), 0, undefined, 'waiting');
+        expect(kept.record.content[MEET_KEY]).toEqual(tap);
+        const junk = await (bridge as any).prepareRecord(BRICK, event('m.room.message', { msgtype: 'm.text', body: 'x', [MEET_KEY]: { v: 9 } }), 0, undefined, 'waiting');
+        expect(junk.record.content).not.toHaveProperty(MEET_KEY);
+    });
+
+    it('counts people as shown only once their cards went out', async () => {
+        const { bridge, client, deps } = makeBridge();
+        const peopleShown = vi.fn();
+        deps.reply.mockResolvedValue({ text: 'Here is Lina.', media: [], bricks: [{ kind: 'people', people: [lina()] }], peopleShown });
+        await bridge.onEvent(invite());
+        const stillTheirs = vi.spyOn(bridge as any, 'stillTheirs').mockReturnValue(false);
+        await bridge.onEvent(event('m.room.message', { msgtype: 'm.text', body: "who's Lina?" }));
+        expect(peopleShown).not.toHaveBeenCalled();
+        stillTheirs.mockRestore();
+        await bridge.onEvent(event('m.room.message', { msgtype: 'm.text', body: "who's Lina?" }));
+        expect(client.sendMessage).toHaveBeenCalled();
+        expect(peopleShown).toHaveBeenCalledTimes(1);
     });
 
     it('leaves the profiles out once someone else is in the chat', async () => {

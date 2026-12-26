@@ -57,7 +57,7 @@ export function meetTapOf(value: unknown): MeetTap | undefined {
     if (!value || typeof value !== 'object') return undefined;
     const row = value as Record<string, unknown>;
     if (row.v !== 1 || typeof row.uuid !== 'string' || !row.uuid || row.uuid.length > 100) return undefined;
-    if (typeof row.name !== 'string' || row.name.trim().length < 2 || row.name.length > 100) return undefined;
+    if (typeof row.name !== 'string' || !row.name.trim() || row.name.length > 100) return undefined;
     const hello = row.hello === undefined ? undefined : cleanHello(row.hello);
     if (hello === null) return undefined;
     return { uuid: row.uuid, name: row.name.trim(), ...(hello ? { hello } : {}) };
@@ -133,7 +133,8 @@ export interface FindContext {
 
 const MET_MAX = 20;
 
-function remember(met: FindContext['met'], people: FoundPerson[]): void {
+/** Call once the profile cards have reached the chat: a card that was never sent was never shown. */
+export function rememberShown(met: FindContext['met'], people: FoundPerson[]): void {
     for (const person of people) {
         const at = met.findIndex((one) => one.uuid === person.uuid);
         if (at >= 0) met.splice(at, 1);
@@ -173,7 +174,6 @@ export async function runFindPerson(args: Record<string, unknown>, context: Find
     }
     if (found.people.length === 0) return { people: [], answer: nobody(name), note: 'Answer with exactly this meaning, in their language, and nothing about why.' };
     show(context.notes, found.people);
-    remember(context.met, found.people);
     return {
         people: found.people.map(described),
         ...(found.more ? { more: 'There are more people with this name: ask for the full name if none of these is the one.' } : {}),
@@ -212,7 +212,6 @@ export async function runProposeMeet(args: Record<string, unknown>, context: Pro
     if (choices.length === 0) return refused(nobody(name));
     if (choices.length > 1) {
         show(context.notes, choices);
-        remember(context.met, choices);
         return { error: 'Several people have this name. Ask which one; their cards are under your reply.', people: choices.map(described) };
     }
     const person = choices[0];
@@ -220,7 +219,6 @@ export async function runProposeMeet(args: Record<string, unknown>, context: Pro
     if (person.relationship === 'request_received') {
         // Their card carries "Say yes", also for a request answered "Not now", which no list shows any more
         show(context.notes, [person]);
-        remember(context.met, [person]);
         return { status: 'they_asked_first', say: `${person.name} already asked to be your friend. You can say yes on the card below.` };
     }
     if (person.relationship === 'request_sent' && person.noteSent) return { status: 'already_asked', say: `You already asked ${person.name}.` };

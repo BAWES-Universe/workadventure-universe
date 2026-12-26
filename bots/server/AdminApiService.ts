@@ -1610,7 +1610,8 @@ export class AdminApiService {
         } catch (error) {
             const status = axios.isAxiosError(error) ? error.response?.status : undefined;
             const code = axios.isAxiosError(error) ? (error.response?.data as { error?: unknown } | undefined)?.error : undefined;
-            if (status !== undefined && status >= 400 && status < 500 && typeof code === 'string') return { refused: code };
+            // A 408 is not a refusal: a gateway that gave up waiting may already have passed the request on
+            if (status !== undefined && status >= 400 && status < 500 && status !== 408 && typeof code === 'string') return { refused: code };
             throw error;
         }
     }
