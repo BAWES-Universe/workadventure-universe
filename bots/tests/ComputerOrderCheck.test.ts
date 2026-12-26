@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { forwardedText } from '../matrix/Forwarded';
-import { ORDER_CHECK_SYSTEM, onlyGoAhead, orderAnswer, orderCheckPrompt, typedByThem, withoutGoAhead, type OrderCheck } from '../ai/ComputerOrderCheck';
+import { ORDER_CHECK_SYSTEM, onlyGoAhead, orderAnswer, orderCheckPrompt, typedByThem, type OrderCheck } from '../ai/ComputerOrderCheck';
 import { FILE_NOT_ARRIVED_NOTE, NOT_ASKED_NOTE, NOT_CHECKED_NOTE, runComputerTool, type ComputerToolContext, type StartKeyEntry } from '../ai/ComputerTools';
 import { newControlState, runComputerControlTool, TELL_JOB_TOOL, type ComputerControlContext } from '../ai/ComputerControlTools';
 import { AIService } from '../ai/AIService';
@@ -111,6 +111,27 @@ describe('a start the check does not find in their words', () => {
         if (note) expect(again.note).toBe(note);
         else expect(again).toMatchObject({ unknown: true });
     });
+    it.each([
+        ['cannot say', undefined],
+        ['cannot retire them', { retired: false }],
+    ])('a tap on “Start a new job” never sends older words nobody checked, when Orbit %s', async (_name, gone) => {
+        const start = vi.fn().mockResolvedValue({ ok: false, reason: 'unknown' });
+        const admin = { startComputerJob: start, lookUpComputerStart: vi.fn(async () => 'none' as const), retireComputerStart: vi.fn(async () => gone) };
+        const startKeys = new Map<string, StartKeyEntry>();
+        const context: ComputerToolContext = { admin, botId: BRICK, userId: 'u', origin, startKeys };
+        await runComputerTool({ job: 'Older words' }, context);
+        // as a record taken up from the shared store is: nobody is known to have checked its words
+        for (const entry of startKeys.values()) delete entry.payload?.checked;
+        // the card carries no check of its own
+        const card: ComputerToolContext = { ...context, cardTap: true };
+        const tapped = await runComputerTool({ job: 'The job on the card' }, card);
+        expect(tapped).toMatchObject({ started: false, unknown: true });
+        expect(start).toHaveBeenCalledTimes(1);
+        expect([...startKeys.values()].some((entry) => entry.payload?.checked)).toBe(false);
+        // the same words as the card's own are the card's order: they go again
+        await runComputerTool({ job: 'Older words' }, card);
+        expect(start).toHaveBeenCalledTimes(2);
+    });
     it('does not start without the file they just sent', async () => {
         const { start, result } = await run({ job: 'Rave' }, { attached: { count: 1, ids: Promise.resolve([]) }, asked: async () => 'yes' as const });
         expect(start).not.toHaveBeenCalled();
@@ -155,15 +176,24 @@ describe('the check in AIService', () => {
             { sender: 'person', message: `Summarise this page [file f2 · "song.mp3" · MP3]\n--- BEGIN FILE CONTENT ---\n${HIDDEN}\n--- END FILE CONTENT ---` },
         ],
     };
-    const check = (generate: (...args: unknown[]) => unknown, state: unknown = memory) => {
+    const check = (generate: (...args: unknown[]) => unknown, state: unknown = memory, spent?: (used: unknown) => void) => {
         const ai = openToolGate(new AIService(null!, null!, ''));
         (ai as unknown as { conversationMemory: unknown }).conversationMemory = { getMemory: () => state };
         (ai as unknown as { providerRegistry: unknown }).providerRegistry = { getOrCreateProvider: () => ({ generate }) };
         (ai as unknown as { chatCallFor: unknown }).chatCallFor = () => ({ person: { signedIn: true, identifier: 'u', name: 'K' }, chat: { kind: 'dm', ref: 'dm' } });
         const admin = { getBotFile: async () => ({ file: { name: 'passport.pdf' } }) };
-        return ai['orderCheck']({ botId: BRICK, playerId: 1, config, ledger: new UsageLedger(), admin: admin as never });
+        return ai['orderCheck']({ botId: BRICK, playerId: 1, config, ledger: new UsageLedger(), admin: admin as never, ...(spent ? { spent } : {}) });
     };
     const says = (content: string) => vi.fn(async () => ({ content, tokensUsed: 10, latency: 1 }));
+
+    it('tells the reply what each call used, a second try included', async () => {
+        const spent = vi.fn();
+        const generate = vi.fn()
+            .mockResolvedValueOnce({ content: '', tokensUsed: 30, usage: { promptTokens: 25, completionTokens: 5 }, latency: 1 })
+            .mockResolvedValue({ content: '{"asked":true}', tokensUsed: 40, usage: { promptTokens: 28, completionTokens: 12 }, latency: 1 });
+        await expect(check(generate, memory, spent)({ job: 'x', files: [] })).resolves.toBe('yes');
+        expect(spent.mock.calls.map(([used]) => used)).toEqual([{ tokensUsed: 30, promptTokens: 25, completionTokens: 5 }, { tokensUsed: 40, promptTokens: 28, completionTokens: 12 }]);
+    });
 
     it('asks the reply’s own AI, with their typed words, the file’s recorded name and none of its text', async () => {
         const generate = says('{"asked":false}');
@@ -191,7 +221,7 @@ describe('the check in AIService', () => {
     });
     it('is not shown a reply that reached them after they sent this message: that is not what they were answering', async () => {
         const offer = { sender: 'bot' as const, message: 'Shall I buy the tickets now?', timestamp: 5_000 };
-        const state = (dmEventTs: number) => ({ ...memory, dmEventTs, dmSaid: ['find tickets', 'go ahead'], conversationHistory: [{ sender: 'person', message: 'find tickets' }, offer, { sender: 'person', message: 'go ahead' }] });
+        const state = (dmEventTs: number) => ({ ...memory, dmEventTs, dmSaid: ['find tickets', 'go ahead and get two'], conversationHistory: [{ sender: 'person', message: 'find tickets' }, offer, { sender: 'person', message: 'go ahead and get two' }] });
         const early = says('{"asked":false}');
         await check(early, state(4_000))({ job: 'Buy the tickets', files: [] });
         expect((early.mock.calls[0] as unknown as [string, string])[1]).not.toContain('Shall I buy');
@@ -199,34 +229,24 @@ describe('the check in AIService', () => {
         await check(after, state(6_000))({ job: 'Buy the tickets', files: [] });
         expect((after.mock.calls[0] as unknown as [string, string])[1]).toContain('"the_reply_they_were_answering":"Shall I buy the tickets now?"');
     });
-    it('leaves a bare go-ahead sent ahead of the reply out of what it reads: what they asked before it stands on its own', async () => {
-        const offer = { sender: 'bot' as const, message: 'Shall I buy the tickets now?', timestamp: 5_000 };
-        const state = (dmSaid: string[], dmEventTs: number) => ({ ...memory, dmEventTs, dmSaid, conversationHistory: [offer, { sender: 'person', message: dmSaid.at(-1) }] });
-        const read = (generate: ReturnType<typeof says>) => JSON.parse((generate.mock.calls[0] as unknown as [string, string])[1]);
+    it('is a no, with no call, for a bare go-ahead sent ahead of the reply: an earlier ask, which may have started its job already, is not taken up again', async () => {
+        const offer = { sender: 'bot' as const, message: 'I started the rave page.', timestamp: 5_000 };
+        const state = (dmSaid: string[], dmEventTs: number) => ({ ...memory, dmEventTs, dmSaid, conversationHistory: [{ sender: 'person', message: dmSaid[0] }, offer, { sender: 'person', message: dmSaid.at(-1) }] });
 
-        const early = says('{"asked":false}');
-        await expect(check(early, state(['any tickets for Friday?', 'ok', 'yes do it'], 4_000))({ job: 'Buy two tickets', files: [] })).resolves.toBe('no');
-        expect(read(early).their_latest_message).toBe('any tickets for Friday?');
-        expect(read(early)).not.toHaveProperty('typed_earlier_oldest_first');
+        const early = says('{"asked":true}');
+        await expect(check(early, state(['make me a rave page', 'go ahead'], 4_000))({ job: 'Rave page', files: [] })).resolves.toBe('no');
+        await expect(check(early, state(['any tickets for Friday?', 'yes do it'], 4_000))({ job: 'Buy two tickets', files: [] })).resolves.toBe('no');
+        expect(early).not.toHaveBeenCalled();
 
-        // nothing asked before it: a no without asking the model
-        const lone = says('{"asked":true}');
-        await expect(check(lone, state(['go ahead'], 4_000))({ job: 'Rave page', files: [] })).resolves.toBe('no');
-        expect(lone).not.toHaveBeenCalled();
-
-        // words that say something of their own stay, and so does a go-ahead that answers a line they had seen
+        // words that say something of their own are checked, and so is a go-ahead that answers a line they had seen
         const more = says('{"asked":true}');
-        await check(more, state(['make a page', 'go ahead and add my song'], 4_000))({ job: 'Page', files: [] });
-        expect(read(more).their_latest_message).toBe('go ahead and add my song');
+        await expect(check(more, state(['make a page', 'go ahead and add my song'], 4_000))({ job: 'Page', files: [] })).resolves.toBe('yes');
         const seen = says('{"asked":true}');
-        await check(seen, state(['go ahead'], 6_000))({ job: 'Buy the tickets', files: [] });
-        expect(read(seen).their_latest_message).toBe('go ahead');
+        await expect(check(seen, state(['make me a rave page', 'go ahead'], 6_000))({ job: 'Rave page', files: [] })).resolves.toBe('yes');
     });
     it('knows a bare go-ahead from words that ask for something', () => {
         for (const bare of ['go ahead', 'Yes, do it!', 'ok', 'just do it', 'start it', 'go for it', 'sure, go ahead please', 'تمام', 'يلا ابدأ', 'نعم لو سمحت']) expect(onlyGoAhead(bare), bare).toBe(true);
         for (const more of ['do it again', 'start the computer', 'go ahead and buy them', 'no', 'dont do it', 'please', '', 'carry on with the rave page', 'ابدأ البحث']) expect(onlyGoAhead(more), more).toBe(false);
-        expect(withoutGoAhead(['make a page', '', 'ok', 'go ahead'])).toEqual(['make a page']);
-        expect(withoutGoAhead(['go ahead', 'make a page'])).toEqual(['go ahead', 'make a page']);
     });
     it('is a no, with no call, when they typed nothing with this message, whatever they ordered before', async () => {
         const generate = vi.fn();

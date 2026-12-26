@@ -93,10 +93,12 @@ export function startPayloadOf(raw: unknown): StoredStartPayload | undefined {
 }
 
 /**
- * A payload as it is written: its title as `askTitle`, so a server from before (beside this one while servers are replaced, or after a roll back) finds no words it can read in
- * the record. It only looks the key up and never sends the start again, which it would do without the file and without holding the words against the person's own.
+ * A payload as it is written. Words not yet cleared, or that take a file, keep their title as `askTitle`, so a server from before (beside this one while servers are replaced, or
+ * after a roll back) finds no words it can read in the record: it only looks the key up and never sends the start again, which it would do without the file and without holding the
+ * words against the person's own. Cleared words with no file are written as they always were: such a server may send them, so a start Orbit never saw does not stay open for a day.
  */
 function asStored(payload: StoredStartPayload): object {
+    if (payload.checked && !payload.files) return payload;
     const { title, ...rest } = payload;
     return { askTitle: title, ...rest };
 }
@@ -171,6 +173,10 @@ if ok and type(entry) == 'table' and entry.key == ARGV[1] and type(entry.payload
   local left = redis.call('PTTL', KEYS[1])
   if left < 1 then return 0 end
   entry.payload.checked = true
+  if entry.payload.files == nil and entry.payload.askTitle ~= nil then
+    entry.payload.title = entry.payload.askTitle
+    entry.payload.askTitle = nil
+  end
   redis.call('SET', KEYS[1], cjson.encode(entry), 'PX', left)
   return 1
 end

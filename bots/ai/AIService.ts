@@ -143,7 +143,7 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
-import { ORDER_CHECK_SYSTEM, orderAnswer, orderCheckPrompt, withoutGoAhead, type OrderAnswer, type OrderCheck } from './ComputerOrderCheck';
+import { ORDER_CHECK_SYSTEM, orderAnswer, onlyGoAhead, orderCheckPrompt, type OrderAnswer, type OrderCheck } from './ComputerOrderCheck';
 import { attachedIds } from './ComputerFiles';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
@@ -351,6 +351,8 @@ function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefin
 
 /** A bot's provider, resolved by bot id (#374): the settings to call, where they came from, or "resting". */
 /** Where a reply was given and who it was for, sent with its usage (Orbit #491). */
+/** What one call of the order check used, for the reply's totals. */
+type OrderTokens = { tokensUsed: number; promptTokens: number; completionTokens: number };
 type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean };
 
 /**
@@ -2972,7 +2974,11 @@ export class AIService {
                                 }
                             }
                             // Before anything starts on their computer, or takes a chat file to it, their own words are asked (see `orderCheck`)
-                            if (botId && playerId !== undefined) computerTurn.asked = this.orderCheck({ botId, playerId, config, ledger, admin: adminApiService || this.adminApiService, signal: abortSignal });
+                            if (botId && playerId !== undefined) computerTurn.asked = this.orderCheck({ botId, playerId, config, ledger, admin: adminApiService || this.adminApiService, signal: abortSignal, spent: (used) => {
+                                tokensUsed += used.tokensUsed;
+                                promptTokens += used.promptTokens;
+                                completionTokens += used.completionTokens;
+                            } });
                             const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
@@ -5246,11 +5252,13 @@ ${toolsOffClosing()}`;
      * The order check (`ComputerOrderCheck`) for this reply: a small call to the AI the reply runs on, given only their side of the chat and what is about to be done. Its cost is
      * part of this reply's. A call that fails is tried once more; with no answer nothing goes, and it is said that it could not be checked.
      */
-    private orderCheck(where: { botId: string; playerId: number; config: AIProviderConfig; ledger: UsageLedger; admin?: AdminApiService; signal?: AbortSignal }): OrderCheck {
+    private orderCheck(where: { botId: string; playerId: number; config: AIProviderConfig; ledger: UsageLedger; admin?: AdminApiService; signal?: AbortSignal; spent?: (used: OrderTokens) => void }): OrderCheck {
         return async (order) => {
             const memory = this.conversationMemory?.getMemory(where.botId, where.playerId);
-            const said = sentBeforeItArrived(memory) ? withoutGoAhead(memory?.dmSaid ?? []) : (memory?.dmSaid ?? []);
+            const said = memory?.dmSaid ?? [];
             const latest = said.at(-1) ?? '';
+            // A bare go-ahead sent before the Brick's last line reached them answers nothing they had seen. It is not read as taking up an earlier ask either: that ask had its own reply, which may have started it already
+            if (sentBeforeItArrived(memory) && onlyGoAhead(latest)) return 'no';
             const history = memory?.conversationHistory ?? [];
             const answering = history.map((line) => line.sender).lastIndexOf('person');
             const last = history.slice(0, answering < 0 ? history.length : answering).filter((line) => line.sender !== 'person').at(-1);
@@ -5291,7 +5299,7 @@ ${toolsOffClosing()}`;
         return names;
     }
 
-    private async askOrderCheck(prompt: string, where: { config: AIProviderConfig; ledger: UsageLedger; signal?: AbortSignal }): Promise<OrderAnswer> {
+    private async askOrderCheck(prompt: string, where: { config: AIProviderConfig; ledger: UsageLedger; signal?: AbortSignal; spent?: (used: OrderTokens) => void }): Promise<OrderAnswer> {
         const controller = new AbortController();
         const stop = (): void => controller.abort();
         where.signal?.addEventListener('abort', stop, { once: true });
@@ -5303,6 +5311,7 @@ ${toolsOffClosing()}`;
             if (!provider) return 'unchecked';
             const response = await provider.generate(ORDER_CHECK_SYSTEM, prompt, config, undefined, controller.signal);
             where.ledger.add(priceMetadata(where.config, { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error }, sentAt));
+            where.spent?.({ tokensUsed: response.tokensUsed ?? 0, promptTokens: response.usage?.promptTokens ?? 0, completionTokens: response.usage?.completionTokens ?? 0 });
             return response.error ? 'unchecked' : orderAnswer(response.content ?? '');
         } catch (error) {
             console.warn('[AIService] The order check did not answer:', error instanceof Error ? error.message : error);
@@ -5333,6 +5342,7 @@ ${toolsOffClosing()}`;
             ...(memory?.dmEventId ? { oneJob: true as const } : {}),
             // A tap on “Start a new job” is their order as it stands: the card fixed which job
             ...(memory?.dmEventId && !memory.newJobAsked ? { asked: where.asked ?? (async () => 'unchecked' as const) } : {}),
+            ...(memory?.dmEventId && memory.newJobAsked ? { cardTap: true as const } : {}),
             // The inbound event this reply answers: a start made for it has a key made from it, so the same event delivered again makes no second job
             ...(memory?.dmRoomId && memory.dmEventId ? { inbound: { roomId: memory.dmRoomId, eventId: memory.dmEventId, ...(memory.dmEventTs !== undefined ? { ts: memory.dmEventTs } : {}) } } : {}),
             apps: where.apps,

@@ -135,6 +135,18 @@ describe.skipIf(!REAL_REDIS)('the start key of a computer job, on a real Redis (
         expect(left).toBeLessThanOrEqual(60_000);
     });
 
+    it('keeps cleared words with no file as a server from before reads them, so it can send them; words not cleared stay hidden from it', async () => {
+        const store = new RedisStartKeys(() => client as never);
+        const at = Date.now();
+        const s = scope('cleared-plain');
+        const written = async () => (JSON.parse((await client.get(startKeyNameOf(s))) ?? 'null') as { payload: Record<string, unknown> }).payload;
+        await store.claim(s, { key: 'caller-key-00001', at, payload: { title: 'Visa form' } }, 60_000, LIFE);
+        expect(await written()).toEqual({ askTitle: 'Visa form' });
+        await store.checked(s, 'caller-key-00001');
+        expect(await written()).toEqual({ title: 'Visa form', checked: true });
+        expect((await store.claim(s, { key: 'caller-key-00002', at }, 60_000, LIFE))?.payload).toEqual({ title: 'Visa form', checked: true });
+    });
+
     it('leaves a held entry whose key is of the shape alone, at both ends of it (8 and 64 characters, with _ and -)', async () => {
         const store = new RedisStartKeys(() => client as never);
         const at = Date.now();

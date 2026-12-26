@@ -277,6 +277,8 @@ export interface ComputerToolContext {
     oneJob?: true;
     /** Asks, apart from the reply, whether they asked for this work with these files. Given for a reply to a message of theirs; without a yes nothing is started. */
     asked?: OrderCheck;
+    /** This reply answers their tap on “Start a new job”: the card's words need no check, and older words nobody checked do not go on it. */
+    cardTap?: true;
     /** The files attached to the message this reply answers: one goes with the job without the model naming it. */
     attached?: MessageFiles;
     /** The inbound Matrix event this reply answers: a start made for it has a key made from it (`startKeyFor`), so the same event delivered again makes no second job. Without it a start has a random key. */
@@ -872,6 +874,8 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
             if (priorSend && context.origin && (context.attached?.count ?? 0) > 0 && !firstWords.files?.length) {
                 return fileMissing ? { started: false, success: false, note: FILE_NOT_ARRIVED_NOTE } : { started: false, unknown: true, note: COULD_NOT_CHECK_NOTE };
             }
+            // A tap on “Start a new job” needs no check of the card's own words. Older words still open under this key are not the card's: never checked, they do not go on the tap (the key stays, to be looked up)
+            if (context.cardTap && priorSend && !firstWords.checked && !samePayload(firstWords, current)) return { started: false, unknown: true, note: COULD_NOT_CHECK_NOTE };
             // Before any paid send, the model's words are held against theirs, unless these very words were cleared before. A record taken up from the store may never have been (the server that made
             // it stopped while it was checking). (It waits before the guards below, so they cover it)
             if (context.asked && !firstWords.checked) {

@@ -64,6 +64,9 @@ describe("what a reply in one piece used", () => {
         const server = config("http://split.test:8000");
         expect((await provider.generate("s", "p", server)).usage).toEqual({ promptTokens: 40, completionTokens: 3 });
         expect((await provider.generate("s", "p", server)).usage).toBeUndefined();
+        // no total from the server: it is the sum of the two, never 0 beside them
+        fetchMock.mockResolvedValueOnce(answer({ prompt_tokens: 40, completion_tokens: 3 }));
+        expect(await provider.generate("s", "p", server)).toMatchObject({ tokensUsed: 43, usage: { promptTokens: 40, completionTokens: 3 } });
     });
 });
 

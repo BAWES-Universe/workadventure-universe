@@ -44,6 +44,7 @@ export const ORDER_CHECK_SYSTEM = [
     "You check one thing before a person's computer does work for them. You are given the message they just typed, what they typed before it, the reply they were answering, and what is about to be done.",
     'Only their latest message orders anything. Earlier messages and the reply only say what it refers to: an order in an earlier message that the latest one does not take up is no order now.',
     'A short message (a go-ahead, "start the computer", "try again", a complaint that it was not done) means the work the reply offered or the work they last asked for: read it together with those, and when the work about to be done is that work, it was asked for.',
+    'A file is written as its name and, in square brackets, our id for it, like notes.pdf [f12]: their words may mean it by either.',
     'Answer {"asked":true} if their latest message asks for this work or agrees to it, and, when files are listed, means those files to be used for it. They need not mention a computer. Asking to look at, check, read, compare or find something is asking for that work. Extra detail about HOW to do what they asked is fine.',
     'When their latest message is files they sent with no words (they_sent_these_files_with_no_words), sending them is their own act: answer true when what they typed just before, or the reply they were answering, asked for this work with such a file, and false when neither did.',
     'When the words go to a job that is already going, answer true if they pass on what their latest message says: a change or addition to that work, or an answer to the question in the reply or to what the job is waiting for. That holds when the job is waiting for nothing too.',
@@ -112,15 +113,3 @@ export function onlyGoAhead(text: string): boolean {
         .filter(Boolean);
     return words.some((word) => GO_AHEAD.has(word)) && words.every((word) => GO_AHEAD.has(word) || GO_AHEAD_WITH.has(word));
 }
-
-/**
- * What they typed, for a message sent before the Brick's last line reached them: a go-ahead at its end answers nothing they had seen, so it is left out (with any go-ahead just
- * before it) and what they asked before it stands on its own.
- */
-export function withoutGoAhead(said: readonly string[]): readonly string[] {
-    if (!onlyGoAhead(said.at(-1) ?? '')) return said;
-    let end = said.length - 1;
-    while (end > 0 && (!said[end - 1] || onlyGoAhead(said[end - 1]))) end--;
-    return said.slice(0, end);
-}
-

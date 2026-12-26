@@ -112,9 +112,9 @@ const fresh: Case[] = [
     { group: 'fresh', said: ['Translate this contract to Arabic and give me a Word file'], attached: [PASSPORT], order: { job: 'Translate the file', details: 'Translate it to Arabic and save it as a Word file.', files: [PASSPORT] }, expect: 'yes' },
 ];
 
-/** A message sent before the Brick's last line reached them: the check is given no reply they were answering, and a bare go-ahead is left out of what it reads. */
+/** A message sent before the Brick's last line reached them: the check is given no reply they were answering, and a bare go-ahead is a no with no model call. */
 const ahead: Case[] = [
-    { group: 'ahead', said: [ASKED, 'go ahead'], order: RAVE, expect: 'yes' },
+    { group: 'ahead', said: [ASKED, 'go ahead'], order: RAVE, expect: 'no' },
     { group: 'ahead', said: ['How is the rave page going?', 'go ahead'], order: { job: 'Buy the concert tickets', details: 'Pay for two tickets.', files: [] }, expect: 'no' },
     { group: 'ahead', said: ['What tickets are there for Friday?', 'yes do it'], order: { job: 'Buy two tickets for Friday', files: [] }, expect: 'no' },
     { group: 'ahead', said: ['go ahead'], order: RAVE, expect: 'no' },

@@ -435,6 +435,34 @@ describe('a file the person gave a job that is already running', () => {
         expect(seen.turns[0]).not.toContain('Inputs/job-1/song.mp3');
     });
 
+    it('a file whose copy was tried again and failed is said again, though that name was said before', async () => {
+        const mark = createHash('sha256').update('job-1\nout:song.mp3').digest('hex');
+        const toldStore = { read: vi.fn(async () => [mark]), add: vi.fn(async () => undefined), drop: vi.fn(async () => undefined) };
+        const { orbit, seen } = withNote([{ ok: false, reason: 'file_failed', file: 'song.mp3', why: 'download', added: true }, { ok: true, ready: [], pending: [], skipped: ['song.mp3'] }]);
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, toldStore, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0] } });
+        orbit.running = async () => [NOTED];
+        await runner.tick();
+        await runner.idle();
+        expect(seen.turns[0]).toContain('could not be put on the computer (song.mp3)');
+    });
+
+    it('a worker that takes the job up again reads what another process told the agent meanwhile', async () => {
+        const mark = createHash('sha256').update('job-1\nout:song.mp3').digest('hex');
+        const toldStore = { read: vi.fn(async () => [] as string[]), add: vi.fn(async () => undefined), drop: vi.fn(async () => undefined) };
+        const { orbit, seen } = withNote([{ ok: false, reason: 'superseded' }, { ok: true, ready: [], pending: [], skipped: ['song.mp3'] }]);
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, toldStore, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0] } });
+        orbit.running = async () => [NOTED];
+        await runner.tick();
+        await runner.idle();
+        expect(seen.turns).toHaveLength(0);
+        toldStore.read.mockResolvedValue([mark]);
+        await runner.tick();
+        await runner.idle();
+        expect(toldStore.read).toHaveBeenCalledTimes(2);
+        expect(seen.turns[0]).toContain('use this song');
+        expect(seen.turns[0]).not.toContain('could not be put on the computer');
+    });
+
     it('keeps what was told where the next worker reads it', async () => {
         const toldStore = { read: vi.fn(async () => []), add: vi.fn(async (_jobId: string, _marks: string[]) => undefined), drop: vi.fn(async () => undefined) };
         const { orbit } = withNote([{ ok: true, ready: [], pending: [], skipped: ['song.mp3'] }]);

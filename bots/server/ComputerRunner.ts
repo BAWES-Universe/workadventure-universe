@@ -954,13 +954,16 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         // Added files this look is done with (no link could be made, or the ask with its link did not copy it): not tried again for the next batch, and named whatever ends the look
         const setAside = new Map<string, string>();
         await readTold(job.jobId);
+        // Added files whose copy was tried in this look and did not work: said again even when that name was said before (they gave it again)
+        const failedNow = new Set<string>();
         // A file the agent was already told is not on the computer is not said again (the line about a file nobody could name is said every time: it may be another one)
-        const untold = (): string[] => [...notCopied].filter((name) => name === UNNAMED_FILE || !heard(job.jobId, `out:${name}`));
+        const untold = (): string[] => [...notCopied].filter((name) => name === UNNAMED_FILE || failedNow.has(name) || !heard(job.jobId, `out:${name}`));
         // Orbit sets an added file that failed aside, so asking again is about what is left. Bounded: the same answer for ever must not keep a job waiting
         for (let round = 0; ; round++) {
-            const got = await bringOnce(job, epoch, signal, mode, setAside);
+            const got = await bringOnce(job, epoch, signal, mode, setAside, failedNow);
             for (const name of setAside.values()) notCopied.add(name);
             if (got.kind === 'left_out') {
+                failedNow.add(got.file);
                 notCopied.add(got.file);
                 if (round < BRING_ROUNDS_MAX) continue;
                 return { kind: 'ready', copies: [], notCopied: untold() };
@@ -986,6 +989,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         signal: AbortSignal,
         mode: 'start' | 'check' | 'added',
         setAside: Map<string, string>,
+        failedNow: Set<string>,
     ): Promise<{ kind: 'ready'; copies: JobCopy[]; notCopied: string[]; skipped: string[] } | { kind: 'more'; copies: JobCopy[]; notCopied: string[]; skipped: string[]; untried: string[] } | { kind: 'left_out'; file: string } | { kind: 'look' | 'stopped' | 'superseded' } | { kind: 'failed'; why: string }> {
         const held = epoch === undefined ? {} : { epoch };
         const named = job.files?.[0] ?? 'the file';
@@ -1080,7 +1084,10 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         const running = underWay(done);
         const original = unfinished.find((one) => !one.added)?.name ?? running.original;
         if (original !== undefined) return failed(original, 'machine');
-        for (const one of unfinished) setAside.set(one.id, one.name);
+        for (const one of unfinished) {
+            setAside.set(one.id, one.name);
+            failedNow.add(one.name);
+        }
         const untried = done.pending.filter((one) => !(one.id in links) && !setAside.has(one.id)).map((one) => one.name);
         const answered = { copies: done.ready, notCopied: [...left, ...unfinished.map((one) => one.name), ...running.added], skipped: done.skipped ?? [] };
         return untried.length > 0 ? { kind: 'more', ...answered, untried } : { kind: 'ready', ...answered };
@@ -1660,6 +1667,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
     }
 
     async function work(job: RunnableJob, signal: AbortSignal): Promise<void> {
+        // Another process may have worked this job since this one did: what it told the agent is read again
+        toldRead.delete(job.jobId);
         // This run of the job's work: turns are numbered from 1 in each run, and a run begins again when the bot server restarts and takes the job up
         // (or when the job is taken up again in this process), so the rows of the calls and the finish name the run along with the turns
         const run = (deps.runId ?? newRunId)();

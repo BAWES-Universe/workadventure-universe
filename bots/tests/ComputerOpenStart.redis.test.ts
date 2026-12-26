@@ -491,8 +491,9 @@ describe.skipIf(!REAL_REDIS)('one open start per Brick and person, on a real Red
             orbit.onGet = 'none';
             const server = process_(orbit, who);
             await askWith(server, SAID);
-            expect(await held(who)).toMatchObject({ key: orbit.posts[0].key, payload: { askTitle: 'Fill in my visa form', brief: 'Use the passport number from my notes', writes: false, plan: { app: 'Gmail', steps: 12 } } });
-            expect(Object.keys((await held(who))!.payload!).sort()).toEqual(['askTitle', 'brief', 'checked', 'plan', 'writes']);
+            expect(await held(who)).toMatchObject({ key: orbit.posts[0].key, payload: { title: 'Fill in my visa form', brief: 'Use the passport number from my notes', writes: false, plan: { app: 'Gmail', steps: 12 } } });
+            // cleared words with no file are kept as a server from before reads them
+            expect(Object.keys((await held(who))!.payload!).sort()).toEqual(['brief', 'checked', 'plan', 'title', 'writes']);
             // the record's life is the safety life, and it goes when the outcome is final
             expect(await client.pTTL(startKeyNameOf(`${who.botId}|${who.userId}`))).toBeLessThanOrEqual(OPEN_START_KEEP_MS);
         });
