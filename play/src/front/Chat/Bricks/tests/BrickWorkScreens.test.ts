@@ -1,0 +1,276 @@
+import { tick } from "svelte";
+import { get, readable } from "svelte/store";
+import type { Writable } from "svelte/store";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * The job card, "Needs you" and "Working now", the "Worked with" link and the record (game #2277). Orbit is a stand-in
+ * whose answers each test controls.
+ */
+vi.hoisted(() => {
+    // The stores read the game's settings as they load
+    (window as unknown as { env: Record<string, unknown> }).env = {};
+});
+const game = vi.hoisted(() => ({
+    getMyBrickWork: vi.fn<() => Promise<unknown>>(),
+    getBrickWorkRecord: vi.fn<(id: string) => Promise<unknown>>(),
+    stopBrickWork: vi.fn<(id: string) => Promise<unknown>>(),
+    warn: vi.fn<(message: string) => void>(),
+    openModal: vi.fn<(component: unknown, props: unknown) => void>(),
+    openBrickChat: vi.fn<(brickId: string) => Promise<unknown>>(),
+}));
+// eslint-disable-next-line svelte/no-svelte-internal
+vi.mock("svelte", async () => await import("svelte/internal"));
+vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
+vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
+vi.mock("../../../Stores/MenuStore", async () => {
+    const store = await import("svelte/store");
+    return { userIsConnected: store.writable(true) };
+});
+vi.mock("../../Stores/ChatStore", async () => {
+    const store = await import("svelte/store");
+    return { bricksPageOpenStore: store.writable(true) };
+});
+vi.mock("../../../Enum/ComputedConst", () => ({ ABSOLUTE_PUSHER_URL: "http://pusher.test/" }));
+// A WOKA is drawn on a canvas, which this test environment has none of
+vi.mock("../../Stores/StoredWokaStore", async () => {
+    const store = await import("svelte/store");
+    return { storedWokaStore: () => store.readable<string | undefined>(undefined) };
+});
+vi.mock(
+    "../../../Components/Woka/WokaImage.svelte",
+    async () => await import("../../../external-modules/bots/components/testStub.svelte")
+);
+vi.mock("../../../Connection/LocalUserStore", () => ({
+    localUserStore: new Proxy({}, { get: () => () => undefined }),
+}));
+vi.mock("../../../external-modules/bots/stores/BotWokaCatalogStore", async () => {
+    const store = await import("svelte/store");
+    return { botWokaCatalogStore: store.readable(null), ensureBotWokaCatalog: () => Promise.resolve() };
+});
+vi.mock("../BrickChat", () => ({ openBrickChat: game.openBrickChat }));
+vi.mock("../MyBricksStore", async () => {
+    const store = await import("svelte/store");
+    return {
+        myBricksStore: store.readable([
+            { id: "mock", name: "Mock Brick", characterTextureId: "brick-orange" },
+            { id: "build", name: "Build Brick", characterTextureId: "brick-green" },
+        ]),
+    };
+});
+vi.mock("svelte-modals", () => ({ openModal: game.openModal, closeModal: vi.fn() }));
+
+import { loadLocale } from "../../../../i18n/i18n-util.sync";
+import { setLocale } from "../../../../i18n/i18n-svelte";
+import { bricksPageOpenStore } from "../../Stores/ChatStore";
+import { userIsConnected } from "../../../Stores/MenuStore";
+import BricksNow from "../BricksNow.svelte";
+import BrickWorkCard from "../BrickWorkCard.svelte";
+import BrickWorkedWith from "../BrickWorkedWith.svelte";
+import BrickWorkRecordSheet from "../BrickWorkRecordSheet.svelte";
+import { BRICK_WORK_POLL_MS } from "../BrickWorkStore";
+import { addNeedsYou, needsYouStore } from "../NeedsYou";
+
+const connected = userIsConnected as unknown as Writable<boolean>;
+const job = (status: string, more: Record<string, unknown> = {}) => ({
+    id: "job-1",
+    fromId: "mock",
+    toId: "build",
+    toName: "Build Brick",
+    ask: "Review the settings page.",
+    status,
+    reason: null,
+    createdAt: "2026-12-22T10:00:00.000Z",
+    ...more,
+});
+
+type Piece = { $destroy: () => void };
+const pieces: Piece[] = [];
+function show<P extends Record<string, unknown>>(
+    Component: new (options: { target: HTMLElement; props: P }) => Piece,
+    props: P
+): HTMLElement {
+    const target = document.createElement("div");
+    document.body.appendChild(target);
+    pieces.push(new Component({ target, props }));
+    return target;
+}
+/** Lets the stand-in's answers and the screen's update through. */
+async function settle(ms = 0) {
+    await vi.advanceTimersByTimeAsync(ms);
+    await tick();
+}
+const one = (target: HTMLElement, testid: string) => target.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
+
+beforeAll(() => {
+    loadLocale("en-US");
+    setLocale("en-US");
+});
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    game.openBrickChat.mockResolvedValue(undefined);
+    game.getMyBrickWork.mockResolvedValue({ cards: [] });
+    connected.set(true);
+});
+
+afterEach(() => {
+    pieces.splice(0).forEach((piece) => piece.$destroy());
+    document.body.innerHTML = "";
+    // Forgets every job read
+    connected.set(false);
+    vi.useRealTimers();
+});
+
+describe("the job card", () => {
+    it("shows who is working, with Stop, and reads again until the job ends", async () => {
+        game.getBrickWorkRecord
+            .mockResolvedValueOnce({ record: job("claimed") })
+            .mockResolvedValue({ record: job("answered", { answer: "Looks good." }) });
+        const card = show(BrickWorkCard, { workId: "job-1" });
+        await settle();
+        expect(one(card, "brickWorkCard")?.textContent).toContain("Review the settings page.");
+        expect(card.textContent).toContain("Build Brick");
+        expect(one(card, "brickWorkState")?.textContent).toBe("Working");
+        expect(one(card, "brickWorkStop")).not.toBeNull();
+
+        await settle(BRICK_WORK_POLL_MS);
+        expect(one(card, "brickWorkState")?.textContent).toBe("Done");
+        expect(one(card, "brickWorkStop")).toBeNull();
+
+        await settle(BRICK_WORK_POLL_MS * 5);
+        expect(game.getBrickWorkRecord).toHaveBeenCalledTimes(2);
+    });
+
+    it("draws nothing when Orbit has no record, and does not keep asking", async () => {
+        game.getBrickWorkRecord.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+        const card = show(BrickWorkCard, { workId: "job-1" });
+        await settle(BRICK_WORK_POLL_MS * 5);
+        expect(one(card, "brickWorkCard")).toBeNull();
+        expect(game.getBrickWorkRecord).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps what it showed when Orbit does not answer, and asks again", async () => {
+        game.getBrickWorkRecord
+            .mockResolvedValueOnce({ record: job("claimed") })
+            .mockRejectedValue(new Error("Orbit did not answer in time"));
+        const card = show(BrickWorkCard, { workId: "job-1" });
+        await settle(BRICK_WORK_POLL_MS * 4);
+        expect(one(card, "brickWorkState")?.textContent).toBe("Working");
+        expect(game.getBrickWorkRecord.mock.calls.length).toBeGreaterThan(1);
+    });
+
+    it("stops the job and shows how it stands", async () => {
+        game.getBrickWorkRecord
+            .mockResolvedValueOnce({ record: job("claimed") })
+            .mockResolvedValue({ record: job("stopped", { reason: "stopped", effects: ["done"] }) });
+        game.stopBrickWork.mockResolvedValue({ status: "stopped" });
+        const card = show(BrickWorkCard, { workId: "job-1" });
+        await settle();
+        one(card, "brickWorkStop")?.click();
+        await settle();
+        expect(game.stopBrickWork).toHaveBeenCalledWith("job-1");
+        expect(one(card, "brickWorkState")?.textContent).toBe("Stopped");
+        // Stop does not undo an App step that ran, and the card says it
+        expect(card.textContent).toContain("The approved App step already ran.");
+        expect(game.warn).not.toHaveBeenCalled();
+    });
+
+    it("says when Stop did not go through", async () => {
+        game.getBrickWorkRecord.mockResolvedValue({ record: job("claimed") });
+        game.stopBrickWork.mockRejectedValue(new Error("offline"));
+        const card = show(BrickWorkCard, { workId: "job-1" });
+        await settle();
+        one(card, "brickWorkStop")?.click();
+        await settle();
+        expect(game.warn).toHaveBeenCalledWith("Couldn't stop it. Try again.");
+        expect(one(card, "brickWorkState")?.textContent).toBe("Working");
+    });
+
+    it("says why a job ended without an answer", async () => {
+        game.getBrickWorkRecord.mockResolvedValue({ record: job("ended", { reason: "provider_down" }) });
+        const card = show(BrickWorkCard, { workId: "job-1" });
+        await settle();
+        expect(one(card, "brickWorkState")?.textContent).toBe("Couldn't finish");
+        expect(card.textContent).toContain("Couldn't reach its AI");
+    });
+});
+
+describe("the Bricks page's Needs you and Working now", () => {
+    it("shows neither while nothing is open", async () => {
+        const page = show(BricksNow, {});
+        await settle();
+        expect(one(page, "bricksNeedsYou")).toBeNull();
+        expect(one(page, "bricksWorking")).toBeNull();
+    });
+
+    it("puts a job waiting for an OK under Needs you, and the others under Working now with Stop", async () => {
+        game.getMyBrickWork.mockResolvedValue({
+            cards: [job("waiting"), job("claimed", { id: "job-2", ask: "Plan the menu." })],
+        });
+        const page = show(BricksNow, {});
+        await settle();
+        expect(one(page, "bricksNeedsYouRow")?.textContent).toContain("Build Brick needs your OK");
+        expect(one(page, "bricksWorkingRow")?.textContent).toContain("Plan the menu.");
+
+        one(page, "bricksNeedsYouOpen")?.click();
+        expect(game.openBrickChat).toHaveBeenCalledTimes(1);
+        expect(game.openBrickChat).toHaveBeenCalledWith("mock");
+        expect(get(bricksPageOpenStore)).toBe(false);
+
+        game.openBrickChat.mockClear();
+        game.stopBrickWork.mockResolvedValue({ status: "stopped" });
+        game.getMyBrickWork.mockResolvedValue({ cards: [] });
+        one(page, "bricksWorkingStop")?.click();
+        await settle();
+        expect(game.stopBrickWork).toHaveBeenCalledWith("job-2");
+        // Stop on a row is not a tap on the row
+        expect(game.openBrickChat).not.toHaveBeenCalled();
+        expect(one(page, "bricksWorking")).toBeNull();
+    });
+
+    it("takes another feature's rows, and drops them when it lets go", async () => {
+        const open = vi.fn();
+        const page = show(BricksNow, {});
+        const remove = addNeedsYou(
+            readable([{ key: "meet:1", title: "Adam would like to meet you", picture: { src: undefined }, open }])
+        );
+        await settle();
+        one(page, "bricksNeedsYouRow")?.click();
+        expect(open).toHaveBeenCalled();
+        remove();
+        await settle();
+        expect(one(page, "bricksNeedsYou")).toBeNull();
+        expect(get(needsYouStore)).toEqual([]);
+    });
+});
+
+describe("Worked with and the record", () => {
+    it("links to what was said", async () => {
+        game.getBrickWorkRecord.mockResolvedValue({
+            record: job("answered", { answer: "Looks good.", endedAt: "2026-12-22T10:02:00.000Z" }),
+        });
+        const link = show(BrickWorkedWith, { workId: "job-1" });
+        await settle();
+        expect(one(link, "brickWorkedWith")?.textContent).toBe("Worked with Build Brick");
+        one(link, "brickWorkedWith")?.click();
+        expect(game.openModal).toHaveBeenCalledWith(BrickWorkRecordSheet, { workId: "job-1" });
+
+        const sheet = show(BrickWorkRecordSheet, { workId: "job-1", isOpen: true });
+        await settle();
+        const text = one(sheet, "brickWorkRecord")?.textContent ?? "";
+        expect(text).toContain("What was said");
+        expect(text).toContain("Only you see this");
+        expect(text).toContain("Mock Brick to Build Brick");
+        expect(text).toContain("Build Brick to Mock Brick");
+        expect(text).toContain("Looks good.");
+    });
+
+    it("shows no link for a job with no record", async () => {
+        game.getBrickWorkRecord.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+        const link = show(BrickWorkedWith, { workId: "job-1" });
+        await settle();
+        expect(one(link, "brickWorkedWith")).toBeNull();
+    });
+});

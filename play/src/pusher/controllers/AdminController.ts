@@ -35,6 +35,41 @@ export class AdminController extends BaseHttpController {
         this.dispatchGlobalEvent();
         this.dispatchExternalModuleEvent();
         this.banKickUser();
+        this.friendsChanged();
+    }
+
+    /**
+     * @openapi
+     * /friends/changed:
+     *   post:
+     *     description: Tells the players named to load their friends list again, after it changed outside the game.
+     *     tags:
+     *      - Admin endpoint
+     *     parameters:
+     *      - name: "authorization"
+     *        in: "header"
+     *        required: true
+     *        type: "string"
+     *        description: The token to be allowed to access this API (in ADMIN_API_TOKEN environment variable)
+     *      - name: "userUuids"
+     *        in: "body"
+     *        required: true
+     *        type: "array"
+     *        description: Up to 10 user uuids
+     *     responses:
+     *       200:
+     *         description: Will always return "ok".
+     */
+    friendsChanged(): void {
+        this.app.post("/friends/changed", [adminToken], (req: Request, res: Response) => {
+            const userUuids = z.object({ userUuids: z.array(z.string().min(1)).min(1).max(10) }).safeParse(req.body);
+            if (!userUuids.success) {
+                res.status(400).send("userUuids must be a list of 1 to 10 uuids");
+                return;
+            }
+            socketManager.tellFriendsChanged(userUuids.data.userUuids);
+            res.send("ok");
+        });
     }
 
     /**
