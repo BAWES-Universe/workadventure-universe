@@ -59,4 +59,25 @@ describe('MemoryStorage: the number each save goes out under', () => {
         await one.saveMemory('bot-1', memory());
         expect(sent[1]).toBeLessThan(NOW + 10 * 60 * 1000);
     });
+
+    const row = (more: Record<string, unknown>) => (body: { memories: Array<{ userUuid: string; memories: { revision: number } }> }) => ({
+        status: 'saved',
+        rows: [{ userUuid: body.memories[0].userUuid, revision: body.memories[0].memories.revision, ...more }],
+    });
+    const answering = (make: (body: never) => Record<string, unknown>) => vi.mocked(axios.post).mockImplementation(async (_url, body) => ({ status: 200, data: make(body as never) }));
+
+    it.each([
+        ['wrote it', row({ committed: true }), true, 0],
+        ['holds a copy it does not come after', row({ committed: false, stored: NOW + 1 }), false, 1],
+        ['did not write it and names no other copy', row({ committed: false }), false, 0],
+        ['says nothing about this person', () => ({ status: 'saved', rows: [] }), false, 0],
+        ['answers for an earlier save of theirs only', () => ({ status: 'saved', rows: [{ userUuid: 'anna', revision: 1, committed: true }] }), false, 0],
+        ['has deleted the Brick for good', () => ({ status: 'saved', gone: true }), true, 0],
+        ['is from before the numbers', () => ({ status: 'saved' }), true, 0],
+    ])('counts a save as taken by what Orbit answers for it: Orbit %s', async (_name, make, taken, refusals) => {
+        answering(make);
+        const refused = vi.fn();
+        expect(await storage().saveMemory('bot-1', memory(), 'periodic', undefined, refused)).toBe(taken);
+        expect(refused).toHaveBeenCalledTimes(refusals);
+    });
 });

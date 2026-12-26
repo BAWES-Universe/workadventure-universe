@@ -135,9 +135,10 @@ export class MemoryStorage {
      * Save memories for a bot
      * @param saveType - "immediate" for emotion-only updates, "periodic" for full memory saves
      * @param stands - asked before every try: false once what is being saved was forgotten, and it is not sent
+     * @param onRefused - called when Orbit holds a copy this one does not come after: it is read before this is sent again
      * @returns true only when Orbit took the save
      */
-    async saveMemories(botId: string, memories: BotPlayerMemory[], saveType: 'immediate' | 'periodic' = 'periodic', stands?: () => boolean): Promise<boolean> {
+    async saveMemories(botId: string, memories: BotPlayerMemory[], saveType: 'immediate' | 'periodic' = 'periodic', stands?: () => boolean, onRefused?: () => void): Promise<boolean> {
         if (!this.isConfigured() || memories.length === 0) {
             return false;
         }
@@ -192,10 +193,20 @@ export class MemoryStorage {
                 // Only Orbit's own answer counts: a proxy's page with a 200 stored nothing
                 if (response?.data?.status !== 'saved') throw new Error(`Not an answer to a save (status ${response?.status})`);
                 // A person Orbit holds a newer copy of was not written: their next save goes out above its number
-                if (Array.isArray(response.data.rows)) for (const row of response.data.rows) sawRevision(row?.stored);
+                const rows: Array<{ userUuid?: string; revision?: number; committed?: boolean; stored?: number }> | undefined = Array.isArray(response.data.rows) ? response.data.rows : undefined;
+                for (const row of rows ?? []) sawRevision(row?.stored);
                 this.applyForgetNotice(botId, response.data.forget);
                 this.applyItemForgets(botId, response.data.forgetItems);
-                return true;
+                // An Orbit from before the numbers lists none; a Brick deleted for good keeps nothing by design
+                if (!rows || response.data.gone === true) return true;
+                // "saved" also answers a save Orbit did not write: each is taken only when its own row says so
+                let taken = true;
+                for (const sent of serializedMemories) {
+                    const row = rows.find((one) => one?.userUuid === sent.userUuid && one?.revision === sent.memories.revision);
+                    if (row?.committed !== true) taken = false;
+                    if (row?.committed === false && typeof row.stored === 'number') onRefused?.();
+                }
+                return taken;
             } catch (error: any) {
                 retries++;
                 if (retries >= this.maxRetries) {
@@ -364,8 +375,8 @@ export class MemoryStorage {
      * Save a single memory update (for immediate persistence)
      * @param saveType - "immediate" for emotion-only updates, "periodic" for full memory saves
      */
-    async saveMemory(botId: string, memory: BotPlayerMemory, saveType: 'immediate' | 'periodic' = 'periodic', stands?: () => boolean): Promise<boolean> {
-        return this.saveMemories(botId, [memory], saveType, stands);
+    async saveMemory(botId: string, memory: BotPlayerMemory, saveType: 'immediate' | 'periodic' = 'periodic', stands?: () => boolean, onRefused?: () => void): Promise<boolean> {
+        return this.saveMemories(botId, [memory], saveType, stands, onRefused);
     }
 
     /**

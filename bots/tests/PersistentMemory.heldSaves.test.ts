@@ -399,6 +399,94 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(hash.size).toBe(1);
     });
 
+    /** Orbit holding a copy that the next save does not come after: it refuses it, as `saveMemory` tells. */
+    function refusing(memory: PersistentMemory, orbit: { refuses: boolean }) {
+        vi.mocked(memory.getMemoryStorage().saveMemory).mockImplementation(async (_bot, one, _type, _stands, onRefused) => {
+            if (orbit.refuses) {
+                onRefused?.();
+                return false;
+            }
+            taken.push(structuredClone(one));
+            return true;
+        });
+    }
+
+    /** What a bot server that could not send leaves in the store, and the copy of the same person another one saved since. */
+    async function leftAndSavedSince(saves: HeldSaves): Promise<BotPlayerMemory> {
+        const first = server({ away: true });
+        vi.mocked(first.getMemoryStorage().loadMemories).mockResolvedValueOnce([]);
+        await first.loadMemories(BOT);
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        await annaSays(server({ away: false }), 'I like jazz');
+        const since = taken.at(-1)!;
+        taken = [];
+        // Older by its time of change than what was left, so only the refusal says it holds something else
+        return { ...since, lastUpdated: 1 };
+    }
+
+    it('keeps a save Orbit refused, reads what Orbit holds, and sends both', async () => {
+        const { hash, saves } = store();
+        const since = await leftAndSavedSince(saves);
+        const orbit = { refuses: true };
+        const next = server({ away: false, holds: () => [structuredClone(since)] });
+        refusing(next, orbit);
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken).toEqual([]);
+        expect(hash.size).toBe(1);
+
+        orbit.refuses = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(lines(taken.at(-1))).toEqual(expect.arrayContaining(['I like green tea', 'I like jazz']));
+        expect(taken.at(-1)?.personalInfo.preferences).toEqual(expect.arrayContaining(['green tea', 'jazz']));
+        expect(hash.size).toBe(0);
+    });
+
+    it('still reads before it sends when the server stops between the refusal and the next try', async () => {
+        const { hash, saves } = store();
+        const since = await leftAndSavedSince(saves);
+        const next = server({ away: false, holds: () => [structuredClone(since)] });
+        refusing(next, { refuses: true });
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        await stop(next, saves);
+        expect(hash.size).toBe(1);
+        expect([...hash.values()][0]).toContain('"behind":true');
+
+        await server({ away: false, holds: () => [structuredClone(since)] }).takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(lines(taken.at(-1))).toEqual(expect.arrayContaining(['I like green tea', 'I like jazz']));
+        expect(hash.size).toBe(0);
+    });
+
+    it('sends nothing over a copy it was refused for and cannot read', async () => {
+        const { hash, saves } = store();
+        await leftAndSavedSince(saves);
+        const orbit = { refuses: true };
+        const next = server({ away: false });
+        refusing(next, orbit);
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        orbit.refuses = false;
+        vi.mocked(next.getMemoryStorage().loadMemories).mockRejectedValue(new Error('Orbit is away'));
+        await vi.advanceTimersByTimeAsync(62_000);
+        expect(taken).toEqual([]);
+        expect(hash.size).toBe(1);
+    });
+
+    it('leaves a copy that replaced the one it read, once its own is taken', async () => {
+        const { hash, saves } = store();
+        const since = await leftAndSavedSince(saves);
+        const next = server({ away: false, holds: () => [structuredClone(since)] });
+        await next.takeFromLastServer(saves);
+        const [field, raw] = [...hash][0];
+        hash.set(field, `${raw} `);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken.length).toBeGreaterThan(0);
+        expect(hash.size).toBe(1);
+    });
+
     it('still sends a person Orbit never had', async () => {
         const { saves } = store();
         const first = server({ away: true });

@@ -18,6 +18,8 @@ export interface HeldSave {
     late: boolean;
     /** Orbit had them when this was kept: if it has not when this is read back, they were forgotten in between. */
     known: boolean;
+    /** Orbit refused it for a copy it does not come after: that one goes under it before it is sent. */
+    behind?: boolean;
     memory: BotPlayerMemory;
 }
 
