@@ -610,13 +610,15 @@ export interface WebsiteDelivery {
     text: string;
     transactionId: string;
     files: { id: string; name: string; type: string }[];
+    /** Which send of this request this is, as Orbit named it: said back with what became of it. */
+    attempt: string;
 }
 export type WebsiteHandoffClaim =
     | { handoff: { state: 'received' | 'refused' | 'pending' } | { state: 'deliver'; delivery: WebsiteDelivery } }
     | WebsiteRefused;
 export interface WebsiteOutbox {
     handoffs: WebsiteDelivery[];
-    told: { botId: string; matrixUserId: string; text: string; transactionId: string }[];
+    told: { botId: string; requestId: string; matrixUserId: string; text: string; transactionId: string }[];
 }
 
 /** What Orbit serves the bot server to run the Brick for guests in one room (game #1997). Universe AI's own credentials. */
@@ -1841,7 +1843,7 @@ export class AdminApiService {
         return { handoff: answer.data as Extract<WebsiteHandoffClaim, { handoff: unknown }>['handoff'] };
     }
 
-    async reportWebsiteDelivery(requestId: string, result: { outcome: 'sent' | 'refused' | 'unsure'; eventId?: string }): Promise<void> {
+    async reportWebsiteDelivery(requestId: string, result: { outcome: 'sent' | 'refused' | 'unsure'; attempt: string; eventId?: string }): Promise<void> {
         await this.brickCall('put', `api/website-brick/handoffs/${encodeURIComponent(requestId)}`, result);
     }
 
@@ -1868,8 +1870,8 @@ export class AdminApiService {
         }
     }
 
-    async keepWebsiteOwnerTold(botId: string): Promise<void> {
-        await this.brickCall('post', 'api/website-brick/outbox', { botId });
+    async keepWebsiteOwnerTold(botId: string, requestId: string): Promise<void> {
+        await this.brickCall('post', 'api/website-brick/outbox', { botId, requestId });
     }
 
     /**

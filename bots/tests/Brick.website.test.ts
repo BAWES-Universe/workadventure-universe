@@ -40,7 +40,7 @@ const CLAIMED: WebsiteTurnClaimed = {
         limits: { replyTokens: 900, messages: 4, readChars: 500, waitSeconds: 7 },
     } as WebsiteTurnClaimed['credentials'],
 };
-const DELIVERY: WebsiteDelivery = { requestId: 'req-00000001', botId: 'brick-1', matrixUserId: '@owner:test', text: 'A visitor asked for a person.', transactionId: 'website-handoff:req-00000001', files: [] };
+const DELIVERY: WebsiteDelivery = { requestId: 'req-00000001', botId: 'brick-1', matrixUserId: '@owner:test', text: 'A visitor asked for a person.', transactionId: 'website-handoff:req-00000001', attempt: '2026-12-26T10:00:00.000Z', files: [] };
 
 function make(options: { claim?: WebsiteClaim; handoff?: WebsiteHandoffClaim; say?: WebsiteSay | null; answer?: string; error?: string; store?: () => WebsiteKept | null; storeExpected?: () => boolean } = {}) {
     const order: string[] = [];
@@ -51,7 +51,7 @@ function make(options: { claim?: WebsiteClaim; handoff?: WebsiteHandoffClaim; sa
         askWebsitePerson: vi.fn(async () => options.handoff ?? ({ handoff: { state: 'deliver', delivery: DELIVERY } } as WebsiteHandoffClaim)),
         reportWebsiteDelivery: vi.fn(async (..._args: unknown[]) => undefined),
         websiteFile: vi.fn(async (): Promise<Buffer | null> => Buffer.from('report')),
-        websiteOutbox: vi.fn(async () => ({ handoffs: [DELIVERY], told: [{ botId: 'brick-1', matrixUserId: '@owner:test', text: 'More replies were added.', transactionId: 'website-more:1' }] })),
+        websiteOutbox: vi.fn(async () => ({ handoffs: [DELIVERY], told: [{ botId: 'brick-1', requestId: '1', matrixUserId: '@owner:test', text: 'More replies were added.', transactionId: 'website-more:1' }] })),
         keepWebsiteOwnerTold: vi.fn(async () => undefined),
     };
     const generate = vi.fn(async (..._args: unknown[]) => (order.push('model'), { content: options.answer ?? 'Yes, two.', tokensUsed: 120, latency: 5, usage: { promptTokens: 100, completionTokens: 20 }, ...(options.error ? { error: options.error } : {}) }));
@@ -290,6 +290,12 @@ describe('What Orbit did not take is sent again', () => {
         expect(generate).toHaveBeenCalledTimes(1);
     });
 
+    it('names the usage report after the attempt', async () => {
+        const { service, admin } = make({ claim: { claim: { ...CLAIMED, attempt: 'a1' } } });
+        await service.reply(ask());
+        expect(admin.trackAIUsage).toHaveBeenCalledWith(expect.objectContaining({ eventId: 'web:a1' }));
+    });
+
     it('closes each attempt by its own name, and one that keeps failing does not hold the others back', async () => {
         const { service, admin } = make();
         admin.websiteOutbox.mockResolvedValue({ handoffs: [], told: [] });
@@ -445,7 +451,7 @@ describe('Talk to a person', () => {
         const { service, admin, say } = make();
         expect(await service.handoff(person())).toEqual({ status: 200, body: { state: 'received' } });
         expect(say).toHaveBeenCalledWith('brick-1', '@owner:test', DELIVERY.text, DELIVERY.transactionId, { files: [] });
-        expect(admin.reportWebsiteDelivery).toHaveBeenCalledWith('req-00000001', { outcome: 'sent', eventId: '$1' });
+        expect(admin.reportWebsiteDelivery).toHaveBeenCalledWith('req-00000001', { outcome: 'sent', attempt: DELIVERY.attempt, eventId: '$1' });
     });
 
     it.each([
@@ -470,8 +476,8 @@ describe('Talk to a person', () => {
         const { service, admin, say } = make();
         await service.tick();
         expect(say).toHaveBeenCalledTimes(2);
-        expect(admin.reportWebsiteDelivery).toHaveBeenCalledWith('req-00000001', { outcome: 'sent', eventId: '$1' });
-        expect(admin.keepWebsiteOwnerTold).toHaveBeenCalledWith('brick-1');
+        expect(admin.reportWebsiteDelivery).toHaveBeenCalledWith('req-00000001', { outcome: 'sent', attempt: DELIVERY.attempt, eventId: '$1' });
+        expect(admin.keepWebsiteOwnerTold).toHaveBeenCalledWith('brick-1', '1');
     });
 });
 

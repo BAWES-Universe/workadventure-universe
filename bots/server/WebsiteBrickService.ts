@@ -366,7 +366,8 @@ export class WebsiteBrickService {
         if (!provider.isReady()) throw new Error(AI_FAILED);
         // The owner pays, from their allowance or their own key, so the usage of every call is theirs, answered or not.
         // Told before the turn is closed, so the next claim already sees it.
-        const eventId = `web:${randomUUID()}`;
+        // Named after the attempt, so Orbit can tell a closed reply whose usage it has from one whose report is still on its way
+        const eventId = `web:${claim.attempt ?? randomUUID()}`;
         const reportOf = (
             used: { tokensUsed: number; latency: number; failed: boolean },
             metadata: Parameters<typeof priceMetadata>[1]
@@ -502,7 +503,7 @@ export class WebsiteBrickService {
             } else outcome = spoke.reason === 'unsure' ? 'unsure' : 'refused';
         }
         try {
-            await this.admin.reportWebsiteDelivery(delivery.requestId, { outcome, ...(eventId ? { eventId } : {}) });
+            await this.admin.reportWebsiteDelivery(delivery.requestId, { outcome, attempt: delivery.attempt, ...(eventId ? { eventId } : {}) });
         } catch (error) {
             console.warn('[WebsiteBrick] Could not tell Orbit what became of a request:', error instanceof Error ? error.message : error);
             // Not kept yet: asked again, the same message under the same id is the one already there
@@ -548,7 +549,7 @@ export class WebsiteBrickService {
             for (const delivery of outbox.handoffs) await this.deliver(delivery);
             for (const note of outbox.told) {
                 const spoke = await this.deps.say(note.botId, note.matrixUserId, note.text, note.transactionId);
-                if (spoke.ok === true || (spoke.ok === false && (spoke.reason === 'refused' || spoke.reason === 'not_allowed'))) await this.admin.keepWebsiteOwnerTold(note.botId);
+                if (spoke.ok === true || (spoke.ok === false && (spoke.reason === 'refused' || spoke.reason === 'not_allowed'))) await this.admin.keepWebsiteOwnerTold(note.botId, note.requestId);
             }
         } catch (error) {
             console.warn('[WebsiteBrick] Could not send what is waiting:', error instanceof Error ? error.message : error);
