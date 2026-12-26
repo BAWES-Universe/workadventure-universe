@@ -470,17 +470,53 @@ describe("a message the chat server does not take", () => {
             expect(await afterReload()).toEqual([]);
         });
 
-        it("leaves nothing on the device once deleted, and a tab left open since does not bring it back", async () => {
+        it("leaves none of its words on the device once deleted, and a tab left open since does not bring it back", async () => {
             const { one, two } = await inTwoTabs();
             const row = rows(two.chat)[0];
             rows(one.chat)[0].unsent!.discard();
-            expect(Object.keys(localStorage)).toHaveLength(0);
+            const [said, ...more] = Object.keys(localStorage);
+            expect(more).toEqual([]);
+            expect(localStorage.getItem(said)).toMatch(/^\d+$/);
             vi.spyOn(Date, "now").mockReturnValue(Date.now() + 30 * 24 * 60 * 60 * 1000);
             row.unsent!.retry();
             await settle();
             vi.mocked(Date.now).mockRestore();
             expect(requests).toHaveLength(1);
             expect(await afterReload()).toEqual([]);
+        });
+
+        it("remembers a deletion for a month, and longer while the SDK could still read the message back", async () => {
+            const { one } = await inTwoTabs();
+            rows(one.chat)[0].unsent!.discard();
+            const [said] = Object.keys(localStorage);
+            const txnId = requests[0].txnId;
+            const now = Date.now();
+            const clock = vi.spyOn(Date, "now");
+            const daysLater = async (days: number) => {
+                clock.mockReturnValue(now + days * 24 * 60 * 60 * 1000);
+                expect(await afterReload()).toEqual([]);
+                return localStorage.getItem(said) !== null;
+            };
+            expect(await daysLater(29)).toBe(true);
+            localStorage.setItem(`mx_pending_events_${ROOM_ID}`, JSON.stringify([{ txn_id: txnId }]));
+            expect(await daysLater(31)).toBe(true);
+            localStorage.removeItem(`mx_pending_events_${ROOM_ID}`);
+            // One that a tab wrote before it heard, found only now
+            localStorage.setItem(
+                said.replace("-over:", ":"),
+                JSON.stringify({
+                    type: "m.room.message",
+                    content: { msgtype: "m.text", body: "hello" },
+                    sender: USER_ID,
+                    room_id: ROOM_ID,
+                    event_id: `~${ROOM_ID}:${txnId}`,
+                    origin_server_ts: now,
+                    txn_id: txnId,
+                })
+            );
+            expect(await daysLater(31)).toBe(false);
+            expect(Object.keys(localStorage)).toEqual([]);
+            clock.mockRestore();
         });
 
         it("is not written again when it is refused again, so nothing can undo a deletion in the other", async () => {
@@ -623,6 +659,36 @@ describe("a message the chat server does not take", () => {
             expect(rows(sender.chat)).toEqual([]);
             expect(onDevice()).not.toContain("hello");
         }, 15_000);
+
+        it.each(["kept as not sent", "still in the SDK's own copy"])(
+            "stays deleted when the first tab closes before it heard of it, with the message %s",
+            async (left) => {
+                const { sender } = await deleteInSecond();
+                const pending = `mx_pending_events_${ROOM_ID}`;
+                // A tab sees what another one writes a little later: until then it does not find the deletion
+                const spy = vi
+                    .spyOn(Storage.prototype, "getItem")
+                    .mockImplementation((key) =>
+                        key.startsWith("universe-chat-not-sent-over:")
+                            ? null
+                            : (localStorage as unknown as Record<string, string | undefined>)[key] ?? null
+                    );
+                if (left === "kept as not sent") await nextTry();
+                else sender.room["savePendingEvents"]();
+                expect(onDevice()).toContain("hello");
+                spy.mockRestore();
+                sender.client.stopClient();
+                sender.chat.destroy();
+                expect(localStorage.getItem(pending) !== null).toBe(left !== "kept as not sent");
+                requests = [];
+                const third = open({ browserStore: true });
+                await settle();
+                expect(rows(third.chat)).toEqual([]);
+                expect(requests).toEqual([]);
+                expect(onDevice()).not.toContain("hello");
+            },
+            15_000
+        );
 
         it("is not saved again with the next message, so a reload neither shows nor sends it", async () => {
             const { sender, tell } = await deleteInSecond();

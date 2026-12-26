@@ -1,10 +1,14 @@
 /**
  * Where this device keeps the messages that were not sent (see `NotSentOutbox`): one entry per message, so two tabs on the same chat
  * never write over each other's. An entry is written once, by the tab the message was sent from, and taken away when the message is
- * deleted or did go: a tab that finds the entry of its message gone knows that it is over, and no tab ever writes it back. Apart from
- * the outbox itself so that signing out can clear it without loading the chat.
+ * deleted or did go. That it is over is then said apart from it (`OVER_PREFIX`), and counts for more than the entry: a tab that has not
+ * heard of it yet can still write one. Apart from the outbox itself so that signing out can clear it without loading the chat.
  */
 const PREFIX = "universe-chat-not-sent:";
+/** The transaction ids of the messages that are over, each with when, and nothing of what they said. */
+const OVER_PREFIX = "universe-chat-not-sent-over:";
+/** How long that is remembered at least. For longer while the SDK still has its own copy of the message. */
+const OVER_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 /**
  * Where the SDK itself saves the messages still on their way in a chat, by room (`pendingEventsKey` in its IndexedDB
  * store: check on any SDK upgrade).
@@ -29,9 +33,9 @@ export function notSentGeneration(): string {
     return `${signOuts} ${stored}`;
 }
 
-function chatPrefix(userId: string, roomId: string): string {
+function chatPrefix(userId: string, roomId: string, prefix = PREFIX): string {
     // A list, so that no id can run into the next one
-    return `${PREFIX}${JSON.stringify([userId, roomId])}:`;
+    return `${prefix}${JSON.stringify([userId, roomId])}:`;
 }
 
 function readEntry(key: string): Record<string, unknown> | undefined {
@@ -54,8 +58,14 @@ export function readNotSent(userId: string, roomId: string): [string, Record<str
         return Object.keys(localStorage)
             .filter((key) => key.startsWith(prefix))
             .flatMap((key): [string, Record<string, unknown>][] => {
+                const txnId = key.slice(prefix.length);
+                if (isNotSentOver(userId, roomId, txnId)) {
+                    // Written by a tab that had not heard of it
+                    localStorage.removeItem(key);
+                    return [];
+                }
                 const event = readEntry(key);
-                return event ? [[key.slice(prefix.length), event]] : [];
+                return event ? [[txnId, event]] : [];
             })
             .sort(([, a], [, b]) => sentAt(a) - sentAt(b));
     } catch {
@@ -84,9 +94,51 @@ export function writeNotSent(
     return false;
 }
 
-export function removeNotSent(userId: string, roomId: string, txnId: string): void {
+/** Deleted, or gone: said for every tab and for the next load, and the entry goes. */
+export function endNotSent(userId: string, roomId: string, txnId: string, generation: string): void {
+    // Signed out since: there is nothing left to say it about, and what is there may be the next person's
+    const said = generation !== notSentGeneration() || sayOver(userId, roomId, txnId);
+    removeNotSent(userId, roomId, txnId);
+    // There was no room for it before
+    if (!said) sayOver(userId, roomId, txnId);
+    // Another tab signed out at that very moment
+    if (generation !== notSentGeneration()) removeNotSent(userId, roomId, txnId, OVER_PREFIX);
+}
+
+function sayOver(userId: string, roomId: string, txnId: string): boolean {
     try {
-        localStorage.removeItem(chatPrefix(userId, roomId) + txnId);
+        localStorage.setItem(chatPrefix(userId, roomId, OVER_PREFIX) + txnId, String(Date.now()));
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export function isNotSentOver(userId: string, roomId: string, txnId: string): boolean {
+    try {
+        return localStorage.getItem(chatPrefix(userId, roomId, OVER_PREFIX) + txnId) !== null;
+    } catch {
+        return false;
+    }
+}
+
+/** Lets go what was said long ago to be over in a chat, unless the SDK could still read the message back. */
+export function forgetOldOver(userId: string, roomId: string): void {
+    try {
+        const prefix = chatPrefix(userId, roomId, OVER_PREFIX);
+        const savedBySdk = localStorage.getItem(SDK_PREFIX + roomId) ?? "";
+        for (const key of Object.keys(localStorage)) {
+            if (!key.startsWith(prefix) || Date.now() - Number(localStorage.getItem(key)) < OVER_KEPT_MS) continue;
+            if (!savedBySdk.includes(JSON.stringify(key.slice(prefix.length)))) localStorage.removeItem(key);
+        }
+    } catch {
+        // Blocked storage holds nothing of ours
+    }
+}
+
+export function removeNotSent(userId: string, roomId: string, txnId: string, prefix = PREFIX): void {
+    try {
+        localStorage.removeItem(chatPrefix(userId, roomId, prefix) + txnId);
     } catch {
         // Blocked storage holds nothing of ours
     }
@@ -109,17 +161,11 @@ export function hasNotSent(userId: string, roomId: string, txnId: string): boole
     }
 }
 
-/**
- * Calls back when another tab changes what is kept for a chat (with the transaction id of an entry it took away), or signs out.
- * Returns how to stop.
- */
-export function onNotSentElsewhere(userId: string, roomId: string, changed: (takenAway?: string) => void): () => void {
-    const prefix = chatPrefix(userId, roomId);
-    const onStorage = (event: StorageEvent) => {
-        if (event.key === SIGNED_OUT_KEY) changed();
-        else if (event.key?.startsWith(prefix)) {
-            changed(event.newValue === null ? event.key.slice(prefix.length) : undefined);
-        }
+/** Calls back when another tab changes what is kept for a chat, or signs out. Returns how to stop. */
+export function onNotSentElsewhere(userId: string, roomId: string, changed: () => void): () => void {
+    const prefixes = [chatPrefix(userId, roomId), chatPrefix(userId, roomId, OVER_PREFIX)];
+    const onStorage = ({ key }: StorageEvent) => {
+        if (key === SIGNED_OUT_KEY || prefixes.some((prefix) => key?.startsWith(prefix))) changed();
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -132,7 +178,8 @@ export function forgetNotSentMessages(): void {
     const said = saySignedOut();
     try {
         for (const key of Object.keys(localStorage)) {
-            if (key.startsWith(PREFIX) || key.startsWith(SDK_PREFIX)) localStorage.removeItem(key);
+            if ([PREFIX, OVER_PREFIX, SDK_PREFIX].some((prefix) => key.startsWith(prefix)))
+                localStorage.removeItem(key);
         }
     } catch {
         // Blocked storage holds nothing of ours
