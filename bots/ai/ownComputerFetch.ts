@@ -51,7 +51,7 @@ export class AddressError extends Error {
 }
 
 /** The paths an own-computer key may be asked for. */
-const ALLOWED_PATHS = new Set(['/v1/chat/completions', '/v1/models', '/chat/completions', '/models']);
+const ALLOWED_PATHS = new Set(['/v1/chat/completions', '/v1/models', '/v1/messages', '/chat/completions', '/models', '/messages']);
 /** Largest answer read from an own-computer server (a long streamed reply is well under this). */
 export const MAX_RESPONSE_BYTES = 20_000_000;
 const CONNECT_TIMEOUT_MS = 10_000;

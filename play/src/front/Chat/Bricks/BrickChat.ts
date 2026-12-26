@@ -285,10 +285,8 @@ export async function ensureBrickChat(brickId: string): Promise<boolean> {
                 ask: (id, myChatId) => botApiService.askDirectChat(id, myChatId),
                 hasChatWith: (chatId) => connection.getDirectRoomFor(chatId) !== undefined,
                 hasRoom: (roomId) => listed(connection, roomId),
-                openChatWith: async (chatId) => {
-                    await connection.createDirectRoom(chatId);
-                    return true;
-                },
+                // No room back means the next sync did not have it yet: the next call looks again
+                openChatWith: async (chatId) => ((await connection.createDirectRoom(chatId)) ? true : undefined),
                 openRoom: () => Promise.resolve(true),
                 sayStillLoading: () => {},
                 sleep: (ms) =>

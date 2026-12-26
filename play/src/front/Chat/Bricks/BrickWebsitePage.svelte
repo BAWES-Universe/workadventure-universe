@@ -224,7 +224,9 @@
             pendingPay = change;
             return;
         }
-        if (await save(change)) ownKeyPicked = false;
+        // Saved or refused, what is drawn from here is what Orbit has
+        await save(change);
+        ownKeyPicked = false;
     }
 
     async function check(site: string) {
@@ -331,13 +333,15 @@
         openOrbitPage("/admin/you/ai-keys");
     }
     function readAgain() {
-        if (!connecting) return;
+        // Coming back to the window with Orbit still open is not the end of it
+        if (!connecting || orbitOpen) return;
         connecting = false;
         website.load().catch((error) => console.error(error));
     }
     const unsubscribeOrbit = modalVisibilityStore.subscribe((visible) => {
-        if (orbitOpen && !visible) readAgain();
+        const closed = orbitOpen && !visible;
         orbitOpen = visible;
+        if (closed) readAgain();
     });
     onDestroy(unsubscribeOrbit);
 

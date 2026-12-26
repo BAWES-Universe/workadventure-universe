@@ -217,6 +217,32 @@ describe("the owner's website screens (item 73)", () => {
         expect(all("websiteKey")).toHaveLength(2);
     });
 
+    it("shows who pays as Orbit has it when a change of payer is turned down", async () => {
+        const key = { id: "k1", name: "My key", model: "m1", down: false };
+        await website({ keys: [key], payer: "universe-ai", problem: null, ...total });
+        game.saveBrickWebsite.mockRejectedValue(new Error("refused"));
+        byId<HTMLInputElement>("websitePayKey")?.click();
+        await settle();
+        expect(byId<HTMLInputElement>("websitePayUniverse")?.checked).toBe(true);
+        expect(byId<HTMLInputElement>("websitePayKey")?.checked).toBe(false);
+    });
+
+    it("reads the keys again when Orbit closes, also after the window was left and come back to", async () => {
+        const { modalVisibilityStore } = await import("../../../Stores/ModalStore");
+        const orbit = modalVisibilityStore as unknown as { set: (open: boolean) => void };
+        await website();
+        byId<HTMLInputElement>("websitePayKey")?.click();
+        await settle();
+        byId("websiteConnectKey")?.click();
+        orbit.set(true);
+        window.dispatchEvent(new Event("focus"));
+        await settle();
+        expect(game.getBrickWebsite).toHaveBeenCalledTimes(1);
+        orbit.set(false);
+        await settle();
+        expect(game.getBrickWebsite).toHaveBeenCalledTimes(2);
+    });
+
     it("says the allowance is used up, asks for more once, and says it was asked", async () => {
         await website({ payer: "universe-ai", problem: null, allowance: { out: true, resetsAt: null, asked: false } });
         expect(byId("websiteOut")?.textContent).toContain("You've used your Universe AI replies for now");

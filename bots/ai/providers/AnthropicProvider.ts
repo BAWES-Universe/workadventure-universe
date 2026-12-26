@@ -277,7 +277,14 @@ export class AnthropicProvider implements AIProvider {
         // puts the image URLs in the message text instead.
         if (images && images.length > 0 && this.supportsVision(config)) {
             body.messages[0].content = [
-                ...images.map((url) => ({ type: 'image', source: { type: 'url', url } })),
+                ...images.map((url) => {
+                    // A picture carried inline goes as its bytes: a url source is only for an address the API can fetch
+                    const inline = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+                    return {
+                        type: 'image',
+                        source: inline ? { type: 'base64', media_type: inline[1], data: inline[2] } : { type: 'url', url },
+                    };
+                }),
                 { type: 'text', text: userMessage },
             ];
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -569,11 +576,14 @@ export class AnthropicProvider implements AIProvider {
             async (span) => {
                 const timeout = config.settings?.timeout || this.DEFAULT_TIMEOUT;
                 const cleanups: Array<() => void> = [];
+                // The API answered and its answer was lost on the way: what it billed is not known
+                let answered = false;
                 try {
                     const endpoint = this.getEndpoint(config);
                     const apiKey = this.getApiKey(config);
                     const requestBody = this.buildRequestBody(systemPrompt, userMessage, config, false, tools, images);
                     const { response } = await this.post(endpoint, apiKey, requestBody, config, timeout, externalSignal, cleanups);
+                    answered = true;
 
                     const data = (await response.json()) as {
                         content?: ClaudeContentBlock[];
@@ -633,6 +643,7 @@ export class AnthropicProvider implements AIProvider {
                         tokensUsed: 0,
                         latency: Date.now() - startTime,
                         error: true,
+                        ...(answered ? { costUnknown: true } : {}),
                     };
                 } finally {
                     cleanups.forEach((cleanup) => cleanup());

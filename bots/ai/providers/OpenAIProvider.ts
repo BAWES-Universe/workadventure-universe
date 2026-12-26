@@ -679,6 +679,8 @@ export class OpenAIProvider implements AIProvider {
             const timeout = config.settings?.timeout || this.DEFAULT_TIMEOUT;
             const externalAbortCleanups: Array<() => void> = [];
             let timeoutId: ReturnType<typeof setTimeout> | undefined;
+            // The API answered and its answer was lost on the way: what it billed is not known
+            let answered = false;
             try {
                 const endpoint = this.getEndpoint(config);
                 const apiKey = this.getApiKey(config);
@@ -688,6 +690,7 @@ export class OpenAIProvider implements AIProvider {
                 // The whole answer, body included, within the timeout
                 const posted = await this.post(endpoint, apiKey, requestBody, config, timeout, externalSignal, externalAbortCleanups);
                 timeoutId = posted.timer;
+                answered = true;
                 const finalResponse = posted.response;
 
                 const raw = await finalResponse.json() as Record<string, any>;
@@ -740,6 +743,7 @@ export class OpenAIProvider implements AIProvider {
                     tokensUsed: 0,
                     latency,
                     error: true,
+                    ...(answered ? { costUnknown: true } : {}),
                 };
             } finally {
                 clearTimeout(timeoutId);

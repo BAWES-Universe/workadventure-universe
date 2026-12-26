@@ -78,6 +78,10 @@ describe("the two rows' lines (item 73)", () => {
         expect(brief({ allowance: { out: true, resetsAt: null, asked: false } })).toBe(
             "Can't answer visitors · allowance used up"
         );
+        // The owner's own key pays: Universe AI's allowance does not stop the Brick
+        expect(brief({ payer: "own-key", allowance: { out: true, resetsAt: null, asked: false } })).not.toBe(
+            "Can't answer visitors · allowance used up"
+        );
         expect(brief({ payer: null, problem: "no-payer" })).toBe("Can't answer visitors · pick who pays");
         expect(brief({ problem: "no-key" })).toBe("Can't answer visitors · no key");
         expect(brief({ problem: "off" })).toBe("Hidden on your sites while Lumen is off");

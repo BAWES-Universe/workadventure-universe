@@ -252,7 +252,7 @@ export function websiteBrief(
     if (view.problem === "no-payer") return text.rowNoPayer();
     if (view.problem === "no-total") return text.rowNoTotal();
     if (view.problem === "no-key") return text.rowNoKey();
-    if (view.allowance.out) return text.rowUsedUp();
+    if (view.allowance.out && view.payer === "universe-ai") return text.rowUsedUp();
     return text.rowOn({ found: view.sites.filter((site) => site.check?.found).length, total: view.sites.length });
 }
 

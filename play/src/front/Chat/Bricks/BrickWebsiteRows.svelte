@@ -49,7 +49,7 @@
         link
         onToggle={onOpenChats}
     />
-    {#if $data.view?.allowance.out}
+    {#if $data.view?.allowance.out && $data.view.payer === "universe-ai"}
         <PageGroup
             id="website-usage"
             icon={IconChartBar}

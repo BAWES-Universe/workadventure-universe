@@ -385,6 +385,7 @@ export class WebsiteBrickService {
                 reasoningTokens: response.usage?.reasoningTokens,
                 costUsd: response.usage?.costUsd,
                 error: response.error,
+                costUnknown: response.costUnknown,
             }
         );
         // What a visitor reads is cleaned like any chat: no part of a key, token or login code
