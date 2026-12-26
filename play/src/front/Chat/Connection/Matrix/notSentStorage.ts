@@ -16,8 +16,14 @@ const OVER_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 const SDK_PREFIX = "mx_pending_events_";
 /** Changes at each sign-out, for every tab. */
 const SIGNED_OUT_KEY = "universe-chat-not-sent-signed-out";
+/** Holds a little room, given up when the storage is full and a deletion has to be said. */
+const SPARE_KEY = "universe-chat-not-sent-spare";
+const SPARE = " ".repeat(2_000);
 
 let signOuts = 0;
+
+/** What is over and could not be said for lack of room, by its key: this page knows, and says it as soon as there is some. */
+const unsaid = new Map<string, Parameters<typeof endNotSent>>();
 
 /**
  * Another one after each sign-out, in any tab: an outbox made before it writes nothing any more (a send that fails while or after
@@ -96,27 +102,59 @@ export function writeNotSent(
 
 /** Deleted, or gone: said for every tab and for the next load, and the entry goes. */
 export function endNotSent(userId: string, roomId: string, txnId: string, generation: string): void {
+    const key = chatPrefix(userId, roomId, OVER_PREFIX) + txnId;
     // Signed out since: there is nothing left to say it about, and what is there may be the next person's
-    const said = generation !== notSentGeneration() || sayOver(userId, roomId, txnId);
+    const said = generation !== notSentGeneration() || say(key, String(Date.now()));
     removeNotSent(userId, roomId, txnId);
-    // There was no room for it before
-    if (!said) sayOver(userId, roomId, txnId);
+    // There may be room for it now
+    if (said || say(key, String(Date.now()))) unsaid.delete(key);
+    else unsaid.set(key, [userId, roomId, txnId, generation]);
     // Another tab signed out at that very moment
     if (generation !== notSentGeneration()) removeNotSent(userId, roomId, txnId, OVER_PREFIX);
 }
 
-function sayOver(userId: string, roomId: string, txnId: string): boolean {
+/** Tries again to say what there was no room for. */
+export function sayUnsaid(): void {
+    for (const message of Array.from(unsaid.values())) endNotSent(...message);
+}
+
+/** Writes something short that has to be there, in the spare room when the storage is full. Says whether it did. */
+function say(key: string, value: string): boolean {
+    if (write(key, value)) return true;
     try {
-        localStorage.setItem(chatPrefix(userId, roomId, OVER_PREFIX) + txnId, String(Date.now()));
+        localStorage.removeItem(SPARE_KEY);
+    } catch {
+        return false;
+    }
+    const said = write(key, value);
+    keepSpareRoom();
+    return said;
+}
+
+function write(key: string, value: string): boolean {
+    try {
+        localStorage.setItem(key, value);
         return true;
     } catch {
         return false;
     }
 }
 
-export function isNotSentOver(userId: string, roomId: string, txnId: string): boolean {
+/** Sets a little room aside while there is some, as much of it as fits. */
+export function keepSpareRoom(): void {
     try {
-        return localStorage.getItem(chatPrefix(userId, roomId, OVER_PREFIX) + txnId) !== null;
+        if (localStorage.getItem(SPARE_KEY)) return;
+    } catch {
+        return;
+    }
+    for (let size = SPARE.length; size >= 250; size /= 2) if (write(SPARE_KEY, SPARE.slice(0, size))) return;
+}
+
+export function isNotSentOver(userId: string, roomId: string, txnId: string): boolean {
+    const key = chatPrefix(userId, roomId, OVER_PREFIX) + txnId;
+    if (unsaid.get(key)?.[3] === notSentGeneration()) return true;
+    try {
+        return localStorage.getItem(key) !== null;
     } catch {
         return false;
     }
@@ -161,11 +199,18 @@ export function hasNotSent(userId: string, roomId: string, txnId: string): boole
     }
 }
 
-/** Calls back when another tab changes what is kept for a chat, or signs out. Returns how to stop. */
-export function onNotSentElsewhere(userId: string, roomId: string, changed: () => void): () => void {
-    const prefixes = [chatPrefix(userId, roomId), chatPrefix(userId, roomId, OVER_PREFIX)];
-    const onStorage = ({ key }: StorageEvent) => {
-        if (key === SIGNED_OUT_KEY || prefixes.some((prefix) => key?.startsWith(prefix))) changed();
+/**
+ * Calls back when another tab changes what is kept for a chat, with the transaction id of what it took away, or signs out. Returns
+ * how to stop.
+ */
+export function onNotSentElsewhere(userId: string, roomId: string, changed: (takenAway?: string) => void): () => void {
+    const kept = chatPrefix(userId, roomId);
+    const over = chatPrefix(userId, roomId, OVER_PREFIX);
+    const onStorage = ({ key, newValue }: StorageEvent) => {
+        // Whatever changed, there may be room now
+        sayUnsaid();
+        if (key?.startsWith(kept)) changed(newValue === null ? key.slice(kept.length) : undefined);
+        else if (key === SIGNED_OUT_KEY || key?.startsWith(over)) changed();
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -174,11 +219,12 @@ export function onNotSentElsewhere(userId: string, roomId: string, changed: () =
 /** Signing out: nothing that was not sent, or is still on its way, stays on the device for whoever uses it next. */
 export function forgetNotSentMessages(): void {
     signOuts++;
+    unsaid.clear();
     // Said before the clearing, so that a tab writing at this moment finds out (see `writeNotSent`)
     const said = saySignedOut();
     try {
         for (const key of Object.keys(localStorage)) {
-            if ([PREFIX, OVER_PREFIX, SDK_PREFIX].some((prefix) => key.startsWith(prefix)))
+            if ([PREFIX, OVER_PREFIX, SDK_PREFIX, SPARE_KEY].some((prefix) => key.startsWith(prefix)))
                 localStorage.removeItem(key);
         }
     } catch {
@@ -189,10 +235,5 @@ export function forgetNotSentMessages(): void {
 }
 
 function saySignedOut(): boolean {
-    try {
-        localStorage.setItem(SIGNED_OUT_KEY, `${Date.now()}-${Math.random()}`);
-        return true;
-    } catch {
-        return false;
-    }
+    return write(SIGNED_OUT_KEY, `${Date.now()}-${Math.random()}`);
 }

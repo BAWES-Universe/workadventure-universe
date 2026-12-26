@@ -24,11 +24,13 @@ import {
     forgetOldOver,
     hasNotSent,
     isNotSentOver,
+    keepSpareRoom,
     notSentGeneration,
     onNotSentElsewhere,
     readNotSent,
     removeNotSent,
     removeSavedBySdk,
+    sayUnsaid,
     writeNotSent,
 } from "./notSentStorage";
 
@@ -78,6 +80,9 @@ function watchSdkSaves(client: MatrixClient, generation: string): void {
         const room = client.getRoom(roomId);
         const outbox = room ? outboxes.get(room) : undefined;
         await save(roomId, outbox?.withoutOver(events) ?? events);
+        sayUnsaid();
+        // From here on another tab can find it and delete it
+        if (events.length > 0) keepSpareRoom();
         // Signed out at that very moment
         if (generation !== notSentGeneration()) removeSavedBySdk(roomId);
     };
@@ -142,8 +147,10 @@ export class NotSentOutbox {
 
     /** Lets go what another tab deleted or saw go, now and whenever one does. Returns how to stop. */
     followOtherTabs(): () => void {
-        const letGo = () => {
+        const letGo = (takenAway?: string) => {
             this.clearAfterSignOut();
+            // Said again here: a tab still on an earlier version only takes the message away
+            if (takenAway !== undefined) this.end(takenAway);
             // One on its way is left to its outcome
             for (const txnId of Array.from(this.records.keys())) if (this.isOver(txnId)) this.discard(txnId);
         };
