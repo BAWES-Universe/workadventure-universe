@@ -6,14 +6,17 @@ import { friendsStore } from "../Stores/FriendsStore";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import type { createFriendsStore } from "../Stores/FriendsStore";
 import { unsentRequestBlocks } from "./UnsentRequestBlocks";
-import type { UnsentRequestBlocks } from "./UnsentRequestBlocks";
+import type { ChoiceFrom, UnsentRequestBlocks } from "./UnsentRequestBlocks";
 
 /** How long a choice that did not get through waits before it is sent again; the last one repeats. */
 const RETRY_MS = [5_000, 15_000, 60_000, 300_000];
 
 export interface RequestBlockSync {
-    /** Chat blocks name people by chat address, also people who are away. Call it once the chat is there. */
-    watchChatBlocks(ignored: Readable<string[]>): void;
+    /**
+     * Chat blocks name people by chat address, also people who are away. Call it once the chat is there. `loaded`: whether
+     * the chat has read its list by now, which an empty one does not tell.
+     */
+    watchChatBlocks(ignored: Readable<string[]>, loaded?: () => boolean): void;
     stop(): void;
 }
 
@@ -70,6 +73,15 @@ export function startRequestBlockSync(
     let limited = false;
     /** Counts the choices made per person, so an answer is only taken for the choice it was sent for. */
     const choices = new Map<string, number>();
+    /**
+     * When each was made (0: not known). Orbit knows that a chat address and an account id are one person, which this page
+     * does not: it refuses a choice made before the opposite one, however late it arrives.
+     */
+    const madeAt = new Map<string, number>();
+    /** Each one's place among the others, kept with it: a retry says the same. */
+    const madeFrom = new Map<string, ChoiceFrom | undefined>();
+    /** `readAt` of the last list from Orbit: what the person choosing here has seen. */
+    let seen: number | undefined;
     /** The sign-outs there had been when each choice was taken up here. */
     const madeUnder = new Map<string, string>();
 
@@ -77,6 +89,8 @@ export function startRequestBlockSync(
         chosen.set(who, block);
         unsent.add(who);
         madeUnder.set(who, device.signOuts());
+        madeAt.set(who, device.chosenAt(who) ?? 0);
+        madeFrom.set(who, device.from(who));
         // It holds here already, whether or not Orbit answers
         if (block) blocks.blackList(who);
     }
@@ -162,13 +176,19 @@ export function startRequestBlockSync(
             try {
                 // Any answer, a refusal too (no account to block), ends it; a call that did not get through is tried again
                 // eslint-disable-next-line no-await-in-loop
-                const answer = await store.act(who, block ? "block_requests" : "unblock_requests");
+                const answer = await store.act(
+                    who,
+                    block ? "block_requests" : "unblock_requests",
+                    madeAt.get(who),
+                    madeFrom.get(who)
+                );
                 if (answer.error === "rate_limited") throw new Error(answer.error);
                 failures = 0;
                 // Unless it was chosen again while this one was on its way
                 if (choices.get(who) !== sent) continue;
                 // Looked at before this answer takes it off the device: another tab may have had the later word meanwhile
-                const overtaken = overtakenElsewhere(who, block);
+                // Refused as older than the opposite choice: made about them under the other kind of name, or on another device
+                const overtaken = overtakenElsewhere(who, block) || answer.error === "superseded";
                 unsent.delete(who);
                 unsentSaved.delete(who);
                 device.sent(who, block, signedOutSince(who));
@@ -189,8 +209,14 @@ export function startRequestBlockSync(
         (saved ? unsentSaved : unsent).add(who);
         choices.set(who, (choices.get(who) ?? 0) + 1);
         madeUnder.set(who, device.signOuts());
+        // One that was there when the page loaded is as old as what this device noted of it, if anything
+        const noted = saved && device.latest(who) === block;
+        const at = saved ? (noted ? device.chosenAt(who) ?? 0 : 0) : Date.now();
+        madeAt.set(who, at);
+        const from = saved ? (noted ? device.from(who) : undefined) : { ...device.next(), seen };
+        madeFrom.set(who, from);
         // A chat Block is read from the chat again by the next page, which also knows if it was lifted since
-        device.set(who, block, block && who.startsWith("@"));
+        device.set(who, block, block && who.startsWith("@"), at, from);
         sendAll();
     }
 
@@ -226,6 +252,7 @@ export function startRequestBlockSync(
     unsubscribers.push(
         store.subscribe((state) => {
             if (state.status !== "ready") return;
+            seen = state.list.readAt;
             listed = state.list.requestBlocked;
             if (listed !== outdated) follow(new Set(listed));
             // Orbit answers again: no need to wait for the timer
@@ -242,11 +269,11 @@ export function startRequestBlockSync(
     if (unsent.size > 0) sendAll();
 
     return {
-        watchChatBlocks(ignored) {
+        watchChatBlocks(ignored, loaded = () => false) {
             if (watched === ignored) return;
             watched = ignored;
             let known = new Set<string>();
-            // The first list that names anyone is what was saved before, not a choice made now
+            // The first list read, or the first that names anyone, is what was saved before, not a choice made now
             let first = true;
             unsubscribers.push(
                 ignored.subscribe((list) => {
@@ -254,7 +281,7 @@ export function startRequestBlockSync(
                     // The first list includes Blocks made before Orbit was told of any
                     for (const chatId of next) if (!known.has(chatId)) choose(chatId, true, first);
                     for (const chatId of known) if (!next.has(chatId)) choose(chatId, false);
-                    if (next.size > 0) first = false;
+                    if (next.size > 0 || loaded()) first = false;
                     known = next;
                 })
             );
