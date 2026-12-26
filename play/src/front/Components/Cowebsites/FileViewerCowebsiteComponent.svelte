@@ -430,7 +430,11 @@
                 title={codeOn ? $LL.chat.artifacts.preview() : $LL.chat.artifacts.code()}
                 aria-label={codeOn ? $LL.chat.artifacts.preview() : $LL.chat.artifacts.code()}
                 aria-pressed={codeOn}
-                on:click={() => (codeOn = !codeOn)}
+                on:click={() => {
+                    codeOn = !codeOn;
+                    // What the panel shows now, for a later "open this file" from the chat (openFileViewer.ts).
+                    actualCowebsite.source.showCode = codeOn;
+                }}
                 data-testid="fileViewerCode"
             >
                 {#if codeOn}<IconEye font-size="20" />{:else}<IconCode font-size="20" />{/if}

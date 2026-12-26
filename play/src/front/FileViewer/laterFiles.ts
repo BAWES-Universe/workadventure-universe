@@ -13,6 +13,12 @@ export function laterAddress(id: string, fetchAddress: () => Promise<string | un
     return address;
 }
 
+/** Lets go of a file when the message holding it goes. A newer message under the same id keeps its own. */
+export function forgetLaterAddress(id: string, fetchAddress: () => Promise<string | undefined>): void {
+    const address = `${PREFIX}${id}`;
+    if (waiting.get(address) === fetchAddress) waiting.delete(address);
+}
+
 export function isLaterAddress(address: string): boolean {
     return address.startsWith(PREFIX);
 }
