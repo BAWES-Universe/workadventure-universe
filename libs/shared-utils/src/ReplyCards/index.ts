@@ -6,7 +6,7 @@ export { parseReplyBlocks } from "./parseReplyBlocks";
 export type { ParsedReply, ParsedSegment, ParseReason } from "./parseReplyBlocks";
 export { buildReplyBlocks } from "./buildReplyBlocks";
 export type { BuildResult, BuiltReply, ReplyPiece } from "./buildReplyBlocks";
-export { validateCard, picturesOf } from "./validateCard";
+export { validateCard, picturesOf, pictureSlots } from "./validateCard";
 export { onlyAddsPictures } from "./pictureUpdate";
 export {
     CARD_PICTURES_EVENT,

@@ -1477,6 +1477,7 @@ export class PersistentMemory extends ConversationMemory {
             pendingNewJob: undefined,
             pendingCards: undefined,
             linksSeen: undefined,
+            cardLinks: undefined,
             newJobAskedLine: undefined,
             newJobAsked: undefined,
             dmRoomId: undefined,

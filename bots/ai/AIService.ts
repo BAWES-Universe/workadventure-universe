@@ -43,7 +43,7 @@ import { cardTitle, outcomeOf } from '../mcp/ApprovalCard';
 import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
-import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
+import { SHOW_CARDS_TOOL, goalIdsAsked, isShowCardsTool, linkKey, linksIn, rememberCardLinks, reportLine, runShowCards, showCardsDefinition, stepsCardOf } from './ReplyCards';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
@@ -6692,7 +6692,8 @@ ${toolsOffClosing()}`;
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             botId,
                             playerId,
-                            validToolCalls.length === 1
+                            validToolCalls.length === 1,
+                            adminApiService
                         );
                         break;
 
@@ -6935,7 +6936,7 @@ ${toolsOffClosing()}`;
      * carries it as the line everyone reads, so the turn ends there with no second model call. The cards wait in the turn's memory until
      * the reply is sent. Never throws; a reply that cannot be cards is told to the model, which answers in words.
      */
-    private async showCards(args: Record<string, unknown>, botId: string | undefined, playerId: number | undefined, alone: boolean): Promise<Record<string, unknown>> {
+    private async showCards(args: Record<string, unknown>, botId: string | undefined, playerId: number | undefined, alone: boolean, adminApiService?: AdminApiService): Promise<Record<string, unknown>> {
         const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         if (!memory) return { success: false, error: 'Cards cannot be shown here. Answer in words.' };
         // What the model needs from another call of this round (an App's answer, a file) is lost when the turn ends with the cards
@@ -6949,9 +6950,25 @@ ${toolsOffClosing()}`;
                 success: false,
                 error: 'Cards were already shown in this reply. Write nothing more.',
             };
-        const outcome = await runShowCards(args, memory.linksSeen);
+        // What this turn's lookups showed, and what an earlier card of this chat was already allowed to look up (a compare of the same things)
+        const seen = new Set([...(memory.linksSeen ?? []), ...(memory.cardLinks ?? [])]);
+        // A steps card is read from the goal itself. Orbit keeps whose goals they are and refuses anyone else
+        let stepsOf: Parameters<typeof runShowCards>[2];
+        const admin = adminApiService ?? this.adminApiService;
+        if (goalIdsAsked(args).length > 0 && admin && botId && memory.userUuid) {
+            try {
+                const answer = await admin.listBrickItems(botId, memory.userUuid);
+                if ('items' in answer) stepsOf = (goal) => stepsCardOf(answer.items, goal);
+            } catch (error) {
+                console.warn('[ReplyCards] Goals could not be read for a steps card:', error instanceof Error ? error.name : 'error');
+            }
+        }
+        const outcome = await runShowCards(args, seen, stepsOf);
         console.log(reportLine(outcome.report));
-        if (outcome.cards) memory.pendingCards = outcome.cards;
+        if (outcome.cards) {
+            memory.pendingCards = outcome.cards;
+            rememberCardLinks((memory.cardLinks ??= new Set<string>()), outcome.cards.wanted.map((entry) => linkKey(entry.link)));
+        }
         return outcome.result;
     }
 

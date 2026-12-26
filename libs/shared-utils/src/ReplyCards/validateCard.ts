@@ -229,6 +229,16 @@ export function validateCard(value: unknown): ReplyCard {
     }
 }
 
+/**
+ * The entries of a card that can each have one picture, in order: a shortlist's items and a compare's columns. A pictures event points at one by
+ * its place in this list. Undefined for a card whose entries take no picture from such an event.
+ */
+export function pictureSlots(card: ReplyCard): { title: string; link?: string; picture?: ReplyPicture }[] | undefined {
+    if (card.kind === "shortlist") return card.items;
+    if (card.kind === "compare") return card.columns;
+    return undefined;
+}
+
 /** The pictures a card carries, in order. */
 export function picturesOf(card: ReplyCard): ReplyPicture[] {
     switch (card.kind) {

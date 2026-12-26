@@ -390,6 +390,7 @@ function view(item: BrickItemView, now: number, workdays: number[] | null, zone:
         says: item.words,
         ...(item.condition ? { speaks_when: item.condition } : {}),
         ...(item.outcome ? { done_when: item.outcome } : {}),
+        ...(item.kind === 'goal' && item.steps?.length ? { has_steps: true } : {}),
         state: item.state,
         ...(item.nextDueAt ? { next: sayMoment(item.nextDueAt, zone, now) } : {}),
         // A snoozed run moves that one run only: the schedule goes on at its own time after it
