@@ -2662,7 +2662,10 @@ export class BotClient {
      */
     private refusedKey(spaceName: string, playerId: number, ...words: Array<string | undefined>): boolean {
         if (!words.some(holdsAKey)) return false;
-        this.sendChatMessage(spaceName, keyInChatReply(detectLanguage(words[0] ?? '')));
+        const reply = keyInChatReply(detectLanguage(words[0] ?? ''));
+        // No chat shows what is written into a call: the Brick says it there
+        if (isCallSpaceName(spaceName)) this.sayToBubble(spaceName, reply);
+        else this.sendChatMessage(spaceName, reply);
         // Answered, so what they ask next is heard without the bot's name, as after any answer
         this.attention.answered(spaceName, playerId);
         return true;

@@ -15,7 +15,7 @@
  */
 import { hideSecrets } from './hideSecretsInChat';
 import { detectLanguage } from '../matrix/BotStatusNotes';
-import { holdsAKey, keyInChatReply } from '../matrix/KeyInChat';
+import { holdsAKey, holdsAKeyAnywhere, keyInChatReply } from '../matrix/KeyInChat';
 import { createHash, createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { AIProviderRegistry } from '../ai/AIProviderRegistry';
@@ -167,6 +167,14 @@ function readCarriedMedia(value: unknown): CarriedMedia[] {
     return media;
 }
 
+/** Whether a line a device brings holds a key, in its words or in what goes with its media. Read whole, before anything is cut. */
+export function carriedLineHoldsAKey(value: unknown): boolean {
+    if (!value || typeof value !== 'object') return false;
+    const { text, media } = value as Record<string, unknown>;
+    const named = Array.isArray(media) ? media.slice(0, 10).map((one: Record<string, unknown> | null) => [one?.name, one?.heard]) : [];
+    return holdsAKeyAnywhere([text, named]);
+}
+
 /** The lines of a chat a guest held, as their device brings them along after sign-in: each with when it was said, and its media. */
 export function readCarriedLines(value: unknown): GuestChatNote[] {
     if (!Array.isArray(value)) return [];
@@ -174,6 +182,8 @@ export function readCarriedLines(value: unknown): GuestChatNote[] {
     let mediaLeft = CARRIED_MEDIA_MAX;
     for (const one of value) {
         if (!one || typeof one !== 'object') continue;
+        // A line that was refused for its key (game #2044) stays behind: nothing of it is copied or kept again
+        if (carriedLineHoldsAKey(one)) continue;
         const { from, text, at, label, id } = one as Record<string, unknown>;
         const media = from === 'guest' ? readCarriedMedia((one as Record<string, unknown>).media) : [];
         if ((from !== 'guest' && from !== 'brick') || typeof text !== 'string' || (!text.trim() && media.length === 0)) continue;

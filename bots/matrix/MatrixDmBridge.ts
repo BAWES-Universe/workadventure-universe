@@ -1261,9 +1261,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     private async sendCarried(botId: string, matrixUserId: string, carryId: string, lines: GuestChatNote[], part: CarriedPart | null): Promise<'sent' | 'wait'> {
-        // A line that was refused for its key (game #2044) stays behind: it would be kept again, in this chat
-        lines = lines.filter((line) => !holdsAKeyAnywhere([line.text, line.media?.map((one) => [one.name, one.heard])]));
-        if (lines.length === 0) return 'sent';
         const known = await this.lookUpDirectRoom(botId, matrixUserId);
         if (!known.roomId) return 'wait';
         const body = lines.map((line) => `${line.from === 'guest' ? 'You' : 'Brick'}: ${carriedWords(line)}`).join('\n');

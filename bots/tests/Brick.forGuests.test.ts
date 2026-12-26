@@ -585,6 +585,16 @@ describe("A guest's chat, brought along when they sign in", () => {
             expect(carryGuestChat).not.toHaveBeenCalled();
         });
 
+        it('copies nothing for lines that held a key, and lets the device drop a part that was only those', async () => {
+            const key = ['sk_', 'live_51Habcdefghijklmnop12345'].join('');
+            const only = await carry({ ...body, lines: [{ from: 'guest', text: key, at: 1 }] });
+            expect(only.status).toBe(200);
+            expect(await only.json()).toEqual({ result: 'sent' });
+            expect(carryGuestChat).not.toHaveBeenCalled();
+            await carry({ ...body, lines: [{ from: 'guest', text: key, at: 1 }, LINES[1]] });
+            expect(carryGuestChat).toHaveBeenCalledWith(BRICK, ALICE, GUEST, [LINES[1]], null);
+        });
+
         it('passes on that the chat is not there yet, and is not there while direct messages are off', async () => {
             carryGuestChat.mockResolvedValueOnce('wait');
             expect(await (await carry(body)).json()).toEqual({ result: 'wait' });
@@ -638,19 +648,13 @@ describe('A key sent to the Brick for guests', () => {
         expect(admin.finishGuestBrickReply).toHaveBeenCalledWith(TURN, { failed: true });
     });
 
-    it('is not brought along when they sign in', async () => {
-        const client = { sendMessage: vi.fn(async (..._args: unknown[]) => '$evt'), getJoinedMembers: vi.fn(async () => ['@alice:matrix.test', '@bot_b:matrix.test']) };
-        const deps: any = {
-            getBotConfig: vi.fn(),
-            checkAccess: vi.fn(),
-            reply: vi.fn(),
-            rooms: { getDmRoomOf: vi.fn(async () => '!dm:matrix.test'), getDmRoomBot: vi.fn(async () => 'b'), forgetDmRoomOf: vi.fn(), rememberDmRoomOf: vi.fn() },
-        };
-        const bridge = new MatrixDmBridge({ homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as', hsToken: 'hs' }, client as never, deps);
-        expect(await bridge.carryGuestChat('b', '@alice:matrix.test', GUEST, [{ from: 'guest', text: KEY, at: 1 }, { from: 'brick', text: 'Second row.', at: 2 }])).toBe('sent');
-        expect(JSON.stringify(client.sendMessage.mock.calls)).not.toContain(KEY);
-        expect(JSON.stringify(client.sendMessage.mock.calls)).toContain('Second row.');
-        expect(await bridge.carryGuestChat('b', '@alice:matrix.test', 'another', [{ from: 'guest', text: KEY, at: 1 }])).toBe('sent');
-        expect(client.sendMessage).toHaveBeenCalledTimes(1);
+    it('is not brought along when they sign in, however far into its line the key is', () => {
+        const late = `${'x '.repeat(CARRIED_LINE_CHARS)}${KEY}`;
+        const read = readCarriedLines([
+            { from: 'guest', text: late, at: 1 },
+            { from: 'guest', text: 'a file', at: 2, media: [{ kind: 'file', name: `${KEY}.txt`, type: 'text/plain', receipt: 'r' }] },
+            { from: 'brick', text: 'Second row.', at: 3 },
+        ]);
+        expect(read.map((line) => line.text)).toEqual(['Second row.']);
     });
 });

@@ -18,6 +18,7 @@ const KHALID = 7;
 const SARA = 8;
 
 const BOT_SPACE_ID = 'room_99';
+const CALL_SPACE = 'call__61_62_63';
 
 function noteFrom(id: number, extra: Record<string, unknown> = {}) {
     return {
@@ -311,6 +312,15 @@ describe('BotClient: a key said to a Brick nearby', () => {
         refused(t);
         expect(t.transcripts().map((one) => one.state)).toEqual(['failed']);
         expect(JSON.stringify(t.transcripts())).not.toContain(KEY);
+    });
+
+    it('in a call, is told aloud: no chat there shows a written line', async () => {
+        const t = setup();
+        const aloud = vi.spyOn(t.bot, 'sayToBubble').mockReturnValue(true);
+        const refusedKey = (t.bot as unknown as { refusedKey(space: string, player: number, words: string): boolean }).refusedKey.bind(t.bot);
+        expect(refusedKey(CALL_SPACE, KHALID, KEY)).toBe(true);
+        expect(aloud).toHaveBeenCalledWith(CALL_SPACE, keyInChatReply('en'));
+        expect(t.said).not.toHaveBeenCalled();
     });
 
     it('a line with no key is answered as before', async () => {

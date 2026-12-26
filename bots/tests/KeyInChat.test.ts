@@ -21,8 +21,21 @@ describe('holdsAKey', () => {
         ['h', 'f_', 'abcdefghijklmnopqrstuvwxyzABCDEFGH'].join(''),
         ['gl', 'pat-', 'abcdefghij1234567890'].join(''),
         ['wh', 'sec_', 'abcdefghij1234567890abcdefgh'].join(''),
-        ['-----BEGIN ', 'PRIVATE KEY-----'].join(''),
-        ['-----BEGIN OPENSSH ', 'PRIVATE KEY-----'].join(''),
+        ['-----BEGIN ', 'PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEA'].join(''),
+        ['-----BEGIN OPENSSH ', 'PRIVATE KEY-----<br>b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ'].join(''),
+        ['sk-', '0123456789abcdef0123456789abcdef'].join(''),
+        ['sk-', 'lf-1a2b3c4d-1234-5678-9abc-123456789012'].join(''),
+        ['s', 'k_', '0123456789abcdef0123456789abcdef0123456789abcdef'].join(''),
+        ['gh', 'r_abcdefghijklmnopqrstuvwxyz0123456789'].join(''),
+        ['np', 'm_abcdefghijklmnopqrstuvwxyz0123456789'].join(''),
+        ['GOC', 'SPX-abcdefghijklmnopqrstuvwxyz01'].join(''),
+        ['ya', '29.a0AfH6SMBabcdefghijklmnopqrstuvwxyz'].join(''),
+        ['S', 'G.abcdefghijklmnopqrstuv.abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ'].join(''),
+        ['nt', 'n_123456789012abcdefghijklmnopqrstuvwxyzABCDEF'].join(''),
+        ['sec', 'ret_abcdefghij1234567890abcdefghij1234567890abc'].join(''),
+        ['lin', '_api_abcdefghijklmnopqrstuvwxyz0123456789ABCD'].join(''),
+        ['xa', 'pp-1-A0123456789-1234567890123-abcdef0123456789'].join(''),
+        ['AS', 'IAABCDEFGH2JKLMNOP'].join(''),
     ])('catches %s', (words) => {
         expect(holdsAKey(words)).toBe(true);
     });
@@ -40,6 +53,11 @@ describe('holdsAKey', () => {
         'your verification code is 482913',
         'set hf_hub_download_from_the_model_repository to true',
         '-----BEGIN PUBLIC KEY-----',
+        'the file starts with -----BEGIN PRIVATE KEY----- and then a long block of letters',
+        '.sk-cube-grid-animation-delay-wrapper-2 { color: red }',
+        'sk-spinner-wave-rect1-animation-delay',
+        'ASIAPACIFICCOUNTRIES',
+        'set npm_config_registry and client_secret_value',
     ])('lets %j through', (words) => {
         expect(holdsAKey(words)).toBe(false);
     });
