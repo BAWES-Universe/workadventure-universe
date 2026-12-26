@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { ComponentType } from "svelte";
+    import AppLogo from "./AppLogo.svelte";
     import { IconChevronRight } from "@wa-icons";
 
     /**
@@ -9,6 +10,8 @@
     export let title: string;
     export let hint: string | undefined = undefined;
     export let icon: ComponentType | undefined = undefined;
+    /** The App's own logo (Orbit's picture path): shown in place of the icon on a row that is one tap target */
+    export let logo: string | null | undefined = undefined;
     /** The row opens something: one tap target with an arrow at its end */
     export let onTap: (() => void) | undefined = undefined;
     /** The hint is a warning (an amber line) */
@@ -24,7 +27,9 @@
 
 {#if onTap}
     <button type="button" class="ar" data-testid={testId} on:click={onTap}>
-        {#if icon}<span class="ar-ico"><svelte:component this={icon} font-size="22" /></span>{/if}
+        {#if logo}<AppLogo name={title} {logo} size={32} />{:else if icon}<span class="ar-ico"
+                ><svelte:component this={icon} font-size="22" /></span
+            >{/if}
         <span class="ar-tx">
             <span class="ar-t">{title}</span>
             {#if hint}<span class="ar-m" class:warn class:ar-with-icon={!!hintIcon}

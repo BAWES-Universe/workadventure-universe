@@ -1,14 +1,16 @@
 #!/bin/bash
 # Deep path analysis script
 
-API_URL="${BOT_API_URL:-http://bot-server.workadventure.localhost}"
+source "$(dirname "${BASH_SOURCE[0]}")/operator-api.sh"
+
+require_movement_routes
 
 echo "=== Deep Path Analysis ==="
 echo ""
 
 # Get all path starts with their waypoint advances
 echo "📊 Path Analysis:"
-curl -s "$API_URL/dev/movement/logs?count=5000" | jq '
+api "$API_URL/dev/movement/logs?count=5000" | jq '
   # Group events by bot and path
   [.events[] | select(.eventType=="path_start" or .eventType=="waypoint_advance" or .eventType=="path_end" or .eventType=="path_fail")] 
   | group_by(.botId) 
@@ -42,17 +44,17 @@ curl -s "$API_URL/dev/movement/logs?count=5000" | jq '
 
 echo ""
 echo "🔍 Waypoint Distance Distribution:"
-curl -s "$API_URL/dev/movement/logs?count=5000" | jq '[.events[] | select(.eventType=="waypoint_advance")] | [.[] | .distanceToTarget | floor] | group_by(.) | map({distance: .[0], count: length}) | sort_by(.distance)'
+api "$API_URL/dev/movement/logs?count=5000" | jq '[.events[] | select(.eventType=="waypoint_advance")] | [.[] | .distanceToTarget | floor] | group_by(.) | map({distance: .[0], count: length}) | sort_by(.distance)'
 
 echo ""
 echo "⚠️ Potential Issues:"
 echo "1. Waypoints advanced at >20px (threshold violation):"
-curl -s "$API_URL/dev/movement/logs?count=5000" | jq '[.events[] | select(.eventType=="waypoint_advance" and .distanceToTarget > 25)] | length'
+api "$API_URL/dev/movement/logs?count=5000" | jq '[.events[] | select(.eventType=="waypoint_advance" and .distanceToTarget > 25)] | length'
 
 echo "2. Paths with very few waypoints (might be cutting corners):"
-curl -s "$API_URL/dev/movement/logs?count=5000" | jq '[.events[] | select(.eventType=="path_start" and .pathLength < 3)] | length'
+api "$API_URL/dev/movement/logs?count=5000" | jq '[.events[] | select(.eventType=="path_start" and .pathLength < 3)] | length'
 
 echo "3. Path validation failures:"
-curl -s "$API_URL/dev/movement/logs?count=5000" | jq '[.events[] | select(.eventType=="path_fail")] | length'
+api "$API_URL/dev/movement/logs?count=5000" | jq '[.events[] | select(.eventType=="path_fail")] | length'
 
 

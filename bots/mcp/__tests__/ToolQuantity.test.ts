@@ -192,13 +192,13 @@ describe('batchWords', () => {
         expect(words).toMatchObject({ title: 'Make 2 more images', approve: 'Make 2 more', decline: 'Stop at 4' });
         expect(words.lines).toEqual([
             { label: 'So far', text: '4 images made for this request' },
-            { label: 'With these', text: "6 images, more than the 5 this bot makes without asking" },
+            { label: 'With these', text: "6 images, more than the 5 this Brick makes without asking" },
         ]);
     });
 
     it('asks every time for a tool that does not say how many', () => {
         const words = batchWords({ kind: 'unknown', toolTitle: 'Make a track', serverName: 'Suno' });
         expect(words).toMatchObject({ title: 'Make a track', approve: 'Make a track', decline: "Don't make" });
-        expect(words.lines).toEqual([{ label: 'How many', text: "Suno doesn't say, so this bot asks every time" }]);
+        expect(words.lines).toEqual([{ label: 'How many', text: "Suno doesn't say, so this Brick asks every time" }]);
     });
 });

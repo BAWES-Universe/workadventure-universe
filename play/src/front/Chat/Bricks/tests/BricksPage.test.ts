@@ -711,7 +711,7 @@ describe("the Bricks page (#1995)", () => {
             expect(byId("bot-page-group-behavior")?.textContent).toContain("Stays put · waits for people");
             expect(byId("bot-page-group-access")?.textContent).toContain("Only you");
             expect(byId("bot-page-group-companion")?.textContent).toContain("None yet");
-            expect(byId("bot-page-group-advanced")?.textContent).toContain("Bot chat telemetry off");
+            expect(byId("bot-page-group-advanced")?.textContent).toContain("Brick chat telemetry off");
             expect(target.querySelector(".bp-meta")?.textContent).toMatch(/^Made by Omar · .+ · Changed .+$/);
             await click("edit-panel-back");
             expect(byId("bricksPage")).not.toBeNull();
