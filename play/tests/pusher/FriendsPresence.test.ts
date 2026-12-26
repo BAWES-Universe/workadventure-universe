@@ -608,6 +608,66 @@ describe("FriendsPresence", () => {
             });
         });
 
+        it("names the room though every answer is slow, and asks no more for a late one", async () => {
+            const kept: FriendPlace = { universe: "Acme", world: "Office", room: "Private room", restricted: true };
+            const yes = { ...kept, room: "Finance", restricted: false };
+            const lookup = vi.fn((uris: string[], viewerUuid?: string) => {
+                const answer = (place: FriendPlace) => Object.fromEntries(uris.map((uri) => [uri, place]));
+                if (!viewerUuid) return Promise.resolve(answer(kept));
+                return new Promise<Record<string, FriendPlace | null>>((resolve) => {
+                    setTimeout(() => resolve(answer(yes)), 5_000);
+                });
+            });
+            const { presence, sent } = setup(lookup);
+            const viewers = Array.from({ length: 20 }, (_, index) => new FakeSocket(`viewer-${index}`));
+            for (const viewer of viewers) presence.watch(viewer, [{ uuid: "alice", shareLocation: true }]);
+            const alice = inFinance();
+            presence.track(alice);
+            // A status change every 4 s, for 28 s
+            const change = async (turn: number): Promise<void> => {
+                if (turn === 7) return;
+                await vi.advanceTimersByTimeAsync(4_000);
+                presence.setStatus(alice, turn % 2 ? AvailabilityStatus.ONLINE : AvailabilityStatus.AWAY);
+                return change(turn + 1);
+            };
+            await change(0);
+
+            const asked = lookup.mock.calls.filter(([, viewerUuid]) => !!viewerUuid).length;
+            expect(asked).toBeLessThanOrEqual(viewers.length * 2);
+            for (const viewer of viewers) {
+                expect(presencesSentTo(sent, viewer).at(-1)?.presence?.sessions[0]).toMatchObject({
+                    playUri: ROOM_A,
+                    roomName: "Finance",
+                });
+            }
+        });
+
+        it("sends a late yes only to the one who was asked about", async () => {
+            const kept: FriendPlace = { universe: "Acme", world: "Office", room: "Private room", restricted: true };
+            const lookup = vi.fn((uris: string[], viewerUuid?: string) => {
+                const answer = (place: FriendPlace) => Object.fromEntries(uris.map((uri) => [uri, place]));
+                if (viewerUuid !== "carol") return Promise.resolve(answer(kept));
+                return new Promise<Record<string, FriendPlace | null>>((resolve) => {
+                    setTimeout(() => resolve(answer({ ...kept, room: "Finance", restricted: false })), 5_000);
+                });
+            });
+            const { presence, sent } = setup(lookup);
+            const bob = new FakeSocket("bob");
+            const carol = new FakeSocket("carol");
+            presence.watch(bob, [{ uuid: "alice", shareLocation: true }]);
+            presence.watch(carol, [{ uuid: "alice", shareLocation: true }]);
+            presence.track(inFinance());
+            await vi.advanceTimersByTimeAsync(4_000);
+            const toBob = presencesSentTo(sent, bob).length;
+            const asked = lookup.mock.calls.length;
+
+            await vi.advanceTimersByTimeAsync(4_000);
+
+            expect(presencesSentTo(sent, carol).at(-1)?.presence?.sessions[0]).toMatchObject({ roomName: "Finance" });
+            expect(presencesSentTo(sent, bob)).toHaveLength(toBob);
+            expect(lookup.mock.calls).toHaveLength(asked);
+        });
+
         it("sends nothing by an answer that was waiting when the room's rule was told", async () => {
             const kept: FriendPlace = { universe: "Acme", world: "Office", room: "Private room", restricted: true };
             let answerBob: () => void = () => {};

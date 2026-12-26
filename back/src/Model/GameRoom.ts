@@ -78,15 +78,11 @@ import type { PointInterface } from "./Websocket/PointInterface";
 export type ConnectCallback = (user: User, group: Group) => void;
 export type DisconnectCallback = (user: User, group: Group) => void;
 
-type PendingJoin = { remove?: (user: User) => void };
-
 export class GameRoom implements BrothersFinder {
     public readonly id: string;
     // Users, sorted by ID
     private readonly users = new Map<number, User>();
     private readonly usersByUuid = new Map<string, Set<User>>();
-    // Uuid => their joins still under way
-    private readonly joining = new Map<string, Set<PendingJoin>>();
     private readonly groups: Map<number, Group> = new Map<number, Group>();
     private readonly admins = new Set<Admin>();
 
@@ -264,10 +260,6 @@ export class GameRoom implements BrothersFinder {
         const position = ProtobufUtils.toPointInterface(positionMessage);
 
         this.nextUserId++;
-        // Somebody banned or turned away from here on is not in the room yet: it is done as soon as they are
-        const pending: PendingJoin = {};
-        const sameUuid = this.joining.get(joinRoomMessage.userUuid) ?? new Set<PendingJoin>();
-        this.joining.set(joinRoomMessage.userUuid, sameUuid.add(pending));
         const user = await User.create(
             this.nextUserId,
             joinRoomMessage.userUuid,
@@ -293,10 +285,7 @@ export class GameRoom implements BrothersFinder {
             joinRoomMessage.chatID,
             undefined,
             joinRoomMessage.permissions
-        ).finally(() => {
-            sameUuid.delete(pending);
-            if (sameUuid.size === 0) this.joining.delete(joinRoomMessage.userUuid);
-        });
+        );
 
         this.users.set(user.id, user);
         let set = this.usersByUuid.get(user.uuid);
@@ -313,16 +302,7 @@ export class GameRoom implements BrothersFinder {
             admin.sendUserJoin(user.uuid, user.name, user.IPAddress);
         }
 
-        pending.remove?.(user);
-
         return user;
-    }
-
-    /** Does `remove` to each of this person's joins still under way, once it is in the room. False when none is. */
-    public removeOnceJoined(uuid: string, remove: (user: User) => void): boolean {
-        const pending = this.joining.get(uuid);
-        for (const join of pending ?? []) join.remove = remove;
-        return !!pending;
     }
 
     public leave(user: User) {

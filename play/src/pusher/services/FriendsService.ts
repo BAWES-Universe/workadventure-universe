@@ -130,6 +130,8 @@ interface HttpClient {
     put(url: string, body: unknown, config: AxiosRequestConfig): Promise<{ data: unknown }>;
 }
 
+const PLACES_REQUEST_TIMEOUT_MS = 10_000;
+
 /**
  * Client of Orbit's /api/friends routes. Friendships and settings live in the admin; only usable when the
  * pusher has an admin (ADMIN_API_URL and ADMIN_API_TOKEN), otherwise every call fails with "friends_unavailable".
@@ -218,7 +220,8 @@ export class FriendsService {
             const response = await this.http.post(
                 this.url("/api/friends/places"),
                 viewerUuid ? { playUris, viewerUuid } : { playUris },
-                { headers: this.headers() }
+                // Presence stops waiting long before this; it only ends a request Orbit never answers
+                { headers: this.headers(), timeout: PLACES_REQUEST_TIMEOUT_MS }
             );
             return OrbitFriendPlaces.parse(response.data).places;
         });

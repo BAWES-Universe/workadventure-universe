@@ -96,6 +96,9 @@ function emitZoneMessage(subMessage: SubToPusherRoomMessage, socket: RoomSocket)
     socket.write(batchMessage);
 }
 
+/** A join still under way: `sendOut` is set when its player is banned or turned away meanwhile. */
+type PendingJoin = { sendOut?: (room: GameRoom, user: User) => void };
+
 /** How long a told rule is also given to whoever arrives: far longer than the way from the door into the room. */
 const JUST_TOLD_MS = 60 * 1000;
 
@@ -129,6 +132,9 @@ export class SocketManager {
     // Room url => the rule just told for it, for whoever was still on their way in
     private readonly rulesJustTold = new Map<string, { openTo: string; roomPrivate?: boolean; toldAt: number }>();
 
+    // `room uuid` => the joins still under way, counted from before the room itself is loaded
+    private readonly joining = new Map<string, Set<PendingJoin>>();
+
     private spaces = new Map<string, Space>();
 
     public async handleJoinRoom(
@@ -137,6 +143,8 @@ export class SocketManager {
     ): Promise<{ room: GameRoom; user: User }> {
         //join new previous room
         const { room, user } = await this.joinRoom(socket, joinRoomMessage);
+        // Banned or turned away on their way in: already sent out, so nothing more goes to them
+        if (user.disconnected) return { room, user };
         // Their door may have been answered before the rule changed, and they were not inside to be told
         const told = this.rulesJustTold.get(joinRoomMessage.roomId);
         if (told && Date.now() - told.toldAt < JUST_TOLD_MS) {
@@ -389,14 +397,25 @@ export class SocketManager {
     ): Promise<{ room: GameRoom; user: User }> {
         const roomId = joinRoomMessage.roomId;
 
-        const room = await socketManager.getOrCreateRoom(roomId);
+        // Somebody banned or turned away from here on is not in the room yet: it is done as soon as they are
+        const key = `${roomId} ${joinRoomMessage.userUuid}`;
+        const pending: PendingJoin = {};
+        const sameJoins = this.joining.get(key) ?? new Set<PendingJoin>();
+        this.joining.set(key, sameJoins.add(pending));
+        try {
+            const room = await socketManager.getOrCreateRoom(roomId);
 
-        //join world
-        const user = await room.join(socket, joinRoomMessage);
+            //join world
+            const user = await room.join(socket, joinRoomMessage);
 
-        clientEventsEmitter.clientJoinSubject.next({ clientUUid: user.uuid, roomId: roomId });
+            clientEventsEmitter.clientJoinSubject.next({ clientUUid: user.uuid, roomId: roomId });
+            pending.sendOut?.(room, user);
 
-        return { room, user };
+            return { room, user };
+        } finally {
+            sameJoins.delete(pending);
+            if (sameJoins.size === 0) this.joining.delete(key);
+        }
     }
 
     private onZoneEnter(thing: Movable, currentZone: ZonePosition, fromZone: Zone | null, listener: RoomSocket) {
@@ -1159,6 +1178,25 @@ export class SocketManager {
         message: string,
         errorScreen?: ErrorScreenMessage
     ): Promise<void> {
+        const sendOut = (room: GameRoom, recipient: User): void => {
+            // Let's leave the room now.
+            room.leave(recipient);
+
+            // Let's close the connection when the user is banned, or turned away from a room closed to them.
+            // Sent straight to the socket: for one still on their way in it would be held back, then lost.
+            recipient.socket.write({
+                message: errorScreen
+                    ? { $case: "errorScreenMessage", errorScreenMessage: errorScreen }
+                    : { $case: "banUserMessage", banUserMessage: { message, type: "banned" } },
+            });
+            recipient.socket.end();
+        };
+
+        // Marked before anything is waited for: who is still joining was let in by the old rule
+        const joining = this.joining.get(`${roomId} ${recipientUuid}`);
+        for (const pending of joining ?? []) pending.sendOut = sendOut;
+        const wasJoining = !!joining?.size;
+
         const room = await this.roomsPromises.get(roomId);
         if (!room) {
             console.error(
@@ -1174,26 +1212,8 @@ export class SocketManager {
             return;
         }
 
-        const sendOut = (recipient: User): void => {
-            // Let's leave the room now.
-            room.leave(recipient);
-
-            // Let's close the connection when the user is banned, or turned away from a room closed to them.
-            if (errorScreen) {
-                // Sent at once: one still on their way in would have it held back, then lost with the connection
-                recipient.socket.write({
-                    message: { $case: "errorScreenMessage", errorScreenMessage: errorScreen },
-                });
-            } else {
-                recipient.write({ $case: "banUserMessage", banUserMessage: { message, type: "banned" } });
-            }
-            recipient.socket.end();
-        };
-
         const recipients = new Set(room.getUsersByUuid(recipientUuid));
-        // One who is still joining was let in by the old rule: they are sent out as soon as they are in
-        const joining = room.removeOnceJoined(recipientUuid, sendOut);
-        if (recipients.size === 0 && !joining) {
+        if (recipients.size === 0 && !wasJoining) {
             // Turning away names whoever may not be there, a Brick that is already gone included: nothing to report
             if (errorScreen) {
                 return;
@@ -1211,7 +1231,7 @@ export class SocketManager {
             return;
         }
 
-        for (const recipient of recipients) sendOut(recipient);
+        for (const recipient of recipients) sendOut(room, recipient);
     }
 
     async sendAdminRoomMessage(roomId: string, message: string, type: string, broadcast?: BroadcastMeta) {

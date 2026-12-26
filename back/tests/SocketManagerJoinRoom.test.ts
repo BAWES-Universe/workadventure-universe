@@ -124,26 +124,36 @@ describe("SocketManager and somebody on their way in", () => {
         );
     });
 
-    it("turns away somebody whose join was still under way", async () => {
+    it.each([
+        ["turns away, with the screen,", ErrorScreenMessage.fromPartial({ code: "MEMBERS_ONLY" })],
+        ["bans, with the ban message,", undefined],
+    ])("%s somebody who joins while the room is still loading", async (_name, screen) => {
         const room = await createRoomWithWam();
         const rooms = socketManager as unknown as { roomsPromises: Map<string, Promise<typeof room>> };
         const joinRoomMessage = createJoinRoomMessage("late", 100, 100);
-        rooms.roomsPromises.set(joinRoomMessage.roomId, Promise.resolve(room));
+        let loaded: () => void = () => {};
+        const loading = new Promise<typeof room>((resolve) => {
+            loaded = () => resolve(room);
+        });
+        rooms.roomsPromises.set(joinRoomMessage.roomId, loading);
+        vi.spyOn(socketManager, "getOrCreateRoom").mockImplementation(async () => await loading);
         const socket = createMockUserSocket();
         const written = vi.spyOn(socket, "write");
         const ended = vi.fn();
         socket.end = ended;
-        const screen = ErrorScreenMessage.fromPartial({ code: "MEMBERS_ONLY" });
 
-        const joining = room.join(socket, joinRoomMessage);
-        await socketManager.banUser(joinRoomMessage.roomId, joinRoomMessage.userUuid, "", screen);
+        const joining = socketManager.handleJoinRoom(socket, joinRoomMessage);
+        const banned = socketManager.banUser(joinRoomMessage.roomId, joinRoomMessage.userUuid, "Out", screen);
         expect(ended).not.toHaveBeenCalled();
-        const user = await joining;
+        loaded();
+        const [{ user }] = await Promise.all([joining, banned]);
         rooms.roomsPromises.delete(joinRoomMessage.roomId);
 
-        expect(written).toHaveBeenCalledWith({
-            message: { $case: "errorScreenMessage", errorScreenMessage: screen },
-        });
+        expect(written.mock.calls.map(([sent]) => sent.message)).toEqual([
+            screen
+                ? { $case: "errorScreenMessage", errorScreenMessage: screen }
+                : { $case: "banUserMessage", banUserMessage: { message: "Out", type: "banned" } },
+        ]);
         expect(ended).toHaveBeenCalled();
         expect(user.disconnected).toBe(true);
         expect(room.getUsers().size).toBe(0);

@@ -103,6 +103,8 @@ export function isBotSocket(data: Pick<SocketData, "tags" | "userUuid">): boolea
 
 const ROOM_NAME_MAX_LENGTH = 80;
 const DEFAULT_COALESCE_MS = 500;
+type PlacesQuestion = { done: Promise<void>; askedAt: number; order: number };
+
 const DEFAULT_PLACES_TTL_MS = 10 * 60 * 1000;
 const DEFAULT_PLACES_FAILURE_TTL_MS = 30 * 1000;
 const DEFAULT_PLACES_PRIVATE_TTL_MS = 30 * 1000;
@@ -209,14 +211,18 @@ export class FriendsPresence<S extends FriendsSocket> {
     private readonly guests = new Map<string, Map<S, { availabilityStatus: AvailabilityStatus }>>();
     // socket => where a guest or a bot is: counted per room, never named
     private readonly visitors = new Map<S, { playUri: string; bot: boolean }>();
-    private readonly places = new Map<string, { place: FriendPlace | null; expiresAt: number }>();
-    private readonly placesInFlight = new Map<string, { done: Promise<void>; askedAt: number }>();
+    // `order` is the place of its question in the order of all questions and rules told
+    private readonly places = new Map<string, { place: FriendPlace | null; expiresAt: number; order: number }>();
+    private readonly placesInFlight = new Map<string, PlacesQuestion>();
+    // Play URI => when its rule was last told: nothing asked before then is used
+    private readonly ruleToldAt = new Map<string, number>();
     // A friends list loaded before a block or a removal still has that person in it. Loads and unlinks are numbered on
     // one clock, so a load can tell it began before an unlink. Unlinks are only remembered while such a load runs.
     private clock = 0;
     private readonly listLoadsRunning = new Set<number>();
     // Room rules told so far, so whoever waited on Orbit can tell that one came meanwhile
     private rulesTold = 0;
+    private order = 0;
     private readonly unlinkedAt = new Map<string, number>();
 
     private readonly now: () => number;
@@ -314,6 +320,7 @@ export class FriendsPresence<S extends FriendsSocket> {
         }
         session.restricted = !!roomOpenTo || !!roomPrivate;
         session.ruleTold = ++this.rulesTold;
+        this.ruleToldAt.set(session.playUri, ++this.order);
         // An answer already on its way is about the old rule: it is not kept, and the next push asks again
         for (const answers of [this.places, this.placesInFlight]) {
             for (const key of answers.keys()) {
@@ -507,23 +514,34 @@ export class FriendsPresence<S extends FriendsSocket> {
     }
 
     // A room change is a leave then a join: gathering changes for a moment sends watchers one update.
-    private schedulePush(userUuid: string): void {
-        if (this.pendingPushes.has(userUuid)) {
+    // With `onlyViewer`, only that person's watching tabs are sent to, and only they are asked about.
+    private schedulePush(userUuid: string, onlyViewer?: string): void {
+        const key = onlyViewer ? `${userUuid} ${onlyViewer}` : userUuid;
+        // A push to everyone that is already set covers one person too
+        if (this.pendingPushes.has(userUuid) || this.pendingPushes.has(key)) {
             return;
         }
         this.pendingPushes.set(
-            userUuid,
+            key,
             setTimeout(() => {
-                this.pendingPushes.delete(userUuid);
-                this.push(userUuid).catch((e) => {
+                this.pendingPushes.delete(key);
+                this.push(userUuid, onlyViewer).catch((e) => {
                     console.error("FriendsPresence => error while pushing a presence", e);
                 });
             }, this.coalesceMs)
         );
     }
 
-    private async push(userUuid: string): Promise<void> {
-        const watchersBefore = this.watchers.get(userUuid);
+    private watchersOf(userUuid: string, onlyViewer?: string): Map<S, { shareLocation: boolean }> | undefined {
+        const all = this.watchers.get(userUuid);
+        if (!all || !onlyViewer) {
+            return all;
+        }
+        return new Map([...all].filter(([socket]) => socket.getUserData().userUuid === onlyViewer));
+    }
+
+    private async push(userUuid: string, onlyViewer?: string): Promise<void> {
+        const watchersBefore = this.watchersOf(userUuid, onlyViewer);
         if (!watchersBefore || watchersBefore.size === 0) {
             return;
         }
@@ -532,7 +550,7 @@ export class FriendsPresence<S extends FriendsSocket> {
 
         // Sessions and watchers may have changed while the names were looked up: use the latest,
         // and look up the names a new session or a newly added watcher who sees places still needs.
-        const userWatchers = this.watchers.get(userUuid);
+        const userWatchers = this.watchersOf(userUuid, onlyViewer);
         if (!userWatchers) {
             return;
         }
@@ -552,7 +570,7 @@ export class FriendsPresence<S extends FriendsSocket> {
             );
             // A room change while that was asked: start over, so no address goes out before its room is known
             if (this.sessionsOf(userUuid).some((session) => !places.has(session.playUri))) {
-                this.schedulePush(userUuid);
+                this.schedulePush(userUuid, onlyViewer);
                 return;
             }
         }
@@ -638,7 +656,7 @@ export class FriendsPresence<S extends FriendsSocket> {
         });
         for (let i = 0; i < missing.length; i += FRIEND_PLACES_MAX_URIS) {
             const chunk = missing.slice(i, i + FRIEND_PLACES_MAX_URIS);
-            const asked = { done: Promise.resolve(), askedAt: now };
+            const asked = { done: Promise.resolve(), askedAt: now, order: ++this.order };
             for (const uri of chunk) {
                 this.placesInFlight.set(keyOf(uri), asked);
             }
@@ -675,27 +693,26 @@ export class FriendsPresence<S extends FriendsSocket> {
         );
     }
 
-    private async lookupPlaces(
-        chunk: string[],
-        asked: { done: Promise<void>; askedAt: number },
-        viewerUuid?: string
-    ): Promise<void> {
+    private async lookupPlaces(chunk: string[], asked: PlacesQuestion, viewerUuid?: string): Promise<void> {
         const keyOf = (uri: string) => (viewerUuid ? `${viewerUuid} ${uri}` : uri);
-        // False once the room's rule changed since this was asked
-        const stillWanted = (uri: string) => this.placesInFlight.get(keyOf(uri)) === asked;
+        // Not when the room's rule was told since this was asked, nor over the answer to a later question. One asked
+        // again meanwhile does not count against it: Orbit may only be slow.
+        const stillWanted = (uri: string) =>
+            asked.order > (this.ruleToldAt.get(uri) ?? 0) && asked.order > (this.places.get(keyOf(uri))?.order ?? 0);
         try {
             const found = await (viewerUuid
                 ? this.deps.lookupPlaces(chunk, viewerUuid)
                 : this.deps.lookupPlaces(chunk));
+            const opened = new Set<string>();
             for (const uri of chunk.filter(stillWanted)) {
                 const place = found[uri] ?? null;
                 const ttl = viewerUuid || place?.restricted ? this.placesPrivateTtlMs : this.placesTtlMs;
-                this.places.set(keyOf(uri), { place, expiresAt: this.now() + ttl });
+                this.places.set(keyOf(uri), { place, expiresAt: this.now() + ttl, order: asked.order });
+                if (place && !place.restricted) opened.add(uri);
             }
-            // A yes that came after whoever asked stopped waiting: the friends in those rooms are sent again
+            // A yes that came after whoever asked stopped waiting: that person alone is sent those friends again
             if (viewerUuid && this.now() - asked.askedAt >= this.placesTimeoutMs) {
-                const opened = chunk.filter(stillWanted).filter((uri) => !!found[uri] && !found[uri]?.restricted);
-                this.pushThoseIn(new Set(opened));
+                this.pushThoseIn(opened, viewerUuid);
             }
         } catch (e) {
             console.warn("FriendsPresence => could not look up room names", e);
@@ -703,16 +720,16 @@ export class FriendsPresence<S extends FriendsSocket> {
             const expiresAt = this.now() + this.placesFailureTtlMs;
             for (const uri of chunk.filter(stillWanted)) {
                 const older = viewerUuid ? null : this.places.get(keyOf(uri))?.place ?? null;
-                this.places.set(keyOf(uri), { place: older, expiresAt });
+                this.places.set(keyOf(uri), { place: older, expiresAt, order: asked.order });
             }
         }
         this.sweepPlaces();
     }
 
-    private pushThoseIn(playUris: ReadonlySet<string>): void {
+    private pushThoseIn(playUris: ReadonlySet<string>, viewerUuid: string): void {
         for (const [userUuid, sessions] of this.sessions) {
             if ([...sessions.values()].some((session) => playUris.has(session.playUri))) {
-                this.schedulePush(userUuid);
+                this.schedulePush(userUuid, viewerUuid);
             }
         }
     }
