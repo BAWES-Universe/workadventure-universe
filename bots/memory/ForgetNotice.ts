@@ -11,7 +11,39 @@ export interface MemoryForgetNotice {
      * the id is what tells a repeat from a second Forget of the same person. An Orbit that does not send them yet
      * leaves this out.
      */
-    rows?: { id: string; userUuid: string | null }[];
+    rows?: { id: string; userUuid: string | null; number?: number }[];
+}
+
+/**
+ * How far this process has heard the Forgets of each Brick, which Orbit numbers. Every save, check and read says so, and
+ * Orbit answers with the ones above it, so one that another bot server heard and reported still reaches this one. Before
+ * the first number it says how long it has held anything of the Brick's. No clock is compared with Orbit's.
+ */
+export class ForgetsHeard {
+    private readonly heard = new Map<string, number>();
+    private readonly begun = new Map<string, number>();
+
+    /** From here on something of the Brick's may be held. */
+    begin(botId: string): number {
+        let at = this.begun.get(botId);
+        if (at === undefined) this.begun.set(botId, (at = performance.now()));
+        return at;
+    }
+
+    /** What a request to Orbit says. Read it in the same step as what is sent is written out. */
+    asked(botId: string): { forgetsHeard: number } | { forgetsHeldMs: number } {
+        const heard = this.heard.get(botId);
+        return heard === undefined ? { forgetsHeldMs: Math.ceil(performance.now() - this.begin(botId)) } : { forgetsHeard: heard };
+    }
+
+    of(botId: string): number | undefined {
+        return this.heard.get(botId);
+    }
+
+    /** Once the notice of an answer has been applied. An Orbit from before the numbers gives none. */
+    raise(botId: string, heard: unknown): void {
+        if (typeof heard === 'number' && Number.isInteger(heard) && heard >= 0) this.heard.set(botId, Math.max(heard, this.heard.get(botId) ?? 0));
+    }
 }
 
 export type MemoryForgetHandler = (botId: string, notice: MemoryForgetNotice) => void;
@@ -29,9 +61,9 @@ export function parseForgetNotice(forget: unknown): MemoryForgetNotice | null {
     };
     if (Array.isArray(rows)) {
         notice.rows = rows.flatMap((row) => {
-            const { id, userUuid } = (row ?? {}) as { id?: unknown; userUuid?: unknown };
+            const { id, userUuid, number } = (row ?? {}) as { id?: unknown; userUuid?: unknown; number?: unknown };
             if (typeof id !== 'string' || (userUuid !== null && typeof userUuid !== 'string')) return [];
-            return [{ id, userUuid: userUuid as string | null }];
+            return [{ id, userUuid: userUuid as string | null, ...(typeof number === 'number' ? { number } : {}) }];
         });
     }
     return notice.everyone || notice.userUuids.length > 0 ? notice : null;

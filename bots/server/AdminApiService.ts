@@ -9,7 +9,7 @@ import axios, { type AxiosResponse } from 'axios';
 import { reasonOf } from './redactAxiosErrors';
 import { reviewAnswerOf, type ReviewAnswer } from '../ai/FileReviewTypes';
 import * as Sentry from '@sentry/node';
-import { parseForgetNotice, parseItemForgets, type ItemForgetHandler, type MemoryForgetHandler } from '../memory/ForgetNotice';
+import { parseForgetNotice, parseItemForgets, type ForgetsHeard, type ItemForgetHandler, type MemoryForgetHandler } from '../memory/ForgetNotice';
 import { SOMEONE_UNKNOWN } from '../memory/Heard';
 import type { WokaList } from '../matrix/wokaPicture';
 import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, VoiceLimits } from '../voice/VoiceSettings';
@@ -1061,6 +1061,7 @@ export class AdminApiService {
     // "Not found" answers in a row (30 seconds apart) before a bot is taken as deleted
     private readonly BOT_GONE_AFTER = 3;
     private forgetHandler: MemoryForgetHandler | null = null;
+    private forgetsHeard: ForgetsHeard | null = null;
     private itemForgetHandler: ItemForgetHandler | null = null;
     private privacySyncTimer: NodeJS.Timeout | null = null;
 
@@ -3215,6 +3216,11 @@ export class AdminApiService {
         this.forgetHandler = handler;
     }
 
+    /** What the privacy check says of the Forgets heard, raised as its answers are applied. */
+    setForgetsHeard(heard: ForgetsHeard): void {
+        this.forgetsHeard = heard;
+    }
+
     /** Called with the things a person forgot through Orbit (#2003). */
     setItemForgetHandler(handler: ItemForgetHandler | null): void {
         this.itemForgetHandler = handler;
@@ -3230,30 +3236,37 @@ export class AdminApiService {
         }
     }
 
-    private applyForgetNotice(botId: string, forget: unknown): void {
+    /** The drop, then how far the Forgets are heard, in one step: not where the drop failed, so Orbit tells it again. */
+    private applyForgetNotice(botId: string, forget: unknown, heard?: unknown): void {
         const notice = parseForgetNotice(forget);
-        if (!this.forgetHandler || !notice) return;
-        try {
-            this.forgetHandler(botId, notice);
-        } catch (error) {
-            console.error('[AdminApiService] Could not drop forgotten memories:', error);
+        if (notice) {
+            if (!this.forgetHandler) return;
+            try {
+                this.forgetHandler(botId, notice);
+            } catch (error) {
+                console.error('[AdminApiService] Could not drop forgotten memories:', error);
+                return;
+            }
         }
+        this.forgetsHeard?.raise(botId, heard);
     }
 
     private async fetchBotPrivacy(botId: string, lastKnown: boolean | undefined): Promise<boolean> {
         // BOT_SERVICE_TOKEN is preferred, the admin token is the fallback. Memory itself takes only BOT_SERVICE_TOKEN (#444).
         const token = process.env.BOT_SERVICE_TOKEN || this.adminApiToken;
         try {
+            const heard = this.forgetsHeard?.asked(botId);
             const response: AxiosResponse = await axios.get(
                 `${this.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/privacy`,
                 {
+                    ...(heard ? { params: heard } : {}),
                     headers: { Authorization: `Bearer ${token}`, ...SAVED_IDS_HEADERS },
                     timeout: 5000,
                 }
             );
             const hidden = response.data?.hidden === true;
             this.botPrivacyCache.set(botId, { hidden, cachedAt: Date.now() });
-            this.applyForgetNotice(botId, response.data?.forget);
+            this.applyForgetNotice(botId, response.data?.forget, response.data?.forgetsHeard);
             this.applyItemForgets(botId, response.data?.forgetItems);
             return hidden;
         } catch (error) {

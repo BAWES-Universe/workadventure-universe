@@ -10,6 +10,7 @@ import { MapDataService } from './MapDataService';
 import type { BotConfiguration } from './AdminApiService';
 import { ConversationMemory } from '../memory/ConversationMemory';
 import { PersistentMemory } from '../memory/PersistentMemory';
+import type { MemoryForgetHandler } from '../memory/ForgetNotice';
 import { HeldSaves, type HeldSavesRedis } from '../memory/HeldSaves';
 import { RedisForgetQueue } from '../memory/ForgetQueue';
 import { MemoryStorage } from '../memory/MemoryStorage';
@@ -236,10 +237,14 @@ export class BotManager {
             this.conversationMemory = persistentMemory;
             // Orbit tells the bot server who a manager asked a private bot to forget (#435)
             // Files still being kept for them are dropped too (#1508); Orbit already removed what it had
-            this.adminApiService.setForgetHandler?.((botId, notice) => {
+            // A memory save and read bring the same notice as the check does, each Forget once: all go to the same place
+            const forgetPeople: MemoryForgetHandler = (botId, notice) => {
                 chatFileKeeper.forget(botId, notice);
                 persistentMemory.forget(botId, notice);
-            });
+            };
+            this.adminApiService.setForgetHandler?.(forgetPeople);
+            persistentMemory.getMemoryStorage?.()?.setForgetHandler?.(forgetPeople);
+            this.adminApiService.setForgetsHeard?.(persistentMemory.forgetsHeard);
             // Things a person forgot one at a time, in their list in Orbit or in the chat (#2003)
             this.adminApiService.setItemForgetHandler?.((botId, items) => persistentMemory.forgetItems(botId, items));
             

@@ -21,6 +21,8 @@ export interface HeldSave {
     known: boolean;
     /** Orbit refused it for a copy it does not come after: that one goes under it before it is sent. */
     behind?: boolean;
+    /** The highest Forget the server that kept this had heard of the Brick: the ones above it are asked before it is used. */
+    heard?: number;
     memory: BotPlayerMemory;
 }
 

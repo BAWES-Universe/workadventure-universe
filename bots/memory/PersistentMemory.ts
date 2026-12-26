@@ -15,6 +15,7 @@ import { MemoryStorage } from './MemoryStorage';
 import type { HeldClaim, HeldSave, HeldSaves } from './HeldSaves';
 import { DISLIKE_LABEL, dislikeLabel, plainThing } from './PersonalInfoRules';
 import type { ItemForgetNotice, MemoryForgetNotice } from './ForgetNotice';
+import { ForgetsHeard } from './ForgetNotice';
 import { dropItems, memoryItemsOf } from './MemoryItems';
 import { playerIdOf } from '../utils/playerId';
 import { forgetKeyOf, MAX_FORGOTTEN_ITEMS, type ForgetFileContents, type ForgetQueueChanges, type ForgetQueueRemoval, type ForgetQueueStore, type ForgottenItem, type PendingItemForget } from './ForgetQueue';
@@ -188,6 +189,9 @@ export class PersistentMemory extends ConversationMemory {
      */
     private static readonly FORGET_UNREPORTED_KEEP_MS = 24 * 60 * 60 * 1000;
 
+    /** How far the Forgets of each Brick are heard (Orbit numbers them), said with every save, check and read. */
+    readonly forgetsHeard = new ForgetsHeard();
+
     constructor(config: PersistentMemoryConfig = {}) {
         super(config.maxHistorySize || 50, config.maxMemories || 1000);
         
@@ -203,6 +207,7 @@ export class PersistentMemory extends ConversationMemory {
         });
         // Orbit answers a save with the people a manager asked the bot to forget (#435)
         this.memoryStorage.setForgetHandler((botId, notice) => this.forget(botId, notice));
+        this.memoryStorage.setForgetsHeard(this.forgetsHeard);
         this.memoryStorage.setItemForgetHandler((botId, items) => this.forgetItems(botId, items));
         if (config.forgetQueue) this.setForgetQueue(config.forgetQueue);
     }
@@ -1812,6 +1817,7 @@ export class PersistentMemory extends ConversationMemory {
                 late: this.unread.has(botId) && !this.readOnce.has(botId),
                 known: this.inOrbit.has(key) || this.heldOfKnown.has(key),
                 ...(this.behind.has(key) ? { behind: true } : {}),
+                ...(this.forgetsHeard.of(botId) === undefined ? {} : { heard: this.forgetsHeard.of(botId) }),
                 memory,
             });
         }
@@ -1851,12 +1857,24 @@ export class PersistentMemory extends ConversationMemory {
 
     private async holdWhatWasLeft(): Promise<void> {
         if (!this.heldStore) return;
-        for (const { botId, userUuid, late, known, behind, memory, claim } of await this.heldStore.take()) {
-            const key = savedKey(botId, userUuid);
+        const found = (await this.heldStore.take()).filter(({ botId, userUuid, claim }) => {
             // Held already, or on its way out of the store
+            if ((this.claims.get(savedKey(botId, userUuid)) ?? []).some((one) => one.field === claim.field && one.raw === claim.raw)) return false;
+            return !this.toDrop.some((gone) => gone.field === claim.field && (gone.raw === null || gone.raw === claim.raw));
+        });
+        const forgotten = await this.forgottenSinceKept(found);
+        for (const save of found) {
+            const { botId, userUuid, late, known, behind, memory, claim } = save;
+            const key = savedKey(botId, userUuid);
+            // Orbit could not be asked: it stays in the store for the next look, and is used by no one till then
+            const gone = forgotten.get(save);
+            if (gone === undefined) continue;
+            if (gone) {
+                // Only as it was read: written again since, it is looked at again
+                this.toDrop.push(claim);
+                continue;
+            }
             const claims = this.claims.get(key) ?? [];
-            if (claims.some((one) => one.field === claim.field && one.raw === claim.raw)) continue;
-            if (this.toDrop.some((gone) => gone.field === claim.field && (gone.raw === null || gone.raw === claim.raw))) continue;
             this.claims.set(key, [...claims.filter((one) => one.field !== claim.field), claim]);
             this.dropRecordedForgets(botId, memory, userUuid);
             // Met here already, or this bot read before: what was left joins what is held, and neither takes the other's place
@@ -1871,7 +1889,36 @@ export class PersistentMemory extends ConversationMemory {
             this.waitingForRead.set(key, { botId, userUuid });
             this.unread.add(botId);
         }
+        await this.dropHeld();
         this.armReadAgain();
+    }
+
+    /**
+     * Whether each copy left by a stopped server was forgotten after that server last heard: another one may have reported
+     * the Forget since. Left out when Orbit could not be asked. An Orbit that does not number Forgets says nothing, and the
+     * copy is used as before.
+     */
+    private async forgottenSinceKept<T extends HeldSave>(saves: T[]): Promise<Map<T, boolean>> {
+        const result = new Map<T, boolean>();
+        const byBot = new Map<string, T[]>();
+        for (const save of saves) byBot.set(save.botId, [...(byBot.get(save.botId) ?? []), save]);
+        await Promise.all(
+            [...byBot].map(async ([botId, theirs]) => {
+                // Held from here on: what is reported from now is told with the next answer
+                this.forgetsHeard.begin(botId);
+                const answer = await this.memoryStorage.forgetsSince(botId, Math.min(...theirs.map((save) => save.heard ?? 0)));
+                if (!answer) return;
+                const rows = answer.numbered ? (answer.notice?.rows ?? []) : [];
+                for (const save of theirs) {
+                    const who = playerIdOf(save.userUuid);
+                    result.set(
+                        save,
+                        rows.some((row) => (row.number ?? 0) > (save.heard ?? 0) && (row.userUuid === null || playerIdOf(row.userUuid) === who))
+                    );
+                }
+            })
+        );
+        return result;
     }
 
     /**
@@ -1947,7 +1994,7 @@ export class PersistentMemory extends ConversationMemory {
         try {
             let memories: BotPlayerMemory[];
             try {
-                memories = await this.memoryStorage.loadMemories(botId);
+                memories = await this.memoryStorage.loadMemories(botId, () => this.forgetsDuringLoad.delete(seen));
             } finally {
                 this.forgetsDuringLoad.delete(seen);
             }
@@ -2096,7 +2143,7 @@ export class PersistentMemory extends ConversationMemory {
         this.forgetsDuringLoad.add(seen);
         let memories: BotPlayerMemory[];
         try {
-            memories = await this.memoryStorage.loadMemories(botId);
+            memories = await this.memoryStorage.loadMemories(botId, () => this.forgetsDuringLoad.delete(seen));
         } catch {
             return false;
         } finally {
