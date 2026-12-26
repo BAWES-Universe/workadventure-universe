@@ -401,6 +401,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 checking: "確認中",
                 sent: "発送済み",
                 partlyRefunded: "一部返金済み",
+                refundUnread: "返金がありました。金額は決済Appで確認してください。",
                 refunded: "返金済み",
                 cantConfirm: "確認できません",
                 markSent: "発送済みにする",

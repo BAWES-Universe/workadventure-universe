@@ -265,6 +265,8 @@ export interface Sale {
     state: SaleState;
     /** Marked as sent by the seller: a partly refunded sale may still be to send */
     sent: boolean;
+    /** The service shows money given back that could not be read as an amount */
+    refundUnread?: boolean;
     amount: string;
     currency: string;
     at: string;
@@ -354,6 +356,7 @@ function parseSalesList(value: unknown): SalesList | undefined {
             id,
             state: state as SaleState,
             sent: item.sent === true || state === "sent",
+            ...(item.refundUnread === true ? { refundUnread: true } : {}),
             amount,
             currency,
             at,

@@ -707,6 +707,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 checking: "قيد التحقق",
                 sent: "أُرسل",
                 partlyRefunded: "مُسترد جزئيًا",
+                refundUnread: "أُعيد مال. تحقق من المبلغ في تطبيق الدفع.",
                 refunded: "مُسترد",
                 cantConfirm: "تعذّر التأكيد",
                 markSent: "وضع علامة أُرسل",

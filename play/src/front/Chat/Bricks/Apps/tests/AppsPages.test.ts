@@ -1321,6 +1321,16 @@ describe("the Apps pages (#2001)", () => {
             expect(game.markSale).toHaveBeenCalledWith("o1", true);
         });
 
+        it("says to check the amount where money was given back and could not be read", async () => {
+            const orders = (refundUnread: boolean) =>
+                salesView({ live: { orders: [sale({ refundUnread })], next: null }, test: { orders: [], next: null } });
+            game.getPageSales.mockResolvedValueOnce(orders(false)).mockResolvedValue(orders(true));
+            game.checkPageRefunds.mockResolvedValue({ refunded: [], unread: ["o1"] });
+            await openSales();
+            expect(words(byId("saleRefundUnread"))).toContain("Check the amount in your payment App");
+            expect(game.getPageSales).toHaveBeenCalledTimes(2);
+        });
+
         it("says when the payment service tells nothing about refunds, and asks it nothing", async () => {
             game.getPageSales.mockResolvedValue(salesView({ refundsReported: false }));
             await openSales();

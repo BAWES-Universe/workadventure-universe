@@ -89,6 +89,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 checking: "核实中",
                 sent: "已发货",
                 partlyRefunded: "部分退款",
+                refundUnread: "有款项已退回。请在你的支付 App 中查看金额。",
                 refunded: "已退款",
                 cantConfirm: "无法确认",
                 markSent: "标记为已发货",

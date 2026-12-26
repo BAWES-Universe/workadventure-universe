@@ -259,6 +259,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 checking: "Pśeglědujo se",
                 sent: "Wótpósłany",
                 partlyRefunded: "Źělnje slědk płaśony",
+                refundUnread: "Pjenjeze su se slědk płaśili. Pśeglědaj sumu w swójej płaśeńskej App.",
                 refunded: "Slědk płaśony",
                 cantConfirm: "Njejo se dało wobkšuśiś",
                 markSent: "Ako wótpósłany markěrowaś",

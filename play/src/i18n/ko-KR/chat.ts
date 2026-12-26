@@ -578,6 +578,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 checking: "확인 중",
                 sent: "발송됨",
                 partlyRefunded: "부분 환불됨",
+                refundUnread: "돈이 환불되었습니다. 결제 App에서 금액을 확인하세요.",
                 refunded: "환불됨",
                 cantConfirm: "확인하지 못함",
                 markSent: "발송됨으로 표시",

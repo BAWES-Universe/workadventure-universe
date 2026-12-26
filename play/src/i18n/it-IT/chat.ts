@@ -421,6 +421,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 checking: "In verifica",
                 sent: "Spedito",
                 partlyRefunded: "Rimborsato in parte",
+                refundUnread: "È stato restituito del denaro. Controlla l'importo nella tua App di pagamento.",
                 refunded: "Rimborsato",
                 cantConfirm: "Non confermato",
                 markSent: "Segna come spedito",

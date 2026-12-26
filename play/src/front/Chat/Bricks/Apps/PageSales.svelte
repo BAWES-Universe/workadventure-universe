@@ -81,8 +81,11 @@
         await load();
         if (gone || !sales?.refundsReported) return;
         try {
-            const answer = (await botApiService.checkPageRefunds(jobId)) as { refunded?: unknown } | undefined;
-            if (!gone && Array.isArray(answer?.refunded) && answer.refunded.length > 0) await load();
+            const answer = (await botApiService.checkPageRefunds(jobId)) as
+                | { refunded?: unknown; unread?: unknown }
+                | undefined;
+            const changed = [answer?.refunded, answer?.unread].some((ids) => Array.isArray(ids) && ids.length > 0);
+            if (!gone && changed) await load();
         } catch (error) {
             console.warn("Could not look for refunds", error);
         }
@@ -499,6 +502,9 @@
                                 <span class="sl-tx">
                                     <span class="sl-t"><bdi>{nameOf(sale)}</bdi></span>
                                     <span class="sl-m" data-testid="saleLines">{whatOf(sale)}</span>
+                                    {#if sale.refundUnread}
+                                        <span class="sl-m" data-testid="saleRefundUnread">{words.refundUnread()}</span>
+                                    {/if}
                                     {#if narrow}<span class="sl-m">{rowTime(sale.at)}</span>{/if}
                                 </span>
                                 <span class="sl-end">
@@ -605,6 +611,9 @@
                         <span class="sl-pill sl-own {detail.state}">{stateWord(detail)}</span>
                     {/if}
                     {#if detailIsTest}<p class="sl-m">{words.testSale()}</p>{/if}
+                    {#if detail.refundUnread}
+                        <p class="sl-m" data-testid="saleRefundCheck">{words.refundUnread()}</p>
+                    {/if}
                     {#if detail.note}
                         <div class="sl-card" data-testid="saleNote">
                             <span class="sl-m">{words.noteFrom({ name: `\u2068${nameOf(detail)}\u2069` })}</span>

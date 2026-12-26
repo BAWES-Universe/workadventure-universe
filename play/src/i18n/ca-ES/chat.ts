@@ -99,6 +99,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 checking: "En comprovació",
                 sent: "Enviat",
                 partlyRefunded: "Reemborsat en part",
+                refundUnread: "S'han retornat diners. Comprova l'import a l'App de pagament.",
                 refunded: "Reemborsat",
                 cantConfirm: "No s’ha pogut confirmar",
                 markSent: "Marca com a enviat",

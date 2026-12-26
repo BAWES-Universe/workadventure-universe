@@ -2451,6 +2451,7 @@ const chat: BaseTranslation = {
                 checking: "Being checked",
                 sent: "Sent",
                 partlyRefunded: "Partly refunded",
+                refundUnread: "Money was given back. Check the amount in your payment App.",
                 refunded: "Refunded",
                 cantConfirm: "Couldn't confirm",
                 markSent: "Mark as sent",
