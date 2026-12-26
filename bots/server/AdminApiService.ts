@@ -578,6 +578,47 @@ export interface NewBrickAsk {
     evenIfThere?: boolean;
 }
 
+/** A visitor's reply on an owner's website, as Orbit claimed it: everything the model is given, and who pays. */
+export interface WebsiteTurnClaimed {
+    allowed: true;
+    turnId: string;
+    botId: string;
+    /** Only what the owner wrote for visitors. */
+    system: string;
+    history: { from: string; text: string }[];
+    message: string;
+    files: { id: string; name: string; type: string }[];
+    credentials: AIProviderCredentials & { source: 'universe-ai' | 'own-key'; keyAddressTyped?: boolean };
+    /** Who the usage report names: the owner, whose allowance or key pays. */
+    usageUserId: string;
+    /** This attempt at the try, sent back when it is closed. */
+    attempt?: string;
+}
+export type WebsiteTurnAnswer =
+    | WebsiteTurnClaimed
+    | { allowed: false; limit: { kind: string; resetsAt: string | null } }
+    | { allowed: false; answered: string }
+    | { allowed: false; busy: true };
+/** Orbit's own "no" to a bubble (the chat is gone, files are off): passed on as it is. */
+export type WebsiteRefused = { refused: { status: number; body: Record<string, unknown> } };
+export type WebsiteClaim = { claim: WebsiteTurnAnswer } | WebsiteRefused;
+/** One request for a person, ready to put in the owner's chat. */
+export interface WebsiteDelivery {
+    requestId: string;
+    botId: string;
+    matrixUserId: string;
+    text: string;
+    transactionId: string;
+    files: { id: string; name: string; type: string }[];
+}
+export type WebsiteHandoffClaim =
+    | { handoff: { state: 'received' | 'refused' | 'pending' } | { state: 'deliver'; delivery: WebsiteDelivery } }
+    | WebsiteRefused;
+export interface WebsiteOutbox {
+    handoffs: WebsiteDelivery[];
+    told: { botId: string; matrixUserId: string; text: string; transactionId: string }[];
+}
+
 /** What Orbit serves the bot server to run the Brick for guests in one room (game #1997). Universe AI's own credentials. */
 export interface GuestBrickSetup {
     brick: { name: string; description: string; characterTextureId: string; chatInstructions: string };
@@ -744,6 +785,8 @@ export interface ComputerControlAsk {
     jobId?: string;
     /** A message for the job (`note`). */
     text?: string;
+    /** With `note`: the one chat file that goes to the job with the message, by its short id; Orbit checks it against its own record. */
+    files?: Array<{ ref: string }>;
     /** With `first`: pause the job that has the computer and start this one now (the paused one carries on by itself after). */
     pauseRunning?: boolean;
     /** With `stop`: the jobs the person confirmed. Orbit ends only those still live, never a job that began after the question was asked. */
@@ -780,6 +823,8 @@ export interface ComputerControlJob {
     /** Orbit confirms a finished takeover separately from a pending control transition. */
     screenHeldByPerson?: boolean;
     control: 'brick' | 'person';
+    /** Set from the jobs read, not by this list: it has its turn and the computer is still being woken. */
+    starting?: boolean;
     /** The job has been paused before (Orbit's `pausedBefore`, or a pause count above 0): a job put back in line after it ran is `queued` with `queuedFor` `turn` and has this set. */
     pausedBefore: boolean;
     /** When the person asked for the job (milliseconds), from Orbit's `askedAt` (an ISO time): a question that tells two jobs of one title apart says how long ago. Absent when Orbit did not say. */
@@ -1542,7 +1587,7 @@ export class AdminApiService {
         };
     }
 
-    private async brickCall<T>(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: unknown, params?: Record<string, string>, timeoutMs: number = BRICK_CALL_TIMEOUT_MS, extraHeaders?: Record<string, string>): Promise<AxiosResponse<T>> {
+    private async brickCall<T>(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: unknown, params?: Record<string, string>, timeoutMs: number = BRICK_CALL_TIMEOUT_MS, extraHeaders?: Record<string, string>, responseType?: 'arraybuffer'): Promise<AxiosResponse<T>> {
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!this.isConfigured() || !botServiceToken) throw new Error('Orbit is not set up for Bricks');
         return axios.request<T>({
@@ -1550,6 +1595,7 @@ export class AdminApiService {
             url: resolveAdminApiEndpoint(this.adminApiUrl, path),
             ...(body === undefined ? {} : { data: body }),
             ...(params ? { params } : {}),
+            ...(responseType ? { responseType } : {}),
             headers: { Authorization: `Bearer ${botServiceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(extraHeaders ?? {}) },
             timeout: timeoutMs,
         });
@@ -1756,6 +1802,84 @@ export class AdminApiService {
 
     changeBrickItem(brickId: string, itemId: string, body: Record<string, unknown>): Promise<ItemAnswer<{ item: BrickItemView; run?: { runId: string; state: string; replay: boolean } }>> {
         return this.itemCall('patch', `api/bots/${encodeURIComponent(brickId)}/brick-items/${encodeURIComponent(itemId)}`, body);
+    }
+
+    /** A call a website visitor's request makes: Orbit's 4xx is an answer for the bubble, anything else throws. */
+    private async websiteCall<T>(path: string, body: unknown): Promise<{ data: T } | WebsiteRefused> {
+        try {
+            return { data: (await this.brickCall<T>('post', path, body)).data };
+        } catch (error) {
+            const response = (error as { response?: { status?: number; data?: unknown } }).response;
+            const status = response?.status;
+            // 401 and 403 about our own token are this server's fault, never the visitor's
+            if (typeof status === 'number' && status >= 400 && status < 500 && status !== 401 && response?.data && typeof response.data === 'object') {
+                return { refused: { status, body: response.data as Record<string, unknown> } };
+            }
+            throw error;
+        }
+    }
+
+    /** May this website visitor get a reply now? Orbit counts it before any model runs. */
+    async claimWebsiteTurn(ask: { key: string; token: string; turnId: string; message: string; files: string[]; ip: string }): Promise<WebsiteClaim> {
+        const answer = await this.websiteCall<WebsiteTurnAnswer>('api/website-brick/turns', ask);
+        if ('refused' in answer) return answer;
+        if (!answer.data || typeof answer.data.allowed !== 'boolean') throw new Error('Orbit answered a website claim in a way that cannot be read');
+        return { claim: answer.data };
+    }
+
+    /**
+     * Closes a claimed reply: the words are kept for the visitor; a failed one whose AI call was never made is given back.
+     * False when Orbit could not be told and may be on another try. Never throws.
+     */
+    async finishWebsiteTurn(turnId: string, result: { failed: boolean; text: string; called: boolean; attempt?: string }): Promise<boolean> {
+        try {
+            await this.brickCall('put', `api/website-brick/turns/${encodeURIComponent(turnId)}`, result);
+            return true;
+        } catch (error) {
+            console.warn('[AdminApiService] Could not close a website reply:', error instanceof Error ? error.message : error);
+            // A reply Orbit does not know, or words it will not take, will not be taken later either. A 404 with no words of
+            // Orbit's own is an Orbit that has no such address yet: that one is sent again
+            const { status, data } = (error as { response?: { status?: number; data?: { error?: unknown } } }).response ?? {};
+            return status === 400 || status === 413 || (status === 404 && typeof data?.error === 'string');
+        }
+    }
+
+    async askWebsitePerson(ask: { key: string; token: string; requestId: string; question: string; email: string; includeChat: boolean; files: string[]; ip: string }): Promise<WebsiteHandoffClaim> {
+        const answer = await this.websiteCall<{ state?: string }>('api/website-brick/handoffs', ask);
+        if ('refused' in answer) return answer;
+        if (!answer.data || typeof answer.data.state !== 'string') throw new Error('Orbit answered a request for a person in a way that cannot be read');
+        return { handoff: answer.data as Extract<WebsiteHandoffClaim, { handoff: unknown }>['handoff'] };
+    }
+
+    async reportWebsiteDelivery(requestId: string, result: { outcome: 'sent' | 'refused' | 'unsure'; eventId?: string }): Promise<void> {
+        await this.brickCall('put', `api/website-brick/handoffs/${encodeURIComponent(requestId)}`, result);
+    }
+
+    /** The bytes of a visitor's file, or null when Orbit no longer has it. Throws when Orbit cannot be asked. */
+    async websiteFile(id: string): Promise<Buffer | null> {
+        try {
+            const response = await this.brickCall<ArrayBuffer>('get', `api/website-brick/files/${encodeURIComponent(id)}`, undefined, undefined, 60_000, undefined, 'arraybuffer');
+            return Buffer.from(response.data);
+        } catch (error) {
+            if ((error as { response?: { status?: number } }).response?.status === 404) return null;
+            throw error;
+        }
+    }
+
+    async websiteOutbox(): Promise<WebsiteOutbox> {
+        if (!this.isConfigured() || !process.env.BOT_SERVICE_TOKEN) return { handoffs: [], told: [] };
+        try {
+            const body = (await this.brickCall<Partial<WebsiteOutbox>>('get', 'api/website-brick/outbox')).data;
+            return { handoffs: body?.handoffs ?? [], told: body?.told ?? [] };
+        } catch (error) {
+            // An Orbit from before the website Brick has no such route
+            if ((error as { response?: { status?: number } }).response?.status === 404) return { handoffs: [], told: [] };
+            throw error;
+        }
+    }
+
+    async keepWebsiteOwnerTold(botId: string): Promise<void> {
+        await this.brickCall('post', 'api/website-brick/outbox', { botId });
     }
 
     /**
@@ -2373,8 +2497,8 @@ export class AdminApiService {
     async startComputerJob(
         viaBotId: string,
         userId: string,
-        ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; /** The one chat file the person said yes to copy onto the computer for this job (its short id, `f12`): Orbit checks it against its own record. */ files?: Array<{ ref: string }>; startKey?: string; /** "Try again" (piece 8): the ended job to carry on. */ continuesJobId?: string }
-    ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true } | ({ ok: false; reason: string; queued?: true; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue })> {
+        ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; /** The one chat file that goes onto the computer with this job (its short id, `f12`): Orbit checks it against its own record. */ files?: Array<{ ref: string }>; startKey?: string; /** "Try again" (piece 8): the ended job to carry on. */ continuesJobId?: string }
+    ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true; fileNotTaken?: true } | ({ ok: false; reason: string; queued?: true; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue })> {
         // The key of this start. A caller that asks for the same thing again (a reply written again, a tool call retried) sends the key of the first ask, so Orbit answers with
         // the job that ask made and never makes a second; a deliberate second job is a new ask and has a key of its own
         const startKey = typeof ask.startKey === 'string' && START_KEY_SHAPE.test(ask.startKey) ? ask.startKey : `t${Date.now().toString(36)}-${randomUUID().replace(/-/g, '')}`;
@@ -2416,8 +2540,8 @@ export class AdminApiService {
         userId: string,
         ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; files?: Array<{ ref: string }>; continuesJobId?: string },
         startKey: string
-    ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true } | { ok: false; reason: string; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue } | 'unclear'> {
-        const response = await this.brickCall<{ ok?: unknown; reason?: unknown; app?: unknown; job?: { id?: unknown; status?: unknown; queuedFor?: unknown; attempt?: unknown }; restoredFrom?: unknown; continued?: unknown }>(
+    ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true; fileNotTaken?: true } | { ok: false; reason: string; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue } | 'unclear'> {
+        const response = await this.brickCall<{ ok?: unknown; reason?: unknown; app?: unknown; job?: { id?: unknown; status?: unknown; queuedFor?: unknown; attempt?: unknown }; restoredFrom?: unknown; continued?: unknown; fileNotTaken?: unknown }>(
             'post',
             `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs`,
             {
@@ -2445,6 +2569,8 @@ export class AdminApiService {
                 restoredFrom: typeof data.restoredFrom === 'string' ? data.restoredFrom : null,
                 // Orbit carried it on in the old job's conversation ("try again"): said only when Orbit says so
                 ...(data.continued === true ? { continued: true as const } : {}),
+                // The start was answered with a job that was already made, and that job does not have the file sent with this ask
+                ...(data.fileNotTaken === true ? { fileNotTaken: true as const } : {}),
             };
         }
         // `earlier`: the person has a job of an earlier start on this Brick that this game never confirmed it saw, and nothing was made for THIS start. It names that job and its key; one
@@ -2501,6 +2627,7 @@ export class AdminApiService {
                     ...(ask.jobId ? { jobId: ask.jobId } : {}),
                     ...(ask.action === 'stop' && Array.isArray(ask.confirmedJobIds) && ask.confirmedJobIds.length > 0 ? { confirmedJobIds: ask.confirmedJobIds } : {}),
                     ...(typeof ask.text === 'string' ? { text: ask.text } : {}),
+                    ...(ask.action === 'note' && ask.files && ask.files.length > 0 ? { files: ask.files } : {}),
                     ...(ask.pauseRunning ? { pauseRunning: true } : {}),
                     ...(ask.action === 'cancel' && ask.expected === 'not_started' ? { expected: 'not_started' } : {}),
                 },
@@ -3634,8 +3761,8 @@ export class AdminApiService {
         latency?: number;
         error?: boolean;
         timestamp?: string;
-        /** Where the reply was given: direct messages or nearby chat (Orbit #491). */
-        channel?: "dm" | "nearby" | "task";
+        /** Where the reply was given: direct messages or nearby chat (Orbit #491), or the owner's own website. */
+        channel?: "dm" | "nearby" | "task" | "website";
         /** A call a goal or task made (channel "task"): the run it was for and this call's own id, so a retried report is one call (Orbit #930, #938). */
         runId?: string;
         eventId?: string;
@@ -3646,18 +3773,19 @@ export class AdminApiService {
         greeting?: boolean;
         /** A look Universe AI's vision took at an image (G7): the person's Universe AI use, never counted as a reply. */
         imageRead?: boolean;
-    }): Promise<void> {
+    }): Promise<boolean> {
+        // false only when Orbit may take this same report later, so a caller that keeps reports knows to send it again
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.warn('[AdminApiService] Admin API not configured, skipping AI usage tracking');
             }
-            return;
+            return true;
         }
 
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!botServiceToken) {
             console.warn('[AdminApiService] BOT_SERVICE_TOKEN not set, skipping AI usage tracking');
-            return;
+            return true;
         }
 
         try {
@@ -3707,6 +3835,7 @@ export class AdminApiService {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[AdminApiService] Usage tracking response:`, response.status, JSON.stringify(response.data, null, 2));
             }
+            return true;
         } catch (error: any) {
             // Fire-and-forget: don't throw, just log
             console.error('[AdminApiService] Error tracking AI usage:', error);
@@ -3716,6 +3845,9 @@ export class AdminApiService {
             } else if (error.message) {
                 console.error('[AdminApiService] Error message:', error.message);
             }
+            // A report Orbit will not take (unknown provider, bad shape) will not be taken later either
+            const status = error?.response?.status;
+            return status === 400 || status === 404 || status === 413;
         }
     }
 
@@ -3972,12 +4104,13 @@ export class AdminApiService {
             if (pathMatch) {
                 const slug = pathMatch[1]; // "bawes/bawes/headquarters"
                 
-                // Call Admin API's /api/room/info endpoint (public, no auth required)
+                // Call Admin API's /api/room/info endpoint, as the game server (admin token)
                 const adminApiUrl = this.adminApiUrl || process.env.ADMIN_API_URL;
                 if (adminApiUrl) {
                     const infoUrl = `${adminApiUrl}/api/room/info?slug=${encodeURIComponent(slug)}`;
                     
                     const response = await axios.get(infoUrl, {
+                        headers: this.adminApiToken ? { Authorization: `Bearer ${this.adminApiToken}` } : {},
                         timeout: 10000,
                     });
 

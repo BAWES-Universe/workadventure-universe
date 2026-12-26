@@ -88,18 +88,18 @@ const FILE_NOT_ARTIFACT = (fileWith: boolean): string =>
 
 /** How a page uses media, in make_artifact's description (#1510). */
 const MEDIA_HELP =
-    'To play a song or show an image or video from this turn (one the person sent, or one your tools just made), pass it in ' +
+    'To play a song or show an image or video (one from this turn, or an earlier file of this chat by its id), pass it in ' +
     'media and use its name in the page as is: <audio src="song.mp3" controls crossorigin="anonymous">, <img src="cover.png">, ' +
     '<video src="clip.mp4" controls playsinline>. Sound starts only from a tap, so give it a play button or controls. ' +
     'For pages and mini apps only. ';
 
 const MEDIA_PARAM = {
     type: 'array',
-    description: 'Songs, images and videos from this turn to put in the page, beside it.',
+    description: 'Songs, images and videos to put in the page, beside it.',
     items: {
         type: 'object',
         properties: {
-            file: { type: 'string', description: 'Which one: its short name from this turn, like "m1".' },
+            file: { type: 'string', description: 'Which one: its short name from this turn, like "m1", or the id of a file sent earlier in this chat, like "f12". A song they sent before needs no sending again.' },
             name: { type: 'string', description: 'The name the page uses for it, like "song.mp3" or "cover.png".' },
         },
         required: ['file', 'name'],
@@ -251,7 +251,13 @@ export interface ArtifactContext {
     /** How long a make or a change may take to save, from the super admin's "Time to save" (Orbit #666). */
     saveTimeoutMs?: number;
     /** This turn's songs, images and videos the page may carry (#1510), and how much they may come to together. */
-    media?: { turn: readonly TurnMedia[]; maxBytes: number; fetch?: typeof fetch };
+    media?: {
+        turn: readonly TurnMedia[];
+        maxBytes: number;
+        fetch?: typeof fetch;
+        /** A file sent earlier in this chat, by its id (`f12`), for the people who may use it here. Without it only this turn's media goes in. */
+        chatFile?: (ref: string) => Promise<ChatFileMedia>;
+    };
 }
 
 export interface ArtifactToolRun {
@@ -293,6 +299,11 @@ interface MediaRename {
     to: string;
 }
 
+/** What a chat file id comes to: its address, or why it cannot go in a page (in words for the model). */
+export type ChatFileMedia = { url: string } | { error: string };
+
+const CHAT_FILE_REF = /^f[1-9][0-9]{0,9}$/;
+
 interface GatheredMedia {
     uploads: ArtifactMediaUpload[];
     renames: MediaRename[];
@@ -309,10 +320,16 @@ async function gatherMedia(value: unknown, context: ArtifactContext): Promise<Ga
     const renames: MediaRename[] = [];
     for (const item of value) {
         const { file, name } = (item ?? {}) as Record<string, unknown>;
-        const entry = typeof file === 'string' ? turn.find((media) => media.ref === file.trim()) : undefined;
+        const ref = typeof file === 'string' ? file.trim() : '';
+        let entry: { ref: string; url: string } | undefined = turn.find((media) => media.ref === ref);
+        if (!entry && CHAT_FILE_REF.test(ref) && context.media?.chatFile) {
+            const found = await context.media.chatFile(ref);
+            if ('error' in found) throw new MediaArgError(found.error);
+            entry = { ref, url: found.url };
+        }
         if (!entry) {
             const known = turn.map((media) => media.ref).join(', ');
-            throw new MediaArgError(`"${String(file)}" is not a song, image or video from this turn${known ? `; you can use ${known}` : ''}.`);
+            throw new MediaArgError(`"${String(file)}" is not a song, image or video you can use here${known ? `; from this turn you can use ${known}` : ''}.`);
         }
         let fetched;
         try {

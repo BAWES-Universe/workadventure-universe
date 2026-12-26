@@ -373,31 +373,4 @@ describe('the steps line and a review\'s notes (CodeRabbit round 11)', () => {
         expect(seen.slice(1).every((flag) => flag === true)).toBe(true);
         expect(seen.length).toBeGreaterThan(1);
     });
-
-    it('a reply to a line about the person\'s own file is held to the room check, even when no review tool ran (CodeRabbit on #2234)', async () => {
-        const dm = await service(async function* () {
-            yield answer;
-        });
-        const plain = await (dm as any).replyNow(BOT, person, 'a note', [], { roomId: '!room', note: true });
-        expect(plain.usedReviewNotes === true).toBe(false);
-        const marked = await (dm as any).replyNow(BOT, person, 'a note', [], { roomId: '!room', note: true, namesFile: true });
-        expect(marked.usedReviewNotes).toBe(true);
-    });
-
-    it('the saved line about the person\'s file is marked, so the next reply is room-checked even if the answer to it was never kept (Opus L1 on #2234)', async () => {
-        const dm = await service(async function* () {
-            yield answer;
-        });
-        const memory = (dm as any).conversationMemory;
-        const holds = () => [...(dm as any).playerIds.values()].some((id: number) => memory.holdsReviewWords(BOT, id));
-        // The answer is not kept (the bridge withheld it): only the incoming line is in the history
-        await (dm as any).replyNow(BOT, person, 'a note about a plain thing', [], { roomId: '!room', note: true });
-        expect(holds()).toBe(false);
-        const dm2 = await service(async function* () {
-            throw new Error('the reply was never made');
-        });
-        const memory2 = (dm2 as any).conversationMemory;
-        await (dm2 as any).replyNow(BOT, person, 'The person approved "Use budget.xlsx on the computer"', [], { roomId: '!room', note: true, namesFile: true }).catch(() => undefined);
-        expect([...(dm2 as any).playerIds.values()].some((id: number) => memory2.holdsReviewWords(BOT, id))).toBe(true);
-    });
 });

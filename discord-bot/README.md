@@ -44,7 +44,7 @@ Create a `.env` file or set the following environment variables:
 
 **Required:**
 - `ADMIN_SOCKETS_TOKEN`: JWT secret for WorkAdventure Admin WebSocket authentication
-- `ADMIN_API_TOKEN`: Token for WorkAdventure Admin API `/rooms` endpoint
+- `ADMIN_API_TOKEN`: Token for WorkAdventure Admin API `/rooms` endpoint, and sent to `ADMIN_API_URL` when reading room names
 - `DISCORD_BOT_TOKEN`: Discord bot token from Developer Portal
 - `DISCORD_EVENT_CHANNEL_ID`: Discord channel ID for human real-time join/leave events
 - `DISCORD_BOT_EVENT_CHANNEL_ID`: Discord channel ID for bot join/leave events

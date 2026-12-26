@@ -62,6 +62,16 @@ describe('keeping the files people send (#1508)', () => {
         expect(refs).toEqual(['a:f1', 'b:f2']);
     });
 
+    it('says the files are listed once every one is in the record, before their text is sent', async () => {
+        const seen: string[] = [];
+        admin.keepBotFileText = vi.fn(async (_call: unknown, ref?: string) => {
+            seen.push(`text:${ref}`);
+            return { file: {}, hidden: false };
+        }) as never;
+        await keeper.keepAll(admin as never, [job({ text: 'one', onRef: (ref) => seen.push(`ref:${ref}`) }), job({ text: 'two', onRef: (ref) => seen.push(`ref:${ref}`) })], () => seen.push('listed'));
+        expect(seen).toEqual(['ref:f1', 'ref:f2', 'listed', 'text:f1', 'text:f2']);
+    });
+
     it('reads the whole file again afterwards when the reply read only part, up to "Text kept from a file"', async () => {
         await keeper.keepAll(admin as never, [job({ readAgain: { mimeType: 'application/pdf' }, maxTextChars: 5 })]);
         await keeper.idle();

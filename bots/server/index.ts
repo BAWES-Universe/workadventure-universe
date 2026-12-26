@@ -20,6 +20,7 @@ import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
 import { ComputerReports } from './ComputerReports';
+import { WebsiteBrickService } from './WebsiteBrickService';
 import { movementLogger } from '../utils/MovementLogger';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
 import { ModelTaskRunner } from './BrickTaskModel';
@@ -40,14 +41,13 @@ import { createRefusalNotes, FAULT_EVIDENCE_MESSAGES, startAgedEvidence } from '
 import { RedisEvidenceStore, RedisSharedCalls } from './ComputerEvidenceStore';
 import { wireComputerStartKeys } from './ComputerStartKeys';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
+import { RedisToldFilesStore, type ToldFilesRedis } from './ComputerToldFiles';
 import { RedisToolCallsSettingStore, type ToolCallsRedis } from './ToolCallsSettingStore';
 import { createComputerRunner, probeRelay, relayUrlFromEnv, runnerOrbitFor, type ComputerRunner } from './ComputerRunner';
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
 import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { linkOfStore } from '../services/ChatFiles';
-import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, fileJobEntry, fileJobVerdict, isBuiltInFileAction } from '../mcp/ComputerFileCard';
-import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
 import { createMatrixAppServiceRouter, type MatrixAppServiceRouter } from '../matrix/MatrixAppServiceRouter';
 import { createEventInbox, RECOVER_EVERY_MS } from '../matrix/MatrixEventInbox';
 import { uploadAttachment } from '../matrix/uploadAttachment';
@@ -196,28 +196,15 @@ const approvals = new ToolApprovals({
     cards: cardSurface,
     nearby: nearbyAsks,
     questions,
-    // The two cards of a chat file going to the Brick's computer are asked and run here, never through a tool server: the gate always says "ask" for them
-    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : aiService.gate.decide(call)) },
+    gate: { decide: (call) => aiService.gate.decide(call) },
     tools: {
-        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
+        find: (botId, toolName, serverId) => aiService.findToolEntry(botId, toolName, serverId),
         run: async (botId, entry, toolName, args, playerUuid, use) => {
-            // The tap on "Start on the computer": the job starts from the arguments the card was saved with
-            if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId, Date.now(), use.afterCard, use.approvedAt);
-            // The tap on "It's on, ask me again": the first card is asked again, only if the computer is on
-            if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_OFF_TOOL) {
-                return askAgainWhenOn(adminApiService, botId, playerUuid, args, async (shown) => {
-                    const first = fileJobEntry(botId, COMPUTER_FILE_JOB_TOOL);
-                    if (!first) return { error: 'That could not be asked.' };
-                    const proposed = await approvals.propose({ botId, roomId: shown.room, person: { uuid: playerUuid }, toolName: COMPUTER_FILE_JOB_TOOL, toolTitle: first.title, entry: first, args: { ...shown }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL) });
-                    return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
-                });
-            }
             const config = botManager.getBot(botId)?.getFullConfig() ?? (await dmReplies?.getBotConfig(botId).catch(() => null));
             return aiService.runApprovedTool(botId, entry, toolName, args, playerUuid, config?.toolTimeoutSeconds, use);
         },
     },
     roomStillTheirs: (botId, roomId, matrixUserId) => matrixBridge?.roomStillTheirs(botId, roomId, matrixUserId) ?? false,
-    roomIsOnlyTheirs: (botId, roomId, personUuid) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId, personUuid) ?? false,
     directRoomIs: async (botId, roomId, matrixUserId) => (await matrixBridge?.isDirectRoomOf(botId, roomId, matrixUserId)) ?? false,
     unshownCards: {
         mark: (actionId) => botRegistry.markTaskCardUnshown(actionId),
@@ -256,7 +243,10 @@ const BRICK_DUE_EVERY_MS = 60 * 1000;
 let brickRunner: BrickRunner | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
+let websiteBrick: WebsiteBrickService | undefined;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
+// Website Brick requests whose first send never finished, and owners to tell that their extra replies were added
+const WEBSITE_OUTBOX_EVERY_MS = 30 * 1000;
 
 /** Turns direct messages on once Synapse accepts this bot server's registration; leaves them off otherwise. */
 /** Real computers: Orbit's sweep, and the runner that works the jobs Orbit says are running. They need no Matrix, so they start whether or not direct messages are set up. */
@@ -294,7 +284,7 @@ function startComputers(): void {
     const relayUrl = relayUrlFromEnv();
     // The host only: never a path, a token or anything after it
     console.log(`[BotServer] Computer model address for machines: ${relayUrl ? new URL(relayUrl).host : 'none (a job will end with a clear line)'}`);
-    computerRunner = createComputerRunner({ orbit: runnerOrbitFor(adminApiService), relayUrl, refusals: computerRefusals, relayProbe: (relay) => probeRelay(relay), fileLink: async (store) => {
+    computerRunner = createComputerRunner({ toldStore: new RedisToldFilesStore(() => botRegistry.evidenceClient() as unknown as ToldFilesRedis | null), orbit: runnerOrbitFor(adminApiService), relayUrl, refusals: computerRefusals, relayProbe: (relay) => probeRelay(relay), fileLink: async (store) => {
             const link = await linkOfStore(store);
             // Orbit copies over https only: say which kind of store gave a plain http link (never the link itself, it carries its key)
             if (link && !/^https:\/\//i.test(link)) console.warn(`[BotServer] A chat file's link for a computer is not https (store kind: ${'url' in store ? 'kept link' : 'bucket'}); Orbit will refuse it.`);
@@ -491,16 +481,19 @@ async function shutdown(signal: string) {
         // Waiting messages a drain took but hasn't started on go back in line (before the shared store closes), and the
         // ones being answered get the same time. Kept under the container's stop grace, so nothing is killed mid-way.
         // The Brick's chats being cleared wait in the same breath, never after it: no new Brick is started, and the one under way is asked for
-        // again by the next bot server if it does not finish. All three share the one grace, which stays under the container's stop time.
+        // again by the next bot server if it does not finish. All share the one grace, which stays under the container's stop time.
+        const stopBy = Date.now() + DM_SHUTDOWN_GRACE_MS;
         const [settled, drained] = await Promise.all([
             matrixRouter ? matrixRouter.settle(DM_SHUTDOWN_GRACE_MS) : true,
             matrixBridge ? matrixBridge.stop(DM_SHUTDOWN_GRACE_MS) : true,
             chatPurges?.stop(DM_SHUTDOWN_GRACE_MS),
+            // A website reply cut off here is still closed and counted: what was written down before the model was called is sent by the next one
+            websiteBrick?.stop(DM_SHUTDOWN_GRACE_MS),
         ]);
         if (!settled || !drained) {
             console.warn('[BotServer] Some direct messages were still being answered at shutdown');
         }
-        await botAPI?.stop();
+        await botAPI?.stop(Math.max(0, stopBy - Date.now()));
         
         // Shutdown bot manager (disconnects all bots)
         await botManager.shutdown();
@@ -526,7 +519,17 @@ async function start() {
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
         await setupMatrix();
-        botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined });
+        // A Brick on its owner's own website: replies need only Orbit; "Talk to a person" needs direct messages
+        const websiteBridge = matrixBridge;
+        let websiteReader: DmReplyService | undefined;
+        websiteBrick = new WebsiteBrickService(adminApiService, {
+            store: () => botRegistry.evidenceClient(),
+            storeExpected: () => botRegistry.sharedStoreExpected(),
+            say: websiteBridge ? (botId, matrixUserId, text, transactionId, extra) => websiteBridge.speakInDirectChat(botId, matrixUserId, text, transactionId, extra) : null,
+            readFiles: (text, files, readChars) => (websiteReader ??= new DmReplyService(botManager)).readCheckedFiles(text, files, readChars),
+        });
+        websiteBrick.start(WEBSITE_OUTBOX_EVERY_MS);
+        botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined, websiteBrick });
 
         // Initialize bot manager
         await botManager.initialize();
