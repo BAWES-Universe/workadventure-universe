@@ -4,7 +4,7 @@
     import { coWebsites } from "../Stores/CoWebsiteStore";
     import { ArtifactCoWebsite } from "../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat } from "./ArtifactApi";
-    import { artifactBadge, artifactKindName } from "./artifactBadge";
+    import { artifactBadge } from "./artifactBadge";
     import type { ArtifactCard } from "./artifactCard";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
@@ -14,7 +14,8 @@
     export let card: ArtifactCard;
     /** The name of the bot that sent the message, when the card itself does not say. */
     export let makerName: string | undefined = undefined;
-    /** A card for a pasted share link (game #1582): it names its maker instead of a version, and says when it is open. */
+    /** A card for a pasted share link (game #1582): it names its maker instead of a version, and says when it is open.
+        The second line never names the kind: the badge already says it (game #1494). */
     export let fromLink = false;
 
     const chatOf: ArtifactChatOf | undefined = hasContext(ARTIFACT_CHAT_CONTEXT)
@@ -26,20 +27,17 @@
             coWebsite instanceof ArtifactCoWebsite && coWebsite.artifactId === card.id
     );
     $: shownVersion = openWindow?.version;
-    /** A pasted link's card, as asked again on its last tap: the version its window opened at. */
+    /** A pasted link's card, as asked again on its last tap: the version its window opened at. Everything the card
+        shows (title, kind, maker, version) is read from it, so it never names one version and opens another. */
     let tapped: ArtifactCard | undefined;
     $: shownCard = tapped?.id === card.id ? tapped : card;
     $: isOpen = openWindow !== undefined && $shownVersion === shownCard.version;
-    $: badge = artifactBadge(card.kind, $LL);
-    $: kindName = artifactKindName(card.kind, $LL);
-    $: linkMaker = card.maker ?? makerName;
+    $: badge = artifactBadge(shownCard.kind, $LL);
+    $: linkMaker = shownCard.maker ?? makerName;
     $: sub =
         fromLink && linkMaker
-            ? (isOpen ? $LL.chat.artifacts.linkCardLineOpen : $LL.chat.artifacts.linkCardLine)({
-                  kind: kindName,
-                  maker: linkMaker,
-              })
-            : $LL.chat.artifacts.cardLine({ kind: kindName, version: shownCard.version });
+            ? (isOpen ? $LL.chat.artifacts.linkCardLineOpen : $LL.chat.artifacts.linkCardLine)({ maker: linkMaker })
+            : $LL.chat.artifacts.cardLine({ version: shownCard.version });
 
     async function open() {
         const chat: ArtifactChat | undefined = chatOf?.();
@@ -60,30 +58,32 @@
     type="button"
     class="artifact-card"
     class:open={isOpen}
-    aria-label={$LL.chat.artifacts.cardAria({ title: card.title, version: card.version })}
+    aria-label={$LL.chat.artifacts.cardAria({ title: shownCard.title, version: shownCard.version })}
     data-testid="artifactCard"
     on:click={open}
 >
     <span class="badge" style:background={badge.color} aria-hidden="true">{badge.label}</span>
     <span class="text">
-        <span class="name">{card.title}</span>
+        <span class="name">{shownCard.title}</span>
         <span class="sub">{sub}</span>
     </span>
 </button>
 
 <style>
-    /* The same card as a link's preview, so it reads as part of the message; soft violet when it is the one that is open. */
+    /* The same frame as a link's preview and the Visit card (game #1494): a bordered card inside the message, so it
+       never reads as the message itself; soft violet when it is the one that is open. Its holder sets the width. */
     .artifact-card {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 10px;
         width: 100%;
         min-width: 230px;
         min-height: 56px;
         box-sizing: border-box;
-        padding: 8px;
-        border: 0;
-        border-radius: 8px;
+        margin: 0;
+        padding: 8px 10px 8px 8px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 10px;
         background: rgba(255, 255, 255, 0.05);
         color: #fff;
         font: inherit;

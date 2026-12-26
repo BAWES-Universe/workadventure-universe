@@ -182,6 +182,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "Impossible de supprimer {failed} fichier{{failed:|s}} sur {total}. {{failed:Il est|Ils sont}} toujours dans la discussion.",
     deleteRetry: "Réessayer",
+    messageNotSent: "Non envoyé.",
     emoji: {
         icon: "Emojis",
         search: "Chercher un emoji...",
@@ -500,11 +501,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     reconnect: "Se reconnecter",
     failedToJoinRoom: "Impossible de rejoindre la room",
     failedToLeaveRoom: "Impossible de quitter la room",
-    refreshChat: "Rafraichir le chat",
-    dismiss: "Ignorer",
-    whoops: "Oups ! une erreur est survenue",
     failedToOpenRoom: "Impossible d'ouvrir la room : {roomId}",
-    refreshChatError: "Impossible de rafraichir le chat",
     discord: {
         chatBand: {
             configure: "Configurer",
@@ -917,9 +914,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         badgePage: "PAGE",
         badgeMarkdown: "DOC",
         badgeSvg: "SVG",
-        cardLine: "{kind} · Version {version} · Appuyez pour ouvrir",
-        linkCardLine: "{kind} · Par {maker} · Appuyez pour ouvrir",
-        linkCardLineOpen: "{kind} · Par {maker} · Ouvrir",
+        cardLine: "Version {version} · Appuyez pour ouvrir",
+        linkCardLine: "Par {maker} · Appuyez pour ouvrir",
+        linkCardLineOpen: "Par {maker} · Ouvrir",
         cardAria: "Ouvrir {title}, version {version}",
         by: "Par {maker}",
         yours: "Vos artefacts",
@@ -1064,7 +1061,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} peut continuer le travail.",
         lineSent: "{bot} a été prévenu de continuer.",
         lineRetryInChat:
-            "Votre message à {bot} n'est pas encore parti. Touchez « Rafraichir le chat » dans vos discussions pour l'envoyer.",
+            "Votre message à {bot} n'est pas encore parti. Touchez « Réessayer » sous le message dans le chat pour l'envoyer.",
         lineNotSent: "Votre message à {bot} n'est pas parti. Touchez Continuer pour le renvoyer.",
         sending: "Envoi…",
         lineUnknown: "Impossible d'interroger GitHub pour l'instant. Vous pouvez quand même donner accès à Universe.",
