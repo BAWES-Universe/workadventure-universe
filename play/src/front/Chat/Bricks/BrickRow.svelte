@@ -15,6 +15,7 @@
     import { chatSearchBarValue } from "../Stores/ChatStore";
     import { PERSON_COLOUR_CONTEXT } from "../Stores/ChatUserWokaStore";
     import type { PersonColourOf } from "../Stores/ChatUserWokaStore";
+    import RowPreview from "../Components/RowPreview.svelte";
     import { brickChatId, brickMadeAt, type BrickCard } from "./Brick";
     import { brickHello } from "./BrickHello";
     import { openBrickChat, openingBrickChats, unopenedBricksOf } from "./BrickChat";
@@ -110,14 +111,14 @@
             {/if}
         </div>
         <div class="flex min-w-0 items-center gap-2 text-xs text-white/60">
-            <span class="min-w-0 grow truncate" data-testid="roomRowPreview">
+            <span class="flex min-w-0 grow" data-testid="roomRowPreview">
                 {#if job}
                     <span
-                        class="font-semibold {job.needsYou ? 'text-[#f5a524]' : 'text-[#c4b5fd]'}"
+                        class="truncate font-semibold {job.needsYou ? 'text-[#f5a524]' : 'text-[#c4b5fd]'}"
                         data-testid="roomRowJob">{job.words}</span
                     >
                 {:else}
-                    {preview}
+                    <RowPreview words={preview} />
                 {/if}
             </span>
             {#if isNew}

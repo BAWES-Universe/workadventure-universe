@@ -133,6 +133,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "{failed} von {total} Dateien {{failed:konnte|konnten}} nicht gelöscht werden. {{failed:Sie ist|Sie sind}} noch im Chat.",
     deleteRetry: "Noch einmal versuchen",
+    messageNotSent: "Nicht gesendet.",
     emoji: {
         icon: "Symbol zum Öffnen oder Schließen des ausgewählten Emoji-Popups",
         search: "Emojis suchen...",
@@ -511,9 +512,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         badgePage: "SEITE",
         badgeMarkdown: "DOK",
         badgeSvg: "SVG",
-        cardLine: "{kind} · Version {version} · Zum Öffnen tippen",
-        linkCardLine: "{kind} · Von {maker} · Zum Öffnen tippen",
-        linkCardLineOpen: "{kind} · Von {maker} · Öffnen",
+        cardLine: "Version {version} · Zum Öffnen tippen",
+        linkCardLine: "Von {maker} · Zum Öffnen tippen",
+        linkCardLineOpen: "Von {maker} · Öffnen",
         cardAria: "{title} öffnen, Version {version}",
         by: "Von {maker}",
         yours: "Deine Artefakte",
@@ -659,7 +660,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} kann mit der Arbeit weitermachen.",
         lineSent: "{bot} wurde gesagt, dass es weitermachen kann.",
         lineRetryInChat:
-            "Deine Nachricht an {bot} ist noch nicht raus. Tippe in deinen Chats auf „Refresh Chat“, um sie zu senden.",
+            "Deine Nachricht an {bot} ist noch nicht raus. Tippe im Chat unter der Nachricht auf „Noch einmal versuchen“, um sie zu senden.",
         lineNotSent: "Deine Nachricht an {bot} ist nicht raus. Tippe auf Weitermachen, um sie noch mal zu senden.",
         sending: "Wird gesendet…",
         lineUnknown: "GitHub konnte gerade nicht gefragt werden. Du kannst Universe trotzdem Zugang geben.",
