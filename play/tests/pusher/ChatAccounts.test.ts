@@ -735,6 +735,18 @@ describe("a long job", () => {
         expect(made[0]).toMatchObject({ preset: "private_chat" });
         expect([...aliases.keys()].join()).not.toContain("sam");
     });
+
+    it("asks once more when the room for claims is not ready yet", async () => {
+        let puts = 0;
+        const records = chatJobRecords((method, url) => {
+            if (url.endsWith("whoami")) return Promise.resolve({ status: 200, data: { user_id: "@admin:chat" } });
+            if (method === "get") return Promise.resolve({ status: 200, data: { room_id: "!claims:chat" } });
+            puts += 1;
+            return Promise.resolve({ status: puts === 1 ? 400 : 200, data: {} });
+        });
+        await expect(records.claim("a", 1)).resolves.toBe(true);
+        expect(puts).toBe(2);
+    });
 });
 
 describe("a file a Brick keeps, asked for by where it is kept", () => {

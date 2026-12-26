@@ -749,7 +749,13 @@ export function chatJobRecords(call: ChatServerCall): JobRecords {
     return {
         async claim(key, epoch) {
             const { domain, path } = await turn(key, epoch);
-            const answer = await call("put", path, { room_id: await roomForClaims(domain) });
+            const put = async () => call("put", path, { room_id: await roomForClaims(domain) });
+            let answer = await put();
+            // The very first claims ever can reach the room for claims while another server is still making it
+            if (answer.status === 400 || answer.status === 403) {
+                await pause(CLAIMS_ROOM_MS);
+                answer = await put();
+            }
             if (answer.status === 409) return false;
             if (answer.status !== 200) throw new Error(`Claiming a job answered ${answer.status}`);
             return true;
@@ -775,6 +781,9 @@ export function chatJobRecords(call: ChatServerCall): JobRecords {
         },
     };
 }
+
+/** Time for another server to finish making the room for claims */
+const CLAIMS_ROOM_MS = 1_000;
 
 /** How often a running job says so, and after how long of silence another server takes it over. */
 const BEAT_MS = 30_000;
