@@ -10,7 +10,7 @@ import {
     unlessRemoved,
 } from "./CustomEntityCopies";
 import type { RemovedCopies } from "./CustomEntityCopies";
-import { withEditionLocks } from "./EditionLocks";
+import { holdEditionLocks, withEditionLocks } from "./EditionLocks";
 
 /**
  * Deletes an upload with every placed copy of it, in every room of the world, all together (#1690). If any room can't
@@ -47,6 +47,8 @@ export async function deleteUploadEverywhere({
             // somewhere this person can't edit since. Nothing has changed yet, so a refusal leaves every room as it is.
             await checkRights();
             const pathsInWorld = new Map(mapKeys);
+            // Locks of rooms found while the delete ran.
+            const heldLocks: (() => Promise<void>)[] = [];
             const removed = await removeCopiesEverywhere(
                 mapKeys.keys(),
                 pictureIds,
@@ -66,25 +68,31 @@ export async function deleteUploadEverywhere({
                     pathsInWorld,
                     removed,
                     checkRights,
+                    heldLocks,
                 });
                 await uploads.deleteEntities(pictureIds);
             } catch (e) {
-                // Nothing is deleted: the copies come back in memory and in the files.
-                const roomsMadeSince = removed.map((room) => room.mapKey).filter((key) => !mapKeys.has(key));
-                await withEditionLocks(roomsMadeSince, async () => {
-                    restoreCopies(removed, (key) => mapsManager.getGameMap(key));
-                    for (const { mapKey: key } of removed) {
-                        // eslint-disable-next-line no-await-in-loop
-                        await mapsManager.saveMapNow(key).catch((saveError: unknown) => {
-                            console.error(
-                                `[${new Date().toISOString()}] Could not put the copies back in ${key}`,
-                                saveError
-                            );
-                            Sentry.captureException(saveError);
-                        });
-                    }
-                });
+                // Nothing is deleted: the copies come back in memory and in the files. Every room they were taken from
+                // is still locked, so none has been replaced since.
+                const putBack = async (key: string, step: () => Promise<void>) =>
+                    step().catch((saveError: unknown) => {
+                        console.error(
+                            `[${new Date().toISOString()}] Could not put the copies back in ${key}`,
+                            saveError
+                        );
+                        Sentry.captureException(saveError);
+                    });
+                for (const room of removed) {
+                    // A room can have left memory since: it is read again, or its copies would have nowhere to go.
+                    // eslint-disable-next-line no-await-in-loop
+                    await putBack(room.mapKey, () => mapsManager.loadLatest(room.mapKey));
+                    restoreCopies([room], (key) => mapsManager.getGameMap(key));
+                    // eslint-disable-next-line no-await-in-loop
+                    await putBack(room.mapKey, () => mapsManager.saveMapNow(room.mapKey));
+                }
                 throw e;
+            } finally {
+                await Promise.all(heldLocks.map((release) => release()));
             }
 
             // The other rooms keep the command for a while, like any edit, so someone who joins right now still gets it.
@@ -123,6 +131,7 @@ async function removeLateCopies({
     pathsInWorld,
     removed,
     checkRights,
+    heldLocks,
 }: {
     /** The rooms whose edition lock is already held. */
     locked: Set<string>;
@@ -133,6 +142,8 @@ async function removeLateCopies({
     pathsInWorld: Map<string, string>;
     removed: RemovedCopies[];
     checkRights: () => Promise<void>;
+    /** Gets the release of each lock taken here: they are kept until the delete is done or undone. */
+    heldLocks: (() => Promise<void>)[];
 }): Promise<void> {
     /* eslint-disable no-await-in-loop -- one room at a time, and each look depends on the last */
     for (let look = 1; ; look++) {
@@ -146,25 +157,23 @@ async function removeLateCopies({
         }
         if (holding.length === 0) return;
         if (look > 3) throw new Error(`Copies keep appearing in ${holding.join(", ")}`);
-        await withEditionLocks(
-            holding.filter((key) => !locked.has(key)),
-            async () => {
-                const loaded: string[] = [];
-                for (const key of holding) {
-                    const read = await unlessRemoved(mapsManager.loadLatest(key).then(() => key));
-                    if (read !== undefined) loaded.push(read);
-                }
-                // Asked again with these copies in view: one can sit where this person can't edit.
-                await checkRights();
-                for (const key of loaded) {
-                    const taken = takeCopies(mapsManager.getGameMap(key)?.getGameMapEntities(), pictureIds);
-                    const room = removed.find((candidate) => candidate.mapKey === key);
-                    if (room) Object.assign(room.entities, taken);
-                    else removed.push({ mapKey: key, entities: taken });
-                    await mapsManager.saveMapNow(key);
-                }
-            }
-        );
+        const found = holding.filter((key) => !locked.has(key));
+        heldLocks.push(await holdEditionLocks(found));
+        for (const key of found) locked.add(key);
+        const loaded: string[] = [];
+        for (const key of holding) {
+            const read = await unlessRemoved(mapsManager.loadLatest(key).then(() => key));
+            if (read !== undefined) loaded.push(read);
+        }
+        // Asked again with these copies in view: one can sit where this person can't edit.
+        await checkRights();
+        for (const key of loaded) {
+            const taken = takeCopies(mapsManager.getGameMap(key)?.getGameMapEntities(), pictureIds);
+            const room = removed.find((candidate) => candidate.mapKey === key);
+            if (room) Object.assign(room.entities, taken);
+            else removed.push({ mapKey: key, entities: taken });
+            await mapsManager.saveMapNow(key);
+        }
     }
     /* eslint-enable no-await-in-loop */
 }

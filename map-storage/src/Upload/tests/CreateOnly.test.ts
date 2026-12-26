@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import express from "express";
 import archiver from "archiver";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { S3 } from "@aws-sdk/client-s3";
+import { ListObjectsV2Command, S3, S3ServiceException } from "@aws-sdk/client-s3";
 
 const { getOrLoadGameMap, getGameMap, getUnsavedWam, clearAfterUpload, refresh } = vi.hoisted(() => {
     process.env.API_URL = "localhost:50051";
@@ -87,6 +87,7 @@ describe("WAM writes", () => {
             generateCacheFile: vi.fn().mockResolvedValue(undefined),
             queueRemovalRepairs,
             noteUnrepaired,
+            whileWriting: (_domain: string, _path: string, write: () => Promise<unknown>) => write(),
         } as unknown as MapListService);
         url = `${await listen(app)}/${key}`;
     });
@@ -593,4 +594,25 @@ it("moves a room whose address has spaces and non-English letters aside on S3", 
     } finally {
         s3.destroy();
     }
+});
+
+describe("S3 answers 404 for more than a missing file", () => {
+    const notFound = () =>
+        new S3ServiceException({ name: "NotFound", $fault: "client", $metadata: { httpStatusCode: 404 } });
+
+    it.each([
+        { listing: "without the key", present: false },
+        { listing: "with the key", present: undefined },
+        { listing: "failing", present: undefined },
+    ])("counts a file as gone only with a listing $listing", async ({ listing, present }) => {
+        const send = (command: unknown) => {
+            if (!(command instanceof ListObjectsV2Command)) return Promise.reject(notFound());
+            if (listing === "failing") return Promise.reject(new Error("NoSuchBucket"));
+            return Promise.resolve({ Contents: listing === "with the key" ? [{ Key: key }] : [] });
+        };
+        const store = new S3FileSystem({ send } as unknown as S3, "bucket");
+
+        if (present === undefined) await expect(store.isFile(key)).rejects.toThrow();
+        else await expect(store.isFile(key)).resolves.toBe(present);
+    });
 });

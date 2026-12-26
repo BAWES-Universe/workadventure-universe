@@ -531,9 +531,13 @@ describe("GameRoom after a map-storage restart", () => {
         sync.mockImplementationOnce(syncReply({ editMapCommands: [{ id: "newer", editMapMessage: undefined }] }));
         await socketManager.getOrCreateRoom(roomId);
         expect(room.wamUrl).toBeUndefined();
-        expect((await join("next")).room.wamUrl).toBe(restored.wamUrl);
+        const next = await join("next");
+        expect(next.room.wamUrl).toBe(restored.wamUrl);
         expect((await room.getAreaSpacePolicyFor(first.user)).areaSpacesUnknown).toBe(false);
         expect(sync.mock.calls.at(-1)?.[0].updateMapToNewestMessage?.commandId).toBe("client");
+        // The manager is shared: a room left open here would take the next case's fetches.
+        socketManager.leaveRoom(room, first.user);
+        socketManager.leaveRoom(room, next.user);
     });
 
     it.each([null, "0".repeat(64)])(

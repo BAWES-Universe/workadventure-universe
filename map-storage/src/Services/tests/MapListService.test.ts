@@ -1,4 +1,5 @@
 import { setImmediate } from "node:timers/promises";
+import type { MapsCacheFileFormat } from "@workadventure/map-editor";
 import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
 import axios, { type AxiosResponse } from "axios";
 import { describe, it, vi, expect } from "vitest";
@@ -687,4 +688,88 @@ describe("a map list that two processes write", () => {
             unrepaired: ["other.wam"],
         });
     });
+});
+
+describe("a room being written while map-storage stops", () => {
+    const wam = { version: "2.0.0", mapUrl: "new.tmj", areas: [], entities: {}, entityCollections: [] };
+    function setUp() {
+        let cache = JSON.stringify({ version: WAMVersionHash, maps: { "room.wam": { mapUrl: "old.tmj" } } });
+        let file = JSON.stringify({ ...wam, mapUrl: "old.tmj" });
+        const storage = {
+            readFileAsString: (path: string) => Promise.resolve(path === "room.wam" ? file : cache),
+            writeStringAsFile: vi.fn((_path: string, content: string) => {
+                cache = content;
+                return Promise.resolve();
+            }),
+        };
+        const service = new MapListService(storage as unknown as FileSystemInterface, new WebHookService(undefined));
+        return {
+            service,
+            list: () => JSON.parse(cache) as MapsCacheFileFormat,
+            commit: () => (file = JSON.stringify(wam)),
+        };
+    }
+
+    it("is noted in the list when its write does not finish in time, so the next process reads it again", async () => {
+        vi.useFakeTimers();
+        try {
+            const { service, list, commit } = setUp();
+            // The store's reply never comes: the request is cut off and its handler still waits.
+            void service.whileWriting("host", "/room.wam", () => new Promise<void>(() => {}));
+            const stopping = service.drain();
+            await vi.advanceTimersByTimeAsync(0);
+            // Noted before the wait, in case the process is stopped during it.
+            expect(list().unrepaired).toEqual(["room.wam"]);
+            await vi.advanceTimersByTimeAsync(2_000);
+            await stopping;
+            expect(list().unrepaired).toEqual(["room.wam"]);
+            commit();
+            expect((await service.readCacheFile("host")).maps["room.wam"].mapUrl).toBe("new.tmj");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("is listed before the process exits when its write finishes in time", async () => {
+        const { service, list, commit } = setUp();
+        let reply!: () => void;
+        const written = new Promise<void>((resolve) => {
+            reply = resolve;
+        });
+        const request = service.whileWriting("host", "room.wam", async () => {
+            await written;
+            commit();
+            await service.updateWAMFileInCache("host", "room.wam", wam);
+        });
+        const stopping = service.drain();
+        await setImmediate();
+        reply();
+        await Promise.all([request, stopping]);
+        expect(list().maps["room.wam"].mapUrl).toBe("new.tmj");
+        expect(list().unrepaired).toBeUndefined();
+    });
+});
+
+it("keeps the repairs a rebuild queued while an entry was being updated", async () => {
+    const wam = { version: "2.0.0", mapUrl: "new.tmj", areas: [], entities: {}, entityCollections: [] };
+    const cache = JSON.stringify({ version: WAMVersionHash, maps: {} });
+    const storage = {
+        readFileAsString: (path: string) => Promise.resolve(path === "room.wam" ? JSON.stringify(wam) : cache),
+        writeStringAsFile: vi.fn().mockResolvedValue(undefined),
+    };
+    const service = new MapListService(storage as unknown as FileSystemInterface, new WebHookService(undefined));
+    const internal = service as unknown as {
+        repairs: Map<string, { domain: string; domainsByPath: Map<string, string> }>;
+        changeEntryNoLimit: () => Promise<boolean>;
+    };
+    // What a rebuild of a missing list does when another writer's list stays.
+    vi.spyOn(internal, "changeEntryNoLimit").mockImplementation(() => {
+        internal.repairs.set(MapListService.CACHE_NAME, {
+            domain: "host",
+            domainsByPath: new Map([["other.wam", "host"]]),
+        });
+        return Promise.resolve(true);
+    });
+    await service.updateWAMFileInCache("host", "room.wam", wam);
+    expect([...(internal.repairs.get(MapListService.CACHE_NAME)?.domainsByPath.keys() ?? [])]).toEqual(["other.wam"]);
 });

@@ -91,6 +91,10 @@ export class MapListService {
     private static readonly REPAIR_RETRY_MS = 30_000;
     private retryTimer?: ReturnType<typeof setTimeout>;
     private draining = false;
+    // Rooms whose file is being written: listing them comes after, which a process stopped first never does.
+    private readonly writing = new Map<Promise<unknown>, { domain: string; path: string }>();
+    // Kept short, as every wait of a shutdown: a write still pending after it is only noted in the list.
+    private static readonly WRITE_WAIT_MS = 2_000;
 
     private static maxReadLimit = pLimit(MAX_SIMULTANEOUS_FS_READS);
 
@@ -255,29 +259,65 @@ export class MapListService {
         }
     }
 
+    /** For a change to one room's file made on request, from before the write until its entry is queued. */
+    public whileWriting<T>(domain: string, wamFilePath: string, write: () => Promise<T>): Promise<T> {
+        const running = write();
+        this.writing.set(running, { domain, path: wamFilePath.replace(/^\//, "") });
+        const forget = () => this.writing.delete(running);
+        running.then(forget, forget);
+        return running;
+    }
+
+    /**
+     * Notes rooms in the list, which keeps what others wrote there. A list that cannot be marked is discarded, so that
+     * it is rebuilt from the files.
+     */
+    private noteOrDiscard(domain: string, paths: string[]): Promise<unknown> {
+        const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+        return this.limit(domain, () => this.markUnrepairedNoLimit(domain, paths))
+            .catch(() => this.fileSystem.deleteFiles(key))
+            .catch((error: unknown) => {
+                console.error("Could not discard the out-of-date map list", key, error);
+                Sentry.captureException(error);
+            });
+    }
+
+    private noteWrites(): Promise<unknown> {
+        return Promise.all([...this.writing.values()].map(({ domain, path }) => this.noteOrDiscard(domain, [path])));
+    }
+
     /** Called once HTTP and gRPC have stopped accepting work, including edits that queued a refresh. */
     public async drain(): Promise<void> {
         // The repairs below are the last ones: a timer must not start more while their notifications are awaited.
         this.draining = true;
         clearTimeout(this.retryTimer);
         this.retryTimer = undefined;
+        // A request cut off by the stopping server can still be writing. Noted before anything is waited for, as the
+        // process can be stopped at any moment; a write that gets to list its room takes the note out again.
+        if (this.writing.size) {
+            await this.noteWrites();
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([
+                Promise.allSettled(this.writing.keys()),
+                new Promise<void>((resolve) => {
+                    timer = setTimeout(resolve, MapListService.WRITE_WAIT_MS);
+                }),
+            ]);
+            clearTimeout(timer);
+        }
         await Promise.allSettled(this.pending.values());
         // The WAMs have been flushed. Repair failed refreshes even if nobody opened /maps before restart.
         const results = await Promise.allSettled(
             [...this.repairs.values()].map(({ domain }) => this.readCacheFile(domain))
         );
-        // The next process knows nothing of these repairs: note them in the list, which keeps what others wrote there.
-        // A list that cannot be marked is discarded, so that it is rebuilt from the files.
+        // The next process knows nothing of these repairs: note them in the list.
         await Promise.all(
-            [...this.repairs].map(([key, { domain, domainsByPath }]) =>
-                this.limit(domain, () => this.markUnrepairedNoLimit(domain, [...domainsByPath.keys()]))
-                    .catch(() => this.fileSystem.deleteFiles(key))
-                    .catch((error: unknown) => {
-                        console.error("Could not discard the out-of-date map list", key, error);
-                        Sentry.captureException(error);
-                    })
+            [...this.repairs.values()].map(({ domain, domainsByPath }) =>
+                this.noteOrDiscard(domain, [...domainsByPath.keys()])
             )
         );
+        // Again: a repair above can have read a room's file before a write that is still on its way.
+        await this.noteWrites();
         // A final repair can itself start a notification. Finish those requests before process exit.
         await this.webHookService.drain();
         for (const result of results) {
@@ -319,12 +359,14 @@ export class MapListService {
     private refresh(domain: string, path: string, update: () => Promise<void>): Promise<void> {
         const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
         return this.limit(domain, async () => {
-            const repair = this.repairs.get(key) ?? { domain, domainsByPath: new Map<string, string>() };
+            // Looked up after the update: rebuilding a missing list on the way can start the queue.
             try {
                 await update();
-                repair.domainsByPath.delete(path);
-                if (!repair.domainsByPath.size) this.repairs.delete(key);
+                const repair = this.repairs.get(key);
+                repair?.domainsByPath.delete(path);
+                if (repair && !repair.domainsByPath.size) this.repairs.delete(key);
             } catch (error) {
+                const repair = this.repairs.get(key) ?? { domain, domainsByPath: new Map<string, string>() };
                 repair.domainsByPath.set(path, domain);
                 this.repairs.set(key, repair);
                 this.retryRepairsLater();

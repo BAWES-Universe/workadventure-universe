@@ -2,10 +2,12 @@ import { describe, it, vi, expect, beforeEach } from "vitest";
 import { GameMap } from "@workadventure/map-editor";
 import type { WAMFileFormat } from "@workadventure/map-editor";
 
-const { maps, saved, failSaveFor, onSave, queued, collection, files, removedElsewhere } = vi.hoisted(() => ({
+const { reloaded, maps, saved, failSaveFor, onSave, queued, collection, files, removedElsewhere } = vi.hoisted(() => ({
     files: ["lounge/map.wam", "attic/map.wam", "empty/map.wam"],
     removedElsewhere: new Map<string, Error>(),
     maps: new Map<string, unknown>(),
+    // What a room that left memory is read as.
+    reloaded: new Map<string, unknown>(),
     saved: [] as string[],
     failSaveFor: new Set<string>(),
     onSave: new Map<string, () => void>(),
@@ -29,7 +31,10 @@ vi.mock("../../MapsManager", () => ({
             const gone = removedElsewhere.get(key);
             return gone ? Promise.reject(gone) : Promise.resolve(maps.get(key));
         },
-        loadLatest: () => Promise.resolve(),
+        loadLatest: (key: string) => {
+            if (!maps.has(key) && reloaded.has(key)) maps.set(key, reloaded.get(key));
+            return Promise.resolve();
+        },
         saveMapNow: (key: string) => {
             if (failSaveFor.has(key)) return Promise.reject(new Error(`Could not write ${key}`));
             saved.push(key);
@@ -94,6 +99,7 @@ const copiesIn = (key: string) => Object.keys((maps.get(key) as GameMap).getWam(
 describe("deleting an upload everywhere (#1690)", () => {
     beforeEach(() => {
         maps.clear();
+        reloaded.clear();
         saved.length = 0;
         failSaveFor.clear();
         onSave.clear();
@@ -243,6 +249,62 @@ describe("deleting an upload everywhere (#1690)", () => {
         expect(copiesIn(NEW)).toEqual([]);
         expect(saved).toContain(NEW);
         expect(queued.map((command) => command.key)).toContain(NEW);
+    });
+
+    it("keeps a room found late locked until the delete is undone, so a replacement cannot take its copies", async () => {
+        const NEW = "host/universe/world/new/map.wam";
+        const order: string[] = [];
+        let replacement: Promise<void> | undefined;
+        onSave.set(LOUNGE, () => {
+            onSave.delete(LOUNGE);
+            maps.set(NEW, makeMap({ z: "bookcase" }));
+            files.push("new/map.wam");
+        });
+        // A PATCH of that room arrives after its copy was taken out, and before the delete fails.
+        onSave.set(NEW, () => {
+            onSave.delete(NEW);
+            replacement = editionLocks.waitForLock(NEW, () => {
+                order.push(`replaced with ${copiesIn(NEW).join()} put back`);
+                maps.set(NEW, makeMap({ theirs: "chair" }));
+                return Promise.resolve();
+            });
+        });
+        const slow = {
+            deleteEntities: () =>
+                new Promise<void>((_resolve, reject) => {
+                    setTimeout(() => reject(new Error("Could not write the collection")), 20);
+                }),
+        };
+
+        await expect(
+            deleteUploadEverywhere({
+                mapKey: OFFICE,
+                universeWorldPath: "universe/world",
+                pictureIds: ["bookcase"],
+                commandId: "command",
+                message,
+                uploads: slow as never,
+                checkRights,
+            })
+        ).rejects.toThrow("collection");
+        await replacement;
+
+        expect(order).toEqual(["replaced with z put back"]);
+        expect(copiesIn(NEW)).toEqual(["theirs"]);
+    });
+
+    it("reads a room that left memory again before putting its copies back", async () => {
+        const lounge = maps.get(LOUNGE);
+        collection.failDelete = true;
+        onSave.set(LOUNGE, () => {
+            onSave.delete(LOUNGE);
+            maps.delete(LOUNGE);
+        });
+        reloaded.set(LOUNGE, lounge);
+
+        await expect(run()).rejects.toThrow("collection");
+
+        expect(copiesIn(LOUNGE).sort()).toEqual(["b", "c", "d"]);
     });
 
     it("keeps the upload, and every copy, when copies keep appearing in a room", async () => {

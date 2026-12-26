@@ -156,6 +156,33 @@ describe("folder changes and unsaved edits", () => {
         expect(await disk.readFileAsString(missing)).toBe("a copy from a download");
     });
 
+    it("names a restored copy by its content where the store cannot refuse a second write", async () => {
+        const copy = `rooms/a/map.wam.unsaved-${"0".repeat(64)}.bak`;
+        vi.spyOn(disk, "assertCanCreate").mockRejectedValue(new Error("does not honour If-None-Match"));
+        const restore = async (content: string) => {
+            const chunks: Buffer[] = [];
+            const archive = archiver("zip");
+            archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+            const finished = once(archive, "end");
+            archive.append(content, { name: path.basename(copy) });
+            await archive.finalize();
+            await finished;
+            const body = new FormData();
+            body.append("directory", "rooms/a");
+            body.append("file", new Blob([Buffer.concat(chunks)]), "rooms.zip");
+            return (await fetch(url + "/upload", { method: "POST", body })).status;
+        };
+
+        expect(await restore("one edit")).toBe(200);
+        expect(await restore("another edit")).toBe(200);
+        expect(await restore("one edit")).toBe(200);
+
+        const names = (await disk.listFiles("rooms/a")).filter((name) => name.endsWith(".bak"));
+        expect(names).not.toContain(path.basename(copy));
+        const held = await Promise.all(names.map((name) => disk.readFileAsString(`rooms/a/${name}`)));
+        expect(held.sort()).toEqual(["another edit", "one edit"]);
+    });
+
     it("says which recovery copies a ZIP left unchanged, and only those", async () => {
         const [different, same, missing] = ["0", "1", "2"].map(
             (hash) => `rooms/a/<b>.wam.unsaved-${hash.repeat(64)}.bak`

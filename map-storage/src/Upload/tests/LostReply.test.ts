@@ -56,6 +56,7 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         new UploadController(app, fileSystem, {
             updateWAMFileInCache: vi.fn().mockResolvedValue(undefined),
             queueRemovalRepairs,
+            whileWriting: (_domain: string, _path: string, write: () => Promise<unknown>) => write(),
         } as unknown as MapListService);
         server = app.listen(0, "127.0.0.1");
         await once(server, "listening");

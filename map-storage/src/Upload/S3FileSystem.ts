@@ -197,7 +197,10 @@ export class S3FileSystem implements FileSystemInterface {
      * a file we have just written can still be read back.
      */
     private async confirmsMissing(error: unknown, key: string): Promise<boolean> {
-        if (statusOf(error) !== 403) return this.isMissing(error);
+        // A missing bucket or a failing gateway answers 404 too, and a HEAD says no more. Only a listing that answers,
+        // without the key, shows the file is gone: its failure is thrown, as the store's.
+        if (statusOf(error) === 404) return !(await this.isListed(key));
+        if (statusOf(error) !== 403) return false;
         if (this.createsOnce === undefined) await this.checkFor(key);
         if (!this.missingIsForbidden) return false;
         // Beside the file asked about: credentials can be limited to the map folders.

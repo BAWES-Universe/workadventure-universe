@@ -32,7 +32,7 @@ import { overlayWam } from "../Services/WamMerge";
 import { _axios } from "../Services/axiosInstance";
 import type { FileSystemInterface } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
-import { isRecoveryCopy } from "./RecoveryCopy";
+import { isRecoveryCopy, recoveryCopyNamedByContent } from "./RecoveryCopy";
 
 const limit = pLimit(10);
 
@@ -429,125 +429,131 @@ export class UploadController {
                         return;
                     }
                     // Share one key with PATCH, editor commands and autosave, including disk aliases such as a//b.
-                    await editionLocks.waitForLock(virtualPath, async () => {
-                        if (file && file.size > MAX_UNCOMPRESSED_SIZE) {
-                            res.status(413).send(
-                                `File too large. Files should be less than ${MAX_UNCOMPRESSED_SIZE} bytes.`
-                            );
-                            return;
-                        }
-
-                        // Let's validate the archive
-                        const mapValidator = new MapValidator("error", new HttpFileFetcher(req.url));
-
-                        let errors: Partial<OrganizedErrors> = {};
-
-                        let content: string;
-                        if (file) {
-                            content = await fs.promises.readFile(file.path, "utf8");
-                        } else {
-                            if (typeof req.body === "object") {
-                                content = JSON.stringify(req.body);
-                            } else {
-                                throw new Error(
-                                    "Unsupported mime-type. Allowed types are application/json and multipart/form-data."
+                    const write = () =>
+                        editionLocks.waitForLock(virtualPath, async () => {
+                            if (file && file.size > MAX_UNCOMPRESSED_SIZE) {
+                                res.status(413).send(
+                                    `File too large. Files should be less than ${MAX_UNCOMPRESSED_SIZE} bytes.`
                                 );
+                                return;
                             }
-                        }
 
-                        const extension = path.extname(filePath);
-                        let wamFile: WAMFileFormat | undefined;
-                        if (extension === ".json" && mapValidator.doesStringLooksLikeMap(content)) {
-                            // We forbid Maps in JSON format.
-                            errors = {
-                                map: [
-                                    {
-                                        type: "error",
-                                        message: 'Invalid file extension. Maps should end with the ".tmj" extension.',
-                                        details: "",
-                                    },
-                                ],
-                            };
-                        } else if (extension === ".wam") {
-                            const result = mapValidator.validateWAMFile(content);
-                            if (!result.ok) {
+                            // Let's validate the archive
+                            const mapValidator = new MapValidator("error", new HttpFileFetcher(req.url));
+
+                            let errors: Partial<OrganizedErrors> = {};
+
+                            let content: string;
+                            if (file) {
+                                content = await fs.promises.readFile(file.path, "utf8");
+                            } else {
+                                if (typeof req.body === "object") {
+                                    content = JSON.stringify(req.body);
+                                } else {
+                                    throw new Error(
+                                        "Unsupported mime-type. Allowed types are application/json and multipart/form-data."
+                                    );
+                                }
+                            }
+
+                            const extension = path.extname(filePath);
+                            let wamFile: WAMFileFormat | undefined;
+                            if (extension === ".json" && mapValidator.doesStringLooksLikeMap(content)) {
+                                // We forbid Maps in JSON format.
                                 errors = {
                                     map: [
                                         {
                                             type: "error",
-                                            message: "Invalid WAM file format.",
-                                            details: generateErrorMessage(result.error.issues ?? []),
+                                            message:
+                                                'Invalid file extension. Maps should end with the ".tmj" extension.',
+                                            details: "",
                                         },
                                     ],
                                 };
-                            } else {
-                                wamFile = result.value;
+                            } else if (extension === ".wam") {
+                                const result = mapValidator.validateWAMFile(content);
+                                if (!result.ok) {
+                                    errors = {
+                                        map: [
+                                            {
+                                                type: "error",
+                                                message: "Invalid WAM file format.",
+                                                details: generateErrorMessage(result.error.issues ?? []),
+                                            },
+                                        ],
+                                    };
+                                } else {
+                                    wamFile = result.value;
+                                }
+                            } else if (extension === ".tmj") {
+                                const result = await mapValidator.validateStringMap(content);
+                                if (!result.ok) {
+                                    errors = result.error;
+                                }
                             }
-                        } else if (extension === ".tmj") {
-                            const result = await mapValidator.validateStringMap(content);
-                            if (!result.ok) {
-                                errors = result.error;
-                            }
-                        }
 
-                        if (Object.keys(errors).length > 0) {
-                            res.status(400).json(errors);
-                            return;
-                        }
-
-                        // TODO: create a "stream" version of this method to avoid loading the whole file in memory
-                        if (ifNoneMatch === "*") {
-                            const create = () =>
-                                extension === ".wam"
-                                    ? this.createWam(
-                                          virtualPath,
-                                          content,
-                                          () =>
-                                              this.announceReplacement(
-                                                  this.getFullUrlFromRequest(req),
-                                                  storageDomain(req),
-                                                  virtualPath
-                                              ),
-                                          false
-                                      )
-                                    : this.fileSystem.writeStringAsFileIfAbsent(virtualPath, content);
-                            if ((await mapsManager.hasResidentMap(virtualPath)) || !(await create())) {
-                                // The store's client retries by itself: a file holding exactly this content can be
-                                // the one this request wrote before its reply was lost, and nothing else would list it.
-                                if (
-                                    extension === ".wam" &&
-                                    (await this.fileSystem.readFileAsString(virtualPath).catch(() => undefined)) ===
-                                        content
-                                )
-                                    this.queueMapListCheck(storageDomain(req), virtualPath);
-                                res.status(412).send("File already exists.");
+                            if (Object.keys(errors).length > 0) {
+                                res.status(400).json(errors);
                                 return;
                             }
-                        } else if (extension === ".wam") {
-                            // Replaced on purpose, but edits not saved yet must not be lost.
-                            await mapsManager.keepUnsaved(virtualPath);
-                            await this.writeWamReplacement(virtualPath, content, storageDomain(req), () =>
-                                this.announceReplacement(
-                                    this.getFullUrlFromRequest(req),
-                                    storageDomain(req),
-                                    virtualPath
-                                )
-                            );
-                        } else {
-                            await this.fileSystem.writeStringAsFile(virtualPath, content);
-                        }
 
-                        if (extension === ".wam" && wamFile) {
-                            if (ifNoneMatch === "*") mapsManager.clearAfterUpload(virtualPath);
-                            uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
-                                console.error(`[${new Date().toISOString()}]`, err);
-                                Sentry.captureException(err);
-                            });
-                            await this.mapListService.updateWAMFileInCache(storageDomain(req), filePath, wamFile);
-                        }
+                            // TODO: create a "stream" version of this method to avoid loading the whole file in memory
+                            if (ifNoneMatch === "*") {
+                                const create = () =>
+                                    extension === ".wam"
+                                        ? this.createWam(
+                                              virtualPath,
+                                              content,
+                                              () =>
+                                                  this.announceReplacement(
+                                                      this.getFullUrlFromRequest(req),
+                                                      storageDomain(req),
+                                                      virtualPath
+                                                  ),
+                                              false
+                                          )
+                                        : this.fileSystem.writeStringAsFileIfAbsent(virtualPath, content);
+                                if ((await mapsManager.hasResidentMap(virtualPath)) || !(await create())) {
+                                    // The store's client retries by itself: a file holding exactly this content can be
+                                    // the one this request wrote before its reply was lost, and nothing else would list it.
+                                    if (
+                                        extension === ".wam" &&
+                                        (await this.fileSystem.readFileAsString(virtualPath).catch(() => undefined)) ===
+                                            content
+                                    )
+                                        this.queueMapListCheck(storageDomain(req), virtualPath);
+                                    res.status(412).send("File already exists.");
+                                    return;
+                                }
+                            } else if (extension === ".wam") {
+                                // Replaced on purpose, but edits not saved yet must not be lost.
+                                await mapsManager.keepUnsaved(virtualPath);
+                                await this.writeWamReplacement(virtualPath, content, storageDomain(req), () =>
+                                    this.announceReplacement(
+                                        this.getFullUrlFromRequest(req),
+                                        storageDomain(req),
+                                        virtualPath
+                                    )
+                                );
+                            } else {
+                                await this.fileSystem.writeStringAsFile(virtualPath, content);
+                            }
 
-                        res.send("File successfully uploaded.");
-                    });
+                            if (extension === ".wam" && wamFile) {
+                                if (ifNoneMatch === "*") mapsManager.clearAfterUpload(virtualPath);
+                                uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
+                                    console.error(`[${new Date().toISOString()}]`, err);
+                                    Sentry.captureException(err);
+                                });
+                                await this.mapListService.updateWAMFileInCache(storageDomain(req), filePath, wamFile);
+                            }
+
+                            res.send("File successfully uploaded.");
+                        });
+                    // A stopping process lists a room's write, or notes it, before it exits.
+                    await (path.extname(filePath) === ".wam"
+                        ? this.mapListService.whileWriting(storageDomain(req), filePath, write)
+                        : write());
                 })()
                     .finally(() => {
                         // Multipart uploads also need cleanup on a refused or failed create.
@@ -570,8 +576,20 @@ export class UploadController {
     }
 
     /** Puts a missing copy back. Returns false if the copy there is not the same as the ZIP's: it stays as it is. */
-    private async restoreRecoveryCopy(key: string, zipEntry: unzipper.File): Promise<boolean> {
+    private async restoreRecoveryCopy(zipKey: string, zipEntry: unzipper.File): Promise<boolean> {
         const content = (await zipEntry.buffer()).toString("utf-8");
+        // The name comes from the ZIP and need not follow from the content. Where the store cannot refuse a second
+        // write, two uploads under one name could replace each other, so a missing copy is named by what it holds.
+        let key = zipKey;
+        const refuses = await this.fileSystem.assertCanCreate(zipKey).then(
+            () => true,
+            () => false
+        );
+        if (!refuses) {
+            const held = await this.fileSystem.readFileAsString(zipKey, undefined, true).catch(() => undefined);
+            if (held !== undefined) return held === content;
+            key = recoveryCopyNamedByContent(zipKey, content);
+        }
         if (await this.fileSystem.writeStringAsFileIfAbsent(key, content)) return true;
         // Read only: telling the caller must not write anything, or fail an upload that has already landed.
         const stored = await this.fileSystem.readFileAsString(key, undefined, true).catch(() => undefined);
@@ -748,107 +766,111 @@ export class UploadController {
                 }
 
                 const virtualPath = mapPath(filePath, req);
-                await editionLocks.waitForLock(virtualPath, async () => {
-                    const mapValidator = new MapValidator("error", new HttpFileFetcher(req.url));
+                const write = () =>
+                    editionLocks.waitForLock(virtualPath, async () => {
+                        const mapValidator = new MapValidator("error", new HttpFileFetcher(req.url));
 
-                    let errors: Partial<OrganizedErrors> = {};
+                        let errors: Partial<OrganizedErrors> = {};
 
-                    // A map switch can land between an editor command and its next autosave.
-                    // Use the live copy under the edit lock. Never mutate it before the write succeeds.
-                    // A PATCH is never a create, even if a cached copy outlived the file.
-                    const version = {};
-                    const stored = await this.fileSystem.readFileAsString(virtualPath, version);
-                    mapsManager.reconcilePendingPatch(virtualPath, stored);
-                    const operations = req.body as Operation[];
-                    const linkOnly =
-                        operations.length === 1 && operations[0]?.op === "replace" && operations[0].path === "/mapUrl";
-                    const dirty = mapsManager.getUnsavedWam(virtualPath, stored);
-                    const source =
-                        linkOnly && dirty
-                            ? applyDirtyWamToStored(stored, dirty)
-                            : dirty ?? (JSON.parse(stored) as WAMFileFormat);
-                    // A URL-only patch must preserve even fields unknown to this build. The validator below
-                    // checks the result without re-serializing the migrated version over the original.
-                    const content = linkOnly ? source : wamFileMigration.migrate(source);
-                    if (!linkOnly) {
-                        content.vendor ??= {};
-                        content.metadata ??= {};
-                    }
-                    const patchedContent = jsonpatch.applyPatch(content, operations, true, false).newDocument;
-
-                    const patchedContentString = JSON.stringify(patchedContent);
-                    const result = mapValidator.validateWAMFile(patchedContentString);
-                    if (!result.ok) {
-                        errors = {
-                            map: [
-                                {
-                                    type: "error",
-                                    message: "Invalid WAM file format.",
-                                    details: generateErrorMessage(result.error.issues ?? []),
-                                },
-                            ],
-                        };
-                        res.status(400).json(errors);
-                        return;
-                    }
-
-                    const { update, notifyLater, updateBriefly } = this.patchNotifications(
-                        this.getFullUrlFromRequest(req),
-                        storageDomain(req),
-                        filePath,
-                        result.value
-                    );
-
-                    try {
-                        await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString, version);
-                    } catch (error) {
-                        // The store may have committed the write before the connection failed, with or without an
-                        // ETag. Confirm the exact bytes under the edit lock, or the copy in memory would write the
-                        // old ones back. Never repeat the write here.
-                        let current: string;
-                        try {
-                            current = await this.fileSystem.readFileAsString(virtualPath);
-                        } catch (readError) {
-                            if (mapsManager.getGameMap(virtualPath)) {
-                                mapsManager.markPendingPatch(virtualPath, patchedContentString, notifyLater);
-                            } else {
-                                const wamUrl = this.getFullUrlFromRequest(req);
-                                const domain = storageDomain(req);
-                                const announce = () => this.announceReplacement(wamUrl, domain, virtualPath);
-                                announce();
-                                // The write can land after that notice.
-                                this.announceIfItLands(virtualPath, patchedContentString, stored, announce);
-                            }
-                            mapsManager.distrustFile(virtualPath);
-                            Sentry.captureException(readError);
-                            throw error;
+                        // A map switch can land between an editor command and its next autosave.
+                        // Use the live copy under the edit lock. Never mutate it before the write succeeds.
+                        // A PATCH is never a create, even if a cached copy outlived the file.
+                        const version = {};
+                        const stored = await this.fileSystem.readFileAsString(virtualPath, version);
+                        mapsManager.reconcilePendingPatch(virtualPath, stored);
+                        const operations = req.body as Operation[];
+                        const linkOnly =
+                            operations.length === 1 &&
+                            operations[0]?.op === "replace" &&
+                            operations[0].path === "/mapUrl";
+                        const dirty = mapsManager.getUnsavedWam(virtualPath, stored);
+                        const source =
+                            linkOnly && dirty
+                                ? applyDirtyWamToStored(stored, dirty)
+                                : dirty ?? (JSON.parse(stored) as WAMFileFormat);
+                        // A URL-only patch must preserve even fields unknown to this build. The validator below
+                        // checks the result without re-serializing the migrated version over the original.
+                        const content = linkOnly ? source : wamFileMigration.migrate(source);
+                        if (!linkOnly) {
+                            content.vendor ??= {};
+                            content.metadata ??= {};
                         }
-                        if (current !== patchedContentString) {
-                            // Still the old bytes, but the request can land later. Not on a partly written file:
-                            // there the next save repairs it.
-                            if (current === stored) {
-                                mapsManager.distrustFile(virtualPath);
-                                this.queueMapListCheck(storageDomain(req), virtualPath);
-                                if (!mapsManager.getGameMap(virtualPath)) {
+                        const patchedContent = jsonpatch.applyPatch(content, operations, true, false).newDocument;
+
+                        const patchedContentString = JSON.stringify(patchedContent);
+                        const result = mapValidator.validateWAMFile(patchedContentString);
+                        if (!result.ok) {
+                            errors = {
+                                map: [
+                                    {
+                                        type: "error",
+                                        message: "Invalid WAM file format.",
+                                        details: generateErrorMessage(result.error.issues ?? []),
+                                    },
+                                ],
+                            };
+                            res.status(400).json(errors);
+                            return;
+                        }
+
+                        const { update, notifyLater, updateBriefly } = this.patchNotifications(
+                            this.getFullUrlFromRequest(req),
+                            storageDomain(req),
+                            filePath,
+                            result.value
+                        );
+
+                        try {
+                            await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString, version);
+                        } catch (error) {
+                            // The store may have committed the write before the connection failed, with or without an
+                            // ETag. Confirm the exact bytes under the edit lock, or the copy in memory would write the
+                            // old ones back. Never repeat the write here.
+                            let current: string;
+                            try {
+                                current = await this.fileSystem.readFileAsString(virtualPath);
+                            } catch (readError) {
+                                if (mapsManager.getGameMap(virtualPath)) {
+                                    mapsManager.markPendingPatch(virtualPath, patchedContentString, notifyLater);
+                                } else {
                                     const wamUrl = this.getFullUrlFromRequest(req);
                                     const domain = storageDomain(req);
-                                    this.announceIfItLands(virtualPath, patchedContentString, stored, () =>
-                                        this.announceReplacement(wamUrl, domain, virtualPath)
-                                    );
+                                    const announce = () => this.announceReplacement(wamUrl, domain, virtualPath);
+                                    announce();
+                                    // The write can land after that notice.
+                                    this.announceIfItLands(virtualPath, patchedContentString, stored, announce);
                                 }
+                                mapsManager.distrustFile(virtualPath);
+                                Sentry.captureException(readError);
+                                throw error;
                             }
-                            throw error;
+                            if (current !== patchedContentString) {
+                                // Still the old bytes, but the request can land later. Not on a partly written file:
+                                // there the next save repairs it.
+                                if (current === stored) {
+                                    mapsManager.distrustFile(virtualPath);
+                                    this.queueMapListCheck(storageDomain(req), virtualPath);
+                                    if (!mapsManager.getGameMap(virtualPath)) {
+                                        const wamUrl = this.getFullUrlFromRequest(req);
+                                        const domain = storageDomain(req);
+                                        this.announceIfItLands(virtualPath, patchedContentString, stored, () =>
+                                            this.announceReplacement(wamUrl, domain, virtualPath)
+                                        );
+                                    }
+                                }
+                                throw error;
+                            }
                         }
-                    }
-                    this.lateWrites.delete(virtualPath);
-                    mapsManager.clearAfterUpload(virtualPath);
+                        this.lateWrites.delete(virtualPath);
+                        mapsManager.clearAfterUpload(virtualPath);
 
-                    // A cache rebuild can outlast Orbit's timeout, and a failed one is repaired later: neither
-                    // makes a durable change an error.
-                    if (linkOnly) await updateBriefly();
-                    else await update();
-                    res.json({ success: true });
-                });
+                        // A cache rebuild can outlast Orbit's timeout, and a failed one is repaired later: neither
+                        // makes a durable change an error.
+                        if (linkOnly) await updateBriefly();
+                        else await update();
+                        res.json({ success: true });
+                    });
+                await this.mapListService.whileWriting(storageDomain(req), filePath, write);
             })().catch((e) => {
                 console.error(`[${new Date().toISOString()}]`, e);
                 Sentry.captureException(e);
@@ -1109,43 +1131,49 @@ export class UploadController {
                 const isWamFile = filePath.endsWith(".wam");
 
                 if (isWamFile) {
-                    await editionLocks.waitForLock(virtualPath, async () => {
-                        const gameMap = await mapsManager.getOrLoadGameMap(virtualPath);
-                        const areas = gameMap.getGameMapAreas()?.getAreas().values();
+                    const remove = () =>
+                        editionLocks.waitForLock(virtualPath, async () => {
+                            const gameMap = await mapsManager.getOrLoadGameMap(virtualPath);
+                            const areas = gameMap.getGameMapAreas()?.getAreas().values();
 
-                        if (areas) {
-                            const promises = Array.from(areas).reduce((acc, currArea) => {
-                                currArea.properties.forEach((property) => {
-                                    const resourceUrl = property.resourceUrl;
-                                    if (resourceUrl) {
-                                        acc.push(
-                                            limit(() => _axios.delete(resourceUrl, { data: property, timeout: 5000 }))
-                                        );
-                                    }
-                                });
-                                return acc;
-                            }, [] as Promise<unknown>[]);
+                            if (areas) {
+                                const promises = Array.from(areas).reduce((acc, currArea) => {
+                                    currArea.properties.forEach((property) => {
+                                        const resourceUrl = property.resourceUrl;
+                                        if (resourceUrl) {
+                                            acc.push(
+                                                limit(() =>
+                                                    _axios.delete(resourceUrl, { data: property, timeout: 5000 })
+                                                )
+                                            );
+                                        }
+                                    });
+                                    return acc;
+                                }, [] as Promise<unknown>[]);
 
-                            try {
-                                await Promise.all(promises);
-                            } catch (error) {
-                                console.error(
-                                    `[${new Date().toISOString()}] Failed to execute all request on resourceUrl`,
-                                    error
-                                );
+                                try {
+                                    await Promise.all(promises);
+                                } catch (error) {
+                                    console.error(
+                                        `[${new Date().toISOString()}] Failed to execute all request on resourceUrl`,
+                                        error
+                                    );
+                                }
                             }
-                        }
-                        try {
-                            await this.fileSystem.deleteFiles(virtualPath);
-                        } catch (error) {
-                            // The store may have removed this WAM before its response was lost.
-                            // An inconclusive check keeps the edit pending verification before the next save.
-                            await mapsManager.recheckRemoval(virtualPath).catch((err) => Sentry.captureException(err));
-                            await this.mapListService.queueRemovalRepairs(storageDomain(req), [virtualPath]);
-                            throw error;
-                        }
-                        mapsManager.clearAfterUpload(virtualPath);
-                    });
+                            try {
+                                await this.fileSystem.deleteFiles(virtualPath);
+                            } catch (error) {
+                                // The store may have removed this WAM before its response was lost.
+                                // An inconclusive check keeps the edit pending verification before the next save.
+                                await mapsManager
+                                    .recheckRemoval(virtualPath)
+                                    .catch((err) => Sentry.captureException(err));
+                                await this.mapListService.queueRemovalRepairs(storageDomain(req), [virtualPath]);
+                                throw error;
+                            }
+                            mapsManager.clearAfterUpload(virtualPath);
+                        });
+                    await this.mapListService.whileWriting(storageDomain(req), filePath, remove);
 
                     // FIXME: We should call the refresh for all WAM files deleted (in subdirectories too)
                     uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {

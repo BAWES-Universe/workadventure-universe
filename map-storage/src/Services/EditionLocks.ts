@@ -66,6 +66,27 @@ export async function withEditionLocks<T>(keys: string[], run: () => Promise<T>)
     return result;
 }
 
+/** Takes the locks of the given maps and keeps them until the returned function is called. */
+export async function holdEditionLocks(keys: string[]): Promise<() => Promise<void>> {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    let taken!: () => void;
+    const locked = new Promise<void>((resolve) => {
+        taken = resolve;
+    });
+    const holding = withEditionLocks(keys, () => {
+        taken();
+        return released;
+    });
+    await locked;
+    return () => {
+        release();
+        return holding;
+    };
+}
+
 /** The locks an edit takes: a whole-upload delete waits its turn in its world before it takes any room's lock. */
 export function editionLocksFor(wholeUploadDelete: boolean, worldKey: string): Pick<LockByKey<string>, "waitForLock"> {
     if (!wholeUploadDelete) {
