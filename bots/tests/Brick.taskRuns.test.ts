@@ -553,6 +553,9 @@ describe('what waits for usage is said once', () => {
         expect(heldText(notice, new Date('2026-11-14T22:00:00.000Z'))).toContain('again at 11:20 AM.');
         expect(heldText(notice, new Date('2026-11-14T12:00:00.000Z'))).toContain('again at 11:20 AM tomorrow.');
         expect(heldText(notice, new Date('2026-11-10T12:00:00.000Z'))).toContain('again at 11:20 AM on Sun, Nov 15.');
+        // Over a clock change the next calendar day is still "tomorrow", however many hours it is
+        const spring = heldNotice({ timeZone: 'America/New_York', resumesAt: '2027-03-14T16:00:00.000Z' });
+        expect(heldText(spring, new Date('2027-03-14T04:30:00.000Z'))).toContain('again at 12:00 PM tomorrow.');
     });
 
     it('hides passwords and codes in the words the card carries, as in any message', () => {

@@ -308,18 +308,24 @@ function clockTime(iso: string, timeZone: string): string {
 
 /** The time, with its day when that is not today on their clock. */
 function timeAndDay(iso: string, timeZone: string, now: Date): string {
-    const dayOf = (at: Date): string => {
-        const options = { weekday: 'short', month: 'short', day: 'numeric' } as const;
+    // The calendar day on their clock, held at noon UTC so that a day added is a calendar day whatever the clocks did
+    const dayOf = (at: Date): number => {
+        const numbers = { year: 'numeric', month: 'numeric', day: 'numeric' } as const;
+        let parts: Intl.DateTimeFormatPart[];
         try {
-            return new Intl.DateTimeFormat('en-US', { ...options, timeZone }).format(at);
+            parts = new Intl.DateTimeFormat('en-US', { ...numbers, timeZone }).formatToParts(at);
         } catch {
-            return new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(at);
+            parts = new Intl.DateTimeFormat('en-US', { ...numbers, timeZone: 'UTC' }).formatToParts(at);
         }
+        const part = (type: string): number => Number(parts.find((one) => one.type === type)?.value);
+        return Date.UTC(part('year'), part('month') - 1, part('day'), 12);
     };
     const time = clockTime(iso, timeZone);
     const day = dayOf(new Date(iso));
-    if (day === dayOf(now)) return time;
-    return day === dayOf(new Date(now.getTime() + 24 * 60 * 60_000)) ? `${time} tomorrow` : `${time} on ${day}`;
+    const today = dayOf(now);
+    if (day === today) return time;
+    if (day === today + 24 * 60 * 60_000) return `${time} tomorrow`;
+    return `${time} on ${new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(day)}`;
 }
 
 /** The Matrix transaction id of a run's message: the same on every try of the run. */
