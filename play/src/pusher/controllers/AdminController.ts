@@ -557,9 +557,10 @@ export class AdminController extends BaseHttpController {
      *        type: "string"
      *      - name: "roomPrivate"
      *        in: "body"
-     *        required: false
+     *        required: true
      *        type: "boolean"
-     *        description: The room, its world or its universe is private
+     *        description: The room, its world or its universe is private. Said every time, so that an empty openTo
+     *          means the same to back and to pusher
      *      - name: "openTo"
      *        in: "body"
      *        required: true
@@ -579,7 +580,7 @@ export class AdminController extends BaseHttpController {
             const body = validatePostQuery(
                 req,
                 res,
-                z.object({ roomUrl: z.string().min(1), openTo: z.string(), roomPrivate: z.boolean().optional() })
+                z.object({ roomUrl: z.string().min(1), openTo: z.string(), roomPrivate: z.boolean() })
             );
 
             if (body === undefined) {

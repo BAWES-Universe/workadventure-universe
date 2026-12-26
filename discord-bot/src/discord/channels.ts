@@ -73,6 +73,11 @@ function formatUserIdentifier(uuid: string): string {
     return isEmail(uuid) ? "member" : uuid;
 }
 
+/** Who a join or leave line is about. Who is in a room open to chosen roles only is not posted. */
+function subjectOf(userName: string, uuid: string, roomMetadata?: { restricted?: boolean } | null): string {
+    return roomMetadata?.restricted ? "**Someone**" : `**${userName}** (${formatUserIdentifier(uuid)})`;
+}
+
 /**
  * Create compact one-line join message with button
  */
@@ -85,7 +90,6 @@ export function createJoinMessage(
 ): { content: string; components?: DiscordActionRow[] } {
     const roomPath = parseRoomUrl(roomId);
     const clickableUrl = getRoomClickableUrl(roomId, baseUrl);
-    const userIdentifier = formatUserIdentifier(uuid);
     
     // Use metadata if available, otherwise fallback to path
     let locationText: string;
@@ -99,7 +103,7 @@ export function createJoinMessage(
     }
     
     return {
-        content: `🟢 **${userName}** (${userIdentifier}) has spawned ${locationText}`,
+        content: `🟢 ${subjectOf(userName, uuid, roomMetadata)} has spawned ${locationText}`,
         // A room open to chosen roles only gets no Join button: it would carry its address
         components: roomMetadata?.restricted ? undefined : [
             {
@@ -167,10 +171,9 @@ export function createLeaveMessage(
     userName: string,
     roomId: string,
     uuid: string,
-    roomMetadata?: { universeName: string; worldName: string; roomName: string } | null
+    roomMetadata?: { universeName: string; worldName: string; roomName: string; restricted?: boolean } | null
 ): { content: string } {
     const roomPath = parseRoomUrl(roomId);
-    const userIdentifier = formatUserIdentifier(uuid);
     
     // Use metadata if available, otherwise fallback to path
     let locationText: string;
@@ -184,7 +187,7 @@ export function createLeaveMessage(
     }
     
     return {
-        content: `🔴 **${userName}** (${userIdentifier}) ${locationText}`
+        content: `🔴 ${subjectOf(userName, uuid, roomMetadata)} ${locationText}`
     };
 }
 

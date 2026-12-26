@@ -147,7 +147,11 @@ describe("turning people away from a room", () => {
     });
 
     it("has the back tell everybody in the room its new rule, with the admin token only", async () => {
-        const body = JSON.stringify({ roomUrl: "http://other.host/@/u/w/finance", openTo: "admin,finance" });
+        const body = JSON.stringify({
+            roomUrl: "http://other.host/@/u/w/finance",
+            openTo: "admin,finance",
+            roomPrivate: true,
+        });
         const refused = await fetch(`${base}/room/rule`, {
             method: "POST",
             headers: { "content-type": "application/json" },
@@ -157,11 +161,19 @@ describe("turning people away from a room", () => {
         const response = await fetch(`${base}/room/rule`, { method: "POST", headers, body });
         expect(response.status).toBe(200);
         expect(emitRoomRule).toHaveBeenCalledTimes(1);
-        expect(emitRoomRule).toHaveBeenCalledWith("https://play.test/@/u/w/finance", "admin,finance", undefined);
+        expect(emitRoomRule).toHaveBeenCalledWith("https://play.test/@/u/w/finance", "admin,finance", true);
 
         emitRoomRule.mockClear();
         const closed = JSON.stringify({ roomUrl: "https://play.test/@/u/w/finance", openTo: "", roomPrivate: true });
         await fetch(`${base}/room/rule`, { method: "POST", headers, body: closed });
         expect(emitRoomRule).toHaveBeenCalledWith("https://play.test/@/u/w/finance", "", true);
+
+        emitRoomRule.mockClear();
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const unsaid = JSON.stringify({ roomUrl: "https://play.test/@/u/w/finance", openTo: "" });
+        const unclear = await fetch(`${base}/room/rule`, { method: "POST", headers, body: unsaid });
+        expect(unclear.status).toBe(400);
+        expect(emitRoomRule).not.toHaveBeenCalled();
     });
 });

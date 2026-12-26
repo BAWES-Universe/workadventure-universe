@@ -124,6 +124,31 @@ describe("SocketManager and somebody on their way in", () => {
         );
     });
 
+    it("turns away somebody whose join was still under way", async () => {
+        const room = await createRoomWithWam();
+        const rooms = socketManager as unknown as { roomsPromises: Map<string, Promise<typeof room>> };
+        const joinRoomMessage = createJoinRoomMessage("late", 100, 100);
+        rooms.roomsPromises.set(joinRoomMessage.roomId, Promise.resolve(room));
+        const socket = createMockUserSocket();
+        const written = vi.spyOn(socket, "write");
+        const ended = vi.fn();
+        socket.end = ended;
+        const screen = ErrorScreenMessage.fromPartial({ code: "MEMBERS_ONLY" });
+
+        const joining = room.join(socket, joinRoomMessage);
+        await socketManager.banUser(joinRoomMessage.roomId, joinRoomMessage.userUuid, "", screen);
+        expect(ended).not.toHaveBeenCalled();
+        const user = await joining;
+        rooms.roomsPromises.delete(joinRoomMessage.roomId);
+
+        expect(written).toHaveBeenCalledWith({
+            message: { $case: "errorScreenMessage", errorScreenMessage: screen },
+        });
+        expect(ended).toHaveBeenCalled();
+        expect(user.disconnected).toBe(true);
+        expect(room.getUsers().size).toBe(0);
+    });
+
     it("turns them away with the screen on the wire at once, not held until they are in", async () => {
         const room = await createRoomWithWam();
         const write = vi.fn();

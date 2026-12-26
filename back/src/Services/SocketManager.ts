@@ -1174,8 +1174,26 @@ export class SocketManager {
             return;
         }
 
-        const recipients = room.getUsersByUuid(recipientUuid);
-        if (recipients.size === 0) {
+        const sendOut = (recipient: User): void => {
+            // Let's leave the room now.
+            room.leave(recipient);
+
+            // Let's close the connection when the user is banned, or turned away from a room closed to them.
+            if (errorScreen) {
+                // Sent at once: one still on their way in would have it held back, then lost with the connection
+                recipient.socket.write({
+                    message: { $case: "errorScreenMessage", errorScreenMessage: errorScreen },
+                });
+            } else {
+                recipient.write({ $case: "banUserMessage", banUserMessage: { message, type: "banned" } });
+            }
+            recipient.socket.end();
+        };
+
+        const recipients = new Set(room.getUsersByUuid(recipientUuid));
+        // One who is still joining was let in by the old rule: they are sent out as soon as they are in
+        const joining = room.removeOnceJoined(recipientUuid, sendOut);
+        if (recipients.size === 0 && !joining) {
             // Turning away names whoever may not be there, a Brick that is already gone included: nothing to report
             if (errorScreen) {
                 return;
@@ -1193,21 +1211,7 @@ export class SocketManager {
             return;
         }
 
-        for (const recipient of recipients) {
-            // Let's leave the room now.
-            room.leave(recipient);
-
-            // Let's close the connection when the user is banned, or turned away from a room closed to them.
-            if (errorScreen) {
-                // Sent at once: one still on their way in would have it held back, then lost with the connection
-                recipient.socket.write({
-                    message: { $case: "errorScreenMessage", errorScreenMessage: errorScreen },
-                });
-            } else {
-                recipient.write({ $case: "banUserMessage", banUserMessage: { message, type: "banned" } });
-            }
-            recipient.socket.end();
-        }
+        for (const recipient of recipients) sendOut(recipient);
     }
 
     async sendAdminRoomMessage(roomId: string, message: string, type: string, broadcast?: BroadcastMeta) {

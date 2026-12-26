@@ -2,7 +2,7 @@ import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { buildReport, buildUniversePosts, escapeMarkdown, groupUniverses, namesLine, peopleAndBots } from "./report";
 import type { ReportIcons, ReportUniverse } from "./report";
-import { createJoinMessage } from "./channels";
+import { createJoinMessage, createLeaveMessage } from "./channels";
 import { UNAVAILABLE_ROOM } from "../types";
 import type { RoomDetailsMap, RoomMetadata } from "../types";
 
@@ -292,6 +292,12 @@ test("a room open to chosen roles only is counted, without its people or a way i
     const join = createJoinMessage("Omar", url("acme/main/lobby"), "uuid-omar", "https://play.test", metadata.get("acme/main/lobby"));
     assert.equal(join.components, undefined);
     assert.ok(!join.content.includes("acme/main/lobby"));
+    const leave = createLeaveMessage("Omar", url("acme/main/lobby"), "uuid-omar", metadata.get("acme/main/lobby"));
+    for (const { content } of [join, leave]) assert.ok(!content.includes("Omar") && !content.includes("uuid-omar"));
+    assert.equal(leave.content, "🔴 **Someone** left **Private room** in **Main World** at **Acme Universe**");
+
+    const open = createLeaveMessage("Omar", url("acme/main/lobby"), "uuid-omar", METADATA.get("acme/main/lobby"));
+    assert.ok(open.content.startsWith("🔴 **Omar** (uuid-omar) left "));
 });
 
 test("a room whose lookup failed is counted, without its address or the people in it", () => {

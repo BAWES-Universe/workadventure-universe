@@ -577,6 +577,37 @@ describe("FriendsPresence", () => {
             expect(await second).toMatchObject({ playUri: "", roomName: "Private room" });
         });
 
+        it("asks again after a question Orbit sat on, and sends the friend once a late yes comes", async () => {
+            const kept: FriendPlace = { universe: "Acme", world: "Office", room: "Private room", restricted: true };
+            const yes = { ...kept, room: "Finance", restricted: false };
+            const answers: (() => void)[] = [];
+            const lookup = vi.fn((uris: string[], viewerUuid?: string) => {
+                const answer = (place: FriendPlace) => Object.fromEntries(uris.map((uri) => [uri, place]));
+                if (!viewerUuid) return Promise.resolve(answer(kept));
+                return new Promise<Record<string, FriendPlace | null>>((resolve) => {
+                    answers.push(() => resolve(answer(yes)));
+                });
+            });
+            const { presence, sent } = setup(lookup);
+            const carol = new FakeSocket("carol");
+            presence.watch(carol, [{ uuid: "alice", shareLocation: true }]);
+            presence.track(inFinance());
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(presencesSentTo(sent, carol).at(-1)?.presence?.sessions[0]).toMatchObject({ playUri: "" });
+
+            const listed = presence.presencesOf([{ uuid: "alice", shareLocation: true }], "carol");
+            await vi.advanceTimersByTimeAsync(10_000);
+            await listed;
+            expect(answers).toHaveLength(2);
+
+            answers[1]?.();
+            await vi.advanceTimersByTimeAsync(1_000);
+            expect(presencesSentTo(sent, carol).at(-1)?.presence?.sessions[0]).toMatchObject({
+                playUri: ROOM_A,
+                roomName: "Finance",
+            });
+        });
+
         it("sends nothing by an answer that was waiting when the room's rule was told", async () => {
             const kept: FriendPlace = { universe: "Acme", world: "Office", room: "Private room", restricted: true };
             let answerBob: () => void = () => {};
