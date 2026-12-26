@@ -1293,6 +1293,9 @@ export class PersistentMemory extends ConversationMemory {
     private handedOver = false;
     /** When this server fetched what the last one left. */
     private takenAt = 0;
+    /** Looks into the store again while this server runs, and the look now under way. */
+    private takeTimer: NodeJS.Timeout | null = null;
+    private taking: Promise<void> | null = null;
     /**
      * What the last server left and this one holds: it stays in the store until Orbit has taken it or the person is
      * forgotten, so a server that stops in between loses nothing.
@@ -1775,6 +1778,10 @@ export class PersistentMemory extends ConversationMemory {
 
     /** Everything Orbit has not taken, one copy a person: left in the shared store for the next bot server. */
     async keepForNextServer(store: HeldSaves): Promise<void> {
+        // This server is stopping: what it leaves is for the next one, not to be taken back
+        if (this.takeTimer) clearInterval(this.takeTimer);
+        this.takeTimer = null;
+        await this.taking;
         // What has to go from the store goes before anything is written over it
         await this.dropHeld();
         const people = new Map<string, { botId: string; userUuid: string; copies: BotPlayerMemory[] }>();
@@ -1812,20 +1819,47 @@ export class PersistentMemory extends ConversationMemory {
 
     /**
      * What the last bot server left unsent is held again, and goes out once its bot has been read. Called before any bot is
-     * up, so every Forget from here on finds these copies.
+     * up, so every Forget from here on finds these copies. The server before may still be stopping, and write what it
+     * leaves after this one has looked: the store is looked into again while this one runs.
      */
     async takeFromLastServer(store: HeldSaves): Promise<void> {
         await this.forgetQueueReady;
         this.heldStore = store;
-        const left = await store.take();
         this.takenAt = Date.now();
-        for (const { botId, userUuid, late, known, behind, memory, claim } of left) {
+        if (!this.takeTimer) {
+            this.takeTimer = setInterval(() => {
+                void ConversationMemory.outsideTurns(() => this.takeHeld()).catch((error: unknown) =>
+                    console.warn(`[PersistentMemory] Could not look for memory a bot server left: ${error instanceof Error ? error.message : 'unknown error'}`)
+                );
+            }, PersistentMemory.READ_AGAIN_MS);
+            this.takeTimer.unref?.();
+        }
+        await this.takeHeld();
+    }
+
+    /** One look into the store, shared with a look already under way. */
+    private takeHeld(): Promise<void> {
+        this.taking ??= this.holdWhatWasLeft().finally(() => (this.taking = null));
+        return this.taking;
+    }
+
+    private async holdWhatWasLeft(): Promise<void> {
+        if (!this.heldStore) return;
+        for (const { botId, userUuid, late, known, behind, memory, claim } of await this.heldStore.take()) {
             const key = savedKey(botId, userUuid);
-            if (behind) this.behind.add(key);
+            // Held already, or on its way out of the store
+            if (this.claims.get(key)?.raw === claim.raw) continue;
+            if (this.toDrop.some((gone) => gone.field === claim.field && (gone.raw === null || gone.raw === claim.raw))) continue;
             this.claims.set(key, claim);
             this.dropRecordedForgets(botId, memory, userUuid);
-            this.loadedMemoriesByUuid.set(key, memory);
-            if (!late) this.heldFromRead.add(key);
+            // Met here already, or this bot read before: what was left joins what is held, and neither takes the other's place
+            const here = this.loadedMemoriesByUuid.has(key) || this.activeOf(botId, userUuid).length > 0;
+            if (behind || here || this.readOnce.has(botId)) this.behind.add(key);
+            if (here) this.takeLate(botId, memory, userUuid, false);
+            else {
+                this.loadedMemoriesByUuid.set(key, memory);
+                if (!late) this.heldFromRead.add(key);
+            }
             if (known) this.heldOfKnown.add(key);
             this.waitingForRead.set(key, { botId, userUuid });
             this.unread.add(botId);
@@ -1937,8 +1971,14 @@ export class PersistentMemory extends ConversationMemory {
                         (!last || memory.conversationHistory.some((line) => line.timestamp === last.timestamp && line.sender === last.sender)) &&
                         this.activeOf(botId, memory.userUuid).length === 0;
                     const startedBlank = late && !this.heldFromRead.delete(loadedMemoryKey) && !sentBefore;
-                    // Orbit refused what is held here: neither takes the other's place
-                    if (!startedBlank && this.behind.delete(loadedMemoryKey)) {
+                    // Left by the last server, while another one saved them too: each holds what the other does not
+                    const theirLast = memory.conversationHistory[memory.conversationHistory.length - 1];
+                    const parted =
+                        !!left &&
+                        !sentBefore &&
+                        (memory.lastUpdated >= left.lastUpdated || (!!theirLast && !left.conversationHistory.some((line) => line.timestamp === theirLast.timestamp && line.sender === theirLast.sender)));
+                    // So too when Orbit refused what is held here: neither takes the other's place
+                    if (!startedBlank && (this.behind.delete(loadedMemoryKey) || parted)) {
                         this.dropRecordedForgets(botId, memory);
                         this.takeLate(botId, memory, memory.userUuid, false);
                         storedCount++;
@@ -2090,33 +2130,12 @@ export class PersistentMemory extends ConversationMemory {
      * added up, and of two things that do not stand together the later one does.
      */
     private putUnder(memory: BotPlayerMemory, saved: BotPlayerMemory, max: number, blank: boolean): void {
+        // Each thing from the copy it was said last in. Where neither says when: from the copy with the later news, ours
+        // when ours is the one begun without theirs
         const savedLater = !blank && (saved.personalInfo.lastInfoUpdate || 0) > (memory.personalInfo.lastInfoUpdate || 0);
-        const [now, then] = savedLater ? [saved.personalInfo, memory.personalInfo] : [memory.personalInfo, saved.personalInfo];
+        const [newer, older] = savedLater ? [saved.personalInfo, memory.personalInfo] : [memory.personalInfo, saved.personalInfo];
         const count = (a: number, b: number) => (blank ? a + b : Math.max(a, b));
-        // A like and a dislike of one thing do not stand together: what they said last does
-        const same = (a: string, b: string) => plainThing(a).toLowerCase() === plainThing(b).toLowerCase();
-        const likes = (then.preferences ?? []).filter((like) => !now.facts.has(dislikeLabel(plainThing(like))));
-        const facts = [...then.facts].filter(([label, value]) => !label.startsWith(DISLIKE_LABEL) || !now.preferences?.some((like) => same(like, value)));
-        const gone = new Set([
-            ...(then.preferences ?? []).filter((like) => !likes.includes(like)).map((like) => `pref:${like}`),
-            ...[...then.facts.keys()].filter((label) => !facts.some(([kept]) => kept === label)).map((label) => `fact:${label}`),
-        ]);
-        const standing = <T>(stamps: Record<string, T> | undefined) => Object.fromEntries(Object.entries(stamps ?? {}).filter(([key]) => !gone.has(key)));
-        // Where something was said goes with what stands: a thing said since takes its own place or none, never the older one's
-        const earlier = Object.fromEntries(Object.entries(standing(then.heard)).filter(([key]) => !(key in (now.drawnFrom ?? {}))));
-        const preferences = [...new Set([...likes, ...(now.preferences ?? [])])];
-        memory.personalInfo = {
-            ...now,
-            name: now.name || then.name,
-            birthday: now.birthday || then.birthday,
-            preferences: preferences.length > 0 ? preferences : now.preferences,
-            facts: new Map([...facts, ...now.facts]),
-            lastInfoUpdate: Math.max(now.lastInfoUpdate || 0, then.lastInfoUpdate || 0),
-            ...(then.heard || now.heard
-                ? { heard: Object.fromEntries(Object.entries({ ...earlier, ...now.heard }).map(([key, stamp]) => [key, copyHeard(stamp)!])) }
-                : {}),
-            ...(then.drawnFrom || now.drawnFrom ? { drawnFrom: { ...standing(then.drawnFrom), ...now.drawnFrom } } : {}),
-        };
+        memory.personalInfo = joinPersonalInfo(newer, older);
         const events = [...saved.relationship.importantEvents, ...memory.relationship.importantEvents];
         memory.relationship = {
             ...saved.relationship,

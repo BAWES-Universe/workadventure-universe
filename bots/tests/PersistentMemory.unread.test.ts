@@ -266,7 +266,7 @@ describe('PersistentMemory: saved memories that could not be read', () => {
                 throw new Error('timeout');
             }
             landed.push(said);
-            return { data: {} };
+            return { data: { status: 'saved' } };
         });
         await expect(memory.loadMemories(BOT)).rejects.toThrow('Orbit is away');
         annaSays('hi');
@@ -276,6 +276,10 @@ describe('PersistentMemory: saved memories that could not be read', () => {
         expect(post).toHaveBeenCalledTimes(1);
         annaSays('one more');
         await vi.advanceTimersByTimeAsync(200_000);
+        const posts = post.mock.calls.length;
+        // Orbit took it: nothing is tried again
+        await vi.advanceTimersByTimeAsync(100_000);
+        expect(post).toHaveBeenCalledTimes(posts);
         vi.unstubAllEnvs();
 
         expect(landed.length).toBeGreaterThan(0);

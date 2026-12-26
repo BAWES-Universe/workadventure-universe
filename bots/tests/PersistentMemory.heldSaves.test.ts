@@ -443,6 +443,29 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(hash.size).toBe(0);
     });
 
+    it.each([['before', false], ['after', true]])('puts what was left and what another server saved %s it together, with nothing refused', async (_when, savedAfter) => {
+        const { hash, saves } = store();
+        const other = async () => {
+            await annaSays(server({ away: false }), 'I like jazz');
+            const since = taken.at(-1)!;
+            taken = [];
+            return since;
+        };
+        const before = savedAfter ? undefined : await other();
+        const first = server({ away: true });
+        vi.mocked(first.getMemoryStorage().loadMemories).mockResolvedValueOnce([]);
+        await first.loadMemories(BOT);
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        const theirs = before ?? (await other());
+
+        await server({ away: false, holds: () => [structuredClone(theirs)] }).takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(lines(taken.at(-1))).toEqual(savedAfter ? ['I like green tea', 'I like jazz'] : ['I like jazz', 'I like green tea']);
+        expect(taken.at(-1)?.personalInfo.preferences).toEqual(expect.arrayContaining(['green tea', 'jazz']));
+        expect(hash.size).toBe(0);
+    });
+
     it('still reads before it sends when the server stops between the refusal and the next try', async () => {
         const { hash, saves } = store();
         const since = await leftAndSavedSince(saves);
@@ -475,16 +498,138 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(hash.size).toBe(1);
     });
 
-    it('leaves a copy that replaced the one it read, once its own is taken', async () => {
+    it('takes in a copy that replaced the one it read, and takes it out only once that is sent too', async () => {
         const { hash, saves } = store();
         const since = await leftAndSavedSince(saves);
         const next = server({ away: false, holds: () => [structuredClone(since)] });
         await next.takeFromLastServer(saves);
         const [field, raw] = [...hash][0];
-        hash.set(field, `${raw} `);
-        await vi.advanceTimersByTimeAsync(31_000);
-        expect(taken.length).toBeGreaterThan(0);
+        const newer = JSON.parse(raw) as { memory: BotPlayerMemory };
+        newer.memory.conversationHistory.push({ message: 'and mint', sender: 'person', timestamp: Date.now(), spaceName: 'bubble' });
+        hash.set(field, JSON.stringify(newer));
+        await vi.advanceTimersByTimeAsync(100_000);
+        expect(taken.flatMap((one) => lines(one))).toContain('and mint');
+        expect(hash.size).toBe(0);
+    });
+
+    it('finds what a server still stopping wrote after this one had looked', async () => {
+        const { hash, saves } = store();
+        const first = server({ away: false });
+        await first.loadMemories(BOT);
+        vi.mocked(first.getMemoryStorage().saveMemory).mockResolvedValue(false);
+        await annaSays(first, 'I like green tea');
+
+        const next = server({ away: false });
+        await next.takeFromLastServer(saves);
+        await next.loadMemories(BOT);
+        await first.keepForNextServer(saves);
+        expect(taken).toEqual([]);
+        await vi.advanceTimersByTimeAsync(100_000);
+        expect(lines(taken.at(-1))).toEqual(['I like green tea']);
+        expect(hash.size).toBe(0);
+    });
+
+    it('joins what arrives late with what this server has heard since, and keeps both', async () => {
+        const { hash, saves } = store();
+        const first = server({ away: false });
+        await first.loadMemories(BOT);
+        vi.mocked(first.getMemoryStorage().saveMemory).mockResolvedValue(false);
+        await annaSays(first, 'I like green tea');
+
+        const next = server({ away: false });
+        await next.takeFromLastServer(saves);
+        await next.loadMemories(BOT);
+        await annaSays(next, 'good morning');
+        await first.keepForNextServer(saves);
+        await vi.advanceTimersByTimeAsync(100_000);
+        expect(lines(taken.at(-1))).toEqual(['I like green tea', 'good morning']);
+        expect(lines(next.getMemory(BOT, NUMBER) ?? undefined)).toEqual(['I like green tea', 'good morning']);
+        expect(hash.size).toBe(0);
+    });
+
+    it('does not send what arrives late of a person Orbit no longer has', async () => {
+        const { hash, saves } = store();
+        const first = server({ away: false });
+        await first.loadMemories(BOT);
+        await annaSays(first, 'my door code is 4711');
+        vi.mocked(first.getMemoryStorage().saveMemory).mockResolvedValue(false);
+        await annaSays(first, 'I like green tea');
+        taken = [];
+        const next = server({ away: false, holds: () => [] });
+        await next.takeFromLastServer(saves);
+        await next.loadMemories(BOT);
+        await first.keepForNextServer(saves);
+        await vi.advanceTimersByTimeAsync(100_000);
+        expect(taken).toEqual([]);
+        expect(hash.size).toBe(0);
+    });
+
+    it('looks again when the store could not be read at the start', async () => {
+        const { hash, client, saves } = store();
+        const first = server({ away: false });
+        await first.loadMemories(BOT);
+        vi.mocked(first.getMemoryStorage().saveMemory).mockResolvedValue(false);
+        await annaSays(first, 'I like green tea');
+        await first.keepForNextServer(saves);
+
+        const next = server({ away: false });
+        const read = vi.spyOn(client, 'hGetAll').mockRejectedValueOnce(new Error('store is away'));
+        await expect(next.takeFromLastServer(saves)).rejects.toThrow('store is away');
+        await vi.advanceTimersByTimeAsync(100_000);
+        read.mockRestore();
+        expect(lines(taken.at(-1))).toEqual(['I like green tea']);
+        expect(hash.size).toBe(0);
+    });
+
+    it('does not take out what another server stopping at the same time wrote over its own', async () => {
+        const { hash, client } = store();
+        const one = new HeldSaves(() => client);
+        const two = new HeldSaves(() => client);
+        const save = (lastUpdated: number) => ({
+            botId: BOT,
+            userUuid: 'anna',
+            late: false,
+            known: true,
+            memory: { lastUpdated, conversationHistory: [], personalInfo: { facts: new Map() } } as unknown as BotPlayerMemory,
+        });
+        await one.keep([save(1)]);
+        await two.keep([save(2)]);
+        const [field, newer] = [...hash][0];
+        await one.keep([save(1)]);
+        expect(hash.get(field)).toBe(newer);
+        await one.keep([]);
+        expect(hash.get(field)).toBe(newer);
+    });
+
+    it('writes a newer copy than the one the next server has taken', async () => {
+        const { hash, saves } = store();
+        const save = (lastUpdated: number) => ({
+            botId: BOT,
+            userUuid: 'anna',
+            late: false,
+            known: true,
+            memory: { lastUpdated, conversationHistory: [], personalInfo: { facts: new Map() } } as unknown as BotPlayerMemory,
+        });
+        await saves.keep([save(1)]);
+        // The next server took it and sent it
+        hash.clear();
+        await saves.keep([save(1)]);
+        expect(hash.size).toBe(0);
+        await saves.keep([save(2)]);
         expect(hash.size).toBe(1);
+    });
+
+    it('puts the thing said last over one said earlier, whichever copy has the later news', async () => {
+        const first = server({ away: false });
+        await first.loadMemories(BOT);
+        await annaSays(first, 'I like jazz');
+        const theirs = structuredClone(taken.at(-1)!);
+        // Another server heard a new name at 20; this one then learns a preference at 30, still holding the name from 10
+        theirs.personalInfo = { ...theirs.personalInfo, name: 'Beth', drawnFrom: { name: 20 }, lastInfoUpdate: 20 };
+        const ours = first.getMemory(BOT, NUMBER)!;
+        ours.personalInfo = { ...ours.personalInfo, name: 'Anna', drawnFrom: { name: 10 }, lastInfoUpdate: 30 };
+        (first as unknown as { takeLate(bot: string, saved: BotPlayerMemory, user: string, blank: boolean): void }).takeLate(BOT, theirs, 'anna', false);
+        expect(first.getMemory(BOT, NUMBER)?.personalInfo.name).toBe('Beth');
     });
 
     it('still sends a person Orbit never had', async () => {
