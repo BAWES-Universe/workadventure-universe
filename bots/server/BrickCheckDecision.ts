@@ -25,6 +25,9 @@ function listed(list: unknown): RaisedRef[] {
     return [...new Map(found.map((one) => [keyOf(one), one])).values()];
 }
 
+/** The new things a finish names, every one the decision looks at: each is held to the same receipt lookup before the finish is taken. */
+export const namedIn = (result: TaskResult, args: Record<string, unknown>): RaisedRef[] => ('records' in result && result.records ? listed(args.raised) : []);
+
 /** Whether the model listed a row that was left out: not a well formed reference, or past what is looked at (`most` distinct things). */
 function droppedRows(list: unknown, most: number): boolean {
     if (!Array.isArray(list)) return false;
@@ -103,7 +106,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const partial = !waiting && (reads.incomplete || args.complete === false || ((args.complete === true || !!checkpoint) && !reads.readAnything));
     const { display, crossing } = displayFor(args);
     if (crossing && 'message' in result) result = { ...result, message: '[hidden]' };
-    const named = result.records ? listed(args.raised) : [];
+    const named = namedIn(result, args);
     const verified = reads.verify(named);
     const heldRefs = reads.verify(result.records?.held ?? []);
     const held = new Map<string, RaisedRef>();
