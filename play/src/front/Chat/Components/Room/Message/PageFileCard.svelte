@@ -23,9 +23,10 @@
 
     /**
      * A web page file in the chat. A small one runs by itself, in the same locked box as the window's (htmlPage.ts). A
-     * big one says its size and waits for a tap. So does one that was stopped or that the game did not close normally
-     * around (pageRuns.ts), one whose sender you blocked, one whose nearby file is not on our uploader, and one over a
-     * phone's limit (pageSlots.ts). A page well out of view is let go, and starts again when it is back.
+     * big one says its size and waits for a tap. So does one from a Brick in a direct chat (nothing of a Brick's asks an
+     * outside site for anything on its own), one that was stopped or that the game did not close normally around
+     * (pageRuns.ts), one whose sender you blocked, one whose nearby file is not on our uploader, and one over a phone's
+     * limit (pageSlots.ts). A page well out of view is let go, and starts again when it is back.
      */
 
     /** Where the chat reads the file from: missing while it is held back or on its way. */
@@ -51,7 +52,7 @@
     let plain = false;
     let tapped = false;
     /** Why it waits for a tap, when not for its size. */
-    let pause: "stopped" | "blocked" | "elsewhere" | "crowded" | undefined;
+    let pause: "brick" | "stopped" | "blocked" | "elsewhere" | "crowded" | undefined;
     let wasBlocked = false;
     let inView = false;
     /** Gave its place to another page while out of view: it starts again when it is back. */
@@ -76,7 +77,8 @@
     /** Held back by the chat: not downloaded yet. */
     $: notHere = url === undefined && deferred !== undefined;
     $: waiting = !srcdoc && (held || notHere || large || wanted);
-    $: busy = wanted && !held;
+    // A held-back file is on its way only while the chat says so: one that did not come can be asked for again.
+    $: busy = !held && (notHere ? asked === true : wanted);
     $: isOpen = url !== undefined && $openFileViewerKeys.has(`chat:${url}`);
 
     const keyOf = () => sender?.messageId ?? `${name}|${size}`;
@@ -160,6 +162,12 @@
             if (mine.signal.aborted) return;
             if (!bytesMatchKind("code", name, new Uint8Array(bytes))) {
                 plain = true;
+                return;
+            }
+            // Asked for with "Load" or "Run" is a tap; a Brick's page never runs on its own.
+            if (!everything && theirs?.brickDirect) {
+                // eslint-disable-next-line require-atomic-updates
+                pause = "brick";
                 return;
             }
             if (!tapped) {

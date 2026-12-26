@@ -44,7 +44,7 @@ import type {
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
 import { isPageFile, PAGE_AUTO_BYTES } from "../../../FileViewer/htmlPage";
-import { laterAddress } from "../../../FileViewer/laterFiles";
+import { forgetLaterAddress, laterAddress } from "../../../FileViewer/laterFiles";
 import { chatUserFactory } from "./MatrixChatUser";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
@@ -269,6 +269,11 @@ export class MatrixChatMessage implements ChatMessage {
     private mediaHold: MatrixMediaHold | undefined;
     /** The person tapped "Load" on a file that was held back: from then on it is fetched like any other. */
     private mediaAsked = false;
+    /** Fetches a held-back file's address when Save, Send to or Forward needs it. */
+    private readonly fetchLater = (): Promise<string | undefined> => {
+        const original = this.event.getOriginalContent();
+        return resolveMatrixMediaUrl(this.room.client, original.url ?? original.file);
+    };
     private myReactions = new Map<string, MyReaction>();
     /** The pictures events of a Brick's card reply that were told to this message as they came (the room timeline's own are read when the cards are). */
     private pictureEvents = new Map<string, MatrixEvent>();
@@ -510,6 +515,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.event.off(MatrixEventEvent.Decrypted, this.onDecrypted);
         if (this.groupMembers) get(this.groupMembers).forEach((member) => member !== this && member.destroy());
         this.releaseMedia();
+        forgetLaterAddress(this.id, this.fetchLater);
         this.relations?.destroy();
     }
 
@@ -757,10 +763,7 @@ export class MatrixChatMessage implements ChatMessage {
         const content = this.getArrivedContent();
         const size = this.heldBackSize();
         if (size === undefined) return content;
-        const original = this.event.getOriginalContent();
-        const address = laterAddress(this.id, () =>
-            resolveMatrixMediaUrl(this.room.client, original.url ?? original.file)
-        );
+        const address = laterAddress(this.id, this.fetchLater);
         // It stays on the content once loaded too: released and shown again, the file is still one that is asked for.
         return {
             ...content,

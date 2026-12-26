@@ -217,6 +217,38 @@ describe("when a web page file in the chat waits instead", () => {
 
     const frames = () => document.querySelectorAll('[data-testid="pageCardFrame"]').length;
 
+    it("waits for a tap before running a Brick's page from a direct chat", async () => {
+        answer("<p>hi</p>");
+        mount({ uuid: "sara", messageId: "$brick", brickDirect: true });
+        await vi.waitFor(() => expect(find("pageCardCode")).not.toBeNull());
+        expect(frames()).toBe(0);
+
+        find("pageCardLoad")?.click();
+        await vi.waitFor(() => expect(frames()).toBe(1));
+    });
+
+    it("can be asked for again when a held-back file did not come", async () => {
+        blackListManager.blackList("sara");
+        const load = vi.fn();
+        cards.push(
+            new PageFileCard({
+                target,
+                context: new Map([[MESSAGE_SENDER_CONTEXT, { name: "Sara", isMine: false, uuid: "sara" }]]),
+                props: {
+                    url: undefined,
+                    name: "tour.html",
+                    deferred: { size: 24 * 1048576, address: "later-file:$two", load },
+                },
+            })
+        );
+        await tick();
+        find("pageCardLoad")?.click();
+        await tick();
+        // Asked, and the chat never said it was on its way (it failed): the button works again
+        expect(load).toHaveBeenCalledTimes(1);
+        expect((find("pageCardLoad") as HTMLButtonElement).disabled).toBe(false);
+    });
+
     it("stops when you block its sender, and runs again when you lift the block", async () => {
         answer("<p>hi</p>");
         mount({ uuid: "sara", messageId: "$one" });
