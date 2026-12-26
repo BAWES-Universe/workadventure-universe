@@ -4104,12 +4104,13 @@ export class AdminApiService {
             if (pathMatch) {
                 const slug = pathMatch[1]; // "bawes/bawes/headquarters"
                 
-                // Call Admin API's /api/room/info endpoint (public, no auth required)
+                // Call Admin API's /api/room/info endpoint, as the game server (admin token)
                 const adminApiUrl = this.adminApiUrl || process.env.ADMIN_API_URL;
                 if (adminApiUrl) {
                     const infoUrl = `${adminApiUrl}/api/room/info?slug=${encodeURIComponent(slug)}`;
                     
                     const response = await axios.get(infoUrl, {
+                        headers: this.adminApiToken ? { Authorization: `Bearer ${this.adminApiToken}` } : {},
                         timeout: 10000,
                     });
 
