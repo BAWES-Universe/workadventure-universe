@@ -209,6 +209,12 @@ export interface BotPlayerMemory {
     /** The confirmations of the computer jobs the reply being written names (see `ConfirmationQueue`): sent once that reply is delivered to the person's chat, dropped when it is not or
      * a newer message replaces it. Runtime only. */
     computerConfirmations?: import('../ai/ComputerTools').ConfirmationQueue;
+    /** This turn only (ai/ComputerLook): the files that mention a password which this answer left closed, asked about on one card when it ends. */
+    lookClosed?: import('../mcp/ComputerLookCard').ClosedFile[];
+    /** This turn only: the files they said yes to on that card, each as it was then. */
+    lookAllowed?: import('../mcp/ComputerLookCard').ClosedFile[];
+    /** This turn only: they tapped "Not now", so nothing is asked again in this answer. */
+    lookDeclined?: boolean;
     /** Brick's controls of its computer jobs in this chat (see `ComputerControlTools`): the question it asked before cancelling or stopping, which only the person's next message can
      * answer, and this turn's controls, so a reply asked again never pauses, cancels or passes a message on twice. Runtime only. */
     computerControls?: import('../ai/ComputerControlTools').ControlState;

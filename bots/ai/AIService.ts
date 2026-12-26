@@ -37,7 +37,7 @@ import { actionName } from '../mcp/AppBatch';
 import { isJoinedLookup, joinLookupAnswers, lookupRequests, retryWithoutSession, SessionOwners, withoutSession } from '../mcp/AppLookups';
 import { AppActionSorter } from '../mcp/AppActionSorter';
 import { ToolPolicySource } from '../mcp/ToolPolicy';
-import type { ToolApprovals } from '../mcp/ToolApprovals';
+import type { Asker, ToolApprovals } from '../mcp/ToolApprovals';
 import { alreadyAskedLine, appNotUsedLine, narrowToReturns, SHARED_FAILED_LINE, ownerNoteText, settleOutcomeOf, type AppUseAnswer, type AppUseCheck, type AppUseContext, type AppUseRequest, type AppUseSettle, type OwnerNote, type SettleOutcome } from '../mcp/AppUse';
 import { cardTitle, outcomeOf } from '../mcp/ApprovalCard';
 import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
@@ -193,6 +193,7 @@ import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerTool
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
 import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
 import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
+import { closedFilesOf, READ_CLOSED_TOOL, readClosedEntry, readClosedVerdict } from '../mcp/ComputerLookCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
@@ -5336,13 +5337,41 @@ ${toolsOffClosing()}`;
         return result;
     }
 
+    /**
+     * After a direct message's answer: the one card for the files it left closed because they mention a password, and the end of whatever an earlier yes opened.
+     * `failed` when there were such files and no card could be shown.
+     */
+    async askToReadClosed(botId: string, playerId: number, person: Asker): Promise<'none' | 'asked' | 'failed'> {
+        const memory = this.conversationMemory?.getMemory(botId, playerId);
+        if (!memory) return 'none';
+        const files = memory.lookClosed ?? [];
+        delete memory.lookClosed;
+        delete memory.lookAllowed;
+        delete memory.lookDeclined;
+        if (!files.length) return 'none';
+        const room = memory.dmRoomId;
+        const approvals = this.approvals;
+        // The card names files off their computer: it goes only into a chat that is still theirs alone
+        if (!approvals || !room || !approvals.roomIsTheirs(botId, room, person)) return 'failed';
+        const entry = readClosedEntry(botId);
+        const proposed = await approvals.propose({ botId, roomId: room, person, toolName: READ_CLOSED_TOOL, toolTitle: entry.title, entry, args: { files }, decision: readClosedVerdict() });
+        return proposed.kind === 'waiting' ? 'asked' : 'failed';
+    }
+
     /** The Brick looks at its own computer for the person in this direct message. Orbit checks the owner. */
     private async runComputerLookCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
         const admin = where.adminApiService ?? this.adminApiService;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin?.computerLook || !where.botId || !memory?.userUuid || !this.ownBricks.has(where.botId)) return { note: LOOK_FAILED_NOTE };
-        const look = await admin.computerLook(where.botId, memory.userUuid, computerLookAsk(args), typeof memory.isGuest === 'boolean' ? memory.isGuest : undefined);
-        return look ?? { note: LOOK_FAILED_NOTE };
+        const ask = computerLookAsk(args);
+        // Only what they said yes to on the card, for this one answer: never anything the model names
+        const look = await admin.computerLook(where.botId, memory.userUuid, memory.lookAllowed?.length ? { ...ask, allow: memory.lookAllowed } : ask, typeof memory.isGuest === 'boolean' ? memory.isGuest : undefined);
+        if (!look) return { note: LOOK_FAILED_NOTE };
+        const closed = closedFilesOf(look.closed);
+        if (!closed.length) return look;
+        if (memory.lookDeclined) return { ...look, declined: true };
+        memory.lookClosed = closedFilesOf([...(memory.lookClosed ?? []), ...closed]);
+        return look;
     }
 
     /** Runs one of Brick's controls of its computer jobs for the person in this direct message. Orbit checks the owner and the job, as for a start. */

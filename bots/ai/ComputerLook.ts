@@ -29,6 +29,8 @@ export interface ComputerLookAsk {
     path?: string;
     query?: string;
     offset?: number;
+    /** Set by the game alone, never from the model's arguments: the files they said yes to on the card (mcp/ComputerLookCard). */
+    allow?: { path: string; sha256: string }[];
 }
 
 /**
@@ -407,7 +409,15 @@ const NOT_NOW_WORDS: Record<string, string> = {
     changing_hands: 'The screen is changing hands just now, so it was not looked at: this is from the record.',
     too_many: 'It has been looked at many times in the last minute, so this is from the record kept when its last job ended.',
     unreachable: 'It did not answer just now, so this is from the record kept when its last job ended.',
+    person_has_it: 'A person has the screen just now, so it was not looked at: this is from the record.',
 };
+
+/** Files left closed because they mention a password (mcp/ComputerLookCard): said with our own words, their names are in the data. */
+const CLOSED_NOTE =
+    'Files that mention a password or key stay closed until they say yes on a card, which they get when this answer ends. Say nothing of what is in them and do not guess. ' +
+    'Read or search anything else you need first (all closed files go on ONE card), then say in one short line that you asked on the card.';
+const DECLINED_NOTE = 'They said "Not now" to opening those files: leave them closed and answer from what else you have.';
+const TOO_BIG_NOTE = 'It is too large to check for passwords, so it stays closed: you know only its name, size and time.';
 
 export const LOOK_RULES =
     'How to use this: it is your computer and your work, so answer from it plainly and take responsibility for what your jobs did. Say only what is shown here; when it does not show something, say you have no record of it. ' +
@@ -450,6 +460,8 @@ export function formatComputerLook(result: Loose, now: number = Date.now()): str
         else if (file.folder === true) lines.push(`${quoted(file.path, 300)} is a folder.`);
         else lines.push(`File ${quoted(file.path, 300)}${facts ? `: ${facts}` : ''}.`);
         if (file.withheld === true) lines.push('It holds keys or passwords, so it is never opened: you know only its name and size.');
+        else if (file.tooBig === true) lines.push(TOO_BIG_NOTE);
+        else if (file.needsYes === true) lines.push('It mentions a password or key, so it was not opened.');
         else if (typeof file.text === 'string') {
             lines.push('What it says:', file.text);
             if (typeof file.next === 'number') after.push(`There is more: read again with offset ${file.next}.`);
@@ -460,6 +472,11 @@ export function formatComputerLook(result: Loose, now: number = Date.now()): str
         lines.push(matches.length ? 'Found in files:' : 'Those words were not found in any readable file.');
         lines.push(...matches.map((match) => `${quoted(match.path, 300)} line ${Number(match.line)}: ${one(match.text, 240)}`));
         if (result.matchesMore === true) after.push('There are more matches than shown.');
+    }
+    const closed = list(result.closed).filter((entry) => one(entry.path, 300));
+    if (closed.length) {
+        lines.push(`Not opened, because they mention a password or key: ${closed.map((entry) => quoted(entry.path, 300)).join(', ')}.`);
+        after.push(result.declined === true ? DECLINED_NOTE : CLOSED_NOTE);
     }
     const files = record(result.files);
     if ('files' in result && (!looksInside || file.folder === true || list(files.items).length > 0)) {

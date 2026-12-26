@@ -48,6 +48,7 @@ import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { linkOfStore } from '../services/ChatFiles';
 import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, fileJobEntry, fileJobVerdict, isBuiltInFileAction } from '../mcp/ComputerFileCard';
 import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
+import { isReadClosedAction, readClosedEntry, readClosedVerdict } from '../mcp/ComputerLookCard';
 import { createMatrixAppServiceRouter, type MatrixAppServiceRouter } from '../matrix/MatrixAppServiceRouter';
 import { createEventInbox, RECOVER_EVERY_MS } from '../matrix/MatrixEventInbox';
 import { uploadAttachment } from '../matrix/uploadAttachment';
@@ -196,11 +197,15 @@ const approvals = new ToolApprovals({
     cards: cardSurface,
     nearby: nearbyAsks,
     questions,
-    // The two cards of a chat file going to the Brick's computer are asked and run here, never through a tool server: the gate always says "ask" for them
-    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : aiService.gate.decide(call)) },
+    // The two cards of a chat file going to the Brick's computer, and the card before files that mention a password are read, are asked and run here, never through a
+    // tool server: the gate always says "ask" for them
+    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : isReadClosedAction(call.toolName, call.serverId) ? readClosedVerdict() : aiService.gate.decide(call)) },
     tools: {
-        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
+        find: async (botId, toolName, serverId) =>
+            isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : isReadClosedAction(toolName, serverId) ? readClosedEntry(botId) : aiService.findToolEntry(botId, toolName, serverId),
         run: async (botId, entry, toolName, args, playerUuid, use) => {
+            // Nothing is read by the tap itself: the reply written after it reads the files (`sayHowItEnded`)
+            if (isReadClosedAction(toolName, entry.serverId)) return '';
             // The tap on "Start on the computer": the job starts from the arguments the card was saved with
             if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId, Date.now(), use.afterCard, use.approvedAt);
             // The tap on "It's on, ask me again": the first card is asked again, only if the computer is on

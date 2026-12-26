@@ -34,6 +34,7 @@ import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
+import { ASKED_LINE, NO_READ_CARD_LINE, type ClosedFile } from '../mcp/ComputerLookCard';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
@@ -150,6 +151,10 @@ export interface DmReplyHooks {
     note?: boolean;
     /** The line is about the person's own file (a file card's result names it): the reply, and the history that keeps it, are held to the same room check as one made from a file review's notes. */
     namesFile?: boolean;
+    /** The reply after a yes on the card about files that mention a password: those files may be read in this answer (mcp/ComputerLookCard). */
+    lookAllowed?: ClosedFile[];
+    /** The reply after "Not now" on that card: the files stay closed and no card is asked again. */
+    lookDeclined?: boolean;
     /** The App the person just connected from a Brick's card (game #2001): the reply's steps line starts with "Connected {name}". */
     connectedApp?: { app: string; name: string };
     /** The person tapped this starter under a Brick's hello (#1995): the message is the starter's own words. */
@@ -364,7 +369,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor is a starter they tapped (#1995): its answer is fixed words, which would leave what they typed unanswered
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !hooks.lookAllowed && !hooks.lookDeclined && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
             waiting.texts.push(text);
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
@@ -375,7 +380,7 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
+        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked || !!hooks.lookAllowed || !!hooks.lookDeclined } as {
             texts: string[];
             pointed: string[];
             note: boolean;
@@ -673,6 +678,12 @@ export class DmReplyService extends BaseBehavior {
             // What the web lookups of an earlier turn showed is not this turn's
             delete turnMemory.linksSeen;
             delete turnMemory.newJobAskedLine;
+            // What one answer may read of files that mention a password, and what it left closed, is that answer's alone
+            delete turnMemory.lookClosed;
+            if (hooks.lookAllowed) turnMemory.lookAllowed = hooks.lookAllowed;
+            else delete turnMemory.lookAllowed;
+            if (hooks.lookDeclined) turnMemory.lookDeclined = true;
+            else delete turnMemory.lookDeclined;
             // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in
             // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
             if (hooks.newJobAsked) turnMemory.newJobAsked = { title: hooks.newJobAsked.title };
@@ -899,6 +910,12 @@ export class DmReplyService extends BaseBehavior {
             toolSignInDelivery?.(false);
             throw error;
         }
+        // Files this answer met that mention a password are asked about on ONE card, now that it has met them all (mcp/ComputerLookCard). The yes a reply had was for
+        // that reply alone, and ends with it
+        const askedToRead = await this.aiService?.askToReadClosed?.(botId, playerId, { uuid: person.uuid, name: person.name ?? null, matrixUserId: person.matrixUserId, isGuest: person.isGuest === true });
+        if (askedToRead === 'failed') replyText = NO_READ_CARD_LINE;
+        else if (askedToRead === 'asked' && !replyText.trim()) replyText = ASKED_LINE;
+
         // Kept only once it was sent: if sending fails the person's message stays the last thing said, so a retry
         // answers it afresh instead of seeing a reply they never got.
         let kept = false;
