@@ -124,7 +124,18 @@ const BODY_INPUTS = ['body', 'message_body', 'markdown_text', 'message', 'text',
  * so none may be cut. Any other action keeps the ordinary card.
  */
 export function draftLines(title: string, args: Record<string, unknown>, inputSchema?: unknown): AskLine[] | null {
-    if (!/^reply\b|^send\b.*\b(e-?mail|mail|message|reply|dm)\b/i.test(title) || /invoice|payment|money|invit/i.test(title)) return null;
+    // A ready-made App is reached through its batch tool: one action in it is that message, several are not one draft
+    const batch = batchCalls(args);
+    if (batch && batch.length !== 1) return null;
+    // Its action is read from the slug without the App's name, whatever the person called the App ("GMAIL_SEND_EMAIL" is "send email")
+    const action = batch ? batch[0].slug.replace(/^[A-Za-z0-9]+_/, '').replace(/_+/g, ' ') : title;
+    if (!/^reply\b|^sends?\b.*\b(e-?mail|mail|message|reply|dm)\b/i.test(action) || /invoice|payment|money|invit/i.test(`${title} ${action}`)) return null;
+    if (batch) return messageLines({ ...batchExtras(args), ...batch[0].args });
+    return messageLines(args, inputSchema);
+}
+
+/** The arguments of a message as lines, its words marked. Null when it has none, or not all of them can be shown. */
+function messageLines(args: Record<string, unknown>, inputSchema?: unknown): AskLine[] | null {
     const bodyKey = BODY_INPUTS.find((key) => typeof args[key] === 'string' && (args[key] as string).trim());
     if (!bodyKey) return null;
     const body = (args[bodyKey] as string).trim();

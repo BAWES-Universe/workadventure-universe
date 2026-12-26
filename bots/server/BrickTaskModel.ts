@@ -6,7 +6,7 @@
 import { domainToUnicode } from 'node:url';
 import type { AIService } from '../ai/AIService';
 import type { BrickTaskModel, DueRun, TaskOutcome } from './BrickRunner';
-import type { TaskApps, TaskAppsSession } from './BrickTaskApps';
+import { DRAFT_KEPT, type TaskApps, type TaskAppsSession } from './BrickTaskApps';
 import { cutWithNote } from './BrickAppAnswer';
 import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
 import { CheckReads } from './BrickCheckReads';
@@ -76,6 +76,8 @@ export class ModelTaskRunner implements BrickTaskModel {
             apps = null;
         }
         let result: TaskResult | null = null;
+        // Something of this check waits for their OK: a card that holds it, or drafts to be shown when it ends
+        const asked = () => !!apps && (apps.waiting() || apps.drafts() > 0);
         const reads = new CheckReads();
         let finish: Record<string, unknown> = {};
         // A run woken by an App reads text a stranger may have written: after that it opens only pages on a site the owner's own words name,
@@ -98,7 +100,7 @@ export class ModelTaskRunner implements BrickTaskModel {
             if (name === FINISH_CHECK_TOOL) {
                 const read = readFinish(args, run.kind);
                 if ('error' in read) return JSON.stringify({ error: read.error });
-                if (read.result.kind !== 'cannot' && !apps?.waiting() && reads.needsReceiptLookup([...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])])) {
+                if (read.result.kind !== 'cannot' && !asked() && reads.needsReceiptLookup([...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])])) {
                     if (!last) return JSON.stringify({ error: 'Look again in that App for a later receipt or reversal for the same reference before reporting a bill. If you cannot check, use cannot.' });
                     // No round is left to look in: the run ends saying it could not check, never as a failed one
                     finish = args;
@@ -119,7 +121,7 @@ export class ModelTaskRunner implements BrickTaskModel {
                 let source: string | undefined;
                 try {
                     const text = await apps.call(name, args, (id) => { source = id; });
-                    if (apps.waiting()) return text;
+                    if (apps.waiting() || text === DRAFT_KEPT) return text;
                     const evidence = reads.add(text, source ?? null, args);
                     return source ? `Source id: ${source}\n${evidence}` : evidence;
                 } catch {
@@ -148,8 +150,10 @@ export class ModelTaskRunner implements BrickTaskModel {
                 // A card waits for the person: it is the message, so a watch or goal does not say the same thing again in chat.
                 // A briefing is always delivered, so it keeps its own message.
                 const held = result as TaskResult;
-                if (apps?.waiting() && held.kind !== 'cannot' && run.kind !== 'schedule') return { kind: 'result', result: { kind: 'nothing_new', progress: held.progress } };
-                return { kind: 'result', result: decideCheck(run, held, reads, finish, apps?.waiting() ?? false) };
+                // Drafts go under the check's own words, once those are said
+                const drafts = apps && apps.drafts() > 0 ? { drafts: (first?: Record<string, unknown>) => apps.showDrafts(first) } : {};
+                if (apps?.waiting() && held.kind !== 'cannot' && run.kind !== 'schedule') return { kind: 'result', result: { kind: 'nothing_new', progress: held.progress }, ...drafts };
+                return { kind: 'result', result: decideCheck(run, held, reads, finish, asked()), ...drafts };
             }
             case 'not_permitted':
                 return { kind: 'stopped' };

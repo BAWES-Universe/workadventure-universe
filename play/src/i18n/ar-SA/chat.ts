@@ -661,7 +661,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         // An App wakes a Brick (approved item 44)
         wake: {
             cardFrom: "{app} الذي ربطته في التطبيقات (Apps)",
-            cardFast: "خلال دقيقة عادةً",
+            cardFast: "خلال دقيقة عادةً. ما يصل معًا يُقرأ معًا.",
             cardSet: "يطّلع في الوقت الذي تختاره",
             cardJob: "المهمة كاملةً",
             cardHere: "تراه هنا أولاً",

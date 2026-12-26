@@ -37,6 +37,7 @@ import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import { readBotAsk } from "../../Bots/BotAsk";
 import { readWakeCaption, readWakeOffer } from "../../Bots/BotWake";
+import { askWakeMax } from "../WakeMaxRequest";
 import BotWakeOfferCard from "../../Bots/BotWakeOfferCard.svelte";
 import BotAskCard from "../../Components/Bots/BotAskCard.svelte";
 import { parseWakeChoices, wakeSuggestions, wakeWhat } from "../BrickWake";
@@ -254,7 +255,10 @@ describe("the page and the row", () => {
         expect(text(all("goalsWake")[0])).toBe("What wakes Atlas");
         await press("goalsWake");
         expect(opened).toHaveBeenCalled();
-        await press("wakeChangeMax");
+        // "Change the most" under the Brick's line opens the same number, with what it is now
+        askWakeMax("w1");
+        await settle();
+        expect((all("wakeNewMax")[0] as HTMLInputElement).value).toBe("20");
         await type("wakeNewMax", "5");
         await press("wakeSaveMax");
         expect(game.setBrickWakeMax).toHaveBeenCalledWith(BOT, "w1", 5);

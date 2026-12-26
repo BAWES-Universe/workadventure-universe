@@ -493,6 +493,16 @@ describe('the card a Brick woken by an App puts up', () => {
         expect(field(sent[0].content)).toMatchObject({ draft: true, unfolded: true, options: [{ id: 'approve', label: 'Send' }, { id: 'decline', label: 'Skip' }] });
     });
 
+    it('draws one action of a ready-made App’s batch tool as the draft too, and carries the caption on the card’s own message', async () => {
+        const approvals = make(orbit, sent);
+        const args = { tools: [{ tool_slug: 'GMAIL_SEND_EMAIL', arguments: { recipient_email: 'lina@example.com', body: 'Hi Lina, of course.' } }], thought: 'x', sync_response_to_workbench: false };
+        await approvals.propose(input({ ...SEND, toolName: 'COMPOSIO_MULTI_EXECUTE_TOOL', toolTitle: 'Run actions', args, draft: true, extra: { 'universe.wake': { v: 1 } } }));
+        const card = field(sent[0].content);
+        expect(card).toMatchObject({ draft: true, options: [{ id: 'approve', label: 'Send' }, { id: 'decline', label: 'Skip' }] });
+        expect((card.lines as { text: string; body?: boolean }[]).find((line) => line.body)?.text).toBe('Hi Lina, of course.');
+        expect(sent[0].content['universe.wake']).toEqual({ v: 1 });
+    });
+
     it('keeps its usual words for anything that is not a send, and for a goal nothing woke', async () => {
         const approvals = make(orbit, sent);
         await approvals.propose(input({ ...SEND, toolName: 'gmail_delete_email', toolTitle: 'Delete email', draft: true }));

@@ -3,7 +3,7 @@ import { APP_LINK, APP_NEW_LINK, appLinkId, appNewLinkKey, requestAppKey, reques
 import { APPS_LINK, openAppsPage } from "./Apps/OpenApps";
 import { keyFormLinkId, KEY_FORM_LINK, openKeyFormSheet } from "./Apps/KeyFormLink";
 import { openBrickChat } from "./BrickChat";
-import { GOALS_LINK, openGoalsPage } from "./OpenGoals";
+import { GOALS_LINK, openGoalsPage, openWakeMax, WAKE_MAX_LINK } from "./OpenGoals";
 import { openUsagePage } from "./OpenUsage";
 import { usageLinkRequest } from "./UsageLink";
 import { loadMyBricks, myBricksStore } from "./MyBricksStore";
@@ -75,6 +75,13 @@ export function brickChatLinks(node: HTMLElement): { destroy: () => void } {
             // "[Goals and tasks](#goals)" in a Brick's words after it set one (#2002): that page opens here
             event.preventDefault();
             openGoalsPage();
+            return;
+        }
+        if (href?.startsWith(WAKE_MAX_LINK)) {
+            // "[Change the most](#wake-max=<id>)" under the line that the day's most is used up. A broken one is never followed either
+            event.preventDefault();
+            const itemId = href.slice(WAKE_MAX_LINK.length);
+            if (/^[\w-]{1,64}$/.test(itemId)) openWakeMax(itemId);
             return;
         }
         if (href?.startsWith(KEY_FORM_LINK)) {

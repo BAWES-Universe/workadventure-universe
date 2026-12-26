@@ -4,6 +4,7 @@
     import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import type { GoalItem } from "./BrickGoals";
+    import { takeWakeMaxRequest, wakeMaxRequest } from "./WakeMaxRequest";
     import { wholeNumber } from "./BrickWake";
 
     /**
@@ -18,6 +19,25 @@
     let editing = false;
     let typed = "";
     let saving = false;
+    /** Opened by a link in the chat: the number is brought into view, ready to type. */
+    let linked = false;
+
+    $: if ($wakeMaxRequest === item.id && item.wake?.atOnce) {
+        typed = String(item.wake.maxPerDay ?? "");
+        linked = true;
+        editing = true;
+        takeWakeMaxRequest();
+    }
+
+    function reveal(node: HTMLInputElement) {
+        if (!linked) return;
+        linked = false;
+        // After the page has laid itself out
+        requestAnimationFrame(() => {
+            node.scrollIntoView?.({ block: "center" });
+            node.focus();
+        });
+    }
 
     function save() {
         const max = wholeNumber(typed);
@@ -40,6 +60,7 @@
 {#if editing}
     <form class="wc" on:submit|preventDefault={save}>
         <input
+            use:reveal
             class="wc-num"
             type="number"
             min="1"

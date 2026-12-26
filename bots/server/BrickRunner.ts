@@ -19,7 +19,7 @@
 import type { GoalAsk, TaskResult } from './BrickTaskRun';
 import type { StepsField } from '../ai/ToolSteps';
 import { itemReminder } from './BrickCheckDecision';
-import { appsWaitText, awayText, captionOf, restText, wakeOf, type RunWake, type WakeCaption } from './BrickWake';
+import { appsWaitText, awayText, captionOf, restText, wakeOf, WAKE_KEY, type RunWake, type WakeCaption } from './BrickWake';
 import { hideSecrets } from './hideSecretsInChat';
 import { createHash } from 'node:crypto';
 import type { EarlierWords } from './ComputerReports';
@@ -162,7 +162,9 @@ export interface BrickTaskModel {
 /** What a run ends with once decided here: a found outcome is a question by then, never completion. */
 export type DecidedResult = Exclude<TaskResult, { kind: 'reached' }>;
 
-export type TaskOutcome = { kind: 'result'; result: DecidedResult } | { kind: 'stopped' } | { kind: 'unsure' } | { kind: 'failed'; error: string };
+export type TaskOutcome =
+    /** `drafts` puts the check's drafts in the chat (approved 26 Dec 2026); it is called after the check's words, when it has some. */
+    | { kind: 'result'; result: DecidedResult; drafts?: (first?: Record<string, unknown>) => Promise<void> } | { kind: 'stopped' } | { kind: 'unsure' } | { kind: 'failed'; error: string };
 
 /**
  * What came of saying it. `no_chat` and `not_allowed` are certain answers that will not fix themselves; `unsure` is "could not tell"
@@ -627,12 +629,21 @@ export class BrickRunner {
             return;
         }
         const result = outcome.result;
+        // Under the words of a woken check when it says any; else the first draft says which App and when
+        const showDrafts = async (spoke: boolean): Promise<void> => {
+            await outcome.drafts?.(spoke || !run.wake ? undefined : { [WAKE_KEY]: captionOf(run.wake) });
+        };
         if (result.kind === 'cannot') {
+            if (outcome.drafts && (await permit())) await showDrafts(false);
             await this.reportFailure(run, result.reason);
             return;
         }
         if (result.kind === 'nothing_new') {
-            await this.sayAboutWake(run, false);
+            if (outcome.drafts) {
+                if (!(await permit())) return;
+                await showDrafts(false);
+            }
+            await this.sayAboutWake(run, !!outcome.drafts);
             await this.api.report(run.runId, { attempt: run.attempt, state: 'done', outcome: 'quiet', result: (result.progress.statusLine ?? 'Nothing new').slice(0, RESULT_MAX), ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}), ...recordsOfReport(result.records) });
             return;
         }
@@ -656,6 +667,7 @@ export class BrickRunner {
         const chat: { earlier?: EarlierWords } = {};
         const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, ...(report.raised?.length ? { raised: report.raised } : {}), ...(report.held?.length ? { held: report.held } : {}), ...(report.complete ? { complete: true } : {}), ...(report.more ? { more: true } : {}) }, result.names, chat);
         const whole = chat.earlier ? inChatReport(report, chat.earlier, run.kind) : report;
+        if (said !== 'failed') await showDrafts(true);
         if (said === 'left') {
             // What the run meant to report goes with the receipt: it is reported when Orbit has the delivery
             const pending = this.receipts.get(run.runId);
@@ -678,7 +690,7 @@ export class BrickRunner {
         if (!wake || !matrixUserId) return;
         const lines: [string, string][] = [];
         if (wake.away) lines.push([awayText(wake.app, wake.away, found, run.timeZone), transactionIdOfAway(run.runId)]);
-        if (wake.restsUntil && wake.maxPerDay !== null) lines.push([restText(wake.app, wake.maxPerDay, wake.restsUntil, run.timeZone), transactionIdOfRest(run.runId)]);
+        if (wake.restsUntil && wake.maxPerDay !== null) lines.push([restText(wake.maxPerDay, wake.restsUntil, run.timeZone, run.words, run.itemId), transactionIdOfRest(run.runId)]);
         for (const [text, transactionId] of lines) {
             try {
                 const spoke = await this.speaker.say(run.brickId, matrixUserId, text, transactionId);

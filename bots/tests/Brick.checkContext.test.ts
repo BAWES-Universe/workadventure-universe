@@ -110,7 +110,7 @@ it('matches a later receipt on the same thing, even in reverse order, and report
 it('requires an actual second read of that invoice from that App before announcing a failure', async () => {
     const bill = { ...news, state: 'failed' };
     const finish = { ...proposed, raised: [bill] };
-    const app = { definitions: [], waiting: () => false, has: () => true, call: async (_name: string, args: { first: boolean }, source: (id: string) => void) => {
+    const app = { definitions: [], waiting: () => false, drafts: () => 0, showDrafts: async () => {}, has: () => true, call: async (_name: string, args: { first: boolean }, source: (id: string) => void) => {
         source(old.source);
         return args.first ? answer : '{"items":[]}';
     } };
@@ -131,7 +131,7 @@ it('requires an actual second read of that invoice from that App before announci
 it('does not take a partial empty receipt search for a lookup that found no later receipt', async () => {
     const bill = { ...news, state: 'failed' };
     const finish = { ...proposed, raised: [bill] };
-    const app = { definitions: [], waiting: () => false, has: () => true, call: async (_name: string, args: { first?: boolean; search?: string }, source: (id: string) => void) => {
+    const app = { definitions: [], waiting: () => false, drafts: () => 0, showDrafts: async () => {}, has: () => true, call: async (_name: string, args: { first?: boolean; search?: string }, source: (id: string) => void) => {
         source(old.source);
         if (args.first) return answer;
         return args.search === 'receipt ' + bill.ref + ' again' ? '{"items":[]}' : '{"items":[],"partial":true}';
@@ -196,7 +196,7 @@ it('treats a rejected App and a later successful page as a partial read even whe
             return { ended: 'final' };
         } },
         brick: async () => brick,
-        apps: { open: async () => ({ definitions: [], has: () => true, call: async () => { throw new Error('offline'); }, waiting: () => false }) },
+        apps: { open: async () => ({ definitions: [], has: () => true, call: async () => { throw new Error('offline'); }, waiting: () => false, drafts: () => 0, showDrafts: async () => {} }) },
         readPage: async () => ({ items: [] }),
     });
     expect(await model.run(run(), async () => true)).toMatchObject({ result: { kind: 'cannot' } });
@@ -299,7 +299,7 @@ it('does not ask or act around a pending card even when the model says it reache
             await runTool('finish_check', { ...proposed, result: 'reached', evidence: 'Not yet' });
             return { ended: 'final' };
         } }, brick: async () => brick, readPage: async () => ({}),
-        apps: { open: async () => ({ definitions: [], has: () => true, call: async () => '{}', waiting: () => true }) },
+        apps: { open: async () => ({ definitions: [], has: () => true, call: async () => '{}', waiting: () => true, drafts: () => 0, showDrafts: async () => {} }) },
     });
     expect(await model.run(task, async () => true)).toEqual({ kind: 'result', result: { kind: 'nothing_new', progress: {} } });
 });

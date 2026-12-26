@@ -151,6 +151,8 @@ export interface ProposeInput {
     task?: { itemId: string };
     /** A Brick woken by an App puts up this card (approved 25 Dec 2026): a message it would send is shown as a draft to Send, Edit or Skip. */
     draft?: boolean;
+    /** Chat fields the card's own message also carries (the caption of a woken Brick: which App, when). */
+    extra?: Record<string, unknown>;
     /**
      * The Brick's owner asked, for themselves: a GitHub card (permission card, 7 Dec 2026) that comes back from the approved call may be
      * shown to them, as it would be from a direct call. Left out (anyone else asked, or the card was rebuilt after a restart), none is.
@@ -162,7 +164,8 @@ export type Proposed =
     /** A remembered approval covers this call: run it now. */
     | { kind: 'run' }
     /** The card is shown. What the model is told; in a bubble also the line everyone reads, for the bot to say as its reply. */
-    | { kind: 'waiting'; result: Record<string, unknown>; line?: string; lineId?: string }
+    /** `joined`: an earlier card for this very step still waits, so no new one was sent. */
+    | { kind: 'waiting'; result: Record<string, unknown>; line?: string; lineId?: string; joined?: true }
     /** The card could not be shown, so nothing was done. What the model is told. */
     | { kind: 'failed'; result: Record<string, unknown> };
 
@@ -175,6 +178,8 @@ interface Card {
     eventId?: string;
     /** Whether the action still waits for a tap. */
     waiting: boolean;
+    /** Chat fields its message carries beside the card (see ProposeInput.extra). */
+    extra?: Record<string, unknown>;
     /** When the card was on the person's screen: only what they write or say after that answers or closes it. */
     shownAt?: number;
     /** In a bubble (#1658): the card went to the person alone, and its ending is one line for everyone. */
@@ -202,6 +207,13 @@ interface Card {
 
 /** A card of the built-in file actions (a job that uses the person's file, the computer being off for it): its words name the file, the job and the brief. */
 const isFileCard = (card: Card): boolean => card.facts.action.toolFingerprint === COMPUTER_FILE_JOB_FINGERPRINT || card.facts.action.toolFingerprint === COMPUTER_FILE_OFF_FINGERPRINT;
+
+/** Whether this call's card would be a message drawn as a draft, with Send, Edit and Skip (see `draftLines`). */
+export function isDraftCall(entry: ToolServerEntry, toolName: string, toolTitle: string | undefined, args: Record<string, unknown>, heading: ToolHeading): boolean {
+    if (heading !== 'deletesOrSends') return false;
+    const said = cardWords(toolName, toolTitle, args, entry.inputSchema, entry.serverName, entry.serverId);
+    return !said.buttons && draftLines(said.title, args, entry.inputSchema) !== null;
+}
 
 const WAITING_RESULT = {
     status: 'waiting_for_ok',
@@ -356,7 +368,7 @@ export class ToolApprovals {
                     // Not while the tool is still running: the end of that run draws the card, and no answer is known yet
                     if (!sameCard.waiting && !this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined, sameCard.lastAnswer).catch(() => undefined);
                 }
-                return { kind: 'waiting', result: task ? ALREADY_ASKED_TASK_RESULT : nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
+                return { kind: 'waiting', result: task ? ALREADY_ASKED_TASK_RESULT : nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT, joined: true };
             }
             // Making more than the limit is asked every time: nothing allowed before covers it. A goal's step asks every time too.
             if (!task && !input.cardOnly && !input.batch && !decision.notReviewed && !decision.coversWorkflows && decision.heading !== 'deletesOrSends') {
@@ -370,7 +382,7 @@ export class ToolApprovals {
             if (task) {
                 // Orbit sets the wait of a goal's card (a super admin's "Scheduled card wait"), and says when it is the card already waiting
                 const saved = await this.deps.orbit.createOrJoin(botId, { ...base, proposalKey: randomKey(), rememberScope: null });
-                if (!saved.created && !(await this.noCardShown(saved.action.id))) return { kind: 'waiting', result: ALREADY_ASKED_TASK_RESULT };
+                if (!saved.created && !(await this.noCardShown(saved.action.id))) return { kind: 'waiting', result: ALREADY_ASKED_TASK_RESULT, joined: true };
                 action = saved.action;
                 wait = Math.max(1, Math.round((Date.parse(action.reviewExpiresAt) - this.now()) / 60_000));
             } else {
@@ -407,6 +419,7 @@ export class ToolApprovals {
                 facts,
                 waiting: true,
                 nearby,
+                ...(input.extra ? { extra: input.extra } : {}),
                 ...(input.ownersCard ? { ownersCard: true } : {}),
                 ...(input.batch ? { batch: input.batch, lineTitle: cardTitle(toolName, input.toolTitle) } : {}),
             };
@@ -914,7 +927,8 @@ export class ToolApprovals {
             // The game changes the card it has by its id, so the id is all that says it was sent
             return ask.id;
         }
-        const content = edit && card.eventId ? askEdit(card.eventId, ask) : askNotice(ask);
+        // An edit keeps what the first message carried, so only a new one needs it
+        const content = edit && card.eventId ? askEdit(card.eventId, ask) : { ...card.extra, ...askNotice(ask) };
         const sent = await this.deps.cards.send(card.botId, card.roomId, content);
         // The chat can answer without an event id (nothing was accepted): that is not a card shown, and nothing that waits for the card to show (a confirmation that the person was told) may go
         if (typeof sent !== 'string' || sent === '') throw new Error('The chat did not take the card');

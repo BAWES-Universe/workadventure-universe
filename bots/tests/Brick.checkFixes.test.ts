@@ -213,7 +213,7 @@ describe('what a watch already told', () => {
 
     it('says it could not check, and does not fail, when the last round reports a bill it had not looked up again', async () => {
         const answers: string[] = [];
-        const apps = { open: async () => ({ has: (name: string) => name === 'mail', call: async (_name: string, _args: unknown, from: (id: string) => void) => { from('billing'); return JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'unpaid', date: '2026-12-20' }] }); }, waiting: () => false, definitions: [] }) };
+        const apps = { open: async () => ({ has: (name: string) => name === 'mail', call: async (_name: string, _args: unknown, from: (id: string) => void) => { from('billing'); return JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'unpaid', date: '2026-12-20' }] }); }, waiting: () => false, drafts: () => 0, showDrafts: async () => {}, definitions: [] }) };
         const runner = new ModelTaskRunner({
             ai: {
                 runBrickTask: vi.fn(async (opts: any) => {

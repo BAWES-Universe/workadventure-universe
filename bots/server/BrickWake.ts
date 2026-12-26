@@ -10,6 +10,8 @@ export interface RunWake {
     /** When what woke it arrived; null for a look at a set time, a Run now or a look after being away. */
     arrivedAt: string | null;
     away: { from: string; to: string } | null;
+    /** This look follows the one before by a few minutes: what it reads came in since. */
+    more?: boolean;
     /** This was the last wake of the owner's most a day: when it can be woken again. */
     restsUntil: string | null;
     maxPerDay: number | null;
@@ -43,6 +45,7 @@ export function wakeOf(raw: unknown): RunWake | null {
         eventName: text(wake.eventName),
         arrivedAt: time(wake.arrivedAt),
         away: from && to ? { from, to } : null,
+        ...(wake.more === true ? { more: true } : {}),
         restsUntil: time(wake.restsUntil),
         maxPerDay: typeof wake.maxPerDay === 'number' ? wake.maxPerDay : null,
         ...(text(wake.logo) ? { logo: text(wake.logo) } : {}),
@@ -72,9 +75,30 @@ export function awayText(app: string, away: { from: string; to: string }, found:
     return found ? `${when} I checked again after, and what I found is above.` : `${when} I checked again after and found nothing missed.`;
 }
 
-export function restText(app: string, max: number, restsUntil: string, timeZone: string, now: Date = new Date()): string {
-    const times = max === 1 ? 'once' : `${max} times`;
-    return `${app} has woken me ${times} in a day, the most you set. I'll wait until ${onClock(restsUntil, now.toISOString(), timeZone)}; if something arrives before then, I'll look then.`;
+/** A chat link that opens the Brick's goals and tasks with this watch's "most a day" ready to change (game BrickChatLink). */
+export const WAKE_MAX_LINK = '#wake-max=';
+
+/** "That's 10 looks in a day, the most you set." with the button to raise it (approved 26 Dec 2026), in the language of the job's words. */
+export function restText(max: number, restsUntil: string, timeZone: string, words: string, itemId: string, now: Date = new Date()): string {
+    const zone = (() => {
+        try {
+            new Intl.DateTimeFormat('en-US', { timeZone });
+            return timeZone;
+        } catch {
+            return 'UTC';
+        }
+    })();
+    const arabic = (words.match(/\p{Script=Arabic}/gu)?.length ?? 0) > (words.match(/\p{Script=Latin}/gu)?.length ?? 0);
+    const day = (value: Date) => new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: 'numeric', day: 'numeric' }).format(value);
+    const clock = new Intl.DateTimeFormat(arabic ? 'ar-u-nu-latn' : 'en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(new Date(restsUntil));
+    // A rest is never longer than a day, so another day is tomorrow
+    const later = day(new Date(restsUntil)) !== day(now);
+    const link = `${WAKE_MAX_LINK}${itemId}`;
+    if (arabic) {
+        const times = max === 1 ? 'مرة واحدة' : max === 2 ? 'مرتين' : max <= 10 ? `${max} مرات` : `${max} مرة`;
+        return `اطّلعتُ ${times} في يوم واحد، وهو أقصى ما حدّدته. ما يصل الآن ينتظر حتى ${clock}${later ? ' غدًا' : ''}.\n\n[تغيير الحد](${link})`;
+    }
+    return `That's ${max} ${max === 1 ? 'look' : 'looks'} in a day, the most you set. What comes now waits until ${clock}${later ? ' tomorrow' : ''}.\n\n[Change the most](${link})`;
 }
 
 /** App use is used up: which Apps can't wake the Brick meanwhile, and the day it is back. Said once for all of them. */

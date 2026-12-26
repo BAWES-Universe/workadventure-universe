@@ -1502,7 +1502,7 @@ const chat: BaseTranslation = {
         // An App wakes a Brick (approved item 44): the card in chat, the list of what wakes it, and the line of an arrival
         wake: {
             cardFrom: "The {app} you connected in Apps",
-            cardFast: "Usually within a minute",
+            cardFast: "Usually within a minute. Many at once are read together.",
             cardSet: "Looks at the time you pick",
             cardJob: "The job, in full",
             cardHere: "You see it here first",

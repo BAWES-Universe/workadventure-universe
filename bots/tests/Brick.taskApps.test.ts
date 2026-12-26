@@ -542,6 +542,40 @@ describe('a ready-made App’s batch of actions in a run', () => {
         expect(propose).toHaveBeenCalledWith(expect.objectContaining({ decision: expect.objectContaining({ kind: 'ask', heading: 'makesNew' }) }));
     });
 
+    const replies = (...to: string[]) => ({ tools: to.map((one) => ({ tool_slug: 'GMAIL_SEND_EMAIL', arguments: { recipient_email: `${one}@example.com`, subject: 'Your order', body: `Hi ${one}, yes of course.` } })), thought: 'x' });
+    const woken = () => run({ kind: 'watch', wake: { app: 'Gmail', eventName: 'New message', arrivedAt: '2026-12-07T06:05:00.000Z', away: null, restsUntil: null, maxPerDay: 20 } });
+
+    it('keeps one draft for every message a woken check writes, and shows them when it ends, the first with the caption', async () => {
+        const { apps, call, propose } = withGate(gmail);
+        const session = (await apps.open(woken()))!;
+        for (const one of ['lina', 'omar', 'omar', 'dana']) expect(JSON.parse(await session.call(BATCH, replies(one)))).toMatchObject({ status: 'waiting_for_ok' });
+        // The check goes on: nothing is shown or sent yet, and a lookup still runs
+        expect(await session.call(BATCH, actions('GMAIL_FETCH_EMAILS'))).toContain('Found 3 issues');
+        expect(propose).not.toHaveBeenCalled();
+        expect(session.waiting()).toBe(false);
+        expect(session.drafts()).toBe(3);
+        await session.showDrafts({ 'universe.wake': { v: 1 } });
+        expect(propose.mock.calls.map(([input]) => [(input.args as { tools: { arguments: { recipient_email: string } }[] }).tools[0].arguments.recipient_email, input.draft, input.extra])).toEqual([
+            ['lina@example.com', true, { 'universe.wake': { v: 1 } }],
+            ['omar@example.com', true, undefined],
+            ['dana@example.com', true, undefined],
+        ]);
+        expect(session.drafts()).toBe(0);
+        expect(call).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks for each message in a call of its own, and leaves a check nothing woke with one card', async () => {
+        const made = withGate(gmail);
+        const session = (await made.apps.open(woken()))!;
+        expect(await session.call(BATCH, replies('lina', 'omar'))).toContain('a call of its own');
+        expect(session.drafts()).toBe(0);
+        const plain = (await made.apps.open(run()))!;
+        await plain.call(BATCH, replies('lina'));
+        expect(plain.waiting()).toBe(true);
+        expect(await plain.call(BATCH, replies('omar'))).toContain('already waiting');
+        expect(made.propose).toHaveBeenCalledTimes(1);
+    });
+
     it('offers and runs a link tool the Apps share through the first App that lets it be used', async () => {
         const LOOKUP = 'COMPOSIO_SEARCH_TOOLS';
         const read = vi.fn(async (_bot: string, serverId: string) => {

@@ -78,6 +78,33 @@ describe('what a woken run is told', () => {
 });
 
 describe('what the Brick says in the chat', () => {
+    const drafted = (result: TaskOutcome) => {
+        const drafts = vi.fn(async (_first?: Record<string, unknown>) => undefined);
+        return { drafts, outcome: { ...result, drafts } as TaskOutcome };
+    };
+
+    it('puts the drafts under its words, and on their own with the App’s caption when it has none', async () => {
+        const said = drafted(spoke);
+        const first = runner(said.outcome);
+        await first.once(run());
+        expect(said.drafts).toHaveBeenCalledExactlyOnceWith(undefined);
+        expect(first.speaker.say.mock.invocationCallOrder[0]).toBeLessThan(said.drafts.mock.invocationCallOrder[0]);
+
+        const silent = drafted(quiet);
+        const second = runner(silent.outcome);
+        await second.once(run());
+        expect(second.speaker.say).not.toHaveBeenCalled();
+        expect(silent.drafts).toHaveBeenCalledExactlyOnceWith({ [WAKE_KEY]: { v: 1, app: 'Shop Inbox', at: '2026-12-07T06:05:00.000Z' } });
+        expect(second.api.report).toHaveBeenCalled();
+    });
+
+    it('is told when this look follows the last by a few minutes, to say how many more came in', () => {
+        const brick = { name: 'Atlas', instructions: '' };
+        expect(taskPrompt(run({ wake: wake({ more: true }) }), brick, new Date(), { apps: true })).toContain('"Two more came in."');
+        expect(taskPrompt(run(), brick, new Date(), { apps: true })).not.toContain('came in."');
+        expect(taskPrompt(run(), brick, new Date(), { apps: true })).toContain('each in a call of its own');
+    });
+
     it('says what it did under the App’s caption', async () => {
         const { speaker, once } = runner(spoke);
         await once(run());
@@ -99,14 +126,21 @@ describe('what the Brick says in the chat', () => {
         expect(awayText('Shop Inbox', { from: '2026-12-06T20:00:00Z', to: '2026-12-07T10:20:00Z' }, false, 'Asia/Kuwait')).toContain('from 11:00 PM on Sun, Dec 6 to 1:20 PM');
     });
 
-    it('says when that was the day’s most', async () => {
+    it('says when that was the day’s most, with the button to raise it', async () => {
         const { speaker, once } = runner(quiet);
         await once(run({ wake: wake({ maxPerDay: 5, restsUntil: '2026-12-08T06:05:00.000Z' }) }));
         expect(speaker.say).toHaveBeenCalledTimes(1);
         expect(speaker.say.mock.calls[0][3]).toBe('brick-rest:run-1');
-        expect(speaker.say.mock.calls[0][2]).toContain('Shop Inbox has woken me 5 times in a day, the most you set.');
-        expect(restText('Shop Inbox', 1, '2026-12-08T06:05:00.000Z', 'Asia/Kuwait', new Date('2026-12-07T06:05:00Z'))).toContain(
-            "woken me once in a day, the most you set. I'll wait until 9:05 AM on Tue, Dec 8;"
+        expect(speaker.say.mock.calls[0][2]).toContain("That's 5 looks in a day, the most you set. What comes now waits until 9:05 AM");
+        expect(speaker.say.mock.calls[0][2]).toContain('[Change the most](#wake-max=');
+        const at = new Date('2026-12-07T06:05:00Z');
+        expect(restText(10, '2026-12-08T06:05:00.000Z', 'Asia/Kuwait', 'Draft a reply', 'item-1', at)).toBe(
+            "That's 10 looks in a day, the most you set. What comes now waits until 9:05 AM tomorrow.\n\n[Change the most](#wake-max=item-1)"
         );
+        expect(restText(1, '2026-12-07T08:05:00.000Z', 'Asia/Kuwait', 'Draft a reply', 'item-1', at)).toContain("That's 1 look in a day, the most you set. What comes now waits until 11:05 AM.");
+        const arabic = restText(3, '2026-12-08T06:05:00.000Z', 'Asia/Kuwait', 'اكتب ردا على كل رسالة', 'item-1', at);
+        expect(arabic).toContain('اطّلعتُ 3 مرات');
+        expect(arabic).toContain('غدًا');
+        expect(arabic).toContain('[تغيير الحد](#wake-max=item-1)');
     });
 });
