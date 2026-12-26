@@ -649,6 +649,42 @@ describe("a map list that two processes write", () => {
         await expect(service.readCacheFile("host")).resolves.toMatchObject({
             maps: { "room.wam": { mapUrl: "new.tmj" } },
         });
-        expect(deleteFiles).toHaveBeenCalledTimes(1);
+        expect(deleteFiles).not.toHaveBeenCalled();
+    });
+
+    it("leaves a list another writer keeps changing, with its noted repairs, and repairs it later", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const store = shared();
+        const winner = JSON.stringify({
+            version: `${WAMVersionHash}-unrepaired`,
+            maps: {},
+            unrepaired: ["other.wam"],
+        });
+        for (let write = 1; write <= 5; write++) {
+            store.writeStringAsFile.mockImplementationOnce(() => {
+                store.cache = winner;
+                return Promise.reject(conflict());
+            });
+        }
+        const deleteFiles = vi.fn().mockResolvedValue(undefined);
+        const service = new MapListService(
+            {
+                ...store,
+                readFileAsString: (path: string, version?: FileVersion) => store.readFileAsString(path, version),
+                listFiles: () => Promise.resolve(["room.wam"]),
+                deleteFiles,
+            } as unknown as FileSystemInterface,
+            new WebHookService(undefined)
+        );
+
+        await service.generateCacheFile("host");
+        expect(deleteFiles).not.toHaveBeenCalled();
+        expect(store.cache).toBe(winner);
+
+        await service.readCacheFile("host");
+        expect(JSON.parse(store.cache)).toMatchObject({
+            maps: { "room.wam": { mapUrl: "new.tmj" } },
+            unrepaired: ["other.wam"],
+        });
     });
 });

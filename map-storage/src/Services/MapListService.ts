@@ -126,8 +126,8 @@ export class MapListService {
             } catch (error) {
                 if (!isWriteConflict(error)) throw error;
                 if (attempt < 5) continue;
-                // Never left out of date: the next reader builds it again from the files.
-                await this.fileSystem.deleteFiles(cacheFilePath);
+                // Another writer's list stays: it can hold repairs noted there. Where it differs, repair it later.
+                await this.queueDifferencesNoLimit(domain, list);
                 unstored = list;
                 break;
             }
@@ -137,6 +137,30 @@ export class MapListService {
             this.webHookService.callWebHook(domain, undefined, "update");
         }
         return unstored;
+    }
+
+    /** Queues a repair for each room the stored list shows otherwise than the files did. */
+    private async queueDifferencesNoLimit(domain: string, built: MapsCacheFileFormat): Promise<void> {
+        const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+        let listed: MapsCacheFileFormat["maps"] = {};
+        try {
+            listed = MapsCacheFileFormat.parse(JSON.parse(await this.fileSystem.readFileAsString(key))).maps;
+        } catch (error) {
+            // With no list, the next reader builds one from the files.
+            if (error instanceof FileNotFoundError) return;
+            console.error(`[${new Date().toISOString()}] Could not compare the map list`, key, error);
+            Sentry.captureException(error);
+        }
+        // As the list would hold it, without fields left undefined.
+        const wanted = MapsCacheFileFormat.parse(JSON.parse(JSON.stringify(built))).maps;
+        const repair = this.repairs.get(key) ?? { domain, domainsByPath: new Map<string, string>() };
+        for (const path of new Set([...Object.keys(wanted), ...Object.keys(listed)])) {
+            if (!isDeepStrictEqual(listed[path], wanted[path])) repair.domainsByPath.set(path, domain);
+        }
+        if (repair.domainsByPath.size) {
+            this.repairs.set(key, repair);
+            this.retryRepairsLater();
+        }
     }
 
     /** The repairs noted in the list that is about to be replaced, and the version of that list. */
