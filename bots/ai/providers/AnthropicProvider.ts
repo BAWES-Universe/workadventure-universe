@@ -277,7 +277,14 @@ export class AnthropicProvider implements AIProvider {
         // puts the image URLs in the message text instead.
         if (images && images.length > 0 && this.supportsVision(config)) {
             body.messages[0].content = [
-                ...images.map((url) => ({ type: 'image', source: { type: 'url', url } })),
+                ...images.map((url) => {
+                    // A picture carried inline goes as its bytes: a url source is only for an address the API can fetch
+                    const inline = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+                    return {
+                        type: 'image',
+                        source: inline ? { type: 'base64', media_type: inline[1], data: inline[2] } : { type: 'url', url },
+                    };
+                }),
                 { type: 'text', text: userMessage },
             ];
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -309,7 +316,8 @@ export class AnthropicProvider implements AIProvider {
 
     /**
      * POST the request. A model that refuses a setting we guessed wrong (a temperature, the effort) is asked again
-     * without it, once each: the answer says which one in its message.
+     * without it, once each: the answer says which one in its message. Each try has its own timeout; the timer of the one
+     * that answered is handed back, for the caller to clear once it has read what it needs.
      */
     private async post(
         endpoint: string,
@@ -319,7 +327,7 @@ export class AnthropicProvider implements AIProvider {
         timeout: number,
         externalSignal: AbortSignal | undefined,
         cleanups: Array<() => void>
-    ): Promise<{ response: Response; controller: AbortController }> {
+    ): Promise<{ response: Response; controller: AbortController; timer: ReturnType<typeof setTimeout> }> {
         const ceilingKey = `${endpoint} ${config.model}`;
         const known = AnthropicProvider.outputCeilings.get(ceilingKey);
         let body = known !== undefined && requestBody.max_tokens > known ? { ...requestBody, max_tokens: known } : requestBody;
@@ -335,12 +343,19 @@ export class AnthropicProvider implements AIProvider {
                     body: JSON.stringify(body),
                     signal: controller.signal,
                 });
+            } catch (error) {
+                clearTimeout(timer);
+                throw error;
+            }
+            if (response.ok) return { response, controller, timer };
+
+            // The attempt's timer stays armed until the error body has been read, so a body that never ends is still cut off
+            let errorText: string;
+            try {
+                errorText = await response.text();
             } finally {
                 clearTimeout(timer);
             }
-            if (response.ok) return { response, controller };
-
-            const errorText = await response.text();
             if (response.status === 400 && attempt < 3) {
                 const retry = { ...body };
                 let changed = false;
@@ -390,6 +405,8 @@ export class AnthropicProvider implements AIProvider {
         const cleanups: Array<() => void> = [];
         // Tool calls arrive as JSON fragments per content block; they are handed on whole when their block closes
         const toolBlocks = new Map<number, { id: string; name: string; json: string }>();
+        // The API answered: what a stream lost after that was billed is not known
+        let answered = false;
         // The names Claude was given, back to the names the tool servers know
         const originalNames = new Map<string, string>();
         for (const [original, safe] of this.toolNames(tools)) originalNames.set(safe, original);
@@ -399,7 +416,10 @@ export class AnthropicProvider implements AIProvider {
             const apiKey = this.getApiKey(config);
             // The reply's earlier steps go in as text after the message, so a later round still sees what the first ones found
             const requestBody = this.buildRequestBody(systemPrompt, withStepsAsText(userMessage, steps), config, true, tools, images);
-            const { response, controller } = await this.post(endpoint, apiKey, requestBody, config, timeout, externalSignal, cleanups);
+            const { response, controller, timer } = await this.post(endpoint, apiKey, requestBody, config, timeout, externalSignal, cleanups);
+            answered = true;
+            // From here each chunk has its own wait
+            clearTimeout(timer);
 
             if (!response.body) {
                 throw new Error('No response body');
@@ -535,6 +555,7 @@ export class AnthropicProvider implements AIProvider {
                     latency: Date.now() - startTime,
                     error: !externallyCancelled,
                     ...(externallyCancelled ? { cancelled: true } : {}),
+                    ...(answered && !externallyCancelled ? { costUnknown: true } : {}),
                     errorStatus: statusFromError(error),
                     ...(externallyCancelled ? {} : { ...tooLongOf(error?.message), errorText: providerErrorText(error), refusal: refusalReason(error?.message) }),
                 },
@@ -569,11 +590,18 @@ export class AnthropicProvider implements AIProvider {
             async (span) => {
                 const timeout = config.settings?.timeout || this.DEFAULT_TIMEOUT;
                 const cleanups: Array<() => void> = [];
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                // The API answered and its answer was lost on the way: what it billed is not known
+                let answered = false;
                 try {
                     const endpoint = this.getEndpoint(config);
                     const apiKey = this.getApiKey(config);
                     const requestBody = this.buildRequestBody(systemPrompt, userMessage, config, false, tools, images);
-                    const { response } = await this.post(endpoint, apiKey, requestBody, config, timeout, externalSignal, cleanups);
+                    // The whole answer, body included, within the timeout
+                    const posted = await this.post(endpoint, apiKey, requestBody, config, timeout, externalSignal, cleanups);
+                    timer = posted.timer;
+                    const { response } = posted;
+                    answered = true;
 
                     const data = (await response.json()) as {
                         content?: ClaudeContentBlock[];
@@ -600,9 +628,16 @@ export class AnthropicProvider implements AIProvider {
                     return {
                         content,
                         tokensUsed: promptTokens + completionTokens,
-                        // The split, as the streamed reply reports it: without it a call cannot be priced
-                        ...(promptTokensOf(data.usage) !== undefined && typeof data.usage?.output_tokens === 'number'
-                            ? { usage: { promptTokens, completionTokens, ...(cache.read ? { cachedPromptTokens: cache.read } : {}), ...(cache.write ? { cacheWriteTokens: cache.write } : {}) } }
+                        // The split the price is worked out from, as a streamed reply gives it
+                        ...(data.usage
+                            ? {
+                                  usage: {
+                                      promptTokens,
+                                      completionTokens,
+                                      ...(cache.read ? { cachedPromptTokens: cache.read } : {}),
+                                      ...(cache.write !== undefined ? { cacheWriteTokens: cache.write } : {}),
+                                  },
+                              }
                             : {}),
                         latency: Date.now() - startTime,
                         error: false,
@@ -616,7 +651,8 @@ export class AnthropicProvider implements AIProvider {
                         throw error;
                     }
                     if (error.name === 'AbortError') {
-                        throw new Error(`Anthropic request timeout after ${timeout}ms`);
+                        // Out of time after the API answered: what it billed is not known, and whoever prices the call is told
+                        throw Object.assign(new Error(`Anthropic request timeout after ${timeout}ms`), answered ? { costUnknown: true } : {});
                     }
                     if (process.env.ENABLE_BOT_DEBUG === 'true') {
                         console.error('[AnthropicProvider] Generate error:', error);
@@ -626,8 +662,10 @@ export class AnthropicProvider implements AIProvider {
                         tokensUsed: 0,
                         latency: Date.now() - startTime,
                         error: true,
+                        ...(answered ? { costUnknown: true } : {}),
                     };
                 } finally {
+                    clearTimeout(timer);
                     cleanups.forEach((cleanup) => cleanup());
                 }
             }

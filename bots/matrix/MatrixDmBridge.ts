@@ -1399,6 +1399,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const attached: string[] = [];
         const missed: FilesAnswer['missed'] = [];
         for (const file of files) {
+            if (file.alreadyIn?.(roomId)) {
+                attached.push(file.id);
+                continue;
+            }
             let data: Buffer | null;
             try {
                 data = await file.load();
@@ -1431,7 +1435,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (!sent) throw new Error('The chat server did not say the file was sent');
                 attached.push(file.id);
                 // Said at once, file by file: a restart between two files never uploads the first one again. A mark that is lost is made again when the report is done.
-                await file.delivered().catch((error: any) => console.warn(`[MatrixDmBridge] Could not keep that a computer file reached the chat of bot ${botId}:`, error?.message ?? error));
+                await file.delivered(roomId).catch((error: any) => console.warn(`[MatrixDmBridge] Could not keep that a computer file reached the chat of bot ${botId}:`, error?.message ?? error));
             } catch (error: any) {
                 console.warn(`[MatrixDmBridge] Could not put a computer file in the direct chat of bot ${botId}:`, error?.message ?? error);
                 missed.push({ id: file.id, name: file.name, again: !chatRefusedForGood(error) });

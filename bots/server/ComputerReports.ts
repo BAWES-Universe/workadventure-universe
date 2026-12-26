@@ -412,8 +412,10 @@ export interface AttachedFile {
     mime: string;
     bytes: number;
     load(): Promise<Buffer | null>;
+    /** Whether this file is already in that chat: it is then neither fetched nor posted again. */
+    alreadyIn?(roomId: string): boolean;
     /** Said the moment the file is in the chat. */
-    delivered(): Promise<void>;
+    delivered(roomId?: string): Promise<void>;
 }
 
 /** What happened to the files of one message: the ones in the chat, and the ones that did not go (`again`: it may go on a later try; `gone`: Orbit no longer keeps it). */
@@ -442,12 +444,12 @@ export interface ComputerSpeaker {
 /** How many times a file that keeps failing to reach the chat is tried before it is given up on (the message says it did not go). Each try is a round, 10 seconds apart. */
 export const FILE_TRIES = 6;
 
-/** Said once for the files that did not go: where each one is (in Files, unless Orbit no longer has it). */
-export function missedText(files: { name: string; gone?: boolean }[]): string {
+/** Said once for the files that did not go: where each one is (in Files, unless Orbit no longer has it, or it was never kept there). */
+export function missedText(files: { name: string; gone?: boolean }[], inFiles = true): string {
     const kept = files.filter((file) => !file.gone).map((file) => file.name);
     const lost = files.filter((file) => file.gone).map((file) => file.name);
     const parts: string[] = [];
-    if (kept.length > 0) parts.push(`I couldn't attach ${list(kept)} here. ${kept.length === 1 ? "It's" : "They're"} saved in your Files.`);
+    if (kept.length > 0) parts.push(`I couldn't attach ${list(kept)} here.${inFiles ? ` ${kept.length === 1 ? "It's" : "They're"} saved in your Files.` : ''}`);
     if (lost.length > 0) parts.push(`I can't attach ${list(lost)}: ${lost.length === 1 ? 'it is' : 'they are'} no longer kept.`);
     return parts.join(' ');
 }

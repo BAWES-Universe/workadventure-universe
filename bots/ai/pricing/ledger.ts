@@ -16,6 +16,7 @@ export interface CallMetadata {
     reasoningTokens?: number;
     costUsd?: number;
     error?: boolean;
+    costUnknown?: boolean;
 }
 
 const within = (value: number | undefined, max: number): number => Math.min(Math.max(value ?? 0, 0), max);
@@ -50,7 +51,7 @@ export function priceMetadata(config: PricedConfig, metadata: CallMetadata | und
         return { cost: priceCall({ config, usage: split ?? NO_COUNTS, at, reportedCostUsd: metadata?.costUsd }), usage };
     }
     // A call that failed before it said what it used was not billed
-    if (metadata?.error) return { cost: { basis: 'priced', micros: 0, source: null, version: null }, usage };
+    if (metadata?.error && !metadata.costUnknown) return { cost: { basis: 'priced', micros: 0, source: null, version: null }, usage };
     // One that finished without a split of input and output cannot be priced: that is unknown, not zero
     return { cost: { basis: 'unknown', micros: null, source: null, version: null, reason: 'the provider did not say what the call used' }, usage };
 }
