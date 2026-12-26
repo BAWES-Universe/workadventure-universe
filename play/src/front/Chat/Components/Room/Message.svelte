@@ -404,6 +404,7 @@
                                 mine={isMyMessage}
                                 alone={false}
                                 brick={message.brickDirect === true}
+                                cardedRoomUrl={message.roomLink?.url}
                             />
                         {/if}
                     {:else if !hasLinkCard}
@@ -426,6 +427,8 @@
                             mine={isMyMessage}
                             alone={shownBody === ""}
                             brick={message.brickDirect === true}
+                            cardedRoomUrl={message.roomLink?.url}
+                            linkHidden={shownBody !== $content?.body?.trim()}
                         />
                     {/if}
                     {#if cardsAvailable}
