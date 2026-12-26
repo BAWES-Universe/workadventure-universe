@@ -1,7 +1,7 @@
 /** The checks' final decision is local. Model text alone cannot establish a read, identify a sender or settle an item. */
-import { isRepeat, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
+import { toldWord, meaning, sameState, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
 import type { CheckReads } from './BrickCheckReads';
-import type { DueRun } from './BrickRunner';
+import type { DecidedResult, DueRun } from './BrickRunner';
 import type { TaskResult } from './BrickTaskRun';
 import { hideSecrets } from './hideSecretsInChat';
 
@@ -9,17 +9,28 @@ import { hideSecrets } from './hideSecretsInChat';
 const NAME_MAX = 70;
 const LINE_MAX = 300;
 const MESSAGE_MAX = 1200;
-const INCOMPLETE = "I couldn't check everything this time.";
+export const INCOMPLETE = "I couldn't check everything this time.";
+const UNMATCHED = 'I could not match every item to its original reference.';
 const line = (raw: unknown, max: number) => typeof raw === 'string' ? hideSecrets(raw).replace(/\s+/g, ' ').trim().slice(0, max) : '';
 
 type Display = { name: string | null; detail: string };
 
-/** Whether the model listed a row that is not a well formed reference (it was left out when the lists were read). */
-function droppedRows(list: unknown): boolean {
+/** As many rows of one list as a check looks at. */
+const MAX_ROWS = MAX_RAISED * 2;
+
+/** Every thing the model listed as new, each once (the last state wins). What they were already told is taken out before the report's limit. */
+function listed(list: unknown): RaisedRef[] {
+    if (!Array.isArray(list)) return [];
+    const found = list.slice(0, MAX_ROWS).map(refOf).filter((one): one is RaisedRef => one !== null);
+    return [...new Map(found.map((one) => [keyOf(one), one])).values()];
+}
+
+/** Whether the model listed a row that was left out: not a well formed reference, or past what is looked at (`most` distinct things). */
+function droppedRows(list: unknown, most: number): boolean {
     if (!Array.isArray(list)) return false;
-    if (list.length > MAX_RAISED * 2 || list.some((row) => refOf(row) === null)) return true;
+    if (list.length > MAX_ROWS || list.some((row) => refOf(row) === null)) return true;
     // Distinct references past the limit are dropped too: a thing nobody could keep is never "a repeat"
-    return new Set(list.map((row) => keyOf(refOf(row)!))).size > MAX_RAISED;
+    return new Set(list.map((row) => keyOf(refOf(row)!))).size > most;
 }
 
 /** Only the actual chat delivery uses these fields. We never add display strings to the record or to progress. */
@@ -50,6 +61,8 @@ function displayFor(args: Record<string, unknown>) {
 function changeLine(one: RaisedRef): string {
     if (one.state === 'paid' || one.state === 'settled') return 'A later receipt shows the payment was settled.';
     if (one.state === 'reversed') return 'The payment was reversed.';
+    if (one.state === 'refunded') return 'The payment was refunded.';
+    if (one.state === 'disputed') return 'The payment is disputed.';
     return 'The payment status changed.';
 }
 
@@ -63,7 +76,7 @@ function nameFrom(at: string, timeZone: string): string {
 }
 
 /** A picked reminder runs without a model, App calls, or a second pass over the whole task. */
-export function itemReminder(run: DueRun): TaskResult | null {
+export function itemReminder(run: DueRun): DecidedResult | null {
     if (!run.checkpoint) return null;
     const due = run.checkpoint.told.filter((one) => one.toldAt && one.settlement === 'remind' && one.remindAt && Date.parse(one.remindAt) <= Date.parse(run.dueAt)).slice(0, MAX_RAISED);
     if (!due.length) return null;
@@ -75,7 +88,12 @@ export function itemReminder(run: DueRun): TaskResult | null {
     };
 }
 
-export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, args: Record<string, unknown>, waiting: boolean): TaskResult {
+/**
+ * A goal never closes on a model's word: when it finds the outcome reached, its person is asked (close it, keep going or change it). A later
+ * receipt that says otherwise, or an App that answered only in part, is said under the question and keeps nobody from being asked.
+ * `askAgain`: a "keep going" from before does not silence it; Orbit holds it to once a day.
+ */
+export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, args: Record<string, unknown>, waiting: boolean): DecidedResult {
     const schedule = run.kind === 'schedule';
     if (result.kind === 'cannot') {
         if (!schedule) return result;
@@ -85,7 +103,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const partial = !waiting && (reads.incomplete || args.complete === false || ((args.complete === true || !!checkpoint) && !reads.readAnything));
     const { display, crossing } = displayFor(args);
     if (crossing && 'message' in result) result = { ...result, message: '[hidden]' };
-    const named = result.records?.raised ?? [];
+    const named = result.records ? listed(args.raised) : [];
     const verified = reads.verify(named);
     const heldRefs = reads.verify(result.records?.held ?? []);
     const held = new Map<string, RaisedRef>();
@@ -97,14 +115,15 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         const label = display.get(keyOf(original));
         if (label) labels.set(key, label);
         // A more recent receipt can supersede even an item the model left in held.
-        if (actual.state !== original.state) {
+        if (!sameState(actual.state, original.state)) {
             labels.set(key, { name: 'Payment', detail: changeLine(actual) });
             edit = true;
         }
-        if (isRepeat(checkpoint, actual)) {
-            held.set(key, actual);
+        const onRecord = toldWord(checkpoint, actual);
+        if (onRecord !== null) {
+            held.set(key, { ...actual, state: onRecord });
             if (named.includes(original)) edit = true;
-        } else if (named.includes(original) || actual.state !== original.state || checkpoint?.told.some((old) => keyOf(old) === key && old.toldState && old.state !== actual.state)) {
+        } else if (named.includes(original) || !sameState(actual.state, original.state) || checkpoint?.told.some((old) => keyOf(old) === key && old.toldState && !sameState(old.state, actual.state))) {
             if (!named.includes(original)) edit = true;
             fresh.set(key, actual);
         }
@@ -115,20 +134,66 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const records: CheckRecords = {
         raised,
         held: [...held.values()].slice(0, MAX_RAISED),
-        complete: !!result.records?.complete && !partial && !waiting && fresh.size === raised.length && held.size <= MAX_RAISED && identified,
+        complete: !!result.records?.complete && !partial && !waiting && fresh.size === raised.length && held.size <= MAX_RAISED && identified && ![...heldRefs, ...verified].some((one) => one.conflicted),
     };
-    const { records: _original, ...bare } = result;
     const facts = result.records || raised.length || held.size ? { records } : {};
     // A named thing the parser dropped (a malformed reference, or one past the cap) is as unverified as one the reads never showed
-    const unverified = named.length !== verified.length || droppedRows(args.raised) || droppedRows(args.held);
+    const unverified = named.length !== verified.length || droppedRows(args.raised, MAX_ROWS) || droppedRows(args.held, MAX_RAISED);
     const quiet = !raised.length && !unverified && (named.length || held.size);
     const uncertain = partial && !raised.length;
-    if (!schedule && (uncertain || (partial && result.kind === 'reached'))) return { kind: 'cannot', reason: INCOMPLETE };
+    // A watch that has spoken and is still on gets one more look for the rest. Something was read and nothing is new: that is its look,
+    // not a failed check (Orbit ends it after a few such looks), so an App that always answers in pages never keeps it on for good
+    const spokeBefore = !!run.history?.lastMessage;
+    if (run.kind === 'watch' && spokeBefore && uncertain && reads.readAnything && !unverified) return { kind: 'nothing_new', progress: result.progress, ...facts };
+    const found = result.kind === 'reached';
+    if (!schedule && uncertain && !found) return { kind: 'cannot', reason: INCOMPLETE };
+    let under = '';
+    if (result.kind === 'reached') {
+        // Nothing read at all shows nothing
+        if (!reads.readAnything) return { kind: 'cannot', reason: INCOMPLETE };
+        // About the things the question is about (what it held back only when it names none), and one that did not stay paid first
+        const later = (verified.length ? verified : heldRefs).filter(({ original, actual }) => !sameState(actual.state, original.state));
+        const differs = later.find(({ actual }) => meaning(actual.state) !== 'paid') ?? later[0];
+        under = [...(differs ? [changeLine(differs.actual)] : []), ...(partial ? [INCOMPLETE] : [])].join('\n');
+        result = { kind: 'ask', ask: 'unsure', message: result.message.slice(0, MESSAGE_MAX), progress: result.progress, ...(result.records ? { records: result.records } : {}) };
+    }
+    const { records: _original, ...bare } = result;
     if (!schedule && result.kind === 'tell' && quiet) return { kind: 'nothing_new', progress: result.progress, ...facts };
     if (result.kind === 'nothing_new' && !raised.length) return { ...bare, ...facts };
     const names = raised.map((one) => labels.get(keyOf(one))?.name ?? null);
+    // What can be said of each thing in a line of its own; none has nothing to say but that it is new
+    const said = raised.map((one) => labels.get(keyOf(one))?.detail || labels.get(keyOf(one))?.name || '');
     const extras = raised.length ? { names } : {};
-    if (result.kind === 'ask' || result.kind === 'reached') return { ...result, ...facts, ...extras };
+    // The model's own message can be longer than a chat message holds; it was cut when its finish was read
+    const cut = typeof args.message === 'string' && hideSecrets(args.message).trim().length > MESSAGE_MAX;
+    // The things as whole lines under the words, for a message cut short, and which of them went in
+    const withLines = (words: string, max = MESSAGE_MAX, from = said): { words: string; at: number[] } => {
+        const lines: string[] = [];
+        const at: number[] = [];
+        for (const [index, text] of from.entries()) {
+            if (!text) continue;
+            if ([...lines, text].join('\n').length > MESSAGE_MAX / 2) break;
+            lines.push(text);
+            at.push(index);
+        }
+        const under = lines.join('\n');
+        if (!under) return { words, at };
+        const whole = hideSecrets(`${words.slice(0, max - under.length - 1)}\n${under}`).slice(0, max);
+        return { words: whole, at: at.filter((index) => whole.includes(from[index])) };
+    };
+    // What was cut off may have carried news: it is no complete look, whatever was listed
+    if (cut) records.complete = false;
+    if (result.kind === 'ask') {
+        const asked = { ...result, ...(found ? { askAgain: true } : {}) };
+        // The line under the question takes its room first: words it pushes off the end are cut as much as any others
+        const room = under ? MESSAGE_MAX - under.length - 1 : MESSAGE_MAX;
+        const short = cut || result.message.length > room;
+        if (short) records.complete = false;
+        const withUnder = (words: string): string => (under ? `${words.slice(0, room)}\n${under}` : words);
+        if (!short || !raised.length) return { ...asked, message: withUnder(result.message), ...facts, ...extras };
+        // Nothing is recorded as told, so a later check can say it again. A found outcome may close it now, so the things are said here
+        return { ...asked, message: withUnder(found ? withLines(result.message, room).words : result.message), records: { ...records, raised: [] } };
+    }
 
     // Mixed news cannot safely reuse prose about both old and new items. Compose from the fresh lines only.
     const clean = (text: string) => text.replace(/^\s*Still open:.*$/gim, '').trim();
@@ -136,7 +201,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         const label = labels.get(keyOf(one));
         return clean(label?.detail || [label?.name ?? 'New item', one.state?.replace(/_/g, ' ')].filter(Boolean).join(' · ')) || 'New item';
     });
-    const rebuild = edit || partial || result.kind === 'nothing_new';
+    let rebuild = edit || partial || result.kind === 'nothing_new';
     let still = '';
     if (schedule && checkpoint) {
         const open = checkpoint.told.filter((one) => one.toldAt && one.toldState && (!one.settlement || one.settlement === 'open') &&
@@ -144,6 +209,17 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         if (open.length) {
             const openNames = open.map((one) => labels.get(keyOf(one))?.name ?? nameFrom(one.toldAt!, run.timeZone));
             still = line('Still open: ' + openNames.join(', '), LINE_MAX);
+        }
+    }
+    // The model's own words would lose their end here (to the chat limit or to the footer), and with it news that would then count as told.
+    // Words that fit by themselves are kept and the footer goes. Words over the chat limit give way to whole item lines when every new
+    // item has something to say; otherwise they are kept as far as they fit, and nothing is recorded as told.
+    let untold = false;
+    if (!rebuild && (cut || (still && clean(result.kind === 'tell' ? result.message : '').length + still.length + 1 > MESSAGE_MAX))) {
+        if (cut && raised.length && said.every(Boolean)) rebuild = true;
+        else {
+            still = '';
+            untold = cut;
         }
     }
     const head = rebuild && schedule && !partial ? [clean(line(args.briefing, LINE_MAX))].filter(Boolean) : [];
@@ -161,20 +237,32 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const compose = (count: number): string => {
         const lines = rebuild ? [...head, ...changed.slice(0, count), ...(partial ? [INCOMPLETE] : [])] : ['message' in result ? result.message : ''];
         let text = lines.filter(Boolean).join('\n').replace(/^\s*Still open:.*$/gim, '').trim();
-        if (!text) text = unverified ? 'I could not match every item to its original reference.' : 'Nothing new in this check.';
+        if (!text) text = unverified ? UNMATCHED : 'Nothing new in this check.';
         if (still) text = text.slice(0, MESSAGE_MAX - still.length - 1) + '\n' + still;
         return hideSecrets(text);
     };
     let message = compose(fit);
     // Hiding a secret that crosses two lines can make the text longer: fewer whole lines go out, never a line cut in the middle
     while (rebuild && fit > 0 && message.length > MESSAGE_MAX) message = compose(--fit);
-    const carried = rebuild ? raised.slice(0, fit) : raised;
+    // Which of the new things the message carries: those are told
+    let at = untold ? [] : raised.map((_, index) => index).slice(0, rebuild ? fit : raised.length);
+    // What the cut words of a watch lost is written under them now, as far as it fits. A watch that has spoken before lists a thing with no
+    // words of its own too, so it never says the same long message over and over
+    if (untold && run.kind === 'watch') ({ words: message, at } = withLines(message, MESSAGE_MAX, spokeBefore ? said.map((text, index) => text || changed[index]) : said));
+    const carried = at.map((index) => raised[index]);
     if (carried.length < raised.length) {
         records.raised = carried;
         records.complete = false;
     }
+    // A watch speaks once. News known to be left keeps it on until it is said, also when this message could carry none of it: an earlier try
+    // at saying it never counts as said. What was told is on record, so it is not said again. A look that was not whole, or a cut message
+    // with nothing to name, keeps it on for one more check only: not once it has spoken before
+    // (`fresh` is every new thing, also past what one report records; rows past what is looked at count as left when this one carried some)
+    const left = carried.length < fresh.size || (carried.length > 0 && Array.isArray(args.raised) && args.raised.length > MAX_ROWS);
+    const once = !spokeBefore && (partial || (untold && carried.length === 0));
+    const more = run.kind === 'watch' && (left || once);
     return {
-        kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou,
-        message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: names.slice(0, carried.length) } : {}),
+        kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou, ...(more ? { more: true } : {}),
+        message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: at.map((index) => names[index]) } : {}),
     };
 }
