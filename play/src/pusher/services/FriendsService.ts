@@ -171,11 +171,11 @@ export class FriendsService {
     }
 
     /** Returns the relationship once the action is done. */
-    act(userUuid: string, targetUuid: string, action: FriendAction): Promise<string> {
+    act(userUuid: string, targetUuid: string, action: FriendAction, chosenAt?: number): Promise<string> {
         return this.call(async () => {
             const response = await this.http.post(
                 this.url("/api/friends/action"),
-                { userUuid, targetUuid, action },
+                { userUuid, targetUuid, action, chosenAt },
                 { headers: this.headers() }
             );
             return OrbitFriendAction.parse(response.data).relationship;

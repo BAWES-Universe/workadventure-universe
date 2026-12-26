@@ -1726,10 +1726,10 @@ export class RoomConnection implements RoomConnection {
     }
 
     /** Refused actions resolve with an `error` code (not_accepting_requests, no_shared_world...), they don't throw. */
-    public async queryFriendAction(targetUuid: string, action: string): Promise<FriendActionAnswer> {
+    public async queryFriendAction(targetUuid: string, action: string, chosenAt?: number): Promise<FriendActionAnswer> {
         const answer = await this.query({
             $case: "friendActionQuery",
-            friendActionQuery: { targetUuid, action },
+            friendActionQuery: { targetUuid, action, chosenAt },
         });
         if (answer.$case !== "friendActionAnswer") {
             throw new Error("Unexpected answer");

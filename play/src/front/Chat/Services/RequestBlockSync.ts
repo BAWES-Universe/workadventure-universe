@@ -70,6 +70,11 @@ export function startRequestBlockSync(
     let limited = false;
     /** Counts the choices made per person, so an answer is only taken for the choice it was sent for. */
     const choices = new Map<string, number>();
+    /**
+     * When each was made (0: not known). Orbit knows that a chat address and an account id are one person, which this page
+     * does not: it refuses a choice made before the opposite one, however late it arrives.
+     */
+    const madeAt = new Map<string, number>();
     /** The sign-outs there had been when each choice was taken up here. */
     const madeUnder = new Map<string, string>();
 
@@ -77,6 +82,7 @@ export function startRequestBlockSync(
         chosen.set(who, block);
         unsent.add(who);
         madeUnder.set(who, device.signOuts());
+        madeAt.set(who, device.chosenAt(who) ?? 0);
         // It holds here already, whether or not Orbit answers
         if (block) blocks.blackList(who);
     }
@@ -162,13 +168,14 @@ export function startRequestBlockSync(
             try {
                 // Any answer, a refusal too (no account to block), ends it; a call that did not get through is tried again
                 // eslint-disable-next-line no-await-in-loop
-                const answer = await store.act(who, block ? "block_requests" : "unblock_requests");
+                const answer = await store.act(who, block ? "block_requests" : "unblock_requests", madeAt.get(who));
                 if (answer.error === "rate_limited") throw new Error(answer.error);
                 failures = 0;
                 // Unless it was chosen again while this one was on its way
                 if (choices.get(who) !== sent) continue;
                 // Looked at before this answer takes it off the device: another tab may have had the later word meanwhile
-                const overtaken = overtakenElsewhere(who, block);
+                // Refused as older than the opposite choice: made about them under the other kind of name, or on another device
+                const overtaken = overtakenElsewhere(who, block) || answer.error === "superseded";
                 unsent.delete(who);
                 unsentSaved.delete(who);
                 device.sent(who, block, signedOutSince(who));
@@ -189,8 +196,11 @@ export function startRequestBlockSync(
         (saved ? unsentSaved : unsent).add(who);
         choices.set(who, (choices.get(who) ?? 0) + 1);
         madeUnder.set(who, device.signOuts());
+        // One that was there when the page loaded is as old as what this device noted of it, if anything
+        const at = saved ? (device.latest(who) === block ? device.chosenAt(who) ?? 0 : 0) : Date.now();
+        madeAt.set(who, at);
         // A chat Block is read from the chat again by the next page, which also knows if it was lifted since
-        device.set(who, block, block && who.startsWith("@"));
+        device.set(who, block, block && who.startsWith("@"), at);
         sendAll();
     }
 

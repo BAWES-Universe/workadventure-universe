@@ -1580,7 +1580,7 @@ export class SocketManager implements ZoneEventListener {
         if (refused) {
             return refused;
         }
-        const { action, targetUuid } = query;
+        const { action, targetUuid, chosenAt } = query;
         const everydayBlock = action === "block_requests" || action === "unblock_requests";
         if (!(everydayBlock ? this.requestBlockLimiter : this.friendActionLimiter).take(client)) {
             return { $case: "error", error: { message: "rate_limited" } };
@@ -1590,7 +1590,7 @@ export class SocketManager implements ZoneEventListener {
         }
         const userUuid = client.getUserData().userUuid;
         try {
-            const relationship = await friendsService.act(userUuid, targetUuid, action);
+            const relationship = await friendsService.act(userUuid, targetUuid, action, chosenAt);
             if (action === "remove" || action === "block") {
                 this.friendsPresence.unlink(userUuid, targetUuid);
             }

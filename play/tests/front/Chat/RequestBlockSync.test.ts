@@ -25,7 +25,11 @@ function setup(act = vi.fn().mockResolvedValue({ relationship: "none", error: ""
     const state = writable<FriendsState>({ status: "signedOut" });
     const blocks = new BlackListManager();
     const refresh = vi.fn();
-    const sync = startRequestBlockSync({ subscribe: state.subscribe, act, refresh }, blocks);
+    // `act` is told who and what; when each choice was made is asked about on its own
+    const sync = startRequestBlockSync(
+        { subscribe: state.subscribe, act: (who: string, action: string) => act(who, action), refresh },
+        blocks
+    );
     return { state, act, blocks, refresh, sync };
 }
 
@@ -582,5 +586,129 @@ describe("startRequestBlockSync", () => {
         await settle();
         await settle();
         expect(act.mock.calls.map(([who]) => who)).toEqual(["omar"]);
+    });
+
+    /** Orbit as it keeps the everyday Block: both names are Omar, and a choice older than the opposite one is refused. */
+    function orbit() {
+        const omar = { blocked: false, blockedAt: 0, liftedAt: 0 };
+        const away = new Set<string>();
+        const act = (who: string, action: string, chosenAt = Date.now()) => {
+            if (away.has(`${who} ${action}`)) return Promise.reject(new Error("not connected"));
+            const block = action === "block_requests";
+            if (chosenAt < (block ? omar.liftedAt : omar.blockedAt)) {
+                return Promise.resolve({ relationship: "", error: "superseded" });
+            }
+            omar.blocked = block;
+            if (block) omar.blockedAt = Math.max(omar.blockedAt, chosenAt);
+            else omar.liftedAt = Math.max(omar.liftedAt, chosenAt);
+            return Promise.resolve({ relationship: "none", error: "" });
+        };
+        const tab = () => {
+            const state = writable<FriendsState>({ status: "signedOut" });
+            const blocks = new BlackListManager();
+            const sync = startRequestBlockSync({ subscribe: state.subscribe, act, refresh: vi.fn() }, blocks);
+            const list = () => state.set(ready(omar.blocked ? ["omar"] : []));
+            return { state, blocks, sync, list };
+        };
+        return { omar, away, tab };
+    }
+
+    it.each([
+        ["@omar:chat", "omar"],
+        ["omar", "@omar:chat"],
+    ])(
+        "keeps a Block made in one tab as %s from an older unblock that another tab, as %s, sends late",
+        async (lifted, blocked) => {
+            vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+            localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+            const { omar, away, tab } = orbit();
+            const one = tab();
+            const other = tab();
+            one.blocks.blackList(lifted);
+            await settle();
+            vi.setSystemTime(2_000_000);
+            away.add(`${lifted} unblock_requests`);
+            one.blocks.cancelBlackList(lifted);
+            await settle();
+            vi.setSystemTime(3_000_000);
+            other.blocks.blackList(blocked);
+            await settle();
+            away.clear();
+            one.list();
+            await settle();
+            one.list();
+            await settle();
+            expect(omar.blocked).toBe(true);
+            expect(one.blocks.isBlackListed("omar")).toBe(true);
+            one.sync.stop();
+            other.sync.stop();
+            vi.useRealTimers();
+        }
+    );
+
+    it.each([
+        ["@omar:chat", "omar"],
+        ["omar", "@omar:chat"],
+    ])(
+        "keeps an unblock made in one tab as %s from an older Block that another tab, as %s, sends late",
+        async (blocked, lifted) => {
+            vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+            localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+            const { omar, away, tab } = orbit();
+            const one = tab();
+            const other = tab();
+            away.add(`${blocked} block_requests`);
+            one.blocks.blackList(blocked);
+            await settle();
+            vi.setSystemTime(2_000_000);
+            other.blocks.blackList(lifted);
+            other.blocks.cancelBlackList(lifted);
+            await settle();
+            await settle();
+            away.clear();
+            one.list();
+            await settle();
+            one.list();
+            await settle();
+            expect(omar.blocked).toBe(false);
+            expect(one.blocks.isBlackListed("omar")).toBe(false);
+            expect(one.blocks.isBlackListed("@omar:chat")).toBe(false);
+            one.sync.stop();
+            other.sync.stop();
+            vi.useRealTimers();
+        }
+    );
+
+    it("says when each choice was made, the same after a reload, and 0 for an old chat Block it has no note of", async () => {
+        vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const act = vi.fn().mockRejectedValue(new Error("not connected"));
+        const start = () =>
+            startRequestBlockSync(
+                { subscribe: writable<FriendsState>({ status: "signedOut" }).subscribe, act, refresh: vi.fn() },
+                new BlackListManager()
+            );
+        const first = start();
+        const ignored = writable<string[]>(["@lina:chat"]);
+        first.watchChatBlocks(ignored);
+        await settle();
+        vi.setSystemTime(2_000_000);
+        ignored.set(["@lina:chat", "@omar:chat"]);
+        await settle();
+        first.stop();
+
+        vi.setSystemTime(3_000_000);
+        act.mockClear();
+        act.mockResolvedValue({ relationship: "none", error: "" });
+        const second = start();
+        second.watchChatBlocks(writable(["@lina:chat", "@omar:chat"]));
+        await settle();
+        await settle();
+        expect(act.mock.calls).toEqual([
+            ["@lina:chat", "block_requests", 0],
+            ["@omar:chat", "block_requests", 2_000_000],
+        ]);
+        second.stop();
+        vi.useRealTimers();
     });
 });

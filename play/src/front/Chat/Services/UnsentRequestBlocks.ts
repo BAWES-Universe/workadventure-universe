@@ -10,8 +10,10 @@ export interface UnsentRequestBlocks {
     all(): [string, boolean][];
     /** The last choice kept about this person, sent or not. */
     latest(who: string): boolean | undefined;
-    /** A choice made. `done`: a later page has nothing to send for it. */
-    set(who: string, block: boolean, done?: boolean): void;
+    /** When that choice was made; 0 when that is not known, undefined when none is kept. */
+    chosenAt(who: string): number | undefined;
+    /** A choice made. `done`: a later page has nothing to send for it. `chosenAt`: when, 0 when that is not known. */
+    set(who: string, block: boolean, done?: boolean, chosenAt?: number): void;
     /** Orbit answered this choice. A newer one, made in another tab meanwhile, stays to be sent. `forget`: keep nothing. */
     sent(who: string, block: boolean, forget?: boolean): void;
     /** Changes each time this account signs out on this device, in any tab. */
@@ -26,7 +28,9 @@ export const UNSENT_REQUEST_BLOCK_MS = 24 * 60 * 60 * 1000;
 /** How long any choice is remembered, for a tab that still has an older one waiting. */
 const KEPT_MS = 30 * UNSENT_REQUEST_BLOCK_MS;
 
-const Schema = z.record(z.object({ block: z.boolean(), at: z.number(), done: z.boolean().optional() }));
+const Schema = z.record(
+    z.object({ block: z.boolean(), at: z.number(), done: z.boolean().optional(), undated: z.boolean().optional() })
+);
 
 function keyOf(uuid: string): string {
     return `unsentRequestBlocks:${uuid}`;
@@ -90,13 +94,23 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
         latest(who) {
             return kept()[who]?.block;
         },
-        set(who, block, done = false) {
+        chosenAt(who) {
+            const choice = kept()[who];
+            return choice?.undated ? 0 : choice?.at;
+        },
+        set(who, block, done = false, chosenAt = Date.now()) {
             const uuid = account();
             if (!uuid) return;
             const all = read(keyOf(uuid));
             // A choice made again goes to the end: the next page sends them in the order chosen
             delete all[who];
-            all[who] = { block, at: Date.now(), ...(done ? { done } : {}) };
+            // `at` also says how long it is kept, so one with no known time is kept from now
+            all[who] = {
+                block,
+                at: chosenAt || Date.now(),
+                ...(done ? { done } : {}),
+                ...(chosenAt ? {} : { undated: true }),
+            };
             write(keyOf(uuid), all);
         },
         sent(who, block, forget = false) {
