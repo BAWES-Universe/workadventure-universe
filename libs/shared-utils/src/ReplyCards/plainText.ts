@@ -1,3 +1,4 @@
+import { quietLinks } from "../ChatLinks/findLinks";
 import type { ReplyCard } from "./types";
 
 /** Between the parts of a line. Neutral in every language, so the plain version reads the same in Arabic and English. */
@@ -84,9 +85,12 @@ function words(card: ReplyCard, quiet: (link: string | undefined) => string | un
  * It has no words of its own (no "from", no "rating"), so it needs no language. The bot server writes a card's segment
  * with this, and the game checks the segment against it: a card whose segment is not exactly this is shown as its text.
  * Copy, search, pins, read-aloud, "Show as text" and any other reader get this text, never both it and the card.
+ *
+ * Nothing in these words is previewed: a chat also takes a bare shop name ("amazon.com") for a link, so one anywhere in
+ * the words goes as <https://amazon.com> too, which opens the same site when tapped and asks it for nothing before that.
  */
 export function plainText(card: ReplyCard): string {
-    return words(card, quiet);
+    return quietLinks(words(card, quiet));
 }
 
 /** The words as replies already in a chat carry them, with each destination bare. They are only read, never written. */

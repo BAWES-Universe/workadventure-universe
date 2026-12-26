@@ -4,8 +4,8 @@ import { previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
 const plain = (address: string): string => address.replace(/&amp;/g, "&");
 
 /**
- * Whether the link a reply would preview is an item's own Open link in a card, which the card already shows. Only a reply
- * sent with bare destinations, or words that repeat an item's link, can do this: a card's links are now sent without a preview.
+ * Whether the link a reply would preview is an item's own Open link in a card, which the card already shows: the words
+ * around the cards repeating it.
  */
 export function previewRepeatsACard(body: string | undefined, segments: ParsedSegment[]): boolean {
     const link = previewedLinkOf(body);

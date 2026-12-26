@@ -240,7 +240,11 @@
         contentType === "text" &&
         $content?.body === cardsBody;
 
-    $: repeatsACard = replyCards ? previewRepeatsACard($content?.body, replyCards.segments) : false;
+    // A card's words ask no outside site for anything (reply cards, F9): for a reply that carries cards, drawn or not, a
+    // preview comes only from the words around them. An edited one gets none.
+    $: previewBody =
+        message.wordsOutsideCards === undefined ? $content?.body : $isModified ? "" : message.wordsOutsideCards;
+    $: repeatsACard = replyCards ? previewRepeatsACard(previewBody, replyCards.segments) : false;
 
     // A text message with a link gets a card under it.
     // A bot's artifact is a card, not text: from the field of its direct message, or from the line it put in nearby chat.
@@ -252,7 +256,10 @@
     // changes: the message keeps its link for copying, replies and bots.
     // Some messages (images, files, deleted ones, some bots') come without a text body: they are shown as they are.
     const shownContent = derived(content, (value) =>
-        value && typeof value.body === "string" ? { ...value, body: bodyShownWithCard(value.body) } : value
+        // A reply with cards keeps every link in its words: the one at the end may be a card's, which gets no card below
+        value && typeof value.body === "string" && message.wordsOutsideCards === undefined
+            ? { ...value, body: bodyShownWithCard(value.body) }
+            : value
     );
     $: shownBody = typeof $shownContent?.body === "string" ? $shownContent.body.trim() : "";
 
@@ -404,11 +411,10 @@
                             taps={cardTaps}
                             on:updateMessageBody={updateMessageBody}
                         />
-                        <!-- A card's own links are sent without a preview (plainText), so this is a link in the words, or
-                             one in a reply sent before that, which a card may already show -->
+                        <!-- A link in the words around the cards, which a card may already show -->
                         {#if !repeatsACard}
                             <LinkPreview
-                                body={$content?.body}
+                                body={previewBody}
                                 mine={isMyMessage}
                                 alone={false}
                                 brick={message.brickDirect === true}
@@ -431,7 +437,7 @@
                             />
                         {/if}
                         <LinkPreview
-                            body={$content?.body}
+                            body={previewBody}
                             mine={isMyMessage}
                             alone={shownBody === ""}
                             brick={message.brickDirect === true}
