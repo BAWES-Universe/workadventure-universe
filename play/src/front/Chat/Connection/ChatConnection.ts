@@ -5,6 +5,7 @@ import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
+import type { BotHeld } from "../Bots/BotHeld";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
 import type { BotReplyLimit } from "../Bots/BotReplyLimit";
@@ -236,6 +237,8 @@ export interface ChatMessage {
     roomLink?: BotRoomLink;
     /** Set when a bot did not answer because the person reached a reply limit (#1159): drawn as the fixed card. */
     replyLimit?: BotReplyLimit;
+    /** Set when a Brick says a goal or task of the person's waits for usage: drawn as its short card. */
+    held?: BotHeld;
     /** Set when the owner's own AI key refused a Brick's reply (or three in a row): drawn as the plain-reason card with a way out. */
     keyRefused?: BotKeyRefused;
     /** Set when a bot says a tool's sign-in expired and this person manages it (#1819): drawn as a card pinned above the message box. */

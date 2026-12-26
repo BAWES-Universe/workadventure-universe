@@ -40,7 +40,62 @@ describe("a person's usage as Orbit sends it (#1999)", () => {
             storageBytes: null,
             storagePaidByUniverse: false,
             extraUntil: null,
+            goals: null,
         });
+    });
+
+    it("reads what goals and tasks used and what waits, and drops an entry it can't name", () => {
+        const usage = parseUsage(
+            answer({
+                goals: {
+                    state: "share_full",
+                    total: 60,
+                    percent: 30,
+                    share: 18,
+                    split: { chat: 16, tasks: 18, inFlight: 0 },
+                    resumesAt: "2026-12-24T14:49:00.000Z",
+                    windowStartedAt: "not a time",
+                    replies: { perWindow: 60, exception: false, windowHours: 5 },
+                    runsToday: { used: 3, max: 24 },
+                    waiting: [
+                        {
+                            itemId: "i1",
+                            brickId: "b1",
+                            brickName: "Email Brick",
+                            kind: "watch",
+                            words: "Check my inbox",
+                            reason: "share_full",
+                            eligibleAt: null,
+                        },
+                        { itemId: "i2", brickId: "b1", brickName: "Email Brick", reason: "something_new" },
+                    ],
+                    ownKeyBricks: [{ id: "b2", name: "Own" }, { id: "" }],
+                    runs: [
+                        { id: "r1", brickName: "Email Brick", at: "2026-12-24T12:30:00.000Z", steps: 5, manual: true },
+                    ],
+                },
+            })
+        );
+        expect(usage?.goals).toMatchObject({
+            unavailable: false,
+            noLimit: false,
+            total: 60,
+            share: 18,
+            split: { chat: 16, tasks: 18, inFlight: 0 },
+            windowStartedAt: null,
+            ownKeyBricks: [{ id: "b2", name: "Own" }],
+            runs: [{ id: "r1", kind: "", manual: true, running: false, steps: 5 }],
+        });
+        expect(usage?.goals?.waiting.map((item) => item.itemId)).toEqual(["i1"]);
+    });
+
+    it("says goals couldn't be read when a figure is missing, never a 0 in its place", () => {
+        const usage = parseUsage(answer({ goals: { state: "ok", total: 60, share: 18, split: { chat: 1 } } }));
+        expect(usage?.goals?.unavailable).toBe(true);
+    });
+
+    it("says goals couldn't be read when Orbit says so", () => {
+        expect(parseUsage(answer({ goals: { unavailable: true } }))?.goals?.unavailable).toBe(true);
     });
 
     it("reads computer time, what the Bricks keep and the day extra usage ends", () => {

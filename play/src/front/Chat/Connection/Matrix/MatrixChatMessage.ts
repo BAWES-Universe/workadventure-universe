@@ -9,6 +9,7 @@ import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bo
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
+import { readBotHeld, type BotHeld } from "../../Bots/BotHeld";
 import { readBotKeyRefused, type BotKeyRefused } from "../../Bots/BotKeyRefused";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
@@ -218,6 +219,7 @@ export class MatrixChatMessage implements ChatMessage {
     botStatusAt: number | undefined;
     roomLink: BotRoomLink | undefined;
     replyLimit: BotReplyLimit | undefined;
+    held: BotHeld | undefined;
     keyRefused: BotKeyRefused | undefined;
     toolSignIn: BotToolSignIn | undefined;
     githubAccess: BotGitHubAccess | undefined;
@@ -282,6 +284,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.roomLink = cards.roomLink;
         this.replyCards = cards.replyCards;
         this.replyLimit = cards.replyLimit;
+        this.held = cards.held;
         this.keyRefused = cards.keyRefused;
         this.toolSignIn = cards.toolSignIn;
         this.githubAccess = cards.githubAccess;
@@ -617,6 +620,7 @@ export class MatrixChatMessage implements ChatMessage {
             roomLink: readBotRoomLink(sender, content, window.location.origin),
             replyCards: this.readReplyCards(sender, content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
+            held: readBotHeld(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
@@ -666,6 +670,7 @@ export class MatrixChatMessage implements ChatMessage {
             roomLink: this.roomLink,
             replyCards: this.replyCards,
             replyLimit: this.replyLimit,
+            held: this.held,
             keyRefused: this.keyRefused,
             toolSignIn: this.toolSignIn,
             githubAccess: this.githubAccess,
@@ -754,6 +759,7 @@ export class MatrixChatMessage implements ChatMessage {
         return !(
             this.botStatus ||
             this.replyLimit ||
+            this.held ||
             this.toolSignIn ||
             this.brickOffer ||
             this.appOffer ||

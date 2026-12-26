@@ -145,6 +145,14 @@
         hadBrickPage = has;
     }
 
+    /** "Use my own AI key" on the Usage page: that Brick's page, open on its AI. */
+    function openFromUsage(brickId: string, group: "mind" | "goals") {
+        openNextOn(group);
+        usageOpen = false;
+        pageFromChat = false;
+        pageOfId = brickId;
+    }
+
     /** A goal or task tapped on the Goals and tasks page: its Brick's page, open on Goals and tasks. */
     function openGoalOn(brickId: string) {
         openNextOn("goals");
@@ -237,6 +245,7 @@
         receiptId={usageReceiptId}
         receiptRequest={usageReceiptRequest}
         looks={brickLooks}
+        onOpenBrick={openFromUsage}
     />
 {:else if pageOf}
     <BrickPage

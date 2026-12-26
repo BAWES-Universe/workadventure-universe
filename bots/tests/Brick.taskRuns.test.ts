@@ -17,6 +17,7 @@ import {
     failedNoticeOf,
     failedText,
     heldNoticeOf,
+    heldFieldOf,
     heldText,
     type BrickRunnerApi,
     type BrickSpeaker,
@@ -516,16 +517,59 @@ describe('what waits for usage is said once', () => {
     it('says it under its own id for that wait, and keeps it only after it went out', async () => {
         const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { held: [heldNotice()] });
         await runner.tick();
-        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', heldText(heldNotice()), 'brick-held:item-9:wait-1');
+        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', heldText(heldNotice()), 'brick-held:item-9:wait-1', {
+            fields: { 'universe.held': { v: 1, kind: 'goal', resumesAt: '2026-11-15T08:20:00.000Z', words: 'Visa in hand before 12 Dec' } },
+        });
         expect(api.keepHeldTold).toHaveBeenCalledWith('item-9', 'wait-1');
     });
 
-    it('says when it carries on, in the person’s own zone, and that nothing is lost and chat still works', () => {
-        const text = heldText(heldNotice());
+    const shared = { reason: 'share_full' as const, used: 18, share: 18, held: 0, chatLeft: 26 };
+
+    it('says when it can be checked again, in the person’s own zone, and that nothing is lost and chat still works', () => {
+        const text = heldText(heldNotice({ facts: shared }));
         expect(text).toContain('goals and tasks have used their part of your usage for now');
         expect(text).toContain('Nothing is lost');
-        expect(text).toContain('carries on at 11:20 AM');
+        expect(text).toContain('eligible to be checked again at 11:20 AM');
         expect(text).toContain('You can still chat with me as usual');
+        // The task's own words are never pasted in: the card holds them behind "See the task"
+        expect(text).not.toContain('Visa in hand');
+    });
+
+    it('claims no reason and no chat without the figures, and gives the later time when the runs of a day are used up too', () => {
+        const bare = heldText(heldNotice());
+        expect(bare).toContain('it is waiting for usage');
+        expect(bare).not.toContain('chat');
+        const later = { ...shared, reason: 'window_full' as const, eligibleAt: '2026-11-15T12:00:00.000Z' };
+        expect(heldText(heldNotice({ facts: later }))).toContain('no room left for goals and tasks');
+        expect(heldText(heldNotice({ facts: later }))).toContain('3:00 PM');
+        expect(heldFieldOf(heldNotice({ facts: later }))).toMatchObject({ resumesAt: '2026-11-15T12:00:00.000Z' });
+        expect(heldNoticeOf({ ...heldNotice(), facts: later })?.facts).toEqual(later);
+    });
+
+    it('names the day when it is not today on their clock', () => {
+        // 11:20 AM on the 15th in Kuwait
+        const notice = heldNotice();
+        expect(heldText(notice, new Date('2026-11-15T05:00:00.000Z'))).toContain('again at 11:20 AM.');
+        expect(heldText(notice, new Date('2026-11-14T22:00:00.000Z'))).toContain('again at 11:20 AM.');
+        expect(heldText(notice, new Date('2026-11-14T12:00:00.000Z'))).toContain('again at 11:20 AM tomorrow.');
+        expect(heldText(notice, new Date('2026-11-10T12:00:00.000Z'))).toContain('again at 11:20 AM on Sun, Nov 15.');
+        // Over a clock change the next calendar day is still "tomorrow", however many hours it is
+        const spring = heldNotice({ timeZone: 'America/New_York', resumesAt: '2027-03-14T16:00:00.000Z' });
+        expect(heldText(spring, new Date('2027-03-14T04:30:00.000Z'))).toContain('again at 12:00 PM tomorrow.');
+    });
+
+    it('hides passwords and codes in the words the card carries, as in any message', () => {
+        const field = heldFieldOf(heldNotice({ words: 'Sign in with password: hunter2horse and check my visa' }));
+        expect(field.words).not.toContain('hunter2horse');
+        expect(field.words).toContain('check my visa');
+    });
+
+    it('promises no chat when the replies are used up, and sends the card its figures', async () => {
+        const facts = { reason: 'window_full' as const, used: 4, share: 18, held: 0, chatLeft: 0 };
+        expect(heldText(heldNotice({ facts }))).toContain('your replies for this window are used up');
+        expect(heldText(heldNotice({ facts }))).not.toContain('still chat');
+        expect(heldNoticeOf({ ...heldNotice(), facts })?.facts).toEqual(facts);
+        expect(heldNoticeOf({ ...heldNotice(), facts: { ...facts, share: undefined } })?.facts).toBeUndefined();
     });
 
     it('does not keep it as told when it could not be said just now, so it is handed out again', async () => {
