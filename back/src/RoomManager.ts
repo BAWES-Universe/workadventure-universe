@@ -377,6 +377,14 @@ const roomManager = {
                 });
         });
 
+        // After whatever is still being registered: a wait for the room must not put a listener back on a call that
+        // has gone.
+        const cleanupAfterPending = () => {
+            const cleaned = messageProcessingPromise.then(cleanupAllZones);
+            messageProcessingPromise = cleaned.catch(() => {});
+            return cleaned;
+        };
+
         const cleanupAllZones = async () => {
             if (roomId !== null) {
                 try {
@@ -394,7 +402,7 @@ const roomManager = {
 
         call.on("cancelled", () => {
             debug("listenRoom cancelled");
-            cleanupAllZones()
+            cleanupAfterPending()
                 .catch((e) => {
                     console.error(e);
                     Sentry.captureException(e);
@@ -406,14 +414,14 @@ const roomManager = {
 
         call.on("close", () => {
             debug("listenRoom connection closed");
-            cleanupAllZones().catch((e) => {
+            cleanupAfterPending().catch((e) => {
                 console.error(e);
                 Sentry.captureException(e);
             });
         }).on("error", (e) => {
             console.error("An error occurred in listenRoom stream:", e);
             Sentry.captureException(`An error occurred in listenRoom stream: ${JSON.stringify(e)}`);
-            cleanupAllZones()
+            cleanupAfterPending()
                 .catch((e) => {
                     console.error(e);
                     Sentry.captureException(e);
@@ -427,6 +435,7 @@ const roomManager = {
     adminRoom(call: AdminSocket): void {
         const admin = new Admin(call);
         let room: GameRoom | null = null;
+        let joining: Promise<void> | undefined;
 
         call.on("data", (message: AdminPusherToBackMessage) => {
             try {
@@ -438,7 +447,7 @@ const roomManager = {
                 if (room === null) {
                     if (message.message.$case === "subscribeToRoom") {
                         const roomId = message.message.subscribeToRoom;
-                        socketManager
+                        joining = socketManager
                             .handleJoinAdminRoom(admin, roomId)
                             .then((gameRoom: GameRoom) => {
                                 room = gameRoom;
@@ -459,11 +468,16 @@ const roomManager = {
 
         call.on("end", () => {
             debug("joinRoom ended");
-            if (room !== null) {
-                socketManager.leaveAdminRoom(room, admin);
-            }
+            const leave = () => {
+                if (room !== null) {
+                    socketManager.leaveAdminRoom(room, admin);
+                }
+                room = null;
+            };
+            // A join still waiting for its room is left as soon as it is in.
+            if (room === null && joining) void joining.then(leave);
+            else leave();
             call.end();
-            room = null;
         });
 
         call.on("error", (err: Error) => {
@@ -545,12 +559,14 @@ const roomManager = {
             });
     },
     listenVariable(call) {
-        socketManager.addVariableListener(call).catch((e) => {
+        const added = socketManager.addVariableListener(call).catch((e) => {
             call.end();
         });
+        // Removed only once added: a wait for the room must not put the listener back on a call that has gone.
+        const remove = () => added.then(() => socketManager.removeVariableListener(call));
 
         call.on("cancelled", () => {
-            socketManager.removeVariableListener(call).catch((e) => {
+            remove().catch((e) => {
                 console.error(e);
                 Sentry.captureException(e);
             });
@@ -558,12 +574,12 @@ const roomManager = {
         });
 
         call.on("close", () => {
-            socketManager.removeVariableListener(call).catch((e) => {
+            remove().catch((e) => {
                 console.error(e);
                 Sentry.captureException(e);
             });
         }).on("error", (e) => {
-            socketManager.removeVariableListener(call).catch((e) => {
+            remove().catch((e) => {
                 console.error(e);
                 Sentry.captureException(e);
             });
@@ -588,30 +604,40 @@ const roomManager = {
          * We are not sure this particular mapstorage has this particular WAM map in memory. But since the message
          * is dispatched to all back servers, one of the back servers will be connected to the correct map storage.
          */
-        getMapStorageClient().handleClearAfterUpload(
-            {
-                wamUrl: call.request.wamUrl,
-            },
-            (err) => {
-                if (err) {
-                    console.error(err);
-                    Sentry.captureException(err);
-                    return;
-                }
-                Promise.all(socketManager.getWorlds().values())
-                    .then((gameRooms) => {
-                        for (const gameRoom of gameRooms) {
-                            if (gameRoom.wamUrl === call.request.wamUrl) {
-                                gameRoom.sendRefreshRoomMessageToUsers();
-                            }
-                        }
-                    })
-                    .catch((error) => {
-                        console.error(error);
-                        Sentry.captureException(error);
-                    });
+        const { wamUrl } = call.request;
+        const report = (error: unknown) => {
+            console.error(error);
+            Sentry.captureException(error);
+        };
+        // Each room by itself: one that is slow to open, or fails to, must not hold back the others.
+        const forEachRoom = (act: (gameRoom: GameRoom) => void) => {
+            for (const opening of socketManager.getWorlds().values()) {
+                Promise.resolve(opening)
+                    .then(
+                        (gameRoom) => {
+                            if (gameRoom.wamUrl === wamUrl) act(gameRoom);
+                        },
+                        // A room that does not open has no rules to drop.
+                        () => undefined
+                    )
+                    .catch(report);
             }
-        );
+        };
+        // Which replacement each room was told of, so that an answer settles only its own.
+        const told = new Map<GameRoom, number>();
+        // The file is replaced whatever map-storage answers, and however long it takes: its earlier rules must not
+        // stay in force meanwhile.
+        forEachRoom((gameRoom) => told.set(gameRoom, gameRoom.reloadReplacedWam()));
+        getMapStorageClient().handleClearAfterUpload({ wamUrl }, (err) => {
+            if (err) report(err);
+            // Looked up again: a room opened since the notice read the ordinary address, which could still hold
+            // the replaced file.
+            forEachRoom((gameRoom) => {
+                const replacement = told.get(gameRoom) ?? gameRoom.reloadReplacedWam();
+                // Also reaches the rooms whose file is gone, which will never read back.
+                if (!err) gameRoom.askOwedReload(replacement);
+            });
+        });
     },
     handleMapStorageUploadDeleted(call, callback) {
         /**
@@ -641,12 +667,13 @@ const roomManager = {
     },
     /** Listen to events dispatched in the room */
     listenEvent(call) {
-        socketManager.addEventListener(call).catch((e) => {
+        const added = socketManager.addEventListener(call).catch((e) => {
             call.end();
         });
+        const remove = () => added.then(() => socketManager.removeEventListener(call));
 
         call.on("cancelled", () => {
-            socketManager.removeEventListener(call).catch((e) => {
+            remove().catch((e) => {
                 console.error(e);
                 Sentry.captureException(e);
             });
@@ -654,12 +681,12 @@ const roomManager = {
         });
 
         call.on("close", () => {
-            socketManager.removeEventListener(call).catch((e) => {
+            remove().catch((e) => {
                 console.error(e);
                 Sentry.captureException(e);
             });
         }).on("error", (e) => {
-            socketManager.removeEventListener(call).catch((e) => {
+            remove().catch((e) => {
                 console.error(e);
                 Sentry.captureException(e);
             });
