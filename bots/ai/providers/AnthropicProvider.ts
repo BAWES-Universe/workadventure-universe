@@ -405,6 +405,8 @@ export class AnthropicProvider implements AIProvider {
         const cleanups: Array<() => void> = [];
         // Tool calls arrive as JSON fragments per content block; they are handed on whole when their block closes
         const toolBlocks = new Map<number, { id: string; name: string; json: string }>();
+        // The API answered: what a stream lost after that was billed is not known
+        let answered = false;
         // The names Claude was given, back to the names the tool servers know
         const originalNames = new Map<string, string>();
         for (const [original, safe] of this.toolNames(tools)) originalNames.set(safe, original);
@@ -415,6 +417,7 @@ export class AnthropicProvider implements AIProvider {
             // The reply's earlier steps go in as text after the message, so a later round still sees what the first ones found
             const requestBody = this.buildRequestBody(systemPrompt, withStepsAsText(userMessage, steps), config, true, tools, images);
             const { response, controller, timer } = await this.post(endpoint, apiKey, requestBody, config, timeout, externalSignal, cleanups);
+            answered = true;
             // From here each chunk has its own wait
             clearTimeout(timer);
 
@@ -552,6 +555,7 @@ export class AnthropicProvider implements AIProvider {
                     latency: Date.now() - startTime,
                     error: !externallyCancelled,
                     ...(externallyCancelled ? { cancelled: true } : {}),
+                    ...(answered && !externallyCancelled ? { costUnknown: true } : {}),
                     errorStatus: statusFromError(error),
                     ...(externallyCancelled ? {} : { ...tooLongOf(error?.message), errorText: providerErrorText(error), refusal: refusalReason(error?.message) }),
                 },
@@ -647,7 +651,8 @@ export class AnthropicProvider implements AIProvider {
                         throw error;
                     }
                     if (error.name === 'AbortError') {
-                        throw new Error(`Anthropic request timeout after ${timeout}ms`);
+                        // Out of time after the API answered: what it billed is not known, and whoever prices the call is told
+                        throw Object.assign(new Error(`Anthropic request timeout after ${timeout}ms`), answered ? { costUnknown: true } : {});
                     }
                     if (process.env.ENABLE_BOT_DEBUG === 'true') {
                         console.error('[AnthropicProvider] Generate error:', error);

@@ -188,6 +188,17 @@ describe("a look Universe AI's vision takes at an image", () => {
         expect(look).toMatchObject({ error: true, price: { costMicros: null, costBasis: "unknown" } });
     });
 
+    it("is not priced as free when the look ran out of time after the provider answered", async () => {
+        const describer = { supportsVision: () => true, generate: vi.fn().mockRejectedValue(Object.assign(new Error("timeout"), { costUnknown: true })) };
+        const { admin, service } = setUp(ownKey({ vision: { choice: "universe-ai" } }), describer);
+        const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+        await replyWithImages(service);
+        await settle();
+        spy.mockRestore();
+        const look = reports(admin).find((entry: any) => entry.imageRead);
+        expect(look).toMatchObject({ error: true, price: { costMicros: null, costBasis: "unknown" } });
+    });
+
     it("is not reported when nothing was called: no default Vision provider", async () => {
         const { admin, memory } = buildMocks();
         admin.getBotAiCredentials.mockResolvedValue(ownKey({ vision: { choice: "universe-ai" } }));

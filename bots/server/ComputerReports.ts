@@ -409,8 +409,10 @@ export interface AttachedFile {
     mime: string;
     bytes: number;
     load(): Promise<Buffer | null>;
+    /** Whether this file is already in that chat: it is then neither fetched nor posted again. */
+    alreadyIn?(roomId: string): boolean;
     /** Said the moment the file is in the chat. */
-    delivered(): Promise<void>;
+    delivered(roomId?: string): Promise<void>;
 }
 
 /** What happened to the files of one message: the ones in the chat, and the ones that did not go (`again`: it may go on a later try; `gone`: Orbit no longer keeps it). */

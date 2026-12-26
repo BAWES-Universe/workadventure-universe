@@ -190,6 +190,13 @@ describe("AnthropicProvider", () => {
             expect(await new AnthropicProvider().generate("s", "hi", config())).toMatchObject({ error: true, costUnknown: true });
             const openai = config({ type: "openai", endpoint: "https://api.openai.com/v1", model: "gpt-5" });
             expect(await new OpenAIProvider().generate("s", "hi", openai)).toMatchObject({ error: true, costUnknown: true });
+            // The same for a reply that was being streamed
+            const cut = async () => ({ ok: true, status: 200, headers: new Headers(), body: { getReader: () => ({ read: async () => Promise.reject(new TypeError("terminated")), cancel: async () => undefined }) } });
+            fetchMock.mockImplementation(cut);
+            for (const [provider, using] of [[new AnthropicProvider(), config()], [new OpenAIProvider(), openai]] as const) {
+                expect((await drain(provider.generateStream("s", "hi", using))).at(-1)).toMatchObject({ metadata: { error: true, costUnknown: true } });
+            }
+            fetchMock.mockImplementation(lost);
             // Refused before it was answered: nothing was billed
             fetchMock.mockImplementation(async () => ({ ok: false, status: 400, headers: new Headers(), text: async () => "no" }));
             expect((await new AnthropicProvider().generate("s", "hi", config())).costUnknown).toBeUndefined();
@@ -204,9 +211,12 @@ describe("AnthropicProvider", () => {
             };
             const short = config({ settings: { timeout: 30 } });
             fetchMock.mockImplementation(stalled(true));
-            await expect(new AnthropicProvider().generate("s", "hi", short)).rejects.toThrow("timeout after 30ms");
+            // Answered, then lost: the cost is not known
+            await expect(new AnthropicProvider().generate("s", "hi", short)).rejects.toMatchObject({ message: expect.stringContaining("timeout after 30ms"), costUnknown: true });
             fetchMock.mockImplementation(stalled(false));
-            await expect(new AnthropicProvider().generate("s", "hi", short)).rejects.toThrow("timeout after 30ms");
+            const refused = await new AnthropicProvider().generate("s", "hi", short).catch((error) => error);
+            expect(refused.message).toContain("timeout after 30ms");
+            expect(refused.costUnknown).toBeUndefined();
             const chunks = await drain(new AnthropicProvider().generateStream("s", "hi", short));
             expect(chunks.at(-1)).toMatchObject({ done: true, metadata: { error: true } });
         }, 2000);

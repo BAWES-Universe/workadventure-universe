@@ -305,6 +305,16 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
             expect(marked).toEqual(['f1']);
         });
 
+        it('neither fetches nor posts again a file already in this chat', async () => {
+            const { bridge, sendMessage, uploadMedia } = bridgeWith({});
+            const load = vi.fn(async () => null);
+            const one = { ...file('f1', 'a.pdf', 'application/pdf', Buffer.from('a')), load, alreadyIn: (roomId: string) => roomId === ROOM };
+            expect(await bridge.speakInDirectChat(BRICK, SARA, 'done', 't', { files: [one] })).toMatchObject({ ok: true, files: { attached: ['f1'], missed: [] } });
+            expect(load).not.toHaveBeenCalled();
+            expect(uploadMedia).not.toHaveBeenCalled();
+            expect(sendMessage).toHaveBeenCalledTimes(1);
+        });
+
         it('a mark that cannot be kept never costs the person the file or the report', async () => {
             const { bridge } = bridgeWith({});
             const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);

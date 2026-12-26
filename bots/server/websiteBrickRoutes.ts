@@ -3,6 +3,7 @@
  * checked by Orbit, and Orbit counts every limit. What is checked here is only the shape.
  */
 import type { Application, Request, Response } from 'express';
+import { BlockList, isIP } from 'net';
 import type { WebsiteBrickService } from './WebsiteBrickService';
 
 const KEY = /^pub_[A-Za-z0-9_-]{8,32}$/;
@@ -10,14 +11,23 @@ const ID = /^[A-Za-z0-9._:-]{8,64}$/;
 const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FILES_MAX = 10;
 
+/** Where this server's own proxy connects from: this machine or its private network, never the open internet. */
+const OWN_NETWORK = new BlockList();
+for (const [network, prefix] of [['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16]] as const) OWN_NETWORK.addSubnet(network, prefix, 'ipv4');
+for (const [network, prefix] of [['::1', 128], ['fc00::', 7], ['fe80::', 10]] as const) OWN_NETWORK.addSubnet(network, prefix, 'ipv6');
+
 /**
  * The address the nearest proxy saw: the last entry of X-Forwarded-For is the one it added itself, so a visitor cannot
- * write it. Without a proxy, the socket's.
+ * write it. The header is read only when the connection comes from this server's own network, where that proxy is;
+ * anyone connecting from elsewhere is known by their own socket address.
  */
 export function visitorAddress(req: Pick<Request, 'headers' | 'socket'>): string {
+    const peer = req.socket.remoteAddress ?? '';
+    const family = isIP(peer);
+    if (!family || !OWN_NETWORK.check(peer, family === 6 ? 'ipv6' : 'ipv4')) return peer.slice(0, 100);
     const forwarded = req.headers['x-forwarded-for'];
     const chain = (Array.isArray(forwarded) ? forwarded.join(',') : forwarded ?? '').split(',');
-    return (chain[chain.length - 1].trim() || req.socket.remoteAddress || '').slice(0, 100);
+    return (chain[chain.length - 1].trim() || peer).slice(0, 100);
 }
 
 const files = (value: unknown): string[] | null =>

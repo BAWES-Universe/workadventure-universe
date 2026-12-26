@@ -12,6 +12,7 @@ vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 
 import { WebsiteBrickService, type WebsiteKept, type WebsiteSay, WEBSITE_KEPT_MS } from '../server/WebsiteBrickService';
 import { registerWebsiteBrickRoutes, visitorAddress } from '../server/websiteBrickRoutes';
+import { DELETE_IF_UNCHANGED } from '../server/ComputerEvidenceStore';
 import type { WebsiteClaim, WebsiteDelivery, WebsiteHandoffClaim, WebsiteTurnClaimed } from '../server/AdminApiService';
 
 const FILE = '5d0a1c3e-1111-4222-8333-944455556666';
@@ -183,7 +184,8 @@ describe('What Orbit did not take is sent again', () => {
             kept,
             expiry,
             hGetAll: async (key) => Object.fromEntries(of(key)),
-            eval: async (_script, { keys: [key], arguments: [field, value, seconds] }) => {
+            eval: async (script, { keys: [key], arguments: [field, value, seconds] }) => {
+                if (script === DELETE_IF_UNCHANGED) return of(key).get(field) === value ? Number(of(key).delete(field)) : 0;
                 of(key).set(field, value);
                 expiry.set(key, Number(seconds));
             },
@@ -266,7 +268,7 @@ describe('What Orbit did not take is sent again', () => {
         const answered = service.reply(ask());
         await service.stop(10_000);
         expect(admin.finishWebsiteTurn).toHaveBeenCalled();
-        expect((await answered).status).toBe(200);
+        expect((await answered).status).toBe(502);
     }, 15_000);
 
     it('keeps a usage report under one id until Orbit has it', async () => {
@@ -298,19 +300,97 @@ describe('What Orbit did not take is sent again', () => {
         expect(admin.finishWebsiteTurn.mock.calls.map((call) => (call[1] as { attempt: string }).attempt)).toEqual(['a1', 'a2', 'a1']);
     });
 
+    it.each([
+        ['is away', () => null],
+        [
+            'refuses the write',
+            () => {
+                const store = sharedStore();
+                return { ...store, eval: async (...call: Parameters<WebsiteKept['eval']>) => (call[0] === DELETE_IF_UNCHANGED ? store.eval(...call) : Promise.reject(new Error('OOM'))) };
+            },
+        ],
+    ])('makes no call while the shared store %s, and the try does not count', async (_why, store) => {
+        const there = store();
+        const { service, admin, generate } = make({ store: () => there });
+        expect((await service.reply(ask())).status).toBe(502);
+        expect(generate).not.toHaveBeenCalled();
+        expect(admin.trackAIUsage).not.toHaveBeenCalled();
+        expect(admin.finishWebsiteTurn).toHaveBeenCalledWith('turn-0001', { failed: true, text: '', called: false });
+    });
+
+    it('removes only what Orbit took: a newer record under the same name stays', async () => {
+        const store = sharedStore();
+        const { service, admin } = make({ store: () => store });
+        admin.finishWebsiteTurn.mockImplementationOnce((async () => {
+            store.kept.get('website:unclosed')!.set('turn-0001', 'newer');
+            return true;
+        }) as never);
+        await service.reply(ask());
+        expect(store.kept.get('website:unclosed')?.get('turn-0001')).toBe('newer');
+        expect(store.kept.get('website:unreported')?.size).toBe(0);
+    });
+
+    it('gives up nothing for being one past what memory holds', async () => {
+        const store = sharedStore();
+        const { service, admin } = make({ store: () => store });
+        admin.websiteOutbox.mockResolvedValue({ handoffs: [], told: [] });
+        admin.trackAIUsage.mockResolvedValue(false as never);
+        let turn = 0;
+        admin.claimWebsiteTurn.mockImplementation((async () => ({ claim: { ...CLAIMED, turnId: `turn-${String(turn++).padStart(4, '0')}` } })) as never);
+        for (let i = 0; i < 501; i++) await service.reply(ask());
+        expect(store.kept.get('website:unreported')?.size).toBe(501);
+        const first = (admin.trackAIUsage.mock.calls[0][0] as { eventId: string }).eventId;
+        admin.trackAIUsage.mockClear();
+        admin.trackAIUsage.mockResolvedValue(true as never);
+        await service.tick();
+        await service.tick();
+        expect(admin.trackAIUsage.mock.calls.map((call) => (call[0] as { eventId: string }).eventId)).toContain(first);
+        expect(store.kept.get('website:unreported')?.size).toBe(0);
+    });
+
+    it('keeps which files are in the chat over a restart, and sends them again to a chat that does not have them', async () => {
+        const store = sharedStore();
+        const delivery = { ...DELIVERY, files: [{ id: FILE, name: 'a.pdf', type: 'application/pdf' }] };
+        const skipped: boolean[] = [];
+        let room = '!first';
+        const say = vi.fn(async (...args: Parameters<WebsiteSay>) => {
+            for (const file of args[4]?.files ?? []) {
+                skipped.push(Boolean(file.alreadyIn?.(room)));
+                if (!file.alreadyIn?.(room)) await file.delivered(room);
+            }
+            return { ok: true as const, eventId: '$1' };
+        });
+        const options = { say, store: () => store, handoff: { handoff: { state: 'deliver' as const, delivery } } };
+        // A server of its own each time, as after a restart; Orbit hears what became of the request only the third time
+        const attempt = async (heard: boolean) => {
+            const server = make(options);
+            if (!heard) server.admin.reportWebsiteDelivery.mockRejectedValue(new Error('down'));
+            await server.service.handoff(person());
+        };
+        await attempt(false);
+        await attempt(false);
+        room = '!second';
+        await attempt(true);
+        expect(skipped).toEqual([false, true, false]);
+        expect(store.kept.get('website:arrived')?.size).toBe(0);
+    });
+
     it('neither fetches nor misses a file that already reached the chat', async () => {
         const files = [{ id: FILE, name: 'a.pdf', type: 'application/pdf' }];
         const delivery = { ...DELIVERY, files };
+        const skipped: boolean[] = [];
         const say = vi.fn(async (...args: Parameters<WebsiteSay>) => {
-            for (const file of args[4]?.files ?? []) await file.delivered();
+            for (const file of args[4]?.files ?? []) {
+                skipped.push(Boolean(file.alreadyIn?.('!room')));
+                await file.delivered('!room');
+            }
             return { ok: true as const, eventId: '$1' };
         });
         const { service, admin } = make({ say, handoff: { handoff: { state: 'deliver', delivery } } });
         admin.reportWebsiteDelivery.mockRejectedValueOnce(new Error('down'));
         expect(await service.handoff(person())).toEqual({ status: 200, body: { state: 'pending' } });
         expect(await service.handoff(person())).toEqual({ status: 200, body: { state: 'received' } });
-        expect(say.mock.calls[0][4]?.files).toHaveLength(1);
-        expect(say.mock.calls[1][4]?.files).toHaveLength(0);
+        expect(skipped).toEqual([false, true]);
     });
 });
 
@@ -382,6 +462,12 @@ describe('the public routes', () => {
         expect((await post('/reply', body, { 'x-forwarded-for': '9.9.9.9, 203.0.113.7' })).status).toBe(200);
         expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ ip: '203.0.113.7' }));
         expect(visitorAddress({ headers: {}, socket: { remoteAddress: '198.51.100.2' } as never })).toBe('198.51.100.2');
+        // Someone connecting from outside this server's network writes no address of their own
+        const forged = { 'x-forwarded-for': '9.9.9.9' };
+        expect(visitorAddress({ headers: forged, socket: { remoteAddress: '198.51.100.2' } as never })).toBe('198.51.100.2');
+        for (const proxy of ['::1', '10.0.1.5', '172.18.0.3', '::ffff:172.18.0.3', '192.168.1.2', 'fd00::7']) {
+            expect(visitorAddress({ headers: forged, socket: { remoteAddress: proxy } as never })).toBe('9.9.9.9');
+        }
     });
 
     it('takes nothing that is not a message or a request, and ticks nothing on its own', async () => {
