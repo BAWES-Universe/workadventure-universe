@@ -9,7 +9,7 @@ import { FriendsError } from "./FriendsService";
 
 type RingsSocketData = Pick<
     SocketData,
-    "userUuid" | "isLogged" | "name" | "roomId" | "roomName" | "roomOpenTo" | "disconnecting" | "world"
+    "userUuid" | "isLogged" | "name" | "roomId" | "roomName" | "roomOpenTo" | "roomPrivate" | "disconnecting" | "world"
 >;
 
 export interface RingsSocket {
@@ -26,8 +26,8 @@ export interface FriendsRingsDependencies<S extends RingsSocket> {
     getRelationship(userUuid: string, targetUuid: string): Promise<OrbitFriendRelationship>;
     /** Who a signed-in player lets invite them, from Orbit. May reject with a FriendsError. */
     getSettings(userUuid: string): Promise<{ ringFrom: string }>;
-    /** Display names of a room; null when unknown. Should not reject. */
-    lookupPlace(playUri: string): Promise<FriendPlace | null>;
+    /** Display names of a room as `viewerUuid` may be told them; null when unknown. Should not reject. */
+    lookupPlace(playUri: string, viewerUuid: string): Promise<FriendPlace | null>;
     now?: () => number;
     newId?: () => string;
     /** How long the friend's card rings. */
@@ -137,7 +137,7 @@ export class FriendsRings<S extends RingsSocket> {
 
         const callerData = callerSocket.getUserData();
         const playUri = callerData.roomId;
-        const place = await this.deps.lookupPlace(playUri);
+        const place = await this.deps.lookupPlace(playUri, targetUuid);
 
         // Things may have changed while Orbit was asked: another ring started, a tab closed.
         if (callerData.disconnecting) {
@@ -176,11 +176,12 @@ export class FriendsRings<S extends RingsSocket> {
                         fromUuid: callerUuid,
                         fromName: callerData.name,
                         playUri,
-                        // The caller chose to ring from there, so the address goes; the name of a room kept to
-                        // chosen roles does not, whether or not Orbit could be asked
-                        roomName: callerData.roomOpenTo
-                            ? PRIVATE_ROOM_NAME
-                            : place?.room || cleanRoomName(callerData.roomName),
+                        // The caller chose to ring from there, so the address goes; the name of a private room only
+                        // to a friend Orbit says may be told it
+                        roomName:
+                            (callerData.roomOpenTo || callerData.roomPrivate) && (!place || place.restricted)
+                                ? PRIVATE_ROOM_NAME
+                                : place?.room || cleanRoomName(callerData.roomName),
                         worldName: place?.world ?? "",
                         universeName: place?.universe ?? "",
                         expiresInMs: this.ringMs,

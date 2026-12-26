@@ -555,11 +555,17 @@ export class AdminController extends BaseHttpController {
      *        in: "body"
      *        required: true
      *        type: "string"
+     *      - name: "roomPrivate"
+     *        in: "body"
+     *        required: false
+     *        type: "boolean"
+     *        description: The room, its world or its universe is private
      *      - name: "openTo"
      *        in: "body"
      *        required: true
      *        type: "string"
-     *        description: The role keys that open the room, joined by commas; empty when it is not kept to roles
+     *        description: The role keys that open the room, joined by commas; "*" when it is private in a public
+     *          world and no role says who may be named it; empty otherwise
      *     responses:
      *       200:
      *         description: Will always return "ok".
@@ -570,7 +576,11 @@ export class AdminController extends BaseHttpController {
     setRoomRule(): void {
         this.app.post("/room/rule", [adminToken], async (req: Request, res: Response) => {
             debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
-            const body = validatePostQuery(req, res, z.object({ roomUrl: z.string().min(1), openTo: z.string() }));
+            const body = validatePostQuery(
+                req,
+                res,
+                z.object({ roomUrl: z.string().min(1), openTo: z.string(), roomPrivate: z.boolean().optional() })
+            );
 
             if (body === undefined) {
                 return;
@@ -586,7 +596,7 @@ export class AdminController extends BaseHttpController {
             const roomIds = new Set(rooms.map((room) => room.roomId).filter((roomId) => pathOf(roomId) === wanted));
             if (roomIds.size === 0) roomIds.add(body.roomUrl);
             const results = await Promise.allSettled(
-                [...roomIds].map((roomId) => socketManager.emitRoomRule(roomId, body.openTo))
+                [...roomIds].map((roomId) => socketManager.emitRoomRule(roomId, body.openTo, !!body.roomPrivate))
             );
             if (results.some((result) => result.status === "rejected")) {
                 res.status(503).send("Could not tell every back server");

@@ -452,9 +452,12 @@ export class FriendsPresence<S extends FriendsSocket> {
         ]);
     }
 
-    /** Display names of one room, from the cache or Orbit; null when unknown or the lookup failed. */
-    async placeOf(playUri: string): Promise<FriendPlace | null> {
-        return (await this.resolvePlaces([playUri])).get(playUri) ?? null;
+    /**
+     * Display names of one room as `viewerUuid` may be told them, from the cache or Orbit; null when unknown or the
+     * lookup failed.
+     */
+    async placeOf(playUri: string, viewerUuid?: string): Promise<FriendPlace | null> {
+        return (await this.resolvePlaces([playUri], viewerUuid)).get(playUri) ?? null;
     }
 
     /** The current presence of each friend, for the friends list of `viewerUuid`. */

@@ -147,7 +147,7 @@ export class SocketManager implements ZoneEventListener {
         statusOf: (userUuid) => this.friendsPresence.reachableStatusOf(userUuid),
         getRelationship: (userUuid, targetUuid) => friendsService.getRelationship(userUuid, targetUuid),
         getSettings: (userUuid) => friendsService.getSettings(userUuid),
-        lookupPlace: (playUri) => this.friendsPresence.placeOf(playUri),
+        lookupPlace: (playUri, viewerUuid) => this.friendsPresence.placeOf(playUri, viewerUuid),
     });
     private readonly friendActionLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
     private readonly friendSearchLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
@@ -360,7 +360,8 @@ export class SocketManager implements ZoneEventListener {
                             break;
                         }
                         case "roomRuleMessage": {
-                            this.applyRoomRule(client, message.message.roomRuleMessage.openTo);
+                            const { openTo, roomPrivate } = message.message.roomRuleMessage;
+                            this.applyRoomRule(client, openTo, roomPrivate);
                             // The room's rule is the pusher's own business
                             return;
                         }
@@ -1024,19 +1025,20 @@ export class SocketManager implements ZoneEventListener {
      * A room's "Who can enter" changed: its back server tells the pusher of everybody inside. `openTo` is the role
      * keys that open the room, joined by commas; empty when it is not kept to chosen roles.
      */
-    public async emitRoomRule(roomId: string, openTo: string): Promise<void> {
+    public async emitRoomRule(roomId: string, openTo: string, roomPrivate: boolean): Promise<void> {
         const backConnection = await apiClientRepository.getClient(roomId, GRPC_MAX_MESSAGE_SIZE);
         await new Promise<void>((resolve, reject) => {
-            backConnection.setRoomRule({ roomId, openTo }, (error: Error | null) =>
+            backConnection.setRoomRule({ roomId, openTo, roomPrivate }, (error: Error | null) =>
                 error !== null ? reject(error) : resolve()
             );
         });
     }
 
     /** From now on this person is shown to others as their room's new rule says. */
-    public applyRoomRule(client: Socket, openTo: string): void {
+    public applyRoomRule(client: Socket, openTo: string, roomPrivate: boolean): void {
         const socketData = client.getUserData();
         socketData.roomOpenTo = openTo;
+        socketData.roomPrivate = roomPrivate;
         this.friendsPresence.updateRoomRule(client);
         for (const spaceName of socketData.spaces) {
             try {

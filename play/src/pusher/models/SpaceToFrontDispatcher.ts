@@ -27,6 +27,8 @@ import type { RoomVerdicts } from "./RoomVerdicts";
 export const RULE_SETTLE_MS = 250;
 /** How long after Orbit failed to say whether a viewer may be told a room it is asked again. */
 export const ASK_AGAIN_MS = 30 * 1000;
+/** Each try after that waits twice as long. After these, only something new about the room has it asked again. */
+export const ASK_TRIES = 5;
 
 /** The person an event says it is for alone, when it says so (whoever said it). */
 function targetOf(event: NonNullable<PublicEvent["spaceEvent"]>["event"]): string | undefined {
@@ -94,6 +96,8 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
     private initDeferred = new Deferred<void>();
     // Room url => the people whose room was just told its rule
     private readonly toldRooms = new Map<string, Set<string>>();
+    // Viewer and room url => the people waiting for the next try
+    private readonly retries = new Map<string, Set<string>>();
 
     constructor(
         private readonly _space: Space,
@@ -262,26 +266,40 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
     }
 
     /** Somebody outside the room is shown it once Orbit says they may be told: a role may be newer than they are. */
-    private confirm(watcher: Socket, user: SpaceUser) {
+    private confirm(watcher: Socket, user: SpaceUser, tries = 0) {
         const viewer = watcher.getUserData();
         if (!this.filesPeopleByRoom || !user.roomOpenTo || isInRoom(viewer, user)) return;
         if (this.verdicts.known(viewer.userUuid, user.playUri) !== undefined) return;
-        this.askThenShow(watcher, user.spaceUserId, user.playUri, false);
+        this.askThenShow(watcher, user.spaceUserId, user.playUri, false, tries);
     }
 
     /** Asks Orbit, then shows them again: with `whatever`, also when the answer takes the name away. */
-    private askThenShow(watcher: Socket, spaceUserId: string, playUri: string, whatever: boolean) {
+    private askThenShow(watcher: Socket, spaceUserId: string, playUri: string, whatever: boolean, tries = 0) {
         void this.verdicts.ask(watcher.getUserData().userUuid, playUri).then((may) => {
             if (may || whatever) this.showAgain(watcher, spaceUserId);
-            if (may === undefined) this.askLater(watcher, spaceUserId);
+            if (may === undefined) this.askLater(watcher, spaceUserId, playUri, tries);
         });
     }
 
-    private askLater(watcher: Socket, spaceUserId: string) {
+    /** One next try for each viewer and room, however many people are in it. */
+    private askLater(watcher: Socket, spaceUserId: string, playUri: string, tries: number) {
+        const key = `${watcher.getUserData().spaceUserId} ${playUri}`;
+        const waiting = this.retries.get(key);
+        if (waiting) {
+            waiting.add(spaceUserId);
+            return;
+        }
+        if (tries >= ASK_TRIES) return;
+        const people = new Set([spaceUserId]);
+        this.retries.set(key, people);
         setTimeout(() => {
-            const user = this._space.users.get(spaceUserId);
-            if (user && this.stillWatching(watcher)) this.confirm(watcher, user);
-        }, ASK_AGAIN_MS);
+            this.retries.delete(key);
+            if (!this.stillWatching(watcher)) return;
+            for (const id of people) {
+                const user = this._space.users.get(id);
+                if (user) this.confirm(watcher, user, tries + 1);
+            }
+        }, ASK_AGAIN_MS * 2 ** tries);
     }
 
     private stillWatching(watcher: Socket): boolean {

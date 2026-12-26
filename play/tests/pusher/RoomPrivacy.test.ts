@@ -5,7 +5,12 @@ import { EventProcessor } from "../../src/pusher/models/EventProcessor";
 import { asSeenBy, mayBeAllowed } from "../../src/pusher/models/RoomPrivacy";
 import { RoomVerdicts } from "../../src/pusher/models/RoomVerdicts";
 import type { Space } from "../../src/pusher/models/Space";
-import { ASK_AGAIN_MS, RULE_SETTLE_MS, SpaceToFrontDispatcher } from "../../src/pusher/models/SpaceToFrontDispatcher";
+import {
+    ASK_AGAIN_MS,
+    ASK_TRIES,
+    RULE_SETTLE_MS,
+    SpaceToFrontDispatcher,
+} from "../../src/pusher/models/SpaceToFrontDispatcher";
 import type { Socket } from "../../src/pusher/services/SocketManager";
 
 const FINANCE = "https://play.test/@/acme/hq/finance";
@@ -301,5 +306,44 @@ describe("a room kept to chosen roles, in the world's people list", () => {
 
         await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS);
         expect(holder.told()).toEqual([hidden, "removeSpaceUserMessage", shown]);
+    });
+
+    it("keeps a room private in a public world from everybody outside whom Orbit has not said yes to", async () => {
+        const visitor = watcher("visitor", LOBBY, []);
+        const member = watcher("member", LOBBY, ["member"]);
+        const dispatcher = dispatcherFor(
+            { visitor: visitor.socket, member: member.socket },
+            orbit("u-member").verdicts
+        );
+        dispatcher.handleMessage(add({ ...amira, roomOpenTo: "*" }));
+        await settle();
+
+        expect(visitor.told()).toEqual([hidden]);
+        expect(member.told()).toEqual([hidden, "removeSpaceUserMessage", shown]);
+    });
+
+    it("waits longer after each failure, asks once for everybody in the room, and then stops", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const holder = watcher("holder", LOBBY, ["finance"]);
+        const verdicts = new RoomVerdicts();
+        const lookup = vi.fn(() => Promise.reject<boolean>(new Error("Orbit is down")));
+        verdicts.lookup = lookup;
+        const dispatcher = dispatcherFor({ holder: holder.socket }, verdicts);
+        dispatcher.handleMessage(add(amira));
+        dispatcher.handleMessage(add({ ...amira, spaceUserId: "3f2a9c41d07be5a8c1b2e4f6a9d0c7e1_15" }));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(lookup).toHaveBeenCalledTimes(1);
+
+        const nextTry = async (tries: number): Promise<void> => {
+            if (tries === ASK_TRIES) return;
+            await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS * 2 ** tries - 1);
+            expect(lookup).toHaveBeenCalledTimes(tries + 1);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(lookup).toHaveBeenCalledTimes(tries + 2);
+            return nextTry(tries + 1);
+        };
+        await nextTry(0);
+        await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS * 2 ** ASK_TRIES * 4);
+        expect(lookup).toHaveBeenCalledTimes(ASK_TRIES + 1);
     });
 });

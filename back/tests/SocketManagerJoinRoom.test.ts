@@ -98,8 +98,28 @@ describe("SocketManager and somebody on their way in", () => {
 
         expect(written).toHaveBeenCalledWith({
             $case: "roomRuleMessage",
-            roomRuleMessage: { openTo: "admin,finance" },
+            roomRuleMessage: { openTo: "admin,finance", roomPrivate: false },
         });
+    });
+
+    it.each<[string, string, boolean, boolean]>([
+        ["holds a room turned private", "", true, true],
+        ["holds no rule that lifts the one before, which may be older than their door's answer", "", false, false],
+    ])("%s", async (_name, openTo, roomPrivate, held) => {
+        const room = await createRoomWithWam();
+        vi.spyOn(socketManager, "getOrCreateRoom").mockResolvedValue(room);
+        const joinRoomMessage = createJoinRoomMessage("late", 100, 100);
+        await socketManager.tellRoomRule(joinRoomMessage.roomId, "admin");
+        await socketManager.tellRoomRule(joinRoomMessage.roomId, openTo, roomPrivate);
+
+        const user = await room.join(createMockUserSocket(), joinRoomMessage);
+        const join = vi.spyOn(room, "join").mockResolvedValue(user);
+        const written = vi.spyOn(user, "write");
+        await expect(socketManager.handleJoinRoom(createMockUserSocket(), joinRoomMessage)).rejects.toThrow();
+        join.mockRestore();
+
+        const rules = written.mock.calls.map(([message]) => message).filter((m) => m.$case === "roomRuleMessage");
+        expect(rules).toEqual(held ? [{ $case: "roomRuleMessage", roomRuleMessage: { openTo, roomPrivate } }] : []);
     });
 
     it("turns them away with the screen on the wire at once, not held until they are in", async () => {

@@ -507,7 +507,8 @@ const roomManager = {
         callback(null, {});
     },
     setRoomRule(call: ServerUnaryCall<RoomRuleRequest, Empty>, callback: sendUnaryData<Empty>): void {
-        socketManager.tellRoomRule(call.request.roomId, call.request.openTo).then(
+        const { roomId, openTo, roomPrivate } = call.request;
+        socketManager.tellRoomRule(roomId, openTo, roomPrivate).then(
             () => callback(null, {}),
             (e) => {
                 console.error(e);

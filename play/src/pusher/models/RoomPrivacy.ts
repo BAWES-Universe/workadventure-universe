@@ -27,6 +27,7 @@ export function isInRoom(viewer: RoomViewer, user: Placed): boolean {
 /**
  * Whether this viewer holds something that opens the room (a role, or one of the accounts listed with the roles). The
  * tags are as old as the viewer's connection, so they only say whom to hide it from at once while Orbit is asked.
+ * Orbit gives "*" for a room private in a public world: no tag holds it, so Orbit is asked about everybody outside.
  */
 export function mayBeAllowed(viewer: RoomViewer, user: Placed): boolean {
     if (!user.roomOpenTo) return false;

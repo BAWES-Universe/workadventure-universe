@@ -157,6 +157,11 @@ describe("turning people away from a room", () => {
         const response = await fetch(`${base}/room/rule`, { method: "POST", headers, body });
         expect(response.status).toBe(200);
         expect(emitRoomRule).toHaveBeenCalledTimes(1);
-        expect(emitRoomRule).toHaveBeenCalledWith("https://play.test/@/u/w/finance", "admin,finance");
+        expect(emitRoomRule).toHaveBeenCalledWith("https://play.test/@/u/w/finance", "admin,finance", false);
+
+        emitRoomRule.mockClear();
+        const closed = JSON.stringify({ roomUrl: "https://play.test/@/u/w/finance", openTo: "", roomPrivate: true });
+        await fetch(`${base}/room/rule`, { method: "POST", headers, body: closed });
+        expect(emitRoomRule).toHaveBeenCalledWith("https://play.test/@/u/w/finance", "", true);
     });
 });
