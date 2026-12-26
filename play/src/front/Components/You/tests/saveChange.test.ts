@@ -97,7 +97,7 @@ describe("saving a change made in the room", () => {
 
         expect(mocks.setPlayerName).toHaveBeenCalledWith("Sara");
         expect(mocks.setName).toHaveBeenCalledWith("Sara", true);
-        expect(mocks.setCharacterTextureIds).toHaveBeenCalledWith(["body1"]);
+        expect(mocks.setCharacterTextureIds).toHaveBeenCalledWith(["body1"], true);
         // The account has the companion: the device keeps no copy for whoever uses it next
         expect(mocks.keepCompanion).not.toHaveBeenCalled();
         expect(mocks.setCompanionTextureId).toHaveBeenCalledWith("dog1");
@@ -127,6 +127,24 @@ describe("saving a change made in the room", () => {
         });
         expect(await changeCompanion("dog1")).toBe("saved");
         expect(mocks.applyOwnAppearance).toHaveBeenCalledWith({ companionTextureId: "dog1" }, shown, false);
+    });
+
+    it("keeps no avatar on the device when you signed out before the room answered", async () => {
+        const signOut = () => mocks.storedTokenIsAccounts.mockReturnValue(false);
+        mocks.changeAppearance.mockImplementation(() => {
+            signOut();
+            return Promise.resolve(shown);
+        });
+        expect(await changeAvatar(["body1"])).toBe("saved");
+        expect(mocks.applyOwnAppearance).toHaveBeenCalledWith({ characterTextureIds: ["body1"] }, shown, false);
+
+        mocks.storedTokenIsAccounts.mockReturnValue(true);
+        mocks.changeAppearance.mockImplementation(() => {
+            signOut();
+            return Promise.reject(new Error("connection lost"));
+        });
+        expect(await changeAvatar(["body1"])).toBe("notShown");
+        expect(mocks.setCharacterTextureIds).toHaveBeenCalledWith(["body1"], false);
     });
 
     it("tells a guest nothing changed when the room could not be told: they have nothing saved", async () => {

@@ -137,11 +137,11 @@ export class GameManager {
         this.visitCardUrl = visitCardUrl;
     }
 
-    public setCharacterTextureIds(textureIds: string[]): void {
+    public setCharacterTextureIds(textureIds: string[], keepOnDevice = true): void {
         this.characterTextureIds = textureIds;
         // Only save the textures if the user is not logged in
         // If the user is logged in, the textures will be fetched from the server. No need to save them locally.
-        if (!localUserStore.isLogged() || !hasCapability("api/save-textures")) {
+        if (keepOnDevice && (!localUserStore.isLogged() || !hasCapability("api/save-textures"))) {
             localUserStore.setCharacterTextures(textureIds);
         }
     }

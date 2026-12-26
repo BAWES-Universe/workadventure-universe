@@ -1807,7 +1807,7 @@ export class GameScene extends DirtyScene {
             if (keepOnDevice) localUserStore.setName(shown.name, localUserStore.isLogged());
         }
         if (change.characterTextureIds) {
-            gameManager.setCharacterTextureIds(change.characterTextureIds);
+            gameManager.setCharacterTextureIds(change.characterTextureIds, keepOnDevice);
             this.CurrentPlayer.changeTextures(
                 lazyLoadPlayerCharacterTextures(this.superLoad, shown.characterTextures)
             ).catch((error) => reportWokaLoadFailure("character", error, {}));

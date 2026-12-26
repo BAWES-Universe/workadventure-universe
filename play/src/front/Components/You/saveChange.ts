@@ -61,11 +61,12 @@ function hasAccountToSaveTo(): boolean {
 }
 
 export async function changeAvatar(textureIds: string[]): Promise<ChangeOutcome> {
+    const stillTheirs = samePersonAsNow();
     const saved = await connectionManager.saveTextures(textureIds);
     if (saved !== "saved") return saved;
-    if (await show({ characterTextureIds: textureIds })) return "saved";
+    if (await show({ characterTextureIds: textureIds }, stillTheirs)) return "saved";
     if (!hasAccountToSaveTo()) return "failed";
-    gameManager.setCharacterTextureIds(textureIds);
+    gameManager.setCharacterTextureIds(textureIds, stillTheirs());
     return "notShown";
 }
 
