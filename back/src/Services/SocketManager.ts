@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import type {
+    ErrorScreenMessage,
     ZoneMessage,
     AskPositionMessage,
     BanUserMessage,
@@ -1125,7 +1126,20 @@ export class SocketManager {
         }
     }
 
-    public async banUser(roomId: string, recipientUuid: string, message: string): Promise<void> {
+    /** A room's "Who can enter" changed: the pusher of everybody inside is told, and shows them to others by it. */
+    public async tellRoomRule(roomId: string, openTo: string): Promise<void> {
+        const room = await this.roomsPromises.get(roomId);
+        for (const user of room?.getUsers().values() ?? []) {
+            user.write({ $case: "roomRuleMessage", roomRuleMessage: { openTo } });
+        }
+    }
+
+    public async banUser(
+        roomId: string,
+        recipientUuid: string,
+        message: string,
+        errorScreen?: ErrorScreenMessage
+    ): Promise<void> {
         const room = await this.roomsPromises.get(roomId);
         if (!room) {
             console.error(
@@ -1143,6 +1157,10 @@ export class SocketManager {
 
         const recipients = room.getUsersByUuid(recipientUuid);
         if (recipients.size === 0) {
+            // Turning away names whoever may not be there, a Brick that is already gone included: nothing to report
+            if (errorScreen) {
+                return;
+            }
             console.error(
                 "In banUser, could not find user with id '" +
                     recipientUuid +
@@ -1160,14 +1178,12 @@ export class SocketManager {
             // Let's leave the room now.
             room.leave(recipient);
 
-            // Let's close the connection when the user is banned.
-            recipient.write({
-                $case: "banUserMessage",
-                banUserMessage: {
-                    message,
-                    type: "banned",
-                },
-            });
+            // Let's close the connection when the user is banned, or turned away from a room closed to them.
+            recipient.write(
+                errorScreen
+                    ? { $case: "errorScreenMessage", errorScreenMessage: errorScreen }
+                    : { $case: "banUserMessage", banUserMessage: { message, type: "banned" } }
+            );
             recipient.socket.end();
         }
     }

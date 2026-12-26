@@ -149,6 +149,7 @@ export class RoomConnection implements RoomConnection {
     private static websocketFactory: null | ((url: string, protocols?: string[]) => any) = null; // eslint-disable-line @typescript-eslint/no-explicit-any
     public readonly socket: WebSocket;
     private userId: number | null = null;
+    private spaceUserId = "";
     private _closed = false;
     private tags: string[] = [];
     private permissions = 0;
@@ -570,6 +571,7 @@ export class RoomConnection implements RoomConnection {
                         }
 
                         this.userId = roomJoinedMessage.currentUserId;
+                        this.spaceUserId = roomJoinedMessage.spaceUserId;
                         this.tags = roomJoinedMessage.tag;
                         this.permissions = permissionsFrom(roomJoinedMessage.permissions, this.tags);
                         worldRolesStore.set(roomJoinedMessage.roleCatalogue?.roles);
@@ -756,6 +758,10 @@ export class RoomConnection implements RoomConnection {
                     }
                     case "externalModuleMessage": {
                         this._externalModuleMessage.next(message.externalModuleMessage);
+                        break;
+                    }
+                    case "roomRuleMessage": {
+                        // For the pusher, which does not pass it on
                         break;
                     }
                     default: {
@@ -999,7 +1005,7 @@ export class RoomConnection implements RoomConnection {
     }
 
     public getSpaceUserId(): string {
-        return this.roomUrl + "_" + this.getUserId();
+        return this.spaceUserId;
     }
 
     emitActionableEvent(itemId: number, event: string, state: unknown, parameters: unknown): void {

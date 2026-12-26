@@ -123,6 +123,24 @@ describe("UserProviderMerger", () => {
     });
 });
 
+describe("UserProviderMerger rooms kept from you", () => {
+    it("keeps somebody in one in Universe when their chat account is merged in", () => {
+        const provider = (users: PartialChatUser[]): UserProviderInterface => ({
+            users: writable(users),
+            allUsers: readable([]),
+            setFilter: () => Promise.resolve(),
+        });
+        const merger = new UserProviderMerger([
+            provider([{ chatId: "1", username: "Amira", roomName: "Private room", playUri: "" }]),
+            provider([{ chatId: "1", username: "Amira" }]),
+        ]);
+        const byRoom = get(merger.usersByRoomStore);
+
+        expect(byRoom.get("")?.roomName).toBe("Private room");
+        expect(byRoom.get(undefined)).toBeUndefined();
+    });
+});
+
 describe("UserProviderMerger roles", () => {
     const provider = (users: PartialChatUser[]): UserProviderInterface => ({
         users: writable(users),

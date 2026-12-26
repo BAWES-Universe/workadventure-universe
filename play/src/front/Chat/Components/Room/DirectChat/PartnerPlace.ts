@@ -75,7 +75,7 @@ export function partnerActions(place: PartnerPlace, canReach: boolean): { walkTo
 
 /**
  * Of someone's avatars (one per tab or device), the one on your map if there is one, else the first one in Universe.
- * Entries without a map are chat accounts, not avatars.
+ * Entries without a map are chat accounts, not avatars; an empty one is a room kept from you.
  */
 export function findInUniverse(
     map: ReadonlyMap<string | undefined, { roomName: string | undefined; users: readonly ChatUser[] }>,
@@ -84,12 +84,13 @@ export function findInUniverse(
 ) {
     let found: { user: ChatUser; roomName: string | undefined } | undefined;
     for (const [playUri, { roomName, users }] of map) {
-        if (!playUri) continue;
+        if (playUri === undefined) continue;
         const user = users.find((candidate) => candidate.chatId === chatId);
         if (!user) continue;
         const entry = { user: { ...user, playUri: user.playUri ?? playUri }, roomName: roomName ?? user.roomName };
         if (playUri === currentRoomUrl) return entry;
-        found ??= entry;
+        // One whose room you can go to comes before one in a room kept from you
+        if (!found || (!found.user.playUri && playUri)) found = entry;
     }
     return found;
 }

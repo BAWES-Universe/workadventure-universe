@@ -21,7 +21,15 @@ export interface RoomMetadata {
     worldName: string;
     roomName: string;
     universeColour?: string;
+    /** Open to chosen roles only: who is in it, and the way to it, are not posted. */
+    restricted?: boolean;
 }
+
+/**
+ * Stands in when Orbit gave no names for a room, a 404 included: nothing is known about it, so it is treated as one
+ * kept to chosen roles, with no names to show.
+ */
+export const UNAVAILABLE_ROOM: RoomMetadata = { universeName: "", worldName: "", roomName: "", restricted: true };
 
 export interface UserCacheEntry {
     name: string;

@@ -163,6 +163,9 @@ export const isFetchMemberDataByUuidSuccessResponse = z.object({
     chatID: extendApi(z.string().optional(), {
         description: "ChatId of user",
     }),
+    roomOpenTo: extendApi(z.string().optional(), {
+        description: "In a room open to chosen roles only, the role keys that open it, joined by commas",
+    }),
 });
 
 export const isFetchWorldChatMembers = z.object({
