@@ -86,6 +86,19 @@
 
     // The words being edited on an "Ask to meet" card; undefined while they are not
     let draft: string | undefined;
+    // The server counts code points (an emoji is one); a textarea's own limit counts an emoji as two. Words past
+    // the limit are not taken, and nothing already written is cut
+    function typeDraft(event: Event) {
+        const box = event.currentTarget as HTMLTextAreaElement;
+        const typed = box.value;
+        if ([...typed.replace(/\s+/g, " ").trim()].length <= HELLO_MAX) {
+            draft = typed;
+            return;
+        }
+        const caret = Math.max(0, box.selectionStart - (typed.length - (draft ?? "").length));
+        box.value = draft ?? "";
+        box.setSelectionRange(caret, caret);
+    }
     function saveDraft() {
         const meet = shown.meet;
         const hello = draft?.replace(/\s+/g, " ").trim();
@@ -255,10 +268,10 @@
                 class="ask-edit"
                 dir="auto"
                 rows="4"
-                maxlength={HELLO_MAX}
                 aria-label={$LL.chat.meet.noteLabel({ name: shown.meet.name })}
                 data-testid="botAskMeetDraft"
-                bind:value={draft}
+                value={draft}
+                on:input={typeDraft}
             />
             <div class="ask-options">
                 <button

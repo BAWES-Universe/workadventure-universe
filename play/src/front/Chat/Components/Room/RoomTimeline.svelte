@@ -1897,6 +1897,7 @@
                             {#if entry.message.people?.length && matrixRoom}
                                 <BrickPeople
                                     people={entry.message.people}
+                                    deleted={entry.message.isDeleted}
                                     onAsk={askToMeet}
                                     onMessage={messageFriend}
                                     onAccept={acceptMeet}

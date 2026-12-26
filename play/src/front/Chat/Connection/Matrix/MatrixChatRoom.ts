@@ -1083,7 +1083,8 @@ export class MatrixChatRoom
      * says who is meant (and their own note), so the Brick shows the send card for exactly that.
      */
     async sendMeet(message: string, tap: MeetTap): Promise<void> {
-        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
+        // A send that fails leaves no hidden copy behind, so Save and "Ask to meet" can be tried again
+        await this.sendOrDrop({
             body: message,
             msgtype: MsgType.Text,
             formatted_body: message,

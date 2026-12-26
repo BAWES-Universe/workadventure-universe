@@ -18,6 +18,8 @@
     let blocked: string | undefined;
     // Why the last tap did not go through, in the words the People list uses
     let problem: string | undefined;
+    // Said yes, and the chat could not be opened yet: who to open it with
+    let unopened: string | undefined;
     // Answered here and not yet gone from the list, which reloads a moment later. By the request, not the person:
     // someone who asks again later is shown again
     let answered = new Set<string>();
@@ -53,20 +55,38 @@
             });
     }
 
+    async function openChat(uuid: string) {
+        unopened = undefined;
+        const opened = await openChatWithFriend(uuid).catch((error) => {
+            console.error("Could not open the chat", error);
+            return false;
+        });
+        if (!opened) unopened = uuid;
+    }
+
     async function answer(key: string, uuid: string, name: string, action: "accept" | "ignore" | "block") {
         if (!(await runFriendAction(uuid, name, action))) {
-            problem = get(friendNoticeStore);
+            // Only under the request it was for: the list may have moved on to someone else meanwhile
+            if (request && keyOf(request) === key) problem = get(friendNoticeStore);
             return;
         }
         answered = new Set(answered).add(key);
         if (action === "block") blocked = name;
-        if (action === "accept") await openChatWithFriend(uuid);
+        if (action === "accept") await openChat(uuid);
     }
 </script>
 
 {#if blocked}
     <p class="small mx-4 mb-2 text-center" dir="auto" data-testid="meetBlocked">
         {$LL.chat.meet.blocked({ name: blocked })}
+    </p>
+{/if}
+{#if unopened}
+    <p class="small mx-4 mb-2 text-center" data-testid="meetOpenChat">
+        {$LL.chat.meet.friendsNow()}
+        <button type="button" class="quiet" on:click={() => unopened && openChat(unopened)}
+            >{$LL.chat.meet.openChat()}</button
+        >
     </p>
 {/if}
 {#if request}

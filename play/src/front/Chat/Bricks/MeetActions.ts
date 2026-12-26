@@ -9,10 +9,15 @@ export function friendOf(state: FriendsState, uuid: string) {
     return state.status === "signedOut" ? undefined : state.list?.friends.find((friend) => friend.uuid === uuid);
 }
 
-/** Opens the chat with a friend. Right after "Say yes" the list may still be loading, so it waits for them a moment. */
-export async function openChatWithFriend(uuid: string): Promise<void> {
+/**
+ * Opens the chat with a friend. Right after "Say yes" the list may still be loading, so it waits for them a moment.
+ * False when the list still doesn't show them: the caller keeps a way to try again.
+ */
+export async function openChatWithFriend(uuid: string): Promise<boolean> {
     let chatId = friendOf(get(friendsStore), uuid)?.chatId;
     if (!chatId) {
+        // A list that failed to load is asked for again now, not at its next retry
+        friendsStore.refresh();
         chatId = await new Promise<string | undefined>((resolve) => {
             // The store answers while it is being subscribed to, before `stop` exists: it is stopped a tick later
             const settle = (found: string | undefined) => {
@@ -27,5 +32,7 @@ export async function openChatWithFriend(uuid: string): Promise<void> {
             });
         });
     }
-    if (chatId) await openDirectChatRoom(chatId);
+    if (!chatId) return false;
+    await openDirectChatRoom(chatId);
+    return true;
 }

@@ -1,9 +1,10 @@
 <script lang="ts">
     import { onDestroy } from "svelte";
+    import { readable, type Readable } from "svelte/store";
     import LL from "../../../i18n/i18n-svelte";
     import FriendAvatar from "../Components/UserList/FriendAvatar.svelte";
     import { createLayerPictures } from "../Components/UserList/LayerPictures";
-    import { relationshipsStore } from "../Stores/FriendsStore";
+    import { friendsStore, relationshipsStore } from "../Stores/FriendsStore";
     import type { PersonProfile } from "./Meet";
 
     /**
@@ -11,6 +12,8 @@
      * two stand is read live where the friends list knows it, so an old card never offers what is already done.
      */
     export let people: PersonProfile[];
+    /** The answer these cards sit under was deleted: they go with it. */
+    export let deleted: Readable<boolean> = readable(false);
     /** "Ask to meet": sends the person's own words. */
     export let onAsk: (person: PersonProfile) => Promise<unknown>;
     export let onMessage: (person: PersonProfile) => void;
@@ -25,6 +28,10 @@
     onDestroy(() => timers.forEach(clearTimeout));
     let accepting = new Set<string>();
     let problems = new Map<string, string>();
+
+    // Once the list is here, someone missing from it is no longer what the card said (cancelled, removed).
+    // A request of theirs answered "Not now" is the exception: no list shows it.
+    $: listed = $friendsStore.status !== "signedOut" && !!$friendsStore.list;
 
     async function accept(person: PersonProfile) {
         accepting = new Set(accepting).add(person.uuid);
@@ -56,9 +63,11 @@
     }
 </script>
 
-<div class="people" data-testid="brickPeople">
-    {#each people as person (person.uuid)}
-        {@const relationship = $relationshipsStore.get(person.uuid) ?? person.relationship}
+<div class="people" data-testid="brickPeople" hidden={$deleted}>
+    {#each $deleted ? [] : people as person (person.uuid)}
+        {@const relationship =
+            $relationshipsStore.get(person.uuid) ??
+            (listed && person.relationship !== "request_received" ? "none" : person.relationship)}
         <article class="person" data-testid={`brickPerson-${person.name}`}>
             <header class="head">
                 <FriendAvatar size="face" picture={pictureOf({ uuid: person.uuid, characterTextures: person.look })} />
@@ -72,7 +81,7 @@
             {#if person.bio}<p class="bio" dir="auto">{person.bio}</p>{/if}
             {#if person.links.length > 0}
                 <div class="chips">
-                    {#each person.links as link (link.url)}
+                    {#each person.links as link, at (at)}
                         <a class="chip" href={link.url} target="_blank" rel="noopener noreferrer" dir="auto"
                             >{link.label}</a
                         >
@@ -82,7 +91,7 @@
             {#if person.places.length > 0}
                 <div class="chips">
                     <span class="small">{$LL.chat.meet.beenTo()}</span>
-                    {#each person.places as place (place)}
+                    {#each person.places as place, at (at)}
                         <span class="chip" dir="auto">{place}</span>
                     {/each}
                 </div>
@@ -108,7 +117,7 @@
                     data-testid="brickPersonSayYes"
                     on:click={() => accept(person)}>{$LL.chat.meet.sayYes()}</button
                 >
-            {:else if relationship === "none" && person.canAsk}
+            {:else if relationship === "none" && (person.canAsk || person.relationship !== "none")}
                 <button
                     type="button"
                     class="act u-cta"
@@ -125,6 +134,9 @@
 
 <style>
     /* Under the answer, in line with its words */
+    .people[hidden] {
+        display: none;
+    }
     .people {
         display: flex;
         flex-direction: column;

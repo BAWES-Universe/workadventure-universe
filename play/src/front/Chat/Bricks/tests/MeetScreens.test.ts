@@ -11,7 +11,7 @@ vi.hoisted(() => {
 });
 const game = vi.hoisted(() => ({
     runFriendAction: vi.fn<(uuid: string, name: string, action: string) => Promise<boolean>>(),
-    openChatWithFriend: vi.fn<(uuid: string) => Promise<void>>(),
+    openChatWithFriend: vi.fn<(uuid: string) => Promise<boolean>>(),
     getProfileCard: vi.fn<(uuid: string) => Promise<unknown>>(),
     notice: "Too many tries just now. Wait a moment.",
     openBrickChat: vi.fn<(brickId: string) => Promise<unknown>>(),
@@ -52,7 +52,7 @@ vi.mock("../MyBricksStore", async () => {
     return { myBricksStore: store.readable([{ id: "mine", name: "Brick", isDefault: true }]) };
 });
 
-import { get } from "svelte/store";
+import { get, writable } from "svelte/store";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import { friendsStore } from "../../Stores/FriendsStore";
@@ -103,7 +103,7 @@ beforeAll(() => {
 beforeEach(() => {
     vi.clearAllMocks();
     game.runFriendAction.mockResolvedValue(true);
-    game.openChatWithFriend.mockResolvedValue(undefined);
+    game.openChatWithFriend.mockResolvedValue(true);
     game.getProfileCard.mockResolvedValue({ bio: "I build café rooms.", links: [], stamps: [] });
     game.openBrickChat.mockResolvedValue(undefined);
     friends.set({ status: "signedOut" });
@@ -178,6 +178,37 @@ const sendCard = (over: Partial<BotAsk> = {}): BotAsk => ({
     ...over,
 });
 
+describe("a profile card that is older than the friends list", () => {
+    const show1 = (over: Partial<PersonProfile>, extra: Record<string, unknown> = {}) =>
+        show(BrickPeople, { people: [lina(over)], onAsk: vi.fn(), onMessage: vi.fn(), onAccept: vi.fn(), ...extra });
+
+    it("offers to ask again once a request or a friendship is gone from the list", async () => {
+        const target = show1({ relationship: "request_sent", canAsk: false });
+        expect(target.textContent).toContain("Request sent");
+        friends.set({ status: "ready", list: { friends: [], incoming: [], outgoing: [], blocked: [] } });
+        await tick();
+        expect(target.textContent).not.toContain("Request sent");
+        expect(by("brickPersonAsk")).not.toBeNull();
+    });
+
+    it('keeps "Say yes" for a request no list shows any more', async () => {
+        show1({ relationship: "request_received", canAsk: false });
+        friends.set({ status: "ready", list: { friends: [], incoming: [], outgoing: [], blocked: [] } });
+        await tick();
+        expect(by("brickPersonSayYes")).not.toBeNull();
+    });
+
+    it("draws repeated places and links, and goes when its answer is deleted", async () => {
+        const deleted = writable(false);
+        const link = { label: "Site", url: "https://lina.example" };
+        const target = show1({ places: ["Lobby", "Lobby"], links: [link, link] }, { deleted });
+        expect(target.querySelectorAll("a.chip")).toHaveLength(2);
+        deleted.set(true);
+        await tick();
+        expect(by("brickPersonAsk")).toBeNull();
+    });
+});
+
 describe("the send card", () => {
     it("offers Send, Edit and Don't send, and sends edited words as a new card, never itself", async () => {
         const onTap = vi.fn(() => Promise.resolve(true));
@@ -199,6 +230,23 @@ describe("the send card", () => {
         await settle();
         expect(onEditMeet).toHaveBeenCalledWith({ uuid: "uuid-lina", name: "Lina", hello: "Hi Lina, it's Adam." });
         expect(onTap).not.toHaveBeenCalled();
+    });
+
+    it("counts an emoji as one character, and takes nothing past the limit", async () => {
+        const onEditMeet = vi.fn(() => Promise.resolve(true));
+        show(BotAskCard, { ask: sendCard(), botName: "Brick", now: NOW, onTap: vi.fn(), onEditMeet });
+        by("botAskMeetEdit")?.click();
+        await tick();
+        const draft = by("botAskMeetDraft") as HTMLTextAreaElement;
+        const full = "x".repeat(299) + "\u{1F600}";
+        draft.value = full;
+        draft.dispatchEvent(new Event("input"));
+        await tick();
+        expect(draft.value).toBe(full);
+        draft.value = `${full}y`;
+        draft.dispatchEvent(new Event("input"));
+        await tick();
+        expect(draft.value).toBe(full);
     });
 
     it("lets the person save again when no new card follows", async () => {
@@ -273,6 +321,33 @@ describe("what the asked person sees", () => {
         await settle();
         expect(target.textContent).toContain("Adam would like to meet you");
         clock.mockRestore();
+    });
+
+    it("keeps a way into the chat when it could not be opened right after Say yes", async () => {
+        friends.set(listWith([adam]));
+        game.openChatWithFriend.mockResolvedValueOnce(false);
+        show(MeetRequests, {});
+        by("meetSayYes")?.click();
+        await settle();
+        expect(by("meetOpenChat")?.textContent).toContain("You are friends now.");
+        by("meetOpenChat")?.querySelector("button")?.click();
+        await settle();
+        expect(game.openChatWithFriend).toHaveBeenCalledTimes(2);
+        expect(by("meetOpenChat")).toBeNull();
+    });
+
+    it("never shows one person's refusal under the next person's request", async () => {
+        const sara = { ...adam, uuid: "uuid-sara", name: "Sara" };
+        friends.set(listWith([adam]));
+        show(MeetRequests, {});
+        game.runFriendAction.mockImplementationOnce(() => {
+            friends.set(listWith([sara]));
+            return Promise.resolve(false);
+        });
+        by("meetSayYes")?.click();
+        await settle();
+        expect(by("meetRequest")?.textContent).toContain("Sara would like to meet you");
+        expect(by("meetProblem")).toBeNull();
     });
 
     it("shows their words, and nothing opens until Say yes", async () => {
