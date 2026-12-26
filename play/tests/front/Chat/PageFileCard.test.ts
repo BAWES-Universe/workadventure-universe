@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import type * as SvelteRuntime from "svelte";
-import { readable } from "svelte/store";
+import { readable, type Writable } from "svelte/store";
 
 // Vitest's Node conditions select Svelte's SSR no-op lifecycle; use the browser ones the compiled component runs on.
 vi.mock("svelte", async (importOriginal) => {
@@ -32,6 +32,7 @@ vi.mock("../../../src/i18n/i18n-svelte", () => {
     return { default: readable(deep()) };
 });
 
+import { openFileViewerKeys as viewerKeys } from "../../../src/front/FileViewer/openFileViewer";
 import PageFileCard from "../../../src/front/Chat/Components/Room/Message/PageFileCard.svelte";
 import {
     MESSAGE_SENDER_CONTEXT,
@@ -233,6 +234,36 @@ describe("when a web page file in the chat waits instead", () => {
             })
         );
         expect(frames()).toBe(0);
+    });
+
+    it("keeps a held-back Brick's page open as one window when the file is downloaded meanwhile", async () => {
+        answer("<title>Tour</title><p>big</p>");
+        const card: PageFileCard = new PageFileCard({
+            target,
+            context: new Map([
+                [MESSAGE_SENDER_CONTEXT, { name: "Nour", isMine: false, uuid: "sara", brickDirect: true }],
+            ]),
+            props: {
+                url: undefined,
+                name: "tour.html",
+                deferred: { size: 24 * 1048576, address: "later-file:$tour", load: vi.fn() },
+            },
+        });
+        cards.push(card);
+        await tick();
+        find("brickPageOpen")?.click();
+        (viewerKeys as Writable<Set<string>>).set(new Set(["chat:later-file:$tour"]));
+
+        card.$set({ url: "https://files.test/tour.html" });
+        await tick();
+
+        expect(find("brickPageOpen")?.classList.contains("open")).toBe(true);
+        find("brickPageOpen")?.click();
+        expect(vi.mocked(actions.openChatFileInViewer).mock.calls.map(([file]) => file.url)).toEqual([
+            "later-file:$tour",
+            "later-file:$tour",
+        ]);
+        (viewerKeys as Writable<Set<string>>).set(new Set());
     });
 
     it("does not download a Brick's held-back page before the tap", async () => {
