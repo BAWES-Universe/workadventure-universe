@@ -1207,7 +1207,11 @@ export class AIService {
             // Orbit always says; if it ever didn't, the safe reading is that the person typed the address
             // The number of the Brick's choice that Orbit served this for. Not kept when the answer is for someone else: a reply
             // served to them (on a model a lend may have narrowed) says nothing about the Brick's own choice
-            config.ownKey = { addressTyped: answer.keyAddressTyped !== false, ...(typeof answer.assignment === 'number' && !answer.forOthers ? { assignment: answer.assignment } : {}) };
+            config.ownKey = {
+                addressTyped: answer.keyAddressTyped !== false,
+                ...(typeof answer.assignment === 'number' && !answer.forOthers ? { assignment: answer.assignment } : {}),
+                ...(shortText(answer.keyVersion, 64) ? { keyVersion: answer.keyVersion } : {}),
+            };
         }
         const keyOwnerId = answer.source === 'own-key' && answer.keyOwnerId ? { keyOwnerId: answer.keyOwnerId } : {};
         return { resting: false, config, source: answer.source, ...keyOwnerId, ...(answer.forOthers ? { forOthers: true } : {}), vision: this.visionFromAnswer(answer.vision) };
@@ -4055,7 +4059,7 @@ ${toolsOffClosing()}`;
                 }
 
                 // A reply through a person's own key: tell Orbit how it went (a cancelled one says nothing either way).
-                // 401 and 403 mean the provider rejected the key, which marks it Down at once.
+                // 401 and 403 are sent as `rejected`. Orbit marks the key Down on a 401, and checks it first after a 403.
                 const status = errorStatus ?? followUpErrorStatus;
                 // Turned down for asking too often while the length guard asked again: that was us, not the key
                 const rateLimitedByGuard = askedAgainForLength && status === 429;
@@ -4072,6 +4076,9 @@ ${toolsOffClosing()}`;
                         ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
                         ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
                         ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
+                        // Health is kept for each model of a key, so every reply names the one it went out on, and which version of the key
+                        ...(shortText(config.providerId, 100) && shortText(config.model, 255) ? { sentModel: config.model } : {}),
+                        ...(config.ownKey?.keyVersion ? { keyVersion: config.ownKey.keyVersion } : {}),
                     };
                     this.adminApiService
                         .reportAiHealth(botId, { ...(failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true }), ...sentOn })
@@ -5464,16 +5471,22 @@ ${toolsOffClosing()}`;
         tools: any[];
         maxSteps: number;
         signal?: AbortSignal;
-        /** Given the route that serves these calls, when it can be named: a work card records it before the first model call. */
-        permit: (route?: WorkTurn['route']) => Promise<boolean>;
-        runTool: (name: string, args: Record<string, unknown>) => Promise<string>;
+        /**
+         * `paidBy` says Universe AI pays for the model reached, so Orbit can check the usage of a run it did not check for that. `route` is
+         * the route that serves these calls, when it can be named: a work card records it before the first model call.
+         */
+        permit: (paidBy?: 'universe', route?: WorkTurn['route']) => Promise<boolean>;
+        runTool: (name: string, args: Record<string, unknown>, last?: boolean) => Promise<string>;
         final: string;
         usage: { runId: string; attempt: number; userId?: string };
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
-        const resolved = await this.resolveProvider(opts.providerId, opts.botId);
+        // Asked as the owner, as their own reply is: a Brick that is out visiting is otherwise asked about for nobody, and would be served
+        // Universe AI for a check on its owner's own key
+        const resolved = await this.resolveProvider(opts.providerId, opts.botId, opts.usage.userId ? { asker: opts.usage.userId } : undefined);
         if (resolved.resting) return { ended: 'resting' };
         const config = resolved.config;
         const route = workRouteOf(resolved as Extract<ResolvedProvider, { resting: false }>);
+        const paidBy = 'source' in resolved && resolved.source === 'own-key' ? undefined : ('universe' as const);
         // The rounds of a run keep the room a chat reply's steps have ("Room for tool results in one reply"): older results are set aside
         // to a line and what still passes the room together is cut from the newest answer, saying so, so eight rounds of long answers never outgrow the model's context
         const room = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars, true);
@@ -5483,7 +5496,7 @@ ${toolsOffClosing()}`;
         let nudged = false;
         for (let round = 1; round <= opts.maxSteps; round++) {
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
-            if (!(await opts.permit(route))) return { ended: 'not_permitted' };
+            if (!(await opts.permit(paidBy, route))) return { ended: 'not_permitted' };
             // One ledger for each call: each is a usage row of its own
             const ledger = new UsageLedger();
             const startedAt = Date.now();
@@ -5555,11 +5568,11 @@ ${toolsOffClosing()}`;
             const results: { id: string; name: string; text: string }[] = [];
             let finished = false;
             for (const call of pending) {
-                if (!(await opts.permit(route))) return { ended: 'not_permitted' };
+                if (!(await opts.permit(paidBy, route))) return { ended: 'not_permitted' };
                 const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
-                    text = await opts.runTool(call.name, args);
+                    text = await opts.runTool(call.name, args, round >= opts.maxSteps);
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
                     console.warn(`[AIService] A step of a goal or task failed (${call.name}):`, error instanceof Error ? error.message : error);
@@ -6250,7 +6263,7 @@ ${toolsOffClosing()}`;
         if (validToolCalls.length !== toolCalls.length) {
             const invalidCalls = toolCalls.filter(tc => !tc || !tc.name || tc.name.trim() === '');
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                console.warn(`[AIService] Filtered out ${invalidCalls.length} invalid tool calls:`, invalidCalls);
+                console.warn(`[AIService] Filtered out ${invalidCalls.length} invalid tool calls`);
             }
         }
         
@@ -6901,7 +6914,7 @@ ${toolsOffClosing()}`;
                         } else {
                             // Log unknown tool for debugging
                             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                                console.warn(`[AIService] Unknown tool called: ${toolCall.name || '(empty)'}`, toolCall);
+                                console.warn(`[AIService] Unknown tool called: ${toolCall.name || '(empty)'}`);
                             }
                             result = { error: `Unknown tool: ${toolCall.name || '(empty name)'}` };
                         }
@@ -8379,8 +8392,8 @@ ${toolsOffClosing()}`;
                 }
 
                 if (!uploadResponse.ok) {
-                    const errorText = await uploadResponse.text();
-                    console.warn(`[AIService] MCP resource blob upload failed (${uploadResponse.status}): ${errorText}`);
+                    void uploadResponse.body?.cancel().catch(() => undefined);
+                    console.warn(`[AIService] MCP resource blob upload failed (${uploadResponse.status})`);
                     // Keep the original item on failure — better than silently dropping
                     processed.push(item);
                     continue;

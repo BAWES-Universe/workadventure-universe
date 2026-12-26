@@ -65,7 +65,7 @@ it('wakes the named responder on a claimed card when neither chat is open', asyn
         },
         async () => card.state === 'claimed'
     );
-    expect(resolveProvider).toHaveBeenCalledWith('build-route', 'build');
+    expect(resolveProvider).toHaveBeenCalledWith('build-route', 'build', { asker: 'owner-fig' });
     expect(prompts).toEqual(['build-route', expect.stringContaining('Check Settings only.')]);
     expect(result).toMatchObject({ kind: 'result', result: { kind: 'tell', message: 'Settings checked.' } });
     expect(trackUsage).toHaveBeenCalledTimes(1);
@@ -97,7 +97,7 @@ async function realCall(keyOwnerKnown: boolean, report: () => Promise<boolean | 
     const fault = vi.fn();
     const runner = new BrickWorkRunner({
         api: { command: async (c) => { commands.push(c as never); return c.op === 'claim' ? { ok: true, run: peer, notice: null } : { ok: true }; } },
-        task: (input) => ai.runBrickTask(input),
+        task: (input) => ai.runBrickTask({ ...input, permit: (_paidBy, route) => input.permit(route) }),
         brick: async () => ({ name: 'Build', instructions: 'Review.', providerId: 'build-route', deleted: false }),
         apps: { open: async () => null },
         say: vi.fn(),

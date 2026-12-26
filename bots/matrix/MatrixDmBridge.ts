@@ -38,10 +38,14 @@ import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
+import { hideSecretsInContent } from '../server/hideSecretsInChat';
 import { pictureSettlePolicy } from '../services/pictureSettlePolicy';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
-import type { AttachedFile, ComputerSpoke, FilesAnswer } from '../server/ComputerReports';
+import type { AttachedFile, ComputerSpoke, EarlierWords, FilesAnswer } from '../server/ComputerReports';
+import type { CheckMessage } from '../server/BrickCheckRecords';
 
+/** On a check's message: which check and run it is, and the short name of each item it tells, in order. */
+export const CHECK_KEY = 'universe.check';
 /** Marks what a Brick says on its own (a reminder, a goal's news), never an answer in a chat. Orbit reads it to show the news as the title on a locked phone; it counts only from our own bot. */
 export const OWN_INITIATIVE_KEY = 'net.bawes.universe.alone';
 
@@ -1363,7 +1367,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; work?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; work?: string; check?: CheckMessage; again?: boolean }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1381,11 +1385,21 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Asked again right before the message: someone may have joined while the line above was on its way, and then nothing goes there (the work's own chat is
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
-            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.work ? { [BRICK_WORK_KEY]: { v: 1, id: extra.work, at: 'end' } } : {}) }, transactionId));
+            const content = { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.check ? { [CHECK_KEY]: extra.check } : {}), ...(extra?.work ? { [BRICK_WORK_KEY]: { v: 1, id: extra.work, at: 'end' } } : {}) };
+            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, content, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
+            // A try handed out again: Matrix keeps the first message of a transaction id, so these words may not be what is in the chat.
+            // One that cannot be read counts as other words: telling a thing twice is better than never
+            const inChat = extra?.again ? await this.client.getEvent(this.botUserId(botId), room.roomId, eventId) : null;
+            const words = typeof inChat?.content?.body === 'string' ? inChat.content.body : null;
+            const told = extra?.check?.told;
+            // The same words can still be about other things, which what they were told about shows
+            const sameThings = !!told && inChat?.content?.[CHECK_KEY]?.told === told;
+            const earlier: EarlierWords | undefined =
+                extra?.again && (words !== hideSecretsInContent(content).body || (!!told && !sameThings)) ? { words, sameThings } : undefined;
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
-            return { ok: true, eventId, ...(files ? { files } : {}) };
+            return { ok: true, eventId, ...(earlier ? { earlier } : {}), ...(files ? { files } : {}) };
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not speak in the direct chat of bot ${botId}:`, error?.message ?? error);
             // The chat turned the message down for good (the bot may no longer speak there): trying it again will not change that. A server that did not answer is not this.
@@ -4445,8 +4459,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 joined?.release();
             }
         };
-        // A timer can fire a millisecond before the clock says the budget is spent: the job's own deadline signal counts as the end too
-        const budgetEnded = () => timeLeft() <= 0 || job.signal.aborted;
+        // A timer can fire a millisecond before the clock says the budget is spent: the job's own deadline signal counts as the end too, and so does the timer
+        // of a last look that was given everything left (it can fire first, with the signal still unfired)
+        let lookTimedOut = false;
+        const budgetEnded = () => lookTimedOut || timeLeft() <= 0 || job.signal.aborted;
         const aloneWithin = async (ms: number): Promise<boolean> => {
             if (ms <= 0) return false;
             let timer: NodeJS.Timeout | undefined;
@@ -4454,7 +4470,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 return await Promise.race([
                     aloneNow(),
                     new Promise<boolean>((resolve) => {
-                        timer = setTimeout(() => resolve(false), ms);
+                        timer = setTimeout(() => {
+                            lookTimedOut = true;
+                            // The deadline's own timer is cleared once this method returns, so end the job here or the slow read is never cancelled
+                            job.abort();
+                            resolve(false);
+                        }, ms);
                     }),
                 ]);
             } finally {

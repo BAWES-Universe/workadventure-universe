@@ -24,7 +24,8 @@ export function createBrickWorkService(
     let unavailableAt = 0;
     const runner = new BrickWorkRunner({
         api: client,
-        task: (input) => ai.runBrickTask(input),
+        // Orbit checks a work job's usage when it records the route, so who pays is not asked for separately here
+        task: (input) => ai.runBrickTask({ ...input, permit: (_paidBy, route) => input.permit(route) }),
         brick: async (id) => {
             const config = await dm.getBotConfig(id, true);
             if (!config?.brick) return null;
