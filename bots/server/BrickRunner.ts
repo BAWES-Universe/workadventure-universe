@@ -164,7 +164,7 @@ export type DecidedResult = Exclude<TaskResult, { kind: 'reached' }>;
 
 export type TaskOutcome =
     /** `drafts` puts the check's drafts in the chat (approved 26 Dec 2026); it is called after the check's words, when it has some. */
-    | { kind: 'result'; result: DecidedResult; drafts?: (first?: Record<string, unknown>) => Promise<void>; more?: boolean } | { kind: 'stopped' } | { kind: 'unsure' } | { kind: 'failed'; error: string };
+    | { kind: 'result'; result: DecidedResult; drafts?: (first?: Record<string, unknown>) => Promise<void>; more?: boolean; asked?: boolean } | { kind: 'stopped' } | { kind: 'unsure' } | { kind: 'failed'; error: string };
 
 /**
  * What came of saying it. `no_chat` and `not_allowed` are certain answers that will not fix themselves; `unsure` is "could not tell"
@@ -342,7 +342,7 @@ const FAILED_WORDS: Record<'no_chat' | 'not_allowed', string> = {
 /** A goal or task that waits for usage, said once: the check waits, nothing is lost, and when it carries on. */
 export function heldText(notice: Pick<HeldNotice, 'words' | 'resumesAt' | 'timeZone' | 'apps' | 'noUsage'>): string {
     // App use is used up: one line for everything that waits, with the day it is back
-    if (notice.apps?.length) return appsWaitText(notice.apps, notice.resumesAt, notice.timeZone ?? 'UTC');
+    if (notice.apps?.length) return appsWaitText(notice.apps, notice.resumesAt, notice.timeZone ?? 'UTC', notice.words);
     if (notice.noUsage) {
         return `"${notice.words.trim()}" can't run: your account has no Universe AI usage right now. Nothing is lost. To run it, switch me to your own AI key.`;
     }
@@ -643,7 +643,7 @@ export class BrickRunner {
                 if (!(await permit())) return;
                 await showDrafts(false);
             }
-            await this.sayAboutWake(run, !!outcome.drafts);
+            await this.sayAboutWake(run, !!outcome.drafts || !!outcome.asked, result.records?.complete === true);
             await this.api.report(run.runId, { attempt: run.attempt, state: 'done', outcome: 'quiet', ...(outcome.more ? { more: true } : {}), result: (result.progress.statusLine ?? 'Nothing new').slice(0, RESULT_MAX), ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}), ...recordsOfReport(result.records) });
             return;
         }
@@ -675,7 +675,7 @@ export class BrickRunner {
             return;
         }
         if (said === 'failed') return;
-        await this.sayAboutWake(run, true);
+        await this.sayAboutWake(run, true, true);
         // It is already said: when Orbit did not take the report, it is kept to be reported whole when the run is handed out again
         if ((await this.api.report(run.runId, whole)) === null) this.keepUnreported(run.runId, whole);
     }
@@ -685,11 +685,11 @@ export class BrickRunner {
      * day's most. Each under the run's own transaction id, so a run handed out again says it once. A line that cannot be said
      * is left: it never holds back the run's report.
      */
-    private async sayAboutWake(run: DueRun, found: boolean): Promise<void> {
+    private async sayAboutWake(run: DueRun, found: boolean, complete: boolean): Promise<void> {
         const { wake, matrixUserId } = run;
         if (!wake || !matrixUserId) return;
         const lines: [string, string][] = [];
-        if (wake.away) lines.push([awayText(wake.app, wake.away, found, run.timeZone), transactionIdOfAway(run.runId)]);
+        if (wake.away) lines.push([awayText(wake.app, wake.away, found, run.timeZone, run.words, complete), transactionIdOfAway(run.runId)]);
         if (wake.restsUntil && wake.maxPerDay !== null) lines.push([restText(wake.maxPerDay, wake.restsUntil, run.timeZone, run.words, run.itemId), transactionIdOfRest(run.runId)]);
         for (const [text, transactionId] of lines) {
             try {

@@ -10,7 +10,7 @@ vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 
 import { BrickRunner, dueRunOf, type BrickRunnerApi, type BrickTaskModel, type DueRun, type TaskOutcome } from '../server/BrickRunner';
 import { taskPrompt } from '../server/BrickTaskRun';
-import { WAKE_KEY, awayText, restText, wakeOf } from '../server/BrickWake';
+import { WAKE_KEY, appsWaitText, awayText, restText, wakeOf } from '../server/BrickWake';
 
 const wake = (over: Record<string, unknown> = {}) => ({ app: 'Shop Inbox', eventName: 'New message', arrivedAt: '2026-12-07T06:05:00.000Z', away: null, restsUntil: null, maxPerDay: 20, ...over });
 
@@ -115,7 +115,7 @@ describe('what the Brick says in the chat', () => {
 
     it('says once that the App was away, and whether the look after found anything', async () => {
         const away = { from: '2026-12-07T10:00:00.000Z', to: '2026-12-07T10:20:00.000Z' };
-        const nothing = runner(quiet);
+        const nothing = runner({ kind: 'result', result: { kind: 'nothing_new', progress: {}, records: { raised: [], held: [], complete: true } } });
         await nothing.once(run({ wake: wake({ away }) }));
         expect(nothing.speaker.say.mock.calls.map((call) => [call[2], call[3]])).toEqual([
             ['Shop Inbox was away from 1:00 PM to 1:20 PM. I checked again after and found nothing missed.', 'brick-away:run-1'],
@@ -142,5 +142,19 @@ describe('what the Brick says in the chat', () => {
         expect(arabic).toContain('اطّلعتُ 3 مرات');
         expect(arabic).toContain('غدًا');
         expect(arabic).toContain('[تغيير الحد](#wake-max=item-1)');
+    });
+});
+
+describe('the lines about an App that was away or used up', () => {
+    const away = { from: '2026-12-06T08:00:00Z', to: '2026-12-06T09:30:00Z' };
+    it('says nothing was missed only after a look that read everything, in the job’s language', () => {
+        expect(awayText('Gmail', away, false, 'Asia/Kuwait')).toContain('found nothing missed');
+        const part = awayText('Gmail', away, false, 'Asia/Kuwait', 'Check my mail', false);
+        expect(part).not.toContain('nothing missed');
+        expect(part).toContain('couldn\'t look at everything');
+        expect(awayText('Gmail', away, true, 'Asia/Kuwait', 'Check my mail', false)).toContain('what I found is above');
+        expect(awayText('Gmail', away, false, 'Asia/Kuwait', 'تابع بريدي وجهز الردود')).toContain('لم أجد شيئًا فائتًا');
+        expect(appsWaitText(['Gmail'], '2027-01-01T00:00:00Z', 'Asia/Kuwait', 'تابع بريدي')).toContain('استخدام التطبيقات');
+        expect(appsWaitText(['Gmail', 'Slack'], '2027-01-01T00:00:00Z', 'Asia/Kuwait')).toContain('Gmail and Slack can\'t wake me');
     });
 });

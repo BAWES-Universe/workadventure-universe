@@ -54,25 +54,41 @@ export function wakeOf(raw: unknown): RunWake | null {
 
 export const captionOf = (wake: RunWake, now: Date = new Date()): WakeCaption => ({ v: 1, app: wake.app, at: wake.arrivedAt ?? now.toISOString(), ...(wake.logo ? { logo: wake.logo } : {}) });
 
+const zoneOf = (timeZone: string): string => {
+    try {
+        new Intl.DateTimeFormat('en-US', { timeZone });
+        return timeZone;
+    } catch {
+        return 'UTC';
+    }
+};
+/** A line about their own watch is in Arabic when they wrote its job in Arabic. */
+const inArabic = (words: string): boolean => (words.match(/\p{Script=Arabic}/gu)?.length ?? 0) > (words.match(/\p{Script=Latin}/gu)?.length ?? 0);
+const dayOnClock = (iso: string, timeZone: string, arabic: boolean): string =>
+    new Intl.DateTimeFormat(arabic ? 'ar-u-nu-latn' : 'en-US', { timeZone: zoneOf(timeZone), weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(iso));
+
 /** A time on the owner's clock, with its day when that is not the day of `beside`. */
-function onClock(iso: string, beside: string, timeZone: string): string {
-    const zone = (() => {
-        try {
-            new Intl.DateTimeFormat('en-US', { timeZone });
-            return timeZone;
-        } catch {
-            return 'UTC';
-        }
-    })();
-    const day = (value: string) => new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(value));
-    const clock = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
-    return day(iso) === day(beside) ? clock : `${clock} on ${day(iso)}`;
+function onClock(iso: string, beside: string, timeZone: string, arabic: boolean): string {
+    const day = (value: string) => dayOnClock(value, timeZone, arabic);
+    const clock = new Intl.DateTimeFormat(arabic ? 'ar-u-nu-latn' : 'en-US', { timeZone: zoneOf(timeZone), hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+    if (day(iso) === day(beside)) return clock;
+    return arabic ? `${clock} يوم ${day(iso)}` : `${clock} on ${day(iso)}`;
 }
 
 /** "It also says when it may have missed something": after the look that followed, with whether that look found anything. */
-export function awayText(app: string, away: { from: string; to: string }, found: boolean, timeZone: string): string {
-    const when = `${app} was away from ${onClock(away.from, away.to, timeZone)} to ${onClock(away.to, away.to, timeZone)}.`;
-    return found ? `${when} I checked again after, and what I found is above.` : `${when} I checked again after and found nothing missed.`;
+export function awayText(app: string, away: { from: string; to: string }, found: boolean, timeZone: string, words = '', complete = true): string {
+    const arabic = inArabic(words);
+    const from = onClock(away.from, away.to, timeZone, arabic);
+    const to = onClock(away.to, away.to, timeZone, arabic);
+    if (arabic) {
+        const when = `تعذّر الوصول إلى ${app} من ${from} إلى ${to}.`;
+        if (found) return `${when} تحققتُ مرة أخرى بعد ذلك، وما وجدته أعلاه.`;
+        return complete ? `${when} تحققتُ مرة أخرى بعد ذلك ولم أجد شيئًا فائتًا.` : `${when} تحققتُ مرة أخرى بعد ذلك، لكني لم أستطع الاطلاع على كل ما في تلك الفترة.`;
+    }
+    const when = `${app} was away from ${from} to ${to}.`;
+    if (found) return `${when} I checked again after, and what I found is above.`;
+    // "Nothing missed" only after a look that read everything
+    return complete ? `${when} I checked again after and found nothing missed.` : `${when} I checked again after, but couldn't look at everything from that time.`;
 }
 
 /** A chat link that opens the Brick's goals and tasks with this watch's "most a day" ready to change (game BrickChatLink). */
@@ -80,15 +96,8 @@ export const WAKE_MAX_LINK = '#wake-max=';
 
 /** "That's 10 looks in a day, the most you set." with the button to raise it (approved 26 Dec 2026), in the language of the job's words. */
 export function restText(max: number, restsUntil: string, timeZone: string, words: string, itemId: string, now: Date = new Date()): string {
-    const zone = (() => {
-        try {
-            new Intl.DateTimeFormat('en-US', { timeZone });
-            return timeZone;
-        } catch {
-            return 'UTC';
-        }
-    })();
-    const arabic = (words.match(/\p{Script=Arabic}/gu)?.length ?? 0) > (words.match(/\p{Script=Latin}/gu)?.length ?? 0);
+    const zone = zoneOf(timeZone);
+    const arabic = inArabic(words);
     const day = (value: Date) => new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: 'numeric', day: 'numeric' }).format(value);
     const clock = new Intl.DateTimeFormat(arabic ? 'ar-u-nu-latn' : 'en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(new Date(restsUntil));
     // A rest is never longer than a day, so another day is tomorrow
@@ -102,14 +111,10 @@ export function restText(max: number, restsUntil: string, timeZone: string, word
 }
 
 /** App use is used up: which Apps can't wake the Brick meanwhile, and the day it is back. Said once for all of them. */
-export function appsWaitText(apps: string[], resumesAt: string, timeZone: string): string {
+export function appsWaitText(apps: string[], resumesAt: string, timeZone: string, words = ''): string {
+    const arabic = inArabic(words);
+    const day = dayOnClock(resumesAt, timeZone, arabic);
+    if (arabic) return `لا يمكن لـ ${apps.join(' و')} تنبيهي الآن: استخدام التطبيقات لهذا الشهر قد نفد. سأعود إلى المراقبة من ${day}. يمكنك الدردشة معي كالمعتاد.`;
     const names = apps.length > 1 ? `${apps.slice(0, -1).join(', ')} and ${apps[apps.length - 1]}` : apps[0];
-    let zone = timeZone;
-    try {
-        new Intl.DateTimeFormat('en-US', { timeZone });
-    } catch {
-        zone = 'UTC';
-    }
-    const day = new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(resumesAt));
     return `${names} can't wake me for now: App use for this month is used up. I'll watch again from ${day}. You can still chat with me as usual.`;
 }

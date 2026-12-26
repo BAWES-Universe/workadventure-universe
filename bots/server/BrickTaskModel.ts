@@ -157,7 +157,7 @@ export class ModelTaskRunner implements BrickTaskModel {
                 const held = result as TaskResult;
                 // Drafts go under the check's own words, once those are said
                 const drafts = { ...(apps && apps.drafts() > 0 ? { drafts: (first?: Record<string, unknown>) => apps.showDrafts(first) } : {}), ...(cut ? { more: true as const } : {}) };
-                if (apps?.waiting() && held.kind !== 'cannot' && run.kind !== 'schedule') return { kind: 'result', result: { kind: 'nothing_new', progress: held.progress }, ...drafts };
+                if (apps?.waiting() && held.kind !== 'cannot' && run.kind !== 'schedule') return { kind: 'result', result: { kind: 'nothing_new', progress: held.progress }, ...(run.wake ? { asked: true as const } : {}), ...drafts };
                 return { kind: 'result', result: decideCheck(run, held, reads, finish, asked()), ...drafts };
             }
             case 'not_permitted':
