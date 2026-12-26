@@ -266,13 +266,17 @@ describe("the artifact window", () => {
                     new MessageEvent("message", { data: { universe: "universe-artifact-drawn" }, source })
                 );
             say(window);
-            await new Promise((resolve) => setTimeout(resolve, 50));
+            await new Promise<void>((resolve) => {
+                setTimeout(resolve, 50);
+            });
             expect(api.reportArtifactRender).not.toHaveBeenCalled();
             say(frame.contentWindow);
             await vi.waitFor(() => expect(api.reportArtifactRender).toHaveBeenCalledWith(ID, renderToken));
             // A redraw later is not a second open
             say(frame.contentWindow);
-            await new Promise((resolve) => setTimeout(resolve, 50));
+            await new Promise<void>((resolve) => {
+                setTimeout(resolve, 50);
+            });
             expect(api.reportArtifactRender).toHaveBeenCalledTimes(1);
         } finally {
             vi.restoreAllMocks();
