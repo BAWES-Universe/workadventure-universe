@@ -1638,6 +1638,20 @@ describe("the Usage page (#1999)", () => {
         expect(text()).toContain("18 goal steps + 16 chat replies = 34 of 60");
     });
 
+    it("says what the run list leaves out, so the steps still account for the total", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals({ moreRuns: { runs: 1, steps: 12 }, stepsWithoutRun: 1 }));
+        await open();
+        expect(byId("usageMoreRuns")?.textContent).toContain("Older runs not listed: 1. Their AI steps: 12.");
+        expect(byId("usageStepsApart")?.textContent).toContain("AI steps not tied to a run: 1.");
+    });
+
+    it("says nothing of the sort where every step has its run line", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals());
+        await open();
+        expect(byId("usageMoreRuns")).toBeNull();
+        expect(byId("usageStepsApart")).toBeNull();
+    });
+
     it("keeps how it is worked out closed until asked", async () => {
         game.getMyUsage.mockResolvedValue(withGoals({ ownKeyBricks: [{ id: "b2", name: "Own Brick" }] }));
         await open();

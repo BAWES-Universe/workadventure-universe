@@ -194,6 +194,10 @@ export interface GoalUsage {
         eligibleAt: string | null;
     }[];
     ownKeyBricks: { id: string; name: string }[];
+    /** Runs of this window that are not in `runs`, and their steps */
+    moreRuns: { runs: number; steps: number };
+    /** Steps counted for goals and tasks that no run line shows */
+    stepsWithoutRun: number;
     runs: {
         id: string;
         brickName: string;
@@ -477,6 +481,7 @@ function parseGoals(value: unknown): GoalUsage | null {
     const split = isRaw(value.split) ? value.split : {};
     const replies = isRaw(value.replies) ? value.replies : {};
     const today = isRaw(value.runsToday) ? value.runsToday : {};
+    const more = isRaw(value.moreRuns) ? value.moreRuns : {};
     const waiting: GoalUsage["waiting"] = [];
     for (const item of list(value.waiting, 50)) {
         const itemId = short(item.itemId);
@@ -537,6 +542,8 @@ function parseGoals(value: unknown): GoalUsage | null {
         percent: whole(value.percent),
         share: whole(value.share),
         split: { chat: whole(split.chat), tasks: whole(split.tasks), inFlight: whole(split.inFlight) },
+        moreRuns: { runs: whole(more.runs), steps: whole(more.steps) },
+        stepsWithoutRun: whole(value.stepsWithoutRun),
         resumesAt: when(value.resumesAt),
         windowStartedAt: when(value.windowStartedAt),
         replies: {

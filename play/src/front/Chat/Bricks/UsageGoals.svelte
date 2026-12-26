@@ -128,7 +128,7 @@
             <PageNote>{text.advBasis()}</PageNote>
         {/if}
     {/if}
-{:else if part === "runs" && goals.windowStartedAt && goals.runs.length > 0}
+{:else if part === "runs" && goals.windowStartedAt && (goals.runs.length > 0 || goals.stepsWithoutRun > 0)}
     <div class="sec" data-testid="usageSecRuns">{text.runsTitle()}</div>
     {#each goals.runs as run (run.id)}
         <div class="run" data-testid="usageRun">
@@ -143,6 +143,14 @@
             </div>
         </div>
     {/each}
+    {#if goals.moreRuns.runs > 0}
+        <div class="bm" data-testid="usageMoreRuns">
+            {text.runsMore({ runs: goals.moreRuns.runs, steps: goals.moreRuns.steps })}
+        </div>
+    {/if}
+    {#if goals.stepsWithoutRun > 0}
+        <div class="bm" data-testid="usageStepsApart">{text.runsApart({ count: goals.stepsWithoutRun })}</div>
+    {/if}
     {#if !goals.noLimit}
         <PageNote>
             {text.runsTotal({

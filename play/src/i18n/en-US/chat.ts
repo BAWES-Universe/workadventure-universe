@@ -2095,6 +2095,8 @@ const chat: BaseTranslation = {
                 runScheduled: "scheduled",
                 runGoing: "running",
                 runSteps: "{count:number} AI {{step|steps}}",
+                runsMore: "Older runs not listed: {runs:number}. Their AI steps: {steps:number}.",
+                runsApart: "AI steps not tied to a run: {count:number}.",
                 runsTotal:
                     "This window (since {when:string}): {tasks:number} goal {{step|steps}} + {chat:number} chat {{reply|replies}} = {used:number} of {total:number}",
             },

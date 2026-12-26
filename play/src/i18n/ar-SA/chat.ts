@@ -805,6 +805,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 runScheduled: "مجدولة",
                 runGoing: "قيد التنفيذ",
                 runSteps: "خطوات الذكاء الاصطناعي: {count}",
+                runsMore: "مرات تشغيل أقدم غير معروضة: {runs}. خطوات الذكاء الاصطناعي فيها: {steps}.",
+                runsApart: "خطوات ذكاء اصطناعي غير مرتبطة بتشغيل: {count}.",
                 runsTotal:
                     "هذه الفترة (منذ {when}): {tasks} {{خطوات|خطوة|خطوتان|خطوات|خطوة|خطوة}} للأهداف + {chat} {{ردود|رد|ردّان|ردود|ردًا|رد}} في المحادثة = {used} من {total}",
             },
