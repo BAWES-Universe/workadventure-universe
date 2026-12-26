@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+import * as Sentry from "@sentry/node";
+import { installEmailRedaction, withoutEmails, withoutEmailsDeep } from "../server/redactEmails";
+import { logWithoutCredentials, reportWithoutCredentials } from "../server/sentryLogs";
+
+describe("what the bot server writes down", () => {
+    it("holds no email, and leaves chat ids, package names and clean objects as they were", () => {
+        expect(withoutEmails("user sam@example.com left")).toBe("user [email] left");
+        expect(withoutEmails("@sam:matrix.example.org uses pkg@1.2.3")).toBe("@sam:matrix.example.org uses pkg@1.2.3");
+        const clean = { a: 1 };
+        expect(withoutEmails(clean)).toBe(clean);
+        expect(String(withoutEmails({ by: ["sam@example.com"] }))).not.toContain("@");
+        expect(String(withoutEmails(new Error("no account for sam@example.com")))).not.toContain("sam@");
+    });
+
+    it("writes out no more of an object than console would, address or not", () => {
+        const error = { to: "sam@example.com", config: { request: { auth: { key: "DEEPSECRET" } } } };
+        const printed = String(withoutEmails(error));
+        expect(printed).not.toContain("sam@");
+        expect(printed).not.toContain("DEEPSECRET");
+    });
+
+    it("takes an address out of an encoded link, another alphabet, and however deep it sits, in a copy", () => {
+        expect(withoutEmails("/u?e=sam%40example.com")).not.toContain("example.com");
+        expect(withoutEmails("سارة@مثال.مصر")).toBe("[email]");
+        const deep = { a: { b: { c: { d: { e: { f: Array.from({ length: 150 }, () => "sam@example.com") } } } } } };
+        expect(JSON.stringify(withoutEmailsDeep(deep))).not.toContain("sam@");
+        expect(deep.a.b.c.d.e.f[149]).toBe("sam@example.com");
+        const report = {
+            message: "no account for sam@example.com",
+            exception: { values: [{ value: "sam@example.com" }] },
+        };
+        expect(JSON.stringify(reportWithoutCredentials(report))).not.toContain("sam@");
+        expect(JSON.stringify(logWithoutCredentials({ level: "warn", message: "for sam@example.com" }))).not.toContain(
+            "sam@"
+        );
+    });
+
+    it("cleans every line the console writes", () => {
+        const lines: unknown[][] = [];
+        const keep = (...args: unknown[]) => void lines.push(args);
+        const fake = { log: keep, info: keep, warn: keep, error: keep, debug: keep } as unknown as Console;
+        installEmailRedaction(fake);
+        fake.log("for sam@example.com", 7);
+        fake.error("failed", ["sam@example.com"]);
+        expect(JSON.stringify(lines)).not.toContain("sam@");
+    });
+
+    it("finds an address a %j or %o line would write out from deep inside an object", () => {
+        const lines: unknown[][] = [];
+        const keep = (...args: unknown[]) => void lines.push(args);
+        const fake = { log: keep, info: keep, warn: keep, error: keep, debug: keep } as unknown as Console;
+        installEmailRedaction(fake);
+        const deep = { a: { b: { c: { d: "sam@example.com" } } } };
+        fake.log("answer %j", deep);
+        fake.warn("answer %o", deep, "from sam@example.com");
+        expect(lines).toHaveLength(2);
+        expect(JSON.stringify(lines)).not.toContain("sam@");
+        expect(String(lines[0][0])).toBe('answer {"a":{"b":{"c":{"d":"[email]"}}}}');
+    });
+
+    it("writes out no more of an object on a %s line than console would", () => {
+        const lines: unknown[][] = [];
+        const keep = (...args: unknown[]) => void lines.push(args);
+        const fake = { log: keep, info: keep, warn: keep, error: keep, debug: keep } as unknown as Console;
+        installEmailRedaction(fake);
+        const failed = { who: "sam@example.com", config: { request: { auth: "DEEPSECRET" } } };
+        fake.error("call failed: %s", failed);
+        expect(lines).toEqual([["call failed: { who: '[email]', config: [Object] }"]]);
+    });
+
+    it("sends no credential in a Sentry log, and leaves what was logged as it was", async () => {
+        const sent: string[] = [];
+        Sentry.init({
+            dsn: "http://key@127.0.0.1:9/1",
+            enableLogs: true,
+            integrations: [Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] })],
+            beforeSendLog: (log) => {
+                sent.push(JSON.stringify(logWithoutCredentials(log)));
+                return null;
+            },
+        });
+        const request = { headers: { Authorization: "BARESECRET" }, url: "/x?token=QUERYSECRET" };
+        console.error("request failed", request);
+        console.warn("retry with ?accessToken=URLSECRET");
+        await Sentry.flush(500);
+        await Sentry.close(500);
+        expect(sent.length).toBeGreaterThan(0);
+        expect(request.headers.Authorization).toBe("BARESECRET");
+        for (const secret of ["BARESECRET", "QUERYSECRET", "URLSECRET"]) expect(sent.join()).not.toContain(secret);
+    });
+});

@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BotManager, CALL_JOIN_DEADLINE_MS } from '../server/BotManager';
+import { PersistentMemory } from '../memory/PersistentMemory';
 import { BotCannotCallError, BotUnavailableError } from '../utils/summonErrors';
 import { isCallSpaceName, parseCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 
@@ -337,5 +338,22 @@ describe('BotManager calls', () => {
         await rejected;
         expect(manager.liveCalls()).toBe(0);
         expect(clients[0].disconnect).toHaveBeenCalled();
+    });
+});
+
+describe('BotManager shutdown and memory', () => {
+    it('saves what is waiting or on its way before the shared store closes', async () => {
+        const { manager } = setup();
+        const memory = new PersistentMemory({});
+        const order: string[] = [];
+        vi.spyOn(memory, 'flushAllPendingSaves').mockImplementation(async () => {
+            await Promise.resolve();
+            order.push('saved');
+        });
+        const inner = manager as never as { conversationMemory: unknown; botRegistry: unknown };
+        inner.conversationMemory = memory;
+        inner.botRegistry = { disconnect: vi.fn().mockImplementation(async () => void order.push('closed')) };
+        await manager.shutdown();
+        expect(order).toEqual(['saved', 'closed']);
     });
 });
