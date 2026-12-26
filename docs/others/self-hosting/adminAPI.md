@@ -78,7 +78,7 @@ The most important endpoints are:
 1. You will need to implement, in your website, all the URLs that are listed in this swagger documentation : [WA Play](https://play.workadventu.re/swagger-ui/).
 2. In the `.env` file :
    * Set the URL of your admin API, set the environment variable :
-      `ADMIN_API_URL=http://example.com`
+      `ADMIN_API_URL=https://example.com` (the bot server accepts plain `http` only for a local or private host)
    * Set the token of the API to check if each request is authenticated by this token :
       `ADMIN_API_TOKEN=myapitoken`
       If the call is not correctly authenticated by the Bearer token in the header, make sure to answer with a 403 response.

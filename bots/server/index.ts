@@ -10,6 +10,7 @@
  */
 
 import "./instrument";
+import "./checkAdminApiUrl";
 import { installAxiosErrorRedaction } from "./redactAxiosErrors";
 
 import { randomUUID } from 'crypto';
