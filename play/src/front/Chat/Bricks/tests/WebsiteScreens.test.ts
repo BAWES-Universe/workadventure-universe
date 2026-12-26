@@ -566,4 +566,25 @@ describe("the owner's website screens (item 73)", () => {
         await settle();
         expect(text()).toContain("Hidden on your sites while Lumen is off");
     });
+
+    // Orbit answers "off" first for a Brick that is off, whatever else its website still lacks
+    it.each([
+        ["who pays", {}, "Can't answer visitors · pick who pays"],
+        ["the total", { payer: "universe-ai" as const }, "Can't answer visitors · set the total"],
+        [
+            "a key",
+            { payer: "own-key" as const, keyId: "gone", totalReplies: 100, totalHours: 24 },
+            "Can't answer visitors · no key",
+        ],
+        ["nothing", { payer: "universe-ai" as const, totalReplies: 100, totalHours: 24 }, "On 0 of 1 site"],
+    ])("says what is missing (%s) once a Brick that was off is switched on", async (_what, over, said) => {
+        game.getBrickWebsite.mockResolvedValue(view({ ...over, problem: "off" }));
+        const nothing = () => undefined;
+        page = new BrickWebsiteRows({
+            target,
+            props: { botId: "b1", name: "Lumen", enabled: true, onOpenWebsite: nothing, onOpenChats: nothing },
+        });
+        await settle();
+        expect(text()).toContain(said);
+    });
 });

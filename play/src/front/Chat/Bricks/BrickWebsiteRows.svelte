@@ -3,7 +3,7 @@
     import LL from "../../../i18n/i18n-svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
     import { openUsagePage } from "./OpenUsage";
-    import { brickWebsite, chatsBrief, websiteBrief } from "./Website";
+    import { brickWebsite, chatsBrief, problemWhenOn, websiteBrief } from "./Website";
     import { IconChartBar, IconMessage, IconWorld } from "@wa-icons";
 
     /**
@@ -23,7 +23,7 @@
 
     $: view = $data.view && {
         ...$data.view,
-        problem: !enabled ? ("off" as const) : $data.view.problem === "off" ? null : $data.view.problem,
+        problem: !enabled ? ("off" as const) : problemWhenOn($data.view),
     };
 
     onMount(() => {

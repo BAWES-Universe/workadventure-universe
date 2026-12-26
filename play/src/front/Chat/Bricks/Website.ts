@@ -238,6 +238,19 @@ export function forgetBrickWebsites(): void {
     websites.clear();
 }
 
+/**
+ * What still stops the bubble once the Brick is on. Orbit says "off" before anything else about a Brick that is off, so a
+ * view read then can't say what else is missing. Kept in step with Orbit's `websiteProblem`.
+ */
+export function problemWhenOn(view: WebsiteView): WebsiteProblem | null {
+    if (view.problem !== "off") return view.problem;
+    if (view.sites.length === 0) return "no-sites";
+    if (!view.payer) return "no-payer";
+    if (!view.totalReplies || !view.totalHours) return "no-total";
+    if (view.payer === "own-key" && !view.keys.some((key) => key.id === view.keyId)) return "no-key";
+    return null;
+}
+
 /** The line under "Website" on the Brick page. */
 export function websiteBrief(
     state: WebsiteState,
