@@ -711,4 +711,61 @@ describe("startRequestBlockSync", () => {
         second.stop();
         vi.useRealTimers();
     });
+
+    it("dates a Block made in a chat that had no Blocks yet, so it holds after an earlier unblock", async () => {
+        vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const { omar, tab } = orbit();
+        const earlier = tab();
+        earlier.blocks.blackList("omar");
+        await settle();
+        earlier.blocks.cancelBlackList("omar");
+        await settle();
+        earlier.sync.stop();
+
+        vi.setSystemTime(2_000_000);
+        const { sync } = tab();
+        let online = false;
+        const ignored = writable<string[]>([]);
+        sync.watchChatBlocks(ignored, () => online);
+        online = true;
+        ignored.set([]);
+        ignored.set(["@omar:chat"]);
+        await settle();
+        expect(omar.blocked).toBe(true);
+        sync.stop();
+        vi.useRealTimers();
+    });
+
+    it("keeps when a chat Block was made over a sign-out, if Orbit was not told of it", async () => {
+        vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const { omar, away, tab } = orbit();
+        const one = tab();
+        const ignored = writable<string[]>([]);
+        one.sync.watchChatBlocks(ignored, () => true);
+        one.blocks.blackList("omar");
+        await settle();
+        one.blocks.cancelBlackList("omar");
+        await settle();
+        vi.setSystemTime(2_000_000);
+        away.add("@omar:chat block_requests");
+        ignored.set(["@omar:chat"]);
+        await settle();
+        one.sync.stop();
+        forgetSentRequestBlocks("me");
+
+        away.clear();
+        vi.setSystemTime(3_000_000);
+        const next = tab();
+        next.sync.watchChatBlocks(writable(["@omar:chat"]), () => true);
+        await settle();
+        await settle();
+        expect(omar.blocked).toBe(true);
+        // Orbit has it now: nothing about them stays on the device after the next sign-out
+        forgetSentRequestBlocks("me");
+        expect(localStorage.getItem("unsentRequestBlocks:me")).toBeNull();
+        next.sync.stop();
+        vi.useRealTimers();
+    });
 });

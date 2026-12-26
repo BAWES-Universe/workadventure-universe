@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { MockInstance } from "vitest";
 
 // The pusher's environment is checked when SocketManager is imported
 vi.hoisted(() => {
@@ -28,6 +29,7 @@ describe("an everyday Block sent on to Orbit", () => {
     const mine = tab("me");
     const myOtherTab = tab("me");
     const theirs = tab("them");
+    let sentToOrbit: MockInstance<typeof friendsService.act>;
 
     beforeEach(() => {
         vi.restoreAllMocks();
@@ -35,7 +37,7 @@ describe("an everyday Block sent on to Orbit", () => {
         myOtherTab.send.mockClear();
         theirs.send.mockClear();
         vi.spyOn(friendsService, "isEnabled").mockReturnValue(true);
-        vi.spyOn(friendsService, "act").mockResolvedValue("none");
+        sentToOrbit = vi.spyOn(friendsService, "act").mockResolvedValue("none");
         vi.spyOn(socketManager.friendsPresence, "socketsOf").mockImplementation((uuid) =>
             uuid === "me" ? [mine, myOtherTab] : [theirs]
         );
@@ -47,6 +49,22 @@ describe("an everyday Block sent on to Orbit", () => {
         expect(myOtherTab.send).toHaveBeenCalledTimes(2);
         expect(mine.send).not.toHaveBeenCalled();
         expect(theirs.send).not.toHaveBeenCalled();
+    });
+
+    it("dates a choice by its own clock, from how long ago the page says it was", async () => {
+        vi.spyOn(Date, "now").mockReturnValue(10_000_000);
+        const client = tab("clock");
+        const sent = (chosenAgo?: number) =>
+            socketManager.handleFriendActionQuery(client, {
+                action: "block_requests",
+                targetUuid: "them",
+                chosenAgo,
+            });
+        await sent(180_000);
+        // Older than the clock can say: not known
+        await sent(20_000_000);
+        await sent(undefined);
+        expect(sentToOrbit.mock.calls.map((call) => call[3])).toEqual([9_820_000, 0, undefined]);
     });
 
     it("has a limit of its own, so saved Blocks never use up friend actions", async () => {

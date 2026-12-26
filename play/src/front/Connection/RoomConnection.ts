@@ -1729,7 +1729,12 @@ export class RoomConnection implements RoomConnection {
     public async queryFriendAction(targetUuid: string, action: string, chosenAt?: number): Promise<FriendActionAnswer> {
         const answer = await this.query({
             $case: "friendActionQuery",
-            friendActionQuery: { targetUuid, action, chosenAt },
+            friendActionQuery: {
+                targetUuid,
+                action,
+                // An age, not a time: the page's clock may be minutes off the server's
+                chosenAgo: chosenAt === undefined ? undefined : Math.max(0, Date.now() - chosenAt),
+            },
         });
         if (answer.$case !== "friendActionAnswer") {
             throw new Error("Unexpected answer");

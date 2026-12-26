@@ -1580,7 +1580,9 @@ export class SocketManager implements ZoneEventListener {
         if (refused) {
             return refused;
         }
-        const { action, targetUuid, chosenAt } = query;
+        const { action, targetUuid, chosenAgo } = query;
+        // Orbit orders the choices of one person's devices by this server's clock
+        const chosenAt = chosenAgo === undefined ? undefined : Math.max(0, Date.now() - chosenAgo);
         const everydayBlock = action === "block_requests" || action === "unblock_requests";
         if (!(everydayBlock ? this.requestBlockLimiter : this.friendActionLimiter).take(client)) {
             return { $case: "error", error: { message: "rate_limited" } };

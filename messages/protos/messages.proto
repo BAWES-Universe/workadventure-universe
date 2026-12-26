@@ -635,7 +635,9 @@ message FriendsListQuery {
 message FriendActionQuery {
   string targetUuid = 1;
   string action = 2; // request | accept | ignore | cancel | remove | block | unblock
-  optional double chosenAt = 3; // block_requests / unblock_requests: when it was chosen (ms), 0 when not known
+  // block_requests / unblock_requests: how long ago it was chosen (ms), both ends by the page's clock, so a slow or fast
+  // one does not matter. Very large when not known.
+  optional double chosenAgo = 3;
 }
 
 message FriendSearchQuery {

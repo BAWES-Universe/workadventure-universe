@@ -29,7 +29,14 @@ export const UNSENT_REQUEST_BLOCK_MS = 24 * 60 * 60 * 1000;
 const KEPT_MS = 30 * UNSENT_REQUEST_BLOCK_MS;
 
 const Schema = z.record(
-    z.object({ block: z.boolean(), at: z.number(), done: z.boolean().optional(), undated: z.boolean().optional() })
+    z.object({
+        block: z.boolean(),
+        at: z.number(),
+        done: z.boolean().optional(),
+        /** Orbit answered it: `done` alone can also mean that the chat itself names the person to the next page. */
+        told: z.boolean().optional(),
+        undated: z.boolean().optional(),
+    })
 );
 
 function keyOf(uuid: string): string {
@@ -70,7 +77,9 @@ function waiting(choice: z.infer<typeof Schema>[string]): boolean {
 export function forgetSentRequestBlocks(account: string | undefined): void {
     if (!account) return;
     const key = keyOf(account);
-    write(key, Object.fromEntries(Object.entries(read(key)).filter(([, choice]) => waiting(choice))));
+    // A chat Block Orbit was not told of too: the next page reads it from the chat, but only this says when it was made
+    const owed = (choice: z.infer<typeof Schema>[string]) => waiting(choice) || (choice.block && !choice.told);
+    write(key, Object.fromEntries(Object.entries(read(key)).filter(([, choice]) => owed(choice))));
     try {
         // Names nobody: it tells every open page that what it still holds is for the next sign-in to send
         localStorage.setItem(signedOutKey(account), `${Date.now()}-${Math.random()}`);
@@ -119,7 +128,7 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
             const all = read(keyOf(uuid));
             if (all[who]?.block !== block) return;
             if (forget) delete all[who];
-            else all[who].done = true;
+            else all[who] = { ...all[who], done: true, told: true };
             write(keyOf(uuid), all);
         },
         signOuts() {

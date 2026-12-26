@@ -12,8 +12,11 @@ import type { UnsentRequestBlocks } from "./UnsentRequestBlocks";
 const RETRY_MS = [5_000, 15_000, 60_000, 300_000];
 
 export interface RequestBlockSync {
-    /** Chat blocks name people by chat address, also people who are away. Call it once the chat is there. */
-    watchChatBlocks(ignored: Readable<string[]>): void;
+    /**
+     * Chat blocks name people by chat address, also people who are away. Call it once the chat is there. `loaded`: whether
+     * the chat has read its list by now, which an empty one does not tell.
+     */
+    watchChatBlocks(ignored: Readable<string[]>, loaded?: () => boolean): void;
     stop(): void;
 }
 
@@ -252,11 +255,11 @@ export function startRequestBlockSync(
     if (unsent.size > 0) sendAll();
 
     return {
-        watchChatBlocks(ignored) {
+        watchChatBlocks(ignored, loaded = () => false) {
             if (watched === ignored) return;
             watched = ignored;
             let known = new Set<string>();
-            // The first list that names anyone is what was saved before, not a choice made now
+            // The first list read, or the first that names anyone, is what was saved before, not a choice made now
             let first = true;
             unsubscribers.push(
                 ignored.subscribe((list) => {
@@ -264,7 +267,7 @@ export function startRequestBlockSync(
                     // The first list includes Blocks made before Orbit was told of any
                     for (const chatId of next) if (!known.has(chatId)) choose(chatId, true, first);
                     for (const chatId of known) if (!next.has(chatId)) choose(chatId, false);
-                    if (next.size > 0) first = false;
+                    if (next.size > 0 || loaded()) first = false;
                     known = next;
                 })
             );
