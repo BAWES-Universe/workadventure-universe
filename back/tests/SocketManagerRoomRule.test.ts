@@ -17,7 +17,7 @@ describe("SocketManager room rule", () => {
         for (const write of writes) {
             expect(write).toHaveBeenCalledExactlyOnceWith({
                 $case: "roomRuleMessage",
-                roomRuleMessage: { openTo: "admin,finance", roomPrivate: false },
+                roomRuleMessage: { openTo: "admin,finance", roomPrivate: undefined },
             });
         }
         rooms.delete("https://play.test/@/acme/hq/finance");

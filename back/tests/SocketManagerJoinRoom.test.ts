@@ -98,7 +98,7 @@ describe("SocketManager and somebody on their way in", () => {
 
         expect(written).toHaveBeenCalledWith({
             $case: "roomRuleMessage",
-            roomRuleMessage: { openTo: "admin,finance", roomPrivate: false },
+            roomRuleMessage: { openTo: "admin,finance", roomPrivate: undefined },
         });
     });
 

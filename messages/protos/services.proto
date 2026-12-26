@@ -7,7 +7,7 @@ import "google/protobuf/empty.proto";
 message RoomRuleRequest {
   string roomId = 1;
   string openTo = 2; // Role keys that open the room, joined by commas; empty when it is not kept to roles
-  bool roomPrivate = 3; // The room, its world or its universe is private
+  optional bool roomPrivate = 3; // The room, its world or its universe is private; absent when not said
 }
 
 /**

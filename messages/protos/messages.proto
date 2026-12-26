@@ -1726,7 +1726,7 @@ message ServerToClientMessage {
 // The room's "Who can enter" changed while this user is in it: the role keys that open it, joined by commas.
 message RoomRuleMessage {
   string openTo = 1;
-  bool roomPrivate = 2; // The room, its world or its universe is private
+  optional bool roomPrivate = 2; // The room, its world or its universe is private; absent when not said
 }
 
 

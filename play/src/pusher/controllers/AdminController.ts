@@ -596,7 +596,7 @@ export class AdminController extends BaseHttpController {
             const roomIds = new Set(rooms.map((room) => room.roomId).filter((roomId) => pathOf(roomId) === wanted));
             if (roomIds.size === 0) roomIds.add(body.roomUrl);
             const results = await Promise.allSettled(
-                [...roomIds].map((roomId) => socketManager.emitRoomRule(roomId, body.openTo, !!body.roomPrivate))
+                [...roomIds].map((roomId) => socketManager.emitRoomRule(roomId, body.openTo, body.roomPrivate))
             );
             if (results.some((result) => result.status === "rejected")) {
                 res.status(503).send("Could not tell every back server");

@@ -1031,7 +1031,7 @@ export class SocketManager implements ZoneEventListener {
      * A room's "Who can enter" changed: its back server tells the pusher of everybody inside. `openTo` is the role
      * keys that open the room, joined by commas; empty when it is not kept to chosen roles.
      */
-    public async emitRoomRule(roomId: string, openTo: string, roomPrivate: boolean): Promise<void> {
+    public async emitRoomRule(roomId: string, openTo: string, roomPrivate?: boolean): Promise<void> {
         const backConnection = await apiClientRepository.getClient(roomId, GRPC_MAX_MESSAGE_SIZE);
         await new Promise<void>((resolve, reject) => {
             backConnection.setRoomRule(
@@ -1044,20 +1044,21 @@ export class SocketManager implements ZoneEventListener {
     }
 
     /** From now on this person is shown to others as their room's new rule says. */
-    public applyRoomRule(client: Socket, openTo: string, roomPrivate: boolean): void {
+    public applyRoomRule(client: Socket, openTo: string, roomPrivate?: boolean): void {
         const socketData = client.getUserData();
-        socketData.roomOpenTo = openTo;
-        socketData.roomPrivate = roomPrivate;
+        if (roomPrivate !== undefined) socketData.roomPrivate = roomPrivate;
+        // A rule that leaves the room private and lists nobody lifts nothing by itself: it may be older than what their
+        // door said. Whatever hides the name stays, and Orbit says who may be told it.
+        const rule = openTo || (socketData.roomPrivate ? socketData.roomOpenTo ?? "" : "");
+        socketData.roomOpenTo = rule;
         this.friendsPresence.updateRoomRule(client);
         for (const spaceName of socketData.spaces) {
             try {
                 const space = this.spaces.get(spaceName);
                 // The copy a reconnection to the back would send again
                 const mine = space instanceof Space ? space._localConnectedUserWithSpaceUser.get(client) : undefined;
-                if (mine) mine.roomOpenTo = openTo;
-                space?.forwarder.updateUser({ spaceUserId: socketData.spaceUserId, roomOpenTo: openTo }, [
-                    "roomOpenTo",
-                ]);
+                if (mine) mine.roomOpenTo = rule;
+                space?.forwarder.updateUser({ spaceUserId: socketData.spaceUserId, roomOpenTo: rule }, ["roomOpenTo"]);
             } catch (e) {
                 // Still joining: it reads the new rule as it gets there
                 console.warn("SocketManager => applyRoomRule => could not update one space", e);

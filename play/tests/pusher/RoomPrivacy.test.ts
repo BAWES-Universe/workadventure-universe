@@ -6,8 +6,8 @@ import { asSeenBy, mayBeAllowed } from "../../src/pusher/models/RoomPrivacy";
 import { RoomVerdicts } from "../../src/pusher/models/RoomVerdicts";
 import type { Space } from "../../src/pusher/models/Space";
 import {
+    ASK_AGAIN_MAX_MS,
     ASK_AGAIN_MS,
-    ASK_TRIES,
     RULE_SETTLE_MS,
     SpaceToFrontDispatcher,
 } from "../../src/pusher/models/SpaceToFrontDispatcher";
@@ -322,7 +322,7 @@ describe("a room kept to chosen roles, in the world's people list", () => {
         expect(member.told()).toEqual([hidden, "removeSpaceUserMessage", shown]);
     });
 
-    it("waits longer after each failure, asks once for everybody in the room, and then stops", async () => {
+    it("waits longer after each failure, asks once for everybody in the room, and goes on until Orbit answers", async () => {
         vi.spyOn(console, "warn").mockImplementation(() => {});
         const holder = watcher("holder", LOBBY, ["finance"]);
         const verdicts = new RoomVerdicts();
@@ -334,16 +334,21 @@ describe("a room kept to chosen roles, in the world's people list", () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(lookup).toHaveBeenCalledTimes(1);
 
+        const waits = [1, 2, 4, 8, 16].map((times) => ASK_AGAIN_MS * times);
         const nextTry = async (tries: number): Promise<void> => {
-            if (tries === ASK_TRIES) return;
-            await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS * 2 ** tries - 1);
+            const wait = waits[tries] ?? ASK_AGAIN_MAX_MS;
+            if (tries === waits.length + 2) return;
+            await vi.advanceTimersByTimeAsync(Math.min(wait, ASK_AGAIN_MAX_MS) - 1);
             expect(lookup).toHaveBeenCalledTimes(tries + 1);
             await vi.advanceTimersByTimeAsync(1);
             expect(lookup).toHaveBeenCalledTimes(tries + 2);
             return nextTry(tries + 1);
         };
         await nextTry(0);
-        await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS * 2 ** ASK_TRIES * 4);
-        expect(lookup).toHaveBeenCalledTimes(ASK_TRIES + 1);
+
+        lookup.mockResolvedValue(true);
+        holder.received.length = 0;
+        await vi.advanceTimersByTimeAsync(ASK_AGAIN_MAX_MS);
+        expect(holder.told()).toEqual(["removeSpaceUserMessage", shown, "removeSpaceUserMessage", shown]);
     });
 });

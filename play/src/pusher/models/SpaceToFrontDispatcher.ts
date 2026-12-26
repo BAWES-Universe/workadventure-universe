@@ -27,8 +27,8 @@ import type { RoomVerdicts } from "./RoomVerdicts";
 export const RULE_SETTLE_MS = 250;
 /** How long after Orbit failed to say whether a viewer may be told a room it is asked again. */
 export const ASK_AGAIN_MS = 30 * 1000;
-/** Each try after that waits twice as long. After these, only something new about the room has it asked again. */
-export const ASK_TRIES = 5;
+/** Each try after that waits twice as long, up to this: it goes on for as long as there is somebody to show. */
+export const ASK_AGAIN_MAX_MS = 8 * 60 * 1000;
 
 /** The person an event says it is for alone, when it says so (whoever said it). */
 function targetOf(event: NonNullable<PublicEvent["spaceEvent"]>["event"]): string | undefined {
@@ -289,7 +289,6 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
             waiting.add(spaceUserId);
             return;
         }
-        if (tries >= ASK_TRIES) return;
         const people = new Set([spaceUserId]);
         this.retries.set(key, people);
         setTimeout(() => {
@@ -299,7 +298,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
                 const user = this._space.users.get(id);
                 if (user) this.confirm(watcher, user, tries + 1);
             }
-        }, ASK_AGAIN_MS * 2 ** tries);
+        }, Math.min(ASK_AGAIN_MS * 2 ** tries, ASK_AGAIN_MAX_MS));
     }
 
     private stillWatching(watcher: Socket): boolean {

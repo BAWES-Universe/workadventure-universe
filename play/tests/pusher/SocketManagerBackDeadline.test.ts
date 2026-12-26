@@ -14,6 +14,7 @@ vi.mock("../../src/pusher/services/MatrixProvider", () => ({ matrixProvider: {} 
 vi.mock("../../src/pusher/services/ApiClientRepository", () => ({ apiClientRepository: { getClient } }));
 
 import { ErrorScreenMessage } from "@workadventure/messages";
+import type { Socket } from "../../src/pusher/services/SocketManager";
 import { socketManager } from "../../src/pusher/services/SocketManager";
 
 type Callback = (error: Error | null) => void;
@@ -38,5 +39,25 @@ describe("a back that stalls after saying which rooms it has", () => {
         await vi.advanceTimersByTimeAsync(3000);
         await outcome;
         vi.useRealTimers();
+    });
+});
+
+describe("a rule that names nobody for a room still private", () => {
+    const socket = (data: Record<string, unknown>) =>
+        ({ getUserData: () => ({ spaces: new Set(), userUuid: "ali", ...data }) } as unknown as Socket);
+
+    it.each<[string, string, boolean | undefined, string]>([
+        ["keeps what already hides the name", "", true, "admin"],
+        ["keeps it when the one telling does not say whether it is private", "", undefined, "admin"],
+        ["lifts it once the room is public", "", false, ""],
+        ["takes the new roles", "finance", true, "finance"],
+    ])("%s", (_name, openTo, roomPrivate, expected) => {
+        const client = socket({ roomOpenTo: "admin", roomPrivate: true });
+        const data = client.getUserData();
+        vi.spyOn(client, "getUserData").mockReturnValue(data);
+
+        socketManager.applyRoomRule(client, openTo, roomPrivate);
+
+        expect(data.roomOpenTo).toBe(expected);
     });
 });

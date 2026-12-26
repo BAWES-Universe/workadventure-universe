@@ -127,7 +127,7 @@ export class SocketManager {
     // List of rooms (or rooms in process of loading).
     private roomsPromises = new Map<string, PromiseLike<GameRoom>>();
     // Room url => the rule just told for it, for whoever was still on their way in
-    private readonly rulesJustTold = new Map<string, { openTo: string; roomPrivate: boolean; toldAt: number }>();
+    private readonly rulesJustTold = new Map<string, { openTo: string; roomPrivate?: boolean; toldAt: number }>();
 
     private spaces = new Map<string, Space>();
 
@@ -1138,7 +1138,7 @@ export class SocketManager {
     }
 
     /** A room's "Who can enter" changed: the pusher of everybody inside is told, and shows them to others by it. */
-    public async tellRoomRule(roomId: string, openTo: string, roomPrivate = false): Promise<void> {
+    public async tellRoomRule(roomId: string, openTo: string, roomPrivate?: boolean): Promise<void> {
         const now = Date.now();
         for (const [id, { toldAt }] of this.rulesJustTold) {
             if (now - toldAt >= JUST_TOLD_MS) this.rulesJustTold.delete(id);
