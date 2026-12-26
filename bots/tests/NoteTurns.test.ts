@@ -98,6 +98,14 @@ describe('a note for a bot', () => {
         expect(holdsAKey(KEY_REMOVED)).toBe(true);
     });
 
+    it('keeps the language of a note with a key beside the mark, and none of its words', async () => {
+        const said = `これは私のキーです ${['sk_', 'live_51Habcdefghijklmnop12345'].join('')}`;
+        hearer.hear.mockResolvedValue({ text: said, seconds: 3.9, uploadMs: 10, waitMs: 20 });
+        await turns().hear('bot-1', 'event-1', { bytes: new Uint8Array([1, 2, 3]) }, SENDER);
+        expect(events.find((event) => event.event === 'heard')).toMatchObject({ transcript: `${KEY_REMOVED} (ja)` });
+        expect(JSON.stringify(events)).not.toContain('私のキー');
+    });
+
     it('answers the copies Orbit could not keep as cleanup jobs, so the hearing deletes those itself', async () => {
         orbit.addVoiceNoteCleanup.mockImplementation(async (job: { kind: string }) => {
             if (job.kind === 'file') throw new Error('orbit down');

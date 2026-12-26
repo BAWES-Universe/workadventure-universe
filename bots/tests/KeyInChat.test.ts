@@ -1,7 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply, keyNearbyReply, withoutKeys } from '../matrix/KeyInChat';
+import {
+    KEY_REDACTED_FIELD,
+    KEY_REMOVED,
+    holdsAKey,
+    holdsAKeyAnywhere,
+    keyInChatReply,
+    keyNearbyReply,
+    keyRemovedMark,
+    markedLanguage,
+    withoutKeys,
+} from '../matrix/KeyInChat';
 
 describe('holdsAKey', () => {
     it.each([
@@ -13,6 +23,9 @@ describe('holdsAKey', () => {
         ['xo', 'xb-1234567890-abcdefghij'].join(''),
         ['AK', 'IAABCDEFGHIJKLMNOP'].join(''),
         'Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345',
+        // RFC 6750: a token of letters only is a token
+        'Authorization: Bearer abcdefghijklmnopqrstuvwxyzABCD',
+        'bearer ABCDEFGHIJKLMNOPQRSTUVWXYZ.',
         ['AI', 'za', 'SyA1234567890abcdefghijklmnopqrstuv'].join(''),
         ['gs', 'k_', 'abcdefghij1234567890abcdefghij1234567890abcdefghij12'].join(''),
         ['xa', 'i-', 'abcdefghij1234567890abcdefghij1234567890'].join(''),
@@ -49,6 +62,7 @@ describe('holdsAKey', () => {
         '',
         '.sk-cube-grid-animation-delay-wrapper { color: red }',
         'Authorization: Bearer YOUR_ACCESS_TOKEN_GOES_HERE',
+        'send it as Bearer YOUR-ACCESS-TOKEN-GOES-HERE.',
         'the token is refreshToken2',
         'your verification code is 482913',
         'set hf_hub_download_from_the_model_repository to true',
@@ -108,6 +122,19 @@ describe('keyInChatReply', () => {
     });
 });
 
+describe('the mark kept for a voice note', () => {
+    it('keeps the language and nothing else of the words', () => {
+        for (const language of ['ar', 'ca', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pt', 'zh'] as const) {
+            const mark = keyRemovedMark(language);
+            expect(holdsAKey(mark)).toBe(true);
+            expect(markedLanguage(mark)).toBe(language);
+        }
+        expect(keyRemovedMark('en')).toBe(KEY_REMOVED);
+        expect(markedLanguage(KEY_REMOVED)).toBeUndefined();
+        expect(markedLanguage('see you (ja)')).toBeUndefined();
+    });
+});
+
 describe('keyNearbyReply', () => {
     it('keeps what is true outside a direct chat, in every language: no deleting, and no form to ask for', () => {
         expect(keyNearbyReply('en')).toBe(
@@ -132,10 +159,10 @@ describe('withoutKeys: nothing that holds a key, in a value or in a name, and no
     };
 
     it('a property NAME that holds a key is left out with its value, and the content says one was there', () => {
-        const clean = withoutKeys({ type: 'm.room.message', content: { body: 'hi', [KEY]: 'x', fine: { [`Bearer ${'a1'.repeat(15)}`]: 1, ok: 2 } } }) as { content: Record<string, unknown> };
+        const clean = withoutKeys({ type: 'm.room.message', content: { body: 'hi', [KEY]: 'x', fine: { [`Bearer ${'a'.repeat(30)}`]: 1, ok: 2 } } }) as { content: Record<string, unknown> };
         const text = JSON.stringify(clean);
         expect(text).not.toContain(KEY);
-        expect(text).not.toContain('a1'.repeat(15));
+        expect(text).not.toContain('a'.repeat(30));
         expect(clean.content.body).toBe('hi');
         expect(clean.content.fine).toEqual({ ok: 2 });
         expect(clean.content[KEY_REDACTED_FIELD]).toBe(true);

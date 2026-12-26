@@ -32,7 +32,8 @@ const KEY_SHAPES = [
     /\bwhsec_(?=[A-Za-z+/=]{0,200}\d)[A-Za-z0-9+/=]{24,}/,
     // The header alone is only talk about keys: a key has its body behind it
     /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,300}?[A-Za-z0-9+/]{40}/,
-    /\bBearer\s+(?=[A-Za-z._~+/=-]{0,200}\d)[A-Za-z0-9._~+/=-]{24,}/i,
+    // A token may be letters only. Words in capitals joined up (YOUR_ACCESS_TOKEN_GOES_HERE) are a placeholder
+    /\b[Bb][Ee][Aa][Rr][Ee][Rr]\s+(?!(?:[A-Z]+[_-])+[A-Z]+(?![A-Za-z0-9_~+/=-]|\.[A-Za-z0-9_~+/=-]))[A-Za-z0-9._~+/=-]{24,}/,
 ];
 
 export function looksLikeAKeyPastedWords(words: string): boolean {

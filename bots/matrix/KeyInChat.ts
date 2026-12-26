@@ -37,11 +37,25 @@ const KEY_SHAPES: RegExp[] = [
     /\bwhsec_(?=[A-Za-z+/=]{0,200}\d)[A-Za-z0-9+/=]{24,}/,
     // The header alone is only talk about keys: a key has its body behind it
     /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,300}?[A-Za-z0-9+/]{40}/,
-    /\bBearer\s+(?=[A-Za-z._~+/=-]{0,200}\d)[A-Za-z0-9._~+/=-]{24,}/i,
+    // A token may be letters only. Words in capitals joined up (YOUR_ACCESS_TOKEN_GOES_HERE) are a placeholder
+    /\b[Bb][Ee][Aa][Rr][Ee][Rr]\s+(?!(?:[A-Z]+[_-])+[A-Z]+(?![A-Za-z0-9_~+/=-]|\.[A-Za-z0-9_~+/=-]))[A-Za-z0-9._~+/=-]{24,}/,
 ];
 
 /** What stands for a key in anything kept for later. */
 export const KEY_REMOVED = '[a key was here and is not kept]';
+
+/**
+ * The mark for a voice note's words, with the language they were said in where that is not English, so the answer can
+ * still be in it. The code is all that is kept of them.
+ */
+export function keyRemovedMark(language: NoteLanguage): string {
+    return language === 'en' ? KEY_REMOVED : `${KEY_REMOVED} (${language})`;
+}
+
+/** The language a kept mark carries; undefined for anything that is not a mark with one. */
+export function markedLanguage(text: string): NoteLanguage | undefined {
+    return (Object.keys(NEARBY_WORDS) as NoteLanguage[]).find((language) => language !== 'en' && text === keyRemovedMark(language));
+}
 
 export function holdsAKey(text: string | undefined | null): boolean {
     if (!text) return false;

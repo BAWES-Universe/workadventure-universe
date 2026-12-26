@@ -49,6 +49,7 @@ describe("words that look like a key", () => {
         ["here: sk_", "test_abcdefghijklmnopqrstuvwx"].join(""),
         ["gh", "p_abcdefghijklmnopqrstuvwxyz0123456789"].join(""),
         "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345",
+        "Authorization: Bearer abcdefghijklmnopqrstuvwxyzABCD",
         ["AI", "za", "SyA1234567890abcdefghijklmnopqrstuv"].join(""),
         ["h", "f_", "abcdefghijklmnopqrstuvwxyzABCDEFGH"].join(""),
     ])("holds back %s", (words) => {

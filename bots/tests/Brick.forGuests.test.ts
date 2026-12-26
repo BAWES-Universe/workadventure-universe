@@ -16,7 +16,7 @@ vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 import { BotAPI } from '../server/BotAPI';
 import { GUEST_REPLY_CEILING_MS, CARRIED_BYTES_MAX, CARRIED_LINES_MAX, CARRIED_LINE_CHARS, GuestBrickService, guestTurn, readCarriedLines, readHistory, readMark, NEEDS_ACCOUNT_MARK } from '../server/GuestBrickService';
 import { GUEST_CHAT_KEY, MatrixDmBridge } from '../matrix/MatrixDmBridge';
-import { keyNearbyReply } from '../matrix/KeyInChat';
+import { keyNearbyReply, keyRemovedMark } from '../matrix/KeyInChat';
 import type { GuestBrickAllowance, GuestBrickSetup } from '../server/AdminApiService';
 
 const GUEST = '5d0a1c3e-1111-4222-8333-944455556666';
@@ -646,6 +646,26 @@ describe('A key sent to the Brick for guests', () => {
         expect(generate).not.toHaveBeenCalled();
         expect(notes.answered).toHaveBeenCalledWith('t-1', 1, keyNearbyReply('en'));
         expect(admin.finishGuestBrickReply).toHaveBeenCalledWith(TURN, { failed: true });
+    });
+
+    it('said in a voice note in another language: the kept mark still picks the words they read', async () => {
+        const { admin, providers, generate } = makeService();
+        const notes = {
+            canHearGuest: vi.fn(async () => true),
+            guestNote: vi.fn(async () => ({ kind: 'heard', turnId: 't-1', generation: 1, transcript: keyRemovedMark('ja') })),
+            answered: vi.fn(async () => undefined),
+            answerFailed: vi.fn(async () => undefined),
+            delivered: vi.fn(async () => undefined),
+        };
+        const media = {
+            readUpload: vi.fn(async () => ({ ok: true as const, bytes: new Uint8Array([1]), url: 'https://files.test/n.webm', type: 'audio/webm', name: 'Voice message.webm', sha256: 'abc' })),
+            readFiles: vi.fn(),
+            notes,
+            secret: 'secret',
+        };
+        const service = new GuestBrickService(admin as never, providers as never, undefined, media as never);
+        expect(await service.reply(ask({ message: '', note: 'receipt' }))).toMatchObject({ kind: 'reply', text: keyNearbyReply('ja') });
+        expect(generate).not.toHaveBeenCalled();
     });
 
     it('is not brought along when they sign in, however far into its line the key is', () => {
