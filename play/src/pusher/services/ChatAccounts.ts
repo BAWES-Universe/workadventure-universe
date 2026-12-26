@@ -902,6 +902,11 @@ export class ChatAccountJobs {
         // Only while the record is still this server's: without it, or under another's, it could answer a later request
         if (unnoted && job?.owner === this.owner) job = unnoted;
         else this.unnoted.delete(key);
+        // An older turn's failure that landed late over a newer turn's note is not how the job ended. That turn notes itself
+        // again while its server is there, and once it is quiet the next one starts
+        if (job?.state === "failed" && (await this.records.claimed(key, (job.epoch ?? 0) + 1))) {
+            job = { ...job, state: "working" };
+        }
         if (job?.state === "done" || job?.state === "failed") {
             // A server that stopped may have left an account to lock again: nothing is said before that was tried
             const left = await this.handedOn(key, job.epoch ?? 0);
@@ -912,6 +917,8 @@ export class ChatAccountJobs {
             // What outlives the answer: how many turns there have been. Locking can take long: a turn that began meanwhile
             // has its own note
             if (!(await this.records.claimed(key, left.epoch + 1))) {
+                // Kept while a lock could not be given back: that note is what gets it tried again
+                if (job.state === "done" && left.owed.size === 0) await this.emptyTurns(key, left.epoch);
                 await this.records.write(key, this.carried(job));
             }
             this.unnoted.delete(key);
@@ -982,6 +989,16 @@ export class ChatAccountJobs {
             if (note) return { epoch: upTo, owed: new Set(note.owed), left: { ...note.left } };
         }
         return { epoch: upTo, owed: new Set(), left: {} };
+    }
+
+    /** Nothing is handed on from finished work, and what is owed names a chat ID: a turn that was taken over kept its own. */
+    private async emptyTurns(key: string, upTo: number): Promise<void> {
+        for (let epoch = upTo; epoch > 0; epoch -= 1) {
+            const note = await this.records.readTurn(key, epoch);
+            if (note && (note.owed.length > 0 || Object.keys(note.left).length > 0)) {
+                await this.records.writeTurn(key, epoch, { owed: [], left: {} });
+            }
+        }
     }
 
     private async isMine(key: string, turn: Turn): Promise<boolean> {

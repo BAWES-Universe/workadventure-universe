@@ -727,6 +727,47 @@ describe("a long job", () => {
         expect(await other.ask("a", () => Promise.resolve())).toEqual({ roomsLeft: 3 });
     });
 
+    it("starts again where an old failure landed late over the note of a newer turn whose server then stopped", async () => {
+        const { server, notes, turns, records, clock } = shared();
+        await records.claim("a", 1);
+        await records.claim("a", 2);
+        turns.set("a 2", { owed: ["@sam:chat"], left: {} });
+        notes.set("a", { state: "failed", owner: "slow", beat: clock.now, epoch: 1, error: "away" });
+        const next = server();
+        const work = vi.fn(() => Promise.resolve());
+        // The newer turn may still be at it: what the older one said is not how the job ended
+        expect(await next.ask("a", work)).toBe("working");
+        clock.now += 101;
+        expect(await next.ask("a", work)).toBe("working");
+        clock.now += 101;
+        expect(await next.ask("a", work)).toBe("working");
+        await tick();
+        expect(work).toHaveBeenCalledTimes(1);
+        expect(await next.ask("a", work)).toBe("done");
+    });
+
+    it("leaves no chat ID behind in any turn's note once the removal is done", async () => {
+        const { server, turns, clock } = shared();
+        await server().ask("a", async (guard) => {
+            await guard.owe("@sam:chat");
+            // Never comes back: the server stopped here
+            await new Promise<void>(() => {});
+        });
+        await tick();
+        clock.now += 120_001;
+        const other = server();
+        await other.ask("a", async (guard) => {
+            await guard.left("@sam:chat", 1);
+        });
+        await tick();
+        expect(turns.get("a 1")?.owed).toEqual(["@sam:chat"]);
+        expect(await other.ask("a", () => Promise.resolve())).toEqual({ roomsLeft: 1 });
+        expect([...turns.values()]).toEqual([
+            { owed: [], left: {} },
+            { owed: [], left: {} },
+        ]);
+    });
+
     it("lets only one of two servers that saw the same quiet job take it over", async () => {
         const { server, notes, clock } = shared();
         notes.set("a", { state: "working", owner: "gone", beat: clock.now, epoch: 1 });
