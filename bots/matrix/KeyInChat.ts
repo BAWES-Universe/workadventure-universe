@@ -1,7 +1,7 @@
 import type { NoteLanguage } from './BotStatusNotes';
 
 /**
- * A key typed into a Brick's chat (Keys for Apps, game #2044). Keys are added on the safe form, never in chat: a key in chat would sit
+ * A key typed to a Brick, in a chat or nearby (Keys for Apps, game #2044). Keys are added on the safe form, never in chat: a key in chat would sit
  * in the conversation, in the model's input and in the Brick's memory. A message that holds something shaped like a key from a
  * known provider is not answered, is not remembered and never reaches the model; the Brick says where keys go instead.
  *
@@ -10,11 +10,21 @@ import type { NoteLanguage } from './BotStatusNotes';
  */
 const KEY_SHAPES: RegExp[] = [
     /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{12,}\b/,
-    /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}\b/,
+    // Where the run must hold a digit, so a class name or a placeholder is not taken for a key. Each look ahead is bounded,
+    // so a long line of look-alikes costs a set amount at each place it is tried
+    /\bsk-(?:proj-|ant-)?(?=[A-Za-z_-]{0,200}\d)[A-Za-z0-9_-]{24,}\b/,
     /\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}\b/,
+    /\bglpat-(?=[A-Za-z_-]{0,200}\d)[A-Za-z0-9_-]{20,}/,
     /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/,
     /\bAKIA[0-9A-Z]{16}\b/,
-    /\bBearer\s+[A-Za-z0-9._~+/=-]{24,}/i,
+    /\bAIza(?=[A-Za-z_-]{0,200}\d)[A-Za-z0-9_-]{35}/,
+    /\b(?:gsk|r8)_(?=[A-Za-z]{0,200}\d)[A-Za-z0-9]{30,}\b/,
+    /\bxai-(?=[A-Za-z]{0,200}\d)[A-Za-z0-9]{20,}\b/,
+    // A Hugging Face token is often letters only, so no digit is asked of it
+    /\bhf_[A-Za-z0-9]{30,}\b/,
+    /\bwhsec_(?=[A-Za-z+/=]{0,200}\d)[A-Za-z0-9+/=]{24,}/,
+    /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/,
+    /\bBearer\s+(?=[A-Za-z._~+/=-]{0,200}\d)[A-Za-z0-9._~+/=-]{24,}/i,
 ];
 
 export function holdsAKey(text: string | undefined | null): boolean {

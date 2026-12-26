@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply, withoutKeys } from '../matrix/KeyInChat';
 
@@ -11,6 +13,16 @@ describe('holdsAKey', () => {
         ['xo', 'xb-1234567890-abcdefghij'].join(''),
         ['AK', 'IAABCDEFGHIJKLMNOP'].join(''),
         'Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345',
+        ['AI', 'za', 'SyA1234567890abcdefghijklmnopqrstuv'].join(''),
+        ['gs', 'k_', 'abcdefghij1234567890abcdefghij1234567890abcdefghij12'].join(''),
+        ['xa', 'i-', 'abcdefghij1234567890abcdefghij1234567890'].join(''),
+        ['r', '8_', 'abcdefghij1234567890abcdefghij1234567'].join(''),
+        // Hugging Face tokens are often letters only
+        ['h', 'f_', 'abcdefghijklmnopqrstuvwxyzABCDEFGH'].join(''),
+        ['gl', 'pat-', 'abcdefghij1234567890'].join(''),
+        ['wh', 'sec_', 'abcdefghij1234567890abcdefgh'].join(''),
+        ['-----BEGIN ', 'PRIVATE KEY-----'].join(''),
+        ['-----BEGIN OPENSSH ', 'PRIVATE KEY-----'].join(''),
     ])('catches %s', (words) => {
         expect(holdsAKey(words)).toBe(true);
     });
@@ -22,8 +34,29 @@ describe('holdsAKey', () => {
         'the sk-ill is good',
         'bearer of bad news',
         '',
+        '.sk-cube-grid-animation-delay-wrapper { color: red }',
+        'Authorization: Bearer YOUR_ACCESS_TOKEN_GOES_HERE',
+        'the token is refreshToken2',
+        'your verification code is 482913',
+        'set hf_hub_download_from_the_model_repository to true',
+        '-----BEGIN PUBLIC KEY-----',
     ])('lets %j through', (words) => {
         expect(holdsAKey(words)).toBe(false);
+    });
+
+    it('costs a set amount on a long line of look-alikes', () => {
+        const started = Date.now();
+        expect(holdsAKey('sk-'.repeat(22_000))).toBe(false);
+        expect(holdsAKey('-AIza'.repeat(13_000))).toBe(false);
+        expect(holdsAKey('-glpat-'.repeat(10_000))).toBe(false);
+        expect(Date.now() - started).toBeLessThan(2_000);
+    });
+
+    it('holds the same shapes as the message box', () => {
+        const shapes = (path: string) =>
+            /const KEY_SHAPES[^=]*= \[\n([\s\S]*?)\n\];/.exec(readFileSync(resolve(__dirname, path), 'utf8'))?.[1];
+        expect(shapes('../matrix/KeyInChat.ts')).toBeTruthy();
+        expect(shapes('../../play/src/front/Chat/Bricks/Apps/KeyShapes.ts')).toBe(shapes('../matrix/KeyInChat.ts'));
     });
 
     it('answers nothing for no words', () => {
@@ -67,10 +100,10 @@ describe('withoutKeys: nothing that holds a key, in a value or in a name, and no
     };
 
     it('a property NAME that holds a key is left out with its value, and the content says one was there', () => {
-        const clean = withoutKeys({ type: 'm.room.message', content: { body: 'hi', [KEY]: 'x', fine: { [`Bearer ${'a'.repeat(30)}`]: 1, ok: 2 } } }) as { content: Record<string, unknown> };
+        const clean = withoutKeys({ type: 'm.room.message', content: { body: 'hi', [KEY]: 'x', fine: { [`Bearer ${'a1'.repeat(15)}`]: 1, ok: 2 } } }) as { content: Record<string, unknown> };
         const text = JSON.stringify(clean);
         expect(text).not.toContain(KEY);
-        expect(text).not.toContain('a'.repeat(30));
+        expect(text).not.toContain('a1'.repeat(15));
         expect(clean.content.body).toBe('hi');
         expect(clean.content.fine).toEqual({ ok: 2 });
         expect(clean.content[KEY_REDACTED_FIELD]).toBe(true);

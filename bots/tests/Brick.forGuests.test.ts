@@ -16,6 +16,7 @@ vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 import { BotAPI } from '../server/BotAPI';
 import { GUEST_REPLY_CEILING_MS, CARRIED_BYTES_MAX, CARRIED_LINES_MAX, CARRIED_LINE_CHARS, GuestBrickService, guestTurn, readCarriedLines, readHistory, readMark, NEEDS_ACCOUNT_MARK } from '../server/GuestBrickService';
 import { GUEST_CHAT_KEY, MatrixDmBridge } from '../matrix/MatrixDmBridge';
+import { keyInChatReply } from '../matrix/KeyInChat';
 import type { GuestBrickAllowance, GuestBrickSetup } from '../server/AdminApiService';
 
 const GUEST = '5d0a1c3e-1111-4222-8333-944455556666';
@@ -589,5 +590,67 @@ describe("A guest's chat, brought along when they sign in", () => {
             expect(await (await carry(body)).json()).toEqual({ result: 'wait' });
             expect((await carry(body, undefined, baseWithoutDms)).status).toBe(404);
         });
+    });
+});
+
+describe('A key sent to the Brick for guests', () => {
+    const KEY = ['sk_', 'live_51Habcdefghijklmnop12345'].join('');
+
+    it('is answered with where keys go: nothing is counted and no model is asked', async () => {
+        const { service, admin, generate } = makeService();
+        expect(await service.reply(ask({ message: `my key is ${KEY}` }))).toEqual({ kind: 'reply', text: keyInChatReply('en'), needsAccount: false });
+        expect(admin.claimGuestBrickReply).not.toHaveBeenCalled();
+        expect(generate).not.toHaveBeenCalled();
+    });
+
+    it('a line the device still holds is left out of the chat the model reads', async () => {
+        const { service, generate } = makeService();
+        await service.reply(ask({ history: [{ from: 'guest', text: KEY }, { from: 'brick', text: 'Second row.' }] }));
+        expect(generate).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(generate.mock.calls[0])).not.toContain(KEY);
+        expect(JSON.stringify(generate.mock.calls[0])).toContain('Second row.');
+        // Looked at before it is cut to size: a key past the cut is not half kept
+        expect(readHistory([{ from: 'guest', text: `${'x '.repeat(40)}${KEY}` }], 4, 30)).toEqual([]);
+    });
+
+    it('said in a voice note: the words are not shown or answered, the try is given back and the kept copy can be deleted', async () => {
+        const { admin, providers, generate } = makeService();
+        const notes = {
+            canHearGuest: vi.fn(async () => true),
+            guestNote: vi.fn(async () => ({ kind: 'heard', turnId: 't-1', generation: 1, transcript: `the key is ${KEY}` })),
+            answered: vi.fn(async () => undefined),
+            answerFailed: vi.fn(async () => undefined),
+            delivered: vi.fn(async () => undefined),
+        };
+        const media = {
+            readUpload: vi.fn(async () => ({ ok: true as const, bytes: new Uint8Array([1]), url: 'https://files.test/n.webm', type: 'audio/webm', name: 'Voice message.webm', sha256: 'abc' })),
+            readFiles: vi.fn(),
+            notes,
+            secret: 'secret',
+        };
+        const service = new GuestBrickService(admin as never, providers as never, undefined, media as never);
+        const answer = await service.reply(ask({ message: '', note: 'receipt' }));
+        expect(answer).toMatchObject({ kind: 'reply', text: keyInChatReply('en'), needsAccount: false });
+        expect(answer).not.toHaveProperty('heard');
+        expect(answer).toHaveProperty('delivery', expect.stringMatching(/^t-1\./));
+        expect(generate).not.toHaveBeenCalled();
+        expect(notes.answered).toHaveBeenCalledWith('t-1', 1, keyInChatReply('en'));
+        expect(admin.finishGuestBrickReply).toHaveBeenCalledWith(TURN, { failed: true });
+    });
+
+    it('is not brought along when they sign in', async () => {
+        const client = { sendMessage: vi.fn(async (..._args: unknown[]) => '$evt'), getJoinedMembers: vi.fn(async () => ['@alice:matrix.test', '@bot_b:matrix.test']) };
+        const deps: any = {
+            getBotConfig: vi.fn(),
+            checkAccess: vi.fn(),
+            reply: vi.fn(),
+            rooms: { getDmRoomOf: vi.fn(async () => '!dm:matrix.test'), getDmRoomBot: vi.fn(async () => 'b'), forgetDmRoomOf: vi.fn(), rememberDmRoomOf: vi.fn() },
+        };
+        const bridge = new MatrixDmBridge({ homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as', hsToken: 'hs' }, client as never, deps);
+        expect(await bridge.carryGuestChat('b', '@alice:matrix.test', GUEST, [{ from: 'guest', text: KEY, at: 1 }, { from: 'brick', text: 'Second row.', at: 2 }])).toBe('sent');
+        expect(JSON.stringify(client.sendMessage.mock.calls)).not.toContain(KEY);
+        expect(JSON.stringify(client.sendMessage.mock.calls)).toContain('Second row.');
+        expect(await bridge.carryGuestChat('b', '@alice:matrix.test', 'another', [{ from: 'guest', text: KEY, at: 1 }])).toBe('sent');
+        expect(client.sendMessage).toHaveBeenCalledTimes(1);
     });
 });

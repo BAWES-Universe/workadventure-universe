@@ -1372,3 +1372,39 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(replyShown(box.target)).toBeUndefined();
     });
 });
+
+describe("a key typed in nearby chat", () => {
+    const key = ["sk_", "live_51Habcdefghijklmnop12345"].join("");
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+    beforeEach(() => composerDraftStore.clear("proximity"));
+    afterEach(() => {
+        [...open].forEach(closeBox);
+        document.body.innerHTML = "";
+    });
+
+    async function pressEnterOn(people: { bot: boolean }[]) {
+        const sent = vi.fn();
+        const nearby = nearbyChat(message("$one"), sent);
+        Object.defineProperty(nearby, "participants", { value: writable(people) });
+        const { target } = await openBox(nearby);
+        const input = target.querySelector<HTMLElement>('[data-testid="messageInput"]');
+        if (!input) throw new Error("no message box");
+        input.innerHTML = key;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        await settle();
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        await settle();
+        return sent;
+    }
+
+    it("is held in the box while a Brick is in the bubble", async () => {
+        expect(await pressEnterOn([{ bot: false }, { bot: true }])).not.toHaveBeenCalled();
+    });
+
+    it("is sent as before with people only", async () => {
+        expect(await pressEnterOn([{ bot: false }])).toHaveBeenCalled();
+    });
+});

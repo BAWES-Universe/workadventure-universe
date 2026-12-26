@@ -14,6 +14,8 @@
  * The hello is the game's own fixed text and never comes through here.
  */
 import { hideSecrets } from './hideSecretsInChat';
+import { detectLanguage } from '../matrix/BotStatusNotes';
+import { holdsAKey, keyInChatReply } from '../matrix/KeyInChat';
 import { createHash, createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { AIProviderRegistry } from '../ai/AIProviderRegistry';
@@ -121,6 +123,8 @@ export function readHistory(value: unknown, max: number, chars: number): GuestCh
         if (!one || typeof one !== 'object') continue;
         const { from, text } = one as Record<string, unknown>;
         if ((from !== 'guest' && from !== 'brick') || typeof text !== 'string' || !text.trim()) continue;
+        // The device still holds a line that was refused for its key and sends it back with the chat: the model never reads it
+        if (holdsAKey(text)) continue;
         lines.push({ from, text: text.trim().slice(0, chars) });
     }
     return lines.slice(-Math.max(0, max));
@@ -247,6 +251,11 @@ export function turnContentHash(parts: { note?: string; text: string; files: str
     return createHash('sha256').update(JSON.stringify({ note: parts.note ?? null, text: parts.text, files: parts.files, history })).digest('hex');
 }
 
+/** What a guest is told when what they sent holds a key (game #2044): the same words as every Brick's. */
+function keyRefusal(words: string): { kind: 'reply'; text: string; needsAccount: false } {
+    return { kind: 'reply', text: keyInChatReply(detectLanguage(words)), needsAccount: false };
+}
+
 /** The turn can only fail in these ways, and the guest only ever hears "try again". */
 const AI_FAILED = 'The AI did not answer';
 
@@ -329,10 +338,13 @@ export class GuestBrickService {
     private async turn(ask: GuestBrickAsk): Promise<GuestBrickAnswer> {
         let setup: GuestBrickSetup;
         let allowance: GuestBrickAllowance;
+        // A key is answered with where keys go, before anything is read, counted or asked
+        if (holdsAKey(ask.message)) return keyRefusal(ask.message);
         // What the guest sent, read and checked before anything is counted
         const read = await this.readUploads(ask);
         if ('answer' in read) return read.answer;
         const uploads = read;
+        if (uploads.files.some((file) => holdsAKey(file.name))) return keyRefusal(ask.message);
         try {
             setup = await this.admin.getGuestBrick(ask.roomUrl);
         } catch (error) {
@@ -378,6 +390,11 @@ export class GuestBrickService {
                 contentHash: turnContentHash({ note: uploads.note.sha256, text: message, files: [], history }),
             });
             if (heard.kind === 'answered') {
+                if (holdsAKey(heard.transcript)) {
+                    // A try again of a note that was refused: nothing is spent on it
+                    if (allowance.counted !== false) await this.admin.finishGuestBrickReply(ask.turnId, { failed: true });
+                    return { ...keyRefusal(heard.transcript), delivery: signDelivery(this.media.secret, ask.guestId, heard.turnId) };
+                }
                 // Counted again only when the try had failed at Orbit: then it is closed as answered, with nothing new spent
                 if (allowance.counted !== false) await this.admin.finishGuestBrickReply(ask.turnId, { tokensUsed: 0, costMicros: 0 });
                 const kept = readMark(hideSecrets(heard.answer));
@@ -393,6 +410,19 @@ export class GuestBrickService {
                 await notes.answerFailed(heard.turnId, heard.generation);
                 if (allowance.counted !== false) await this.admin.finishGuestBrickReply(ask.turnId, { failed: true });
                 return { kind: 'unheard', why: 'failed' };
+            }
+            // A key read out loud is refused like a typed one, the whole transcript read before it is cut to fit. Kept as
+            // answered with the refusal (a failed try would keep the words for the next one), so Orbit deletes it once the
+            // device has it. The try is given back
+            if (holdsAKey(heard.transcript)) {
+                const refusal = keyRefusal(heard.transcript);
+                try {
+                    await notes.answered(heard.turnId, heard.generation, refusal.text);
+                } catch (error) {
+                    console.warn('[GuestBrick] Orbit did not keep a note\'s answer:', error instanceof Error ? error.message : error);
+                }
+                if (allowance.counted !== false) await this.admin.finishGuestBrickReply(ask.turnId, { failed: true });
+                return { ...refusal, delivery: signDelivery(this.media.secret, ask.guestId, heard.turnId) };
             }
             // This try was counted before and never failed, yet the note has no kept answer: an earlier try ran or is running the
             // model and its answer was not recorded. The model is never run twice for one turn: the words stay for a new send
