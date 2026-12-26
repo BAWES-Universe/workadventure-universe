@@ -517,42 +517,66 @@ describe('what waits for usage is said once', () => {
         expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', heldText(heldNotice()), 'brick-held:item-9:wait-1', {
             fields: { 'universe.held': { v: 1, kind: 'goal', resumesAt: '2026-11-15T08:20:00.000Z', words: 'Visa in hand before 12 Dec' } },
         });
-        expect(api.keepHeldTold).toHaveBeenCalledWith('item-9', 'wait-1');
+        expect(api.keepHeldTold).toHaveBeenCalledWith('item-9', 'wait-1', expect.any(String));
     });
 
     const shared = { reason: 'share_full' as const, used: 18, share: 18, held: 0, chatLeft: 26 };
 
-    it('says when it can be checked again, in the person’s own zone, and that nothing is lost and chat still works', () => {
-        const text = heldText(heldNotice({ facts: shared }));
-        expect(text).toContain('goals and tasks have used their part of your usage for now');
-        expect(text).toContain('Nothing is lost');
-        expect(text).toContain('eligible to be checked again at 11:20 AM');
-        expect(text).toContain('You can still chat with me as usual');
-        // The task's own words are never pasted in: the card holds them behind "See the task"
-        expect(text).not.toContain('Visa in hand');
+    it('says the time and never the task, as approved: it shows on a locked phone', () => {
+        expect(heldText(heldNotice({ facts: shared }), new Date('2026-11-15T05:00:00.000Z'))).toBe('A task waits until 11:20 AM. Nothing is lost. You can still chat with me as usual.');
+        // Without the figures nothing is claimed about chat
+        expect(heldText(heldNotice(), new Date('2026-11-15T05:00:00.000Z'))).toBe('A task waits until 11:20 AM. Nothing is lost.');
     });
 
-    it('claims no reason and no chat without the figures, and gives the later time when the runs of a day are used up too', () => {
-        const bare = heldText(heldNotice());
-        expect(bare).toContain('it is waiting for usage');
-        expect(bare).not.toContain('chat');
+    it('says once more that it still waits, and counts the ones that began together', () => {
+        const now = new Date('2026-11-15T05:00:00.000Z');
+        expect(heldText(heldNotice({ facts: shared, again: 'message' }), now)).toBe("Still waiting until 11:20 AM. Nothing is lost. I'll try again then.");
+        expect(heldText([heldNotice(), heldNotice({ itemId: 'item-10', words: 'Watch the flight' })], now)).toBe('2 tasks wait until 11:20 AM. Nothing is lost.');
+    });
+
+    it('is in Arabic for a task written in Arabic', () => {
+        const line = heldText(heldNotice({ words: 'تأشيرة قبل ١٢ ديسمبر', facts: shared }), new Date('2026-11-15T05:00:00.000Z'));
+        expect(line).toMatch(/^مهمة تنتظر حتى 11:20/);
+        expect(line).not.toContain('تأشيرة');
+    });
+
+    it('gives the later time when the runs of a day are used up too', () => {
         const later = { ...shared, reason: 'window_full' as const, eligibleAt: '2026-11-15T12:00:00.000Z' };
-        expect(heldText(heldNotice({ facts: later }))).toContain('no room left for goals and tasks');
         expect(heldText(heldNotice({ facts: later }))).toContain('3:00 PM');
         expect(heldFieldOf(heldNotice({ facts: later }))).toMatchObject({ resumesAt: '2026-11-15T12:00:00.000Z' });
         expect(heldNoticeOf({ ...heldNotice(), facts: later })?.facts).toEqual(later);
+        const day = { ...shared, reason: 'day_full' as const, used: 24, share: 24 };
+        expect(heldNoticeOf({ ...heldNotice(), facts: day })?.facts).toEqual(day);
     });
 
     it('names the day when it is not today on their clock', () => {
         // 11:20 AM on the 15th in Kuwait
         const notice = heldNotice();
-        expect(heldText(notice, new Date('2026-11-15T05:00:00.000Z'))).toContain('again at 11:20 AM.');
-        expect(heldText(notice, new Date('2026-11-14T22:00:00.000Z'))).toContain('again at 11:20 AM.');
-        expect(heldText(notice, new Date('2026-11-14T12:00:00.000Z'))).toContain('again at 11:20 AM tomorrow.');
-        expect(heldText(notice, new Date('2026-11-10T12:00:00.000Z'))).toContain('again at 11:20 AM on Sun, Nov 15.');
+        expect(heldText(notice, new Date('2026-11-15T05:00:00.000Z'))).toContain('until 11:20 AM.');
+        expect(heldText(notice, new Date('2026-11-14T22:00:00.000Z'))).toContain('until 11:20 AM.');
+        expect(heldText(notice, new Date('2026-11-14T12:00:00.000Z'))).toContain('until 11:20 AM tomorrow.');
+        expect(heldText(notice, new Date('2026-11-10T12:00:00.000Z'))).toContain('until 11:20 AM on Sun, Nov 15.');
         // Over a clock change the next calendar day is still "tomorrow", however many hours it is
         const spring = heldNotice({ timeZone: 'America/New_York', resumesAt: '2027-03-14T16:00:00.000Z' });
-        expect(heldText(spring, new Date('2027-03-14T04:30:00.000Z'))).toContain('again at 12:00 PM tomorrow.');
+        expect(heldText(spring, new Date('2027-03-14T04:30:00.000Z'))).toContain('until 12:00 PM tomorrow.');
+    });
+
+    it('tells those that began to wait together in one card, and marks each as told in that message', async () => {
+        const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { held: [heldNotice(), heldNotice({ itemId: 'item-10', words: 'Watch the flight', waitId: 'wait-2' })] });
+        await runner.tick();
+        expect(say).toHaveBeenCalledTimes(1);
+        expect(say.mock.calls[0][4]).toMatchObject({ fields: { 'universe.held': { words: 'Visa in hand before 12 Dec', more: ['Watch the flight'] } } });
+        expect(api.keepHeldTold.mock.calls).toEqual([
+            ['item-9', 'wait-1', expect.any(String)],
+            ['item-10', 'wait-2', expect.any(String)],
+        ]);
+    });
+
+    it('after the second message only changes the card already there', async () => {
+        const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { held: [heldNotice({ again: 'card', eventId: '$second' })] });
+        await runner.tick();
+        expect(say.mock.calls[0][4]).toMatchObject({ replaces: '$second' });
+        expect(api.keepHeldTold.mock.calls).toEqual([['item-9', 'wait-1']]);
     });
 
     it('hides passwords and codes in the words the card carries, as in any message', () => {
@@ -563,7 +587,6 @@ describe('what waits for usage is said once', () => {
 
     it('promises no chat when the replies are used up, and sends the card its figures', async () => {
         const facts = { reason: 'window_full' as const, used: 4, share: 18, held: 0, chatLeft: 0 };
-        expect(heldText(heldNotice({ facts }))).toContain('your replies for this window are used up');
         expect(heldText(heldNotice({ facts }))).not.toContain('still chat');
         expect(heldNoticeOf({ ...heldNotice(), facts })?.facts).toEqual(facts);
         expect(heldNoticeOf({ ...heldNotice(), facts: { ...facts, share: undefined } })?.facts).toBeUndefined();

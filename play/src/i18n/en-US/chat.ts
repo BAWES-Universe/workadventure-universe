@@ -2072,7 +2072,21 @@ const chat: BaseTranslation = {
                 held: "Runs going now hold {count:number} more {{step|steps}}.",
                 couldntLoad: "Couldn’t load",
                 whyNow: "This is waiting for usage.",
-                asOf: "Figures from {when:string}",
+                cardTitle: "{brick:string} has to wait with this task",
+                cardTitleMany: "{brick:string} has to wait with these tasks",
+                cardWhyShare:
+                    "Goals and tasks have used their part of your usage for now, {used:number} of {share:number}. Nothing is lost.",
+                cardWhyDaily:
+                    "Goals and tasks have run {used:number} of {max:number} times in the last day. Nothing is lost.",
+                cardWhyRoom: "There’s no room left for goals and tasks for now. Nothing is lost.",
+                cardWhyUsed: "Your usage for now is used up. Nothing is lost.",
+                cardWhyNow: "This is waiting for usage. Nothing is lost.",
+                cardChat: "You can still chat as usual. {count:number} {{reply|replies}} left.",
+                cardNext: "I’ll try again at {when:string}",
+                cardOwnKey:
+                    "With your own key, the AI company bills you directly. Apps and computers stay as they are.",
+                seeTasks: "See the tasks",
+                hideTasks: "Hide the tasks",
                 waited: "{brick:string} had something waiting for usage",
                 waitedFrom: "It could be checked again from {when:string}.",
                 viewUsage: "View usage",

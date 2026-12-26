@@ -1921,9 +1921,9 @@ export class AdminApiService {
     }
 
     /** The person was told their goal or task waits for usage. Called only after it went out. True when Orbit kept it. */
-    async keepItemHeldTold(itemId: string, waitId: string): Promise<boolean> {
+    async keepItemHeldTold(itemId: string, waitId: string, eventId?: string): Promise<boolean> {
         try {
-            await this.brickCall('post', `api/bricks/items/held/${encodeURIComponent(itemId)}/told`, { waitId });
+            await this.brickCall('post', `api/bricks/items/held/${encodeURIComponent(itemId)}/told`, { waitId, ...(eventId ? { eventId } : {}) });
             return true;
         } catch (error) {
             console.warn('[AdminApiService] Could not keep that a wait was told:', error instanceof Error ? error.message : error);

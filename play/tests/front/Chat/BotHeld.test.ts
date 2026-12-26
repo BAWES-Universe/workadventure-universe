@@ -77,14 +77,31 @@ describe("the card for a check that waits for usage", () => {
 
     it("says what waits, why and what chat still has, with the task only when asked", async () => {
         show();
-        expect(target.textContent).toContain('waitingWatch{"brick":"Email Brick"}');
-        expect(target.textContent).toContain('whyShare{"used":18,"share":18}');
-        expect(byId("botHeldChat")?.textContent).toContain('chatStill{"count":26}');
-        expect(target.textContent).toContain("nextRun");
-        expect(target.textContent).not.toContain("Check my inbox");
+        expect(target.textContent).toContain('cardTitle{"brick":"Email Brick"}');
+        expect(target.textContent).toContain('cardWhyShare{"used":18,"share":18}');
+        expect(byId("botHeldChat")?.textContent).toContain('cardChat{"count":26}');
+        expect(target.textContent).toContain("cardNext");
+        // The start of the task shows at once, held to two lines; "See the task" shows all of it
+        expect(byId("botHeldTask")?.textContent).toBe("“Check my inbox”");
+        expect(byId("botHeldTask")?.classList.contains("short")).toBe(true);
         byId("botHeldSee")?.click();
         await tick();
-        expect(byId("botHeldTask")?.textContent).toBe("Check my inbox");
+        expect(byId("botHeldTask")?.classList.contains("short")).toBe(false);
+    });
+
+    it("lists the tasks that began to wait together in one card", () => {
+        show({ more: ["Watch the flight", 7] });
+        expect(target.textContent).toContain('cardTitleMany{"brick":"Email Brick"}');
+        expect([...target.querySelectorAll('[data-testid="botHeldTask"]')].map((one) => one.textContent)).toEqual([
+            "“Check my inbox”",
+            "“Watch the flight”",
+        ]);
+        expect(byId("botHeldSee")?.textContent).toContain("seeTasks");
+    });
+
+    it("says the runs a day are used up with their count", () => {
+        show({ reason: "day_full", used: 24, share: 24 });
+        expect(target.textContent).toContain('cardWhyDaily{"used":24,"max":24}');
     });
 
     it("opens the Brick's AI and the Usage page from its buttons", () => {
@@ -97,14 +114,15 @@ describe("the card for a check that waits for usage", () => {
 
     it("promises no chat when the replies are used up", () => {
         show({ reason: "window_full", chatLeft: 0 });
-        expect(target.textContent).toContain("whyWindow");
+        expect(target.textContent).toContain("cardWhyUsed");
         expect(byId("botHeldChat")).toBeNull();
     });
 
     it("says only what was so once its time has passed, with no figures and no ways out", () => {
         show({ resumesAt: new Date(Date.now() - 1000).toISOString() });
         expect(target.textContent).toContain('waited{"brick":"Email Brick"}');
-        expect(target.textContent).not.toContain("whyShare");
+        expect(target.textContent).not.toContain("cardWhyShare");
+        expect(byId("botHeldTask")).toBeNull();
         expect(byId("botHeldChat")).toBeNull();
         expect(byId("botHeldKey")).toBeNull();
         expect(byId("botHeldSee")).not.toBeNull();

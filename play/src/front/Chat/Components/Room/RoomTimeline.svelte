@@ -1819,7 +1819,6 @@
                         {:else if entry.message.held}
                             <BotHeldCard
                                 held={entry.message.held}
-                                sentAt={entry.message.date ?? undefined}
                                 deleted={entry.message.isDeleted}
                             />
                         {:else if entry.message.replyLimit}

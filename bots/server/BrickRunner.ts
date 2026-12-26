@@ -118,10 +118,15 @@ export interface HeldNotice {
     facts?: HeldFacts;
     /** The person has no Universe AI usage at all: there is no time it carries on, so none is said. */
     noUsage?: true;
+    /** The time the last notice named has passed and it still waits: said once more (`message`), then only the card changes (`card`). */
+    again?: 'message' | 'card';
+    /** The message whose card changes. */
+    eventId?: string;
 }
 
 export interface HeldFacts {
-    reason: 'window_full' | 'share_full';
+    /** `day_full`: the runs a day are used up, so `used` and `share` count runs. */
+    reason: 'window_full' | 'share_full' | 'day_full';
     used: number;
     share: number;
     held: number;
@@ -135,18 +140,31 @@ export const HELD_KEY = 'universe.held';
 /** The task's own words ride along for "See the task", up to this many characters. */
 const HELD_WORDS_MAX = 4000;
 
-export function heldFieldOf(notice: HeldNotice): Record<string, unknown> {
-    const { eligibleAt, ...figures } = notice.facts ?? {};
+/** The card of one wait, or of several that began together: the latest time of them, and each one's own words. */
+export function heldFieldOf(notices: HeldNotice | HeldNotice[]): Record<string, unknown> {
+    const all = Array.isArray(notices) ? notices : [notices];
+    const [first] = all;
+    const { eligibleAt: _, ...figures } = first.facts ?? {};
     // The words are cleaned here as any message's are: the chat's own guard reads the body, not this field
-    const words = hideSecrets(notice.words.trim()).slice(0, HELD_WORDS_MAX);
-    return { v: 1, kind: notice.kind, resumesAt: eligibleAt ?? notice.resumesAt, words, ...figures };
+    const clean = (notice: HeldNotice) => hideSecrets(notice.words.trim()).slice(0, HELD_WORDS_MAX);
+    return {
+        v: 1,
+        kind: first.kind,
+        resumesAt: latestOf(all),
+        words: clean(first),
+        ...(all.length > 1 ? { more: all.slice(1).map(clean) } : {}),
+        ...figures,
+    };
 }
+
+const latestOf = (notices: HeldNotice[]): string =>
+    notices.map((one) => one.facts?.eligibleAt ?? one.resumesAt).reduce((latest, at) => (Date.parse(at) > Date.parse(latest) ? at : latest));
 
 function heldFactsOf(raw: unknown): HeldFacts | undefined {
     if (typeof raw !== 'object' || raw === null) return undefined;
     const { reason, used, share, held, chatLeft, eligibleAt } = raw as Record<string, unknown>;
     const figure = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
-    if (reason !== 'window_full' && reason !== 'share_full') return undefined;
+    if (reason !== 'window_full' && reason !== 'share_full' && reason !== 'day_full') return undefined;
     if (!figure(used) || !figure(share) || !figure(held) || !figure(chatLeft)) return undefined;
     const later = typeof eligibleAt === 'string' && !Number.isNaN(Date.parse(eligibleAt)) ? eligibleAt : undefined;
     return { reason, used, share, held, chatLeft, ...(later ? { eligibleAt: later } : {}) };
@@ -179,7 +197,8 @@ export interface BrickRunnerApi {
     /** The person was asked the goal's question (the report said `askPerson`). Only after it went out. */
     keepAsked?(runId: string): Promise<boolean>;
     /** The person was told their goal or task waits for usage. Only after it went out. */
-    keepHeldTold(itemId: string, waitId: string): Promise<boolean>;
+    /** `eventId`: the message a new card went out as, so its time can be changed there later. */
+    keepHeldTold(itemId: string, waitId: string, eventId?: string): Promise<boolean>;
 }
 
 /** Runs a watch, a briefing or a goal on a model (game #2002); see BrickTaskModel in the bot server. */
@@ -201,7 +220,7 @@ export type SpokeAnswer = { ok: true; eventId: string; earlier?: EarlierWords } 
 
 /** Says something in a person's own chat with a Brick. */
 export interface BrickSpeaker {
-    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string }; fields?: Record<string, unknown>; again?: boolean }): Promise<SpokeAnswer>;
+    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string }; fields?: Record<string, unknown>; again?: boolean; replaces?: string }): Promise<SpokeAnswer>;
 }
 
 /** The kinds of run this server can run, asked of Orbit's due list so it never hands out (and burns) what nothing here will try. Without a model, only reminders. */
@@ -280,6 +299,8 @@ export function heldNoticeOf(raw: unknown): HeldNotice | null {
         waitId: one.waitId,
         ...(heldFactsOf(one.facts) ? { facts: heldFactsOf(one.facts) } : {}),
         ...(one.noUsage === true ? { noUsage: true as const } : {}),
+        ...(one.again === 'message' ? { again: 'message' as const } : {}),
+        ...(one.again === 'card' && text(one.eventId) ? { again: 'card' as const, eventId: one.eventId } : {}),
     };
 }
 
@@ -321,7 +342,7 @@ function clockTime(iso: string, timeZone: string): string {
 }
 
 /** The time, with its day when that is not today on their clock. */
-function timeAndDay(iso: string, timeZone: string, now: Date): string {
+function timeAndDay(iso: string, timeZone: string, now: Date, arabic = false): string {
     // The calendar day on their clock, held at noon UTC so that a day added is a calendar day whatever the clocks did
     const dayOf = (at: Date): number => {
         const numbers = { year: 'numeric', month: 'numeric', day: 'numeric' } as const;
@@ -334,13 +355,26 @@ function timeAndDay(iso: string, timeZone: string, now: Date): string {
         const part = (type: string): number => Number(parts.find((one) => one.type === type)?.value);
         return Date.UTC(part('year'), part('month') - 1, part('day'), 12);
     };
-    const time = clockTime(iso, timeZone);
+    const time = arabic ? arabicClockTime(iso, timeZone) : clockTime(iso, timeZone);
     const day = dayOf(new Date(iso));
     const today = dayOf(now);
     if (day === today) return time;
-    if (day === today + 24 * 60 * 60_000) return `${time} tomorrow`;
-    return `${time} on ${new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(day)}`;
+    if (day === today + 24 * 60 * 60_000) return arabic ? `${time} غدًا` : `${time} tomorrow`;
+    const date = new Intl.DateTimeFormat(arabic ? 'ar-u-nu-latn' : 'en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(day);
+    return arabic ? `${time} يوم ${date}` : `${time} on ${date}`;
 }
+
+function arabicClockTime(iso: string, timeZone: string): string {
+    const format = (zone: string) => new Intl.DateTimeFormat('ar-u-nu-latn', { hour: 'numeric', minute: '2-digit', timeZone: zone }).format(new Date(iso));
+    try {
+        return format(timeZone);
+    } catch {
+        return `${format('UTC')} UTC`;
+    }
+}
+
+/** A line about their own task is in Arabic when they wrote the task in Arabic. */
+const writtenInArabic = (words: string): boolean => (words.match(/\p{Script=Arabic}/gu)?.length ?? 0) > (words.match(/\p{Script=Latin}/gu)?.length ?? 0);
 
 /** The Matrix transaction id of a run's message: the same on every try of the run. */
 export const transactionIdOfRun = (runId: string) => `brick-run:${runId}`;
@@ -386,28 +420,29 @@ const FAILED_WORDS: Record<'no_chat' | 'not_allowed', string> = {
     not_allowed: 'The person may not message this Brick now',
 };
 
-const HELD_WHAT: Record<DueRun['kind'], string> = { reminder: 'task', schedule: 'scheduled task', watch: 'check', goal: 'goal' };
-
 /**
- * A goal or task that waits for usage, said once and short: what waits, why, and when it can be checked again. The task's own
- * words are never pasted in; the card holds them behind "See the task". Only what the figures show is claimed: with none, no
- * reason and nothing about chat.
+ * A goal or task that waits for usage, said short, as approved: it shows on a locked phone and in other chat apps, so it
+ * names the time and never the task. The first sentence is the title of the notification. The card in chat shows the rest.
  */
-export function heldText(notice: Pick<HeldNotice, 'kind' | 'words' | 'resumesAt' | 'timeZone' | 'facts' | 'noUsage'>, now: Date = new Date()): string {
-    if (notice.noUsage) {
-        return `"${notice.words.trim()}" can't run: your account has no Universe AI usage right now. Nothing is lost. To run it, switch me to your own AI key.`;
+export function heldText(notices: HeldNotice | HeldNotice[], now: Date = new Date()): string {
+    const all = Array.isArray(notices) ? notices : [notices];
+    const [first] = all;
+    if (first.noUsage) {
+        return `"${first.words.trim()}" can't run: your account has no Universe AI usage right now. Nothing is lost. To run it, switch me to your own AI key.`;
     }
-    const { facts } = notice;
-    const why = !facts
-        ? 'it is waiting for usage'
-        : facts.reason === 'share_full'
-        ? 'goals and tasks have used their part of your usage for now'
-        : facts.chatLeft === 0
-        ? 'your replies for this window are used up'
-        : 'there is no room left for goals and tasks in this window';
-    const chat = facts && facts.chatLeft > 0 ? ' You can still chat with me as usual.' : '';
-    const at = timeAndDay(facts?.eligibleAt ?? notice.resumesAt, notice.timeZone ?? 'UTC', now);
-    return `A ${HELD_WHAT[notice.kind]} has to wait: ${why}. Nothing is lost, and it is eligible to be checked again at ${at}.${chat}`;
+    const arabic = writtenInArabic(first.words);
+    const at = timeAndDay(latestOf(all), first.timeZone ?? 'UTC', now, arabic);
+    const chat = (first.facts?.chatLeft ?? 0) > 0;
+    if (first.again) {
+        return arabic ? `ما زال الانتظار حتى ${at}. لم يضِع شيء. سأحاول مرة أخرى حينها.` : `Still waiting until ${at}. Nothing is lost. I'll try again then.`;
+    }
+    const n = all.length;
+    if (arabic) {
+        const what = n === 1 ? 'مهمة تنتظر' : n === 2 ? 'مهمتان تنتظران' : n <= 10 ? `${n} مهام تنتظر` : `${n} مهمة تنتظر`;
+        return `${what} حتى ${at}. لم يضِع شيء.${chat ? ' يمكنك الدردشة معي كالمعتاد.' : ''}`;
+    }
+    const what = n === 1 ? 'A task waits' : `${n} tasks wait`;
+    return `${what} until ${at}. Nothing is lost.${chat ? ' You can still chat with me as usual.' : ''}`;
 }
 
 /**
@@ -425,6 +460,18 @@ export function askedText(message: string): string {
 }
 
 export const transactionIdOfTold = (runId: string) => `brick-told:${runId}`;
+/** Those that begin to wait together for one person with one Brick are told in one card; one with no usage at all says its own words. */
+function togetherOf(notices: HeldNotice[]): HeldNotice[][] {
+    const groups = new Map<string, HeldNotice[]>();
+    for (const notice of notices) {
+        const key = notice.noUsage ? notice.itemId : JSON.stringify([notice.brickId, notice.matrixUserId, notice.again ?? '', notice.eventId ?? '']);
+        const group = groups.get(key);
+        if (group) group.push(notice);
+        else groups.set(key, [notice]);
+    }
+    return [...groups.values()];
+}
+
 export const transactionIdOfHeld = (itemId: string, waitId: string) => `brick-held:${itemId}:${waitId}`;
 
 export class BrickRunner {
@@ -510,12 +557,12 @@ export class BrickRunner {
                 }
             }
             await this.retryReceipts();
-            for (const notice of work.held) {
+            for (const group of togetherOf(work.held)) {
                 if (this.stopped) break;
                 try {
-                    await this.sayHeld(notice);
+                    await this.sayHeld(group);
                 } catch (error) {
-                    this.log.warn(`[BrickRunner] Could not say that ${notice.itemId} waits:`, error instanceof Error ? error.message : error);
+                    this.log.warn(`[BrickRunner] Could not say that ${group[0].itemId} waits:`, error instanceof Error ? error.message : error);
                 }
             }
             for (const notice of work.failed ?? []) {
@@ -843,27 +890,39 @@ export class BrickRunner {
     // --- what waits for usage ---------------------------------------------------------------------------------------------------------------
 
     /**
-     * Said once for each wait; confirmed to Orbit only after it went out, so a lost answer is handed out again and a confirmed one never is.
-     * One that can never be said (no chat to say it in, or the chat refuses) is confirmed as told with a line in the log, so it does not come
-     * back for the whole wait; one that only could not be said just now (`unsure`) is left to be handed out again.
+     * Said for each wait (those that begin together in one card), and confirmed to Orbit only after it went out, so a lost answer is
+     * handed out again and a confirmed one never is. One that can never be said (no chat to say it in, or the chat refuses) is confirmed
+     * as told with a line in the log, so it does not come back for the whole wait; one that only could not be said just now (`unsure`)
+     * is left to be handed out again.
      */
-    private async sayHeld(notice: HeldNotice): Promise<void> {
-        if (!notice.matrixUserId) {
-            this.log.warn(`[BrickRunner] ${notice.itemId} waits for usage but its person has no chat to be told in; kept as told`);
-            await this.api.keepHeldTold(notice.itemId, notice.waitId);
+    private async sayHeld(group: HeldNotice[]): Promise<void> {
+        const [first] = group;
+        const told = async (eventId?: string) => {
+            for (const notice of group) {
+                await (eventId ? this.api.keepHeldTold(notice.itemId, notice.waitId, eventId) : this.api.keepHeldTold(notice.itemId, notice.waitId));
+            }
+        };
+        if (!first.matrixUserId) {
+            this.log.warn(`[BrickRunner] ${first.itemId} waits for usage but its person has no chat to be told in; kept as told`);
+            await told();
             return;
         }
+        // The same waits make the same id, so a second try is the same message; a later time for them is a new one
+        const ids = group.map((notice) => transactionIdOfHeld(notice.itemId, notice.waitId)).sort();
+        const transaction = `${ids.length === 1 ? ids[0] : `brick-held:${createHash('sha256').update(ids.join('\n')).digest('hex').slice(0, 32)}`}${first.again ? `:${first.again}:${latestOf(group)}` : ''}`;
         // With no usage at all there is no time or share for a card to show: the words alone
-        const card = notice.noUsage ? undefined : { fields: { [HELD_KEY]: heldFieldOf(notice) } };
-        const transaction = transactionIdOfHeld(notice.itemId, notice.waitId);
-        const spoke = card
-            ? await this.speaker.say(notice.brickId, notice.matrixUserId, heldText(notice), transaction, card)
-            : await this.speaker.say(notice.brickId, notice.matrixUserId, heldText(notice), transaction);
+        const extra = first.noUsage
+            ? undefined
+            : { fields: { [HELD_KEY]: heldFieldOf(group) }, ...(first.again === 'card' ? { replaces: first.eventId } : {}) };
+        const spoke = extra
+            ? await this.speaker.say(first.brickId, first.matrixUserId, heldText(group), transaction, extra)
+            : await this.speaker.say(first.brickId, first.matrixUserId, heldText(group), transaction);
         if ('eventId' in spoke) {
-            await this.api.keepHeldTold(notice.itemId, notice.waitId);
+            // A changed card stays the message it was
+            await told(first.again === 'card' || first.noUsage ? undefined : spoke.eventId);
         } else if (spoke.reason !== 'unsure') {
-            this.log.warn(`[BrickRunner] ${notice.itemId} waits for usage and cannot be told in chat (${spoke.reason}); kept as told`);
-            await this.api.keepHeldTold(notice.itemId, notice.waitId);
+            this.log.warn(`[BrickRunner] ${first.itemId} waits for usage and cannot be told in chat (${spoke.reason}); kept as told`);
+            await told();
         }
     }
 }

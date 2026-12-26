@@ -10,12 +10,10 @@
     import { IconTrash } from "@wa-icons";
 
     /**
-     * The card for a goal or task that waits for usage (universe-ux #71, step 1): what waits, why, what still works, when it can be
-     * checked again and the ways out. The task's own words are behind "See the task"; only its owner is in this chat.
+     * The card for a goal or task that waits for usage, as approved: which task, why, what still works, when the Brick tries
+     * again and the ways out. The start of each task's words shows; "See the task" shows all. Only its owner is in this chat.
      */
     export let held: BotHeld;
-    /** When the notice was sent: its figures are of that moment */
-    export let sentAt: Date | undefined = undefined;
     /** A deleted notice shows nothing of the task, as any deleted message */
     export let deleted: Readable<boolean> = readable(false);
 
@@ -35,16 +33,16 @@
     onDestroy(() => clearTimeout(timer));
 
     type Words = typeof $LL.chat.brick.usage.goals;
-    function title(kind: HeldKind, brick: string, text: Words): string {
-        if (kind === "goal") return text.waitingGoal({ brick });
-        if (kind === "watch") return text.waitingWatch({ brick });
-        return text.waitingSchedule({ brick });
-    }
     function why(figures: BotHeld["figures"], text: Words): string {
-        if (!figures) return text.whyNow();
-        if (figures.reason === "share_full") return text.whyShare({ used: figures.used, share: figures.share });
-        return figures.chatLeft > 0 ? text.whyWindowGoals() : text.whyWindow();
+        if (!figures) return text.cardWhyNow();
+        if (figures.reason === "share_full") {
+            return text.cardWhyShare({ used: figures.used + figures.held, share: figures.share });
+        }
+        if (figures.reason === "day_full") return text.cardWhyDaily({ used: figures.used, max: figures.share });
+        return figures.chatLeft > 0 ? text.cardWhyRoom() : text.cardWhyUsed();
     }
+    $: tasks = [held.words, ...(held.more ?? [])];
+    $: many = tasks.length > 1;
 </script>
 
 {#if $deleted}
@@ -55,24 +53,25 @@
 {:else}
     <div class="held mx-3 mb-3 flex flex-col" data-testid="botHeldCard">
         {#if ahead}
-            <b class="title" dir="auto">{title(held.kind, held.botName, text)}</b>
-            <p class="line" dir="auto">{why(figures, text)}</p>
-            {#if figures && figures.held > 0}
-                <p class="line" dir="auto">{text.held({ count: figures.held })}</p>
-            {/if}
-            {#if figures && figures.chatLeft > 0}
-                <p class="ok" dir="auto" data-testid="botHeldChat">✓ {text.chatStill({ count: figures.chatLeft })}</p>
-            {/if}
-            <p class="next" dir="auto">{text.nextRun({ when: replyLimitTime(held.resumesAt, $locale) })}</p>
-            {#if figures && sentAt}
-                <p class="note" dir="auto">{text.asOf({ when: replyLimitTime(sentAt.toISOString(), $locale) })}</p>
-            {/if}
+            <b class="title" dir="auto">
+                {many ? text.cardTitleMany({ brick: held.botName }) : text.cardTitle({ brick: held.botName })}
+            </b>
         {:else}
             <b class="title" dir="auto">{text.waited({ brick: held.botName })}</b>
-            <p class="line" dir="auto">{text.waitedFrom({ when: replyLimitTime(held.resumesAt, $locale) })}</p>
         {/if}
-        {#if showTask}
-            <p class="task" data-testid="botHeldTask"><bdi>{held.words}</bdi></p>
+        {#if ahead || showTask}
+            {#each tasks as words, index (index)}
+                <p class="task" class:short={!showTask} data-testid="botHeldTask"><bdi>“{words}”</bdi></p>
+            {/each}
+        {/if}
+        {#if ahead}
+            <p class="line" dir="auto">{why(figures, text)}</p>
+            {#if figures && figures.chatLeft > 0}
+                <p class="ok" dir="auto" data-testid="botHeldChat">✓ {text.cardChat({ count: figures.chatLeft })}</p>
+            {/if}
+            <p class="next" dir="auto">{text.cardNext({ when: replyLimitTime(held.resumesAt, $locale) })}</p>
+        {:else}
+            <p class="line" dir="auto">{text.waitedFrom({ when: replyLimitTime(held.resumesAt, $locale) })}</p>
         {/if}
         <div class="btns">
             {#if ahead}
@@ -82,11 +81,15 @@
                 <PageButton tall testId="botHeldUsage" on:click={() => openUsagePage()}>{text.viewUsage()}</PageButton>
             {/if}
             <PageButton tall testId="botHeldSee" on:click={() => (showTask = !showTask)}>
-                {showTask ? text.hideTask() : text.seeTask()}
+                {#if many}
+                    {showTask ? text.hideTasks() : text.seeTasks()}
+                {:else}
+                    {showTask ? text.hideTask() : text.seeTask()}
+                {/if}
             </PageButton>
         </div>
         {#if ahead}
-            <p class="note" dir="auto">{text.ownKeyNote()}</p>
+            <p class="note" dir="auto">{text.cardOwnKey()}</p>
         {/if}
     </div>
 {/if}
@@ -128,6 +131,13 @@
         font-size: 13px;
         line-height: 1.4;
         white-space: pre-wrap;
+    }
+    .task.short {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        overflow: hidden;
     }
     .btns {
         display: flex;
