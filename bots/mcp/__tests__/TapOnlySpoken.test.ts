@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToolApprovals, type ProposeInput } from '../ToolApprovals';
 import { FakeOrbit } from './FakeOrbit';
 import { ASK_KEY, type AskField } from '../ApprovalCard';
-import { cannotSayLine } from '../SpokenAsk';
+import { cannotSayLine, type ComputerYes } from '../SpokenAsk';
 import { ToolGate, type GateDecision } from '../ToolGate';
 import type { ToolServerEntry } from '../MCPConnector';
 import { AIService } from '../../ai/AIService';
@@ -163,17 +163,29 @@ describe('a send', () => {
 });
 
 describe('the computer, asked about on a call', () => {
-    it.each([
-        ['a new job', { kind: 'newJob' as const, title: 'Find flights' }, 'Tap to start.'],
-        ['a retry', { kind: 'retry' as const, id: 'j1', title: 'Find flights' }, 'Tap to start.'],
-        ['stopping a job', { kind: 'control' as const }, 'Tap to confirm.'],
-    ])('does not take a spoken yes for %s', async (_what, then, line) => {
+    const ask = (then: ComputerYes) => {
         const s = setup();
         const question = 'Find flights. OK?';
         expect(s.approvals.askComputer('b1', ROOM, SARA, { question, then })).toBe(true);
         s.approvals.questionHeard('b1', ROOM, SARA, question);
         s.clock.now += 1_000;
-        const verdict = await s.say('yes');
+        return s;
+    };
+
+    it.each([
+        ['a new job', { kind: 'newJob' as const, title: 'Find flights' }],
+        ['a retry', { kind: 'retry' as const, id: 'j1', title: 'Find flights' }],
+        ['stopping a job', { kind: 'control' as const }],
+    ])('takes a spoken yes for %s, also with someone else there', async (_what, then) => {
+        expect(await ask(then).say('yes')).toEqual({ computer: then });
+        expect(await ask(then).say('yes', { company: true })).toEqual({ computer: then });
+    });
+
+    it.each([
+        ['cancelling a job that cannot be carried on', { kind: 'control' as const, loses: true as const }, 'Tap to confirm.'],
+        ['a job that is to buy something', { kind: 'newJob' as const, title: 'Buy flowers' }, 'Tap to start.'],
+    ])('does not take a spoken yes for %s', async (_what, then, line) => {
+        const verdict = await ask(then).say('yes');
         expect(verdict).toMatchObject({ again: line });
         expect(verdict).not.toHaveProperty('computer');
     });

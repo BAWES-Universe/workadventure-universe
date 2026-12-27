@@ -1,6 +1,6 @@
 /** What a spoken yes may never approve (TapOnly.ts, the rule of 27 Dec 2026): how each held action is told apart. */
 import { describe, expect, it } from 'vitest';
-import { COMPUTER_TAP, flaggedDestructive, ownTapKind, tapKind, type HeldCall } from '../TapOnly';
+import { computerTapKind, flaggedDestructive, jobWordsTap, ownTapKind, tapKind, type HeldCall } from '../TapOnly';
 
 const call = (name: string, args: Record<string, unknown> = {}, extra: Partial<HeldCall> = {}): HeldCall => ({ name, args, heading: 'deletesOrSends', ...extra });
 
@@ -101,13 +101,37 @@ describe('the Brick’s own actions and its computer', () => {
         [{ kind: 'instant' }, 'pay'],
         [{ kind: 'payment' }, null],
         [{ kind: 'cancelTask' }, 'confirm'],
-        [{ kind: 'job', input: { waitingFor: 'pay' } }, 'pay'],
-        [{ kind: 'job', input: { waitingFor: 'submit' } }, 'confirm'],
+        [{ kind: 'job', input: { message: 'Carry on.', waiting: true, waitingFor: 'pay' } }, 'pay'],
+        [{ kind: 'job', input: { message: 'Carry on.', waiting: true, waitingFor: 'submit' } }, null],
+        [{ kind: 'job', input: { message: 'Carry on.', waiting: true, waitingFor: 'submit', stepLabel: 'Place the order' } }, 'pay'],
+        [{ kind: 'job', input: { message: 'Use 12 March instead', waiting: false } }, null],
+        [{ kind: 'job', input: { message: 'tell it to buy it', waiting: false } }, 'pay'],
+        [{ kind: 'job', input: { message: 'Delete the old ones', waiting: false } }, 'delete'],
     ])('%j', (own, kind) => {
         expect(ownTapKind(own as never)).toBe(kind);
     });
 
-    it('takes a tap to start, retry, stop or cancel a job', () => {
-        expect(COMPUTER_TAP).toEqual({ newJob: 'start', retry: 'start', control: 'confirm' });
+    it.each(['buy it', 'Pay for it', 'go to checkout', 'top up the card', 'order two', 'اشتريه', 'ادفع', 'وبالدفع', 'للحجز', 'حوّل له', 'إشتراك جديد'])('reads “%s” as paying', (words) => {
+        expect(jobWordsTap(words)).toBe('pay');
+    });
+
+    it.each(['delete it', 'remove the row', 'get rid of them', 'throw it away', 'cancel my subscription plan', 'احذفها', 'إمسح الصور', 'إلغاء', 'الغيه', 'يلغي'])('reads “%s” as deleting or paying', (words) => {
+        expect(jobWordsTap(words)).not.toBeNull();
+    });
+
+    it.each(['Carry on.', 'Use 12 March instead', 'The cheaper one', 'Skip the breakfast', 'Find flights', 'خلها يوم ١٢ مارس', 'الغداء الساعة وحدة', 'باللغة العربية', 'غدا'])(
+        'reads nothing into “%s”',
+        (words) => {
+            expect(jobWordsTap(words)).toBeNull();
+        }
+    );
+
+    it('takes a spoken yes to start, retry or stop a job, and a tap only for what destroys or is told to pay or delete', () => {
+        expect(computerTapKind({ kind: 'newJob', title: 'Find flights' })).toBeNull();
+        expect(computerTapKind({ kind: 'retry', id: 'j1', title: 'Find flights' })).toBeNull();
+        expect(computerTapKind({ kind: 'control' })).toBeNull();
+        expect(computerTapKind({ kind: 'control', loses: true })).toBe('confirm');
+        expect(computerTapKind({ kind: 'newJob', title: 'Buy flowers' })).toBe('start');
+        expect(computerTapKind({ kind: 'retry', id: 'j1', title: 'Delete old emails' })).toBe('start');
     });
 });

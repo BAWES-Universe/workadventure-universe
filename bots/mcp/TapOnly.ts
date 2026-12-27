@@ -5,6 +5,9 @@
  * wrote. It works the other way round from the word lists: a spoken yes counts only for what is positively known to be a send,
  * or harmless to approve aloud (null). Whatever can't be told is tapped: a miss there costs one tap, the other way it costs money
  * or something gone for good.
+ *
+ * The Brick's computer is the exception (jobWordsTap): a job's words can't be told apart for certain, so a spoken yes does it
+ * unless they are words of paying or deleting, or the step pays. Stopping and pausing are never tapped.
  */
 import { isBatchTool } from './AppActions';
 import { batchCalls } from './AppBatch';
@@ -26,7 +29,7 @@ import type { ComputerYes } from './SpokenAsk';
 import type { OwnArgs } from './OwnActionCard';
 import type { ToolHeading } from './ToolCatalog';
 
-/** Why a tap is needed, as it is said: it pays, it deletes, it starts paid computer work, or the code can't tell. */
+/** Why a tap is needed, as it is said: it pays, it deletes, it starts a job told to do either, or the code can't tell. */
 export type TapKind = 'pay' | 'delete' | 'start' | 'confirm';
 
 const TAP_LINES: Readonly<Record<TapKind, { en: string; ar: string }>> = {
@@ -42,11 +45,48 @@ export const tapLine = (kind: TapKind, arabic: boolean): string => TAP_LINES[kin
 /** A question that asked for a yes ("… OK?"), asking for the tap instead. */
 export const askToTap = (question: string, line: string): string => `${question.replace(/\s*(OK\?|تمام؟)\s*$/u, '')} ${line}`;
 
+const set = (words: string): ReadonlySet<string> => new Set(words.split(' '));
+
+/** Words of taking away that are more than calling something off. */
+const DELETING = set('DELETE DELETES REMOVE REMOVES TRASH PURGE WIPE ERASE DESTROY DROP CLEAR EMPTY TRUNCATE');
+
+/** Words that tell a computer job to pay, as people say them. Some say more than that ("in order"): a wrong hit costs one tap. */
+const JOB_PAYS = set(
+    'PAY PAYS PAYING PAID PAYMENT PAYMENTS PREPAY REPAY BUY BUYS BUYING BOUGHT PURCHASE PURCHASES PURCHASING ORDER ORDERS ORDERING CHECKOUT ' +
+        'BOOK BOOKS BOOKING BOOKINGS RESERVE RESERVING RENT HIRE BID CHARGE CHARGES CHARGING SPEND SPENDING SUBSCRIBE SUBSCRIPTION UPGRADE ' +
+        'RENEW DONATE TIP TRANSFER DEPOSIT WIRE REFUND MONEY CARD CREDIT WALLET'
+);
+const JOB_PAYS_PHRASE = / (?:TOP UP|CHECK OUT) /;
+const JOB_DELETES_PHRASE = / (?:GET RID|THROW(?: \S+)? (?:AWAY|OUT)|CLOSE(?: \S+)? ACCOUNT) /;
+/** The same in Arabic, by stem: with what is joined in front ("and", "for the", "will") and behind ("it"). */
+const ARABIC_PAYS = /^[وف]?[لب]?(?:ال|ل)?[سح]?(?:[ايتن]?(?:دفع|شتر|شرا|شري|حجز|طلب|سدد|تبرع|جدد)|تحويل|[ايتن]?حول(?:ي|ه|ها|وا|لي|له)?$|فلوس|مبلغ)/;
+const ARABIC_DELETES = /^[وف]?[لب]?(?:ال|ل)?(?:[سح]?[ايتن]?(?:حذف|مسح|شيل|ازل|زيل|ازال|تخلص)|[سح]?(?:الغ|[ايتن]?لغ)(?:ي|ه|و|ا[ءئو]|$)|امح(?:ي|ه|ها)?$)/;
+
 /**
- * The Brick's computer, asked about in a call. A job spends the month's computer time, and a job that is cancelled or stopped
- * can't be carried on. null here would let a spoken yes do it.
+ * Whether the words a job is given say to pay or to delete. A note wins over the job's own rules (it stops before it pays, and
+ * has none about deleting), so such words are never passed on by a spoken yes. English and Arabic words only: another language,
+ * or a roundabout way of saying it ("get them", "the cheaper one"), is not seen.
  */
-export const COMPUTER_TAP: Readonly<Record<ComputerYes['kind'], TapKind | null>> = { newJob: 'start', retry: 'start', control: 'confirm' };
+export function jobWordsTap(words: unknown): 'pay' | 'delete' | null {
+    if (typeof words !== 'string') return null;
+    // Accents, Arabic vowel marks and the hamza of an alef are dropped
+    const plain = words.normalize('NFKD').replace(/[\u0300-\u036f\u0640\u064b-\u065f]/g, '').replace(/\u0671/g, '\u0627');
+    const tokens = plain.toUpperCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    const said = ` ${tokens.join(' ')} `;
+    if (tokens.some((word) => JOB_PAYS.has(word) || ARABIC_PAYS.test(word)) || JOB_PAYS_PHRASE.test(said)) return 'pay';
+    // Calling something off can't be taken back either
+    const deletes = (word: string) => DELETING.has(word) || /^(?:DELETING|DELETED|REMOVING|DISCARD|CANCEL|CANCELS|CANCELLING|CANCELING|UNSUBSCRIBE|DEACTIVATE|TERMINATE)$/.test(word) || ARABIC_DELETES.test(word);
+    return tokens.some(deletes) || JOB_DELETES_PHRASE.test(said) ? 'delete' : null;
+}
+
+/**
+ * The Brick's computer, asked about in a call. A spoken yes starts, retries and stops, as before. Tapped: a cancel of a job that
+ * could have carried on (`loses`), and a job whose words say to pay or delete.
+ */
+export function computerTapKind(then: ComputerYes): TapKind | null {
+    if (then.kind === 'control') return then.loses ? 'confirm' : null;
+    return jobWordsTap(then.title) ? 'start' : null;
+}
 
 /** Whether the server flags this tool as destructive. A batch tool's flag says nothing of the one action it carries. */
 export const flaggedDestructive = (entry: { destructive?: boolean; appAction?: unknown }, toolName: string): boolean =>
@@ -63,8 +103,6 @@ export interface HeldCall {
     /** Nobody reviewed this tool: its name is all there is to go by, and it is not believed. */
     notReviewed?: boolean;
 }
-
-const set = (words: string): ReadonlySet<string> => new Set(words.split(' '));
 
 /** The ready-made Apps whose own name opens a tool's name, also where the App is listed here under another name. */
 const APP_PREFIXES = set(
@@ -108,9 +146,6 @@ function publishesPayPage(name: string, app: string): boolean {
     if (MONEY_APPS.has(words[0] ?? '')) words = words.slice(1);
     return words.every((word) => PAGE_WORDS.has(word)) && words.includes('PAYMENT') && words.some((word) => ['LINK', 'LINKS', 'PAGE'].includes(word));
 }
-
-/** Words of taking away that are more than calling something off. */
-const DELETING = set('DELETE DELETES REMOVE REMOVES TRASH PURGE WIPE ERASE DESTROY DROP CLEAR EMPTY TRUNCATE');
 
 function oneCall(call: HeldCall): TapKind | null {
     const { name, args, title = '', app = '' } = call;
@@ -159,8 +194,11 @@ export function ownTapKind(own: OwnArgs): TapKind | null {
         // Only one that can't be set again as it was waits on a card (OwnActions)
         case 'cancelTask':
             return 'confirm';
-        // What a job does with the words it is told can't be known from here: it may pay or delete
-        case 'job':
-            return own.input.waitingFor === 'pay' ? 'pay' : 'confirm';
+        // Words for a job, or "carry on": tapped where the job waits to pay, or the words or the step it waits at say pay or delete
+        case 'job': {
+            const { message, waiting, waitingFor, stepLabel } = own.input;
+            if (waitingFor === 'pay') return 'pay';
+            return jobWordsTap(message) ?? (waiting ? jobWordsTap(stepLabel) : null);
+        }
     }
 }

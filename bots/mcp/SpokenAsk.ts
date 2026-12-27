@@ -554,7 +554,7 @@ export function refusesSoFar(words: string, ask: Pick<SpokenAskOf, 'sends' | 've
  * A question about the Brick's computer that is no card of Orbit's: the yes is handed back to the turn, which then does what a typed
  * yes or a tap would. `newJob`: the "Start a new job?" card. `retry`: trying a failed job again. `control`: "Cancel …?", "Stop …?".
  */
-export type ComputerYes = { kind: 'newJob'; title: string; running?: string } | { kind: 'retry'; id: string; title: string } | { kind: 'control' };
+export type ComputerYes = { kind: 'newJob'; title: string; running?: string } | { kind: 'retry'; id: string; title: string } | { kind: 'control'; loses?: true };
 
 /** How a spoken line reached the bot: when it began, and what the worker heard of it being speech. */
 export interface Heard {
@@ -582,6 +582,8 @@ export interface SpokenAskOf {
     arabic?: boolean;
     /** Set for a question about the computer (no card of Orbit's). */
     then?: ComputerYes;
+    /** A card of a computer job: as with `then`, a yes counts also where the caller is seen with someone else. */
+    ofJob?: boolean;
     /** No spoken yes does this (TapOnly.ts): what a yes is told instead ("Tap to pay."). */
     tap?: string;
     /** Nothing about this card was asked out loud: only the tap line answers a yes, and `question` is never said for it. */
@@ -683,7 +685,7 @@ export class SpokenAsks {
         // After the question by the earliest it can have begun, and soon enough by the latest
         const inTime = ask.heardAt !== undefined && heard.startedAt !== undefined && heard.startedAt >= ask.heardAt && (heard.latestAt ?? heard.startedAt) - ask.heardAt <= waitMs;
         // Asking again would bring no better clip from the same game, or take the others away: the card is tapped
-        if (answer === 'yes' && (heard.untimed || heard.company)) {
+        if (answer === 'yes' && (heard.untimed || (heard.company && !ask.then && !ask.ofJob))) {
             this.asks.delete(key);
             return ask.then && ask.then.kind !== 'newJob' ? { kind: 'dropped' } : { kind: 'tap', line: cannotSayLine(ask.arabic === true) };
         }

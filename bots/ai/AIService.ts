@@ -177,13 +177,13 @@ import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
-import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, findJob, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
-import { spokenControlAsk, spokenControlTap } from './ComputerControlWords';
+import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, asksToStop, findJob, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
+import { CANCEL_TAP, spokenControlAsk } from './ComputerControlWords';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, newJobCard, newJobQuestion, retryQuestion, RETRY_TAP, SPOKEN_CONSENT_NOTE, TYPED_ONLY_CONTROLS, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { SPOKEN_NOT_RUN_NOTE, waitsForTyping } from './SpokenTurn';
 import { runsFromSpeech } from '../mcp/Undoable';
-import { askToTap, COMPUTER_TAP, flaggedDestructive, tapLine } from '../mcp/TapOnly';
+import { askToTap, computerTapKind, flaggedDestructive, tapLine } from '../mcp/TapOnly';
 import { turnHeard, turnSaidAloud } from '../client/AloudTurn';
 import { cannotSayLine, isArabic, notRecordedLine, type AskVerb, type ComputerYes } from '../mcp/SpokenAsk';
 import { ownArgsOf, ownEntry, ownToolName, ownVerdict } from '../mcp/OwnActionCard';
@@ -2022,7 +2022,7 @@ export class AIService {
             // A question Brick asked before cancelling or stopping a job is answered by this message only, and only when it is a clear yes (checked in code); this turn's controls start clean
             // Their spoken yes to the question asked out loud in the call answers it as a typed "yes" does
             const saidYes = memory?.dmSaidYes?.kind === 'control';
-            startControlTurn(memory?.computerControls, saidYes ? 'yes' : message, !saidYes && memory?.dmSpoken === true);
+            startControlTurn(memory?.computerControls, saidYes ? 'yes' : message, !saidYes && memory?.dmSpoken === true, saidYes);
             memory?.sharedUncertain?.clear();
             memory?.sharedInFlight?.clear();
             memory?.sentAgain?.clear();
@@ -5337,8 +5337,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             const before = ask.line!.includes('\n') ? `${ask.line!.slice(0, ask.line!.lastIndexOf('\n')).replace(/\n/g, ' ')} ` : '';
             const facts = { kind: ask.kind, titles: ask.titles, unstarted: ask.unstarted, subset: !!ask.leftOut?.length };
             const words = { en: before + spokenControlAsk(facts, false), ar: before + spokenControlAsk(facts, true) };
-            const tap = { en: spokenControlTap(facts, false), ar: spokenControlTap(facts, true) };
-            const said = this.askAboutComputer(where.botId, where.playerId, words, { kind: 'control' }, ask.kind === 'stop' ? ['stop', 'cancel'] : ['cancel'], tap);
+            // Stopping is never held to a tap: a Stop, one narrowed from it, or their own "stop" about one job. A cancel of a
+            // job that never started loses nothing. Any other cancel is tapped: the job can never carry on
+            ask.stopping ||= ask.kind === 'stop' || ask.leftOut !== undefined || asksToStop(this.conversationMemory?.lastPersonLine?.(where.botId, where.playerId!)?.message ?? '');
+            ask.tapOnly = !ask.stopping && !ask.unstarted;
+            const then: ComputerYes = { kind: 'control', ...(ask.tapOnly ? { loses: true as const } : {}) };
+            const said = this.askAboutComputer(where.botId, where.playerId, words, then, ask.stopping ? ['stop', 'cancel'] : ['cancel'], CANCEL_TAP);
             // The written line says the same: it is not put under the spoken question too
             if (said) memory.askedAloudInstead = ask.line;
         }
@@ -5366,7 +5370,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const memory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         if (!memory || playerId === undefined || memory.dmInCall !== true || memory.askedAloud !== undefined || !memory.dmRoomId || !memory.userUuid) return undefined;
         const arabic = isArabic(this.conversationMemory?.lastPersonLine?.(botId, playerId)?.message ?? '');
-        const kind = COMPUTER_TAP[then.kind];
+        const kind = computerTapKind(then);
         const tap = kind ? (taps ? (arabic ? taps.ar : taps.en) : tapLine(kind, arabic)) : undefined;
         const asks = arabic ? words.ar : words.en;
         const question = tap ? askToTap(asks, tap) : asks;
@@ -6425,9 +6429,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             memory.newJobAskedLine = asked.line ?? '';
                             if (asked.title) memory.pendingNewJob = { title: asked.title, ask: true, ...(asked.running ? { running: asked.running } : {}) };
                             // In a call the question is asked out loud, and a plain yes starts the job the card names
-                            const aloud = asked.title ? this.askAboutComputer(botId!, playerId, newJobQuestion(hideSecrets(asked.title), asked.line), { kind: 'newJob', title: asked.title, ...(asked.running ? { running: asked.running } : {}) }) : undefined;
+                            const then: ComputerYes | undefined = asked.title ? { kind: 'newJob', title: asked.title, ...(asked.running ? { running: asked.running } : {}) } : undefined;
+                            const aloud = then ? this.askAboutComputer(botId!, playerId, newJobQuestion(hideSecrets(asked.title!), asked.line), then) : undefined;
                             // The card says a yes starts it only where one does (TapOnly.ts)
-                            if (aloud && COMPUTER_TAP.newJob === null && memory.pendingNewJob) memory.pendingNewJob.sayYes = true;
+                            if (aloud && !computerTapKind(then!) && memory.pendingNewJob) memory.pendingNewJob.sayYes = true;
                             if (asked.line && !aloud) memory.computerConfirmations?.say(asked.line);
                             const note = aloud ? NEW_JOB_ASK_NOTE : !asked.line ? NEW_JOB_CARD_NOTE : memory.computerConfirmations ? NEW_JOB_ASK_NOTE : newJobAskSaid(asked.line);
                             return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
@@ -6456,7 +6461,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         // "Try again" said in a call: asked out loud about the job Orbit names
                         if (toolCall.name === COMPUTER_TOOL && args?.try_again === true && request.retry) {
                             const retry = await this.retryFor(botId!, memory.userUuid, adminApiService);
-                            // There is no button that tries a job again, so what a yes is told is to type it
+                            // There is no button that tries a job again: where only a tap would do (TapOnly.ts), a yes is told to type it
                             if (retry && this.askAboutComputer(botId!, playerId, retryQuestion(hideSecrets(retry.title)), { kind: 'retry', id: retry.id, title: retry.title }, undefined, RETRY_TAP)) {
                                 return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: NEW_JOB_ASK_NOTE }, endedAt: Date.now() };
                             }

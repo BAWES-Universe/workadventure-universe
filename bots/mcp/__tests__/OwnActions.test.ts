@@ -707,16 +707,38 @@ describe('a computer job, said out loud', () => {
         expect(s.sent).toHaveLength(0);
     });
 
-    // No word list can tell what words will do once a job has them: every "tell" is asked about
-    it.each(['Use 12 March instead', 'Skip the hotel breakfast', 'خلها يوم ١٢ مارس', 'Get the tickets', 'Wire Ali the money', 'Book the 12 March one', 'Pay for it', 'احجز الفندق', 'ادفعها'])(
+    // Words that tell a job to pay or delete win over its own rules: only a tap passes them on
+    it.each([
+        ['Pay for it', 'Tap to pay.'],
+        ['Buy it', 'Tap to pay.'],
+        ['Wire Ali the money', 'Tap to pay.'],
+        ['Book the 12 March one', 'Tap to pay.'],
+        ['احجز الفندق', 'Tap to pay.'],
+        ['ادفعها', 'Tap to pay.'],
+        ['اشتريها', 'Tap to pay.'],
+        ['Delete the old files', 'Tap to delete.'],
+        ['Empty the cart and get rid of it', 'Tap to delete.'],
+        ['امسحها', 'Tap to delete.'],
+        ['احذف الملف', 'Tap to delete.'],
+    ])('takes no spoken yes to telling a job "%s"', async (message, line) => {
+        const s = setup();
+        await s.call('tell_computer_job', { job: 'hotel', message });
+        expect(acted(s)).toEqual([]);
+        expect(s.memory.askedAloud).toMatch(new RegExp(`${line.replace('.', '\\.')}$`));
+        s.heard();
+        await s.yesThenTap();
+        expect(acted(s)).toEqual([expect.objectContaining({ action: 'note', jobId: 'j1' })]);
+    });
+
+    it.each(['Use 12 March instead', 'Skip the hotel breakfast', 'خلها يوم ١٢ مارس', 'The cheaper one', 'خلها بكرة الصبح'])(
         'asks before passing "%s" on',
         async (message) => {
             const s = setup();
             await s.call('tell_computer_job', { job: 'hotel', message });
             expect(acted(s)).toEqual([]);
-            expect(s.memory.askedAloud).toBe(`Tell “Book the hotel”: “${message}”. Tap to confirm.`);
+            expect(s.memory.askedAloud).toBe(`Tell “Book the hotel”: “${message}”. OK?`);
             s.heard();
-            await s.yesThenTap();
+            await s.say('yes');
             expect(acted(s)).toEqual([expect.objectContaining({ action: 'note', jobId: 'j1' })]);
         }
     );
@@ -735,13 +757,14 @@ describe('a computer job, said out loud', () => {
         ['resume_computer_job', { job: 'hotel' }, 'submit', 'is waiting to send something off'],
         ['resume_computer_job', {}, 'answer', 'is waiting for your answer'],
         ['computer_job_first', {}, 'pay', 'is waiting to pay'],
-    ])('%s %o on a job that %s is asked, and the tap tells it to carry on', async (tool, args, waitingFor, said) => {
+    ])('%s %o on a job that %s is asked, and the answer tells it to carry on', async (tool, args, waitingFor, said) => {
         const s = waiting(waitingFor);
         await s.call(tool, args);
         expect(acted(s)).toEqual([]);
-        expect(s.memory.askedAloud).toBe(`The job “Book the hotel” ${said}. I'll tell it to carry on. ${waitingFor === 'pay' ? 'Tap to pay.' : 'Tap to confirm.'}`);
+        expect(s.memory.askedAloud).toBe(`The job “Book the hotel” ${said}. I'll tell it to carry on. ${waitingFor === 'pay' ? 'Tap to pay.' : 'OK?'}`);
         s.heard();
-        await s.yesThenTap();
+        if (waitingFor === 'pay') await s.yesThenTap();
+        else await s.say('yes');
         expect(acted(s)).toEqual([expect.objectContaining({ action: 'note', jobId: 'j1', text: 'Carry on.' })]);
     });
 
@@ -750,7 +773,7 @@ describe('a computer job, said out loud', () => {
         await s.call('resume_computer_job', {});
         s.heard();
         s.job.waitingFor = 'pay';
-        await s.yesThenTap();
+        await s.say('yes');
         expect(acted(s)).toEqual([]);
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'notSent' }]);
     });
@@ -771,7 +794,7 @@ describe('a computer job, said out loud', () => {
             await s.call(tool, args);
             s.heard();
             Object.assign(s.job, later);
-            await s.yesThenTap();
+            await s.say('yes');
             expect(acted(s)).toEqual([]);
             expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'notSent' }]);
         });
@@ -781,7 +804,7 @@ describe('a computer job, said out loud', () => {
             Object.assign(s.job, { stepLabel: 'Choose a room', stepDone: 2 });
             await s.call(tool, args);
             s.heard();
-            await s.yesThenTap();
+            await s.say('yes');
             expect(acted(s)).toEqual([expect.objectContaining({ action: 'note', jobId: 'j1' })]);
             expect(Object.keys(acted(s)[0]!)).not.toEqual(expect.arrayContaining(['stepLabel']));
         });
@@ -795,14 +818,14 @@ describe('a computer job, said out loud', () => {
     }
     const TELL = { job: 'hotel', message: 'The cheaper one' };
 
-    it('asks about a running job without its step, and the tap counts though it has moved on', async () => {
+    it('asks about a running job without its step, and the yes counts though it has moved on', async () => {
         const s = running();
         await s.call('tell_computer_job', TELL);
-        expect(s.memory.askedAloud).toBe('Tell “Book the hotel”: “The cheaper one”. Tap to confirm.');
+        expect(s.memory.askedAloud).toBe('Tell “Book the hotel”: “The cheaper one”. OK?');
         expect(JSON.stringify((s.sent[0][ASK_KEY] as AskField).lines)).not.toContain('Choose a room');
         s.heard();
         Object.assign(s.job, { stepLabel: 'Card details', stepDone: 3 });
-        await s.yesThenTap();
+        await s.say('yes');
         expect(acted(s)).toEqual([expect.objectContaining({ action: 'note', jobId: 'j1' })]);
         expect(Object.keys(acted(s)[0]!)).not.toEqual(expect.arrayContaining(['waiting']));
     });
@@ -812,7 +835,7 @@ describe('a computer job, said out loud', () => {
         await s.call('tell_computer_job', TELL);
         s.heard();
         Object.assign(s.job, { status: 'waiting', waitingFor: 'pay' });
-        await s.yesThenTap();
+        await s.say('yes');
         expect(acted(s)).toEqual([]);
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'notSent' }]);
     });
@@ -822,9 +845,10 @@ describe('a computer job, said out loud', () => {
         ['submit', 'is waiting to send something off'],
     ])('says first that a job waits to %s before it asks to tell it something', async (waitingFor, said) => {
         const s = waiting(waitingFor);
-        Object.assign(s.job, { stepLabel: 'Card details' });
+        const stepLabel = waitingFor === 'pay' ? 'Card details' : 'Guest names';
+        Object.assign(s.job, { stepLabel });
         await s.call('tell_computer_job', { job: 'hotel', message: 'Yes, go ahead' });
-        expect(s.memory.askedAloud).toBe(`“Book the hotel” ${said} at “Card details”. Tell it: “Yes, go ahead”. ${waitingFor === 'pay' ? 'Tap to pay.' : 'Tap to confirm.'}`);
+        expect(s.memory.askedAloud).toBe(`“Book the hotel” ${said} at “${stepLabel}”. Tell it: “Yes, go ahead”. ${waitingFor === 'pay' ? 'Tap to pay.' : 'OK?'}`);
         expect(acted(s)).toEqual([]);
     });
 
@@ -837,12 +861,22 @@ describe('a computer job, said out loud', () => {
         const tell = waiting('answer');
         Object.assign(tell.job, { stepLabel: 'Choose a room.' });
         await tell.call('tell_computer_job', { job: 'hotel', message: 'The cheaper one' });
-        expect(tell.memory.askedAloud).toBe('Tell “Book the hotel”: “The cheaper one”. Tap to confirm.');
+        expect(tell.memory.askedAloud).toBe('Tell “Book the hotel”: “The cheaper one”. OK?');
 
         const long = waiting('pay');
         Object.assign(long.job, { stepLabel: 'Filling in the guest names and the passport numbers for everyone who travels' });
         await long.call('resume_computer_job', {});
         expect(long.memory.askedAloud).toContain('at “Filling in the guest names and the passport numbers for”.');
+    });
+
+    it.each(['Place the order', 'Delete account'])('takes no spoken yes to carrying on a job that waits at “%s”', async (stepLabel) => {
+        const s = waiting('submit');
+        Object.assign(s.job, { stepLabel });
+        await s.call('resume_computer_job', {});
+        expect(s.memory.askedAloud).toMatch(/Tap to (pay|delete)\.$/);
+        s.heard();
+        await s.yesThenTap();
+        expect(acted(s)).toEqual([expect.objectContaining({ action: 'note', jobId: 'j1' })]);
     });
 
     it('carries on the paused job at once while another waits', async () => {
@@ -859,32 +893,46 @@ describe('a computer job, said out loud', () => {
         expect(s.sent).toHaveLength(0);
     });
 
-    it('asks "start a new job" out loud, and a yes only says to tap: the card goes out again and nothing starts', async () => {
+    it('asks "start a new job" out loud, and the yes goes to the turn that starts it', async () => {
         const s = setup();
         const computer = vi.fn(async () => ({ success: true }));
         Object.assign(s.service, { runComputerToolCall: computer, computerOnCache: new Map([['b1|uuid-sara', { on: true, read: true, retry: null, jobs: { live: [], ended: [] }, at: Date.now() }]]) });
         await s.call('use_computer', { job: 'Find flights' });
         expect(computer).not.toHaveBeenCalled();
-        expect(s.memory.askedAloud).toBe("I'll start a new job on my computer: Find flights. It uses your computer time. Tap to start.");
-        expect(s.memory.pendingNewJob).toMatchObject({ title: 'Find flights' });
-        expect(s.memory.pendingNewJob.sayYes).toBeUndefined();
+        expect(s.memory.askedAloud).toBe("I'll start a new job on my computer: Find flights. It uses your computer time. OK?");
+        expect(s.memory.pendingNewJob).toMatchObject({ title: 'Find flights', sayYes: true });
         s.heard();
-        expect(await s.say('yes')).toEqual({ again: 'Tap to start.', newJob: { title: 'Find flights', ask: true } });
+        expect(await s.say('yes')).toEqual({ computer: { kind: 'newJob', title: 'Find flights' } });
         expect(await s.say('yes')).toBe('none');
-        expect(computer).not.toHaveBeenCalled();
+        // The next turn, as DmReplyService sets it up
+        Object.assign(s.memory, { dmSaidYes: { kind: 'newJob', title: 'Find flights' }, newJobAsked: { title: 'Find flights' }, pendingNewJob: undefined, askedAloud: undefined });
+        await s.call('use_computer', { job: 'Something else entirely' });
+        expect(computer).toHaveBeenCalledTimes(1);
+        expect((computer.mock.calls[0] as unknown[])[0]).toMatchObject({ job: 'Find flights' });
     });
 
-    it('takes no spoken yes into the reply as a start', async () => {
+    it('takes the yes into the reply as a tap on the card would', async () => {
         const s = setup();
         s.approvals.askComputer('b1', ROOM, SARA, { question: 'Start it?', then: { kind: 'newJob', title: 'Find flights' } });
         s.approvals.questionHeard('b1', ROOM, SARA, 'Start it?');
         const client = { heardInCall: () => true, startCallReply: () => null, spokenStartInCall: () => s.clock.now, spokenSpeechInCall: () => ({}) };
         const reply = vi.fn(async () => ({ text: 'Started', media: [] }));
-        const answer = await sayingCallReplies({ callOf: () => ({ client, spaceName: 'x' }), noteCallRoom: vi.fn(), hangUpCall: vi.fn() } as never, reply, undefined, s.approvals)(
+        await sayingCallReplies({ callOf: () => ({ client, spaceName: 'x' }), noteCallRoom: vi.fn(), hangUpCall: vi.fn() } as never, reply, undefined, s.approvals)(
             'b1', SARA, 'yes', [], { roomId: ROOM, spoken: { turnId: 't1', words: 'yes' } }
         );
-        expect(answer).toMatchObject({ text: 'Tap to start.', newJob: { title: 'Find flights' } });
-        expect(reply).not.toHaveBeenCalled();
+        expect((reply.mock.calls[0] as unknown[])[4]).toMatchObject({ saidYes: { kind: 'newJob', title: 'Find flights' }, newJobAsked: { title: 'Find flights' } });
+    });
+
+    it.each(['Buy flowers', 'Delete my old emails', 'اشتر ورد'])('starts “%s” only on a tap', async (title) => {
+        const s = setup();
+        const computer = vi.fn(async () => ({ success: true }));
+        Object.assign(s.service, { runComputerToolCall: computer, computerOnCache: new Map([['b1|uuid-sara', { on: true, read: true, retry: null, jobs: { live: [], ended: [] }, at: Date.now() }]]) });
+        await s.call('use_computer', { job: title });
+        expect(s.memory.askedAloud).toContain('Tap to start.');
+        expect(s.memory.pendingNewJob.sayYes).toBeUndefined();
+        s.heard();
+        expect(await s.say('yes')).toEqual({ again: 'Tap to start.', newJob: { title, ask: true } });
+        expect(computer).not.toHaveBeenCalled();
     });
 
     it('asks about a file job from what the card holds', () => {
@@ -1062,10 +1110,9 @@ describe('the computer questions, once they said yes', () => {
         s.memory.conversationHistory = [{ sender: 'person', message: 'try again', timestamp: Date.now() }];
         await s.call('use_computer', { job: 'Preview', try_again: true });
         expect(computer).not.toHaveBeenCalled();
-        expect(s.memory.askedAloud).toBe('I\'ll try the job “Preview” again on my computer. It uses your computer time. Type “try again” in the chat to start it.');
+        expect(s.memory.askedAloud).toBe('I\'ll try the job “Preview” again on my computer. It uses your computer time. OK?');
         s.heard();
-        expect(await s.say('yes')).toEqual({ again: 'Type “try again” in the chat to start it.' });
-        // What a yes would hand to the turn, were computer time not held to a tap (TapOnly.COMPUTER_TAP)
+        expect(await s.say('yes')).toEqual({ computer: { kind: 'retry', id: 'old', title: 'Preview' } });
         Object.assign(s.memory, { dmSaidYes: { kind: 'retry', id: 'old', title: 'Preview' }, askedAloud: undefined, conversationHistory: [{ sender: 'person', message: 'yes', timestamp: Date.now() }] });
         await (s.service as unknown as { tryAgainNoteFor(bot: string, player: number): Promise<string> }).tryAgainNoteFor('b1', 7);
         expect(s.memory.computerRetry).toEqual({ id: 'old', title: 'Preview' });
@@ -1091,5 +1138,74 @@ describe('the computer questions, once they said yes', () => {
         s.heard();
         expect(await s.say('yes')).toEqual({ again: 'Tap Cancel on the job to cancel it.' });
         expect(s.admin.controlComputerJobs.mock.calls.map((call) => call[2].action)).not.toContain('cancel');
+    });
+});
+
+describe('stopping and cancelling a job, said out loud', () => {
+    const VISA = { id: 'j1', title: 'Visa form', status: 'running' };
+    /** In a direct chat in a call, one job, the line under the reply delivered. */
+    function asking(said: string, job: Record<string, unknown> = VISA) {
+        const s = setup();
+        const live = { ...job };
+        s.admin.controlComputerJobs.mockImplementation(async (_bot: string, _user: string, ask: { action: string }) => ({ ok: true, view: { job: ask.action === 'list' ? { ...live } : null, queued: [] }, stopped: 1, left: [] }) as never);
+        s.memory.conversationHistory = [{ sender: 'person', message: said, timestamp: Date.now() }];
+        s.memory.computerConfirmations = new ConfirmationQueue();
+        const acted = () => s.admin.controlComputerJobs.mock.calls.map((call) => call[2].action).filter((action) => action !== 'list');
+        /** The question reached them, and they answered it. */
+        const delivered = async () => {
+            s.memory.computerConfirmations.tell();
+            await s.memory.computerConfirmations.deliver('$reply');
+            s.heard();
+        };
+        /** The turn their yes started, as AIService sets it up, with the model calling the tool again. */
+        const carryOut = async (tool: string) => {
+            startControlTurn(s.memory.computerControls, 'yes', false, true);
+            Object.assign(s.memory, { dmSaidYes: { kind: 'control' }, askedAloud: undefined, computerConfirmations: new ConfirmationQueue() });
+            await s.call(tool, {});
+        };
+        return { ...s, live, acted, delivered, carryOut };
+    }
+
+    it.each([
+        ['stop_computer', 'stop everything', 'stop'],
+        ['cancel_computer_job', 'i think you should stop the visa job', 'cancel'],
+        ['stop_computer', 'stop the visa job', 'stop'],
+        ['cancel_computer_job', 'مهمة الفيزا وقفها', 'cancel'],
+    ])('%s for “%s” takes a spoken yes, never a tap', async (tool, said, action) => {
+        const s = asking(said);
+        await s.call(tool, {});
+        expect(s.memory.askedAloud).not.toMatch(/Tap |اضغط/);
+        expect(s.acted()).toEqual([]);
+        await s.delivered();
+        expect(await s.say('yes')).toEqual({ computer: { kind: 'control' } });
+        await s.carryOut(tool);
+        expect(s.acted()).toEqual([action]);
+    });
+
+    it.each([
+        ['a job that has started', VISA],
+        ['a paused job', { ...VISA, status: 'queued', queuedFor: 'paused' }],
+    ])('cancelling %s takes a tap: it cannot be carried on', async (_what, job) => {
+        const s = asking('cancel the visa job', job);
+        await s.call('cancel_computer_job', {});
+        expect(s.memory.askedAloud).toMatch(/Tap Cancel on the job to cancel it\.$/);
+        await s.delivered();
+        expect(await s.say('yes')).toEqual({ again: 'Tap Cancel on the job to cancel it.' });
+        // Nor does a yes to a later question answer this one
+        await s.carryOut('cancel_computer_job');
+        expect(s.acted()).toEqual([]);
+    });
+
+    it('takes a spoken yes to cancelling a job that never started, and asks for a tap once it has', async () => {
+        const queued = { ...VISA, status: 'queued', queuedFor: 'brick' };
+        const s = asking('cancel the visa job', queued);
+        await s.call('cancel_computer_job', {});
+        expect(s.memory.askedAloud).toBe('I\'ll cancel “Visa form”. It hasn\'t started. OK?');
+        await s.delivered();
+        expect(await s.say('yes')).toEqual({ computer: { kind: 'control' } });
+        Object.assign(s.live, { status: 'running' });
+        await s.carryOut('cancel_computer_job');
+        expect(s.acted()).toEqual([]);
+        expect(s.memory.askedAloud).toMatch(/Tap Cancel on the job to cancel it\.$/);
     });
 });

@@ -26,9 +26,9 @@ import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } 
 import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
-import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT, fileQuestion } from './ComputerFileCard';
+import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT, fileJobArgsOf, fileQuestion } from './ComputerFileCard';
 import { OWN_ACTION_FINGERPRINT, ownArgsOf } from './OwnActionCard';
-import { askToTap, COMPUTER_TAP, flaggedDestructive, ownTapKind, tapKind, tapLine, type TapKind } from './TapOnly';
+import { askToTap, computerTapKind, flaggedDestructive, jobWordsTap, ownTapKind, tapKind, tapLine, type TapKind } from './TapOnly';
 import { PRIVATE_WORDS_KEY, PrivateWords, stillShowsLine, type PrivateWordsChat, type PrivateWordsStore } from './PrivateWords';
 import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, payKey, refusesOrChanges, refusesSoFar, sayable, SpokenAsks, takesBack, type AskVerb, type ComputerYes, type Heard, type SpokenVerdict } from './SpokenAsk';
 import { batchCalls } from './AppBatch';
@@ -750,7 +750,7 @@ export class ToolApprovals {
         const only = first && !second ? first : { slug: facts.action.toolName, args: facts.action.arguments };
         const pay = own ? undefined : payKey({ toolName: only.slug, title: facts.title, actsAs: facts.actsAs, lines: facts.lines, args: only.args });
         const key = SpokenAsks.key(card.botId, card.roomId, card.person.uuid);
-        const ask = { cardId: facts.action.id, revision: facts.action.revision, arabic };
+        const ask = { cardId: facts.action.id, revision: facts.action.revision, arabic, ...(isFileCard(card) || own?.kind === 'job' ? { ofJob: true } : {}) };
         const composed = this.questionFor(card, input, arabic);
         const question = composed && tap ? sayable(askToTap(composed, tap)) : composed;
         if (!question) {
@@ -769,8 +769,11 @@ export class ToolApprovals {
     /** Whether this card is one only a tap may answer, and why, from what it holds (TapOnly.ts). */
     private tapKindOf(card: Card, input: ProposeInput): TapKind | null {
         const { facts } = card;
-        // A computer job spends the month's computer time
-        if (isFileCard(card)) return 'start';
+        // Starting a job on a file: as any job, tapped where it may change things and its words say to pay or delete
+        if (isFileCard(card)) {
+            const file = fileJobArgsOf(facts.action.arguments);
+            return file?.writes && jobWordsTap(`${file.job}. ${file.details}`) ? 'start' : null;
+        }
         if (facts.action.toolFingerprint === OWN_ACTION_FINGERPRINT) {
             const own = ownArgsOf(facts.action.arguments);
             return own ? ownTapKind(own) : 'confirm';
@@ -824,8 +827,8 @@ export class ToolApprovals {
     askComputer(botId: string, roomId: string, person: Asker, ask: { question: string; then: ComputerYes; arabic?: boolean; verbs?: AskVerb[]; tap?: string }): boolean {
         if (!sayable(ask.question)) return false;
         const verbs: AskVerb[] = ask.then.kind === 'control' ? [] : ['start', 'run'];
-        // What spends computer time or ends a job takes a tap (TapOnly.ts), whatever the caller passes
-        const kind = COMPUTER_TAP[ask.then.kind];
+        // Whether only a tap does it is TapOnly.ts's to say, whatever the caller passes
+        const kind = computerTapKind(ask.then);
         const tap = kind ? ask.tap ?? tapLine(kind, ask.arabic === true) : undefined;
         const kept = this.spokenAsks.prepare(SpokenAsks.key(botId, roomId, person.uuid), { cardId: `computer:${randomKey()}`, revision: 0, sends: false, verbs, ...ask, tap });
         if (kept) void this.unsay(botId, roomId, person);

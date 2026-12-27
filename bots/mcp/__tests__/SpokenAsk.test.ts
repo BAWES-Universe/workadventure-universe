@@ -858,12 +858,20 @@ describe('no or wait after the yes, or heard only in part', () => {
         expect(s.run).not.toHaveBeenCalled();
     });
 
-    it('takes no spoken yes to stopping a job: it says to tap, once', async () => {
+    it('takes back a computer yes too, until their next yes', async () => {
         const s = setup();
-        s.approvals.askComputer('b1', ROOM, SARA, { question: 'Stop the job? Tap to confirm.', then: { kind: 'control' }, verbs: ['stop', 'cancel'] });
-        s.heard('Stop the job? Tap to confirm.');
-        expect(await s.say('yes, stop it')).toEqual({ again: 'Tap to confirm.' });
-        expect(await s.say('yes')).toBe('none');
+        const ask = () => {
+            s.approvals.askComputer('b1', ROOM, SARA, { question: 'Stop the job?', then: { kind: 'control' }, verbs: ['stop', 'cancel'] });
+            s.heard('Stop the job?');
+        };
+        ask();
+        expect(await s.say('yes, stop it')).toEqual({ computer: { kind: 'control' } });
+        expect(s.approvals.calledOff('b1', ROOM, SARA)).toBe(false);
+        await s.approvals.onPersonMessage('b1', ROOM, SARA, 'wait');
+        expect(s.approvals.calledOff('b1', ROOM, SARA)).toBe(true);
+        ask();
+        expect(await s.say('yes')).toEqual({ computer: { kind: 'control' } });
+        expect(s.approvals.calledOff('b1', ROOM, SARA)).toBe(false);
     });
 });
 
@@ -919,11 +927,11 @@ describe('a payment or a computer job on a spoken yes', () => {
         expect((s.run.mock.calls[0] as unknown[])[3]).toEqual({ to: 'Omar', amount: 50, currency: 'KWD' });
     });
 
-    it('starts no job on a spoken yes: it says to tap, and the card goes out again', async () => {
+    it('starts the job that was asked about, once: the words of the yes name nothing', async () => {
         const s = setup();
-        s.approvals.askComputer('b1', ROOM, SARA, { question: 'Start a new job, “Book the hotel”?', then: { kind: 'newJob', title: 'Book the hotel' }, verbs: ['start', 'run'] });
-        s.heard('Start a new job, “Book the hotel”?');
-        expect(await s.say('yes, start it')).toEqual({ again: 'Tap to start.', newJob: { title: 'Book the hotel', ask: true } });
+        s.approvals.askComputer('b1', ROOM, SARA, { question: 'Start a new job, “Find a hotel”?', then: { kind: 'newJob', title: 'Find a hotel' }, verbs: ['start', 'run'] });
+        s.heard('Start a new job, “Find a hotel”?');
+        expect(await s.say('yes, start it')).toEqual({ computer: { kind: 'newJob', title: 'Find a hotel' } });
         expect(await s.say('yes, start it')).toBe('none');
     });
 

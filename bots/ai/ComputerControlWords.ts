@@ -321,16 +321,8 @@ export function lineOf(line: ControlLine, title?: string | null): string {
 /** The titles of jobs, each in its quotes (a job with no title reads "your job"). */
 export const quotedTitles = (titles: Array<string | null | undefined>): string[] => titles.map((title) => (title ? quotedTitle(title) : 'your job'));
 
-/** What ends the same question, and answers a yes to it: cancelling and stopping can't be undone, so they are tapped (mcp/TapOnly.ts). */
-export function spokenControlTap(ask: { kind: 'cancel' | 'stop'; titles: string[]; subset?: boolean }, arabic: boolean): string {
-    // Stop, on the bar above the chat, ends every job: one that was narrowed to some of them is cancelled job by job
-    if (ask.kind === 'stop' && !ask.subset) {
-        if (arabic) return 'اضغط زر الإيقاف أعلى المحادثة للإيقاف.';
-        return `Tap Stop above the chat to stop ${ask.titles.length > 1 ? 'them' : 'it'}.`;
-    }
-    if (ask.titles.length > 1) return arabic ? 'اضغط زر الإلغاء على كل مهمة لإلغائها.' : 'Tap Cancel on each job to cancel it.';
-    return arabic ? 'اضغط زر الإلغاء على المهمة لإلغائها.' : 'Tap Cancel on the job to cancel it.';
-}
+/** What ends the question about cancelling a job that could carry on, and answers a yes to it (mcp/TapOnly.ts). */
+export const CANCEL_TAP = { en: 'Tap Cancel on the job to cancel it.', ar: 'اضغط زر الإلغاء على المهمة لإلغائها.' };
 
 /**
  * The same questions as they are asked out loud in a call (the voice rule of 24 Dec 2026): short, what will happen, ending "OK?".
