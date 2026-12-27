@@ -182,7 +182,7 @@ describe('the lines about an App that was away or used up', () => {
         expect(arabic).toContain('[افحص الباقي](#check-rest=brick-9)');
         expect(awayText('Gmail', away, false, 'Asia/Kuwait', 'تابع بريدي وجهز الردود')).toContain('لم أجد جديدًا');
         expect(awayText('Gmail', { from: '2026-12-05T20:00:00Z', to: '2026-12-06T10:20:00Z' }, false, 'Asia/Kuwait')).toContain('from 11:00 PM on Sat, Dec 5 to 1:20 PM');
-        expect(appsWaitText(['Gmail'], '2027-01-01T00:00:00Z', 'Asia/Kuwait', 'تابع بريدي')).toBe('استخدامك للتطبيقات لشهر ديسمبر قد نفد. لا يمكنني متابعة Gmail حتى 1 يناير، إلا إذا حصلت على المزيد. يمكنك الدردشة معي.');
+        expect(appsWaitText(['Gmail'], '2027-01-01T00:00:00Z', 'Asia/Kuwait', 'تابع بريدي')).toBe('استخدامك للتطبيقات لشهر ديسمبر قد نفد\n\nلا يمكنني متابعة Gmail حتى 1 يناير، إلا إذا حصلت على المزيد. يمكنك الدردشة معي.');
         expect(appsWaitText(['Gmail', 'Slack'], '2027-01-01T00:00:00Z', 'Asia/Kuwait')).toContain('I can\'t watch Gmail and Slack until 1 January');
     });
 });
