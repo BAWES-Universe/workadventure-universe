@@ -54,6 +54,19 @@ export interface HeldSavesRedis {
     };
 }
 
+/**
+ * What of a memory is left for the next server: what is kept of a person. The rest is the turn being answered, held in
+ * functions and maps that do not come back from the store, and a next reply that found their remains could not start.
+ */
+function lasting(memory: BotPlayerMemory): BotPlayerMemory {
+    const { userUuid, userId, isGuest, playerName, playerId, conversationHistory, maxHistorySize, emotions } = memory;
+    const { personalInfo, relationship, lastUpdated, createdAt, feltUnread, pendingMedia, maxPendingMedia } = memory;
+    return {
+        ...{ userUuid, userId, isGuest, playerName, playerId, conversationHistory, maxHistorySize, emotions },
+        ...{ personalInfo, relationship, lastUpdated, createdAt, feltUnread, pendingMedia, maxPendingMedia },
+    };
+}
+
 export class HeldSaves {
     /**
      * Each server writes at places of its own: two that stop close together can each hold what the other does not, and
@@ -80,8 +93,8 @@ export class HeldSaves {
         for (const save of saves) {
             const field = `${save.botId}:${playerIdOf(save.userUuid)}:${this.server}`;
             now.add(field);
-            const { personalInfo } = save.memory;
-            const memory = { ...save.memory, personalInfo: { ...personalInfo, facts: [...personalInfo.facts] } };
+            const kept = lasting(save.memory);
+            const memory = { ...kept, personalInfo: { ...kept.personalInfo, facts: [...kept.personalInfo.facts] } };
             const raw = JSON.stringify({ ...save, memory });
             // What the next server has already taken is its own to send: written again unchanged, it would only lie here.
             // A newer copy than the one it took is written, or it would be lost with this process

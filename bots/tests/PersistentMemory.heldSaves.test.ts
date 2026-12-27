@@ -106,6 +106,30 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(hash.size).toBe(0);
     });
 
+    it('leaves nothing of the turn being answered in what it keeps, and everything kept of the person', async () => {
+        const { hash, saves } = store();
+        const first = server({ away: true });
+        await annaSays(first, 'I like green tea');
+        const active = first.getMemory(BOT, NUMBER)!;
+        Object.assign(active, {
+            dmRoomId: '!room:chat',
+            computerConfirmations: { size: 1, say: () => undefined },
+            artifactCalls: new Map([['make', {}]]),
+            instantCalls: new Map([['run', Promise.resolve({})]]),
+            sharedInFlight: new Map([['job', Promise.resolve()]]),
+            feltUnread: [],
+        });
+        await stop(first, saves);
+
+        const left = (JSON.parse([...hash.values()][0]) as { memory: Record<string, unknown> }).memory;
+        expect(Object.keys(left).sort()).toEqual(
+            [
+                ...['userUuid', 'isGuest', 'playerId', 'conversationHistory', 'maxHistorySize', 'emotions'],
+                ...['personalInfo', 'relationship', 'lastUpdated', 'createdAt', 'feltUnread', 'pendingMedia', 'maxPendingMedia'],
+            ].sort(),
+        );
+    });
+
     it('puts what was begun without Orbit on top of what Orbit holds', async () => {
         const { saves } = store();
         let older: BotPlayerMemory;
