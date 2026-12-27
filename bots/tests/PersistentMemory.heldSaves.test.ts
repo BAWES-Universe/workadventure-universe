@@ -913,6 +913,35 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(hash.size).toBe(0);
     });
 
+    it.each([true, false])('counts what Orbit had once, when a copy is taken by a server that already talks with them and has not read yet (their copy had read Orbit: %s)', async (hadRead) => {
+        const { saves } = store();
+        const orbit = { away: false };
+        const earlier = server(orbit);
+        await annaSays(earlier, 'I like jazz');
+        const had = structuredClone(taken.at(-1)!);
+        had.relationship = { ...had.relationship, totalConversations: 9, totalMessages: 90 };
+        vi.setSystemTime(Date.now() + 60_000);
+        const stopped = { away: false, holds: () => [structuredClone(had)] };
+        const first = server(stopped);
+        if (hadRead) await first.loadMemories(BOT);
+        stopped.away = true;
+        if (!hadRead) await first.loadMemories(BOT).catch(() => undefined);
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        taken = [];
+
+        const later = { away: true, holds: () => [structuredClone(had)] };
+        const next = server(later);
+        await next.loadMemories(BOT).catch(() => undefined);
+        await annaSays(next, 'and coffee');
+        await next.takeFromLastServer(saves);
+        later.away = false;
+        await vi.advanceTimersByTimeAsync(62_000);
+
+        // What Orbit had, the line the stopped server heard and the line this one heard
+        expect(taken.at(-1)!.relationship.totalMessages).toBe(92);
+    });
+
     it('takes a forgotten person out of the store also when the stopping server wrote them there again', async () => {
         const { hash, client, saves } = store();
         const orbit = { away: false };

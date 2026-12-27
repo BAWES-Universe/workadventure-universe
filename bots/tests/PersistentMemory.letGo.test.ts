@@ -504,6 +504,39 @@ describe('PersistentMemory: a player number that was let go', () => {
         take();
     });
 
+    it('applies a Forget read late from the shared store to a copy still being sent, and to one waiting to be sent', async () => {
+        let take: () => void = () => undefined;
+        let sending: BotPlayerMemory | undefined;
+        vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockImplementation(
+            (_bot: string, one: BotPlayerMemory) =>
+                new Promise<boolean>((resolve) => {
+                    sending = one;
+                    take = () => resolve(true);
+                })
+        );
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.addMessage(BOT, NUMBER, 'I am allergic to nuts', 'person', 'bubble');
+        memory.getMemory(BOT, NUMBER)!.personalInfo.facts.set('allergy', 'nuts');
+        memory.release(BOT, NUMBER);
+        await vi.advanceTimersByTimeAsync(0);
+        const inside = memory as unknown as {
+            pendingSaves: Map<string, BotPlayerMemory>;
+            ledgerForget(entry: { botId: string; userUuid: string; itemKey: string; kind: string; since: number }): void;
+            dropRecordedForgetsFromHeld(): void;
+        };
+        const waiting = { userUuid: 'anna', playerId: NUMBER, conversationHistory: [], personalInfo: { facts: new Map([['allergy', 'nuts']]), preferences: [], interests: [] } } as unknown as BotPlayerMemory;
+        inside.pendingSaves.set(`${BOT}_99`, waiting);
+
+        // What another bot server's Forget left in the store, taken in after both copies were made
+        inside.ledgerForget({ botId: BOT, userUuid: 'anna', itemKey: memoryItemKey('fact', 'allergy', 'nuts'), kind: 'fact', since: 0 });
+        inside.dropRecordedForgetsFromHeld();
+
+        expect(sending?.personalInfo.facts.has('allergy')).toBe(false);
+        expect(waiting.personalInfo.facts.has('allergy')).toBe(false);
+        inside.pendingSaves.delete(`${BOT}_99`);
+        take();
+    });
+
     it('does not put an older copy from Orbit over the one a connection just left', async () => {
         annaSpeaks();
         memory.release(BOT, NUMBER);

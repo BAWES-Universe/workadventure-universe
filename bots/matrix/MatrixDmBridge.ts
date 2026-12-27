@@ -777,6 +777,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private personOfChatId = new Map<string, string>();
     /** Events this process posted on its own and already kept in the conversation: a run tried again is the same event, kept once. */
     private keptPosts = new Set<string>();
+    /** The Forget mark each run was first posted with, by bot, person and transaction id (speakInDirectChat). */
+    private firstMarks = new Map<string, number>();
     /** By bot and person: answers they got in nearby chat that are not in their direct chat yet (#1993). */
     private nearbyAnswers = new Map<string, { text: string; at: number; txnId: string }[]>();
     /** Waits before looking again at a chat a person just made from an answer, which the bot may still be joining. */
@@ -1365,7 +1367,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
         if ('reason' in room) return { ok: false, reason: room.reason };
-        const forgets = await this.deps.forgetMark?.(botId);
+        // A later try of the same run says what was made for its first one: a Forget between the two takes it too, so the first try's mark stands
+        const run = `${botId}|${matrixUserId}|${transactionId}`;
+        const forgets = this.firstMarks.get(run) ?? (await this.deps.forgetMark?.(botId));
+        // The mark can take a while: someone who joined meanwhile is not shown the line above the message either (it names the job)
+        if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
         // When it was posted: taken before the send, so it is never later than what Orbit is told afterwards
         const postedAt = Date.now();
         try {
@@ -1382,6 +1388,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
             const content = { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.check ? { [CHECK_KEY]: extra.check } : {}) };
+            if (forgets !== undefined) {
+                this.firstMarks.set(run, forgets);
+                if (this.firstMarks.size > DIRECT_ROOMS_MAX) this.firstMarks.delete(this.firstMarks.keys().next().value!);
+            }
             const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, content, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
             // A try handed out again: Matrix keeps the first message of a transaction id, so these words may not be what is in the chat.

@@ -320,6 +320,13 @@ export class PersistentMemory extends ConversationMemory {
             for (const [key, memory] of this.getAllMemories()) {
                 if (key.startsWith(prefix)) this.dropRecordedForgets(botId, memory, this.personOf(key, memory) || undefined);
             }
+            // A save under way or waiting may hold a copy of its own, which is what gets sent
+            for (const [key, memory] of this.pendingSaves) {
+                if (key.startsWith(prefix)) this.dropRecordedForgets(botId, memory, this.personOf(key, memory) || undefined);
+            }
+            for (const saving of this.beingSaved) {
+                if (saving.botId === botId) this.dropRecordedForgets(botId, saving.memory, saving.userUuid);
+            }
             // The snapshot's key says whose it is ("<bot>_<uuid>"), whatever the memory inside still calls itself (a memory made before the uuid was known says "temp-<playerId>")
             for (const userUuid of userUuids) {
                 const snapshot = this.loadedMemoriesByUuid.get(savedKey(botId, userUuid));
@@ -1972,8 +1979,14 @@ export class PersistentMemory extends ConversationMemory {
             // What was said here before this look was not looked through: only a copy that stands alone takes the mark
             if (answer.heard !== undefined && (!here || this.checkedTo.has(key))) this.checkedTo.set(key, Math.min(answer.heard, this.checkedTo.get(key) ?? answer.heard));
             if (behind || here || this.readOnce.has(botId)) this.behind.add(key);
-            if (here) this.takeLate(botId, memory, userUuid, false);
-            else {
+            if (here) {
+                // What is here was begun by this server without what Orbit holds (no copy from the store joined it, and no read):
+                // its counts are of what was said here, and add to the copy's
+                const apart = claims.length === 0 && !this.readOnce.has(botId);
+                this.takeLate(botId, memory, userUuid, apart);
+                // The copy had read Orbit, so what is here now holds that count: the first read does not add it again
+                if (apart && !late) this.heldFromRead.add(key);
+            } else {
                 this.loadedMemoriesByUuid.set(key, memory);
                 this.noteFiles(key, memory);
                 if (!late) this.heldFromRead.add(key);
