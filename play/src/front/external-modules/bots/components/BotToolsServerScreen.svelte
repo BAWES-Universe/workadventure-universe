@@ -3,6 +3,8 @@
     // headings, one choice per heading (Right away, Asks first or Off) and one search for all of its tools. A heading's
     // row opens the page with that heading's tools. BotEditor puts the title and the back circle up.
     import LL from "../../../../i18n/i18n-svelte";
+    import { parseMapShares, type SharedApp } from "../../../Chat/Bricks/Apps/MapShare";
+    import { botApiService } from "../services/BotApiService";
     import type { BotData } from "../types";
     import { botToolsStore, chooseSetting, confirmAllTools, loadServerTools } from "../stores/BotToolsStore";
     import {
@@ -64,6 +66,20 @@
     $: if (`${bot.id}/${serverId}` !== loadedFor) {
         loadedFor = `${bot.id}/${serverId}`;
         retry();
+        if (!appMode) void loadShare(bot.id, serverId);
+    }
+    /** Set when this is an App a person shared on a map Brick: only that person changes what it does, and an Ask goes to them */
+    let shareRead: { key: string; share: SharedApp | undefined } | undefined;
+    $: share = shareRead?.key === `${bot.id}/${serverId}` ? shareRead.share : undefined;
+    $: theirs = !!share && !share.mine;
+    async function loadShare(botId: string, id: string) {
+        try {
+            const read = parseMapShares(await botApiService.getSharedApps(botId));
+            shareRead = { key: `${botId}/${id}`, share: read?.shares.find((one) => one.serverId === id) };
+        } catch (error) {
+            // Not a map Brick, or the list could not be read: Orbit still refuses a change that is not the owner's
+            console.warn("[BotToolsServerScreen] Could not read the shared Apps:", error);
+        }
     }
     function retry() {
         loadFailed = false;
@@ -119,7 +135,11 @@
     function appHeadings(all: readonly ServerTool[]): Array<Heading | "unsorted"> {
         return toolsUnder(all, "unsorted").length > 0 ? [...HEADINGS, "unsorted"] : [...HEADINGS];
     }
-    function effectOf(setting: Setting): string {
+    function effectOf(setting: Setting, shared: SharedApp | undefined): string {
+        if (shared && setting === "asksFirst") {
+            const mapWords = $LL.chat.brick.apps.mapBot;
+            return shared.mine ? mapWords.asksYou() : mapWords.asksThem({ name: shared.ownerName ?? "?" });
+        }
         return app ? words.effects[setting]() : text.effects[setting]();
     }
     function countOf(count: number): string {
@@ -151,7 +171,7 @@
     {:else if tools.length === 0}
         <PageNote>{app ? words.noneYet({ app: serverName }) : text.notSortedYet({ server: serverName })}</PageNote>
     {:else}
-        {#if needsConfirm && !app}
+        {#if needsConfirm && !app && !theirs}
             <section class="ts-check" data-testid="bot-tools-confirm">
                 <b
                     >{onlyTool
@@ -171,6 +191,11 @@
             </section>
         {/if}
         {#if problem}<p class="ts-fail" role="alert">{problem}</p>{/if}
+        {#if share && theirs}
+            <p class="ts-line" data-testid="bot-tools-owner-only">
+                {$LL.chat.brick.apps.mapBot.ownerOnly({ name: share.ownerName ?? "?" })}
+            </p>
+        {/if}
         <p class="ts-line" data-testid="bot-tools-top">
             {app
                 ? words.top({ brick: botName, app: serverName })
@@ -250,7 +275,11 @@
                             >{words.nothingHere({ app: serverName })}</span
                         >
                     {:else}
-                        {#if heading !== "unsorted"}
+                        {#if heading !== "unsorted" && theirs}
+                            <span class="ts-effect"
+                                >{choiceLabel(data.settings[heading])} · {effectOf(data.settings[heading], share)}</span
+                            >
+                        {:else if heading !== "unsorted"}
                             <PageSegment
                                 label={headingTitle(heading)}
                                 value={data.settings[heading]}
@@ -261,7 +290,7 @@
                                 }))}
                                 onPick={(value) => choose(heading, value)}
                             />
-                            <span class="ts-effect">{effectOf(data.settings[heading])}</span>
+                            <span class="ts-effect">{effectOf(data.settings[heading], share)}</span>
                         {/if}
                         <button
                             type="button"
