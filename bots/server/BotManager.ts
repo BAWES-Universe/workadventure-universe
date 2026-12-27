@@ -1952,15 +1952,27 @@ export class BotManager {
         }
     }
 
-    /** Waiting and in-flight saves of memory, within what is left of the container's stop time. */
-    async saveMemoryBeforeStopping(): Promise<void> {
-        if (!(this.conversationMemory instanceof PersistentMemory)) return;
-        this.conversationMemory.sendAtOnce();
+    /**
+     * Waiting and in-flight saves of memory, within what is left of the container's stop time. `leaving`: Bricks still on their
+     * way out, which may yet save something: within the same time, what is waiting is sent once more when they have gone.
+     */
+    async saveMemoryBeforeStopping(leaving?: Promise<unknown>): Promise<void> {
+        const memory = this.conversationMemory;
+        if (!(memory instanceof PersistentMemory)) return;
+        memory.sendAtOnce();
+        const save = async (): Promise<boolean> => {
+            await memory.flushAllPendingSaves();
+            if (leaving) {
+                await leaving;
+                await memory.flushAllPendingSaves();
+            }
+            return true;
+        };
         let limit: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<boolean>((resolve) => {
             limit = setTimeout(() => resolve(false), SHUTDOWN_SAVE_GRACE_MS);
         });
-        const saved = await Promise.race([this.conversationMemory.flushAllPendingSaves().then(() => true), late]);
+        const saved = await Promise.race([save(), late]);
         clearTimeout(limit);
         if (!saved) console.warn('[BotManager] Some memory was still being saved at shutdown');
     }
@@ -1984,11 +1996,12 @@ export class BotManager {
         }
         this.calls.clear();
         const shutdownPromises = Array.from(this.bots.keys()).map(botId => this.despawnBot(botId));
+        let left: unknown;
         try {
-            await noLongerThan(SHUTDOWN_STEP_MS, 'the Bricks to leave', Promise.all(shutdownPromises));
+            left = await noLongerThan(SHUTDOWN_STEP_MS, 'the Bricks to leave', Promise.all(shutdownPromises));
         } finally {
             // Before the shared store closes and the process ends: what people said last may not be in Orbit yet
-            await this.saveMemoryBeforeStopping();
+            await this.saveMemoryBeforeStopping(left ? undefined : Promise.allSettled(shutdownPromises));
         }
 
         // Clear room tracking

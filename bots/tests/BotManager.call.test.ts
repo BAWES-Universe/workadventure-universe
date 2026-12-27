@@ -373,8 +373,30 @@ describe('BotManager shutdown and memory', () => {
             void manager.shutdown().then(() => (done = true));
             await vi.advanceTimersByTimeAsync(3000);
             expect(saved).toHaveBeenCalled();
-            await vi.advanceTimersByTimeAsync(3000);
+            // The Brick is given the time of the last save to go, and then the store its own step
+            await vi.advanceTimersByTimeAsync(8000);
             expect(done).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('saves once more what a Brick slower than its step to leave saved on its way out', async () => {
+        const { manager } = setup();
+        const memory = new PersistentMemory({});
+        const order: string[] = [];
+        vi.spyOn(memory, 'flushAllPendingSaves').mockImplementation(async () => void order.push('saved'));
+        const inner = manager as never as { conversationMemory: unknown; botRegistry: unknown; bots: Map<string, unknown> };
+        inner.conversationMemory = memory;
+        inner.bots.set('b1', { client: { disconnect: () => new Promise<void>((gone) => setTimeout(() => (order.push('left'), gone()), 4000)) } });
+        inner.botRegistry = { unassignBot: vi.fn().mockResolvedValue(undefined), disconnect: vi.fn().mockImplementation(async () => void order.push('closed')) };
+        (manager as never as { aiService: unknown }).aiService = { noteRoomBrick: vi.fn() };
+        vi.useFakeTimers();
+        try {
+            const stopped = manager.shutdown();
+            await vi.advanceTimersByTimeAsync(4000);
+            await stopped;
+            expect(order).toEqual(['saved', 'left', 'saved', 'closed']);
         } finally {
             vi.useRealTimers();
         }
