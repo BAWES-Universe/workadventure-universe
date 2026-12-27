@@ -106,6 +106,24 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(hash.size).toBe(0);
     });
 
+    it('saves how often a file has been tried when another chat of theirs has tried it more', async () => {
+        const bots = server({ away: false });
+        await annaSays(bots, 'send me both');
+        bots.setUserUuid(BOT, 8, 'anna', true);
+        bots.addMessage(BOT, 8, 'and here', 'person', 'bubble');
+        const file = { url: 'https://files.example/a.pdf', mediaType: 'file' as const, mimeType: 'application/pdf', createdAt: 1 };
+        bots.getMemory(BOT, NUMBER)!.pendingMedia = [{ ...file, retryCount: 0 }];
+        bots.getMemory(BOT, 8)!.pendingMedia = [{ ...file, retryCount: 2, lastRetryAt: 5000 }];
+        // Both chats have the same lines: only what was tried differs
+        bots.getMemory(BOT, NUMBER)!.conversationHistory = bots.getMemory(BOT, 8)!.conversationHistory.map((line) => ({ ...line }));
+        taken = [];
+
+        bots.addMessage(BOT, NUMBER, 'now?', 'person', 'bubble');
+        await bots.flushAllPendingSaves();
+
+        expect(taken.at(-1)!.pendingMedia).toMatchObject([{ retryCount: 2, lastRetryAt: 5000 }]);
+    });
+
     it('keeps the waiting files of both when two stopped servers each left one, and each file once', async () => {
         const { hash, client, saves } = store();
         const file = (url: string, retryCount = 0) => ({ url, mediaType: 'file' as const, mimeType: 'application/pdf', createdAt: 1, retryCount });

@@ -1442,8 +1442,8 @@ export class PersistentMemory extends ConversationMemory {
         let lines = memory.conversationHistory;
         for (const other of others) if (other !== memory) lines = PersistentMemory.mergeHistories(lines, other.conversationHistory, max);
         const files = this.waitingFiles(botId, userUuid, memory, others);
-        const ids = (items: PendingMedia[]) => items.map(PersistentMemory.fileId).join();
-        if (lines === memory.conversationHistory && ids(files) === ids(memory.pendingMedia ?? [])) return memory;
+        // The whole of each file: how often and how lately it was tried may differ between the chats
+        if (lines === memory.conversationHistory && JSON.stringify(files) === JSON.stringify(memory.pendingMedia ?? [])) return memory;
         return { ...this.cloneMemory(memory), conversationHistory: lines.map((line) => ({ ...line })), pendingMedia: files };
     }
 
