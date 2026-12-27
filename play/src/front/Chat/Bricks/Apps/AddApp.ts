@@ -261,11 +261,14 @@ export function withScheme(typed: string): string {
     return trimmed === "" || /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
 }
 
-/** A website or a link worth looking up: a web address whose name ends in two letters or more, with or without its scheme. */
+/**
+ * A website or a link worth looking up: a web address whose name ends in two letters or more (or in an internationalized ending, which
+ * an address writes as `xn--…`), with or without its scheme and its last dot.
+ */
 export function looksLikeAddress(typed: string): boolean {
     const address = withScheme(typed);
     if (!looksLikeLink(address) || /\s/.test(typed.trim())) return false;
-    return /\.[a-z]{2,}$|^[\d.]+$/i.test(new URL(address).hostname);
+    return /\.([a-z]{2,}|xn--[a-z0-9-]{2,})\.?$|^[\d.]+$/i.test(new URL(address).hostname);
 }
 
 /** What Orbit found for "App website or MCP link" (`POST /api/me/apps/find-link`). */
