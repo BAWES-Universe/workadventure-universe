@@ -69,8 +69,8 @@ export class HearingError extends Error {
 /** What the orchestrator needs of the bot's voice settings (`BotVoiceSettings` is the real one; tests give a fake). */
 export interface HearingSettings {
     /** The bot's hearing, key included, or null when the bot has none it can use. Never throws. */
-    recognition(): Promise<{ recognition: RecognitionConfig; providerId: string; owner: boolean } | null>;
-    report(providerId: string, part: ProviderPart, outcome: { ok: true } | { ok: false; status?: number; rejected?: boolean }): void;
+    recognition(): Promise<{ recognition: RecognitionConfig; providerId: string; owner: boolean; keyVersion?: string } | null>;
+    report(providerId: string, part: ProviderPart, outcome: { ok: true } | { ok: false; status?: number; rejected?: boolean }, keyVersion?: string): void;
 }
 
 /** What it costs a person's listening time for this bot to hear a note, when an allowance is kept (Orbit's listening limit). */
@@ -161,7 +161,7 @@ export class NoteHearing {
             try {
                 const heard = await hearer.hear(found.recognition, { bytes, filename: clip.filename });
                 // Only a person's own key has a health to report; Universe AI's is not tracked per bot
-                if (found.owner) settings.report(found.providerId, 'recognition', { ok: true });
+                if (found.owner) settings.report(found.providerId, 'recognition', { ok: true }, ...(found.keyVersion ? [found.keyVersion] : []));
                 const seconds = heard.seconds ?? clip.seconds;
                 if (!found.owner && allowance && seconds) allowance.spend(seconds);
                 if (seconds !== undefined && seconds > limits.maxSeconds) return { ok: false, reason: 'too-long' };
@@ -176,7 +176,7 @@ export class NoteHearing {
                 };
             } catch (error) {
                 if (error instanceof HearingError) {
-                    if (found.owner) settings.report(found.providerId, 'recognition', { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) });
+                    if (found.owner) settings.report(found.providerId, 'recognition', { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) }, ...(found.keyVersion ? [found.keyVersion] : []));
                     if (error.rejected) return { ok: false, reason: 'rejected', status: error.status };
                     if (error.exhausted) return { ok: false, reason: 'allowance', status: error.status };
                     return { ok: false, reason: 'failed', ...(error.status !== undefined ? { status: error.status } : {}) };
