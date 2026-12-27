@@ -8,6 +8,7 @@ import { MapStorageService } from "@workadventure/messages/src/ts-proto-generate
 import passport from "passport";
 import bodyParser from "body-parser";
 import { setErrorHandler } from "@workadventure/shared-utils/src/ErrorHandler";
+import { cleanSentryRequest, withoutConsoleLines } from "@workadventure/shared-utils/src/SentryRequest";
 import { mapStorageServer } from "./MapStorageServer";
 import { mapsManager } from "./MapsManager";
 import { noStoreOnError, noStoreWhenNotServed, proxyFiles } from "./FileFetcher/FileFetcher";
@@ -35,9 +36,14 @@ if (SENTRY_DSN != undefined) {
             environment: SENTRY_ENVIRONMENT,
             tracesSampleRate: SENTRY_TRACES_SAMPLE_RATE,
             attachStacktrace: true,
+            // A request goes to Sentry as its method, path and a few harmless headers; its body is never read
+            beforeBreadcrumb: withoutConsoleLines,
+            beforeSend: cleanSentryRequest,
+            beforeSendTransaction: cleanSentryRequest,
+            integrations: [Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" })],
         };
 
-        Sentry.init({ ...sentryOptions, beforeSend: (event) => keepAllowlisted(event) });
+        Sentry.init({ ...sentryOptions, beforeSend: (event) => keepAllowlisted(cleanSentryRequest(event)) });
         setFailureSender((error, context) => Sentry.captureException(error, context));
 
         setErrorHandler((error: Error) => {

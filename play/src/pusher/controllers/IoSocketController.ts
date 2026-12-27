@@ -114,9 +114,9 @@ export class IoSocketController {
                             console.error(err.issues);
                             Sentry.captureException(err.issues);
                         }
-                        // The message itself names rooms and people: it stays in the log
+                        // Not the message itself: it holds the sign-in token of whoever sent it.
                         reportFailure("play/pusher/controllers/IoSocketController", "Invalid admin message received");
-                        console.error("Invalid message received.", message);
+                        console.error("Invalid message received on the admin socket");
                         ws.send(
                             JSON.stringify({
                                 type: "Error",
@@ -137,6 +137,7 @@ export class IoSocketController {
                         data = jwtTokenManager.verifyAdminSocketToken(token);
                     } catch (e) {
                         console.error(`Admin socket access refused: ${describeError(e)}`);
+                        reportFailure("play/pusher/controllers/IoSocketController", "Admin socket access refused", e);
                         ws.send(
                             JSON.stringify({
                                 type: "Error",
@@ -157,10 +158,12 @@ export class IoSocketController {
                         );
 
                         if (notAuthorizedRoom.length > 0) {
+                            const rooms = JSON.stringify(notAuthorizedRoom);
+                            // The visitor's address stays in the server log and out of the report.
+                            Sentry.captureException(`Admin socket refused, listening of: ${rooms}`);
                             const errorMessage = `Admin socket refused for client on ${Buffer.from(
                                 ws.getRemoteAddressAsText()
-                            ).toString()} listening of : \n${JSON.stringify(notAuthorizedRoom)}`;
-                            Sentry.captureException(errorMessage);
+                            ).toString()} listening of : \n${rooms}`;
                             console.error(errorMessage);
                             ws.send(
                                 JSON.stringify({
@@ -749,7 +752,9 @@ export class IoSocketController {
             message: (ws, arrayBuffer): void => {
                 const socket = ws as Socket;
                 Sentry.withIsolationScope(() => {
-                    Sentry.setTag("userUuid", socket.getUserData().userUuid);
+                    // A signed-in person can be known by their email address, which is not sent.
+                    const { userUuid } = socket.getUserData();
+                    if (!userUuid.includes("@")) Sentry.setTag("userUuid", userUuid);
                     Sentry.setTag("roomId", socket.getUserData().roomId);
                     Sentry.setTag("world", socket.getUserData().world);
                     (async () => {

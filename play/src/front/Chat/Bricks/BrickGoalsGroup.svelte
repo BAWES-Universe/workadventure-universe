@@ -101,7 +101,8 @@
     const sub = (item: GoalItem, ll: TranslationFunctions, lang: string) =>
         [
             item.state === "paused" ? ll.chat.brick.goals.paused() : "",
-            sayWhen(item, Date.now(), ll, lang),
+            // One that waits says so where it says when it runs
+            item.state === "on" && item.heldSince !== null ? sayStatus(item, ll) : sayWhen(item, Date.now(), ll, lang),
             saySnoozed(item, Date.now(), ll, lang),
             by(item, ll),
         ]

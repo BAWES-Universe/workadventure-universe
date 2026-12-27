@@ -1,4 +1,6 @@
 import * as Sentry from "@sentry/node";
+import { cleanSentryRequest } from "../../libs/shared-utils/src/SentryRequest";
+import { withProviderFrames, withoutProviderWords } from "../utils/sanitizedError";
 import { withoutConsoleBreadcrumbs } from "../utils/sentryBreadcrumbs";
 import { keepAllowlisted } from "../../libs/shared-utils/src/ReportFailure";
 
@@ -31,12 +33,18 @@ if (SENTRY_DSN) {
             attachStacktrace: true,
             // Console lines are not kept as breadcrumbs: they can hold what somebody said (#1841)
             beforeBreadcrumb: withoutConsoleBreadcrumbs,
-            // A fault reported with a fixed set of fields leaves with those only, whatever request it was raised inside
-            beforeSend: (event) => keepAllowlisted(event),
             // Only capture warn/error logs to avoid spamming from debug logging
             enableLogs: true,
+            // A request goes to Sentry as its method, path and a few harmless headers; its body is never read.
+            // The AI spans are part of their transaction until after beforeSendTransaction, so it cleans them too
+            // A provider's error words can quote what was asked, so only its status is sent.
+            // A fault reported with a fixed set of fields leaves with those only, whatever request it was raised inside
+            beforeSend: (event) => keepAllowlisted(withoutProviderWords(cleanSentryRequest(event))),
+            beforeSendTransaction: (event) => withoutProviderWords(cleanSentryRequest(event)),
+            beforeSendLog: (log) => withProviderFrames(log, withoutProviderWords(cleanSentryRequest(log))),
             integrations: [
                 Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
+                Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" }),
             ],
         };
 
