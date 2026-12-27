@@ -523,7 +523,7 @@ describe('what waits for usage is said once', () => {
             fields: { 'universe.slow': { v: 1, kind: 'watch', until: '2027-01-01T00:00:00.000Z', words: 'Tell me about refunds' } },
         });
         expect(say).toHaveBeenCalledTimes(2);
-        expect(api.keepHeldTold).toHaveBeenCalledWith('item-3', 'since-1', expect.any(String));
+        expect(api.keepHeldTold).toHaveBeenCalledWith('item-3', 'since-1', expect.any(String), 'd-slow');
     });
 
     it('says it under its own id for that wait, and keeps it only after it went out', async () => {
