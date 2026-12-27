@@ -96,13 +96,13 @@ function user(chatId: string, playUri: string | undefined): ChatUser {
 
 describe("findInUniverse", () => {
     it("still finds somebody in a room kept from you, but a room you can go to first", () => {
-        const hidden = ["", { roomName: "Private room", users: [user("@bob:x", "")] }] as const;
+        const hidden = ["", { roomName: "", users: [user("@bob:x", "")] }] as const;
         expect(findInUniverse(new Map([hidden]), "@bob:x", "https://play/a")).toMatchObject({
-            roomName: "Private room",
+            roomName: "",
             user: { playUri: "" },
         });
         const map = new Map<string, { roomName: string; users: ChatUser[] }>([
-            ["", { roomName: "Private room", users: [user("@bob:x", "")] }],
+            ["", { roomName: "", users: [user("@bob:x", "")] }],
             ["https://play/b", { roomName: "Rooftop", users: [user("@bob:x", "https://play/b")] }],
         ]);
         expect(findInUniverse(map, "@bob:x", "https://play/a")).toMatchObject({ roomName: "Rooftop" });

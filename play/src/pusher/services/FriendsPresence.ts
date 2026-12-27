@@ -1,6 +1,5 @@
 import type { FriendPresence, FriendSession, FriendsUpdateMessage } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
-import { PRIVATE_ROOM_NAME } from "../models/RoomPrivacy";
 import type { SocketData } from "../models/Websocket/SocketData";
 import type { FriendPlace } from "./FriendsService";
 import { FRIEND_PLACES_MAX_URIS } from "./FriendsService";
@@ -166,28 +165,26 @@ export function computePresence(
     if (!shareLocation) {
         return { online, locationHidden: online, availabilityStatus, sessions: [] };
     }
-    return {
-        online,
-        locationHidden: false,
-        availabilityStatus,
-        sessions: [...sessions]
-            .sort((a, b) => b.joinedAt - a.joinedAt)
-            .map((session): FriendSession => {
-                const mine = allowed?.get(session.playUri);
-                const place = mine ?? places.get(session.playUri);
-                // Kept from the person shown this unless Orbit said they may be told: a lookup that failed, or has
-                // not caught up with the friend's room, hides it too
-                const kept = !mine && (!!session.restricted || !!place?.restricted);
-                return {
-                    // No address to open for a room kept from them
-                    playUri: kept ? "" : session.playUri,
+    // A room kept from the person shown this is left out, unless Orbit said they may be told: a lookup that failed,
+    // or has not caught up with the friend's room, leaves it out too
+    const told = [...sessions]
+        .sort((a, b) => b.joinedAt - a.joinedAt)
+        .flatMap((session): FriendSession[] => {
+            const mine = allowed?.get(session.playUri);
+            const place = mine ?? places.get(session.playUri);
+            if (!mine && (session.restricted || place?.restricted)) return [];
+            return [
+                {
+                    playUri: session.playUri,
                     universeName: place?.universe ?? "",
                     worldName: place?.world ?? "",
-                    roomName: kept ? PRIVATE_ROOM_NAME : place?.room || session.roomName,
+                    roomName: place?.room || session.roomName,
                     availabilityStatus: session.availabilityStatus,
-                };
-            }),
-    };
+                },
+            ];
+        });
+    // With no room left to tell, they read as someone who hides where they are
+    return { online, locationHidden: online && told.length === 0, availabilityStatus, sessions: told };
 }
 
 /**

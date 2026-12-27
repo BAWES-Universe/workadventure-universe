@@ -102,9 +102,9 @@ describe("FriendsRings", () => {
         [
             "names no private room to a friend who may not",
             { universe: "Acme", world: "Office", room: "Private room", restricted: true },
-            "Private room",
+            "",
         ],
-        ["names no private room while Orbit cannot say", null, "Private room"],
+        ["names no private room while Orbit cannot say", null, ""],
     ])("%s", async (_name, place, roomName) => {
         const { rings, connect, updatesTo, lookupPlace } = setup();
         const alice = connect("alice", ROOM_A);
@@ -115,7 +115,14 @@ describe("FriendsRings", () => {
         await rings.ring(alice, "bob");
 
         expect(lookupPlace).toHaveBeenCalledWith(ROOM_A, "bob");
-        expect(updatesTo(bob)[0]).toMatchObject({ ringIncoming: { playUri: ROOM_A, roomName } });
+        expect(updatesTo(bob)[0]).toMatchObject({
+            ringIncoming: {
+                playUri: ROOM_A,
+                roomName,
+                worldName: roomName ? "Office" : "",
+                universeName: roomName ? "Acme" : "",
+            },
+        });
     });
 
     it("rings every tab of the friend with where the caller is", async () => {

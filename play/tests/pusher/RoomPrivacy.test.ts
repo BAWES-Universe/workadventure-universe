@@ -89,7 +89,7 @@ const newRule = (roomOpenTo: string) => ({
 const settle = () => vi.advanceTimersByTimeAsync(RULE_SETTLE_MS + 10);
 
 const shown = { add: { playUri: FINANCE, roomName: "Finance", roomOpenTo: undefined } };
-const hidden = { add: { playUri: "", roomName: "Private room", roomOpenTo: undefined } };
+const hidden = { add: { playUri: "", roomName: "", roomOpenTo: undefined } };
 
 describe("a room kept to chosen roles, in the world's people list", () => {
     beforeEach(() => {
@@ -103,7 +103,7 @@ describe("a room kept to chosen roles, in the world's people list", () => {
         const viewer = { roomId: LOBBY, tags: ["finance"], userUuid: "u-1" };
         expect(asSeenBy({ ...viewer, roomId: FINANCE }, amira)).toMatchObject({ playUri: FINANCE });
         expect(asSeenBy(viewer, amira, true)).toMatchObject({ playUri: FINANCE });
-        expect(asSeenBy(viewer, amira)).toMatchObject({ playUri: "", roomName: "Private room" });
+        expect(asSeenBy(viewer, amira)).toMatchObject({ playUri: "", roomName: "" });
         expect(mayBeAllowed(viewer, amira)).toBe(true);
         expect(mayBeAllowed({ ...viewer, tags: ["member"] }, amira)).toBe(false);
         expect(mayBeAllowed({ ...viewer, tags: [], userUuid: "u-owner" }, amira)).toBe(true);
@@ -190,7 +190,7 @@ describe("a room kept to chosen roles, in the world's people list", () => {
         await settle();
 
         const sent = JSON.stringify(member.received);
-        expect(sent).toContain("Private room");
+        expect(sent).not.toContain("Private room");
         expect(sent).toContain(AMIRA);
         expect(sent).not.toMatch(/finance/i);
     });

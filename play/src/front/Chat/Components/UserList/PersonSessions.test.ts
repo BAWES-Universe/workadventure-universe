@@ -24,6 +24,19 @@ function session(overrides: Partial<TestSession>): TestSession {
 }
 
 describe("groupSessions", () => {
+    it("stands a person on a room you are told about, before a tab in a room kept from you", () => {
+        const [group] = groupSessions(
+            [
+                session({ spaceUserId: "kept_2", uuid: "u-bob", playUri: "" }),
+                session({ spaceUserId: "open_3", uuid: "u-bob", playUri: ELSEWHERE }),
+            ],
+            me,
+            HERE,
+            statusOf
+        );
+        expect(group.primary.playUri).toBe(ELSEWHERE);
+    });
+
     it("shows each account once, however many sessions it has", () => {
         const groups = groupSessions(
             [

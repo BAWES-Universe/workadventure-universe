@@ -96,10 +96,28 @@ describe("placeFriends", () => {
             sessions: [],
         };
         const [placed] = placeFriends([hidden], HERE, nowhere, true);
-        expect(placed).toEqual(
-            expect.objectContaining({ group: "otherWorlds", locationUnknown: true, session: undefined })
-        );
+        expect(placed).toEqual(expect.objectContaining({ group: "online", locationUnknown: true, session: undefined }));
         expect(otherWorldFaces([placed])).toEqual([placed]);
+    });
+
+    it("lists a friend this world has in a room kept from you as just online, and not as another world's", () => {
+        const lina = friend("Lina");
+        lina.presence = { online: true, locationHidden: true, availabilityStatus: 1, sessions: [] };
+        const kept = () => ({ playUri: "", roomName: "", status: AvailabilityStatus.ONLINE });
+        for (const available of [true, false]) {
+            const [placed] = placeFriends([lina], HERE, kept, available);
+            expect(placed).toEqual(
+                expect.objectContaining({ group: "online", locationUnknown: true, session: undefined })
+            );
+            expect(otherWorldFaces([placed])).toEqual([]);
+        }
+    });
+
+    it("shows the room presence gives when the world's list has another tab in a room kept from you", () => {
+        const lina = friend("Lina", [session(OTHER_WORLD)]);
+        const kept = () => ({ playUri: "", roomName: "", status: AvailabilityStatus.ONLINE });
+        const [placed] = placeFriends([lina], HERE, kept, true);
+        expect(placed).toEqual(expect.objectContaining({ group: "otherWorlds", locationUnknown: false }));
     });
 });
 

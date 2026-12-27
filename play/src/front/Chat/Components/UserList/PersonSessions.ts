@@ -22,7 +22,7 @@ export interface Session {
 export interface PersonGroup<T extends Session> {
     /** Stable key for the row: the account (uuid, else chat id), else the session itself. */
     key: string;
-    /** The session the row stands for: this tab for yourself, else one on your map, else the most available one. */
+    /** The session the row stands for: this tab for yourself, else one on your map, else one whose room you are told. */
     primary: T;
     /** Every session of this person, primary first, then the ones on your map, then by room. */
     sessions: T[];
@@ -90,6 +90,11 @@ export function groupSessions<T extends Session>(
         const primary =
             list.find((session) => isThisTab(session, me)) ??
             mostAvailable(list.filter(onMap), statusOf) ??
+            // One in a room you are told about, before one in a room kept from you
+            mostAvailable(
+                list.filter((session) => session.playUri !== ""),
+                statusOf
+            ) ??
             mostAvailable(list, statusOf) ??
             list[0];
         const others = list

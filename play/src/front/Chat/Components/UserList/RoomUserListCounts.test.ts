@@ -78,7 +78,7 @@ function inWorld(name: string, playUri: string): SpaceUserExtended {
         chatID: id,
         name,
         playUri,
-        roomName: playUri === HERE ? "Here" : "There",
+        roomName: playUri === HERE ? "Here" : playUri ? "There" : "",
         tags: [],
         spaceUserId: `space-${id}`,
         availabilityStatus: AvailabilityStatus.ONLINE,
@@ -178,5 +178,24 @@ describe("the People tab's counts while searching", () => {
 
         await search("");
         expect(counts()).toEqual(before);
+    });
+
+    it("lists people in rooms kept from you as just Online, not under one room as if together", async () => {
+        const users = [inWorld("Ann", HERE), inWorld("Cat", THERE), inWorld("Eve", ""), inWorld("Fay", "")];
+        const world = new WorldUserProvider({
+            usersStore: writable(new Map(users.map((user) => [user.spaceUserId, user]))),
+        } as unknown as SpaceInterface);
+        peopleSectionsOpenStore.set({ ...get(peopleSectionsOpenStore), elsewhere: true, online: true });
+
+        target = document.createElement("div");
+        document.body.appendChild(target);
+        shown = new RoomUserList({ target, props: { userProviderMerger: new UserProviderMerger([world]) } });
+        await settle();
+
+        expect(text("peopleElsewhereToggle")).toBe("Elsewhere in this world 1");
+        expect(text("peopleOnlineToggle")).toBe("Online 2");
+        expect(text("peopleElsewhere")).toContain("There");
+        // No heading for a room, and nothing under Online but its own title (the rows have their own tests)
+        expect(text("peopleOnline")).toBe("Online 2");
     });
 });

@@ -1,8 +1,5 @@
 import type { SpaceUser } from "@workadventure/messages";
 
-/** Shown in place of the name of a room kept to chosen roles, to somebody who may not go in. */
-export const PRIVATE_ROOM_NAME = "Private room";
-
 /** A room URL's path, the part that names the room whatever host it was reached on. */
 export function pathOf(playUri: string): string {
     try {
@@ -37,7 +34,8 @@ export function mayBeAllowed(viewer: RoomViewer, user: Placed): boolean {
 
 /**
  * A space user as one viewer may see them. In a room open to chosen roles only, its name and address go to those who
- * are in it and to those Orbit said may be told (`told`); which roles those are goes to no browser.
+ * are in it and to those Orbit said may be told (`told`). Everyone else gets neither, so they read as just online.
+ * Which roles those are goes to no browser.
  */
 export function asSeenBy<T extends Placed>(viewer: RoomViewer, user: T, told?: boolean): T {
     // Always a copy: what waits to be sent must not pick up a rule the stored one is given later
@@ -46,5 +44,5 @@ export function asSeenBy<T extends Placed>(viewer: RoomViewer, user: T, told?: b
     }
     return !user.roomOpenTo || told === true || isInRoom(viewer, user)
         ? { ...user, roomOpenTo: undefined }
-        : { ...user, roomOpenTo: undefined, playUri: "", roomName: PRIVATE_ROOM_NAME };
+        : { ...user, roomOpenTo: undefined, playUri: "", roomName: "" };
 }

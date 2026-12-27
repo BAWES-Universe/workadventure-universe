@@ -110,6 +110,14 @@ describe("countPeopleAndBots", () => {
 });
 
 describe("countPeopleElsewhere", () => {
+    it("leaves out those in rooms kept from you, who are counted as just online", () => {
+        const usersByRoom = new Map([
+            ["", { users: [{ isBot: false }] }],
+            ["lab", { users: [{ isBot: false }] }],
+        ]);
+        expect(countPeopleElsewhere(usersByRoom, "hq")).toBe(1);
+    });
+
     it("counts the people in this world's other rooms, bots and this room left out", () => {
         const usersByRoom = new Map<string | undefined, { users: { isBot?: boolean }[] }>([
             ["hq", { users: [{}, {}, { isBot: true }] }],

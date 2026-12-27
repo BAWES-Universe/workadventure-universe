@@ -131,12 +131,12 @@ describe("UserProviderMerger rooms kept from you", () => {
             setFilter: () => Promise.resolve(),
         });
         const merger = new UserProviderMerger([
-            provider([{ chatId: "1", username: "Amira", roomName: "Private room", playUri: "" }]),
+            provider([{ chatId: "1", username: "Amira", roomName: "", playUri: "" }]),
             provider([{ chatId: "1", username: "Amira" }]),
         ]);
         const byRoom = get(merger.usersByRoomStore);
 
-        expect(byRoom.get("")?.roomName).toBe("Private room");
+        expect(byRoom.get("")?.users).toHaveLength(1);
         expect(byRoom.get(undefined)).toBeUndefined();
     });
 });

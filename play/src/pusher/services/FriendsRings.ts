@@ -2,7 +2,6 @@ import crypto from "crypto";
 import type { FriendsUpdateMessage, RingAnswer, RingReplyAnswer } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { SocketData } from "../models/Websocket/SocketData";
-import { PRIVATE_ROOM_NAME } from "../models/RoomPrivacy";
 import { cleanRoomName } from "./FriendsPresence";
 import type { FriendPlace, OrbitFriendRelationship } from "./FriendsService";
 import { FriendsError } from "./FriendsService";
@@ -167,6 +166,7 @@ export class FriendsRings<S extends RingsSocket> {
         this.ringByCaller.set(callerUuid, ring);
         this.ringByTarget.set(targetUuid, ring);
 
+        const kept = !!(callerData.roomOpenTo || callerData.roomPrivate) && (!place || !!place.restricted);
         for (const socket of targetSockets) {
             this.send(socket, {
                 update: {
@@ -176,14 +176,11 @@ export class FriendsRings<S extends RingsSocket> {
                         fromUuid: callerUuid,
                         fromName: callerData.name,
                         playUri,
-                        // The caller chose to ring from there, so the address goes; the name of a private room only
-                        // to a friend Orbit says may be told it
-                        roomName:
-                            (callerData.roomOpenTo || callerData.roomPrivate) && (!place || place.restricted)
-                                ? PRIVATE_ROOM_NAME
-                                : place?.room || cleanRoomName(callerData.roomName),
-                        worldName: place?.world ?? "",
-                        universeName: place?.universe ?? "",
+                        // The caller chose to ring from there, so the address goes; the names of a private room only
+                        // to a friend Orbit says may be told them
+                        roomName: kept ? "" : place?.room || cleanRoomName(callerData.roomName),
+                        worldName: kept ? "" : place?.world ?? "",
+                        universeName: kept ? "" : place?.universe ?? "",
                         expiresInMs: this.ringMs,
                     },
                 },

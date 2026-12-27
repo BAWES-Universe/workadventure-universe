@@ -37,10 +37,10 @@
     } from "@wa-icons";
 
     /**
-     * One friend in the Friends view: where they are (or that they hide it, or when they were last seen) and how
+     * One friend in the Friends view: where they are (just Online when that is not told, or when they were last seen) and how
      * to reach them. Online: Walk to when they're here, Go when they're elsewhere and say where. Message second, and
      * Invite first in ⋮ (online only), the same row as everyone's. When there is neither Walk to nor Go (offline, or
-     * they hide where they are), View profile takes the first spot instead and leaves ⋮, so Message stays put.
+     * their place is not told), View profile takes the first spot instead and leaves ⋮, so Message stays put.
      */
     export let entry: PlacedFriend;
     /** Their woka, when they are in this world. */
@@ -56,8 +56,7 @@
     $: session = entry.session;
     $: canReach = online && !!session && !entry.locationUnknown;
     $: canWalk = canReach && entry.group === "here";
-    // No address: a room kept to chosen roles this person does not hold
-    $: canGo = canReach && !!session?.playUri && entry.group !== "here";
+    $: canGo = canReach && entry.group !== "here";
     $: canMessage = isMatrixChatEnabled && !!friend.chatId;
     $: canRing = online;
     $: ring = ringLine($outgoingRingsStore.get(friend.uuid), $ringClockStore, RING_MS);
@@ -66,9 +65,7 @@
     // Their other tabs, by room: the session to reach them at can come from the world's list, not from presence.
     $: otherSessions =
         !entry.locationUnknown && !presenceUnavailable
-            ? (friend.presence?.sessions ?? []).filter(
-                  (s) => s !== session && !(s.playUri !== "" && s.playUri === session?.playUri)
-              )
+            ? (friend.presence?.sessions ?? []).filter((s) => s.playUri !== session?.playUri)
             : [];
     let sessionsOpen = false;
 
@@ -91,8 +88,7 @@
             return when ? $LL.chat.friends.lastSeen({ when }) : $LL.chat.friends.offline();
         }
         const status = entry.status === AvailabilityStatus.ONLINE ? "" : statusLabel(entry.status, $LL);
-        if (entry.locationUnknown)
-            return status ? `${status} · ${$LL.chat.friends.online()}` : $LL.chat.friends.locationHidden();
+        if (entry.locationUnknown) return [status, $LL.chat.friends.online()].filter(Boolean).join(" · ");
         const place = placeOf(session, entry.group);
         return [status, place].filter(Boolean).join(" · ") || $LL.chat.friends.online();
     })();
@@ -249,16 +245,14 @@
                         aria-hidden="true"
                     />
                     <span class="min-w-0 flex-auto truncate">{placeOf(other, "otherWorlds")}</span>
-                    {#if other.playUri}
-                        <button
-                            type="button"
-                            class="u-cta-secondary m-0 flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold"
-                            on:click={() => go(other)}
-                        >
-                            <IconDoorIn font-size="14" />
-                            {$LL.chat.friends.go()}
-                        </button>
-                    {/if}
+                    <button
+                        type="button"
+                        class="u-cta-secondary m-0 flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold"
+                        on:click={() => go(other)}
+                    >
+                        <IconDoorIn font-size="14" />
+                        {$LL.chat.friends.go()}
+                    </button>
                 </li>
             {/each}
         </ul>
