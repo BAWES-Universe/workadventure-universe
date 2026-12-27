@@ -21,7 +21,7 @@ import {
     type BotNoteState,
     type NoteLanguage,
 } from './BotStatusNotes';
-import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply, whichAppReply } from './KeyInChat';
+import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply, keyStillInChatReply, whichAppReply } from './KeyInChat';
 import { FORWARDED_KEY, forwardedForKeeping, forwardedHeard, forwardedOf, forwardedText, tidyForwardedName } from './Forwarded';
 import { PaidFenceError, type ClosedWhy } from './MatrixEventInbox';
 import { sendGroupOf } from './SendGroup';
@@ -2805,8 +2805,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await releaseCompleted();
             if (catchUp) return;
             // Every paste gets the answer: the person is waiting on this message, like any other, and a dropped one would leave them guessing
-            const note = content.msgtype === 'm.audio' ? { [KEY_NOTE_FIELD]: event.event_id } : {};
-            await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: keyInChatReply(language), ...note }).catch(() => undefined);
+            const reply =
+                content.msgtype === 'm.audio'
+                    ? { body: keyInChatReply(language), [KEY_NOTE_FIELD]: event.event_id }
+                    : { body: keyStillInChatReply(language) };
+            await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', ...reply }).catch(() => undefined);
         };
         // A message read back from the durable inbox had its key taken out before it was kept (the store never holds one): the mark says there was one, and it is refused as it was live
         // A live event is looked at whole (a file's NAME, its caption, any text of it), not only its body: the inbox keeps a copy with the keys taken out, but the router hands the handler the event as it came

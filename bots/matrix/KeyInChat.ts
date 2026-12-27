@@ -155,9 +155,29 @@ const WORDS: Record<NoteLanguage, string> = {
     zh: "这看起来像是密钥，所以我没有使用它。请更换该密钥，因为任何看到或听到它的人都可能使用它。密钥不要发在聊天里。",
 };
 
-/** What the Brick says in the person's language when it meets a key: in its direct chat, nearby, to a guest or in a call. */
+/** What the Brick says in the person's language when it meets a key: under a voice message, nearby, to a guest or in a call. */
 export function keyInChatReply(language: NoteLanguage): string {
     return WORDS[language] ?? WORDS.en;
+}
+
+/** A written key in a direct chat is still there to read, so this line also says to delete it (a voice message has the button). */
+const STILL_IN_CHAT: Record<NoteLanguage, string> = {
+    en: "That looks like a key, so I didn't use it. The message is still in this chat, though: please delete it and change that key, because anyone who saw or heard it could use it. Keys don't go in chat. Ask me to connect the app and I'll give you a safe form for the new one.",
+    ar: "يبدو هذا كمفتاح، لذلك لم أستخدمه. لكن الرسالة ما زالت في هذه الدردشة: يرجى حذفها وتغيير ذلك المفتاح، لأن أي شخص رآها أو سمعها يمكنه استخدامه. المفاتيح لا توضع في الدردشة. اطلب مني ربط التطبيق وسأعطيك نموذجًا آمنًا للمفتاح الجديد.",
+    ca: "Això sembla una clau, així que no l'he fet servir. Però el missatge continua en aquest xat: esborra'l i canvia aquesta clau, perquè qualsevol que l'hagi vist o sentit podria fer-la servir. Les claus no van al xat. Demana'm que connecti l'aplicació i et donaré un formulari segur per a la nova.",
+    de: "Das sieht nach einem Schlüssel aus, deshalb habe ich ihn nicht verwendet. Die Nachricht steht aber noch in diesem Chat: Lösche sie bitte und ändere den Schlüssel, denn jeder, der ihn gesehen oder gehört hat, könnte ihn nutzen. Schlüssel gehören nicht in den Chat. Bitte mich, die App zu verbinden, dann bekommst du ein sicheres Formular für den neuen.",
+    es: "Eso parece una clave, así que no la usé. Pero el mensaje sigue en este chat: bórralo y cambia esa clave, porque cualquiera que la haya visto u oído podría usarla. Las claves no van en el chat. Pídeme que conecte la app y te daré un formulario seguro para la nueva.",
+    fr: "Cela ressemble à une clé : je ne l'ai pas utilisée. Mais le message est toujours dans ce chat : supprime-le et change cette clé, car toute personne qui l'a vue ou entendue pourrait l'utiliser. Les clés ne vont pas dans le chat. Demande-moi de connecter l'app et je te donnerai un formulaire sûr pour la nouvelle.",
+    it: "Sembra una chiave, quindi non l'ho usata. Ma il messaggio è ancora in questa chat: eliminalo e cambia quella chiave, perché chiunque l'abbia vista o sentita potrebbe usarla. Le chiavi non vanno nella chat. Chiedimi di collegare l'app e ti darò un modulo sicuro per quella nuova.",
+    ja: "これはキーのようなので、使いませんでした。ただ、そのメッセージはこのチャットに残っています。見たり聞いたりした人なら誰でも使えてしまうので、メッセージを削除して、そのキーを新しいものに変更してください。キーはチャットには入力しないでください。アプリの接続を頼んでくれれば、新しいキー用の安全なフォームをお渡しします。",
+    ko: "키처럼 보여서 사용하지 않았어요. 하지만 그 메시지는 아직 이 채팅에 남아 있어요. 보거나 들은 사람은 누구나 쓸 수 있으니 메시지를 삭제하고 그 키를 새로 바꿔 주세요. 키는 채팅에 입력하지 마세요. 앱을 연결해 달라고 하시면 새 키를 넣을 안전한 양식을 드릴게요.",
+    nl: "Dat lijkt op een sleutel, dus ik heb hem niet gebruikt. Het bericht staat wel nog in deze chat: verwijder het en vervang die sleutel, want iedereen die hem heeft gezien of gehoord kan hem gebruiken. Sleutels horen niet in de chat. Vraag me de app te koppelen en je krijgt een veilig formulier voor de nieuwe.",
+    pt: "Isso parece uma chave, então não usei. Mas a mensagem continua neste chat: apague-a e troque essa chave, porque qualquer pessoa que a tenha visto ou ouvido poderia usá-la. Chaves não vão no chat. Peça para eu conectar o app e eu te dou um formulário seguro para a nova.",
+    zh: "这看起来像是密钥，所以我没有使用它。不过这条消息仍然留在这个聊天里：请删除它并更换该密钥，因为任何看到或听到它的人都可能使用它。密钥不要发在聊天里。请让我连接这个应用，我会给你一个安全的表单来填写新密钥。",
+};
+
+export function keyStillInChatReply(language: NoteLanguage): string {
+    return STILL_IN_CHAT[language] ?? STILL_IN_CHAT.en;
 }
 
 const WHICH_APP: Record<NoteLanguage, string> = {

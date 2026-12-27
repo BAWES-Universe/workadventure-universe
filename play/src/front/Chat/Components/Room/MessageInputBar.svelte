@@ -1211,8 +1211,9 @@
     }
 
     /** Words the person chose to edit (a voice bot's draft, #1664): into the box, after anything already typed, ready to change and send. */
-    export async function putText(words: string) {
-        message = withWordsAdded(message, takeKeys(words));
+    export async function putText(words: string, spokenKey = false) {
+        // Words held back for their key lose it whoever is near by now; other words are left alone where no Brick reads them
+        message = withWordsAdded(message, spokenKey || keysHeldHere ? takeKeys(words) : words);
         await tick();
         focusMessageInputAtEnd();
     }

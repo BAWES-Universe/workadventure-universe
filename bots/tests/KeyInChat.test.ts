@@ -7,6 +7,7 @@ import {
     holdsAKey,
     holdsAKeyAnywhere,
     keyInChatReply,
+    keyStillInChatReply,
     whichAppReply,
     keyRemovedMark,
     markedLanguage,
@@ -94,6 +95,19 @@ describe('holdsAKey', () => {
     it('answers nothing for no words', () => {
         expect(holdsAKey(undefined)).toBe(false);
         expect(holdsAKey(null)).toBe(false);
+    });
+});
+
+describe('keyStillInChatReply', () => {
+    it('opens like the short line and also says to delete the written message, in every language', () => {
+        expect(keyStillInChatReply('en')).toBe(
+            "That looks like a key, so I didn't use it. The message is still in this chat, though: please delete it and change that key, because anyone who saw or heard it could use it. Keys don't go in chat. Ask me to connect the app and I'll give you a safe form for the new one."
+        );
+        for (const language of ['en', 'ar', 'ca', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pt', 'zh'] as const) {
+            const opening = keyInChatReply(language).split(/(?<=[.。])/)[0];
+            expect(keyStillInChatReply(language).startsWith(opening)).toBe(true);
+            expect(keyStillInChatReply(language).length).toBeGreaterThan(keyInChatReply(language).length);
+        }
     });
 });
 

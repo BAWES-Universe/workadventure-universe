@@ -215,4 +215,36 @@ describe("a spoken line with a key in it, on the screen", () => {
         view.$destroy();
         room.destroy();
     });
+
+    it("leaves words put into a box as they are where no Brick reads them, and still cuts words held for their key", async () => {
+        const fake = createFakeSpace();
+        const room = new ProximityChatRoom(
+            "room_3",
+            {
+                joinSpace: () => Promise.resolve(fake.space as unknown as SpaceInterface),
+                leaveSpace: () => Promise.resolve(),
+            } as unknown as SpaceRegistryInterface,
+            { newChatMessageWritingStatusStream: new Subject() },
+            { getPlayers: () => new Map() } as unknown as RemotePlayersRepository,
+            { playBubbleInSound: vi.fn(), playBubbleOutSound: vi.fn() },
+            () => undefined
+        );
+        await room.joinSpace("bubble", [], true);
+        const target = document.createElement("div");
+        document.body.appendChild(target);
+        const view = new RoomTimeline({ target, props: { room } });
+        await vi.waitFor(() => expect(target.querySelector('[contenteditable="true"]')).not.toBeNull());
+        const box = () => target.querySelector('[contenteditable="true"]')?.textContent;
+
+        room.voiceWordsForComposer.next(KEY_WORDS);
+        await vi.waitFor(() => expect(box()).toBe(KEY_WORDS));
+        expect(target.querySelector('[data-testid="keyPasteStrip"]')).toBeNull();
+
+        // The Brick that heard them has left by the time they reach the box
+        room.spokenWordsHeld.set([KEY_WORDS]);
+        await vi.waitFor(() => expect(target.querySelector('[data-testid="keyPasteStrip"]')).not.toBeNull());
+        expect(box()?.match(/AIza/g)).toHaveLength(1);
+        view.$destroy();
+        room.destroy();
+    });
 });
