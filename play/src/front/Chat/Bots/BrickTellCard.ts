@@ -23,6 +23,13 @@ const PLACE = /^#[a-z][\w=-]{0,60}$/;
 
 const REPLY = /^#reply=([\w-]{1,54})$/;
 
+const ASK = /^#ask-more=(replies|computer|apps)$/;
+
+/** What an "Ask for more" button asks for, when it is one: the tap asks, instead of going anywhere. */
+export function askCategory(href: string): "replies" | "computer" | "apps" | undefined {
+    return ASK.exec(href)?.[1] as "replies" | "computer" | "apps" | undefined;
+}
+
 /** The request a "Write back" button answers, when it is one: it opens a box under the card instead of going anywhere. */
 export function replyRequestId(href: string): string | undefined {
     return REPLY.exec(href)?.[1];

@@ -1,7 +1,7 @@
 <script lang="ts">
     import LL from "../../../i18n/i18n-svelte";
     import { botApiService } from "../../external-modules/bots/services/BotApiService";
-    import { replyRequestId, type BrickTellCard } from "./BrickTellCard";
+    import { askCategory, replyRequestId, type BrickTellCard } from "./BrickTellCard";
 
     /** The buttons under something a Brick tells its owner. A place in Universe is followed by the chat's own link handling. */
     export let card: BrickTellCard;
@@ -14,6 +14,18 @@
     let writingTo: string | undefined;
     let note = "";
     let state: "writing" | "sending" | "sent" | "failed" | "tooMany" = "writing";
+
+    let asking: "no" | "sending" | "asked" | "notNeeded" | "failed" = "no";
+
+    function askMore(category: "replies" | "computer" | "apps") {
+        if (asking === "sending") return;
+        asking = "sending";
+        botApiService
+            .askForMoreUsage(category)
+            .then(() => (asking = "asked"))
+            // Orbit says "not used up" when there is nothing to ask for yet
+            .catch((error: { status?: number }) => (asking = error?.status === 409 ? "notNeeded" : "failed"));
+    }
 
     function write(requestId: string) {
         writingTo = requestId;
@@ -47,7 +59,19 @@
     <div class="brick-tell-actions">
         {#each card.buttons as button, index (index)}
             {@const requestId = replyRequestId(button.href)}
-            {#if !requestId}
+            {@const category = askCategory(button.href)}
+            {#if category}
+                {#if asking !== "asked" && asking !== "notNeeded"}
+                    <button
+                        type="button"
+                        class="brick-tell-button"
+                        class:u-cta={index === 0}
+                        class:second={index > 0}
+                        disabled={asking === "sending"}
+                        on:click|stopPropagation={() => askMore(category)}>{button.label}</button
+                    >
+                {/if}
+            {:else if !requestId}
                 <a
                     class="brick-tell-button"
                     class:u-cta={index === 0}
@@ -88,6 +112,9 @@
             </div>
         </form>
     {/if}
+    {#if asking === "asked"}<span class="brick-tell-line" role="status">{words.asked()}</span>{/if}
+    {#if asking === "notNeeded"}<span class="brick-tell-line" role="status">{words.notNeeded()}</span>{/if}
+    {#if asking === "failed"}<span class="brick-tell-line" role="alert">{words.failed()}</span>{/if}
     {#if state === "sent"}<span class="brick-tell-line" role="status">{words.sent()}</span>{/if}
     {#if writingTo && state === "failed"}<span class="brick-tell-line" role="alert">{words.failed()}</span>{/if}
     {#if writingTo && state === "tooMany"}<span class="brick-tell-line" role="alert">{words.tooMany()}</span>{/if}

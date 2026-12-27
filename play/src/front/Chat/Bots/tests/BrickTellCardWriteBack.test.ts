@@ -4,7 +4,10 @@ import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import Card from "../BrickTellCard.svelte";
 
-const actions = vi.hoisted(() => ({ writeBackToTeam: vi.fn<() => Promise<boolean>>() }));
+const actions = vi.hoisted(() => ({
+    writeBackToTeam: vi.fn<() => Promise<boolean>>(),
+    askForMoreUsage: vi.fn<() => Promise<unknown>>(),
+}));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: actions }));
 
 const id = "0b7c1d2e-1111-4222-8333-944455556666";
@@ -55,5 +58,28 @@ describe("Write back under the team's answer", () => {
         await type("Hello");
         await vi.waitFor(() => expect(target.textContent).toContain("Try again tomorrow."));
         expect((target.querySelector("textarea") as HTMLTextAreaElement).value).toBe("Hello");
+    });
+
+    it("asks for more with one tap, and says when there is nothing to ask for yet", async () => {
+        const ended = {
+            title: "",
+            line: "",
+            buttons: [
+                { label: "See usage", href: "#usage" },
+                { label: "Ask for more", href: "#ask-more=computer" },
+            ],
+        };
+        shown?.$destroy();
+        shown = new Card({ target, props: { card: ended } });
+        actions.askForMoreUsage.mockResolvedValueOnce({ asked: true });
+        button("Ask for more").click();
+        await vi.waitFor(() => expect(target.textContent).toContain("✓ Asked"));
+        expect(actions.askForMoreUsage).toHaveBeenCalledWith("computer");
+        expect(target.querySelector("a")?.getAttribute("href")).toBe("#usage");
+        shown.$destroy();
+        shown = new Card({ target, props: { card: ended } });
+        actions.askForMoreUsage.mockRejectedValueOnce(Object.assign(new Error("no"), { status: 409 }));
+        button("Ask for more").click();
+        await vi.waitFor(() => expect(target.textContent).toContain("nothing to ask for yet"));
     });
 });

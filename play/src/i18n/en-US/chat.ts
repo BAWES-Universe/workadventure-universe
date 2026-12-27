@@ -2051,6 +2051,8 @@ const chat: BaseTranslation = {
             sent: "✓ Sent to the team",
             failed: "I couldn't confirm it was sent. Try again.",
             tooMany: "You have sent a lot today. Try again tomorrow.",
+            asked: "✓ Asked",
+            notNeeded: "You still have some left, so there is nothing to ask for yet.",
         },
         // Usage (#1999): one bar and plain words, never a count and never a price
         usage: {
