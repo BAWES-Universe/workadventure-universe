@@ -652,6 +652,8 @@ describe('through the approval machinery', () => {
         await settle();
         expect(start).toHaveBeenCalledTimes(1);
         expect(start).toHaveBeenCalledWith('b1', expect.objectContaining({ serverId: 'universe-computer' }), COMPUTER_FILE_JOB_TOOL, ARGS, 'uuid-sara', expect.objectContaining({ callId: 'att_act_1', approvedAt: 1_234_000 }));
+        // The computer's line is Universe's own, so the finished card keeps it
+        expect(JSON.stringify(sent.at(-1)!.content)).toContain('"result":"It started on the computer."');
         // A second tap starts no second job
         await approvals.handleTap('b1', ROOM, SARA, tap);
         await settle();

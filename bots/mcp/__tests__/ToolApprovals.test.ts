@@ -257,8 +257,7 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
         await settle();
         const last = field(held.sent.at(-1)!.content);
         // The last words the chat took show the result, not the question with its buttons again
-        expect(JSON.stringify(last)).toContain('Created WEB-12');
-        expect(last.answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
+        expect(last.answer).toEqual({ option: 'approve' });
         // A card that has been settled is never edited (the same call asked again is a new card)
         const ofFirst = () => held.sent.filter((m) => field(m.content).id === 'act_1').length;
         const edits = ofFirst();
@@ -287,7 +286,7 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
         finish([{ type: 'text', text: 'Created WEB-12' }]);
         await settle();
         await settle();
-        expect(field(held.sent.at(-1)!.content).answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
+        expect(field(held.sent.at(-1)!.content).answer).toEqual({ option: 'approve' });
     });
 
     it('stops a tap on a card that did not ask about a workflow when the check now finds the change touches one, and runs nothing', async () => {
@@ -373,7 +372,7 @@ describe('showing the card', () => {
 });
 
 describe('Create (approve)', () => {
-    it('runs the saved call once, tells Orbit it succeeded, and puts what came back on the card', async () => {
+    it('runs the saved call once, tells Orbit it succeeded, and tells the bot what came back, never the card', async () => {
         await s.approvals.propose(input());
         await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
@@ -383,7 +382,8 @@ describe('Create (approve)', () => {
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'succeeded' }]);
         const edit = s.sent.at(-1)!.content;
         expect(edit['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card0' });
-        expect(field(edit).answer).toEqual({ option: 'approve', result: 'Created WEB-12' });
+        expect(field(edit).answer).toEqual({ option: 'approve' });
+        expect(JSON.stringify(edit)).not.toContain('Created WEB-12');
         expect(s.outcomes).toEqual([expect.objectContaining({ state: 'done', title: 'Create issue', result: 'Created WEB-12', person: SARA })]);
     });
 
@@ -488,8 +488,17 @@ describe('Create (approve)', () => {
         await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'failed' }]);
-        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('Tool error: no such team');
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('It did not work.');
+        expect(JSON.stringify(s.sent.at(-1)!.content)).not.toContain('no such team');
         expect(s.outcomes[0]).toMatchObject({ state: 'failed', result: 'Tool error: no such team' });
+    });
+
+    it("keeps the connector's own line for a call that did not run", async () => {
+        s = setup({ runResult: { error: 'Sign-in expired. Nothing ran', outcome: 'failed' } });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('Sign-in expired. Nothing ran');
     });
 
     it('keeps an error written for the model off the card, and still tells the bot', async () => {
@@ -993,7 +1002,7 @@ describe('whose tap counts', () => {
         await settle();
         expect(fresh.run).toHaveBeenCalledTimes(1);
         expect(fresh.sent[0].content['m.relates_to']).toBeUndefined();
-        expect(field(fresh.sent[0].content).answer?.result).toBe('Created WEB-12');
+        expect(field(fresh.sent[0].content).answer).toEqual({ option: 'approve' });
     });
 
     it("ignores a tap on someone else's saved action after a restart", async () => {

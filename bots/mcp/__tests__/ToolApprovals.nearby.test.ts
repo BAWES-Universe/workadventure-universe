@@ -227,7 +227,7 @@ describe('the line everyone reads', () => {
         expect(s.run).toHaveBeenCalledTimes(1);
         expect(s.lines).toEqual(['Khalid, I sent the email for you.']);
         const ended = s.cards.at(-1)!.ask;
-        expect(ended.answer).toMatchObject({ option: 'approve', result: 'Sent to fahad@example.com' });
+        expect(ended.answer).toMatchObject({ option: 'approve', result: 'Gmail says: Sent to fahad@example.com' });
         expect(s.lines.join(' ')).not.toContain('fahad');
     });
 
@@ -403,6 +403,20 @@ describe('the line that says how it ended', () => {
         await settle();
         expect(s.written.at(-1)!.prompt).toContain('Say that you tried and it did not work.');
         expect(s.lines.at(-1)).toBe("Khalid, Send email didn't work.");
+    });
+
+    it.each([
+        ['a plain reason, marked as the App\'s words', { error: 'Tool error: no such address', outcome: 'failed' }, 'It did not work. Gmail says: no such address'],
+        ['a reason written for the model', { error: 'Tool error: {"code":"bad_to"}', outcome: 'failed' }, 'It did not work.'],
+        ['a line that is not the App\'s', { error: 'That App is off. Carry on without it.', outcome: 'not_sent' }, 'It did not work, so nothing was done.'],
+        ["the connector's own line", { error: "Couldn't reach it. Nothing ran", outcome: 'not_sent' }, "Couldn't reach it. Nothing ran"],
+    ])("puts on the asker's card after a failure: %s", async (_what, runResult, shown) => {
+        s = setup({ runResult });
+        await proposeSaid(input());
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.cards.at(-1)!.ask.answer?.result).toBe(shown);
+        expect(s.lines.join(' ')).not.toContain('address');
     });
 
     it('still says it was not done after a no', async () => {

@@ -25,7 +25,7 @@ import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
-import type { ToolServerEntry } from './MCPConnector';
+import { isOwnErrorLine, type ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
 import type { QuestionField } from './QuestionCard';
@@ -865,15 +865,15 @@ export class ToolApprovals {
                 if (quantity.known) this.made.add(this.countKey(botId, roomId, person), quantity.count, requestEpoch);
             }
             if (outcome === 'succeeded') {
-                // The card shows words only; the bot is still told whatever came back (as data), so it can say it in its own words
-                const line = resultLine(result);
+                // The bot is told whatever came back (as data) and says it in its own words; a file card's line is Universe's own
+                const line = isFileCard(card) ? resultLine(result) : appSays(card, resultLine(result));
                 return void (await finish('succeeded', line ? { result: line } : {}, 'done', resultText(result, isMailTool(action.toolName, entry.serverName))));
             }
             if (outcome === 'uncertain') return void (await finish('uncertain', { unknown: true }, 'unknown'));
             const otherwise = outcome === 'notSent' ? NOT_SENT_LINE : FAILED_LINE;
             const why = errorLine(result, otherwise);
-            // The bot is told why as the App wrote it; the card only when that reads for people
-            return void (await finish(outcome, { result: readsForPeople(why) ? why : otherwise }, 'failed', why));
+            // The bot is told why as it came; the card says what happened in Universe's words
+            return void (await finish(outcome, { result: failureLine(card, why, otherwise) }, 'failed', why));
         } catch (error) {
             console.warn(`[ToolApprovals] Running ${id} stopped:`, errorText(error));
             if (!started) {
@@ -1269,6 +1269,22 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 /** An App that ran the call and failed may have done part of it (see MCPConnector), so only a call proven not sent says nothing was done. */
 const FAILED_LINE = 'It did not work.';
 const NOT_SENT_LINE = 'It did not work, so nothing was done.';
+
+/**
+ * An App's own words for a finished card. None in a direct message: the card says what happened and the bot says the answer. In a
+ * bubble the bot says only the title, so the asker's card keeps one short line, marked as the App's.
+ */
+function appSays(card: Card, words: string | undefined): string | undefined {
+    return card.nearby && words ? `${card.facts.actsAs ?? 'The App'} says: ${words}` : undefined;
+}
+
+/** What a finished card says about a failure: Universe's own line, and in a bubble the App's reason too when it reads for people. */
+function failureLine(card: Card, why: string, otherwise: string): string {
+    // A file card's reasons are all Universe's own, and so are the connector's
+    if (isFileCard(card) || isOwnErrorLine(why)) return readsForPeople(why) ? why : otherwise;
+    const words = /^Tool error: ([\s\S]+)/.exec(why)?.[1];
+    return [otherwise, appSays(card, words && readsForPeople(words) ? words : undefined)].filter(Boolean).join(' ');
+}
 
 function errorLine(result: unknown, otherwise: string): string {
     const text = result && typeof result === 'object' ? (result as { error?: unknown }).error : undefined;
