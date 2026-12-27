@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
-import { readable, writable } from "svelte/store";
+import { get, readable, writable } from "svelte/store";
 
 vi.mock("../../../Enum/EnvironmentVariable.ts", () => ({
     PEER_SCREEN_SHARE_RECOMMENDED_BANDWIDTH: 0,
@@ -37,6 +37,8 @@ vi.mock("../../../../i18n/i18n-svelte", () => {
 
 import { expressTrayOpenOptions, expressTrayStore } from "../../../Stores/ExpressStore";
 import { mapEditorToolbarInUseStore } from "../../../Stores/MapEditorStore";
+import { emoteDataStore, emoteStore } from "../../../Stores/EmoteStore";
+import { universeEmojis } from "../../EmojiPicker/customEmoji";
 import ExpressButton from "./ExpressButton.svelte";
 
 function trayState(): string {
@@ -158,5 +160,36 @@ describe("ExpressButton", () => {
         await settle();
         expect(trayState()).toBe("open");
         expect(options()).toEqual({});
+    });
+
+    it("shows a favourite chosen in another universe by its name, and does not send it", async () => {
+        const universe = (universeId: string, id: string) => ({
+            universeId,
+            universeName: universeId,
+            canAdd: false,
+            emojis: [{ id, name: "karak", url: `blob:${id}`, animated: false, addedByName: null, canRemove: false }],
+        });
+        universeEmojis.set(universe("u1", "k1"));
+        emoteDataStore.pushNewEmoji({ emoji: ":karak:", name: "karak" });
+        const target = document.createElement("div");
+        document.body.appendChild(target);
+        component = new ExpressButton({ target });
+        expressTrayStore.open();
+        await settle();
+        const slot = () => target.querySelector<HTMLButtonElement>('[data-testid="express-emote-1"]');
+        expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("blob:k1");
+        expect(slot()?.disabled).toBe(false);
+
+        // Another universe, with its own emoji of the same name
+        universeEmojis.set(universe("u2", "k2"));
+        await settle();
+        expect(target.querySelector('img[src="blob:k2"]')).toBeNull();
+        expect(slot()?.textContent).toContain(":karak:");
+        expect(slot()?.disabled).toBe(true);
+        emoteStore.set(null);
+        slot()?.click();
+        await settle();
+        expect(get(emoteStore)).toBeNull();
+        universeEmojis.set(undefined);
     });
 });

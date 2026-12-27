@@ -121,6 +121,14 @@ export function emojiIsFromHere(origin: EmojiOrigin | undefined, universe: Unive
     return universe.emojis.some((emoji) => emoji.id === origin.id);
 }
 
+/** Whether a kept favourite is still the emoji that was chosen: a standard one, or this universe's very own. */
+export function favouriteIsHere(
+    favourite: { emoji: string; origin?: EmojiOrigin },
+    universe?: UniverseEmojis
+): boolean {
+    return customEmojiName(favourite.emoji) === undefined || emojiIsFromHere(favourite.origin, universe);
+}
+
 /** A custom emoji as the panel lists it: typed and sent as ":name:", drawn from its picture. */
 export function asPanelEmoji(emoji: CustomEmoji): Emoji & { url: string } {
     return { char: `:${emoji.name}:`, group: -1, label: emoji.name, names: [emoji.name], words: "", url: emoji.url };

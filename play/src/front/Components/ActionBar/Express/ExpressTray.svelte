@@ -22,8 +22,7 @@
     import LazyEmote, { warmEmojiPicker } from "../../EmoteMenu/LazyEmote.svelte";
     import type { PickedEmoji } from "../../EmojiPicker/emojiData";
     import EmojiGlyph from "../../EmojiPicker/EmojiGlyph.svelte";
-    import { universeEmojisByName } from "../../EmojiPicker/customEmoji";
-    import { customEmojiName } from "../../../../common/CustomEmoji";
+    import { favouriteIsHere, universeEmojis } from "../../EmojiPicker/customEmoji";
     import { availabilityStatusStore, requestedStatusStore } from "../../../Stores/MediaStore";
     import { inputFormFocusStore } from "../../../Stores/UserInputStore";
     import { popupJustClosed } from "../../../Phaser/Game/Say/SayManager";
@@ -239,14 +238,10 @@
         }
     }
 
-    // A favourite of another universe's own emoji, or one since removed: it cannot be sent here, only swapped
-    function isMissing(emoji: string, known: ReadonlyMap<string, unknown>): boolean {
-        const name = customEmojiName(emoji);
-        return name !== undefined && !known.has(name);
-    }
-
     function playEmote(index: number, emoji: string) {
-        if (!isEmoteIndex(index) || isMissing(emoji, $universeEmojisByName)) return;
+        const favourite = $emoteDataStore.get(index);
+        // Another universe's own emoji, or one since removed: it cannot be sent here, only swapped
+        if (!isEmoteIndex(index) || !favourite || !favouriteIsHere(favourite, $universeEmojis)) return;
         displayEmote(index, "express_tray");
         vibrate();
         close({ kind: "emote", emoji });
@@ -553,7 +548,7 @@
                 type="button"
                 class="emote-button group relative m-0 flex aspect-square items-center justify-center rounded-xl p-0 disabled:opacity-40"
                 class:is-picking={pickingSlot === index}
-                disabled={!editing && isMissing(emote.emoji, $universeEmojisByName)}
+                disabled={!editing && !favouriteIsHere(emote, $universeEmojis)}
                 style="--i: {i}"
                 aria-label={editing
                     ? $LL.say.express.changeEmote({ emoji: emote.name })
@@ -561,7 +556,9 @@
                 data-testid="express-emote-{index}"
                 on:click={(event) => onEmoteClick(event, index, emote.emoji)}
             >
-                <span class="emote-glyph text-[1.75rem] leading-none"><EmojiGlyph value={emote.emoji} /></span>
+                <span class="emote-glyph text-[1.75rem] leading-none"
+                    ><EmojiGlyph value={emote.emoji} asName={!favouriteIsHere(emote, $universeEmojis)} /></span
+                >
                 {#if editing}
                     <span
                         class="edit-badge absolute -top-0.5 end-0 flex h-4 w-4 items-center justify-center rounded-full"

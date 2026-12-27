@@ -3,7 +3,7 @@ import type { ExpressionSource } from "../Administration/AnalyticsClient";
 import { customEmojiName } from "../../common/CustomEmoji";
 import { analyticsClient } from "../Administration/AnalyticsClient";
 import { localUserStore } from "../Connection/LocalUserStore";
-import { customEmojiFor } from "../Components/EmojiPicker/customEmoji";
+import { customEmojiFor, favouriteIsHere, universeEmojis } from "../Components/EmojiPicker/customEmoji";
 import type { Emoji } from "./Utils/emojiSchema";
 import type { QuickPhrase } from "./Utils/quickPhraseSchema";
 import { QUICK_PHRASE_KEYS, QUICK_PHRASE_MAX_LENGTH } from "./Utils/quickPhraseSchema";
@@ -42,7 +42,12 @@ function createEmoteDataStore() {
 
     return {
         subscribe,
-        pushNewEmoji(emoji: Emoji) {
+        pushNewEmoji(picked: Emoji) {
+            // A universe's own emoji is kept as the one chosen, not only as its name
+            const own = customEmojiFor(picked.emoji);
+            const universeId = get(universeEmojis)?.universeId;
+            const emoji: Emoji = { emoji: picked.emoji, name: picked.name };
+            if (own && universeId) emoji.origin = { id: own.id, universeId };
             update((emojis: Map<number, Emoji>) => {
                 emojis.set(get(emoteMenuSubCurrentEmojiSelectedStore), emoji);
                 return emojis;
@@ -86,8 +91,11 @@ export const isEmoteIndex = (value: number): value is EmoteIndex => {
 
 export const displayEmote = (emoteIndex: EmoteIndex, source: ExpressionSource) => {
     const emoji: Emoji | null | undefined = get(emoteDataStore).get(emoteIndex);
-    // A favourite of another universe's own emoji, or one since removed, is not sent: nobody here would see it
-    if (emoji && (!customEmojiName(emoji.emoji) || customEmojiFor(emoji.emoji))) {
+    if (!emoji) return;
+    // A name the list lacks is asked for again
+    customEmojiFor(emoji.emoji);
+    // A favourite of another universe's own emoji, or one since removed, is not sent: it is not the one chosen
+    if (favouriteIsHere(emoji, get(universeEmojis))) {
         // A universe's own emoji is its people's words: only that one was used is counted
         analyticsClient.launchEmote(customEmojiName(emoji.emoji) ? { emoji: "custom", name: "custom" } : emoji, source);
         emoteStore.set(emoji);
