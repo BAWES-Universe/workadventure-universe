@@ -192,7 +192,7 @@ export class BrickWorkRunner {
         // A passing fault is tried again, as a model's is. The last try says the work did not finish: a retry there would blame the AI.
         const tryAgain = async () => {
             if (!live()) return;
-            if (run.attempt >= CARD_TRIES) return end('dead_run');
+            if ((run.tries ?? run.attempt) >= CARD_TRIES) return end('dead_run');
             closed = true;
             this.deps.fault('unavailable');
             await this.deps.api.command({ ...key, op: 'retry' });

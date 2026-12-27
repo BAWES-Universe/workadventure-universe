@@ -12,6 +12,8 @@ export type WorkRun = Origin &
     Proof & {
         matrixUserId: string;
         attempt: number;
+        /** This run's place among the tries allowed. `attempt` goes on counting after an approved App step; this starts again. */
+        tries?: number;
         ask: string;
         files: WorkFile[];
         effects: string[];
@@ -78,6 +80,7 @@ function run(v: unknown) {
         text(v.ask) &&
         Number.isSafeInteger(v.attempt) &&
         Number(v.attempt) > 0 &&
+        (v.tries === undefined || (Number.isSafeInteger(v.tries) && Number(v.tries) > 0)) &&
         Array.isArray(v.files) &&
         v.files.every((f) => record(f) && text(f.id) && text(f.name) && typeof f.text === 'string') &&
         new Set(v.files.map((f) => f.id)).size === v.files.length

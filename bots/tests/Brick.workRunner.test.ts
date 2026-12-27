@@ -376,7 +376,7 @@ it('never delivers a result to a changed target and uses the fresh decision when
 it('only accepts complete service responses and never forwards a rejected request body', async () => {
     const api = new WorkClient('https://orbit.test/', () => 'fig');
     const post = vi.spyOn(axios, 'post');
-    for (const change of [{ fromId: 'build' }, { roomId: '' }, { roomId: [peer.roomId] }, { matrixUserId: '' }, { matrixUserId: [peer.matrixUserId] }, { files: [...peer.files, ...peer.files] }, { attempt: 0 }]) {
+    for (const change of [{ fromId: 'build' }, { roomId: '' }, { roomId: [peer.roomId] }, { matrixUserId: '' }, { matrixUserId: [peer.matrixUserId] }, { files: [...peer.files, ...peer.files] }, { attempt: 0 }, { tries: 0 }]) {
         post.mockResolvedValueOnce({ status: 200, data: { ok: true, run: { ...peer, ...change }, notice: null } });
         await expect(api.command({ op: 'claim' })).rejects.toThrow('unavailable');
     }
@@ -531,6 +531,21 @@ it.each([
     await w.go();
     const closing = w.commands.filter((c) => c.op === 'end' || c.op === 'retry' || c.op === 'finish');
     expect(closing).toEqual([expect.objectContaining(reason ? { op, reason } : { op })]);
+});
+
+it.each([
+    ['its first try after the step is tried again', 1, 'retry'],
+    ['its last try after the step ends it', 3, 'end'],
+])('counts the tries of a job that went on after an approved step from there: %s', async (_case, tries, op) => {
+    const w = world(async (input) => {
+        await input.runTool('open_pr', {});
+        return { ended: 'not_permitted' as const };
+    });
+    w.state.run = { ...peer, attempt: 3 + tries, tries };
+    w.state.appFault = 'unsure';
+    w.call.mockImplementationOnce(async () => '{"error":"not shown"}');
+    await w.go();
+    expect(w.commands.filter((c) => c.op === 'end' || c.op === 'retry' || c.op === 'finish')).toEqual([expect.objectContaining({ op })]);
 });
 
 it('goes on after a ready-made App lookup, so the model can ask for the step it found', async () => {
