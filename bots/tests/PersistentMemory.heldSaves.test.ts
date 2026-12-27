@@ -471,7 +471,7 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(there?.emotions.botEmotion.anger).toBe(80);
     });
 
-    it('keeps every line it left when a newer copy in Orbit has the last of them and not the first', async () => {
+    it.each([['before', 1], ['in the same moment as', 0]])('keeps a line it left that was said %s the last one, when a newer copy in Orbit has only that', async (_when, apart) => {
         const { hash, saves } = store();
         const first = server({ away: true });
         vi.mocked(first.getMemoryStorage().loadMemories).mockResolvedValueOnce([]);
@@ -479,8 +479,12 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await annaSays(first, 'I like green tea');
         await annaSays(first, 'and jazz');
         await stop(first, saves);
-        const left = (JSON.parse([...hash.values()][0]) as { memory: BotPlayerMemory }).memory;
+        const [[field, raw]] = [...hash];
+        const entry = JSON.parse(raw) as { memory: BotPlayerMemory };
+        const left = entry.memory;
         const shared = left.conversationHistory.find((line) => line.message === 'and jazz')!;
+        left.conversationHistory[0].timestamp = shared.timestamp - apart;
+        hash.set(field, JSON.stringify(entry));
         const theirs: BotPlayerMemory = {
             ...left,
             personalInfo: { ...left.personalInfo, facts: new Map() },

@@ -2322,29 +2322,31 @@ export class PersistentMemory extends ConversationMemory {
         return others;
     }
 
+    /** `longer` is `shorter` plus vision notes (an image sent with no words starts out empty). */
+    private static withNote(longer: string, shorter: string): boolean {
+        return longer.startsWith(shorter) && longer.slice(shorter.length).trimStart().startsWith('[Image description:');
+    }
+
+    /** Whether each of these lines is in this history: without the note on a picture that the line has, it is not. */
+    private static hasEveryLine(history: ConversationMessage[], lines: ConversationMessage[], max: number): boolean {
+        // A full history has let its oldest lines go: one from before all it keeps is not missing from it
+        const from = history.length >= max ? history[0]?.timestamp ?? 0 : 0;
+        return lines.every(
+            (line) =>
+                line.timestamp < from ||
+                history.some((kept) => kept.timestamp === line.timestamp && kept.sender === line.sender && (kept.message === line.message || PersistentMemory.withNote(kept.message, line.message)))
+        );
+    }
+
     /**
      * Both histories as one, in time order, each message once, keeping the last `max`. Two copies of one message have
      * the same time, sender and text, except that one may carry a vision note at its end: the longer copy is kept.
      */
-    private static hasEveryLine(history: ConversationMessage[], lines: ConversationMessage[], max: number): boolean {
-        // A full history has let its oldest lines go: one from before all it keeps is not missing from it
-        const from = history.length >= max ? history[0]?.timestamp ?? 0 : 0;
-        // One that is here without the note on a picture, which the other has, is not all here
-        return lines.every(
-            (line) =>
-                line.timestamp < from ||
-                history.some((kept) => kept.timestamp === line.timestamp && kept.sender === line.sender && (kept.message === line.message || !line.message.startsWith(kept.message)))
-        );
-    }
-
     private static mergeHistories(current: ConversationMessage[], other: ConversationMessage[], max: number): ConversationMessage[] {
-        // `longer` is `shorter` plus vision notes (an image sent with no words starts out empty)
-        const withNote = (longer: string, shorter: string) =>
-            longer.startsWith(shorter) && longer.slice(shorter.length).trimStart().startsWith('[Image description:');
         const sameMessage = (a: ConversationMessage, b: ConversationMessage) =>
             a.timestamp === b.timestamp &&
             a.sender === b.sender &&
-            (a.message === b.message || withNote(a.message, b.message) || withNote(b.message, a.message));
+            (a.message === b.message || PersistentMemory.withNote(a.message, b.message) || PersistentMemory.withNote(b.message, a.message));
         const merged = [...current];
         let changed = false;
         for (const message of other) {
