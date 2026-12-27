@@ -330,8 +330,9 @@ export class SocketManager {
     }
 
     async saveVariable(roomUrl: string, variable: string, newValue: string): Promise<void> {
-        // Held until the write is over: let go before, a new instance could load the value from before it.
-        await this.enterRoom(roomUrl, (room) => room.setVariable(variable, newValue, "RoomApi"));
+        // Held while the value is written, so that nobody leaving takes the room from under it. Not let go after,
+        // even empty: a variable that is not persisted lives only in the room.
+        await this.enterRoom(roomUrl, (room) => room.setVariable(variable, newValue, "RoomApi"), { stays: true });
     }
 
     leaveRoom(room: GameRoom, user: User) {
@@ -415,11 +416,12 @@ export class SocketManager {
     /** Finds the room and brings someone into it, without it emptying and being dropped on the way. */
     private async enterRoom<T>(
         roomId: string,
-        enter: (room: GameRoom) => T | Promise<T>
+        enter: (room: GameRoom) => T | Promise<T>,
+        { stays = false } = {}
     ): Promise<{ room: GameRoom; result: T }> {
         const room = await this.getOrCreateRoom(roomId);
         // It may have been let go between being found and this line running.
-        if (this.released.has(room)) return this.enterRoom(roomId, enter);
+        if (this.released.has(room)) return this.enterRoom(roomId, enter, { stays });
         this.arriving.set(room, (this.arriving.get(room) ?? 0) + 1);
         try {
             return { room, result: await enter(room) };
@@ -427,7 +429,7 @@ export class SocketManager {
             const others = (this.arriving.get(room) ?? 1) - 1;
             if (others > 0) this.arriving.set(room, others);
             else this.arriving.delete(room);
-            this.cleanupRoomIfEmpty(room);
+            if (!stays) this.cleanupRoomIfEmpty(room);
         }
     }
 

@@ -118,6 +118,14 @@ describe("a room someone is still on their way into", () => {
         expect(await manager.getOrCreateRoom(roomId)).toBe(room);
         release();
         await saving;
-        expect(await manager.getOrCreateRoom(roomId)).not.toBe(room);
+    });
+
+    it("keeps a value set from outside on a room nobody is in", async () => {
+        const roomId = "https://play.workadventu.re/_/global/localhost/outside.json";
+        const manager = new SocketManager();
+
+        await manager.saveVariable(roomId, "door", '"open"');
+
+        expect(await manager.readVariable(roomId, "door")).toBe('"open"');
     });
 });
