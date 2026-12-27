@@ -243,11 +243,14 @@ net.Socket.prototype.connect = function (...args) {
         assert.equal(await prisma.brickWorkCard.count(), 1);
         assert.equal((await runTaskTool('brick_work_list', {}, context)).cards.length, 0);
         if (destinations.length === 0) await runner.tick();
+        // An outcome is handed over beside the poll, so the poll is not the end of it
+        await runner.idle();
         assert.equal(destinations.length, 1);
         assert.equal((await row()).deliveredAt, null);
         await prisma.brickWorkCard.update({ where: { id }, data: { leaseUntil: new Date(0) } });
         await other.runner.tick();
         await runner.tick();
+        await Promise.all([runner.idle(), other.runner.idle()]);
         assert.equal(destinations.length, 2);
         assert.deepEqual(destinations[0], destinations[1]);
         assert.equal(messages.size, 1);

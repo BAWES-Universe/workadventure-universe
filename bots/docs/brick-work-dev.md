@@ -26,8 +26,8 @@ The [replay](../scripts/standin-brick-work.cjs) uses PGlite in memory and local 
 - **Route.** The reply records the provider, account, model and usage source that answer it. The helper's run records its own the same way, from the one resolution it runs on. A route that can't be named in full means nothing is asked or run.
 - **Worker.** `createBrickWorkService` starts in `bots/server/index.ts`, polls every 10 seconds (someone is waiting) and stops with the other runners.
 - **Chat marks for the game.** `universe.brick_work: { v: 1, id, at }` is on the reply that made the request (`at: "start"`) and on the answer or end line (`at: "end"`), from the first send. The game reads the rest from Orbit as the owner.
-- **Memory.** The answer or end line is kept in the asking Brick's history of that chat once, before Orbit takes the delivery receipt, and not at all if the owner asked to be forgotten while it was on its way.
-- **No words.** A reply that made a request and has no words of its own says "Request sent. The answer will come to this chat." (in Arabic for an Arabic request).
+- **Memory.** The answer or end line is kept in the asking Brick's history of that chat once, behind any reply being written, and saved before Orbit takes the delivery receipt. It is not kept if the owner asked to be forgotten while it was on its way.
+- **No words.** A reply that made a request and has no words of its own says "Request sent. The answer will come to this chat." (in the request's language).
 - **Length.** A task is read only from a message of up to 4,000 characters. A longer brief goes in an attached file.
 - **Clearing the chat.** When the owner leaves the chat (Clear chat does this), the bot server tells Orbit, which calls off what began there and sends nothing for it. An outcome that finds its chat gone is settled the same way. Deleting a record in Orbit removes the record only: what was already said stays in the chat, as any message does.
 - **Usage.** A helper's call is counted before the next one is made. A report that fails is sent again; if it still fails the run stops, the job is tried again later, and the report goes on being sent.
@@ -41,7 +41,7 @@ Recheck approval taps, room identity, usage and the existing bot-ignore rule in 
 
 ### The words for an ordinary chat message
 
-The answer or one end line comes back to the starting chat. The lines are fixed in `server/BrickWorkMessages.ts`, in English, or in Arabic when the request was written in Arabic. No model words, App results, file text or errors are in them.
+The answer or one end line comes back to the starting chat. The lines are fixed in `server/BrickWorkMessages.ts`, in the language the request was written in (the languages the Brick’s status notes have). No model words, App results, file text or errors are in them.
 
 | What happened | Reply from Mock Brick |
 | --- | --- |

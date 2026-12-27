@@ -93,6 +93,8 @@ export const brickMadeText = (name: string, id?: string, made = true): string =>
         : `You already have ${name}, so I didn't make another. ${open}, or find it in Chats any time.`;
 };
 export const BRICK_NOT_MADE_TEXT = "I couldn't make it just now. Ask me again in a moment.";
+/** How many requests to another Brick a chat's memory remembers it has written down: far more than can be open at once. */
+const KEPT_WORK_MAX = 100;
 /** A direct message after this long counts as a new conversation, like walking up to the bot again. */
 /** How much of a line the system wrote in the person's turn (an approved action's answer) the history keeps. */
 const NOTE_HISTORY_MAX = 1500;
@@ -1067,22 +1069,45 @@ export class DmReplyService extends BaseBehavior {
 
     /**
      * What a Brick said by itself about a request it passed to another Brick (game #2277): kept like any answer of this chat, once for
-     * each request, and not at all when the person was forgotten while it was on its way.
+     * each request, and not at all when the person was forgotten while it was on its way. It waits its turn behind a reply being written,
+     * which reads the last line to know what the person just answered. Saved before this returns, so the request's receipt can follow.
      */
     async keepSaid(botId: string, matrixUserId: string, userId: string, words: string, line: { work: string; unless: () => boolean }): Promise<void> {
+        const key = `${botId}|${matrixUserId}`;
+        const written = (this.queues.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => this.writeSaid(botId, matrixUserId, userId, words, line));
+        this.queues.set(key, written);
+        void written.finally(() => {
+            if (this.queues.get(key) === written) this.queues.delete(key);
+        }).catch(() => undefined);
+        const playerId = await written;
+        if (playerId === null) return;
+        const memory = this.conversationMemory as unknown as { saveNow?: (b: string, p: number) => Promise<boolean> };
+        if ((await memory.saveNow?.(botId, playerId)) === false) throw new Error('The outcome could not be saved to memory');
+    }
+
+    /** The player whose memory holds the outcome now (also when it already did), or null when none must. */
+    private async writeSaid(botId: string, matrixUserId: string, userId: string, words: string, line: { work: string; unless: () => boolean }): Promise<number | null> {
         const memory = this.conversationMemory;
-        if (!memory) return;
+        if (!memory) return null;
         const playerId = this.playerIdFor(matrixUserId);
         await this.ensureMemoriesLoaded(botId);
         const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
         withUuid.setUserUuid?.(botId, playerId, userId, true);
         // Asked after the last wait: nothing below gives a Forget a turn
-        if (line.unless() || memory.getMemory(botId, playerId)?.conversationHistory.some((kept) => kept.work === line.work)) return;
+        if (line.unless()) return null;
+        const before = memory.getMemory(botId, playerId)?.relationship;
+        if (before?.keptWork?.includes(line.work)) return playerId;
+        const lastMet = before?.lastMet;
         memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
-        const history = memory.getMemory(botId, playerId)?.conversationHistory;
-        if (history?.length) history[history.length - 1].work = line.work;
+        const relationship = memory.getMemory(botId, playerId)?.relationship;
+        if (relationship) {
+            // Nobody met: a result that arrives by itself must not make a quiet chat look recent
+            if (lastMet !== undefined) relationship.lastMet = lastMet;
+            relationship.keptWork = [...(relationship.keptWork ?? []), line.work].slice(-KEPT_WORK_MAX);
+        }
         // A first message creates the memory after the uuid was set, so it is named again
         if (memory.getMemory(botId, playerId)?.userUuid !== userId) withUuid.setUserUuid?.(botId, playerId, userId, true);
+        return playerId;
     }
 
     /** Why the reply that just failed did, when it ran on the person's own key; nothing otherwise (read once). */

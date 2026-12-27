@@ -8,6 +8,7 @@
  * - AI-driven emotion updates (unified in AI response, not separate EmotionAnalyzer)
  */
 
+import { createHash } from 'node:crypto';
 import { ConversationMemory, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
@@ -424,8 +425,10 @@ export class PersistentMemory extends ConversationMemory {
     watchForgets(botId: string, userUuid: string): { happened: () => boolean; done: () => void } {
         const seen: Array<{ botId: string; everyone: boolean; userUuids: ReadonlySet<string>; items: ReadonlyMap<string, { keys: Set<string>; at: Map<string, number> }> }> = [];
         this.forgetsDuringLoad.add(seen);
+        // An id that is an address is also named by the form it is saved under (game #2366's playerIdOf, the same as Orbit's)
+        const names = /^[^@\s]+@[^@\s]+$/.test(userUuid) ? [userUuid, `unverified-${createHash('sha256').update(userUuid).digest('hex').slice(0, 32)}`] : [userUuid];
         return {
-            happened: () => seen.some((one) => one.botId === botId && (one.everyone || one.userUuids.has(userUuid) || one.items.has(userUuid))),
+            happened: () => seen.some((one) => one.botId === botId && (one.everyone || names.some((name) => one.userUuids.has(name) || one.items.has(name)))),
             done: () => void this.forgetsDuringLoad.delete(seen),
         };
     }
@@ -1159,6 +1162,14 @@ export class PersistentMemory extends ConversationMemory {
         return (memory as any).conversationPurpose || 'unknown';
     }
 
+    /** Saves this person's memory now instead of after the usual wait. False when Orbit did not take it. */
+    async saveNow(botId: string, playerId: number): Promise<boolean> {
+        const memory = this.getMemory(botId, playerId);
+        if (!memory) return true;
+        this.pendingSaves.set(`${botId}_${playerId}`, memory);
+        return this.flushDebouncedSave(botId, playerId);
+    }
+
     /**
      * Schedule a debounced save for conversation history
      */
@@ -1191,12 +1202,12 @@ export class PersistentMemory extends ConversationMemory {
     /**
      * Flush a debounced save
      */
-    private async flushDebouncedSave(botId: string, playerId: number): Promise<void> {
+    private async flushDebouncedSave(botId: string, playerId: number): Promise<boolean> {
         const key = `${botId}_${playerId}`;
         const memory = this.pendingSaves.get(key);
         
         if (!memory) {
-            return;
+            return true;
         }
 
         // Clear timer and pending save
@@ -1218,7 +1229,7 @@ export class PersistentMemory extends ConversationMemory {
                 console.warn(`[PersistentMemory] UUID not found for player ${playerId} when saving memory. Skipping save.`);
             }
             // Don't save without UUID - memory cannot be stored correctly
-            return;
+            return true;
         }
 
         // Save to storage (periodic save for conversation history)
@@ -1226,16 +1237,18 @@ export class PersistentMemory extends ConversationMemory {
             const wiped = this.wipes.get(key) ?? 0;
             await this.reportUnreportedForgets(botId);
             // A Forget of the whole person that came while Orbit was being told is not written over by what this save holds
-            if ((this.wipes.get(key) ?? 0) !== wiped) return;
-            await this.memoryStorage.saveMemory(botId, memory, 'periodic');
+            if ((this.wipes.get(key) ?? 0) !== wiped) return true;
+            const taken = await this.memoryStorage.saveMemory(botId, memory, 'periodic');
             
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[PersistentMemory] Saved conversation history for bot ${botId}, player ${playerId}`);
             }
+            return taken !== false;
         } catch (error) {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.error('[PersistentMemory] Error flushing debounced save:', error);
             }
+            return false;
         }
     }
 
@@ -1279,7 +1292,7 @@ export class PersistentMemory extends ConversationMemory {
      * Flush all pending saves (for shutdown)
      */
     async flushAllPendingSaves(): Promise<void> {
-        const promises: Promise<void>[] = [];
+        const promises: Promise<unknown>[] = [];
 
         for (const [key, memory] of this.pendingSaves.entries()) {
             const [botId, playerIdStr] = key.split('_');

@@ -303,6 +303,21 @@ it('has the answer kept before Orbit takes the receipt, so a worker that stops i
     expect(w.keep.mock.invocationCallOrder[0]).toBeLessThan(receipt);
     expect(w.forgot.done).toHaveBeenCalledOnce();
 });
+it('goes on looking for work and Stop while an outcome waits to be kept, and hands it over once', async () => {
+    const w = world();
+    w.state.run = null;
+    w.state.notice = sent;
+    const held = pending<undefined>();
+    w.keep.mockImplementationOnce(() => held.promise);
+    await w.runner.tick();
+    await w.runner.tick();
+    expect(w.all('claim')).toHaveLength(2);
+    expect(w.say).toHaveBeenCalledOnce();
+    expect(w.all('delivered')).toEqual([]);
+    held.resolve(undefined);
+    await w.runner.idle();
+    expect(w.all('delivered')).toHaveLength(1);
+});
 it('sends no receipt for an answer it could not keep, so it is offered again', async () => {
     const w = world();
     w.state.run = null;

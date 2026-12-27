@@ -346,6 +346,18 @@ describe('work card App approval', () => {
         expect(s.orbit.createOrJoin).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['could not be checked', 'cannot_check' as const, 'unsure'],
+        ['is turned off', 'off' as const, null],
+    ])('tells a step that %s apart', async (_case, why, fault) => {
+        const s = setup();
+        const session = (await s.open())!;
+        s.state.permission = { kind: 'refuse', why, line: 'Not now' };
+        await session.call('create_draft', {});
+        expect(session.fault()).toBe(fault);
+        expect(s.orbit.createOrJoin).not.toHaveBeenCalled();
+    });
+
     it('says a card Orbit could not save is a passing fault', async () => {
         const s = setup();
         const session = (await s.open())!;

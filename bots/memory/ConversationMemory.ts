@@ -35,8 +35,6 @@ export interface ConversationMessage {
     heard?: Heard;
     /** A reply of the bot made from a file review's notes (the person's own file material): a later reply that reads this line is made from them too, and is held back from a room someone joined. */
     fromReview?: boolean;
-    /** The request to another Brick this line is the outcome of (game #2277): offered again, it is kept once. */
-    work?: string;
 }
 
 export interface EmotionalWound {
@@ -94,6 +92,8 @@ export interface RelationshipContext {
     lastMet: number;            // Timestamp of last conversation
     totalConversations: number; // Number of conversations
     totalMessages: number;      // Total messages exchanged
+    /** The latest requests to another Brick whose outcome is already in the history (game #2277): offered again, it is not added again, however far the history has moved on. */
+    keptWork?: string[];
     importantEvents: Array<{    // Significant events in relationship
         event: string;
         timestamp: number;

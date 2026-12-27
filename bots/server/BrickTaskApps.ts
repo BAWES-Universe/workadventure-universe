@@ -205,7 +205,11 @@ export class TaskApps {
             entry = decided.app;
             const verdict = decided.verdict;
             const why = this.refusal(verdict, name);
-            if (why !== null) return refused(why);
+            if (why !== null) {
+                // Still not run, but the step was not judged: it is not the same as one the settings or permissions turn down
+                if (verdict.kind === 'refuse' && verdict.why === 'cannot_check') state.fault = 'unsure';
+                return refused(why);
+            }
             if (verdict.kind === 'refuse') return refused(verdict.line);
             const heading = verdict.heading!;
             const asks = verdict.kind === 'ask' || TASK_ALWAYS_ASK.includes(heading);
@@ -257,7 +261,10 @@ export class TaskApps {
         const decided = await Promise.all(requests.map(async ({ app, args: own }) => ({ app, args: own, verdict: await this.deps.gate.decide(this.gateCall(run, name, app, own)) })));
         const usable = decided.filter(({ verdict }) => this.refusal(verdict, name) === null);
         // No App lets it be used: the first App's refusal stands
-        if (usable.length === 0) return refused(this.refusal(decided[0].verdict, name) ?? `${name} cannot be used.`);
+        if (usable.length === 0) {
+            if (decided.some(({ verdict }) => verdict.kind === 'refuse' && verdict.why === 'cannot_check')) state.fault = 'unsure';
+            return refused(this.refusal(decided[0].verdict, name) ?? `${name} cannot be used.`);
+        }
         // The first App that asks shows its card and the check ends with it; the person's approval runs only that App's lookup, so the Apps that
         // need no OK are asked now and their joined answer travels with the card
         let card: string | undefined;

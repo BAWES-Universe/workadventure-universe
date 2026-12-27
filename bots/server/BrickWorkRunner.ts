@@ -78,6 +78,8 @@ export class BrickWorkRunner {
     private stopped = false;
     private timer?: NodeJS.Timeout;
     private readonly active = new Map<string, { run: WorkRun; controller: AbortController; work: Promise<void> }>();
+    /** Outcomes being handed over. One can wait behind a reply being written, so the poll does not wait for it. */
+    private readonly delivering = new Map<string, Promise<void>>();
     constructor(private readonly deps: WorkDeps) {}
 
     start(interval: number) {
@@ -93,7 +95,7 @@ export class BrickWorkRunner {
     }
 
     async idle() {
-        await Promise.allSettled([...this.active.values()].map((job) => job.work));
+        await Promise.allSettled([...[...this.active.values()].map((job) => job.work), ...this.delivering.values()]);
     }
 
     /** The chat work began in is gone (the owner cleared it, or it is no longer the two of them): it is called off, and nothing is sent there. */
@@ -136,7 +138,14 @@ export class BrickWorkRunner {
                     });
                 this.active.set(run.claim, { run, controller, work });
             }
-            if (notice) await this.deliver(notice);
+            if (notice && !this.delivering.has(notice.id)) {
+                const sending = this.deliver(notice)
+                    .catch(() => this.deps.fault('unavailable'))
+                    .finally(() => {
+                        this.delivering.delete(notice.id);
+                    });
+                this.delivering.set(notice.id, sending);
+            }
         } catch {
             this.deps.fault('unavailable');
         } finally {

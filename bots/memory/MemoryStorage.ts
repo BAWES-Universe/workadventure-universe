@@ -117,20 +117,20 @@ export class MemoryStorage {
      * Save memories for a bot
      * @param saveType - "immediate" for emotion-only updates, "periodic" for full memory saves
      */
-    async saveMemories(botId: string, memories: BotPlayerMemory[], saveType: 'immediate' | 'periodic' = 'periodic'): Promise<void> {
+    async saveMemories(botId: string, memories: BotPlayerMemory[], saveType: 'immediate' | 'periodic' = 'periodic'): Promise<boolean> {
         if (!this.isConfigured() || memories.length === 0) {
-            return;
+            return true;
         }
 
         if (!botId) {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.warn('[MemoryStorage] botId is required');
             }
-            return;
+            return true;
         }
 
         const authToken = this.botServiceToken;
-        if (!authToken) return;
+        if (!authToken) return true;
 
         let retries = 0;
         while (retries < this.maxRetries) {
@@ -167,7 +167,7 @@ export class MemoryStorage {
                 );
                 this.applyForgetNotice(botId, response?.data?.forget);
                 this.applyItemForgets(botId, response?.data?.forgetItems);
-                return; // Success
+                return true; // Success
             } catch (error: any) {
                 retries++;
                 if (retries >= this.maxRetries) {
@@ -175,13 +175,15 @@ export class MemoryStorage {
                     // Status and message only: the error also carries the request, and that is what the bot remembers
                     // (facts, recent messages). Error lines go to Sentry, private bots' too (#1166).
                     console.error(`[MemoryStorage] Failed to save memories for bot ${botId} after ${this.maxRetries} retries: ${describeSaveError(error)}`);
-                    // Don't throw - memory persistence shouldn't break bot functionality
+                    // Don't throw - memory persistence shouldn't break bot functionality. A caller that owes a receipt is told
+                    return false;
                 } else {
                     // Wait before retry (exponential backoff)
                     await new Promise(resolve => setTimeout(resolve, 1000 * retries));
                 }
             }
         }
+        return false;
     }
 
     /**
@@ -349,8 +351,8 @@ export class MemoryStorage {
      * Save a single memory update (for immediate persistence)
      * @param saveType - "immediate" for emotion-only updates, "periodic" for full memory saves
      */
-    async saveMemory(botId: string, memory: BotPlayerMemory, saveType: 'immediate' | 'periodic' = 'periodic'): Promise<void> {
-        await this.saveMemories(botId, [memory], saveType);
+    async saveMemory(botId: string, memory: BotPlayerMemory, saveType: 'immediate' | 'periodic' = 'periodic'): Promise<boolean> {
+        return this.saveMemories(botId, [memory], saveType);
     }
 
     /**
