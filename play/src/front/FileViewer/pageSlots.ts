@@ -1,12 +1,16 @@
 /**
  * How many web page files run in the chat at once. On a phone or tablet, two: each one shares the game's memory and
- * battery, and a row of heavy pages can get the whole game closed. One that is out of view gives its place up first;
- * otherwise a new one waits for a tap, or for a place to come free.
+ * battery, and a row of heavy pages can get the whole game closed. Only a page the person never touched gives its
+ * place up on its own; one they have used is closed only if they say so.
  */
 const TOUCH_MAX = 2;
 
 export interface PageSlot {
     inView(): boolean;
+    /** When the person last did something in the page (a tap, a key); undefined if they never have. */
+    usedAt(): number | undefined;
+    /** What to call the page when asking about it. */
+    name(): string;
     /** Takes the page out of its frame. It must call the release it was given. */
     evict(): void;
 }
@@ -18,12 +22,18 @@ function max(): number {
     return typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches ? TOUCH_MAX : Infinity;
 }
 
-/** A place for a page, as the function that gives it back; nothing when all are taken. A tap takes one anyway. */
+/** Whether pages are counted on this device. */
+export function pagesLimited(): boolean {
+    return max() !== Infinity;
+}
+
+/** A place for a page, as the function that gives it back; nothing when none can be had without asking. */
 export function takePageSlot(page: PageSlot, tapped: boolean): (() => void) | undefined {
     let giveUp: PageSlot | undefined;
     if (running.length >= max()) {
-        const away = page.inView() ? running.find((other) => !other.inView()) : undefined;
-        giveUp = away ?? (tapped ? running[0] : undefined);
+        const untouched = running.filter((other) => other.usedAt() === undefined);
+        const away = page.inView() ? untouched.find((other) => !other.inView()) : undefined;
+        giveUp = away ?? (tapped ? untouched[0] : undefined);
         if (!giveUp) return undefined;
     }
     // Counted before the other one goes, so its place is not announced to a waiting page as free.
@@ -35,6 +45,17 @@ export function takePageSlot(page: PageSlot, tapped: boolean): (() => void) | un
         running.splice(at, 1);
         if (running.length < max()) waiting.forEach((retry) => retry());
     };
+}
+
+/** When every place holds a page the person has used, the one used longest ago: the one to ask about. */
+export function pageToAskAbout(): PageSlot | undefined {
+    if (running.length < max() || running.some((page) => page.usedAt() === undefined)) return undefined;
+    return [...running].sort((one, other) => (one.usedAt() ?? 0) - (other.usedAt() ?? 0))[0];
+}
+
+/** The person agreed to close it. Nothing happens to a page that has stopped since it was asked about. */
+export function closePage(page: PageSlot): void {
+    if (running.includes(page)) page.evict();
 }
 
 /** Calls back each time a place comes free, until the function it returns is called. */

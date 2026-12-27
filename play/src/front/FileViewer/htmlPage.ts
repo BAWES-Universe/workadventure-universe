@@ -36,6 +36,9 @@ export const PAGE_POLICY = [
     "base-uri 'none'",
 ].join("; ");
 
+/** What a page's frame tells the game when the person does something in it. */
+export const PAGE_USED = "universe-page-used";
+
 /**
  * Runs inside the page, before its own scripts. The page has no address of its own, so a link would resolve against
  * the game's: a web link opens in a new tab, a jump within the page stays in the page, and any other goes nowhere.
@@ -99,6 +102,21 @@ if (Element.prototype.scrollIntoViewIfNeeded) Element.prototype.scrollIntoViewIf
 })();`;
 
 /**
+ * Runs inside the page, before its own scripts: says that the person did something in it, so the chat does not close it
+ * without asking. A finger that scrolls past ends in `pointercancel`, which does not count.
+ */
+const USED_SCRIPT = `(function () {
+var up = parent, last = 0;
+["pointerup", "keydown", "input", "change"].forEach(function (type) {
+addEventListener(type, function (event) {
+if (!event.isTrusted || Date.now() - last < 1000) return;
+last = Date.now();
+up.postMessage("${PAGE_USED}", "*");
+}, true);
+});
+})();`;
+
+/**
  * Runs in the wrapper around the page. A page that tries to leave is stopped by the wrapper's policy, which says so
  * here, and the browser then shows its own error in the frame: the page is drawn again. Only a stopped navigation
  * does this (a page that rewrites or reloads itself is left alone), and only a few times in a short while, so a page
@@ -106,6 +124,9 @@ if (Element.prototype.scrollIntoViewIfNeeded) Element.prototype.scrollIntoViewIf
  */
 const RESTORE_SCRIPT = `(function () {
 var frame = document.querySelector("iframe");
+addEventListener("message", function (event) {
+if (event.source === frame.contentWindow && event.data === "${PAGE_USED}") parent.postMessage(event.data, "*");
+});
 var page = frame.getAttribute("srcdoc");
 var recent = [];
 document.addEventListener("securitypolicyviolation", function (event) {
@@ -140,7 +161,7 @@ function asAttribute(text: string): string {
 export function pageFrameDocument(html: string): string {
     const policy = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}">`;
     // The policy and the link rule come first, so nothing the file holds can get ahead of them.
-    const page = `<!doctype html><meta charset="utf-8">${policy}<script>${LINK_SCRIPT}</script>${html}`;
+    const page = `<!doctype html><meta charset="utf-8">${policy}<script>${USED_SCRIPT}${LINK_SCRIPT}</script>${html}`;
     return (
         `<!doctype html><meta charset="utf-8">${policy}` +
         `<style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;border:0;width:100%;height:100%;background:#fff}</style>` +
