@@ -210,6 +210,16 @@ export async function unpublishArtifact(
         .artifact;
 }
 
+/** Make a copy: the person's own artifact, made from the version they are looking at, in no chat. */
+export async function copyArtifact(
+    id: string,
+    version: number,
+    chat: ArtifactChat | undefined
+): Promise<OpenedArtifact["artifact"]> {
+    return (await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/copy`, { chat, version }))
+        .artifact;
+}
+
 /** The page "Anyone with the link" opens: Orbit's, view only and without signing in. None without Orbit. */
 export function artifactLink(id: string, orbitUrl: string | undefined = ADMIN_URL): string | undefined {
     if (!orbitUrl) return undefined;
