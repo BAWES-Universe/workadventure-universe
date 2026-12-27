@@ -124,11 +124,17 @@ export function restText(max: number, restsUntil: string, timeZone: string, word
     return `That's ${max} ${max === 1 ? 'look' : 'looks'} in a day, the most you set. What comes now waits until ${clock}${later ? ' tomorrow' : ''}.\n\n[Change the most](${link})`;
 }
 
-/** App use is used up: which Apps can't wake the Brick meanwhile, and the day it is back. Said once for all of them. */
+/**
+ * App use is used up: which month's, which Apps can't wake the Brick meanwhile, and the day it is back (words approved 27 Dec 2026).
+ * Said once for all of them. The buttons under it are the game's, drawn from the message's `universe.usage_recovery` field.
+ */
 export function appsWaitText(apps: string[], resumesAt: string, timeZone: string, words = ''): string {
     const arabic = inArabic(words);
-    const day = dayOnClock(resumesAt, timeZone, arabic);
-    if (arabic) return `لا يمكن لـ ${apps.join(' و')} تنبيهي الآن: استخدام التطبيقات لهذا الشهر قد نفد. سأعود إلى المراقبة من ${day}. يمكنك الدردشة معي كالمعتاد.`;
+    const locale = arabic ? 'ar-u-nu-latn' : 'en-GB';
+    // The allowance is a calendar month's and `resumesAt` is where the next one starts
+    const month = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', month: 'long' }).format(new Date(new Date(resumesAt).getTime() - 1));
+    const day = new Intl.DateTimeFormat(locale, { timeZone: zoneOf(timeZone), day: 'numeric', month: 'long' }).format(new Date(resumesAt));
+    if (arabic) return `استخدامك للتطبيقات لشهر ${month} قد نفد. لا يمكنني متابعة ${apps.join(' و')} حتى ${day}، إلا إذا حصلت على المزيد. يمكنك الدردشة معي.`;
     const names = apps.length > 1 ? `${apps.slice(0, -1).join(', ')} and ${apps[apps.length - 1]}` : apps[0];
-    return `${names} can't wake me for now: App use for this month is used up. I'll watch again from ${day}. You can still chat with me as usual.`;
+    return `Your App use for ${month} is used up. I can't watch ${names} until ${day}, unless you get more. You can still chat with me.`;
 }

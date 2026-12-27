@@ -82,7 +82,7 @@ describe('the card and its tap', () => {
 describe('App use used up', () => {
     it('is one line that names every App and the day it is back', () => {
         const notice = { words: 'Gmail, Slack', resumesAt: '2027-01-01T00:00:00.000Z', timeZone: 'Asia/Kuwait', apps: ['Gmail', 'Slack'] };
-        expect(heldText(notice)).toBe("Gmail and Slack can't wake me for now: App use for this month is used up. I'll watch again from Fri, Jan 1. You can still chat with me as usual.");
+        expect(heldText(notice)).toBe("Your App use for December is used up. I can't watch Gmail and Slack until 1 January, unless you get more. You can still chat with me.");
         expect(heldText({ ...notice, apps: undefined })).toContain('has to wait');
         expect(heldNoticeOf({ ...notice, itemId: 'i', brickId: 'b', userId: 'u', waitId: 'w', kind: 'watch' })?.apps).toEqual(['Gmail', 'Slack']);
     });
