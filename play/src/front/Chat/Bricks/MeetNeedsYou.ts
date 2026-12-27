@@ -4,7 +4,7 @@ import { createLayerPictures } from "../Components/UserList/LayerPictures";
 import { defaultWoka } from "../Connection/Matrix/MatrixChatConnection";
 import { bricksPageOpenStore } from "../Stores/ChatStore";
 import { openBrickChat } from "./BrickChat";
-import { waitingMeetRequests } from "./MeetStores";
+import { pickedMeetRequest, waitingMeetRequests } from "./MeetStores";
 import { myBricksStore } from "./MyBricksStore";
 import type { NeedsYouRow } from "./NeedsYou";
 
@@ -29,6 +29,7 @@ export const meetNeedsYouRows: Readable<NeedsYouRow[]> = derived(
                     picture: { src: sources[i] ?? defaultWoka },
                     button: $LL.chat.brick.work.see(),
                     open: () => {
+                        pickedMeetRequest.set(request.uuid);
                         bricksPageOpenStore.set(false);
                         openBrickChat(brick.id).catch((error) => console.error(error));
                     },

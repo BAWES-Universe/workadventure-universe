@@ -6,12 +6,13 @@
     import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import { friendNoticeStore, runFriendAction } from "../Components/UserList/FriendActions";
     import { friendsStore, type FriendsState } from "../Stores/FriendsStore";
-    import { unopenedChatsStore, waitingMeetRequests } from "./MeetStores";
+    import { pickedMeetRequest, unopenedChatsStore, waitingMeetRequests } from "./MeetStores";
     import { friendOf, openChatWithFriend } from "./MeetActions";
 
     /**
      * In the person's own Brick chat: someone asked to meet them, with their own words (approved mock step 17). Nothing
-     * opens until "Say yes". "Not now" tells the sender nothing. One request at a time, the oldest first.
+     * opens until "Say yes". "Not now" tells the sender nothing. One request at a time: the one opened under Needs you,
+     * else the oldest.
      */
     let busy = false;
     let profileFor: string | undefined;
@@ -29,7 +30,8 @@
     let swappedAt = 0;
 
     const keyOf = (one: { uuid: string; at: string }) => `${one.uuid} ${one.at}`;
-    $: request = $waitingMeetRequests.find((one) => !answered.has(keyOf(one)));
+    $: waiting = $waitingMeetRequests.filter((one) => !answered.has(keyOf(one)));
+    $: request = waiting.find((one) => one.uuid === $pickedMeetRequest) ?? waiting[0];
     // Once a loaded list is without it, the answer is forgotten: a request held by a Block and delivered later comes
     // back with the same date, and is shown again
     function forgetGone(state: FriendsState, waiting: { uuid: string; at: string }[]) {

@@ -75,7 +75,7 @@ import BrickPeople from "../BrickPeople.svelte";
 import FriendHello from "../FriendHello.svelte";
 import MeetRequests from "../MeetRequests.svelte";
 import { meetNeedsYouRows } from "../MeetNeedsYou";
-import { unopenedChatsStore } from "../MeetStores";
+import { pickedMeetRequest, unopenedChatsStore } from "../MeetStores";
 import type { PersonProfile } from "../Meet";
 
 const friends = friendsStore as unknown as Writable<unknown>;
@@ -119,6 +119,7 @@ beforeEach(() => {
     game.runFriendAction.mockResolvedValue(true);
     game.openChatWithFriend.mockResolvedValue(true);
     unopenedChatsStore.set(new Map());
+    pickedMeetRequest.set(undefined);
     game.getProfileCard.mockResolvedValue({ bio: "I build café rooms.", links: [], stamps: [] });
     game.openBrickChat.mockResolvedValue(undefined);
     friends.set({ status: "signedOut" });
@@ -539,6 +540,20 @@ describe("what the asked person sees", () => {
         ]);
         rows[0].open();
         expect(game.openBrickChat).toHaveBeenCalledWith("mine");
+    });
+
+    it("shows the card of the person whose row was opened, not the oldest", async () => {
+        const sara = { ...adam, uuid: "uuid-sara", name: "Sara", at: "2026-12-23T10:00:00.000Z" };
+        friends.set(listWith([adam, sara]));
+        get(meetNeedsYouRows)[1].open();
+        const target = show(MeetRequests, {});
+        await settle();
+        expect(by("meetRequest")?.textContent).toContain("Sara would like to meet you");
+        by("meetSayYes")?.click();
+        await settle();
+        expect(game.runFriendAction).toHaveBeenCalledWith("uuid-sara", "Sara", "accept");
+        // Once theirs is answered, the oldest is next
+        expect(target.textContent).toContain("Adam would like to meet you");
     });
 
     it("starts the new chat with the words that asked", () => {
