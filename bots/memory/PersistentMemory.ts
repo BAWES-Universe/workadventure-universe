@@ -1477,6 +1477,17 @@ export class PersistentMemory extends ConversationMemory {
         }
     }
 
+    /** The server is stopping (sendAtOnce). */
+    private stopping = false;
+
+    /**
+     * From here on what is said goes to Orbit as it is said, without the usual wait: an answer finished while the server
+     * stops must not sit on its timer until the container's stop time has run out.
+     */
+    sendAtOnce(): void {
+        this.stopping = true;
+    }
+
     /**
      * Schedule a debounced save for conversation history
      */
@@ -1503,7 +1514,7 @@ export class PersistentMemory extends ConversationMemory {
         // Schedule new save
         const timer = setTimeout(() => {
             this.flushDebouncedSave(botId, playerId);
-        }, this.debounceInterval);
+        }, this.stopping ? 0 : this.debounceInterval);
 
         this.debounceTimers.set(key, timer);
     }

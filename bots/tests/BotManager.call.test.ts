@@ -356,4 +356,22 @@ describe('BotManager shutdown and memory', () => {
         await manager.shutdown();
         expect(order).toEqual(['saved', 'closed']);
     });
+
+    it('sends what is said while it stops as it is said, not after the usual wait', async () => {
+        const { manager } = setup();
+        const memory = new PersistentMemory({ immediateSaveEnabled: false });
+        const saved = vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockResolvedValue(true);
+        (manager as never as { conversationMemory: unknown }).conversationMemory = memory;
+        vi.useFakeTimers();
+        try {
+            // The stop has begun, and direct messages are still being answered
+            await manager.saveMemoryBeforeStopping();
+            memory.setUserUuid('b1', 7, 'anna', true);
+            memory.addMessage('b1', 7, 'one last thing', 'person', 'bubble');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(saved).toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
