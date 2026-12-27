@@ -17,15 +17,16 @@
  * is shown again as a new notice instead of being edited.
  */
 import { isMailTool } from '../server/BrickAppAnswer';
-import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
+import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, readsForPeople, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
 import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
 import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
-import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
+import { batchOutcomes, isBatchTool, toolErrorMayHaveRun } from './AppActions';
+import { batchCalls } from './AppBatch';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
-import type { ToolServerEntry } from './MCPConnector';
+import { isOwnErrorLine, type ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
 import type { QuestionField } from './QuestionCard';
@@ -89,6 +90,8 @@ export interface Outcome {
     title: string;
     /** done: it ran and answered. unknown: it may have run. failed: it did not work. */
     state: 'done' | 'unknown' | 'failed';
+    /** Of a failed one: it is proven that nothing ran. Without it, part of it may have (see MCPConnector). */
+    notSent?: true;
     result?: string;
     /** The title names the person's file (a file card): the reply written about it goes only while the chat is still only theirs, checked right before it is sent. */
     namesFile?: boolean;
@@ -118,6 +121,8 @@ export interface ApprovalDeps {
      * be closed: any server asked for that step shows the card instead of joining a card nobody has. Without it only this process knows.
      */
     unshownCards?: { mark(actionId: string): Promise<void>; marked(actionId: string): Promise<boolean>; clear(actionId: string): Promise<void> };
+    /** The Brick's name, when this person is known to get the answer by asking it in their own chat (a card in a bubble says so). */
+    ownChat?: (botId: string, personUuid: string) => Promise<string | undefined>;
     /** The bot tells the person how an approved action ended. Never throws. */
     followUp?: (outcome: Outcome) => Promise<void>;
     /**
@@ -264,6 +269,8 @@ export class ToolApprovals {
     private staleTimer: ReturnType<typeof setTimeout> | undefined;
     /** A person's card in a bubble that closed because they said something else: a new card for the same tool is a change (#1658). */
     private readonly changing = new Map<string, number>();
+    /** By direct chat: whether the person's latest message closed every card that waited for them (see `closedNote`). */
+    private readonly chats = new Map<string, { closed: boolean }>();
     /** The replies only a person saw in a bubble, kept a while so they come back with the person after a reload (#1658). */
     private readonly replies = new Map<string, Array<{ id: string; text: string; at: number }>>();
     private replyCount = 0;
@@ -810,7 +817,9 @@ export class ToolApprovals {
                 recorded = done !== null;
                 const shown = await this.redraw(id, card, done ?? action, { ...picked, ...answer });
                 if (shown) for (const task of afterCard.splice(0)) await task().catch(() => undefined);
-                if (followUp) await this.afterRun(card, { botId, roomId, person, title, state: followUp, ...(result ? { result } : {}) });
+                // The connector's own lines also say nothing ran, though an expired sign-in is recorded as failed
+                const notSent = followUp === 'failed' && (outcome === 'notSent' || isOwnErrorLine(result ?? ''));
+                if (followUp) await this.afterRun(card, { botId, roomId, person, title, state: followUp, ...(notSent ? { notSent: true as const } : {}), ...(result ? { result } : {}) });
             };
 
             // The checks that count are the ones right before the call: the tool, the person and the settings as they are now
@@ -852,13 +861,16 @@ export class ToolApprovals {
                 if (quantity.known) this.made.add(this.countKey(botId, roomId, person), quantity.count, requestEpoch);
             }
             if (outcome === 'succeeded') {
-                // The card shows words only; the bot is still told whatever came back (as data), so it can say it in its own words
-                const line = resultLine(result);
+                // The bot is told whatever came back (as data) and says it in its own words. No App's words go on a card: a file
+                // card's line is Universe's own, and in a bubble, where the bot says only the title, the card says that it worked
+                const line = isFileCard(card) ? resultLine(result) : card.nearby ? await this.workedLine(card, action, entry, result) : undefined;
                 return void (await finish('succeeded', line ? { result: line } : {}, 'done', resultText(result, isMailTool(action.toolName, entry.serverName))));
             }
             if (outcome === 'uncertain') return void (await finish('uncertain', { unknown: true }, 'unknown'));
-            const why = errorLine(result);
-            return void (await finish(outcome, { result: why }, 'failed', why));
+            const otherwise = outcome === 'notSent' ? NOT_SENT_LINE : FAILED_LINE;
+            const why = errorLine(result, otherwise);
+            // The bot is told why as it came; the card says what happened in Universe's words
+            return void (await finish(outcome, { result: failureLine(card, why, otherwise) }, 'failed', why));
         } catch (error) {
             console.warn(`[ToolApprovals] Running ${id} stopped:`, errorText(error));
             if (!started) {
@@ -866,7 +878,7 @@ export class ToolApprovals {
                 const claimed = attempt as { attemptId: string; action: SavedAction } | null;
                 const done = claimed ? await this.deps.orbit.finish(botId, id, { attemptId: claimed.attemptId, outcome: 'notSent' }).catch(() => null) : null;
                 await this.redraw(id, card, done ?? claimed?.action, { ...picked, result: "I couldn't start this, so nothing was done. Ask me again." }).catch(() => undefined);
-                await this.afterRun(card, { botId, roomId, person, title, state: 'failed', result: "It couldn't be started, so nothing was done." });
+                await this.afterRun(card, { botId, roomId, person, title, state: 'failed', notSent: true, result: "It couldn't be started, so nothing was done." });
                 return;
             }
             // It may have started: never send it again, and tell the person to check. Orbit is told it is not known how it ended
@@ -884,6 +896,20 @@ export class ToolApprovals {
     }
 
     /* ------------------------------- nearby chat and voice ------------------------------- */
+
+    /**
+     * What the asker's card says after a call that worked in a bubble. Nothing when an App answered that some of it failed. A
+     * look-up also says where the answer is, when asking the Brick in their own chat would give it.
+     */
+    private async workedLine(card: Card, action: SavedAction, entry: ToolServerEntry, result: unknown): Promise<string | undefined> {
+        if (isBatchTool(action.toolName) || entry.appAction !== undefined) {
+            const slugs = batchCalls(action.arguments)?.map((call) => call.slug) ?? [action.toolName];
+            if (batchOutcomes(result, slugs, 'succeeded').some((one) => one !== 'succeeded')) return undefined;
+        }
+        if (action.heading !== 'looksUp') return 'It worked.';
+        const name = await this.deps.ownChat?.(card.botId, card.person.uuid).catch(() => undefined);
+        return name ? `It worked. Ask ${name} in your own chat to read the answer.` : 'It worked.';
+    }
 
     /** Shows the card, or the card as it ended: in a direct message the notice, in a bubble the person alone (#1658). */
     private async sendCard(card: Card, ask: AskField, edit: boolean): Promise<string> {
@@ -941,7 +967,7 @@ export class ToolApprovals {
     }
 
     /** How a card ended, for everyone in the bubble, once. The card itself already says it to the person who asked. */
-    private async endLine(card: Card, moment: Extract<Moment, 'sent' | 'notDone'>): Promise<void> {
+    private async endLine(card: Card, moment: Extract<Moment, 'sent' | 'notDone' | 'failed'>): Promise<void> {
         if (!card.nearby || card.said) return;
         card.said = true;
         clearTimeout(card.timer);
@@ -968,7 +994,7 @@ export class ToolApprovals {
         if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
-        else if (outcome.state === 'failed') await this.endLine(card, 'notDone');
+        else if (outcome.state === 'failed') await this.endLine(card, 'failed');
     }
 
     /** The line that says the bot asks was said: what comes after it may be said now. */
@@ -1062,6 +1088,8 @@ export class ToolApprovals {
     /** The person asked for something new: what the last request made is not counted against this one. */
     newRequest(botId: string, roomId: string, person: Asker): void {
         this.made.reset(this.countKey(botId, roomId, person));
+        // What the last message's close told the bot is not said of this one until its own close has happened
+        this.chats.delete(JSON.stringify([botId, roomId, person.uuid]));
     }
 
     /** Whether question cards are set up here at all. */
@@ -1133,6 +1161,28 @@ export class ToolApprovals {
         }
     }
 
+    /* ---------------------------------- cards no longer waiting ---------------------------------- */
+
+    private chatOf(botId: string, roomId: string, personUuid: string): { closed: boolean } {
+        const key = JSON.stringify([botId, roomId, personUuid]);
+        let chat = this.chats.get(key);
+        if (!chat) {
+            chat = { closed: false };
+            this.chats.set(key, chat);
+            if (this.chats.size > MAX_CHATS) this.chats.delete(this.chats.keys().next().value!);
+        }
+        return chat;
+    }
+
+    /**
+     * What the bot is told in a direct message once the person's latest message closed every card that still waited for them
+     * (`onPersonMessage`, also for cards from before a restart). Nothing else tells it: its own last words say a card is waiting,
+     * so it went on saying so. Empty when that close failed, is still on its way or was skipped (a message answered late).
+     */
+    closedNote(botId: string, roomId: string, personUuid: string): string {
+        return this.chats.get(JSON.stringify([botId, roomId, personUuid]))?.closed ? NONE_WAITING_NOTE : '';
+    }
+
     /* ------------------------------ the person writes again ------------------------------ */
 
     /**
@@ -1141,11 +1191,13 @@ export class ToolApprovals {
      * Never throws.
      */
     async onPersonMessage(botId: string, roomId: string, person: Asker): Promise<void> {
+        const nearby = person.playerId !== undefined;
+        // Taken before anything is awaited: a close that ends after a newer message says nothing about that one
+        const chat = nearby ? undefined : this.chatOf(botId, roomId, person.uuid);
         // A question card waiting for them is answered by what they wrote (#1661); their message goes on to the bot as it is
         await this.deps.questions?.onPersonMessage(botId, roomId, person, 'typed');
         // The new message started a new request (`newRequest`) before this, by whoever got the message: it is not done here,
         // where a slow card redraw would clear the count of a reply that has already begun (#1662)
-        const nearby = person.playerId !== undefined;
         const conversationKey = conversationKeyOf(roomId, nearby);
         void this.deps.orbit.touchGrants(botId, { requesterKey: person.uuid, conversationKey }).catch(() => undefined);
         const waiting = [...this.cards.entries()].filter(([, card]) => card.waiting && card.botId === botId && card.roomId === roomId && card.person.uuid === person.uuid);
@@ -1153,6 +1205,7 @@ export class ToolApprovals {
         try {
             // Orbit closes every card of theirs still waiting here, also ones this server no longer holds (after a restart)
             const closed = new Set(await this.deps.orbit.supersede(botId, { requesterKey: person.uuid, conversationKey }));
+            if (chat) chat.closed = true;
             for (const [id, card] of waiting) {
                 if (!closed.has(id)) {
                     card.closing = false;
@@ -1194,15 +1247,29 @@ function cardOptionLabel(card: Card): string | undefined {
 /** How long after a person said something else a new card for the same tool still reads as a change. */
 const CHANGE_WINDOW_MS = 5 * 60_000;
 
+/** Told to the bot in a direct message (see `closedNote`). A goal's or task's step is not closed by a message, so it is left out. */
+const NONE_WAITING_NOTE =
+    "**CARDS:** no card you showed them in this chat before their last message is waiting for an answer (a goal's or task's step is not covered). Do not say one is, and ask again only if they want it. Never say one of them was done unless this chat says how it ended.";
+const MAX_CHATS = 2_000;
+
 function randomKey(): string {
     return `card-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function errorLine(result: unknown): string {
+/** An App that ran the call and failed may have done part of it (see MCPConnector), so only a call proven not sent says nothing was done. */
+const FAILED_LINE = 'It did not work.';
+const NOT_SENT_LINE = 'It did not work, so nothing was done.';
+
+/** What a finished card says about a failure: Universe's own words only. A file card's reasons are all Universe's, and so are the connector's. */
+function failureLine(card: Card, why: string, otherwise: string): string {
+    return (isFileCard(card) || isOwnErrorLine(why)) && readsForPeople(why) ? why : otherwise;
+}
+
+function errorLine(result: unknown, otherwise: string): string {
     const text = result && typeof result === 'object' ? (result as { error?: unknown }).error : undefined;
-    return typeof text === 'string' && text ? text.slice(0, 300) : 'It did not work, so nothing was done.';
+    return typeof text === 'string' && text ? text.slice(0, 300) : otherwise;
 }
 
 /** A ready-made App's card links to what the Brick may do with that App (game "Ask, Do, Ignore" for Bricks). */
@@ -1261,7 +1328,7 @@ export function answerFor(action: SavedAction): AskAnswer {
         case 'couldntConfirm':
             return { option: 'approve', unknown: true };
         case 'failed':
-            return { option: 'approve', result: 'It did not work, so nothing was done.' };
+            return { option: 'approve', result: FAILED_LINE };
         default:
             // approved, running or done: someone's tap got there first
             return { option: 'approve' };

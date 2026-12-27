@@ -106,10 +106,11 @@ function buildMocks(isGuest: boolean) {
 }
 
 /** The system prompt and the follow-up rules of one direct-message reply. `brick` is how the bot server was told what this bot is. */
-async function replyOf(options: { policy?: any; notesOff?: boolean; brick?: boolean; guest?: boolean; homeRoomUrl?: string; people?: string[] | null; tool?: boolean }) {
+async function replyOf(options: { policy?: any; notesOff?: boolean; brick?: boolean; guest?: boolean; homeRoomUrl?: string; people?: string[] | null; tool?: boolean; manages?: boolean }) {
     const { AIService } = await import("../ai/AIService");
     mockGenerateStream.mockClear();
     const mocks = buildMocks(options.guest === true);
+    if (options.manages !== undefined) mocks.adminApiService.canManageBotTools = vi.fn().mockResolvedValue(options.manages);
     if (options.tool) mockGenerateStream.mockImplementationOnce(toolCallFirst).mockImplementationOnce(plainAnswer);
     else mockGenerateStream.mockImplementationOnce(plainAnswer);
     const service = new AIService(mocks.conversationMemory, mocks.adminApiService, "http://admin.local", mocks.mapDataService);
@@ -210,6 +211,30 @@ describe("AIService: a person's own Brick in a direct message", () => {
         expect(prompt).toContain("[EMOTION_UPDATE]");
         expect(prompt).not.toContain("WHO YOU ARE AND WHAT YOU CAN DO NOW");
         expect(mocks.adminApiService.appsOfferableFor).not.toHaveBeenCalled();
+    });
+
+    it("tells a room bot's manager where Apps are added to it, and never to ask for a key in chat", async () => {
+        const { prompt, mocks } = await replyOf({ homeRoomUrl: ROOM, manages: true });
+        expect(mocks.adminApiService.canManageBotTools).toHaveBeenCalledWith("bot-1", "owner-uuid");
+        expect(prompt).toContain('"Edit this room", then Bots, your name, Apps, Add');
+        expect(prompt).toContain('"OAuth (Connect)"');
+        expect(prompt).toContain("Never ask for a key or a password in this chat.");
+        expect(prompt).toContain("answer about that App");
+    });
+
+    it("tells anyone else only that the people who manage it can add Apps", async () => {
+        for (const options of [{ manages: false }, { manages: true, guest: true }]) {
+            const { prompt } = await replyOf({ homeRoomUrl: ROOM, ...options });
+            expect(prompt).toContain("Only the people who manage you can add an App for you.");
+            expect(prompt).not.toContain("Edit this room");
+        }
+    });
+
+    it("says nothing of adding Apps to a room bot on a person's own Brick", async () => {
+        const { prompt } = await replyOf({ brick: true, manages: true });
+        expect(prompt).not.toContain("**ADDING APPS:**");
+        expect(prompt).toContain('their Apps page has "Add a custom App"');
+        expect(prompt).toContain("answer about that App");
     });
 
     it("keeps the follow-up rules of a room bot", async () => {

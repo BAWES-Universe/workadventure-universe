@@ -67,7 +67,6 @@ const LINES_MAX = 20;
 const TEXT_MAX = 2000;
 const LABEL_MAX = 80;
 const TITLE_MAX = 200;
-const RESULT_MAX = 300;
 
 const clip = (value: string, max: number) => (value.length > max ? `${value.slice(0, Math.max(0, max - 1)).trimEnd()}…` : value);
 
@@ -205,10 +204,32 @@ export function rememberOffer(args: Record<string, unknown>, heading: ToolHeadin
 
 /* ----------------------------------- options ----------------------------------- */
 
-/** "Don't create" from "Create issue"; a title that doesn't start with a verb says "Don't do it". */
+/**
+ * First words that make a title an order ("Create issue"), so it can be the Yes button and lend its verb to the No button.
+ * An App names its actions as it likes ("Account and plan" gave "Don't account"), so only words that are clearly verbs are
+ * here: one that is as often a name ("Order history", "Release notes", "Call logs") is left out, and gets the plain words.
+ */
+const ACTION_VERBS = new Set(
+    (
+        'accept add apply approve archive ask assign attach book browse buy cancel change check clear clone close commit ' +
+        'complete compose configure confirm connect continue convert create deactivate decline delegate delete deploy describe ' +
+        'disable disconnect dismiss download duplicate edit enable execute export fetch fill find forget forward generate get ' +
+        'give grant import insert invite join list lock make mark merge modify move mute navigate open pause pay ' +
+        'post publish purchase push read rebase refresh refund register reject remember remove rename render reopen replace reply ' +
+        'rerun reschedule reset resolve restart restore resume retrieve retry revoke run save schedule search see select send ' +
+        'set share show skip snooze start stop submit subscribe summarize summon sync take transfer translate trash unarchive ' +
+        'unassign unlink unlock unpin unpublish unshare unstar unsubscribe update upload upsert use validate verify walk write'
+    ).split(' ')
+);
+
+function startsWithVerb(title: string): boolean {
+    return ACTION_VERBS.has(title.split(/\s+/)[0]?.toLowerCase() ?? '');
+}
+
+/** "Don't create" from "Create issue"; a verb on its own says "Don't do it". */
 function declineLabel(title: string): string {
-    const first = title.split(/\s+/)[0] ?? '';
-    return /^[A-Za-z]{3,}$/.test(first) && title.split(/\s+/).length > 1 ? `Don't ${first.toLowerCase()}` : "Don't do it";
+    const [first, ...rest] = title.split(/\s+/);
+    return rest.length ? `Don't ${first.toLowerCase()}` : "Don't do it";
 }
 
 /** Words for the two buttons that are not the title: the card before making more than the limit (#1662) says its own. */
@@ -218,13 +239,15 @@ export interface ButtonWords {
 }
 
 export function cardOptions(title: string, offer: RememberOffer | null, words?: ButtonWords): Array<{ id: AskDecision; label: string }> {
-    const approve = clip(words?.approve ?? title, LABEL_MAX);
+    // A title that is not clearly an order stays the card's heading, and the buttons say Allow and Don't allow
+    const plain = !words && !startsWithVerb(title);
+    const approve = plain ? 'Allow' : clip(words?.approve ?? title, LABEL_MAX);
     const options: Array<{ id: AskDecision; label: string }> = [{ id: 'approve', label: approve }];
     if (offer) {
         const withPhrase = offer.phrase ? `${approve}, and allow more with ${offer.phrase} in this chat` : `${approve}, and allow more like this in this chat`;
         options.push({ id: 'approveAndRemember', label: withPhrase.length <= LABEL_MAX ? withPhrase : clip(`${approve}, and allow more like this in this chat`, LABEL_MAX) });
     }
-    options.push({ id: 'decline', label: clip(words?.decline ?? declineLabel(title), LABEL_MAX) });
+    options.push({ id: 'decline', label: clip(words?.decline ?? (plain ? "Don't allow" : declineLabel(title)), LABEL_MAX) });
     return options;
 }
 
@@ -370,18 +393,30 @@ export function resultText(result: unknown, mail = false, max: number = RUN_ANSW
     return undefined;
 }
 
+/** A success longer than this is the answer itself, not a line saying it worked: the bot says it in its own words. */
+const DONE_LINE_MAX = 160;
+
 /**
- * What the tool gave back, on one short line for the card: its first text in words, or nothing. An answer that is data
- * is never a line on the card: it reads as code, and the bot says what came back in its own words (it is still told what
- * came back, see `resultText`).
+ * Whether an App's text reads as something said to a person. An App writes its answers for the model, so one with data in
+ * it, or names from its code ("next_cursor", "call create_song directly"), is not. Addresses are left out of the check.
+ */
+export function readsForPeople(text: string): boolean {
+    const words = text.replace(/\S+(?:@|:\/\/)\S+/g, ' ');
+    return !looksLikeData(text) && !/[{}`]|<\/?[a-z][^<>]*>|[a-z0-9]_[a-z0-9]/i.test(words);
+}
+
+/**
+ * What the tool gave back, on one short line for the card: its first text that is short and reads for people, or nothing.
+ * Anything else is never a line on the card: the bot says what came back in its own words (it is still told what came
+ * back, see `resultText`).
  */
 export function resultLine(result: unknown): string | undefined {
     const items = Array.isArray(result) ? result : [result];
     for (const item of items) {
         const text = typeof item === 'string' ? item : isPlain(item) && item.type === 'text' && typeof item.text === 'string' ? item.text : undefined;
         const line = text?.replace(/\s+/g, ' ').trim();
-        if (!line || looksLikeData(line)) continue;
-        return clip(line, RESULT_MAX);
+        if (!line || line.length > DONE_LINE_MAX || !readsForPeople(line)) continue;
+        return line;
     }
     return undefined;
 }

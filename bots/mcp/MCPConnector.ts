@@ -403,6 +403,9 @@ const MAY_HAVE_RUN_HINT =
     'The call reached the tool server but no answer came back. It may have run. Do not call this tool again in this ' +
     'reply. Tell the person it may have worked and to check before asking again.';
 
+/** The connector's own two lines for a call that did not run, written for people: never a tool server's words (those start "Tool error:"). */
+export const isOwnErrorLine = (line: string): boolean => line === NOT_SENT_ERROR || line === SIGN_IN_EXPIRED_ERROR;
+
 /**
  * Execute a JSON-RPC request to an MCP server with timeout and error handling.
  * Never throws — returns the response data or null on failure.
