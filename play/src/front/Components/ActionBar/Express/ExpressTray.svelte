@@ -22,7 +22,7 @@
     import LazyEmote, { warmEmojiPicker } from "../../EmoteMenu/LazyEmote.svelte";
     import type { PickedEmoji } from "../../EmojiPicker/emojiData";
     import EmojiGlyph from "../../EmojiPicker/EmojiGlyph.svelte";
-    import { favouriteIsHere, universeEmojis } from "../../EmojiPicker/customEmoji";
+    import { favouriteIsHere, refreshStaleUniverseEmojis, universeEmojis } from "../../EmojiPicker/customEmoji";
     import { availabilityStatusStore, requestedStatusStore } from "../../../Stores/MediaStore";
     import { inputFormFocusStore } from "../../../Stores/UserInputStore";
     import { popupJustClosed } from "../../../Phaser/Game/Say/SayManager";
@@ -72,6 +72,8 @@
     const finePointer = typeof window !== "undefined" && window.matchMedia?.("(pointer: fine)").matches;
 
     onMount(() => {
+        // So that a favourite removed or replaced by someone else is dimmed before it is pressed
+        refreshStaleUniverseEmojis();
         const options = get(expressTrayOpenOptions);
         if (options.think) {
             chosenType = "think";

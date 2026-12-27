@@ -1,7 +1,9 @@
 import { get } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type * as LocalUserStoreModule from "../../Connection/LocalUserStore";
 
 const kept = vi.hoisted(() => ({ favourites: new Map<number, unknown>() }));
+vi.mock("../../Enum/EnvironmentVariable", () => ({ DEBUG_MODE: false, MAX_USERNAME_LENGTH: 10 }));
 vi.mock("../../Administration/AnalyticsClient", () => ({ analyticsClient: { launchEmote: vi.fn() } }));
 vi.mock("../../Connection/LocalUserStore", () => ({
     localUserStore: {
@@ -12,7 +14,7 @@ vi.mock("../../Connection/LocalUserStore", () => ({
     },
 }));
 
-import { universeEmojis } from "../../Components/EmojiPicker/customEmoji";
+import { enterRoomForEmojis, universeEmojis } from "../../Components/EmojiPicker/customEmoji";
 import { displayEmote, emoteDataStore, emoteStore } from "../EmoteStore";
 import { isEmoji } from "../Utils/emojiSchema";
 
@@ -61,10 +63,36 @@ describe("a favourite that is a universe's own emoji", () => {
         expect(press()).toBeUndefined();
     });
 
+    it("asks for an old list again when its shortcut is pressed, and then stops sending a replaced one", async () => {
+        const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify(universe("u1", "k2")))));
+        vi.stubGlobal("fetch", fetch);
+        enterRoomForEmojis("http://play.test/_/global/a", { address: "http://play.test/", token: () => null });
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+        universeEmojis.set(universe("u1", "k1"));
+        emoteDataStore.pushNewEmoji({ emoji: ":karak:", name: "karak" });
+        const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5 * 60_000);
+        press();
+        await vi.waitFor(() => expect(get(universeEmojis)?.emojis[0].id).toBe("k2"));
+        expect(press()).toBeUndefined();
+        now.mockRestore();
+        vi.unstubAllGlobals();
+    });
+
     it("leaves a standard favourite as it was", () => {
         emoteDataStore.pushNewEmoji({ emoji: "👍", name: "thumbs up" });
         expect(kept.favourites.get(1)).toEqual({ emoji: "👍", name: "thumbs up" });
         universeEmojis.set(undefined);
         expect(press()).toBe("👍");
+    });
+});
+
+describe("the saved favourites", () => {
+    it("still say which emoji was chosen after a reload", async () => {
+        const { localUserStore } = await vi.importActual<typeof LocalUserStoreModule>(
+            "../../Connection/LocalUserStore"
+        );
+        const chosen = { emoji: ":karak:", name: "karak", origin: { id: "k1", universeId: "u1" } };
+        localUserStore.setEmojiFavorite(new Map([[1, chosen]]));
+        expect(localUserStore.getEmojiFavorite()?.get(1)).toEqual(chosen);
     });
 });
