@@ -76,6 +76,8 @@ vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
     botApiService: {
         ensureMyBrick: game.ensureMyBrick,
+        // Nothing is being worked on: "Needs you" and "Working now" have their own tests (BrickWorkScreens.test.ts)
+        getMyBrickWork: () => Promise.resolve({ cards: [] }),
         listMyBricks: game.listMyBricks,
         setBrickEnabled: game.setBrickEnabled,
         deleteMyBrick: game.deleteMyBrick,
@@ -710,7 +712,7 @@ describe("the Bricks page (#1995)", () => {
             expect(byId("bot-page-group-behavior")?.textContent).toContain("Stays put · waits for people");
             expect(byId("bot-page-group-access")?.textContent).toContain("Only you");
             expect(byId("bot-page-group-companion")?.textContent).toContain("None yet");
-            expect(byId("bot-page-group-advanced")?.textContent).toContain("Bot chat telemetry off");
+            expect(byId("bot-page-group-advanced")?.textContent).toContain("Brick chat telemetry off");
             expect(target.querySelector(".bp-meta")?.textContent).toMatch(/^Made by Omar · .+ · Changed .+$/);
             await click("edit-panel-back");
             expect(byId("bricksPage")).not.toBeNull();

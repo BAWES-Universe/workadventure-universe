@@ -937,7 +937,7 @@
                         type="text"
                         value={currentBot.name ?? ""}
                         maxlength="64"
-                        placeholder="Bot"
+                        placeholder="Brick"
                         aria-label={page.about.name()}
                         data-testid="bot-name"
                         on:input={(e) => rename(e.currentTarget.value)}
@@ -1103,7 +1103,7 @@
                 {/if}
             {:else}
                 {#if askedUsage && currentBot}
-                    <MakerAskedCard name={currentBot.name || "Bot"} usage={askedUsage} onUseKey={openMind} />
+                    <MakerAskedCard name={currentBot.name || "Brick"} usage={askedUsage} onUseKey={openMind} />
                 {/if}
                 <UsageGroup
                     bot={currentBot}
@@ -1149,7 +1149,7 @@
                 {/key}
                 {#if askLimit && currentBot}
                     <LimitSuggestion
-                        name={currentBot.name || "Bot"}
+                        name={currentBot.name || "Brick"}
                         onChoose={() => answerLimit(true)}
                         onKeep={() => answerLimit(false)}
                     />

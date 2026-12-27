@@ -18,7 +18,7 @@ export const FINISH_CHECK_TOOL = 'finish_check';
 
 /** Most model calls (rounds of tool calls) one run may take: a run is a check, not a conversation. */
 export const TASK_MAX_STEPS = 8;
-const MESSAGE_MAX = 1200;
+export const MESSAGE_MAX = 1200;
 const LINE_MAX = 300;
 /** Orbit keeps a headline to this many characters; a topic is a word or two. */
 const HEADLINE_MAX = 80;
@@ -29,9 +29,10 @@ const STEPS_MAX = 30;
 /** What a run came back with, read and checked. */
 export type TaskResult =
     | { kind: 'nothing_new'; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
-    | { kind: 'tell'; message: string; headline?: string; needsYou: boolean; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
-    | { kind: 'reached'; message: string; headline?: string; evidence: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
-    | { kind: 'ask'; ask: GoalAsk; topic?: string; message: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
+    | { kind: 'tell'; message: string; headline?: string; needsYou: boolean; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[]; more?: boolean }
+    | { kind: 'reached'; message: string; headline?: string; topic?: string; evidence: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
+    /** `askAgain`: the goal found its outcome reached, so an earlier "keep going" does not answer it. */
+    | { kind: 'ask'; ask: GoalAsk; topic?: string; message: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[]; askAgain?: boolean }
     | { kind: 'cannot'; reason: string };
 
 /** What a goal can ask its person once: it is not sure it reached the outcome, or the date it cared about has passed. */
@@ -78,9 +79,9 @@ export function taskToolDefinitions(): ToolDefinition[] {
                     type: 'object',
                     properties: {
                         result: { type: 'string', enum: ['nothing_new', 'tell_them', 'reached', 'ask_them', 'cannot'] },
-                        message: { type: 'string', description: 'What they will read, in your own voice, short and plain. For tell_them, reached and ask_them (what you found and why you ask; the three answers are added for you).' },
+                        message: { type: 'string', description: 'What they will read, in your own voice, short and plain, at most 1200 characters. For tell_them, reached and ask_them (what you found and why you ask; the three answers are added for you).' },
                         headline: { type: 'string', description: 'tell_them and reached: what this message is, in a few words, for the list of what you did, in the same language as message ("Sent you today\'s plan"). Never a key, a code or a link.' },
-                        topic: { type: 'string', description: 'ask_them: one or two words for what the goal is about, in the same language as message ("visa"). Leave it out if no short name fits.' },
+                        topic: { type: 'string', description: 'ask_them and reached: one or two words for what the goal is about, in the same language as message ("visa"). Leave it out if no short name fits.' },
                         ask: { type: 'string', enum: ['unsure', 'date_passed'], description: 'ask_them: unsure (you cannot tell if the outcome is reached) or date_passed (the date they cared about has passed).' },
                         needs_you: { type: 'boolean', description: 'tell_them: true when you need them to do or decide something.' },
                         evidence: { type: 'string', description: 'reached: what shows the outcome is reached (the thing itself, not that something was submitted).' },
@@ -181,7 +182,8 @@ function readResult(args: Record<string, unknown>, kind: DueRun['kind']): { ok: 
         if (kind !== 'goal') return { ok: false, error: 'Only a goal reaches an outcome. Use tell_them or nothing_new.' };
         const evidence = clean(args.evidence, 1000);
         if (!message || !evidence) return { ok: false, error: 'A goal that reached its outcome says so in message and shows the evidence in evidence (the thing itself: a submitted application is not an issued visa). Call finish_check again.' };
-        return { ok: true, result: { kind: 'reached', message, ...headlineOf(args), evidence, progress: progressOf(args, kind) } };
+        const topic = clean(args.topic, TOPIC_MAX);
+        return { ok: true, result: { kind: 'reached', message, ...headlineOf(args), ...(topic ? { topic } : {}), evidence, progress: progressOf(args, kind) } };
     }
     if (result === 'ask_them') {
         if (kind !== 'goal') return { ok: false, error: 'Only a goal asks its person this. Use tell_them or nothing_new.' };

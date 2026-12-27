@@ -632,7 +632,7 @@ export class BotApiService {
             if (refusal.isSessionExpired || response.status === 401) {
                 const authError = new Error(
                     sessionToken
-                        ? "Your session has expired. Please re-authenticate to continue managing bots."
+                        ? "Your session has expired. Please re-authenticate to continue managing Bricks."
                         : "Authentication failed. Please ensure you are logged in."
                 ) as AuthError;
                 authError.isAuthError = true;
@@ -663,6 +663,59 @@ export class BotApiService {
         this.timeZoneKept = false;
         this.timeZoneTries = 0;
         this.timeZoneSending = false;
+        // The language is kept for the same Orbit and account as the time zone, and is sent again to the next one
+        this.languageKept = null;
+        this.languageTries = 0;
+        this.languageSending = false;
+        this.languageSendFailed = false;
+    }
+
+    /** The language Orbit is known to hold, the one the game is in now and how often it has been sent. */
+    private languageKept: string | null = null;
+    private languageWanted: string | null = null;
+    private languageTries = 0;
+    private languageSending = false;
+    /** A send failed: it may still reach Orbit after a later one, so the next one Orbit takes is sent once more. */
+    private languageSendFailed = false;
+
+    /**
+     * Tells Orbit the language this player's game is in (preference `language`), so what Orbit writes for them where the
+     * game cannot (the Home page on a Brick's computer, SB-145) is in it. Sent once for a language and again when the
+     * player changes it, three tries at most for each change, and never loudly: without it that page stays in English.
+     */
+    async keepLanguage(language: string | undefined): Promise<void> {
+        if (!language || !this.adminUrl || !this.accessToken) return;
+        // A change the player makes starts the three tries again; being asked for the same language does not
+        if (language !== this.languageWanted) {
+            this.languageWanted = language;
+            this.languageTries = 0;
+        }
+        // One send at a time: a change made meanwhile goes out when this one has answered
+        if (this.languageSending || language === this.languageKept || this.languageTries >= 3) return;
+        // A reply can be lost after Orbit stored the language, so what it holds is not known until it says it took one
+        this.languageKept = null;
+        const generation = this.timeZoneGeneration;
+        this.languageSending = true;
+        this.languageTries++;
+        try {
+            await this.withDeadline("Orbit did not answer in time", BRICK_WRITE_TIMEOUT_MS, (signal) =>
+                this.fetch("/api/me/preferences", {
+                    method: "PUT",
+                    body: JSON.stringify({ key: "language", value: language }),
+                    signal,
+                })
+            );
+            if (this.timeZoneGeneration === generation) {
+                if (!this.languageSendFailed) this.languageKept = language;
+                this.languageSendFailed = false;
+            }
+        } catch {
+            // Not kept this time
+            if (this.timeZoneGeneration === generation) this.languageSendFailed = true;
+        }
+        if (this.timeZoneGeneration !== generation) return;
+        this.languageSending = false;
+        if (this.languageWanted !== language) await this.keepLanguage(this.languageWanted ?? undefined);
     }
 
     /**
@@ -1327,15 +1380,50 @@ export class BotApiService {
      */
     async getLiveView(): Promise<unknown> {
         if (!this.adminUrl) return null;
+        const stop = new AbortController();
         let timer: ReturnType<typeof setTimeout> | undefined;
+        // Raced as well as aborted: a sign-in renewed on the way does not listen for the abort
         const late = new Promise<null>((resolve) => {
-            timer = setTimeout(() => resolve(null), DM_STATUS_TIMEOUT_MS);
+            timer = setTimeout(() => {
+                stop.abort();
+                resolve(null);
+            }, DM_STATUS_TIMEOUT_MS);
         });
         const asking = (async () => {
             try {
-                return (await (await this.fetch("/api/live")).json()) as unknown;
+                return (await (await this.fetch("/api/live", { signal: stop.signal })).json()) as unknown;
             } catch {
                 return null;
+            }
+        })();
+        return Promise.race([asking, late]).finally(() => {
+            clearTimeout(timer);
+        });
+    }
+
+    /**
+     * What Orbit lets this person see of a room, for the card of a room link sent in chat: asked with their sign-in, or
+     * as a guest without one. Undefined when there is no Orbit, no answer in time or any error.
+     */
+    async getRoomCard(path: string): Promise<unknown> {
+        if (!this.adminUrl) return undefined;
+        const endpoint = `/api/room-card?path=${encodeURIComponent(path)}`;
+        const stop = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<undefined>((resolve) => {
+            timer = setTimeout(() => {
+                stop.abort();
+                resolve(undefined);
+            }, DM_STATUS_TIMEOUT_MS);
+        });
+        const asking = (async () => {
+            try {
+                const response = this.accessToken
+                    ? await this.fetch(endpoint, { signal: stop.signal })
+                    : await fetch(`${this.adminUrl}${endpoint}`, { signal: stop.signal });
+                return response.ok ? ((await response.json()) as unknown) : undefined;
+            } catch {
+                return undefined;
             }
         })();
         return Promise.race([asking, late]).finally(() => {
@@ -1348,6 +1436,11 @@ export class BotApiService {
      * passport shows to their friends (#1585). Null when they have no profile; undefined when signed out, on no answer
      * in time, or on any error, so a copy already shown stays as it is.
      */
+    /** Whether the player has signed in (what a guest may ask Orbit is less). */
+    get signedIn(): boolean {
+        return this.accessToken !== null;
+    }
+
     /** Orbit's address (an origin), to tell its profile cards from any other page. */
     get adminOrigin(): string | null {
         return this.adminUrl;
@@ -1490,6 +1583,21 @@ export class BotApiService {
      */
     async makeMyBrick(brick: { name: string; characterTextureId?: string; requestKey?: string }): Promise<unknown> {
         return await this.brickWrite("/api/bricks", { method: "POST", body: JSON.stringify(brick) });
+    }
+
+    /** The jobs the person's Bricks have open with each other (game #2277). Answers with `{ cards }`. */
+    async getMyBrickWork(): Promise<unknown> {
+        return await this.brickWrite("/api/bricks/work-cards", {});
+    }
+
+    /** One job, open or ended: `{ record }`. Throws with `status` 404 when there is none to show. */
+    async getBrickWorkRecord(workId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/work-cards/${encodeURIComponent(workId)}`, {});
+    }
+
+    /** Stop on a job. Answers with `{ status }`, how the job stands now. */
+    async stopBrickWork(workId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/work-cards/${encodeURIComponent(workId)}/stop`, { method: "POST" });
     }
 
     /**
@@ -2373,7 +2481,7 @@ export class BotApiService {
             // With a deadline over the request and the body, like Orbit's visit calls: the Brick page's buttons wait for this,
             // so a bot server that never answers must not leave them disabled
             const answer = await this.withDeadline<{ present?: unknown; reason?: unknown } | null>(
-                "The bot server did not answer in time",
+                "The Brick server did not answer in time",
                 BRICK_WRITE_TIMEOUT_MS,
                 async (signal) => {
                     const response = await this.fetchBotServer("/api/bricks/visit/sync", {
@@ -2763,7 +2871,7 @@ export class BotApiService {
             if (isSessionExpired || response.status === 401) {
                 const authError = new Error(
                     sessionToken
-                        ? "Your session has expired. Please re-authenticate to continue managing bots."
+                        ? "Your session has expired. Please re-authenticate to continue managing Bricks."
                         : "Authentication failed. Please ensure you are logged in."
                 ) as AuthError;
                 authError.isAuthError = true;
