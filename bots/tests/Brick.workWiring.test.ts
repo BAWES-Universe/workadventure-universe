@@ -170,6 +170,7 @@ describe('what a request may be made from', () => {
         });
         const who = { matrixUserId: '@fig:test', uuid: 'owner-uuid', name: 'Fig', isGuest: false, ...person };
         (dm as any).queues ??= new Map();
+        (dm as any).waiting ??= new Map();
         const reply = await (dm as any).replyNow('mock', who, text, [], { roomId: '!owner:test', eventId: '$asked', ...hooks });
         return { seen, reply, dm, conversationMemory };
     }
@@ -280,6 +281,33 @@ describe('what a request may be made from', () => {
         finish();
         await kept;
         expect(conversationMemory.getMemory('mock', -1)!.relationship.keptWork).toEqual(['job-1']);
+    });
+
+    it('does not batch words typed after it into an answer that was in line before it', async () => {
+        const { dm } = await replyNow('Ask Build Brick to review the page');
+        (dm as any).queues = new Map([['mock|@fig:test', new Promise<void>(() => {})]]);
+        (dm as any).waiting = new Map([['mock|@fig:test', { texts: ['and the footer'] }]]);
+        void dm.keepSaid('mock', '@fig:test', 'owner-uuid', 'Build Brick: the page is fine.', { work: 'job-1', unless: () => false });
+        expect((dm as any).waiting.has('mock|@fig:test')).toBe(false);
+    });
+
+    it.each([
+        ['a chat that just opened', false],
+        ['a chat already under way', true],
+    ])('keeps what was handed over when memories meet in %s', (_case, talking) => {
+        const memory = persistent();
+        const chat = (playerId: number, work: string) => {
+            memory.addMessage('mock', playerId, `line ${work}`, 'bot');
+            memory.setUserUuid('mock', playerId, 'owner-uuid', true);
+            memory.getMemory('mock', playerId)!.relationship.keptWork = [work];
+        };
+        chat(1, 'job-1');
+        if (talking) {
+            memory.addMessage('mock', 2, 'hello', 'person');
+            memory.getMemory('mock', 2)!.relationship.keptWork = ['job-2'];
+        }
+        memory.setUserUuid('mock', 2, 'owner-uuid', true);
+        expect(memory.getMemory('mock', 2)!.relationship.keptWork!.sort()).toEqual(talking ? ['job-1', 'job-2'] : ['job-1']);
     });
 
     it('saves before it says it is kept, and says it is not when Orbit did not take it', async () => {

@@ -9,7 +9,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { ConversationMemory, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo } from './ConversationMemory';
+import { ConversationMemory, KEPT_WORK_MAX, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
 import type { ItemForgetNotice, MemoryForgetNotice } from './ForgetNotice';
@@ -772,6 +772,7 @@ export class PersistentMemory extends ConversationMemory {
             // Lines from every chat of this person (and the snapshot), so none is lost when they have several
             for (const source of [snapshot, ...others]) {
                 if (!source || source === base) continue;
+                PersistentMemory.keepAllWork(loadedMemory, source);
                 loadedMemory.conversationHistory = PersistentMemory.mergeHistories(
                     loadedMemory.conversationHistory,
                     source.conversationHistory ?? [],
@@ -814,6 +815,9 @@ export class PersistentMemory extends ConversationMemory {
                 console.log(`[PM-TRACE] before restore: liveLen=${livePM.length} liveUrls=[${livePM.map(p => p.url.substring(0, 60)).join(', ')}] snapLen=${snapPM.length} snapUrls=[${snapPM.map(p => p.url.substring(0, 60)).join(', ')}] histLen=${existingOrNew?.conversationHistory?.length ?? 0} existingUuid=${existingOrNew?.userUuid ?? 'none'}`);
             }
             if (existingOrNew) {
+                // Whichever side wins below, a request already handed over stays known
+                PersistentMemory.keepAllWork(loadedMemory, existingOrNew);
+                PersistentMemory.keepAllWork(existingOrNew, loadedMemory);
                 // Merge: keep current memory but restore loaded data (preserve any new messages)
                 // Only restore if existing memory is empty (just joined, no conversation yet)
                 const existingIsNew = existingOrNew.conversationHistory.length === 0;
@@ -1430,6 +1434,14 @@ export class PersistentMemory extends ConversationMemory {
             if (owner === userUuid) others.push(memory);
         }
         return others;
+    }
+
+    /** Adds to `into` the requests `from` remembers as handed over, so a merge never adds an outcome twice. */
+    private static keepAllWork(into: BotPlayerMemory, from: BotPlayerMemory): void {
+        const theirs = from.relationship.keptWork;
+        if (!theirs?.length) return;
+        const mine = into.relationship.keptWork ?? [];
+        into.relationship = { ...into.relationship, keptWork: [...new Set([...theirs, ...mine])].slice(-KEPT_WORK_MAX) };
     }
 
     /**

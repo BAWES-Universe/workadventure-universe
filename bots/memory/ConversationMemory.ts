@@ -87,6 +87,9 @@ export interface PersonalInfo {
     drawnFrom?: Record<string, number>;
 }
 
+/** How many requests to another Brick a chat's memory remembers it has written down: far more than can be open at once. */
+export const KEPT_WORK_MAX = 100;
+
 export interface RelationshipContext {
     firstMet: number;           // Timestamp of first conversation
     lastMet: number;            // Timestamp of last conversation

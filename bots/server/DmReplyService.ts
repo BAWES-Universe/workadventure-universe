@@ -17,7 +17,7 @@ import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionPar
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
-import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
+import { KEPT_WORK_MAX, type ConversationMessage, type PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
 import { ReplySteps, type StepsField } from '../ai/ToolSteps';
 import type { ReplyLimitReached } from '../ai/types';
@@ -93,8 +93,6 @@ export const brickMadeText = (name: string, id?: string, made = true): string =>
         : `You already have ${name}, so I didn't make another. ${open}, or find it in Chats any time.`;
 };
 export const BRICK_NOT_MADE_TEXT = "I couldn't make it just now. Ask me again in a moment.";
-/** How many requests to another Brick a chat's memory remembers it has written down: far more than can be open at once. */
-const KEPT_WORK_MAX = 100;
 /** A direct message after this long counts as a new conversation, like walking up to the bot again. */
 /** How much of a line the system wrote in the person's turn (an approved action's answer) the history keeps. */
 const NOTE_HISTORY_MAX = 1500;
@@ -1074,6 +1072,8 @@ export class DmReplyService extends BaseBehavior {
      */
     async keepSaid(botId: string, matrixUserId: string, userId: string, words: string, line: { work: string; unless: () => boolean }): Promise<void> {
         const key = `${botId}|${matrixUserId}`;
+        // What is typed from now on answers this too, so it is never batched into an answer that was in line before it
+        this.waiting.delete(key);
         const written = (this.queues.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => this.writeSaid(botId, matrixUserId, userId, words, line));
         this.queues.set(key, written);
         void written.finally(() => {
