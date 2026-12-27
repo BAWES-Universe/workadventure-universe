@@ -43,6 +43,7 @@ export { default as IconForbid } from "~icons/tabler/forbid";
 export { default as IconMoreVertical } from "~icons/tabler/dots-vertical";
 export { default as IconDots } from "~icons/tabler/dots";
 export { default as IconShield } from "~icons/tabler/shield";
+export { default as IconShieldExclamation } from "~icons/tabler/shield-exclamation";
 export { default as IconUser } from "~icons/tabler/user";
 export { default as IconCheckList } from "~icons/tabler/list-check";
 export { default as IconUsers } from "~icons/tabler/users";
