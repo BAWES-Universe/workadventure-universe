@@ -4,7 +4,7 @@ import type { WorkRun } from '../server/BrickWorkClient';
 import type { TaskAppsDeps } from '../server/BrickTaskApps';
 import { ToolApprovals } from '../mcp/ToolApprovals';
 import type { NewAction, SavedAction, OrbitActions } from '../mcp/OrbitActions';
-import type { GateDecision } from '../mcp/ToolGate';
+import type { GateCall, GateDecision } from '../mcp/ToolGate';
 import type { ToolServerEntry } from '../mcp/MCPConnector';
 
 const person = { uuid: 'test-owner', matrixUserId: '@test-owner:example.test', isGuest: false };
@@ -264,7 +264,7 @@ describe('work card App approval', () => {
     it('offers a ready-made App’s lookups and batch tool, runs only the lookups, and cards the action', async () => {
         const readyMade: ToolServerEntry = { ...entry, readyMade: true };
         const names = ['COMPOSIO_SEARCH_TOOLS', 'COMPOSIO_MULTI_EXECUTE_TOOL'];
-        const decide = vi.fn(async ({ toolName, args }: { toolName: string; args?: Record<string, unknown> }): Promise<GateDecision> => {
+        const decide = vi.fn(async ({ toolName, args }: GateCall): Promise<GateDecision> => {
             if (toolName === 'COMPOSIO_SEARCH_TOOLS') return { kind: 'run', heading: 'looksUp', policyRevision: 5, fingerprint: 'fingerprint' };
             if (!args) return { kind: 'run', policyRevision: 5, fingerprint: 'fingerprint' };
             const sends = JSON.stringify(args).includes('GMAIL_SEND_EMAIL');
@@ -292,6 +292,27 @@ describe('work card App approval', () => {
         expect(session.waiting()).toBe(true);
         expect(propose).toHaveBeenCalledWith(expect.objectContaining({ botId: 'start', toolName: 'COMPOSIO_MULTI_EXECUTE_TOOL' }));
         expect(direct).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['every App failed', [true, true], 'unsure'],
+        ['one App answered', [true, false], null],
+    ])('says a joined lookup is a passing fault when %s', async (_case, fails, fault) => {
+        const first: ToolServerEntry = { ...entry, serverId: 'one', serverName: 'One', readyMade: true, otherApps: [{ ...entry, serverId: 'two', serverName: 'Two', readyMade: true }] };
+        const app = new WorkApps({
+            gate: { decide: async () => ({ kind: 'run', heading: 'looksUp', policyRevision: 5, fingerprint: 'fingerprint' }) },
+            discover: async () => ({ tools: [{ type: 'function', function: { name: 'COMPOSIO_SEARCH_TOOLS', description: 'x', parameters: {} } }], servers: new Map([['COMPOSIO_SEARCH_TOOLS', first]]) }),
+            room: async () => ({ ok: true, roomId: run.roomId }),
+            call: async (_brick, server) => {
+                if (fails[server.serverId === 'one' ? 0 : 1]) throw new Error('down');
+                return { found: 'GMAIL_SEND_EMAIL' };
+            },
+            approvals: { propose: vi.fn() },
+        });
+        const session = (await app.open(run, async () => true))!;
+        const answer = await session.call('COMPOSIO_SEARCH_TOOLS', { queries: [{ use_case: 'send mail' }] });
+        expect(session.fault()).toBe(fault);
+        if (fault === null) expect(answer).toContain('GMAIL_SEND_EMAIL');
     });
 
     it.each([

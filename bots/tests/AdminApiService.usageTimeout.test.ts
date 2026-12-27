@@ -26,6 +26,17 @@ describe('the report of what a model call used', () => {
         expect(options.timeout).toBeGreaterThan(0);
     });
 
+    it.each([
+        ['a gateway page', '<html>gateway</html>', false],
+        ['an empty answer', '', false],
+        ['another service’s JSON', { ok: true }, false],
+        ['Orbit’s own word', { status: 'tracked' }, true],
+    ])('is counted only when Orbit says so: %s', async (_case, data, counted) => {
+        post.mockResolvedValue({ status: 200, data });
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await expect(new AdminApiService('http://orbit.test', 'admin-token').trackAIUsage({ botId: 'brick-1', providerId: 'deepseek-flash' })).resolves.toBe(counted);
+    });
+
     it('does not throw when the time runs out', async () => {
         post.mockRejectedValue(Object.assign(new Error('timeout of 10000ms exceeded'), { code: 'ECONNABORTED' }));
         await expect(new AdminApiService('http://orbit.test', 'admin-token').trackAIUsage({ botId: 'brick-1', providerId: 'deepseek-flash' })).resolves.toBe(false);

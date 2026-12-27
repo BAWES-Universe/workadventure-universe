@@ -66,7 +66,7 @@ function world(round: Round = reply) {
         state.waiting = true;
         return '{"waiting_for_ok":true}';
     });
-    const open = vi.fn(async () => ({ definitions: [], has: (n: string) => n === 'open_pr', call, waiting: () => state.waiting, fault: () => state.appFault }));
+    const open = vi.fn(async () => ({ definitions: [], has: (n: string): boolean => n === 'open_pr', call, waiting: () => state.waiting, fault: () => state.appFault }));
     const say = vi.fn(async (_from: string, _person: string, _text: string, _txn: string, _extra: { room: string; work: string }) => ({
         ok: true as const,
         eventId: '$result',
@@ -82,7 +82,8 @@ function world(round: Round = reply) {
         }
     });
     const fault = vi.fn();
-    const keep = vi.fn(async () => undefined);
+    const keep = vi.fn(async (..._kept: unknown[]) => undefined);
+    const forgot = { happened: false, done: vi.fn() };
     const brick = vi.fn(async (id: string) =>
         id === 'build' ? { name: 'Build', instructions: 'Review one page.', providerId: 'build-key', deleted: false } : null
     );
@@ -94,6 +95,7 @@ function world(round: Round = reply) {
         fault,
         describeEnd: ({ status, reason, effects }) => [status, reason, ...effects].join(' '),
         keep,
+        forgets: () => ({ happened: () => forgot.happened, done: forgot.done }),
         task: async (input) => ((await input.permit(route)) ? task(input) : { ended: 'not_permitted' }),
     });
     const all = (op: string) => commands.filter((c) => c.op === op);
@@ -102,7 +104,7 @@ function world(round: Round = reply) {
         await runner.idle();
         if (thrown.length) throw thrown[0];
     };
-    return { runner, go, command, commands, all, state, say, keep, task, call, open, fault, brick };
+    return { runner, go, command, commands, all, state, say, keep, task, call, open, fault, brick, forgot };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -280,13 +282,14 @@ it('redelivers with one Matrix transaction in the starting DM only, checking the
     await w.go();
     expect(w.say.mock.calls).toEqual(Array(2).fill(['mock', '@fig:test', 'Avocado', 'brick-work:work-fig', { room: '!owner:test', work: 'work-fig' }]));
     expect(w.all('delivered')).toEqual([{ op: 'delivered', id: peer.id, claim: 'notice', eventId: '$result' }]);
-    // Kept once, under the asking Brick and the owner, after Orbit has the receipt
-    expect(w.keep.mock.calls).toEqual([['mock', '@fig:test', 'fig', 'Avocado']]);
+    // Kept under the asking Brick and the owner, named by its request so it is kept once
+    expect(w.keep.mock.calls[0].slice(0, 4)).toEqual(['mock', '@fig:test', 'fig', 'Avocado']);
+    expect(w.keep.mock.calls[0][4]).toMatchObject({ work: peer.id });
     w.state.live = false;
     await w.go();
     expect(w.say).toHaveBeenCalledTimes(2);
 });
-it('does not remember an answer Orbit has not taken the receipt for', async () => {
+it('has the answer kept before Orbit takes the receipt, so a worker that stops in between still owes neither', async () => {
     const w = world();
     w.state.run = null;
     w.state.notice = sent;
@@ -295,7 +298,19 @@ it('does not remember an answer Orbit has not taken the receipt for', async () =
     await w.go();
     expect(w.say).toHaveBeenCalledOnce();
     expect(w.all('delivered')).toHaveLength(1);
-    expect(w.keep).not.toHaveBeenCalled();
+    expect(w.keep).toHaveBeenCalledOnce();
+    const receipt = w.command.mock.invocationCallOrder[w.command.mock.calls.findIndex(([input]) => input.op === 'delivered')];
+    expect(w.keep.mock.invocationCallOrder[0]).toBeLessThan(receipt);
+    expect(w.forgot.done).toHaveBeenCalledOnce();
+});
+it('sends no receipt for an answer it could not keep, so it is offered again', async () => {
+    const w = world();
+    w.state.run = null;
+    w.state.notice = sent;
+    w.keep.mockRejectedValueOnce(new Error('down'));
+    await w.go();
+    expect(w.all('delivered')).toEqual([]);
+    expect(w.forgot.done).toHaveBeenCalledOnce();
 });
 it('calls off what runs for a chat the owner cleared, and no other chat’s', async () => {
     const held = pending<never>();
@@ -387,6 +402,7 @@ it('does not infer provenance if a worker offers no serving route', async () => 
         apps: { open: async () => null },
         say: vi.fn(),
         keep: vi.fn(),
+        forgets: () => ({ happened: () => false, done: vi.fn() }),
         describeEnd: vi.fn(),
         fault,
     });
@@ -419,6 +435,7 @@ it('uses the already authorized alternate when the platform resolved it', async 
         apps: { open: async () => null },
         say: vi.fn(),
         keep: vi.fn(),
+        forgets: () => ({ happened: () => false, done: vi.fn() }),
         describeEnd: vi.fn(),
         fault: vi.fn(),
         task: async (input) => {
@@ -506,7 +523,7 @@ it('goes on after a ready-made App lookup, so the model can ask for the step it 
         expect(await input.runTool('COMPOSIO_SEARCH_TOOLS', {})).toBe('{"tools":[]}');
         return reply(input);
     });
-    w.open.mockResolvedValueOnce({ definitions: [], has: (n: string) => n === 'COMPOSIO_SEARCH_TOOLS', call: async () => '{"tools":[]}', waiting: () => false, fault: () => null });
+    w.open.mockResolvedValueOnce({ definitions: [], has: () => true, call: vi.fn(async () => '{"tools":[]}'), waiting: () => false, fault: () => null });
     await w.go();
     expect(w.all('end')).toEqual([]);
     expect(w.all('finish')).toHaveLength(1);

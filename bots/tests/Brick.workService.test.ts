@@ -39,7 +39,7 @@ function service(counted = true) {
     const { runner } = createBrickWorkService(
         'https://orbit.test',
         ai,
-        { getBotConfig: async () => ({ botId: 'build', name: 'Build', brick: {}, aiProviderRef: 'build-route' }) as never, keepSaid: vi.fn() },
+        { getBotConfig: async () => ({ botId: 'build', name: 'Build', brick: {}, aiProviderRef: 'build-route' }) as never, keepSaid: vi.fn(), watchForgets: () => ({ happened: () => false, done: vi.fn() }) },
         { roomToSpeakIn: vi.fn(), speakInDirectChat: vi.fn(), onChatCleared: (listener) => void (chatCleared = listener) },
         {} as never
     );

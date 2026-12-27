@@ -15,7 +15,7 @@ import * as Sentry from '@sentry/node';
 export function createBrickWorkService(
     adminApiUrl: string,
     ai: Pick<AIService, 'runBrickTask' | 'appToolsOf' | 'gate' | 'runApprovedTool'>,
-    dm: Pick<DmReplyService, 'getBotConfig' | 'keepSaid'>,
+    dm: Pick<DmReplyService, 'getBotConfig' | 'keepSaid' | 'watchForgets'>,
     bridge: Pick<MatrixDmBridge, 'roomToSpeakIn' | 'speakInDirectChat' | 'onChatCleared'>,
     approvals: TaskAppsDeps['approvals'],
     describeEnd: WorkDeps['describeEnd'] = describeWorkEnd
@@ -49,7 +49,8 @@ export function createBrickWorkService(
         }),
         describeEnd,
         say: (from, owner, text, txn, extra) => bridge.speakInDirectChat(from, owner, text, txn, extra),
-        keep: (from, owner, userId, text) => dm.keepSaid(from, owner, userId, text),
+        keep: (from, owner, userId, text, line) => dm.keepSaid(from, owner, userId, text, line),
+        forgets: (from, userId) => dm.watchForgets(from, userId),
         fault: (reason) => {
             // Orbit out of reach is met on every poll until it is back: once every ten minutes is enough to see it
             if (reason === 'unavailable') {

@@ -33,6 +33,7 @@ import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
+import { workSentText } from './BrickWorkMessages';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
@@ -982,6 +983,8 @@ export class DmReplyService extends BaseBehavior {
         // A note sent to the Universe team with no words around it: the fixed line, so the chat still shows what was sent and Take it back under it
         const reports = bricks.filter((note): note is ReportSentNote => note.kind === 'report');
         if (!replyText.trim() && reports.length > 0) replyText = reportSentText(reports);
+        // A request to another Brick with no words around it: the fixed line, so the chat shows the job card and not a failure
+        if (!replyText.trim() && work) replyText = workSentText(text);
         // A reply that names a computer job but has no words of its own (the model made only a card or a file) says so in one fixed sentence: the job is confirmed to Orbit only once the person
         // received an event that tells them of it, so there is always one
         // Every job this reply names has its fixed status line APPENDED to the reply's own words, built from what Orbit really said of it (started, waiting and not started yet, still going, done,
@@ -1056,15 +1059,28 @@ export class DmReplyService extends BaseBehavior {
         };
     }
 
-    /** What a Brick said by itself about a request it passed to another Brick (game #2277): kept like any answer of this chat. */
-    async keepSaid(botId: string, matrixUserId: string, userId: string, words: string): Promise<void> {
+    /** Whether a Forget reaches this person's memory with this Brick from now until `done` is called. */
+    watchForgets(botId: string, userId: string): { happened: () => boolean; done: () => void } {
+        const memory = this.conversationMemory as unknown as { watchForgets?: (b: string, u: string) => { happened: () => boolean; done: () => void } };
+        return memory?.watchForgets?.(botId, userId) ?? { happened: () => false, done: () => undefined };
+    }
+
+    /**
+     * What a Brick said by itself about a request it passed to another Brick (game #2277): kept like any answer of this chat, once for
+     * each request, and not at all when the person was forgotten while it was on its way.
+     */
+    async keepSaid(botId: string, matrixUserId: string, userId: string, words: string, line: { work: string; unless: () => boolean }): Promise<void> {
         const memory = this.conversationMemory;
         if (!memory) return;
         const playerId = this.playerIdFor(matrixUserId);
         await this.ensureMemoriesLoaded(botId);
         const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
         withUuid.setUserUuid?.(botId, playerId, userId, true);
+        // Asked after the last wait: nothing below gives a Forget a turn
+        if (line.unless() || memory.getMemory(botId, playerId)?.conversationHistory.some((kept) => kept.work === line.work)) return;
         memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
+        const history = memory.getMemory(botId, playerId)?.conversationHistory;
+        if (history?.length) history[history.length - 1].work = line.work;
         // A first message creates the memory after the uuid was set, so it is named again
         if (memory.getMemory(botId, playerId)?.userUuid !== userId) withUuid.setUserUuid?.(botId, playerId, userId, true);
     }

@@ -111,7 +111,11 @@ net.Socket.prototype.connect = function (...args) {
           modelRuns = 0;
         const kept = [];
         const dm = {
-          keepSaid: async (...said) => void kept.push(said),
+          // As the real one: once for each request, however often the outcome is offered
+          keepSaid: async (from, owner, userId, text, line) => {
+            if (!line.unless() && !kept.some((k) => k[4] === line.work)) kept.push([from, owner, userId, text, line.work]);
+          },
+          watchForgets: () => ({ happened: () => false, done: () => {} }),
           getBotConfig: async (id) => {
             const row = await prisma.bot.findUniqueOrThrow({ where: { id } });
             return { ...row, brick: { deleted: !!row.deletedAt } };
@@ -248,8 +252,8 @@ net.Socket.prototype.connect = function (...args) {
         assert.deepEqual(destinations[0], destinations[1]);
         assert.equal(messages.size, 1);
         assert.deepEqual(messages.get('brick-work:' + id), { from: fromId, owner: matrixUserId, room: roomId, work: id, text: files[0].text });
-        // Kept in the asking Brick's memory of that chat once, after the receipt
-        assert.deepEqual(kept, [[fromId, matrixUserId, userId, files[0].text]]);
+        // Kept in the asking Brick's memory of that chat once, under its request
+        assert.deepEqual(kept, [[fromId, matrixUserId, userId, files[0].text, id]]);
         assert.equal((await row()).deliveredEventId, '$answer');
         assert.equal((await start()).status, 'answered');
         await runner.tick();

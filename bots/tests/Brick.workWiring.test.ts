@@ -29,6 +29,7 @@ vi.mock('../mcp/MCPConnector', () => ({
 }));
 
 import { describeWorkEnd } from '../server/BrickWorkMessages';
+import { PersistentMemory } from '../memory/PersistentMemory';
 
 async function* asks() {
     yield { content: '', done: false, toolCalls: [{ id: 'c1', name: 'brick_work_ask', arguments: JSON.stringify({ name: 'Build Brick', ask: 'review the page' }) }] };
@@ -139,10 +140,10 @@ describe('messages that wait for an answer', () => {
 });
 
 describe('what a request may be made from', () => {
-    async function replyNow(text: string, hooks: Record<string, unknown> = {}, person: Record<string, unknown> = {}) {
+    async function replyNow(text: string, hooks: Record<string, unknown> = {}, person: Record<string, unknown> = {}, words = 'Asked.', kept?: PersistentMemory) {
         const { DmReplyService } = await import('../server/DmReplyService');
         const { ConversationMemory } = await import('../memory/ConversationMemory');
-        const conversationMemory = new ConversationMemory();
+        const conversationMemory = kept ?? new ConversationMemory();
         const dm = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
         let seen: unknown;
         Object.assign(dm, {
@@ -157,7 +158,7 @@ describe('what a request may be made from', () => {
                     const memory = conversationMemory.getMemory('mock', -1)!;
                     seen = memory.workRequest;
                     memory.pendingWork = 'job-1';
-                    yield { content: 'Asked.', done: true };
+                    yield { content: words, done: true };
                 },
                 botLimitsFor: () => ({ fileTextChars: 0 }),
                 readCharsFor: () => 50_000,
@@ -209,10 +210,49 @@ describe('what a request may be made from', () => {
         expect((await replyNow('Ask Build Brick to review the page', hooks, person)).seen).toBeUndefined();
     });
 
+    it.each([
+        ['Ask Build Brick to review the page', 'Request sent. The answer will come to this chat.'],
+        ['اطلب من Build Brick مراجعة الصفحة', 'تم إرسال الطلب. ستصل الإجابة إلى هذه المحادثة.'],
+    ])('says the request went when the model wrote no words with it (%s)', async (text, line) => {
+        const { reply } = await replyNow(text, {}, {}, '');
+        expect(reply).toMatchObject({ text: line, work: 'job-1' });
+    });
+
+    const persistent = () => new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false });
+
     it('keeps what was said about the request in the history of that chat', async () => {
         const { dm, conversationMemory } = await replyNow('Ask Build Brick to review the page');
-        await dm.keepSaid('mock', '@fig:test', 'owner-uuid', 'Build Brick: the page is fine.');
-        expect(conversationMemory.getMemory('mock', -1)!.conversationHistory.at(-1)).toMatchObject({ sender: 'bot', message: 'Build Brick: the page is fine.' });
+        await dm.keepSaid('mock', '@fig:test', 'owner-uuid', 'Build Brick: the page is fine.', { work: 'job-1', unless: () => false });
+        expect(conversationMemory.getMemory('mock', -1)!.conversationHistory.at(-1)).toMatchObject({ sender: 'bot', message: 'Build Brick: the page is fine.', work: 'job-1' });
+    });
+
+    it('keeps the outcome of one request once, and each request’s own even when the words match', async () => {
+        const { dm, conversationMemory } = await replyNow('Ask Build Brick to review the page');
+        for (const work of ['job-1', 'job-1', 'job-2']) await dm.keepSaid('mock', '@fig:test', 'owner-uuid', 'Stopped.', { work, unless: () => false });
+        expect(conversationMemory.getMemory('mock', -1)!.conversationHistory.filter((line) => line.message === 'Stopped.').map((line) => line.work)).toEqual(['job-1', 'job-2']);
+    });
+
+    it.each([
+        ['the person was forgotten', (memory: PersistentMemory) => memory.forget('mock', { everyone: false, userUuids: ['owner-uuid'] })],
+        ['everyone was forgotten', (memory: PersistentMemory) => memory.forget('mock', { everyone: true, userUuids: [] })],
+        ['one thing of theirs was forgotten', (memory: PersistentMemory) => memory.forgetItems('mock', [{ id: 'f1', userUuid: 'owner-uuid', itemKey: 'fact:x', at: 1 }])],
+    ])('does not write the outcome down when %s while it was on its way', async (_case, forget) => {
+        const { dm, conversationMemory } = await replyNow('Ask Build Brick to review the page', {}, {}, 'Asked.', persistent());
+        const memory = conversationMemory as PersistentMemory;
+        const watch = dm.watchForgets('mock', 'owner-uuid');
+        forget(memory);
+        await dm.keepSaid('mock', '@fig:test', 'owner-uuid', 'Build Brick: the page is fine.', { work: 'job-1', unless: watch.happened });
+        watch.done();
+        expect((memory.getMemory('mock', -1)?.conversationHistory ?? []).some((line) => line.work === 'job-1')).toBe(false);
+    });
+
+    it('still writes it down when another person was forgotten meanwhile', async () => {
+        const { dm, conversationMemory } = await replyNow('Ask Build Brick to review the page', {}, {}, 'Asked.', persistent());
+        const watch = dm.watchForgets('mock', 'owner-uuid');
+        (conversationMemory as PersistentMemory).forget('mock', { everyone: false, userUuids: ['someone-else'] });
+        await dm.keepSaid('mock', '@fig:test', 'owner-uuid', 'Build Brick: the page is fine.', { work: 'job-1', unless: watch.happened });
+        watch.done();
+        expect(conversationMemory.getMemory('mock', -1)!.conversationHistory.at(-1)).toMatchObject({ work: 'job-1' });
     });
 });
 

@@ -558,10 +558,12 @@ const NOT_A_TASK = [
 /** "Do not publish" opens a restriction only when something to do follows it ("do not publish, only draft"); alone it is a retraction. */
 const RESTRICTION_START = TASK_START("don'?t|don’t|do\\s+not|dont|not");
 const RESTRICTION_THEN_TASK = /(?:[,;.]|\s)\s*(?:only|just|but)\s+(?!(?:wait|stop|hold|joking|kidding|forget|cancel|pause|leave\s+it)(?![\p{L}\p{N}_]))\S/iu;
+/** What may stand before the first word of a task without changing what it asks: "please do not publish" is still "do not publish". */
+const POLITE_OPENING =
+    /^(?:[\s,;:.!-]*(?:and|then|ok|okay|please|pls|plz|kindly|just|also|now|so|hey|من\s+فضلك|لو\s+سمحت|إذا\s+سمحت|اذا\s+سمحت|رجاءً|رجاء)(?![\p{L}\p{N}_]))*[\s,;:.!-]*/iu;
 /** A condition the task waits on, said first ("if I confirm, publish"): nothing starts until the owner asks again without it. */
 const CONDITION_START = new RegExp(
-    '^[\\s,;:.-]*(?:(?:and|then|ok|okay|please|kindly|also|now|so)[\\s,;:.-]+)*' +
-        '(?:if|unless|once|whenever|in\\s+case|provided|providing|assuming|as\\s+(?:soon|long)\\s+as|on\\s+condition|لو|إذا|اذا|إن|في\\s+حال|بشرط|طالما|حالما|بمجرد|لما|عندما|وقت\\s+ما)' +
+    '^(?:if|unless|once|whenever|in\\s+case|provided|providing|assuming|as\\s+(?:soon|long)\\s+as|on\\s+condition|لو|إذا|اذا|إن|في\\s+حال|بشرط|طالما|حالما|بمجرد|لما|عندما|وقت\\s+ما)' +
         '(?![\\p{L}\\p{N}_])',
     'iu'
 );
@@ -605,12 +607,13 @@ const RETRACTION_LAST_WORDS = [
 ];
 /** A time or a condition for later, anywhere: these phrases have no other meaning in a request. */
 const LATER_ANYWHERE = word(
-    'in\\s+(?:a|an|\\d+)\\s+(?:minute|hour|day|week)s?|after\\s+(?:that|lunch|work)|after\\s+(?:the|my|our)|(?:on|next|this|every)\\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day|at\\s+\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|a\\.m\\.|p\\.m\\.)|at\\s+\\d{1,2}:\\d{2}|at\\s+(?:noon|midnight)|(?:tomorrow|this|tonight|next)\\s+(?:morning|evening|afternoon|night)|only\\s+(?:after|if|when|once)|until|unless|once\\s+I|after\\s+I|wait\\s+for|hold\\s+off|بعد\\s+(?:ساعة|ساعات|يوم|اسبوع|أسبوع|شوي|قليل)|لحد\\s+ما|بس\\s+بعد'
+    'in\\s+(?:a|an|\\d+)\\s+(?:minute|hour|day|week)s?|after\\s+(?:that|lunch|work)|after\\s+(?:the|my|our)|(?:on|next|this|every)\\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day(?![\'’]s)|at\\s+\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|a\\.m\\.|p\\.m\\.)|at\\s+\\d{1,2}:\\d{2}|at\\s+(?:noon|midnight)|(?:tomorrow|this|tonight|next)\\s+(?:morning|evening|afternoon|night)(?![\'’]s)|only\\s+(?:after|if|when|once)|until|unless|once\\s+I|after\\s+I|wait\\s+for|hold\\s+off|بعد\\s+(?:ساعة|ساعات|يوم|اسبوع|أسبوع|شوي|قليل)|لحد\\s+ما|بس\\s+بعد'
 );
 /** A day or a time at the start or the end of a task ("review it tomorrow") is a later time; in the middle ("plan tomorrow's tasks") it is part of the task. */
 const LATER_EDGE_WORDS =
     'later|tomorrow|tonight|soon|eventually|someday|next\\s+(?:week|month|year|time)|لاحقا|لاحقاً|غدا|غداً|بكرة|بكره|الليلة|بعدين';
-const LATER_EDGE = [TASK_START(LATER_EDGE_WORDS), new RegExp(`(?<![\\p{L}\\p{N}_])(?:${LATER_EDGE_WORDS})\\W*$`, 'iu')];
+// A possessive names which thing is meant ("this morning's notes", "tomorrow's agenda"), not when to start
+const LATER_EDGE = [TASK_START(LATER_EDGE_WORDS, "(?![\'’]s)"), new RegExp(`(?<![\\p{L}\\p{N}_])(?:${LATER_EDGE_WORDS})\\W*$`, 'iu')];
 /**
  * A time named as the last words ("review it Monday", "do it this weekend"). Not after "from", "since" and the like, where it says which thing
  * is meant ("the notes from Monday"). A deadline ("before Friday", "by end of day") is not listed: work on it starts now.
@@ -663,13 +666,14 @@ function ownerTask(instruction: string, name: string): string {
         task = asked(text.slice(name.length), false, /^\s*[:：]\s*([\s\S]+)$/u);
     }
     if (task === unclear) return unclear;
-    // The task itself must not be a refusal, a question, a status or a later time.
-    if (NOT_A_TASK.some((re) => re.test(task)) || LATER_ANYWHERE.test(task) || LATER_EDGE.some((re) => re.test(task))) return unclear;
+    // The task itself must not be a refusal, a question, a status or a later time. What it opens with is read past any "please".
+    const opening = task.replace(POLITE_OPENING, '');
+    if (NOT_A_TASK.some((re) => re.test(opening)) || LATER_ANYWHERE.test(task) || LATER_EDGE.some((re) => re.test(opening))) return unclear;
     if (LATER_LAST_WORDS.some((re) => re.test(task)) || RETRACTION_LAST_WORDS.some((re) => re.test(task))) return unclear;
-    if (RESTRICTION_START.test(task) && !RESTRICTION_THEN_TASK.test(task)) return unclear;
+    if (RESTRICTION_START.test(opening) && !RESTRICTION_THEN_TASK.test(opening)) return unclear;
     if (RETRACTION.test(task) || RETRACTION_END.test(task)) return unclear;
-    if (CONDITION_START.test(task) || OWNER_CONDITION_LAST.test(task)) return unclear;
-    if (task.split(/\s+/u).length <= 6 && STATUS_REQUEST.some((re) => re.test(task))) return unclear;
+    if (CONDITION_START.test(opening) || OWNER_CONDITION_LAST.test(task)) return unclear;
+    if (opening.split(/\s+/u).length <= 6 && STATUS_REQUEST.some((re) => re.test(opening))) return unclear;
     return task;
 }
 

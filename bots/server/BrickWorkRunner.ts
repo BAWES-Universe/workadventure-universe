@@ -31,7 +31,9 @@ export type WorkDeps = {
         extra: { room: string; work: string }
     ) => Promise<{ ok: true; eventId: string } | { ok: false; reason: string }>;
     /** What was said goes into the asking Brick's memory of this chat, so a follow-up question finds it there. */
-    keep: (from: string, matrixUserId: string, userId: string, text: string) => Promise<void>;
+    keep: (from: string, matrixUserId: string, userId: string, text: string, line: { work: string; unless: () => boolean }) => Promise<void>;
+    /** Watches for a Forget of this person from now on: the outcome is written down only after the chat has been waited on. */
+    forgets: (from: string, userId: string) => { happened: () => boolean; done: () => void };
     fault: (reason: EndReason | 'unavailable' | 'delivery' | 'missing_route') => void;
 };
 /** How many times Orbit hands one job out before it gives up on it (its MAX_TRIES). */
@@ -149,14 +151,21 @@ export class BrickWorkRunner {
         const n = result.notice;
         if (n.id !== id || n.claim !== claim || n.fromId !== held.fromId || n.roomId !== held.roomId || n.matrixUserId !== held.matrixUserId) return;
         const message = hideSecrets(n.status === 'answered' && n.answer ? n.answer : this.deps.describeEnd(n));
-        const spoken = await this.deps.say(n.fromId, n.matrixUserId, message, 'brick-work:' + id, { room: n.roomId, work: id });
-        if (!('eventId' in spoken)) {
-            // That chat is gone for good: said to Orbit, or the same outcome would be offered to it on every poll
-            if (spoken.reason === 'origin_gone' || spoken.reason === 'refused') return this.cleared(n.fromId, n.roomId);
-            return this.deps.fault('delivery');
+        const forgets = this.deps.forgets(n.fromId, n.userId);
+        try {
+            const spoken = await this.deps.say(n.fromId, n.matrixUserId, message, 'brick-work:' + id, { room: n.roomId, work: id });
+            if (!('eventId' in spoken)) {
+                // That chat is gone for good: said to Orbit, or the same outcome would be offered to it on every poll
+                if (spoken.reason === 'origin_gone' || spoken.reason === 'refused') return this.cleared(n.fromId, n.roomId);
+                return this.deps.fault('delivery');
+            }
+            // Kept BEFORE Orbit takes the receipt: a worker that stops in between is offered the same message again (the chat takes it
+            // once), and it is remembered once under its request
+            await this.deps.keep(n.fromId, n.matrixUserId, n.userId, message, { work: id, unless: forgets.happened });
+            await this.deps.api.command({ op: 'delivered', id, claim, eventId: spoken.eventId });
+        } finally {
+            forgets.done();
         }
-        // Kept only once Orbit has the receipt: until then the same message is offered again, and it is remembered once
-        if ((await this.deps.api.command({ op: 'delivered', id, claim, eventId: spoken.eventId })).ok) await this.deps.keep(n.fromId, n.matrixUserId, n.userId, message);
     }
 
     private async execute(run: WorkRun, signal: AbortSignal) {

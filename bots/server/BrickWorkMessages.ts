@@ -62,3 +62,7 @@ export function describeWorkEnd({ status, reason, effects, toName, ask }: Outcom
     const line = named(byReason[reason ?? ''] ?? words.noAnswer);
     return effect && effect !== line ? `${line} ${effect}` : line;
 }
+
+/** What the reply that made a request says when the model wrote no words with it: a reply with none would be taken for a failed one. */
+export const workSentText = (request: string): string =>
+    detectLanguage(request) === 'ar' ? 'تم إرسال الطلب. ستصل الإجابة إلى هذه المحادثة.' : 'Request sent. The answer will come to this chat.';

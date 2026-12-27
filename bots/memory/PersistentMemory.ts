@@ -418,6 +418,19 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /**
+     * Says whether a Forget reaches this person (all of them, or one thing) from now until `done` is called (game #2277): for words
+     * that are written down only after a wait, so a Forget in between is not undone by them.
+     */
+    watchForgets(botId: string, userUuid: string): { happened: () => boolean; done: () => void } {
+        const seen: Array<{ botId: string; everyone: boolean; userUuids: ReadonlySet<string>; items: ReadonlyMap<string, { keys: Set<string>; at: Map<string, number> }> }> = [];
+        this.forgetsDuringLoad.add(seen);
+        return {
+            happened: () => seen.some((one) => one.botId === botId && (one.everyone || one.userUuids.has(userUuid) || one.items.has(userUuid))),
+            done: () => void this.forgetsDuringLoad.delete(seen),
+        };
+    }
+
+    /**
      * Drop forgotten people from everything held in memory: what is active, what was loaded for them to join later,
      * and any save still waiting. Orbit has already deleted them and skipped them in the save it just answered, so
      * after this the bot does not remember them and nothing saves them again. Someone who is still talking to the

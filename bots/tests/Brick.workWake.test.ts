@@ -103,6 +103,7 @@ async function realCall(keyOwnerKnown: boolean, report: () => Promise<boolean | 
         say: vi.fn(),
         describeEnd: vi.fn(),
         keep: vi.fn(),
+        forgets: () => ({ happened: () => false, done: vi.fn() }),
         fault,
     });
     await runner.tick();

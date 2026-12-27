@@ -276,6 +276,7 @@ export class TaskApps {
         const going = card === undefined ? usable : usable.filter(({ app }) => !asking.has(app.serverId));
         if (card !== undefined && going.length === 0) return card;
         const step = stepId(run.runId, name, args);
+        let failed = 0;
         const answers = await Promise.all(
             going.map(async ({ app, args: own, verdict }) => {
                 let answer: unknown;
@@ -284,11 +285,14 @@ export class TaskApps {
                 } catch (error) {
                     console.warn(`[TaskApps] A lookup of a goal or task failed (${name}):`, error instanceof Error ? error.message : error);
                     answer = { error: 'That did not work just now.' };
+                    failed += 1;
                 }
                 this.sessionOwners.note(run.brickId, answer, app.serverId);
                 return { app: app.serverName ?? '', answer };
             })
         );
+        // Nothing answered at all: a passing fault, as with one App
+        if (card === undefined && failed === going.length) state.fault = 'unsure';
         // What is Off in any App is taken out of each App's answer before they are joined, so a label put in front of one can't hide it
         const scrubbed = await Promise.all(answers.map(async (one) => ({ ...one, answer: await this.withoutOffActions(run.brickId, name, first, one.answer) })));
         const joined = asText(joinLookupAnswers(scrubbed), isMailTool(name, first.serverName));
