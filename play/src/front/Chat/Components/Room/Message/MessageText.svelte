@@ -104,6 +104,9 @@
             });
     }
 
+    // The message reads in the direction of its own words. One with no letters (an emoji, a number) follows the game's.
+    $: textDirection = /\p{L}/u.test($content.body) ? ("auto" as const) : undefined;
+
     const unsubscriber: Unsubscriber = content.subscribe((value) => render(value.body));
 
     onMount(() => {
@@ -141,7 +144,7 @@
     bind:this={bubble}
 >
     <!-- One box around the text, so its first and last block can drop the browser's outer margins. -->
-    <div class="message-body">{@html sanitizeHTML(brick ? sanitizeBrickHTML(html) : html)}</div>
+    <div class="message-body" dir={textDirection}>{@html sanitizeHTML(brick ? sanitizeBrickHTML(html) : html)}</div>
     <style>
         /* A message of several paragraphs (or one starting with a list) kept 14px above its first line. */
         .message-body > :first-child {
@@ -149,6 +152,19 @@
         }
         .message-body > :last-child {
             margin-bottom: 0;
+        }
+        /* Each paragraph reads in the direction of its own words, whatever the game's language. Code is always
+           left to right. */
+        .message-body[dir="auto"] :where(p, li, h1, h2, h3, h4, h5, h6, td, th) {
+            unicode-bidi: plaintext;
+        }
+        .message-bubble pre {
+            direction: ltr;
+            text-align: left;
+        }
+        .message-bubble code {
+            direction: ltr;
+            unicode-bidi: isolate;
         }
         .response .message-bubble p:last-of-type {
             text-overflow: ellipsis;
