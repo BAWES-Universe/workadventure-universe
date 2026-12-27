@@ -7,9 +7,11 @@ import Recovery from "../UsageRecovery.svelte";
 
 const actions = vi.hoisted(() => ({
     askForAppUsage: vi.fn<() => Promise<boolean>>(),
+    requestAssistance: vi.fn<() => Promise<string | undefined>>(),
+    waitingAssistance: vi.fn<() => Promise<{ askedAt: string; overdue: boolean } | undefined>>(),
 }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
-    botApiService: { askForAppUsage: actions.askForAppUsage, adminOrigin: "https://orbit.example" },
+    botApiService: { ...actions, adminOrigin: "https://orbit.example" },
 }));
 
 const resumesAt = "2099-01-01T00:00:00Z";
@@ -26,6 +28,7 @@ describe("Private usage recovery", () => {
     });
     beforeEach(() => {
         vi.clearAllMocks();
+        actions.waitingAssistance.mockResolvedValue(undefined);
         target = document.createElement("div");
         document.body.appendChild(target);
     });
@@ -71,6 +74,28 @@ describe("Private usage recovery", () => {
         expect(target.textContent).toContain("Waiting for more usage.");
     });
 
+    it("sends what stopped to the team with one tap and says when it was asked, never for a goal", async () => {
+        actions.requestAssistance.mockResolvedValueOnce(new Date().toISOString());
+        show("apps");
+        button("Request assistance").click();
+        await tick();
+        await tick();
+        expect(actions.requestAssistance).toHaveBeenCalledWith("apps", "brick");
+        expect(target.textContent).toContain("✓ Asked today at");
+        expect(target.textContent).not.toContain("Request assistance");
+        card?.$destroy();
+        show("goals");
+        await tick();
+        expect(target.textContent).not.toContain("Request assistance");
+    });
+
+    it("still shows an earlier ask after a reload, and says when nobody has answered", async () => {
+        actions.waitingAssistance.mockResolvedValueOnce({ askedAt: "2026-12-20T10:00:00.000Z", overdue: true });
+        show("instant");
+        await vi.waitFor(() => expect(target.textContent).toContain("✓ Asked"));
+        expect(target.textContent).toContain("Nobody has answered yet.");
+    });
+
     it("sends once, disallows a second tap while pending, and confirms only after the owner request succeeds", async () => {
         let done!: (sent: boolean) => void;
         actions.askForAppUsage.mockImplementationOnce(
@@ -108,11 +133,12 @@ describe("Private usage recovery", () => {
     });
 
     it.each(["apps", "instant"] as const)(
-        "offers only the ask when %s runs out: no way of one's own is promised",
+        "offers the ask and help when %s runs out: no way of one's own is promised",
         (product) => {
             show(product);
             expect([...target.querySelectorAll("button")].map((one) => one.textContent?.trim())).toEqual([
                 "Ask for more",
+                "Request assistance",
             ]);
             expect(target.textContent).not.toContain("never runs out");
         }

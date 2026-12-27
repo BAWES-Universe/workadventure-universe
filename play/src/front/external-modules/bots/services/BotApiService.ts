@@ -1783,6 +1783,32 @@ export class BotApiService {
         return (answer as { sent?: unknown } | null)?.sent === true;
     }
 
+    /**
+     * "Request assistance": sends the team what stopped, never anything from a chat. Answers when it was asked, or undefined when that
+     * isn't known to have arrived (asking again is safe: Orbit keeps one request).
+     */
+    async requestAssistance(about: "apps" | "instant", botId: string): Promise<string | undefined> {
+        const answer = await this.appsCall("/api/me/usage/request-assistance", {
+            method: "POST",
+            body: JSON.stringify({ about, botId, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+        });
+        const { sent, askedAt } = (answer ?? {}) as { sent?: unknown; askedAt?: unknown };
+        return sent === true && typeof askedAt === "string" ? askedAt : undefined;
+    }
+
+    /** The person's request about this that nobody has answered yet, if there is one. */
+    async waitingAssistance(about: "apps" | "instant"): Promise<{ askedAt: string; overdue: boolean } | undefined> {
+        const answer = await this.appsCall("/api/me/usage/request-assistance");
+        const requests = (answer as { requests?: unknown } | null)?.requests;
+        if (!Array.isArray(requests)) return undefined;
+        for (const request of requests as { about?: unknown; waitingSince?: unknown; overdue?: unknown }[]) {
+            if (request?.about === about && typeof request.waitingSince === "string") {
+                return { askedAt: request.waitingSince, overdue: request.overdue === true };
+            }
+        }
+        return undefined;
+    }
+
     /** The ways one of the person's Bricks has into its Apps, and which is in use. */
     async getAppRoutes(botId: string): Promise<unknown> {
         return await this.appsCall(`/api/me/apps/connections?botId=${encodeURIComponent(botId)}`);

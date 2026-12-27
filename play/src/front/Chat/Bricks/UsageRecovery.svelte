@@ -27,6 +27,37 @@
             .catch(() => (state = "failed"));
     }
 
+    // "Request assistance" is for what an own AI account can't help with: an App run-out
+    let help: "new" | "pending" | "failed" = "new";
+    let asked: { askedAt: string; overdue: boolean } | undefined;
+
+    // What was asked before still shows after a reload; not knowing just leaves the button, and asking again is safe
+    if (notice.product !== "goals") {
+        botApiService
+            .waitingAssistance(notice.product)
+            .then((waiting) => (asked = asked ?? waiting))
+            .catch(() => undefined);
+    }
+
+    function requestHelp() {
+        if (notice.product === "goals" || help === "pending") return;
+        help = "pending";
+        botApiService
+            .requestAssistance(notice.product, notice.botId)
+            .then((askedAt) => {
+                help = askedAt ? "new" : "failed";
+                if (askedAt) asked = { askedAt, overdue: false };
+            })
+            .catch(() => (help = "failed"));
+    }
+
+    function askedWords(at: string): string {
+        const date = new Date(at);
+        return date.toDateString() === new Date().toDateString()
+            ? words.askedToday({ time: date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) })
+            : words.askedOn({ day: date.toLocaleDateString([], { day: "numeric", month: "long" }) });
+    }
+
     function connect() {
         failedToOpen = false;
         const origin = botApiService.adminOrigin;
@@ -48,11 +79,17 @@
             <button type="button" aria-expanded={guide} on:click|stopPropagation={() => (guide = !guide)}
                 >{words.recoveryOwnKey()}</button
             >
+        {:else if !asked}
+            <button type="button" disabled={help === "pending"} on:click|stopPropagation={requestHelp}
+                >{help === "pending" ? words.recoveryPending() : words.requestAssistance()}</button
+            >
         {/if}
     </div>
     <div role="status">
         {#if state === "sent"}<p>{words.recoverySent()}</p>{/if}
-        {#if state === "failed"}<p>{words.recoveryFailed()}</p>{/if}
+        {#if state === "failed" || help === "failed"}<p>{words.recoveryFailed()}</p>{/if}
+        {#if asked}<p class="asked">{askedWords(asked.askedAt)}</p>{/if}
+        {#if asked?.overdue}<p>{words.askedNoAnswer()}</p>{/if}
     </div>
     {#if ai && guide}
         <p>{words.recoveryGuideKey()}</p>
@@ -79,6 +116,14 @@
     }
     p {
         margin: 0.5rem 0;
+    }
+    .asked {
+        border-radius: 9999px;
+        background: rgba(52, 211, 153, 0.16);
+        color: rgb(110, 231, 183);
+        text-align: center;
+        padding: 0.5rem 1rem;
+        font-weight: 700;
     }
     .title {
         font-weight: 700;
