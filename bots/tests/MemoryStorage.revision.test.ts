@@ -52,6 +52,17 @@ describe('MemoryStorage: the number each save goes out under', () => {
         expect(sent[2]).toBeGreaterThan(NOW + 120_000);
     });
 
+    it('tries one save again under the number it first had', async () => {
+        vi.mocked(axios.post).mockImplementationOnce(async (_url, body) => {
+            sent.push((body as { memories: Array<{ memories: { revision: number } }> }).memories[0].memories.revision);
+            throw new Error('the answer was lost');
+        });
+        const saving = new MemoryStorage({ adminApiUrl: 'http://orbit.test', botServiceToken: 'token', saveInterval: 1000, maxRetries: 2 }).saveMemory('bot-1', memory());
+        await vi.advanceTimersByTimeAsync(5_000);
+        await saving;
+        expect(sent).toEqual([sent[0], sent[0]]);
+    });
+
     it('does not follow a number no clock has reached', async () => {
         const one = storage();
         answer = { status: 'saved', rows: [{ userUuid: 'anna', revision: 1, committed: false, stored: NOW + 24 * 60 * 60 * 1000 }] };

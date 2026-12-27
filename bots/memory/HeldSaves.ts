@@ -9,7 +9,10 @@ import type { BotPlayerMemory } from './ConversationMemory';
 import { playerIdOf } from '../utils/playerId';
 
 const KEY = 'bots:memory:held';
-/** Whatever was not fetched by then is dropped. */
+/**
+ * How long a copy lies here after the last time it changed. The hash is kept alive by whoever writes to it, and a server that
+ * takes a copy and cannot send it writes it again, so each copy goes by its own time.
+ */
 const KEPT_SECONDS = 7 * 24 * 60 * 60;
 
 export interface HeldSave {
@@ -102,12 +105,14 @@ export class HeldSaves {
         const entries = Object.entries(await this.within(client.hGetAll(KEY)));
         const saves: Array<HeldSave & { claim: HeldClaim }> = [];
         const unreadable: HeldClaim[] = [];
+        const tooOld = Date.now() - KEPT_SECONDS * 1000;
         for (const [field, raw] of entries) {
             try {
                 const save = JSON.parse(raw) as HeldSave;
                 const facts = save.memory.personalInfo.facts as unknown as [string, string][];
                 save.memory.personalInfo.facts = new Map(facts);
-                if (save.botId && save.userUuid && Array.isArray(save.memory.conversationHistory)) saves.push({ ...save, claim: { field, raw } });
+                // Dropped as an unreadable one is: only while it is still as it was read
+                if (save.botId && save.userUuid && Array.isArray(save.memory.conversationHistory) && !(save.memory.lastUpdated <= tooOld)) saves.push({ ...save, claim: { field, raw } });
                 else unreadable.push({ field, raw });
             } catch {
                 console.warn('[HeldSaves] One entry kept by the last bot server could not be read');

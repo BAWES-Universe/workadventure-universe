@@ -1933,7 +1933,7 @@ export class PersistentMemory extends ConversationMemory {
                 const own = this.forgetsHeard.of(botId);
                 const from = Math.min(own ?? Infinity, ...theirs.map((save) => save.heard ?? 0));
                 // Heard here now as far as those servers had: told later, a Forget they had dropped would take what was said to them since
-                const answer = await this.memoryStorage.forgetsSince(botId, from, () => own !== undefined || this.holdsNothingOf(botId));
+                const answer = await this.memoryStorage.forgetsSince(botId, from, () => this.forgetsHeard.of(botId) ?? (this.holdsNothingOf(botId) ? 0 : undefined));
                 if (!answer) return;
                 for (const save of theirs) result.set(save, answer.numbered && !!answer.notice && PersistentMemory.forgetsCopy(answer.notice, save));
             })
@@ -2037,12 +2037,11 @@ export class PersistentMemory extends ConversationMemory {
                     this.inOrbit.add(loadedMemoryKey);
                     // Left by the last server and sent since, but that one stopped before it was out of the store: Orbit has it already
                     const left = this.claims.has(loadedMemoryKey) ? this.loadedMemoriesByUuid.get(loadedMemoryKey) : undefined;
-                    // Its newest line says so: a row that is only newer may be another server's, without these lines
-                    const last = left?.conversationHistory[left.conversationHistory.length - 1];
+                    // Its lines say so, every one of them: a row that is only newer may be another server's, without some of these
                     const sentBefore =
                         !!left &&
                         memory.lastUpdated >= left.lastUpdated &&
-                        (!last || memory.conversationHistory.some((line) => line.timestamp === last.timestamp && line.sender === last.sender)) &&
+                        PersistentMemory.hasEveryLine(memory.conversationHistory, left.conversationHistory, this.historyLimit(botId)) &&
                         this.activeOf(botId, memory.userUuid).length === 0;
                     const startedBlank = late && !this.heldFromRead.delete(loadedMemoryKey) && !sentBefore;
                     // Left by the last server, while another one saved them too: each holds what the other does not
@@ -2327,6 +2326,17 @@ export class PersistentMemory extends ConversationMemory {
      * Both histories as one, in time order, each message once, keeping the last `max`. Two copies of one message have
      * the same time, sender and text, except that one may carry a vision note at its end: the longer copy is kept.
      */
+    private static hasEveryLine(history: ConversationMessage[], lines: ConversationMessage[], max: number): boolean {
+        // A full history has let its oldest lines go: one from before all it keeps is not missing from it
+        const from = history.length >= max ? history[0]?.timestamp ?? 0 : 0;
+        // One that is here without the note on a picture, which the other has, is not all here
+        return lines.every(
+            (line) =>
+                line.timestamp < from ||
+                history.some((kept) => kept.timestamp === line.timestamp && kept.sender === line.sender && (kept.message === line.message || !line.message.startsWith(kept.message)))
+        );
+    }
+
     private static mergeHistories(current: ConversationMessage[], other: ConversationMessage[], max: number): ConversationMessage[] {
         // `longer` is `shorter` plus vision notes (an image sent with no words starts out empty)
         const withNote = (longer: string, shorter: string) =>

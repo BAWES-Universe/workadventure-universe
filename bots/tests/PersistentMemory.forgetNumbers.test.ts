@@ -315,6 +315,21 @@ describe('PersistentMemory: numbered Forgets', () => {
         expect(next.getMemoryByUserUuid(BOT, 'anna')?.conversationHistory.map((m) => m.message)).toEqual(['I like green tea']);
     });
 
+    it('does not take what was said since from a current chat for a Forget it asks about again for a left copy', async () => {
+        const { hash, saves } = store();
+        await leftByFirst(saves, 'I like green tea');
+        reportForget('anna');
+        // Long enough ago that the next server's first read does not bring it: it only counts as heard
+        await vi.advanceTimersByTimeAsync(60_000);
+        const next = server();
+        await next.loadMemories(BOT);
+        await annaSays(next, 'I like jazz');
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(62_000);
+        expect(held(next)).toEqual(['I like jazz']);
+        expect(hash.size).toBe(0);
+    });
+
     it('leaves what it holds at once when it stops while Orbit does not answer about an older copy', async () => {
         const { hash, client, saves } = store();
         const next = server();

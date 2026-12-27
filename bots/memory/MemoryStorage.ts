@@ -7,7 +7,7 @@
 
 import type { BotPlayerMemory } from './ConversationMemory';
 import axios from 'axios';
-import { parseForgetNotice, parseItemForgets, type ForgetsHeard, type ItemForgetHandler, type MemoryForgetHandler, type MemoryForgetNotice } from './ForgetNotice';
+import { forgetsAbove, parseForgetNotice, parseItemForgets, type ForgetsHeard, type ItemForgetHandler, type MemoryForgetHandler, type MemoryForgetNotice } from './ForgetNotice';
 import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
 export type { MemoryForgetNotice, MemoryForgetHandler, ItemForgetNotice, ItemForgetHandler } from './ForgetNotice';
@@ -159,12 +159,15 @@ export class MemoryStorage {
         const authToken = this.botServiceToken;
         if (!authToken) return false;
 
+        // One number for the whole save, not one for each try: a try made after another bot server has saved the same person
+        // must not count as newer than that save
+        const revisions = memories.map(() => nextRevision());
         let retries = 0;
         while (retries < this.maxRetries) {
             // A Forget dropped and reported while this waited to try again: Orbit would take what is sent now for new
             if (stands && !stands()) return false;
             try {
-                const serializedMemories = memories.map(mem => this.serializeMemory(mem));
+                const serializedMemories = memories.map((mem, index) => this.serializeMemory(mem, revisions[index]));
                 
                 // Debug: Log what we're sending (dev only)
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -340,10 +343,11 @@ export class MemoryStorage {
 
     /**
      * The Forgets above a number, for a copy a stopped bot server left (see PersistentMemory.holdWhatWasLeft). `numbered`
-     * is false from an Orbit that does not number them; null when Orbit could not be asked. With `applyHere`, what this
-     * process holds drops them too, in the step the answer is taken: it may not have heard as far as that server had.
+     * is false from an Orbit that does not number them; null when Orbit could not be asked. What this process holds drops
+     * them too, in the step the answer is taken, as it may not have heard as far as that server had: those above the number
+     * `appliesAbove` then gives, and none when it gives none. One heard here already would take what was said since.
      */
-    async forgetsSince(botId: string, heard: number, applyHere: () => boolean): Promise<{ numbered: boolean; notice: MemoryForgetNotice | null } | null> {
+    async forgetsSince(botId: string, heard: number, appliesAbove: () => number | undefined): Promise<{ numbered: boolean; notice: MemoryForgetNotice | null } | null> {
         // No Orbit to ask: nothing is saved there either, and the copy is used as before
         if (!this.isConfigured() || !this.botServiceToken) return { numbered: false, notice: null };
         try {
@@ -355,8 +359,10 @@ export class MemoryStorage {
             // Only Orbit's own answer counts, as with a save
             if (typeof response?.data?.hidden !== 'boolean') return null;
             const numbered = typeof response.data.forgetsHeard === 'number';
-            if (numbered && applyHere()) this.applyForgetNotice(botId, response.data.forget, response.data.forgetsHeard);
-            return { numbered, notice: parseForgetNotice(response.data.forget) };
+            const notice = parseForgetNotice(response.data.forget);
+            const above = numbered ? appliesAbove() : undefined;
+            if (above !== undefined) this.applyForgetNotice(botId, forgetsAbove(notice, above), response.data.forgetsHeard);
+            return { numbered, notice };
         } catch (error) {
             // Orbit has no such Brick any more: its copies go the way they did before the numbers, and are not asked about for a week
             if (axios.isAxiosError(error) && error.response?.status === 404 && error.response.data?.error === 'Brick not found') return { numbered: false, notice: null };
@@ -428,7 +434,7 @@ export class MemoryStorage {
      * Serialize memory for storage (convert Maps to objects)
      * Admin API expects nested structure: { userUuid, memories: {...}, emotions: {...} }
      */
-    private serializeMemory(memory: BotPlayerMemory): any {
+    private serializeMemory(memory: BotPlayerMemory, revision: number): any {
         return {
             // Top-level identification
             userUuid: memory.userUuid,
@@ -448,7 +454,7 @@ export class MemoryStorage {
                 conversationHistory: memory.conversationHistory,
                 lastUpdated: memory.lastUpdated,
                 createdAt: memory.createdAt,
-                revision: nextRevision(),
+                revision,
             },
             
             // Emotions at top level (matches Admin API expectation)

@@ -471,6 +471,50 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(there?.emotions.botEmotion.anger).toBe(80);
     });
 
+    it('keeps every line it left when a newer copy in Orbit has the last of them and not the first', async () => {
+        const { hash, saves } = store();
+        const first = server({ away: true });
+        vi.mocked(first.getMemoryStorage().loadMemories).mockResolvedValueOnce([]);
+        await first.loadMemories(BOT);
+        await annaSays(first, 'I like green tea');
+        await annaSays(first, 'and jazz');
+        await stop(first, saves);
+        const left = (JSON.parse([...hash.values()][0]) as { memory: BotPlayerMemory }).memory;
+        const shared = left.conversationHistory.find((line) => line.message === 'and jazz')!;
+        const theirs: BotPlayerMemory = {
+            ...left,
+            personalInfo: { ...left.personalInfo, facts: new Map() },
+            conversationHistory: [shared, { ...shared, message: 'and mint', timestamp: shared.timestamp + 1000 }],
+            lastUpdated: left.lastUpdated + 5000,
+        };
+        await server({ away: false, holds: () => [structuredClone(theirs)] }).takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(62_000);
+        expect(lines(taken.at(-1))).toEqual(['I like green tea', 'and jazz', 'and mint']);
+    });
+
+    it('drops a copy a week after it last changed, however often it is handed on, and keeps the newer ones beside it', async () => {
+        const day = 24 * 60 * 60 * 1000;
+        const { hash, saves } = store();
+        const away = async () => {
+            const one = server({ away: true });
+            vi.mocked(one.getMemoryStorage().loadMemories).mockResolvedValueOnce([]);
+            return one;
+        };
+        const first = await away();
+        await first.loadMemories(BOT);
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        vi.setSystemTime(Date.now() + 6 * day);
+        const second = server({ away: true });
+        await second.takeFromLastServer(saves);
+        await stop(second, saves);
+        expect(hash.size).toBeGreaterThan(0);
+
+        vi.setSystemTime(Date.now() + 2 * day);
+        expect(await saves.take()).toEqual([]);
+        expect(hash.size).toBe(0);
+    });
+
     it('sends what it merged as changed since both, so Orbit takes it where it places copies by their time of change', async () => {
         const { hash, saves } = store();
         // Saved by a bot server that numbers nothing, and changed after anything left here

@@ -72,6 +72,13 @@ export function parseForgetNotice(forget: unknown): MemoryForgetNotice | null {
     return notice.everyone || notice.userUuids.length > 0 ? notice : null;
 }
 
+/** The notice with only the Forgets numbered above `above`. One that lists none one by one cannot be told apart, and stands whole. */
+export function forgetsAbove(notice: MemoryForgetNotice | null, above: number): MemoryForgetNotice | null {
+    if (!notice?.rows?.length) return notice;
+    const rows = notice.rows.filter((row) => (row.number ?? Infinity) > above);
+    return { everyone: rows.some((row) => row.userUuid === null), userUuids: rows.flatMap((row) => row.userUuid ?? []), rows };
+}
+
 /**
  * One thing a person forgot through Orbit (their list there, or "forget that" said in the chat), by its key (#2003).
  * Orbit sends these with a memory save and with the privacy check until the bot server reports it dropped the thing.
