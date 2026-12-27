@@ -64,6 +64,7 @@ describe("folder changes and unsaved edits", () => {
         vi.spyOn(fileSystem, "isFile").mockImplementation(disk.isFile.bind(disk));
         // Recovery copies stay in the test's own folder.
         vi.spyOn(fileSystem, "writeStringAsFileIfAbsent").mockImplementation(disk.writeStringAsFileIfAbsent.bind(disk));
+        vi.spyOn(fileSystem, "deleteFiles").mockImplementation(disk.deleteFiles.bind(disk));
         const app = express();
         app.use(express.json());
         mapList = new MapListService(disk, new WebHookService(undefined));
@@ -377,6 +378,42 @@ describe("folder changes and unsaved edits", () => {
         const map = await mapsManager.getOrLoadGameMap(name);
         map.updateLastCommandIdProperty("unsaved");
     }
+
+    it.each(["succeeds", "fails and cannot put the room back"])(
+        "keeps what a room held only while it may be needed, when the upload %s",
+        async (outcome) => {
+            const fails = outcome !== "succeeds";
+            await disk.writeStringAsFile(key, blank);
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const copies = async () => (await disk.listFiles("rooms/a")).filter(isRecoveryCopy);
+            let during: string[] = [];
+            const write = disk.writeStringAsFile.bind(disk);
+            const writing = vi.spyOn(disk, "writeStringAsFile").mockImplementationOnce(async (file, content) => {
+                during = await copies();
+                await write(file, content);
+            });
+            if (fails) {
+                writing.mockRejectedValueOnce(new Error("store away"));
+                vi.spyOn(disk, "deleteFilesExceptWAM").mockRejectedValueOnce(new Error("store away"));
+            }
+            const chunks: Buffer[] = [];
+            const archive = archiver("zip");
+            archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+            archive.append(blank.replace("map.tmj", "other.tmj"), { name: "map.wam" });
+            await archive.finalize();
+            const body = new FormData();
+            body.append("directory", "/rooms/a");
+            body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+
+            const response = await fetch(url + "/upload", { method: "POST", body });
+
+            expect(response.status).toBe(fails ? 500 : 200);
+            expect(during).toHaveLength(1);
+            const left = await copies();
+            expect(left).toHaveLength(fails ? 1 : 0);
+            if (fails) expect(await disk.readFileAsString("rooms/a/" + left[0])).toBe(blank);
+        }
+    );
 
     it("removes and replaces nothing when a ZIP cannot keep a room's unsaved edits", async () => {
         await edit(key);

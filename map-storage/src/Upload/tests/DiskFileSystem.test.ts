@@ -204,6 +204,18 @@ describe("a disk write that stops partway", () => {
         await expect(disk.writeStringAsFileIfAbsent("linked.wam", "other")).resolves.toBe(false);
     });
 
+    it("creates through as long a chain of links as a plain write follows", async () => {
+        let target = path.join(directory, "room/end.wam");
+        for (let i = 0; i < 12; i++) {
+            const link = path.join(directory, `chain${i}.wam`);
+            // eslint-disable-next-line no-await-in-loop
+            await fs.symlink(target, link);
+            target = link;
+        }
+        await expect(disk.writeStringAsFileIfAbsent("chain11.wam", "new")).resolves.toBe(true);
+        expect(await disk.readFileAsString("room/end.wam")).toBe("new");
+    });
+
     it("creates from the folder a link really is in, through a chain of broken links", async () => {
         await fs.mkdirp(path.join(directory, "real/deep"));
         await fs.symlink(path.join(directory, "real/deep"), path.join(directory, "alias"));

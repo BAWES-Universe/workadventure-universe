@@ -481,7 +481,8 @@ export class MapListService {
             // Another writer of a shared store can have listed something newer than this change holds: where they
             // differ, look at the room itself.
             const listedOtherwise = list.maps[path] !== undefined && !isDeepStrictEqual(list.maps[path], wanted);
-            const entry = retried || (shared && listedOtherwise) ? await this.readRepairEntry(path, domain) : wanted;
+            // Bounded: this holds up everyone else's turn at the list. A room too slow to read is repaired later.
+            const entry = retried || (shared && listedOtherwise) ? await this.repairEntryInTime(path, domain) : wanted;
             setEntry(list, path, entry);
             listed = entry;
         });

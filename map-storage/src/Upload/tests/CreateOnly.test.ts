@@ -44,12 +44,13 @@ vi.mock("../../MapsManager", () => ({
         distrustFile: vi.fn(),
         keepUnsaved,
         withUnsaved: (_key: string, stored: string) => Promise.resolve(stored),
+        keepWhileReplacing: () => Promise.resolve(() => Promise.resolve()),
     },
 }));
 vi.mock("../../fileSystem", () => ({ fileSystem: {} }));
 
 import { MapValidator } from "@workadventure/map-editor/src/GameMap/MapValidator";
-import { editionLocks } from "../../Services/EditionLocks";
+import { editionLocks, withDirectoryChange } from "../../Services/EditionLocks";
 import * as s3Client from "../../Services/S3Client";
 import type { MapListService } from "../../Services/MapListService";
 import { UploadController } from "../UploadController";
@@ -382,7 +383,6 @@ describe("WAM writes", () => {
     const asItWas = async () => {
         expect(await disk.readFileAsString(key)).toBe(JSON.stringify(blank));
         expect(await disk.readFileAsString("rooms/a/old.png")).toBe("old tiles");
-        expect(await disk.exist("rooms/a/more/new.png")).toBe(false);
     };
     const roomWithTiles = async () => {
         await disk.writeStringAsFile(key, JSON.stringify(blank));
@@ -406,6 +406,42 @@ describe("WAM writes", () => {
 
         expect(found).toEqual(["old tiles", "more tiles"]);
         expect(await disk.readFileAsString("rooms/a/old.png")).toBe("new tiles");
+    });
+
+    it("leaves a file under a new name that another upload wrote meanwhile", async () => {
+        await roomWithTiles();
+        vi.spyOn(disk, "writeStringAsFile").mockImplementationOnce(async () => {
+            // Another map-storage on the same store, between this upload's files and its room.
+            await disk.writeByteArrayAsFile("rooms/a/more/new.png", new TextEncoder().encode("their tiles"));
+            throw refusal();
+        });
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+        expect((await upload("map.wam", replacing, ...tiles)).status).toBe(500);
+        quiet.mockRestore();
+
+        expect(await disk.readFileAsString("rooms/a/more/new.png")).toBe("their tiles");
+        await asItWas();
+    });
+
+    it("lets no change of the folder in until the ZIP is all there", async () => {
+        await roomWithTiles();
+        const clear = disk.deleteFilesExceptWAM.bind(disk);
+        let change: Promise<void> | undefined;
+        let found: boolean | undefined;
+        vi.spyOn(disk, "deleteFilesExceptWAM").mockImplementationOnce((folder, files, removed) => {
+            // Asked for while the upload is clearing the folder: it gets its turn when the upload lets go.
+            change = withDirectoryChange(["rooms/a"], async () => {
+                found = await disk.exist("rooms/a/new.wam");
+            });
+            return clear(folder, files, removed);
+        });
+
+        const added: [string, string] = ["new.wam", replacing];
+        expect((await upload("map.wam", replacing, ...tiles, added)).status).toBe(200);
+        await change;
+
+        expect(found).toBe(true);
     });
 
     it.each(["the store refuses the room", "a new file cannot be written"])(

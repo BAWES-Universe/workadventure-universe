@@ -566,6 +566,32 @@ describe("a map list that two processes write", () => {
         return store;
     };
 
+    it("does not hold up the list on a room too slow to read again before listing it", async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const store = shared();
+        store.cache = JSON.stringify({ version: WAMVersionHash, maps: { "room.wam": { mapUrl: "old.tmj" } } });
+        const read = store.readFileAsString;
+        store.readFileAsString = (path, version) =>
+            path === "room.wam"
+                ? new Promise<string>(() => {
+                      // A store that never answers for this room.
+                  })
+                : read(path, version);
+        const service = new MapListService(store as unknown as FileSystemInterface, new WebHookService(undefined));
+        const listing = expect(
+            service.updateWAMFileInCache("host", "room.wam", { ...wam, mapUrl: "new.tmj" })
+        ).rejects.toThrow("too long");
+        const reading = service.readCacheFile("host");
+
+        await vi.advanceTimersByTimeAsync(MapListService.repairReadMs + MapListService.repairBudgetMs);
+
+        await listing;
+        await expect(reading).resolves.toMatchObject({ maps: { "room.wam": { mapUrl: "old.tmj" } } });
+        vi.clearAllTimers();
+        vi.useRealTimers();
+    });
+
     it("keeps the repair the other noted while this one was writing", async () => {
         const store = shared();
         store.writeStringAsFile.mockImplementationOnce(() => {

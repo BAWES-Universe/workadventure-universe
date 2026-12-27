@@ -357,6 +357,20 @@ class MapsManager {
         return JSON.stringify(merged);
     }
 
+    /**
+     * Before a file is replaced on request: keeps what it holds, in case it cannot be put back. The function returned
+     * takes that copy away again, unless it was there before.
+     */
+    public async keepWhileReplacing(key: string, content: string): Promise<() => Promise<void>> {
+        const copy = copyPath(key, "replaced", content);
+        if (await fileSystem.writeStringAsFileIfAbsent(copy, content)) return () => fileSystem.deleteFiles(copy);
+        // Something already under that name is a kept copy only if it holds this content.
+        if ((await fileSystem.readFileAsString(copy, undefined, true)) !== content) {
+            throw new Error(`Another file is under the recovery copy's name: ${copy}`);
+        }
+        return () => Promise.resolve();
+    }
+
     /** Before a file is replaced on request: keeps the edits this copy has not saved. Under the edition lock. */
     public async keepUnsaved(key: string): Promise<void> {
         const unsaved = this.getUnsavedWam(key);

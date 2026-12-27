@@ -128,4 +128,24 @@ describe("a room someone is still on their way into", () => {
 
         expect(await manager.readVariable(roomId, "door")).toBe('"open"');
     });
+
+    it("keeps a value set from outside when an arrival under way at the time then fails", async () => {
+        const roomId = "https://play.workadventu.re/_/global/localhost/outside-and-failed.json";
+        const manager = new SocketManager();
+        const room = await manager.getOrCreateRoom(roomId);
+        let fail = (_reason: Error) => {};
+        const gate = new Promise<never>((_resolve, reject) => {
+            fail = reject;
+        });
+        const arriving = vi.spyOn(User, "create").mockImplementationOnce(() => gate);
+        const joining = manager.handleJoinRoom(socket(), joinMessage("late", roomId));
+        await vi.waitFor(() => expect(arriving).toHaveBeenCalled());
+
+        await manager.saveVariable(roomId, "door", '"open"');
+        fail(new Error("no user"));
+        await expect(joining).rejects.toThrow("no user");
+
+        expect(await manager.getOrCreateRoom(roomId)).toBe(room);
+        expect(await manager.readVariable(roomId, "door")).toBe('"open"');
+    });
 });

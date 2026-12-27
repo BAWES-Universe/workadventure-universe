@@ -254,11 +254,13 @@ export class DiskFileSystem implements FileSystemInterface {
     private async pathToCreate(fullPath: string, followed = 0): Promise<string | undefined> {
         try {
             const found = await fs.promises.lstat(fullPath);
-            if (!found.isSymbolicLink() || followed > 8 || (await fs.pathExists(fullPath))) return undefined;
+            if (!found.isSymbolicLink() || (await fs.pathExists(fullPath))) return undefined;
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code === "ENOENT") return fullPath;
             throw error;
         }
+        // As many as the system itself follows: past that nothing is there to be taken for an existing file.
+        if (followed >= 40) throw new Error(`Too many links to follow: ${fullPath}`);
         // Create its target, and keep the link. A relative target is read from the folder the link really is in.
         const directory = await fs.promises.realpath(path.dirname(fullPath));
         return this.pathToCreate(path.resolve(directory, await fs.promises.readlink(fullPath)), followed + 1);

@@ -128,6 +128,9 @@ export class SocketManager {
     // Who is still on their way into a room. They are not in it yet, but it must not be let go under them.
     private arriving = new Map<GameRoom, number>();
     private released = new WeakSet<GameRoom>();
+    // Rooms given a variable through the room API. One that is not persisted lives only in the room, so neither a failed
+    // arrival nor the end of a listener lets such a room go.
+    private readonly setFromOutside = new WeakSet<GameRoom>();
 
     private spaces = new Map<string, Space>();
 
@@ -330,9 +333,11 @@ export class SocketManager {
     }
 
     async saveVariable(roomUrl: string, variable: string, newValue: string): Promise<void> {
-        // Held while the value is written, so that nobody leaving takes the room from under it. Not let go after,
-        // even empty: a variable that is not persisted lives only in the room.
-        await this.enterRoom(roomUrl, (room) => room.setVariable(variable, newValue, "RoomApi"), { stays: true });
+        // Held while the value is written, so that nobody leaving takes the room from under it.
+        await this.enterRoom(roomUrl, (room) => {
+            this.setFromOutside.add(room);
+            return room.setVariable(variable, newValue, "RoomApi");
+        });
     }
 
     leaveRoom(room: GameRoom, user: User) {
@@ -416,12 +421,11 @@ export class SocketManager {
     /** Finds the room and brings someone into it, without it emptying and being dropped on the way. */
     private async enterRoom<T>(
         roomId: string,
-        enter: (room: GameRoom) => T | Promise<T>,
-        { stays = false } = {}
+        enter: (room: GameRoom) => T | Promise<T>
     ): Promise<{ room: GameRoom; result: T }> {
         const room = await this.getOrCreateRoom(roomId);
         // It may have been let go between being found and this line running.
-        if (this.released.has(room)) return this.enterRoom(roomId, enter, { stays });
+        if (this.released.has(room)) return this.enterRoom(roomId, enter);
         this.arriving.set(room, (this.arriving.get(room) ?? 0) + 1);
         try {
             return { room, result: await enter(room) };
@@ -429,7 +433,7 @@ export class SocketManager {
             const others = (this.arriving.get(room) ?? 1) - 1;
             if (others > 0) this.arriving.set(room, others);
             else this.arriving.delete(room);
-            if (!stays) this.cleanupRoomIfEmpty(room);
+            this.cleanupUnlessSetFromOutside(room);
         }
     }
 
@@ -1091,7 +1095,7 @@ export class SocketManager {
         if (!room) return;
 
         room.removeRoomListener(call);
-        this.cleanupRoomIfEmpty(room);
+        this.cleanupUnlessSetFromOutside(room);
     }
 
     async addVariableListener(call: VariableSocket) {
@@ -1118,6 +1122,10 @@ export class SocketManager {
     public leaveAdminRoom(room: GameRoom, admin: Admin) {
         room.adminLeave(admin);
         this.cleanupRoomIfEmpty(room);
+    }
+
+    private cleanupUnlessSetFromOutside(room: GameRoom): void {
+        if (!this.setFromOutside.has(room)) this.cleanupRoomIfEmpty(room);
     }
 
     private cleanupRoomIfEmpty(room: GameRoom): void {

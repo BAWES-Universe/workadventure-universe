@@ -128,7 +128,9 @@ export function mergeWam(
     const lastCommandId = ours.lastCommandId !== base.lastCommandId ? ours.lastCommandId : theirs.lastCommandId;
     if (lastCommandId !== undefined) result.lastCommandId = lastCommandId;
     const parsed = WAMFileFormat.safeParse(result);
-    return parsed.success
-        ? { merged: parsed.data, clashed, superseded }
-        : { merged: ours, clashed: true, superseded: false };
+    if (!parsed.success) return { merged: ours, clashed: true, superseded: false };
+    // Reading the result drops fields its own kind of item does not have, such as one the other side set on a property
+    // that is another kind now: that is lost too.
+    const dropped = !keepsAll(result, JSON.parse(JSON.stringify(parsed.data)));
+    return { merged: parsed.data, clashed: clashed || dropped, superseded };
 }

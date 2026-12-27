@@ -62,3 +62,15 @@ it("does not merge lists item by item from a base that repeats an id", () => {
     expect(clashed).toBe(true);
     expect(merged.areas.map(({ id }) => id)).toEqual(["a", "mine"]);
 });
+
+it("counts as a clash a field that the merged kind of property cannot hold", () => {
+    const withProperty = (property: object) =>
+        ({ ...wam([area("a", 0)]), areas: [{ ...area("a", 0), properties: [property] }] } as unknown as WAMFileFormat);
+    const { merged, clashed } = mergeWam(
+        withProperty({ id: "p", type: "focusable" }),
+        withProperty({ id: "p", type: "silent" }),
+        withProperty({ id: "p", type: "focusable", zoom_margin: 42 })
+    );
+    expect(merged.areas[0].properties).toEqual([{ id: "p", type: "silent" }]);
+    expect(clashed).toBe(true);
+});
