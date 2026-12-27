@@ -134,8 +134,13 @@
             reactionTop = bubbleBottom + GAP;
             menuTop = reactionTop + reactionsSpace;
         } else {
-            // A message taller than the chat: reactions at the top, actions over its lower part.
-            reactionTop = Math.max(bubbleTop - reactionsSpace, box.top + GAP - rootBox.top);
+            // A message taller than the chat: reactions at the top, actions over its lower part. A short chat with a
+            // long menu: the reactions move up, so the last action is not cut off at the bottom.
+            const highestMenu = box.bottom - GAP - menuHeight - rootBox.top;
+            reactionTop = Math.max(
+                Math.min(bubbleTop - reactionsSpace, highestMenu - reactionsSpace),
+                box.top + GAP - rootBox.top
+            );
             menuTop = Math.max(box.bottom - GAP - menuHeight - rootBox.top, reactionTop + reactionsSpace);
         }
         side = alignRight ? rootBox.right - bubble.right : bubble.left - rootBox.left;
