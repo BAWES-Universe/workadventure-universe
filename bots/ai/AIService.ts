@@ -3048,7 +3048,7 @@ export class AIService {
                                     if (!isFile && !writesArtifact(tr.name)) continue;
                                     const tool: OwedWrite['tool'] = isFile ? 'file' : tr.name === CHANGE_ARTIFACT_TOOL ? 'change' : 'make';
                                     const args = argsOf(tr.id);
-                                    if (isFile ? typeof tr.result?.error !== 'string' : tr.result?.success === true) {
+                                    if (isFile ? typeof tr.result?.error !== 'string' && tr.result?.outcome !== 'not_sent' : tr.result?.success === true) {
                                         if (isFile) turn.fileMade = true;
                                         else turn.artifactSaved = true;
                                         if (tr.result?.replayed === true) continue;
@@ -5339,7 +5339,7 @@ ${toolsOffClosing()}`;
      * After a direct message's answer: the one card for the files it left closed because they mention a password, and the end of whatever an earlier yes opened.
      * `failed` when there were such files and no card could be shown.
      */
-    async askToReadClosed(botId: string, playerId: number, person: Asker): Promise<'none' | 'asked' | 'failed'> {
+    async askToReadClosed(botId: string, playerId: number, person: Asker, shown?: (eventId: string) => void): Promise<'none' | 'asked' | 'failed'> {
         const memory = this.conversationMemory?.getMemory(botId, playerId);
         if (!memory) return 'none';
         const files = memory.lookClosed ?? [];
@@ -5352,7 +5352,7 @@ ${toolsOffClosing()}`;
         // The card names files off their computer: it goes only into a chat that is still theirs alone
         if (!approvals || !room || !approvals.roomIsTheirs(botId, room, person)) return 'failed';
         const entry = readClosedEntry(botId);
-        const proposed = await approvals.propose({ botId, roomId: room, person, toolName: READ_CLOSED_TOOL, toolTitle: entry.title, entry, args: { files }, decision: readClosedVerdict() });
+        const proposed = await approvals.propose({ botId, roomId: room, person, toolName: READ_CLOSED_TOOL, toolTitle: entry.title, entry, args: { files }, decision: readClosedVerdict(), ...(shown ? { shown } : {}) });
         return proposed.kind === 'waiting' ? 'asked' : 'failed';
     }
 
@@ -6266,6 +6266,9 @@ ${toolsOffClosing()}`;
             return AFTER_LOOK_KEEPS_WORDS.includes(name) && !inTheirWords(args(), history) ? AFTER_LOOK_WORDS_NOTE : undefined;
         }
         if (name === COMPUTER_TOOL && memory) {
+            // "Try again": their own words asking for it are checked where it is run (`blockedComputerCall`), and only what `inOwnWordsAfterLook` keeps goes. A new-job card would
+            // lose which job they meant and start it afresh
+            if (args().try_again === true) return undefined;
             // A task they already said yes to starts as it was shown to them. Anything else goes on the card: they read the title and tap
             if (computerTurn?.offer || memory.newJobAsked) return undefined;
             const job = args().job;
@@ -6288,9 +6291,19 @@ ${toolsOffClosing()}`;
         if (seen) seen.computerRead = Date.now();
     }
 
-    /** A note to a running job after a look carries the person's own words from this message, never the model's. */
+    /**
+     * What goes to a job after a look is never the model's words: a note to a running job carries the person's own words from this message, and a "try again" carries
+     * only the job Orbit named for it, or the number they picked.
+     */
     private inOwnWordsAfterLook<T extends { name: string; arguments?: unknown }>(toolCall: T, look: LookGuard, botId: string | undefined, playerId: number | undefined): T {
-        if (toolCall.name !== TELL_JOB_TOOL || (!look.read && !look.before) || !botId || playerId === undefined) return toolCall;
+        if ((!look.read && !look.before) || !botId || playerId === undefined) return toolCall;
+        if (toolCall.name === COMPUTER_TOOL) {
+            const asked = (typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : (toolCall.arguments as Record<string, unknown>)) ?? {};
+            if (asked.try_again !== true) return toolCall;
+            const job = this.conversationMemory?.getMemory(botId, playerId)?.computerRetry?.title ?? '';
+            return { ...toolCall, arguments: { try_again: true, job, ...(asked.pick === undefined || asked.pick === null ? {} : { pick: asked.pick }) } };
+        }
+        if (toolCall.name !== TELL_JOB_TOOL) return toolCall;
         const words = theirNewestWords(this.recentHistoryOf(this.conversationMemory?.getMemory(botId, playerId), botId) ?? []);
         const args = (typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : (toolCall.arguments as Record<string, unknown>)) ?? {};
         return { ...toolCall, arguments: JSON.stringify({ ...args, message: words }) };

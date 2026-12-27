@@ -169,6 +169,15 @@ describe('MatrixDmBridge', () => {
         warn.mockRestore();
     });
 
+    it('keeps a card that is the whole answer as the proof they were answered', async () => {
+        await bridge.onEvent(invite());
+        const answered = vi.fn(async () => undefined);
+        deps.reply.mockResolvedValue({ text: '', media: [], cardOnly: true, cardEvent: '$read-card' });
+        await bridge.onEvent(message('read my passwords file'), { paid: vi.fn(async () => undefined), answered });
+        expect(answered).toHaveBeenCalledWith('$read-card');
+        expect(client.sendText).not.toHaveBeenCalledWith(BOT_USER, ROOM, expect.anything());
+    });
+
     // GPT's sixth answer, finding 9: the durable inbox hands an event out again only while nothing of it was paid for.
     it('says the person is paying as the turn is asked for, and not before (finding 9)', async () => {
         await bridge.onEvent(invite());
@@ -5514,6 +5523,23 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         expect(sentWith('universe.app_offer')).toHaveLength(0);
         expect(claimOffer).not.toHaveBeenCalled();
         expect(claimApp).not.toHaveBeenCalled();
+    });
+
+    it('tries no card again once someone has joined while the first try failed', async () => {
+        await bridge.onEvent(invite());
+        const tries: string[] = [];
+        const send = client.sendMessage.getMockImplementation();
+        client.sendMessage.mockImplementation(async (...args: any[]) => {
+            const key = ['universe.computer_new_job_offer', 'universe.brick_offer', 'universe.app_offer'].find((one) => args[2]?.[one]);
+            if (!key) return send ? send(...args) : '$evt';
+            tries.push(key);
+            await joins();
+            throw new Error('timeout');
+        });
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        deps.reply.mockResolvedValueOnce({ text: 'Two totals differ.', media: [], usedReviewNotes: true, bricks: [offerNote], claimOffer: vi.fn(async () => 'topic'), releaseOffer: vi.fn(async () => undefined) });
+        await bridge.onEvent(message('report so far'));
+        expect(tries).toEqual(['universe.brick_offer']);
     });
 
     it('gives a claimed offer back, and sends no card, when someone joins while Orbit is asked', async () => {

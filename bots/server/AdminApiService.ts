@@ -2093,6 +2093,8 @@ export class AdminApiService {
      */
     async computerLook(viaBotId: string, userId: string, ask: ComputerLookAsk, isGuest?: boolean): Promise<Record<string, unknown> | null> {
         try {
+            // What comes back is read off the computer, and what goes can name the person's files: only over a connection a session may travel on
+            if (!canSendSessionTo(new URL(this.adminApiUrl))) throw new Error('Orbit is not reached over a safe connection');
             // In the body, never in the address: a file's name and the words searched for are the person's, and addresses are kept in logs and traces
             const body = { userId, ...(isGuest === undefined ? {} : { isGuest }), ...ask };
             // Longer than other reads: the computer itself may be asked

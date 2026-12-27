@@ -194,7 +194,7 @@ describe('look_at_computer', () => {
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         const admin = Object.create(AdminApiService.prototype) as AdminApiService;
         Object.assign(admin, {
-            adminApiUrl: 'http://orbit.test',
+            adminApiUrl: 'https://orbit.test',
             isConfigured: () => true,
         });
         expect(await admin.computerLook(BRICK, 'uuid-alice', { view: 'read', path: 'a b.txt' }, false)).toEqual({ mine: true });
@@ -211,6 +211,17 @@ describe('look_at_computer', () => {
         });
         expect(request.mock.calls[0][0]).not.toHaveProperty('params');
         expect(await admin.computerLook(BRICK, 'uuid-alice', { view: 'overview' })).toBeNull();
+        vi.restoreAllMocks();
+    });
+
+    it('asks nothing of an Orbit reached over plain http on a public host', async () => {
+        process.env.BOT_SERVICE_TOKEN = 'token';
+        const request = vi.spyOn(axios, 'request').mockResolvedValue({ data: { mine: true } } as never);
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const admin = Object.create(AdminApiService.prototype) as AdminApiService;
+        Object.assign(admin, { adminApiUrl: 'http://orbit.example.com', isConfigured: () => true });
+        expect(await admin.computerLook(BRICK, 'uuid-alice', { view: 'overview' })).toBeNull();
+        expect(request).not.toHaveBeenCalled();
         vi.restoreAllMocks();
     });
 });
@@ -372,12 +383,29 @@ describe('the mark on a reply that looked', () => {
         expect(marks()).toEqual([true, true, true, true, true]);
     });
 
-    it('is not passed on once the look is a day old', () => {
-        const { memory, say, marks } = chat();
-        say('person', 'what is on it?');
-        memory.getMemory('b', 1)!.computerRead = Date.now() - DAY - 1;
-        say('bot', 'looked');
-        expect(marks()).toEqual([false]);
+    it('leaves what is read, with all that was made from it, a day after the look', () => {
+        vi.useFakeTimers();
+        try {
+            const { memory, say, marks } = chat();
+            const read = () => memory.getMemory('b', 1)!.conversationHistory.map((line) => line.message);
+            say('person', 'what is on it?');
+            memory.getMemory('b', 1)!.computerRead = Date.now();
+            say('bot', 'it says to open a page');
+            vi.advanceTimersByTime(DAY - 1000);
+            say('person', 'and?');
+            // Made across the day's end from lines still in view: it takes the look's time, so it goes with them
+            vi.advanceTimersByTime(5000);
+            say('bot', 'as it said, open a page');
+            expect(marks()).toEqual([true, true]);
+            expect(memory.holdsComputerWords('b', 1)).toBe(true);
+            say('person', 'thanks');
+            expect(read()).toEqual(['what is on it?', 'and?', 'thanks']);
+            expect(memory.holdsComputerWords('b', 1)).toBe(false);
+            say('bot', 'welcome');
+            expect(marks()).toEqual([false]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
 

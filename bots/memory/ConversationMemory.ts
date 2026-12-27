@@ -20,7 +20,7 @@ import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, typ
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
 const DEFAULT_HISTORY_WINDOW = 20;
 
-const COMPUTER_MARK_PASSES_ON_MS = 24 * 60 * 60 * 1000;
+const COMPUTER_WORDS_KEPT_MS = 24 * 60 * 60 * 1000;
 
 export interface ConversationMessage {
     message: string;
@@ -459,12 +459,21 @@ export class ConversationMemory {
 
     /**
      * The mark a reply being kept takes: it looked at the computer, or it was made while a marked reply was still in view. The mark is on the line itself, so it
-     * lasts as long as the line is read, also after a restart. It stops being passed on a day after the look, so one look does not narrow a chat for ever.
+     * lasts as long as the line is read, also after a restart. It keeps the time of the look, so what was made from a look leaves the history with it (`dropOldComputerWords`).
      */
     private computerMark(botId: string, memory: BotPlayerMemory, now: number): number | undefined {
         const at = memory.computerRead ?? Math.max(0, ...memory.conversationHistory.slice(-this.windowFor(botId)).map((line) => line.fromComputer ?? 0));
         delete memory.computerRead;
-        return at && now - at < COMPUTER_MARK_PASSES_ON_MS ? at : undefined;
+        return at || undefined;
+    }
+
+    /**
+     * A day after a look, the lines made from it are no longer read, and with them goes what they held back, so one look does not narrow a chat for ever. The words
+     * never stay in view without their mark. Done as the person's next message comes in, never while a reply that reads those lines is being made.
+     */
+    private dropOldComputerWords(memory: BotPlayerMemory, now: number): void {
+        const kept = memory.conversationHistory.filter((line) => !line.fromComputer || now - line.fromComputer < COMPUTER_WORDS_KEPT_MS);
+        if (kept.length !== memory.conversationHistory.length) memory.conversationHistory = kept;
     }
 
     /** Whether a reply of the bot made from a file review's notes is still in the history this person's next reply reads (it leaves the history with the line itself). */
@@ -507,6 +516,7 @@ export class ConversationMemory {
         // Where it is said and who else is there (#1993): kept with the line, and with what is learned from it
         const heard = arrived ? copyHeard(arrived.heard) : this.heardIn(botId, playerId, spaceName, sender);
 
+        if (sender === 'person') this.dropOldComputerWords(memory, now);
         const fromComputer = sender === 'bot' ? this.computerMark(botId, memory, now) : undefined;
 
         // Add message to history

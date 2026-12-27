@@ -157,6 +157,8 @@ export interface ProposeInput {
      * shown to them, as it would be from a direct call. Left out (anyone else asked, or the card was rebuilt after a restart), none is.
      */
     ownersCard?: boolean;
+    /** Told the id of the card's event in a direct chat: the card just sent, or the same one still waiting. */
+    shown?: (eventId: string) => void;
 }
 
 export type Proposed =
@@ -358,6 +360,7 @@ export class ToolApprovals {
                     // Not while the tool is still running: the end of that run draws the card, and no answer is known yet
                     if (!sameCard.waiting && !this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined, sameCard.lastAnswer).catch(() => undefined);
                 }
+                if (sameCard.eventId) input.shown?.(sameCard.eventId);
                 return { kind: 'waiting', result: task ? ALREADY_ASKED_TASK_RESULT : nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
             }
             // Making more than the limit is asked every time: nothing allowed before covers it. A goal's step asks every time too.
@@ -442,7 +445,10 @@ export class ToolApprovals {
                 else if (task) await this.cardShown(action.id);
                 return { kind: 'failed', result: NO_CARD_RESULT };
             }
-            if (!nearby) return { kind: 'waiting', result: task ? WAITING_TASK_RESULT : WAITING_RESULT };
+            if (!nearby) {
+                if (card.eventId) input.shown?.(card.eventId);
+                return { kind: 'waiting', result: task ? WAITING_TASK_RESULT : WAITING_RESULT };
+            }
             this.scheduleExpiry(action.id, card);
             // One line for everyone: the bot needs an OK, or it changed what it asks (the person said something else)
             const moment: Moment = this.takeChange(botId, roomId, person.uuid, toolName) ? 'changed' : 'ask';

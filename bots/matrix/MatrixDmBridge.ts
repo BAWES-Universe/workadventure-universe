@@ -3064,6 +3064,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // A reply made from a review's notes or a look is checked again right before each part that comes after its words (a card, a file): the first part to find someone else in the room stops the rest
             const alone = (): boolean => !(reply.usedReviewNotes || reply.fromComputer) || this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
+            // A card tried again is asked the same as the first time: someone may have joined while the first try failed
+            const again = <T>(send: () => Promise<T>) => (error: unknown): Promise<T> => {
+                if (!alone()) throw error;
+                return send();
+            };
+            // An answer that is a card already in the chat, with nothing else to send, is proved by that card
+            if (reply.cardEvent && !reply.text && !reply.media?.length && !reply.artifacts?.length) await hooks?.answered?.(reply.cardEvent);
             // The id Matrix gave the event that carries the words of the reply (none when the send was suppressed, or gave none)
             let wordsEvent: string | undefined;
             // The notes this reply sent to the Universe team ride on its words, whichever card the words carry too
@@ -3151,7 +3158,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // Both tries are one message to Matrix: a first try that arrived but whose answer was lost is not sent twice.
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch(again(() => out.sendMessage(botUserId, event.room_id, content, txnId)))
                     .catch(async (error) => {
                         console.warn(`[MatrixDmBridge] Could not send a Brick suggestion from bot ${botId}:`, error?.message ?? error);
                         // Two answers that never came (timeouts, a 5xx) do not say the card was NOT delivered: the claim is given back only when the room was read and the card is not in it.
@@ -3170,7 +3177,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const txnId = randomUUID();
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch(again(() => out.sendMessage(botUserId, event.room_id, content, txnId)))
                     .then(
                         (eventId) => {
                             // A send that was suppressed resolves with no event id: no card reached the chat, so no typed yes may accept it
@@ -3190,7 +3197,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const content = { msgtype: 'm.text', body: ask || name, [APP_OFFER_KEY]: { topic: appTopic, app, name, connectKind, state, connectionId, ask, asked, other }, [NOTICE_TXN_KEY]: txnId };
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch(again(() => out.sendMessage(botUserId, event.room_id, content, txnId)))
                     .catch(async (error) => {
                         console.warn(`[MatrixDmBridge] Could not send an App offer from bot ${botId}:`, error?.message ?? error);
                         // The same as the Brick suggestion: two answers that never came do not say the card was NOT delivered. The claim goes back only when the room was read and the card is not in it

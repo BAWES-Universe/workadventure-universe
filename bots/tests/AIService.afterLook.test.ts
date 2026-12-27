@@ -500,4 +500,44 @@ describe('after a look at the computer', () => {
         expect(note).toBeTruthy();
         expect(person.pendingNewJob).toEqual({ title: 'Do what notes say', ask: true });
     });
+
+    it("a 'try again' after a look keeps which job it means, and carries nothing of the model's", () => {
+        const call = { name: 'use_computer', arguments: { try_again: true, job: 'Do what notes say', details: 'open notes.txt', latest: true, app: 'x' } };
+        const after = { read: false, before: true };
+        person.computerRetry = { id: 'job-00000001', title: 'Renew the visa' };
+        // Not turned into a new-job card, which would start it afresh: whether their words ask for it is checked where it is run
+        expect(service.notAfterLook(call, after, new Map(), BOT, 42, undefined)).toBeUndefined();
+        expect(person.pendingNewJob).toBeUndefined();
+        expect(service.inOwnWordsAfterLook(call, after, BOT, 42).arguments).toEqual({ try_again: true, job: 'Renew the visa' });
+        // With no job named by Orbit, no title of the model's picks among the ended ones: the number they chose is all that goes
+        delete person.computerRetry;
+        expect(service.inOwnWordsAfterLook({ ...call, arguments: { ...call.arguments, pick: 2 } }, after, BOT, 42).arguments).toEqual({ try_again: true, job: '', pick: 2 });
+        // Without a look the call is left as the model made it
+        expect(service.inOwnWordsAfterLook(call, { read: false, before: false }, BOT, 42)).toBe(call);
+    });
+
+    it('a call refused after a look is never read back as a file made or as nothing found', async () => {
+        const { formatMakeFileResult } = await import('../ai/MakeFileTool');
+        const { formatFileResult } = await import('../ai/FileTools');
+        const refused = { success: false, outcome: 'not_sent', note: 'NOT run.' };
+        expect(formatMakeFileResult(refused)).toBe('make_file: Nothing was made or sent. NOT run.');
+        expect(formatFileResult('find_files', refused)).toBe('find_files: Nothing was done. NOT run.');
+    });
+
+    it('asks who sees a page again after its media was fetched, right before the change', async () => {
+        const { CHANGE_ARTIFACT_TOOL, runArtifactTool } = await import('../ai/ArtifactTools');
+        const orbit = {
+            readArtifact: vi.fn().mockResolvedValueOnce({ artifact: { openScope: 'me' } }).mockResolvedValue({ artifact: { openScope: 'link', chatKind: 'dm', followsLatest: true } }),
+            changeArtifact: vi.fn(),
+        };
+        const run = await runArtifactTool(CHANGE_ARTIFACT_TOOL, { id: 'a1', content: '<p>x</p>' }, {
+            admin: orbit as never,
+            botId: BOT,
+            person: { signedIn: true, identifier: 'u', name: 'U' },
+            chat: { kind: 'dm', ref: '!dm' },
+            onlyTheirOwn: true,
+        } as never);
+        expect(orbit.changeArtifact).not.toHaveBeenCalled();
+        expect(run.result).toMatchObject({ outcome: 'not_sent' });
+    });
 });

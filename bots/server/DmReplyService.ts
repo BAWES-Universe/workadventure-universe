@@ -177,6 +177,8 @@ export interface DmReply {
     failed?: boolean;
     /** The answer is a card that is already in the chat: there are no words to send, and nothing went wrong. */
     cardOnly?: boolean;
+    /** The id of that card's event, when the chat gave one: the proof the person was answered. */
+    cardEvent?: string;
     /**
      * Why it failed on the person's own AI key, from a short fixed list, and whether to tell the owner (key-refused message). Only on a failed
      * or empty reply that ran on an own key; the chat shows the owner a card with it, anyone else the plain note.
@@ -922,7 +924,8 @@ export class DmReplyService extends BaseBehavior {
         }
         // Files this answer met that mention a password are asked about on ONE card, now that it has met them all (mcp/ComputerLookCard). The yes a reply had was for
         // that reply alone, and ends with it
-        const askedToRead = await this.aiService?.askToReadClosed?.(botId, playerId, { uuid: person.uuid, name: person.name ?? null, matrixUserId: person.matrixUserId, isGuest: person.isGuest === true });
+        let readCard: string | undefined;
+        const askedToRead = await this.aiService?.askToReadClosed?.(botId, playerId, { uuid: person.uuid, name: person.name ?? null, matrixUserId: person.matrixUserId, isGuest: person.isGuest === true }, (eventId) => (readCard = eventId));
         // A card that could not be shown is said under the answer, which stays: it was made from the other files
         if (askedToRead === 'failed') replyText = replyText.trim() ? `${replyText}\n\n${CARD_NOT_SHOWN_LINE}` : CARD_NOT_SHOWN_LINE;
 
@@ -1019,7 +1022,7 @@ export class DmReplyService extends BaseBehavior {
             text: replyText,
             media,
             // The card went into the chat and there is nothing to say beside it: an empty answer, and not one that failed
-            ...(askedToRead === 'asked' && !replyText.trim() ? { cardOnly: true } : {}),
+            ...(askedToRead === 'asked' && !replyText.trim() ? { cardOnly: true, ...(readCard ? { cardEvent: readCard } : {}) } : {}),
             newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
             },

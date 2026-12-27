@@ -658,6 +658,10 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                 if (!edits && !hasContent && !dropMedia && media.uploads.length === 0) {
                     return { result: { error: 'Send edits (each with old and new), the whole new file in content, or media to add or drop.' } };
                 }
+                // Fetching the media can take long enough for its sharing to change: asked again right before the write
+                if (context.onlyTheirOwn && !seenByThemAlone((await context.admin.readArtifact(id, reach, null)).artifact)) {
+                    return { result: { success: false, outcome: 'not_sent', note: AFTER_LOOK_CHANGE_NOTE } };
+                }
                 const pointed = new Set<string>();
                 const changed = await context.admin.changeArtifact(id, reach, {
                     ...(edits ? { edits: edits.map((edit) => ({ ...edit, new: useSavedNames(edit.new, media.renames, pointed) })) } : {}),
