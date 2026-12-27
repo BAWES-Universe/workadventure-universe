@@ -1148,23 +1148,32 @@ export class PersistentMemory extends ConversationMemory {
         const memory = this.getMemory(botId, playerId);
         const past = this.pastTurn(`${botId}_${playerId}`);
         const owner = past ? past.holder.owner : memory && this.personOf(`${botId}_${playerId}`, memory);
+        // Two lines can share a moment: which of them this one is, so that a copy's own takes the name
+        const nth = line && memory ? Math.max(0, PersistentMemory.saidAt(memory, line).indexOf(line)) : 0;
         return (note, named) => {
+            const before = line?.message ?? '';
             nameLine(note, named);
             if (!line || !owner || owner.startsWith('temp-')) return;
             // This is the memory's own work, not the turn's that sent the file
-            ConversationMemory.outsideTurns(() => this.nameCopies(botId, owner, line, note, named));
+            ConversationMemory.outsideTurns(() => this.nameCopies(botId, owner, { line, before, nth }, note, named));
         };
     }
 
-    private nameCopies(botId: string, owner: string, line: ConversationMessage, note: string, named: string): void {
+    /** The person's lines of one moment, in the order kept. */
+    private static saidAt(copy: BotPlayerMemory, line: ConversationMessage): ConversationMessage[] {
+        return copy.conversationHistory.filter((other) => other.sender === 'person' && other.timestamp === line.timestamp);
+    }
+
+    private nameCopies(botId: string, owner: string, { line, before, nth }: { line: ConversationMessage; before: string; nth: number }, note: string, named: string): void {
         const holds = (copy: BotPlayerMemory) => {
-            let held = false;
-            for (const other of copy.conversationHistory) {
-                if (other.sender !== 'person' || other.timestamp !== line.timestamp) continue;
-                PersistentMemory.nameNote(other, note, named);
-                if (other.message.includes(named)) held = true;
-            }
-            return held;
+            const same = PersistentMemory.saidAt(copy, line);
+            if (same.includes(line)) return line.message.includes(named);
+            // One line only: the one that reads as this one did, in its own place before any other
+            const inOrder = [...same.slice(nth, nth + 1), ...same];
+            const its = inOrder.find((other) => other.message === line.message) ?? inOrder.find((other) => other.message === before) ?? inOrder.find((other) => other.message.includes(note));
+            if (!its) return false;
+            PersistentMemory.nameNote(its, note, named);
+            return its.message.includes(named);
         };
         const snapshot = this.loadedMemoriesByUuid.get(savedKey(botId, owner));
         const inSnapshot = !!snapshot && holds(snapshot);

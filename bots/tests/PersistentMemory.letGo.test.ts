@@ -171,6 +171,22 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['look [file 12: plan]']);
     });
 
+    it.each([['still connected', false], ['gone', true]])('names each of two files sent in one moment in its own line, the person %s', async (_how, gone) => {
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        const sent = () => {
+            memory.addMessage(BOT, NUMBER, 'look [file: plan]', 'person', 'bubble');
+            return memory.fileNoteNamer(BOT, NUMBER);
+        };
+        const [first, second] = [sent(), sent()];
+        if (gone) memory.release(BOT, NUMBER);
+
+        first('[file: plan]', '[file 12: plan]');
+        second('[file: plan]', '[file 13: plan]');
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved.at(-1)?.lines).toEqual(['look [file 12: plan]', 'look [file 13: plan]']);
+    });
+
     it('names a file whose line was only written after the connection ended', async () => {
         annaSpeaks();
         const annasTurn = memory.turnOf(BOT, NUMBER);

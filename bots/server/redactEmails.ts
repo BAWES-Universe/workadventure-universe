@@ -7,8 +7,20 @@ import { format, inspect } from "util";
 
 const REDACTED = "[email]";
 
-/** An address needs a domain ending in letters, so `package@1.2.3` and chat ids are left alone. Bounded, so a long line costs no more than its length. */
-const EMAIL = /[\p{L}\p{N}._+%-]{1,64}(?:@|%40)[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){0,8}\.\p{L}{2,24}/gu;
+/**
+ * An address needs a domain ending in letters, so `package@1.2.3` and chat ids are left alone. Its separator, and any
+ * character of its domain, may be percent-encoded, more than once (`%40`, `%2540`, `%65`). Bounded, and a text reads
+ * only one way, so a long line costs no more than its length.
+ */
+const ESCAPE = "%(?:25){0,4}";
+/** The bytes an encoded letter is written with: ASCII letters, and those of a letter beyond ASCII. None of them is "25". */
+const LETTER = "(?:4[1-9A-Fa-f]|5[0-9Aa]|6[1-9A-Fa-f]|7[0-9Aa]|[89A-Fa-f][0-9A-Fa-f])";
+const LABEL = `(?:[\\p{L}\\p{N}-]|${ESCAPE}(?:2[Dd]|3[0-9]|${LETTER})){1,63}`;
+const DOT = `(?:\\.|${ESCAPE}2[Ee])`;
+const EMAIL = new RegExp(
+    `[\\p{L}\\p{N}._+%-]{1,64}(?:@|${ESCAPE}40)${LABEL}(?:${DOT}${LABEL}){0,8}${DOT}(?:\\p{L}|${ESCAPE}${LETTER}){2,24}`,
+    "gu"
+);
 
 /** How far down an error's causes and a value are followed: far past any real one, and well short of what the stack can take. */
 const DEEPEST = 100;
