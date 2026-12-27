@@ -16,6 +16,8 @@
 import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { decryptApiKey } from '../ai/encryption';
+import { detectLanguage } from '../matrix/BotStatusNotes';
+import { holdsAKey, keyRemovedMark } from '../matrix/KeyInChat';
 import { HearingError, type ClipHearer, type HeardNote, type HearHooks } from './NoteHearing';
 import type { NoteLength } from './NoteLength';
 import type { CleanupJob, NoteHearingAnswer, Reservation, TurnEvent, VoiceNoteCapabilities, VoiceNoteOrbit } from './VoiceNoteOrbit';
@@ -307,7 +309,9 @@ export class NoteTurns {
             const heard = lease.reconcile && hearer.reconcile ? await hearer.reconcile(settings, lease.reconcile, hooks) : await hearer.hear(settings, { bytes: measured.bytes, filename: measured.filename }, hooks);
             const version = hearing.provider.keyVersion ? [hearing.provider.keyVersion] : [];
             if (owner && botId) this.options.report?.(botId, providerId, { ok: true }, ...version);
-            await this.keepWords(turn.id, { event: 'heard', generation: lease.generation, transcript: heard.text, seconds: Math.max(0, Math.ceil(heard.seconds ?? measured.seconds)) });
+            // Words that hold a key are not kept: the mark stands for all of them
+            const kept = holdsAKey(heard.text) ? keyRemovedMark(detectLanguage(heard.text)) : heard.text;
+            await this.keepWords(turn.id, { event: 'heard', generation: lease.generation, transcript: kept, seconds: Math.max(0, Math.ceil(heard.seconds ?? measured.seconds)) });
             // Kept, or Orbit still could not be told after the tries above (logged): nothing stays at the provider either way, as
             // the plan says. Without the words at Orbit a guest's turn is not answered, and the guest sends the note again
             await letGo();

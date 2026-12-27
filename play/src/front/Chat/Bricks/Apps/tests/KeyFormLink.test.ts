@@ -49,11 +49,21 @@ describe("words that look like a key", () => {
         ["here: sk_", "test_abcdefghijklmnopqrstuvwx"].join(""),
         ["gh", "p_abcdefghijklmnopqrstuvwxyz0123456789"].join(""),
         "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345",
+        "Authorization: Bearer abcdefghijklmnopqrstuvwxyzABCD",
+        ["AI", "za", "SyA1234567890abcdefghijklmnopqrstuv"].join(""),
+        ["h", "f_", "abcdefghijklmnopqrstuvwxyzABCDEFGH"].join(""),
     ])("holds back %s", (words) => {
         expect(looksLikeAKeyPastedWords(words)).toBe(true);
     });
 
-    it.each(["hello", "sk_live_ is how they start", "what is a key?", ""])("lets %j through", (words) => {
+    it.each([
+        "hello",
+        "sk_live_ is how they start",
+        "what is a key?",
+        "",
+        ".sk-cube-grid-animation-delay-wrapper",
+        "Bearer YOUR_ACCESS_TOKEN_GOES_HERE",
+    ])("lets %j through", (words) => {
         expect(looksLikeAKeyPastedWords(words)).toBe(false);
     });
 });
