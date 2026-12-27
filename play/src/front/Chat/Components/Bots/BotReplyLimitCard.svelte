@@ -82,39 +82,52 @@
     let view: "limit" | "steps" | "works" = "limit";
     $: switched = $switchedToOwnKey.get(askKey);
     let ownKey: { id: string; name: string } | undefined;
-    /** The keys there were before AI keys was opened, while we wait for the person to come back from it. */
-    let keysBefore: Set<string> | undefined;
+    /**
+     * The keys there were before AI keys was opened, while we wait for the person to come back from it.
+     * Null when they could not be read, so no key can be told to be new.
+     */
+    let keysBefore: Set<string> | null | undefined;
     let switching = false;
     let switchFailed = false;
 
     async function openAiKeys() {
+        keysBefore = undefined;
         openOrbitPage("/admin/you/ai-keys");
-        keysBefore = new Set((await botApiService.getMyAiKeys())?.map((key) => key.id) ?? []);
+        const keys = await botApiService.getMyAiKeys();
+        keysBefore = keys ? new Set(keys.map((key) => key.id)) : null;
     }
 
-    /** Back from AI keys: the key just added (or else the newest they have) is asked for a real answer. */
+    /**
+     * Back from AI keys: the key just added is asked for a real answer. While AI keys is still open (the focus returns from
+     * it, or from another tab) only a new key counts; once it is closed, with none added, the newest they have.
+     */
     async function testKey() {
         const before = keysBefore;
-        if (!before || busy.has("test") || view !== "steps") return;
-        busy.add("test");
+        if (before === undefined || view !== "steps") return;
         try {
             const keys = await botApiService.getMyAiKeys();
-            const key = keys?.find((one) => !before.has(one.id)) ?? keys?.[keys.length - 1];
-            if (key && (await botApiService.checkMyAiKey(key.id)) && view === "steps") {
-                ownKey = key;
-                view = "works";
+            const added = before ? keys?.filter((one) => !before.has(one.id)).pop() : undefined;
+            const key = added ?? (orbitOpen ? undefined : keys?.[keys.length - 1]);
+            if (!key || busy.has("test")) return;
+            busy.add("test");
+            try {
+                if ((await botApiService.checkMyAiKey(key.id)) && view === "steps") {
+                    ownKey = key;
+                    view = "works";
+                }
+            } finally {
+                busy.delete("test");
             }
         } catch {
             // Orbit could not be asked: the steps stay, and coming back again asks again
-        } finally {
-            busy.delete("test");
         }
     }
 
     let orbitOpen = false;
     const unsubscribeOrbit = modalVisibilityStore.subscribe((visible) => {
-        if (orbitOpen && !visible) void testKey();
+        const closed = orbitOpen && !visible;
         orbitOpen = visible;
+        if (closed) void testKey();
     });
     onDestroy(unsubscribeOrbit);
 
@@ -137,13 +150,15 @@
         switching = true;
         switchFailed = false;
         const key = askKey;
+        const { id, name: account } = ownKey;
         try {
             const botId = replyLimit.botId;
-            await botApiService.updateBot(botId, { aiProviderRef: ownKey.id });
+            await botApiService.updateBot(botId, { aiProviderRef: id });
+            // Saved: the Brick is on their key from here, so the card says so whatever happens next
+            switchedToOwnKey.add(key, account);
             const stopped = await stoppedItem(botId);
-            // Takes up the run that was put off, with its work kept; a second tap adds no second run
-            if (stopped) await botApiService.tapBrickItem(botId, stopped, "run", crypto.randomUUID());
-            switchedToOwnKey.add(key, ownKey.name);
+            // Takes up the run that was put off, with its work kept. If it can't be, it waits on its own card
+            if (stopped) await botApiService.tapBrickItem(botId, stopped, "run", crypto.randomUUID()).catch(() => {});
         } catch {
             switchFailed = true;
         } finally {

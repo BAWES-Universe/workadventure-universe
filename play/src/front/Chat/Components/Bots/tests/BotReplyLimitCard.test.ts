@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+import type { Writable } from "svelte/store";
 
 const game = vi.hoisted(() => ({
     askForMoreUsage: vi.fn<(category?: string) => Promise<unknown>>(),
@@ -28,6 +29,10 @@ import { loadLocale } from "../../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../../i18n/i18n-svelte";
 import type { BotReplyLimit } from "../../../Bots/BotReplyLimit";
 import BotReplyLimitCard from "../BotReplyLimitCard.svelte";
+import { modalVisibilityStore as modal } from "../../../../Stores/ModalStore";
+
+// The mock above is a plain store, set by hand as Orbit opening and closing would
+const modalVisibilityStore = modal as unknown as Writable<boolean>;
 
 let window_ = 0;
 /** Each card is its own window, so what one test asked is not remembered by the next. */
@@ -148,7 +153,7 @@ describe("the reply limit card (approved 27 Dec)", () => {
         expect(byId("botReplyLimitGoOn")).toBeNull();
     });
 
-    it("takes up the task that stopped last after moving the Brick, and says when it couldn't", async () => {
+    it("takes up the task that stopped last after moving the Brick", async () => {
         game.getBrickItems.mockResolvedValue({
             items: [
                 { id: "older", heldSince: "2026-12-27T08:00:00.000Z" },
@@ -156,7 +161,32 @@ describe("the reply limit card (approved 27 Dec)", () => {
                 { id: "running", heldSince: null },
             ],
         });
+        game.getMyAiKeys.mockResolvedValue([{ id: "key-1", name: "OpenAI" }]);
+        await show(limit({ who: "maker" }));
+        await press("botReplyLimitKey");
+        await press("botReplyLimitOpenKeys");
+        await comeBack();
+        await press("botReplyLimitGoOn");
+        expect(game.tapBrickItem).toHaveBeenCalledExactlyOnceWith("b-1", "newer", "run", expect.any(String));
+        expect(byId("botReplyLimitGoOn")).toBeNull();
+    });
+
+    it("says the Brick moved once it is saved, even if the stopped task can't be taken up", async () => {
+        game.getBrickItems.mockResolvedValue({ items: [{ id: "i-1", heldSince: "2026-12-27T09:00:00.000Z" }] });
         game.tapBrickItem.mockRejectedValueOnce(new Error("no_room"));
+        game.getMyAiKeys.mockResolvedValue([{ id: "key-1", name: "OpenAI" }]);
+        await show(limit({ who: "maker" }));
+        await press("botReplyLimitKey");
+        await press("botReplyLimitOpenKeys");
+        await comeBack();
+        await press("botReplyLimitGoOn");
+        expect(text()).toContain("This uses your OpenAI account");
+        expect(text()).not.toContain("Couldn't do that right now");
+        expect(byId("botReplyLimitNotNow")).toBeNull();
+    });
+
+    it("says it couldn't when moving the Brick fails, and lets them try again", async () => {
+        game.updateBot.mockRejectedValueOnce(new Error("no"));
         game.getMyAiKeys.mockResolvedValue([{ id: "key-1", name: "OpenAI" }]);
         await show(limit({ who: "maker" }));
         await press("botReplyLimitKey");
@@ -165,9 +195,37 @@ describe("the reply limit card (approved 27 Dec)", () => {
         await press("botReplyLimitGoOn");
         expect(text()).toContain("Couldn't do that right now. Try again.");
         await press("botReplyLimitGoOn");
-        expect(game.tapBrickItem).toHaveBeenLastCalledWith("b-1", "newer", "run", expect.any(String));
-        expect(game.tapBrickItem).toHaveBeenCalledTimes(2);
         expect(byId("botReplyLimitGoOn")).toBeNull();
+    });
+
+    it("tests only a new key while AI keys is still open, and the newest one once it is closed", async () => {
+        game.openOrbitPage.mockImplementationOnce(() => modalVisibilityStore.set(true));
+        game.getMyAiKeys.mockResolvedValue([{ id: "key-old", name: "Old" }]);
+        await show(limit({ who: "maker" }));
+        await press("botReplyLimitKey");
+        await press("botReplyLimitOpenKeys");
+        await comeBack();
+        expect(game.checkMyAiKey).not.toHaveBeenCalled();
+        modalVisibilityStore.set(false);
+        await comeBack();
+        expect(game.checkMyAiKey).toHaveBeenCalledWith("key-old");
+    });
+
+    it("waits for AI keys to close when the old keys could not be read, then takes the newest", async () => {
+        game.openOrbitPage.mockImplementationOnce(() => modalVisibilityStore.set(true));
+        game.getMyAiKeys.mockResolvedValueOnce(null);
+        game.getMyAiKeys.mockResolvedValue([
+            { id: "key-old", name: "Old" },
+            { id: "key-new", name: "OpenAI" },
+        ]);
+        await show(limit({ who: "maker" }));
+        await press("botReplyLimitKey");
+        await press("botReplyLimitOpenKeys");
+        await comeBack();
+        expect(game.checkMyAiKey).not.toHaveBeenCalled();
+        modalVisibilityStore.set(false);
+        await comeBack();
+        expect(game.checkMyAiKey.mock.calls[0]).toEqual(["key-new"]);
     });
 
     it("stays on the steps when the key does not answer, and changes nothing on Not now", async () => {
