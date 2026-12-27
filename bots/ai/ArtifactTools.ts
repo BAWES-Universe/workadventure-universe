@@ -89,7 +89,9 @@ const FILE_NOT_ARTIFACT = (fileWith: boolean): string =>
 /** Words on a picture stay readable, in the page and on its card in chat, which pictures the top of the page. */
 const WORDS_ON_PICTURES =
     'Never set words straight on a photo or picture: put a soft dark fade behind them (a gradient reaching about 70% black ' +
-    'where the words sit and clearing away from them) and write them in white, so they read on a light picture too. ';
+    'where the words sit and clearing away from them) and write them in white, so they read on a light picture too. ' +
+    'If the person asks for another look, make that look and never refuse it, and keep the words readable in it, on the ' +
+    'page and in the small picture of its top on the card: with a solid backing, say, or by moving them off the photo. ';
 
 /** How a page uses media, in make_artifact's description (#1510). */
 const MEDIA_HELP =

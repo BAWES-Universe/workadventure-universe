@@ -57,6 +57,7 @@ describe('artifact tools', () => {
     it('tells the model to put a soft dark fade behind words on a picture', () => {
         const [make] = artifactToolDefinitions();
         expect(make.function.description).toContain('put a soft dark fade behind them');
+        expect(make.function.description).toContain('make that look and never refuse it, and keep the words readable');
     });
 
     it('tells the model to write a Doc paragraph on one line, never wrapped by hand', () => {
