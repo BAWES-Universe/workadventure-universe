@@ -498,8 +498,17 @@ describe('Create (approve)', () => {
         await s.approvals.propose(input());
         await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
-        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('It did not work, so nothing was done.');
+        // Its data can mean part of it ran, so the card does not say nothing was done
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('It did not work.');
         expect(s.outcomes[0]).toMatchObject({ state: 'failed', result: raw });
+    });
+
+    it('says nothing was done under a kept-off error only when the call was proven not sent', async () => {
+        s = setup({ runResult: { error: '{"code":"offline"}', outcome: 'not_sent' } });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('It did not work, so nothing was done.');
     });
 
     it('runs an approved call that nobody started when the person taps again after a lost answer, once', async () => {
@@ -936,6 +945,24 @@ describe('what the bot is told about cards that closed', () => {
         await s.approvals.handleTap('b1', ROOM, SARA, tap('act_2', 1, { action: 'decide', option: 'approve' }));
         await settle();
         expect(note()).toBe('');
+    });
+
+    it('drops the closed card when the same action is asked again with a new card and approved', async () => {
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'close' }));
+        await s.approvals.propose(input());
+        expect(note()).toBe('');
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_2', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        expect(note()).toBe('');
+    });
+
+    it('keeps the closed card when a different action is asked', async () => {
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'close' }));
+        await s.approvals.propose(input({ toolName: 'delete_issue', toolTitle: 'Delete issue' }));
+        expect(note()).toContain('- "Create issue": they closed it.');
     });
 });
 
