@@ -4,6 +4,7 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
+import { parseRunningBills, type RunningBill } from '../ai/BillQuestion';
 import { parseBillToSay, type BillToSay } from "../matrix/BillLine";
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
@@ -2997,6 +2998,22 @@ export class AdminApiService {
             if (axios.isAxiosError(error) && error.response?.status === 404) return null;
             console.warn(`[AdminApiService] Could not ask for a bill: ${(error as Error)?.message ?? "Unknown error"}`);
             return null;
+        }
+    }
+
+    /** The owner's running bills (empty for anyone else, or when Orbit can't say). */
+    async runningBills(botId: string, userId: string): Promise<RunningBill[]> {
+        const botServiceToken = process.env.BOT_SERVICE_TOKEN;
+        if (!this.isConfigured() || !botServiceToken) return [];
+        try {
+            const response = await axios.get(`${this.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/bill`, {
+                params: { userId },
+                headers: { Authorization: `Bearer ${botServiceToken}` },
+                timeout: 3000,
+            });
+            return parseRunningBills((response.data as { bills?: unknown } | undefined)?.bills);
+        } catch {
+            return [];
         }
     }
 

@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { billContent, type BillToSay } from "./BillLine";
+import { billAskContent, billContent, type BillToSay } from "./BillLine";
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
@@ -3212,6 +3212,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     );
             }
             // The offer to connect an App (game #2001), after the answer like the one above. Asked once, right before it is sent.
+            // The card for a bill they say is wrong (item 6): under the answer, only while the room is theirs alone
+            const billAsk = reply.bricks?.find((note) => note.kind === 'bill');
+            if (billAsk && billAsk.kind === 'bill' && !this.saysNothing(botId) && (await this.isOnlyTheTwoOf(botId, person.matrixUserId, event.room_id)) === true) {
+                await out
+                    .sendMessage(botUserId, event.room_id, billAskContent(billAsk.bill, text))
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not send the bill card from bot ${botId}:`, error?.message ?? error));
+            }
             const appOffer = reply.text ? reply.bricks?.find((note) => note.kind === 'app') : undefined;
             const appTopic = appOffer && appOffer.kind === 'app' && reply.claimApp && alone() ? await reply.claimApp() : null;
             if (appOffer && appOffer.kind === 'app' && appTopic && !alone()) await reply.releaseApp?.().catch(() => undefined);

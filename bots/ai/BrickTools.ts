@@ -7,6 +7,7 @@
  * the card goes out after the answer is finished, never in the middle of it. Orbit only acts for the owner of the Brick
  * that asks, so neither tool can reach anyone else's Bricks.
  */
+import type { BillAskNote } from './BillQuestion';
 import type { AdminApiService } from '../server/AdminApiService';
 import { BrickLimitReached } from './BrickLimit';
 
@@ -92,7 +93,7 @@ export interface ReportSentNote {
     sentAt: number;
 }
 
-export type BrickNote = MadeBrickNote | BrickOfferNote | AppOfferNote | ReportSentNote;
+export type BrickNote = MadeBrickNote | BrickOfferNote | AppOfferNote | ReportSentNote | BillAskNote;
 
 const NAME_MAX = 40;
 const LINE_MAX = 120;

@@ -171,6 +171,8 @@ export interface BotPlayerMemory {
     dmEventTs?: number;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
+    /** Bills this reply may bring the card up for (ai/BillQuestion.ts), and whether nothing else has run yet. */
+    billAsk?: { bills: import('../ai/BillQuestion').RunningBill[]; firstThing: boolean };
     /**
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.
