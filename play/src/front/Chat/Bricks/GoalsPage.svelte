@@ -101,6 +101,9 @@
         }
         if (item.state === "paused") return [isPausedWithGoal(item, all) ? g.pausedWithGoal() : g.paused()];
         if (waits) return [g.pageCheckHeld({ when: waits })];
+        // It waits and no time is known: that is said where it says when it runs
+        if (item.state === "on" && item.heldSince !== null)
+            return [sayStatus(item, ll, lang, all), saySnoozed(item, Date.now(), ll, lang)];
         return [sayWhen(item, Date.now(), ll, lang), saySnoozed(item, Date.now(), ll, lang)];
     }
 </script>

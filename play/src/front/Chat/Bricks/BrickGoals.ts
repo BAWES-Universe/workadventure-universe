@@ -52,6 +52,8 @@ export interface GoalItem {
     doneAt: number | null;
     /** Since when it waits because the person's usage for goals and tasks is used up. */
     heldSince: number | null;
+    /** It waits and the person has no Universe AI usage at all, so nothing says when it carries on. */
+    noUsage: boolean;
     /** The one question this goal has open for its person. */
     asking: GoalAsk | null;
     /** What it found when it asked, as said in the chat; null until the question went out. */
@@ -162,6 +164,7 @@ function readItem(one: unknown, goalId: string | null, of: BrickOf): GoalItem | 
         result: line(row.result),
         doneAt: time(row.doneAt),
         heldSince: time(row.heldSince),
+        noUsage: row.noUsage === true,
         asking: row.asking === "unsure" || row.asking === "date_passed" ? row.asking : null,
         asked: line(row.asked),
         timeZone: knownZone(row.timeZone),
@@ -369,7 +372,10 @@ export function sayCarriesOn(
     items: readonly GoalItem[] = []
 ): string {
     const due = withChecks(item, items)
-        .filter((one) => running(one) && one.heldSince !== null && one.nextDueAt !== null && one.nextDueAt > now)
+        .filter(
+            (one) =>
+                running(one) && one.heldSince !== null && !one.noUsage && one.nextDueAt !== null && one.nextDueAt > now
+        )
         .map((one) => one.nextDueAt as number)
         .sort((a, b) => a - b)[0];
     if (due === undefined) return "";
@@ -391,6 +397,9 @@ export function sayStatus(
     if (item.asking === "unsure") return g.statusNeedsUnsure();
     if (item.asking === "date_passed") return g.statusNeedsDate();
     if (isHeld(item, items)) {
+        // With no usage at all nothing says when it carries on
+        if (withChecks(item, items).some((one) => running(one) && one.heldSince !== null && one.noUsage))
+            return g.statusNoUsage();
         const when = sayCarriesOn(item, now, ll, locale, items);
         return when ? g.statusHeldUntil({ when }) : g.statusHeld();
     }
@@ -504,6 +513,10 @@ export function sayScheduled(
     if (item.heldSince !== null) {
         const when = sayCarriesOn(item, now, ll, locale);
         if (when) return g.rowHeldUntil({ when });
+        // It waits and no time is known: that is said where it says when it runs
+        return [sayStatus(item, ll, locale), saySnoozed(item, now, ll, locale), by]
+            .filter((bit) => bit !== "")
+            .join(" · ");
     }
     const snoozed = saySnoozed(item, now, ll, locale);
     // A one-off that was snoozed says its new time and that it was snoozed, nothing more
@@ -528,9 +541,10 @@ export type GoalTap = "pause" | "resume" | "done" | "reopen" | "snooze" | "keep"
 /**
  * How a tap ended: Orbit took it and the list is fresh, Orbit refused it, or Orbit took it but the list could not be read again.
  * Run now says more: it `started` (the row itself does not change, so the person is told), or why Orbit would not start it: one is
- * already running (`busy`), the usage for goals and tasks is used up (`no_room`), or the runs for today are (`runs_a_day`).
+ * already running (`busy`), the usage for goals and tasks is used up (`no_room`), the person has no Universe AI usage at all (`no_usage`), or
+ * the runs for today are used up (`runs_a_day`).
  */
-export type GoalTapResult = "taken" | "refused" | "stale" | "started" | "busy" | "no_room" | "runs_a_day";
+export type GoalTapResult = "taken" | "refused" | "stale" | "started" | "busy" | "no_room" | "no_usage" | "runs_a_day";
 
 /** What to tell the person about a tap that did not go through (null when nothing needs saying). */
 export function sayTapProblem(result: GoalTapResult, ll: TranslationFunctions): string | null {
@@ -544,6 +558,8 @@ export function sayTapProblem(result: GoalTapResult, ll: TranslationFunctions): 
             return g.runBusy();
         case "no_room":
             return g.runNoRoom();
+        case "no_usage":
+            return g.runNoUsage();
         case "runs_a_day":
             return g.runsADay();
         default:
@@ -557,7 +573,12 @@ const newTapKey = (): string =>
         ? crypto.randomUUID()
         : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
-const RUN_REFUSALS: Record<string, GoalTapResult> = { busy: "busy", no_room: "no_room", runs_a_day: "runs_a_day" };
+const RUN_REFUSALS: Record<string, GoalTapResult> = {
+    busy: "busy",
+    no_room: "no_room",
+    no_usage: "no_usage",
+    runs_a_day: "runs_a_day",
+};
 
 export interface BrickGoalsList {
     items: Readable<GoalItem[]>;
