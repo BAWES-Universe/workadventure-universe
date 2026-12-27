@@ -78,6 +78,14 @@ describe("an artifact's share link pasted in a chat", () => {
     beforeEach(() => {
         forgetLinkedArtifacts();
         vi.restoreAllMocks();
+        // Nothing is on screen here, so no card asks for its picture: the answers below are all the link's own
+        vi.stubGlobal(
+            "IntersectionObserver",
+            class {
+                observe() {}
+                disconnect() {}
+            }
+        );
         vi.mocked(fetchWebPreview).mockClear();
         target = document.createElement("div");
         document.body.appendChild(target);
@@ -87,6 +95,7 @@ describe("an artifact's share link pasted in a chat", () => {
         preview?.$destroy();
         preview = undefined;
         target.remove();
+        vi.unstubAllGlobals();
     });
 
     async function show(body: string): Promise<void> {

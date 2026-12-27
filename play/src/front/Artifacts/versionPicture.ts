@@ -10,6 +10,9 @@ export const PICTURE_KEPT_MS = 5 * 60 * 1000;
 /** The most answers kept: the longest ago asked goes first. */
 export const PICTURES_KEPT = 500;
 
+/** A question that did not get through is asked once more after this, for a card that stays on screen. */
+export const PICTURE_RETRY_MS = 3000;
+
 /** One question per version and chat, however often its card scrolls by. */
 const kept = new Map<string, { at: number; answer: Promise<ArtifactVersionPicture | undefined> }>();
 
@@ -25,10 +28,18 @@ export function versionPicture(
     const key = `${id}|${version}|${chat?.kind ?? ""}|${chat?.ref ?? ""}`;
     const known = kept.get(key);
     if (known && Date.now() - known.at < PICTURE_KEPT_MS) return known.answer;
-    const answer = fetchArtifactPicture(id, version, chat).catch((error: unknown) => {
-        // Not reached: asked again next time. Refused or gone: kept.
-        if (!(error instanceof ArtifactRequestError && error.notAvailable)) kept.delete(key);
-        return undefined;
+    const ask = () => fetchArtifactPicture(id, version, chat);
+    const refused = (error: unknown) => error instanceof ArtifactRequestError && error.notAvailable;
+    const answer = ask().catch(async (error: unknown) => {
+        // Refused or gone: kept. Not reached: once more shortly, and asked again the next time after that.
+        if (refused(error)) return undefined;
+        await new Promise<void>((done) => {
+            setTimeout(done, PICTURE_RETRY_MS);
+        });
+        return ask().catch((again: unknown) => {
+            if (!refused(again)) kept.delete(key);
+            return undefined;
+        });
     });
     kept.delete(key);
     if (kept.size >= PICTURES_KEPT) kept.delete(kept.keys().next().value as string);

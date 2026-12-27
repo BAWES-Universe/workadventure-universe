@@ -60,7 +60,11 @@
     let observer: IntersectionObserver | undefined;
 
     function watch(node: HTMLElement) {
-        if (typeof IntersectionObserver === "undefined") return;
+        // A browser that cannot say what is on screen asks at once: the picture's place is not held for nothing
+        if (typeof IntersectionObserver === "undefined") {
+            near = true;
+            return;
+        }
         observer = new IntersectionObserver(
             (entries) => {
                 near = entries[entries.length - 1]?.isIntersecting ?? near;
@@ -71,8 +75,12 @@
         return { destroy: () => observer?.disconnect() };
     }
 
+    let asked = 0;
     async function ask(id: string, version: number) {
+        const turn = ++asked;
         const found = await versionPicture(id, version, chatOf?.());
+        // The card has moved on to another version since: an answer that comes late says nothing about that one
+        if (turn !== asked) return;
         const picture = found?.picture && /^https?:\/\//i.test(found.picture) ? found.picture : undefined;
         answer = { version, date: found?.createdAt, picture };
     }

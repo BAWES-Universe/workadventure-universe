@@ -918,7 +918,11 @@
                     warningMessageStore.addWarningMessage($LL.warning.card.appNotLetDetail(), {
                         title: $LL.warning.card.appConnected({ name: offer.name }),
                         icon: "app",
-                        action: { label: $LL.warning.card.openApps(), run: () => openAppsPage() },
+                        // Straight to the App the card names, where the person finishes
+                        action: {
+                            label: $LL.warning.card.openApps(),
+                            run: () => openAppsPage({ search: offer.name }),
+                        },
                         stays: true,
                     });
                 }

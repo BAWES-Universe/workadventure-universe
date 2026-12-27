@@ -59,6 +59,7 @@ import ArtifactCardView from "../../../src/front/Artifacts/ArtifactCardView.svel
 import {
     forgetVersionPictures,
     PICTURE_KEPT_MS,
+    PICTURE_RETRY_MS,
     PICTURES_KEPT,
     versionPicture,
 } from "../../../src/front/Artifacts/versionPicture";
@@ -82,6 +83,9 @@ describe("an artifact card in the chat", () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        // jsdom cannot say what is on screen, so a card asks for its picture at once
+        api.fetchArtifactPicture.mockResolvedValue({ createdAt: new Date().toISOString(), picture: null });
+        forgetVersionPictures();
         coWebsites.empty();
         target = document.createElement("div");
         document.body.appendChild(target);
@@ -210,6 +214,62 @@ describe("an artifact card in the chat", () => {
             await vi.waitFor(() => expect(target.querySelector(".picture")).toBeNull());
             expect(button.textContent).toContain("Quests board");
             expect(button.textContent).toContain("chat.artifacts.cardVersion(");
+        });
+
+        it("keeps the newer version's picture when an older answer arrives late", async () => {
+            let older: (value: unknown) => void = () => undefined;
+            api.fetchArtifactPicture.mockImplementationOnce(
+                () =>
+                    new Promise((done) => {
+                        older = done;
+                    })
+            );
+            mountCard(1, page(1));
+            show(true);
+            await vi.waitFor(() => expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(1));
+            (component as unknown as { $set(props: Record<string, unknown>): void }).$set(page(2));
+            await vi.waitFor(() => expect(image()?.getAttribute("src")).toBe(PICTURE));
+
+            older(made("https://files.example/a/older.webp"));
+            await new Promise<void>((done) => {
+                setTimeout(done, 0);
+            });
+            await tick();
+            expect(image()?.getAttribute("src")).toBe(PICTURE);
+            expect(target.textContent).toContain("chat.artifacts.cardUpdatedNow(");
+        });
+
+        it("asks once more when the question did not get through", async () => {
+            vi.useFakeTimers();
+            api.fetchArtifactPicture.mockRejectedValueOnce(new api.ArtifactRequestError(429, "too_many_requests"));
+            mountCard(2, page(2));
+            show(true);
+            await vi.advanceTimersByTimeAsync(PICTURE_RETRY_MS);
+            expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(2);
+            expect(image()?.getAttribute("src")).toBe(PICTURE);
+        });
+
+        it("is a plain card after two misses, and asks again the next time it is on screen", async () => {
+            vi.useFakeTimers();
+            api.fetchArtifactPicture.mockRejectedValue(new Error("offline"));
+            mountCard(2, page(2));
+            show(true);
+            await vi.advanceTimersByTimeAsync(PICTURE_RETRY_MS);
+            expect(target.querySelector(".picture")).toBeNull();
+            expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(2);
+
+            api.fetchArtifactPicture.mockResolvedValue(made());
+            show(false);
+            await tick();
+            show(true);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(image()?.getAttribute("src")).toBe(PICTURE);
+        });
+
+        it("asks at once in a browser that cannot say what is on screen", async () => {
+            vi.stubGlobal("IntersectionObserver", undefined);
+            mountCard(2, page(2));
+            await vi.waitFor(() => expect(image()?.getAttribute("src")).toBe(PICTURE));
         });
 
         it("asks again after a few minutes", async () => {
