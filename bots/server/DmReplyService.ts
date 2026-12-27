@@ -34,6 +34,8 @@ import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
+import type { ClosedFile } from '../mcp/ComputerLookCard';
+import { CARD_NOT_SHOWN_LINE } from '../mcp/ToolApprovals';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
@@ -150,6 +152,10 @@ export interface DmReplyHooks {
     note?: boolean;
     /** The line is about the person's own file (a file card's result names it): the reply, and the history that keeps it, are held to the same room check as one made from a file review's notes. */
     namesFile?: boolean;
+    /** The reply after a yes on the card about files that mention a password: those files may be read in this answer (mcp/ComputerLookCard). */
+    lookAllowed?: ClosedFile[];
+    /** The reply after "Not now" on that card: the files stay closed and no card is asked again. */
+    lookDeclined?: boolean;
     /** The App the person just connected from a Brick's card (game #2001): the reply's steps line starts with "Connected {name}". */
     connectedApp?: { app: string; name: string };
     /** The person tapped this starter under a Brick's hello (#1995): the message is the starter's own words. */
@@ -169,6 +175,8 @@ export interface DmReply {
     media: PendingMedia[];
     /** The AI provider failed on this message, so there is no answer; the person can send it again. */
     failed?: boolean;
+    /** The answer is a card that is already in the chat: there are no words to send, and nothing went wrong. */
+    cardOnly?: boolean;
     /**
      * Why it failed on the person's own AI key, from a short fixed list, and whether to tell the owner (key-refused message). Only on a failed
      * or empty reply that ran on an own key; the chat shows the owner a card with it, anyone else the plain note.
@@ -218,6 +226,8 @@ export interface DmReply {
     releaseApp?: () => Promise<void>;
     /** A tool's sign-in expired and this person manages the bot (#1819): the Reconnect card to send after the reply. */
     toolSignIn?: ToolSignInCard;
+    /** The reply was made with their computer's words in view (a look): it is for them alone, so nothing of it goes once anyone else has joined the chat. */
+    fromComputer?: boolean;
     /** The reply was made from a file review's notes: it must not go where anyone else has joined the chat. */
     usedReviewNotes?: boolean;
     /** Says how the Reconnect card's send went (see AIStreamChunk.toolSignInDelivery) */
@@ -364,7 +374,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor is a starter they tapped (#1995): its answer is fixed words, which would leave what they typed unanswered
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !hooks.lookAllowed && !hooks.lookDeclined && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
             waiting.texts.push(text);
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
@@ -375,7 +385,7 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
+        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked || !!hooks.lookAllowed || !!hooks.lookDeclined } as {
             texts: string[];
             pointed: string[];
             note: boolean;
@@ -644,6 +654,9 @@ export class DmReplyService extends BaseBehavior {
             // A forwarded message's words are somebody else's: they stay in the history (the Brick reads them as material) but nothing is learned about the person from them, only from what they wrote themselves
             const own = withoutForwardedMaterial(text);
             memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text, undefined, hooks.namesFile === true);
+            // A line the system wrote is not typed by them: an address in it does not count as one they sent (see ai/ComputerLook)
+            const written = hooks.note ? memory.lastPersonLine?.(botId, playerId) : undefined;
+            if (written) written.notTyped = true;
             if (!hooks.note && own !== '') memory.extractPersonalInfo(botId, playerId, own, DM_SPACE_NAME);
             noted?.keep();
         }
@@ -670,6 +683,12 @@ export class DmReplyService extends BaseBehavior {
             // What the web lookups of an earlier turn showed is not this turn's
             delete turnMemory.linksSeen;
             delete turnMemory.newJobAskedLine;
+            // What one answer may read of files that mention a password, and what it left closed, is that answer's alone
+            delete turnMemory.lookClosed;
+            if (hooks.lookAllowed) turnMemory.lookAllowed = hooks.lookAllowed;
+            else delete turnMemory.lookAllowed;
+            if (hooks.lookDeclined) turnMemory.lookDeclined = true;
+            else delete turnMemory.lookDeclined;
             // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in
             // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
             if (hooks.newJobAsked) turnMemory.newJobAsked = { title: hooks.newJobAsked.title };
@@ -693,9 +712,14 @@ export class DmReplyService extends BaseBehavior {
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
         let steps: ReplySteps | undefined;
         let showSteps: boolean | undefined;
+        // Words off their computer are theirs alone too: the same check as a review's notes, asked afresh because a look can happen at any step of this answer
+        const fromComputer = () => memory.holdsComputerWords?.(botId, playerId) === true;
+        const forThemAlone = () => usedReviewNotes || fromComputer();
+        // The mark this reply is kept with is read while it is made: lines that arrive while it is sent can push the marked one out of view. Asked before and after
+        const markBefore = memory.computerMarkInView?.(botId, playerId) ?? 0;
         const showStepsNow = async () => {
             // `usedReviewNotes` rides with the line: a step names what the Brick made or sent (a file made from a review's notes carries its name), so the chat holds it to the same room check
-            if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), usedReviewNotes);
+            if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), forThemAlone());
         };
         // The App the person just connected is the first thing the line says, shown whatever the bot's tool-calls switch says
         // (it is what they did, not a call the bot made), as in the mock: "Connected Google Calendar · Used Find Events"
@@ -738,7 +762,7 @@ export class DmReplyService extends BaseBehavior {
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
                     const interim = withoutRoomCardMark(parseEmotionsFromResponse(fullMessage).cleanedResponse);
-                    if (interim) await hooks.onInterimMessage?.(interim, usedReviewNotes);
+                    if (interim) await hooks.onInterimMessage?.(interim, forThemAlone());
                     if (chunk.toolSteps?.length) {
                         showSteps ??= await this.shouldShowToolCalls(botId);
                         if (showSteps) {
@@ -896,6 +920,13 @@ export class DmReplyService extends BaseBehavior {
             toolSignInDelivery?.(false);
             throw error;
         }
+        // Files this answer met that mention a password are asked about on ONE card, now that it has met them all (mcp/ComputerLookCard). The yes a reply had was for
+        // that reply alone, and ends with it
+        const askedToRead = await this.aiService?.askToReadClosed?.(botId, playerId, { uuid: person.uuid, name: person.name ?? null, matrixUserId: person.matrixUserId, isGuest: person.isGuest === true });
+        // A card that could not be shown is said under the answer, which stays: it was made from the other files
+        if (askedToRead === 'failed') replyText = replyText.trim() ? `${replyText}\n\n${CARD_NOT_SHOWN_LINE}` : CARD_NOT_SHOWN_LINE;
+
+        const computerAt = Math.max(markBefore, memory.computerMarkInView?.(botId, playerId) ?? 0);
         // Kept only once it was sent: if sending fails the person's message stays the last thing said, so a retry
         // answers it afresh instead of seeing a reply they never got.
         let kept = false;
@@ -907,6 +938,8 @@ export class DmReplyService extends BaseBehavior {
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
+            const held = computerAt ? memory.getMemory(botId, playerId) : undefined;
+            if (held) held.computerRead = Math.max(computerAt, held.computerRead ?? 0);
             memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
         };
 
@@ -985,6 +1018,8 @@ export class DmReplyService extends BaseBehavior {
         return {
             text: replyText,
             media,
+            // The card went into the chat and there is nothing to say beside it: an empty answer, and not one that failed
+            ...(askedToRead === 'asked' && !replyText.trim() ? { cardOnly: true } : {}),
             newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
             },
@@ -1014,6 +1049,7 @@ export class DmReplyService extends BaseBehavior {
             ...(reportsDelivered ? { reportsDelivered } : {}),
             ...(toolSignIn ? { toolSignIn, ...(toolSignInDelivery ? { toolSignInDelivery } : {}) } : {}),
             ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
+            ...(fromComputer() ? { fromComputer: true } : {}),
             ...(githubAccess ? { githubAccess } : {}),
         };
     }

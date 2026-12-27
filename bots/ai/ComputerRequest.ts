@@ -1,5 +1,6 @@
 import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, restartsFromScratch, retryCommand, retryDescription, saysGoOn, talksOfCarryingOn, heldCondition, STOPPING, CONDITION_START } from './ComputerTryAgain';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
+import { COMPUTER_LOOK_TOOL } from './ComputerLook';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import { NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, stillRunningLine } from './ComputerTryAgainWords';
 import { quotedTitle } from './JobStatusLine';
@@ -119,7 +120,7 @@ function asksForNewJob(message: string): boolean {
 
 export const CONDITIONAL_NOTE = 'They asked to stop, pause or cancel only if something holds. Nothing was stopped, paused or cancelled. Read the job with computer_jobs, say what it shows, and ask whether to do it now.';
 export const READ_ONLY_NOTE =
-    'This is a question about existing work. Use computer_jobs and the current job record only. Do not start, retry, change jobs, pass on a message or make a substitute artifact.';
+    'This is a question about existing work. Use computer_jobs, look_at_computer and the current job record only. Do not start, retry, change jobs, pass on a message or make a substitute artifact.';
 
 // These forms ask for evidence. They are not permission to change the job, even
 // when they quote a command. Match the person's words, never file or tool text.
@@ -421,6 +422,7 @@ export { NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid };
 /** Withhold the same known-invalid tools and their speculative progress before arguments arrive. */
 export function unavailableForRequest(request: ComputerRequest, name: string, offeredRetry = false): boolean {
     // A negative reply can still answer a waiting question. It never starts work.
+    if (name === COMPUTER_LOOK_TOOL) return false;
     if (request.decline && name !== TELL_JOB_TOOL && name !== COMPUTER_JOBS_TOOL && isComputerTool(name)) return true;
     if (request.conditionalControl && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== TELL_JOB_TOOL;
     if (request.offer && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== COMPUTER_TOOL;
@@ -442,7 +444,7 @@ export function blockedComputerCall(
         if (request.destination) return 'Keep the requested browser destination. An artifact cannot substitute for the requested tab.';
         return;
     }
-    if (!isComputerTool(name) || name === COMPUTER_JOBS_TOOL) return;
+    if (!isComputerTool(name) || name === COMPUTER_JOBS_TOOL || name === COMPUTER_LOOK_TOOL) return;
     if (request.reply && request.reply !== memory?.computerConfirmations) return 'That reply is over. No action was taken.';
     if (request.conditionalControl && name !== TELL_JOB_TOOL) return CONDITIONAL_NOTE;
     if (request.readOnly) return READ_ONLY_NOTE;
