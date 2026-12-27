@@ -443,6 +443,34 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(hash.size).toBe(0);
     });
 
+    it('goes on from the copy of the chat, not from an older one kept of them, once a refused save was merged', async () => {
+        let older: BotPlayerMemory;
+        {
+            const before = server({ away: false });
+            await annaSays(before, 'I like jazz');
+            older = taken.at(-1)!;
+            taken = [];
+        }
+        vi.setSystemTime(Date.now() + 60_000);
+        const one = server({ away: false, holds: () => [structuredClone(older)] });
+        await one.loadMemories(BOT);
+        vi.mocked(one.getMemoryStorage().saveMemory).mockImplementationOnce(async (_bot, _one, _type, _stands, onRefused) => {
+            onRefused?.();
+            return false;
+        });
+        one.setUserUuid(BOT, NUMBER, 'anna', true);
+        one.addMessage(BOT, NUMBER, 'You are awful', 'person', 'bubble');
+        one.updateEmotions(BOT, NUMBER, { botEmotion: { anger: 80, happiness: 5, trust: 10, familiarity: 9 } });
+        await vi.advanceTimersByTimeAsync(40_000);
+        one.addMessage(BOT, NUMBER, 'Really awful', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+        // They write to it as well: a second chat of the same person
+        one.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        const there = one.getMemory(BOT, NUMBER + 1);
+        expect(lines(there ?? undefined)).toEqual(['I like jazz', 'You are awful', 'Really awful']);
+        expect(there?.emotions.botEmotion.anger).toBe(80);
+    });
+
     it('sends what it merged as changed since both, so Orbit takes it where it places copies by their time of change', async () => {
         const { hash, saves } = store();
         // Saved by a bot server that numbers nothing, and changed after anything left here

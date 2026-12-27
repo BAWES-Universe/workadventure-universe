@@ -2194,7 +2194,17 @@ export class PersistentMemory extends ConversationMemory {
         for (const saving of this.beingSaved) {
             if (saving.botId === botId && samePerson(saving.userUuid, userUuid)) held.add(saving.memory);
         }
-        for (const memory of held) this.putUnder(memory, saved, Math.max(this.historyLimit(botId), memory.maxHistorySize || 0), blank);
+        // Each now holds what Orbit had too, so none counts as changed before it: Orbit sets a numbered copy against an unnumbered
+        // one by this time. Never later than that takes, as another server may save them meanwhile, and in the order they had:
+        // whoever goes on from one of them picks the last changed
+        let was: number | undefined;
+        let changed = saved.lastUpdated || 0;
+        for (const memory of [...held].sort((a, b) => a.lastUpdated - b.lastUpdated)) {
+            this.putUnder(memory, saved, Math.max(this.historyLimit(botId), memory.maxHistorySize || 0), blank);
+            if (memory.lastUpdated !== was) changed = Math.max(memory.lastUpdated, changed + 1);
+            was = memory.lastUpdated;
+            memory.lastUpdated = changed;
+        }
         if (!kept) this.loadedMemoriesByUuid.set(key, saved);
     }
 
@@ -2238,8 +2248,6 @@ export class PersistentMemory extends ConversationMemory {
         memory.playerName = memory.playerName || saved.playerName;
         memory.userId = memory.userId || saved.userId;
         memory.createdAt = Math.min(memory.createdAt, saved.createdAt);
-        // Both together are newer than either: Orbit sets a numbered copy against an unnumbered one by this time
-        memory.lastUpdated = Math.max(Date.now(), (saved.lastUpdated || 0) + 1);
     }
 
     private startWaiting(botId: string): void {
