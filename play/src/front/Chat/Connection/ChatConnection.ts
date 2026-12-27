@@ -270,6 +270,8 @@ export interface ChatMessage {
     brickReports?: BrickReport[];
     /** On a Brick's line about a key: the id of the voice message it is about. */
     keyNoteId?: string;
+    /** Deletes the message and takes its file off the chat server too. */
+    removeWithFile?: () => void;
     /** A Brick's job with another Brick that this message made ("start": the card) or ended ("end": the link). */
     brickWork?: BrickWorkNote;
     /**

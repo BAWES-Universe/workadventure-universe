@@ -12,17 +12,30 @@
     $: isDeleted = note.isDeleted;
     // A deletion on its way, or one that failed, is shown on the message itself
     $: deleteState = note.deleteState ?? readable(undefined);
+    // The file goes first, which takes a moment: one tap is enough
+    let tapped = false;
+
+    function deleteForEveryone() {
+        tapped = true;
+        if (note.removeWithFile) note.removeWithFile();
+        else note.remove();
+    }
 </script>
 
 {#if note.isMyMessage && !$isDeleted && $deleteState?.kind !== "deleting"}
-    <button type="button" class="kn" data-testid="keyNoteDelete" on:click={() => note.remove()}
-        >{$LL.chat.brick.apps.keyDeleteForEveryone()}</button
+    <button
+        type="button"
+        class="kn"
+        data-testid="keyNoteDelete"
+        disabled={tapped && $deleteState === undefined}
+        on:click={deleteForEveryone}>{$LL.chat.brick.apps.keyDeleteForEveryone()}</button
     >
 {/if}
 
 <style>
     .kn {
         display: block;
+        width: calc(100% - 32px);
         margin: 4px 16px 8px;
         padding: 8px 18px;
         border: 0;

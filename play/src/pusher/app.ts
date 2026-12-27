@@ -35,6 +35,7 @@ import { LocalScriptController } from "./controllers/LocalScriptController";
 import { BanController } from "./controllers/BanController";
 import { LinkPreviewController } from "./controllers/LinkPreviewController";
 import { ArtifactController } from "./controllers/ArtifactController";
+import { ChatFileController } from "./controllers/ChatFileController";
 
 class App {
     private readonly app: Application;
@@ -116,6 +117,7 @@ class App {
         new MatrixRoomAreaController(this.app);
         new LinkPreviewController(this.app);
         new ArtifactController(this.app);
+        new ChatFileController(this.app);
 
         const staticOptions = {
             extensions: [

@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/svelte";
 import type { IContent, MatrixEvent, Room } from "matrix-js-sdk";
 import { Direction, EventStatus, EventType, MatrixEventEvent, MsgType, RelationType } from "matrix-js-sdk";
 import type { Readable, Writable } from "svelte/store";
@@ -995,6 +996,21 @@ export class MatrixChatMessage implements ChatMessage {
                 return "video";
         }
         return "text";
+    }
+
+    /** "Delete for everyone" on a voice message with a key (game #2044): its file goes too, and then the message. */
+    removeWithFile() {
+        // Loaded when tapped: it needs the page's own address and sign-in, which reading a message does not
+        import("../../Bricks/Apps/KeyNoteFile")
+            .then(({ removeSentFile }) =>
+                removeSentFile(this.event.getOriginalContent(), this.room.client.getAccessToken())
+            )
+            // The message is taken back either way: what people see must not wait for the file
+            .catch((error) => {
+                console.error(error);
+                Sentry.captureException(error);
+            })
+            .finally(() => this.remove());
     }
 
     remove() {
