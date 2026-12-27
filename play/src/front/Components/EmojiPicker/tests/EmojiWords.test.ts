@@ -39,12 +39,14 @@ describe("a universe's own emoji in the words under a picture or a file", () => 
         expect(emoji.tabIndex).toBe(0);
         expect(emoji.getAttribute("role")).toBe("button");
         expect(emoji.alt).toBe(":party:");
+        emoji.focus();
         press(emoji, key);
         await tick();
         expect(card()?.textContent).toContain(":party:");
 
         press(window, "Escape");
         expect(card()).toBeNull();
+        expect(document.activeElement).toBe(emoji);
         words.$destroy();
     });
 });

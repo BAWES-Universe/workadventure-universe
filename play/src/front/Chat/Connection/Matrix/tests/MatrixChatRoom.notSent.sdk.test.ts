@@ -250,26 +250,51 @@ describe("a message the chat server does not take", () => {
     );
 
     // Such a message is handed on only after its pictures, so the box lets its words go later than for any other
-    it("keeps a refused message with a universe's emoji, its words and the message it answers", async () => {
-        const tea = { id: "tea", name: "tea", url: "blob:tea", animated: false, addedByName: null, canRemove: false };
-        universeEmojis.set({ universeId: "u1", universeName: "Here", canAdd: false, emojis: [tea] });
-        const { chat } = open();
-        answer = refuseWords("time for :tea:");
-        selectedChatMessageToReply.set({ id: "$asked" } as never);
+    it.each(["could not be uploaded", "is there"])(
+        "keeps a refused message whose emoji picture %s, with its reply, over a reload, and sends it once",
+        async (picture) => {
+            const tea = {
+                id: "tea",
+                name: "tea",
+                url: "blob:tea",
+                animated: false,
+                addedByName: null,
+                canRemove: false,
+            };
+            universeEmojis.set({ universeId: "u1", universeName: "Here", canAdd: false, emojis: [tea] });
+            // With none known and no server to ask, the upload fails and the words go alone
+            if (picture === "is there") localStorage.setItem("emojiMxc:https://hs.test:tea", "mxc://hs.test/tea");
+            const { chat } = open();
+            answer = refuseWords("time for :tea:");
+            selectedChatMessageToReply.set({ id: "$asked" } as never);
 
-        chat.sendMessage("time for :tea:");
-        await chat.wordsOnTheWay();
-        await vi.waitFor(() => expect(words(chat)).toEqual(["time for :tea:"]));
+            chat.sendMessage("time for :tea:");
+            await chat.wordsOnTheWay();
+            await vi.waitFor(() => expect(words(chat)).toEqual(["time for :tea:"]));
+            expect(String(requests[0].content.formatted_body).includes("mxc://hs.test/tea")).toBe(
+                picture === "is there"
+            );
+            chat.destroy();
 
-        answer = () => "take";
-        rows(chat)[0].unsent!.retry();
-        await vi.waitFor(() => expect(requests).toHaveLength(2));
-        expect(requests[1].content).toMatchObject({
-            body: "time for :tea:",
-            "m.relates_to": { "m.in_reply_to": { event_id: "$asked" } },
-        });
-        universeEmojis.set(undefined);
-    });
+            const again = open();
+            await settle();
+            expect(words(again.chat)).toEqual(["time for :tea:"]);
+
+            answer = () => "take";
+            rows(again.chat)[0].unsent!.retry();
+            await vi.waitFor(() => expect(requests).toHaveLength(2));
+            expect(requests[1].txnId).toBe(requests[0].txnId);
+            expect(requests[1].content).toMatchObject({
+                body: "time for :tea:",
+                "m.relates_to": { "m.in_reply_to": { event_id: "$asked" } },
+            });
+            await echo(again.room, requests[1]);
+            await settle();
+            expect(listed(again.chat)).toEqual(["time for :tea:"]);
+            expect(words(again.chat)).toEqual([]);
+            universeEmojis.set(undefined);
+        }
+    );
 
     it("does not take the one queued behind it along: two in flight, the first refused, the second still goes", async () => {
         const { chat, room } = open();
