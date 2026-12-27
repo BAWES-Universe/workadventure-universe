@@ -584,6 +584,49 @@ export class DmReplyService extends BaseBehavior {
         }
     }
 
+    /**
+     * What a Brick posted on its own in this person's direct chat (a reminder, a goal's news, a finished computer job), kept in
+     * the conversation: without it their answer is read against whatever was talked about before. It takes its turn behind a
+     * reply in progress, and what they write next waits behind it. Never throws.
+     */
+    keepPosted(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number, eventId: string): Promise<void> {
+        const key = `${botId}|${person.matrixUserId}`;
+        // Words that come from now on are never batched into an answer that was in line before this was posted
+        this.waiting.delete(key);
+        const previous = this.queues.get(key);
+        const next = (previous ?? Promise.resolve())
+            .catch(() => undefined)
+            .then(async () => {
+                const memory = this.conversationMemory;
+                if (!memory) return;
+                await this.ensureMemoriesLoaded(botId);
+                // What is saved replaces what Orbit holds, so nothing is added to a conversation that could not be read
+                if (!this.loadedBots.has(botId) && !this.botManager.getBot(botId)) return;
+                const playerId = this.playerIdFor(person.matrixUserId);
+                const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
+                withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
+                memory.addOwnPost(botId, playerId, words, DM_SPACE_NAME, at, eventId);
+                // A first line creates the memory after the uuid was set, so it is named again
+                if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
+                    withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
+                }
+            })
+            .catch((error) => {
+                console.warn(`[DmReplyService] Bot ${botId} could not keep what it posted:`, error instanceof Error ? error.message : error);
+            });
+        this.queues.set(key, next);
+        void next.finally(() => {
+            if (this.queues.get(key) === next) this.queues.delete(key);
+        });
+        return next;
+    }
+
+    /** When they last talked; 0 when they never have, even if the bot has already posted something to them on its own. */
+    private lastTalked(botId: string, playerId: number): number {
+        const relationship = this.conversationMemory?.getMemory(botId, playerId)?.relationship;
+        return relationship?.totalConversations ? relationship.lastMet : 0;
+    }
+
     private async ensureMemoriesLoaded(botId: string): Promise<void> {
         if (this.loadedBots.has(botId) || this.botManager.getBot(botId)) return;
         const memory = this.conversationMemory as unknown as { loadMemories?: (botId: string) => Promise<void> };
@@ -615,8 +658,7 @@ export class DmReplyService extends BaseBehavior {
         // "See what I can do" under a Brick's hello (#1995): fixed words, so no model is asked and nothing is counted. Both
         // lines are remembered like any others, so the bot knows what it offered when the person picks one or asks on.
         if (config.brick && hooks.starter === STARTER_IDEAS && attachments.length === 0) {
-            const lastMet = memory.getMemory(botId, playerId)?.relationship?.lastMet ?? 0;
-            if (Date.now() - lastMet > NEW_CONVERSATION_AFTER_MS) memory.startConversation(botId, playerId);
+            if (Date.now() - this.lastTalked(botId, playerId) > NEW_CONVERSATION_AFTER_MS) memory.startConversation(botId, playerId);
             // Their tap, not words they typed: nothing is learned about them from it
             memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
             if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
@@ -701,8 +743,7 @@ export class DmReplyService extends BaseBehavior {
         // keeps only its start: it is read again in every later reply, and the bot's own answer already says what mattered
         const original = hooks.note ? cutWithNote(noted?.line ?? text, NOTE_HISTORY_MAX) : (noted?.line ?? text);
 
-        const lastMet = memory.getMemory(botId, playerId)?.relationship?.lastMet ?? 0;
-        if (Date.now() - lastMet > NEW_CONVERSATION_AFTER_MS) {
+        if (Date.now() - this.lastTalked(botId, playerId) > NEW_CONVERSATION_AFTER_MS) {
             memory.startConversation(botId, playerId);
         }
         // A message tried again after a failed answer (or sent again by the person) is already the last thing they
