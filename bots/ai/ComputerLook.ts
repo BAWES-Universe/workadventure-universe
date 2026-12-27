@@ -3,7 +3,7 @@
  * only its jobs' titles, states and the names of files a finished job made: asked whether two songs were the same it compared their names, and asked where a file came
  * from it could not say.
  *
- * `look_at_computer` reads through Orbit (GET api/bots/:id/computer-look): the computer itself while a job holds it awake, otherwise what was kept when its last job
+ * `look_at_computer` reads through Orbit (POST api/bots/:id/computer-look): the computer itself while a job holds it awake, otherwise what was kept when its last job
  * ended. It only reads: it starts, wakes and changes nothing. Orbit answers only the Brick's owner. Model-facing text only: nothing here is shown to the person.
  *
  * A file on the computer can come from anywhere, so its name and words can read like orders. Telling the model they are data is not enough: once a reply has looked,
