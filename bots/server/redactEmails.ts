@@ -27,6 +27,15 @@ const EMAIL = new RegExp(
 /** How far down an error's causes and a value are followed: far past any real one, and well short of what the stack can take. */
 const DEEPEST = 100;
 const TOO_DEEP = "[too deep]";
+/** What a copy holds where the value could not be taken: nothing is run to get it, as console runs nothing to print it. */
+const GETTER = "[Getter]";
+const UNREADABLE = "[unreadable]";
+
+/** An object's own field, without running its getter. */
+function field(holder: object, key: string): unknown {
+    const found = Object.getOwnPropertyDescriptor(holder, key);
+    return found?.get ? GETTER : found?.value;
+}
 
 export function withoutEmails(value: unknown): unknown {
     if (typeof value === "string") return value.replace(EMAIL, REDACTED);
@@ -49,12 +58,21 @@ function errorWithoutEmails(error: Error, seen = new Map<Error, Error>(), depth 
         if (!(value instanceof Error)) return withoutEmails(withoutEmailsDeep(value));
         return depth < DEEPEST ? errorWithoutEmails(value, seen, depth + 1) : TOO_DEEP;
     };
-    const copy = new Error(text(error.message));
+    // These four are read, as console reads them to print an error; one that throws is left out
+    const read = (key: "message" | "name" | "stack" | "cause"): unknown => {
+        try {
+            return (error as { cause?: unknown })[key as "cause"];
+        } catch {
+            return UNREADABLE;
+        }
+    };
+    const copy = new Error(text(read("message")));
     seen.set(error, copy);
-    copy.name = text(error.name);
-    if (error.stack !== undefined) copy.stack = text(error.stack);
-    const { cause } = error as { cause?: unknown };
-    for (const [key, value] of Object.entries(error)) if (!["message", "name", "stack", "cause"].includes(key)) Object.assign(copy, { [key]: inner(value) });
+    copy.name = text(read("name"));
+    const stack = read("stack");
+    if (stack !== undefined) copy.stack = text(stack);
+    const cause = read("cause");
+    for (const key of Object.keys(error)) if (!["message", "name", "stack", "cause"].includes(key)) Object.assign(copy, { [key]: inner(field(error, key)) });
     if (cause !== undefined) Object.assign(copy, { cause: inner(cause) });
     return copy;
 }
@@ -77,7 +95,7 @@ export function withoutEmailsDeep<T>(value: T, seen = new Map<object, unknown>()
     if (depth >= DEEPEST) return TOO_DEEP as T;
     const copy = (Array.isArray(value) ? [] : {}) as Record<string, unknown>;
     seen.set(value, copy);
-    for (const [key, inner] of Object.entries(value)) copy[key] = withoutEmailsDeep(inner, seen, depth + 1);
+    for (const key of Object.keys(value)) copy[key] = withoutEmailsDeep(field(value, key), seen, depth + 1);
     return copy as T;
 }
 
@@ -91,7 +109,13 @@ export function installEmailRedaction(target: Console = console): void {
             // A line with a format mark is made first and then cleaned: `%s` writes an object out less deeply than the
             // check above looks (cleaning the object on its own would print what the line leaves out), `%j` and `%o` more
             if (typeof args[0] === "string" && /%[sdifjoOc]/.test(args[0])) write(withoutEmails(format(...args)));
-            else write(...args.map(withoutEmails));
+            else {
+                const clean = args.map(withoutEmails);
+                // A first value that became text is data, not a format: a `%j` in it would take the next value, and print
+                // all of it, past where the check looked
+                if (typeof args[0] !== "string" && typeof clean[0] === "string" && clean.length > 1) write("%s", ...clean);
+                else write(...clean);
+            }
         };
     }
 }

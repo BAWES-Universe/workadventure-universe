@@ -4,6 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
+import { IdleBehavior } from '../behaviors/IdleBehavior';
 import { PatrolBehavior } from '../behaviors/PatrolBehavior';
 import { SocialBehavior } from '../behaviors/SocialBehavior';
 import { ConversationMemory } from '../memory/ConversationMemory';
@@ -86,3 +87,62 @@ for (const [name, make] of Object.entries(behaviors)) {
         });
     });
 }
+
+const all = { ...behaviors, idle: () => new IdleBehavior({ type: 'idle', assignedSpace: { center: { x: 0, y: 0 }, radius: 200 } } as never) };
+
+for (const [name, make] of Object.entries(all)) {
+    describe(`${name}: a greeting or an arrival finished after the connection's end`, () => {
+        function ready() {
+            const behavior = make() as any;
+            behavior.setBot({
+                getBotId: () => 'bot-1',
+                getUserId: () => 9,
+                getState: () => ({ getPosition: () => ({ x: 0, y: 0 }) }),
+                getPlayerInfo: () => ({ name: 'Sam' }),
+                getBubbleUserIds: () => undefined,
+                getCurrentSpaces: () => ['room#space'],
+                getNearbyPlayers: () => [{ userId: 1, name: 'Sam' }],
+                getFullConfig: () => ({ botId: 'bot-1', name: 'Brick', aiProviderRef: 'provider' }),
+                mayGreet: async () => {
+                    behavior.leaveMemory([1]);
+                    return true;
+                },
+                leaveAllSpaces: vi.fn(async () => undefined),
+                sendStreamMessage: vi.fn(),
+                startTyping: vi.fn(),
+                stopTyping: vi.fn(),
+            });
+            const memory = new ConversationMemory();
+            behavior.setConversationMemory(memory);
+            const says = async function* () {
+                behavior.leaveMemory([1]);
+                yield { content: 'Good to see you.' };
+                yield { done: true };
+            };
+            behavior.setServices({ generateBotResponseStream: says, generateGreetingStream: says } as never, {} as never);
+            return { behavior, memory, added: vi.spyOn(memory, 'addMessage') };
+        }
+
+        it('records the greeting in the memory it began with', async () => {
+            const { behavior, added } = ready();
+            behavior.conversationMemory.startConversation('bot-1', 1);
+            behavior.activeConversations.set(1, { playerId: 1, spaceName: 'room#space', messageQueue: [], pendingAnswers: [] });
+            behavior.currentSpaceName = 'room#space';
+
+            await behavior.heldTurn(1)(() => behavior.generateAIGreeting('room#space', 1, 'bot-1'));
+
+            expect(added).toHaveBeenCalledWith('bot-1', 1, 'Good to see you.', 'bot', 'room#space');
+            expect(behavior.conversationMemory.getMemory('bot-1', 1)).toBeFalsy();
+        });
+
+        it.each(['sendAreaArrivalMessage', 'sendPersonArrivalMessage'])('%s records what was said on arriving', async (arrival) => {
+            const { behavior, added } = ready();
+
+            await behavior[arrival]('the hall', [{ userId: 1, name: 'Sam', position: { x: 0, y: 0 } }]);
+
+            expect(added).toHaveBeenCalledWith('bot-1', 1, 'Good to see you.', 'bot', 'room#space');
+            expect(behavior.conversationMemory.getMemory('bot-1', 1)).toBeFalsy();
+        });
+    });
+}
+

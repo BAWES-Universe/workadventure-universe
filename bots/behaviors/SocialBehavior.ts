@@ -389,7 +389,7 @@ export class SocialBehavior extends BaseBehavior {
                 this.leadingGreetedPlayers.add(targetPersonId);
                 
                 // Generate special greeting explaining we brought someone, then say goodbye and return
-                this.generateAIGreetingWithLeadingContext(spaceName, targetPersonId, botId, followerUuid).catch(error => {
+                this.heldTurn(targetPersonId)(() => this.generateAIGreetingWithLeadingContext(spaceName, targetPersonId, botId, followerUuid)).catch(error => {
                     console.error(`[SocialBehavior] Error generating leading completion greeting:`, error);
                 });
                 return; // Don't continue with normal greeting
@@ -579,7 +579,7 @@ export class SocialBehavior extends BaseBehavior {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[SocialBehavior] onMemoryReady: sending deferred greeting for player ${playerId}`);
             }
-            this.generateAIGreeting(spaceName, playerId, botId).catch(error => {
+            this.heldTurn(playerId)(() => this.generateAIGreeting(spaceName, playerId, botId)).catch(error => {
                 console.error(`[SocialBehavior] Error generating AI greeting:`, error);
             });
         }
@@ -624,7 +624,7 @@ export class SocialBehavior extends BaseBehavior {
         }
         
         // Generate AI greeting instead of preset
-        this.generateAIGreeting(spaceName, playerId, botId).catch(error => {
+        this.heldTurn(playerId)(() => this.generateAIGreeting(spaceName, playerId, botId)).catch(error => {
             console.error(`[SocialBehavior] Error generating AI greeting:`, error);
             // Fallback: don't send anything if AI fails (no preset greeting)
         });
@@ -655,7 +655,7 @@ export class SocialBehavior extends BaseBehavior {
         // calls for users with a uuid. Greet users without one here so the bot doesn't stay silent.
         if (!user.uuid && this.activeConversations.has(playerId) && !this.leadingGreetedPlayers.has(playerId)) {
             this.leadingGreetedPlayers.add(playerId);
-            this.generateAIGreeting(spaceName, playerId, this.bot.getBotId()).catch(error => {
+            this.heldTurn(playerId)(() => this.generateAIGreeting(spaceName, playerId, this.bot.getBotId())).catch(error => {
                 console.error(`[SocialBehavior] Error generating AI greeting:`, error);
             });
             return;
@@ -1180,6 +1180,8 @@ export class SocialBehavior extends BaseBehavior {
             // No followers nearby, skip
             return;
         }
+
+        const theirTurn = this.heldTurn(followerPlayer.userId);
         
         // Set flag to prevent returnToAssignedSpace from being called while sending message
         this.isSendingGoodbye = true;
@@ -1273,7 +1275,7 @@ export class SocialBehavior extends BaseBehavior {
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.memoryFor(botId, followerPlayer.userId)?.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions);
+                        theirTurn(() => this.memoryFor(botId, followerPlayer.userId)?.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions));
                     }
                     
                     // Clean with ResponseProcessor if available
@@ -1292,7 +1294,7 @@ export class SocialBehavior extends BaseBehavior {
                         // Send message to space - all followers in the space will receive it
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                         // Store in memory for the first follower (representative of the group)
-                        this.memoryFor(botId, followerPlayer.userId)?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName);
+                        theirTurn(() => this.memoryFor(botId, followerPlayer.userId)?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName));
                     } else {
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, '');
                     }
@@ -1349,6 +1351,8 @@ export class SocialBehavior extends BaseBehavior {
             // No followers nearby, skip
             return;
         }
+
+        const theirTurn = this.heldTurn(followerPlayer.userId);
         
         // Set flag to prevent returnToAssignedSpace from being called while sending message
         this.isSendingGoodbye = true;
@@ -1442,7 +1446,7 @@ export class SocialBehavior extends BaseBehavior {
 
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.memoryFor(botId, followerPlayer.userId)?.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions);
+                        theirTurn(() => this.memoryFor(botId, followerPlayer.userId)?.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions));
                     }
 
                     // Clean with ResponseProcessor if available
@@ -1461,7 +1465,7 @@ export class SocialBehavior extends BaseBehavior {
                         // Send message to space - all followers in the space will receive it
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                         // Store in memory for the first follower (representative of the group)
-                        this.memoryFor(botId, followerPlayer.userId)?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName);
+                        theirTurn(() => this.memoryFor(botId, followerPlayer.userId)?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName));
                     } else {
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, '');
                     }
