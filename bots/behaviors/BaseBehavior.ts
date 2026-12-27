@@ -374,6 +374,14 @@ export abstract class BaseBehavior {
     }
 
     /**
+     * Where what a reply says about a person is recorded: the memory its turn began with. The connection may have ended
+     * while the reply was made, and the behaviour's own is a new, empty one from then on.
+     */
+    protected memoryFor(botId: string, playerId: number): ConversationMemory | null {
+        return ConversationMemory.ofTurn(botId, playerId) ?? this.conversationMemory;
+    }
+
+    /**
      * The connection ended (BotClient.leaveMemory): the numbers it alone held are let go, what waited its turn is dropped,
      * and nothing more of this behaviour's goes into the shared memory.
      */
@@ -2041,7 +2049,7 @@ export abstract class BaseBehavior {
 
                 // Update emotions from regenerated response
                 if (regeneratedParsed.emotions && this.conversationMemory) {
-                    this.conversationMemory.updateEmotionsFromAI(botId, playerId, regeneratedParsed.emotions);
+                    this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, regeneratedParsed.emotions);
                 }
 
                 // Process the regenerated response

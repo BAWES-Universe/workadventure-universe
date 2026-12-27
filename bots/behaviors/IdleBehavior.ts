@@ -644,12 +644,12 @@ export class IdleBehavior extends BaseBehavior {
 
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && processedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[IdleBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -715,7 +715,7 @@ export class IdleBehavior extends BaseBehavior {
 
                         // Store bot's message in memory
                         if (this.conversationMemory) {
-                            this.conversationMemory.addMessage(botId, playerId, processedMessage, 'bot', spaceName);
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, processedMessage, 'bot', spaceName);
                         }
                         // Store bot's message in conversation storage
                         if (this.conversationStorage) {
@@ -856,12 +856,12 @@ export class IdleBehavior extends BaseBehavior {
 
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[IdleBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -885,7 +885,7 @@ export class IdleBehavior extends BaseBehavior {
                         if (this.bot) {
                             this.bot?.sendStreamMessage(spaceName, goodbyeResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                             if (this.conversationMemory) {
-                                this.conversationMemory.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                                this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
                             }
                             // Store bot's message in conversation storage
                             if (this.conversationStorage) {
@@ -1019,12 +1019,12 @@ export class IdleBehavior extends BaseBehavior {
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[IdleBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1050,7 +1050,7 @@ export class IdleBehavior extends BaseBehavior {
                             this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                             // Store bot's message in memory
                             if (this.conversationMemory) {
-                                this.conversationMemory.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                                this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
                             }
                         }
                     } else {
@@ -1212,12 +1212,12 @@ export class IdleBehavior extends BaseBehavior {
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerUserId, parsedResponse.emotions);
+                        this.memoryFor(botId, followerUserId)?.updateEmotionsFromAI(botId, followerUserId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[IdleBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerUserId, {
+                        this.memoryFor(botId, followerUserId)?.updateEmotionsFromAI(botId, followerUserId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1243,7 +1243,7 @@ export class IdleBehavior extends BaseBehavior {
                         }
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                         if (this.conversationMemory) {
-                            this.conversationMemory.addMessage(botId, followerUserId, cleanedMessage.trim(), 'bot', spaceName);
+                            this.memoryFor(botId, followerUserId)?.addMessage(botId, followerUserId, cleanedMessage.trim(), 'bot', spaceName);
                         }
                     } else {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -1414,12 +1414,12 @@ export class IdleBehavior extends BaseBehavior {
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerUserId, parsedResponse.emotions);
+                        this.memoryFor(botId, followerUserId)?.updateEmotionsFromAI(botId, followerUserId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[IdleBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerUserId, {
+                        this.memoryFor(botId, followerUserId)?.updateEmotionsFromAI(botId, followerUserId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1445,7 +1445,7 @@ export class IdleBehavior extends BaseBehavior {
                         }
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                         if (this.conversationMemory) {
-                            this.conversationMemory.addMessage(botId, followerUserId, cleanedMessage.trim(), 'bot', spaceName);
+                            this.memoryFor(botId, followerUserId)?.addMessage(botId, followerUserId, cleanedMessage.trim(), 'bot', spaceName);
                         }
                     } else {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -1612,12 +1612,12 @@ export class IdleBehavior extends BaseBehavior {
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[IdleBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1643,7 +1643,7 @@ export class IdleBehavior extends BaseBehavior {
                             this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                             // Store bot's message in memory
                             if (this.conversationMemory) {
-                                this.conversationMemory.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                                this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
                             }
                         }
                     } else {

@@ -1098,12 +1098,12 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions);
+                        this.memoryFor(botId, followerPlayer.userId)?.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[PatrolBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerPlayer.userId, {
+                        this.memoryFor(botId, followerPlayer.userId)?.updateEmotionsFromAI(botId, followerPlayer.userId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1127,7 +1127,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                         // Send message to space - all followers in the space will receive it
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                         // Store in memory for the first follower (representative of the group)
-                        this.conversationMemory?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName);
+                        this.memoryFor(botId, followerPlayer.userId)?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName);
                     } else {
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, '');
                     }
@@ -1276,12 +1276,12 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions);
+                        this.memoryFor(botId, followerPlayer.userId)?.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[PatrolBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerPlayer.userId, {
+                        this.memoryFor(botId, followerPlayer.userId)?.updateEmotionsFromAI(botId, followerPlayer.userId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1305,7 +1305,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                         // Send message to space - all followers in the space will receive it
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                         // Store in memory for the first follower (representative of the group)
-                        this.conversationMemory?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName);
+                        this.memoryFor(botId, followerPlayer.userId)?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName);
                     } else {
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, '');
                     }
@@ -1424,12 +1424,12 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[PatrolBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1454,7 +1454,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                         if (this.bot && this.currentSpaceName === spaceName) {
                             this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                             // Store bot's message in memory
-                            this.conversationMemory?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
                         }
                     } else {
                         this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, '');
@@ -1605,12 +1605,12 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[PatrolBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1635,7 +1635,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                         if (this.bot && this.currentSpaceName === spaceName) {
                             this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                             // Store bot's message in memory
-                            this.conversationMemory?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
                         }
                     } else {
                         this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, '');
@@ -1907,12 +1907,12 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
 
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && processedMessage.trim()) {
                         if (process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[PatrolBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1975,7 +1975,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
 
                         // Store bot's message in memory
                         if (this.conversationMemory) {
-                            this.conversationMemory.addMessage(botId, playerId, processedMessage, 'bot', spaceName);
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, processedMessage, 'bot', spaceName);
                         }
                         // Store in conversation storage
                         if (this.conversationStorage) {
@@ -2105,12 +2105,12 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[PatrolBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -2133,7 +2133,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                     if (cleanedMessage.trim()) {
                         if (this.bot) {
                             this.bot?.sendStreamMessage(spaceName, goodbyeResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
-                            this.conversationMemory?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
                         }
                     } else {
                         this.bot?.sendStreamMessage(spaceName, goodbyeResponseId, '', true, '');
