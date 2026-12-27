@@ -499,7 +499,7 @@ export class IdleBehavior extends BaseBehavior {
         }
 
         // Get conversation context (includes memory, emotions, relationship history)
-        const context = this.conversationMemory?.getConversationContext(botId, playerId) || '';
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
 
         // Generate streaming response
         let fullMessage = '';
@@ -768,7 +768,7 @@ export class IdleBehavior extends BaseBehavior {
             return;
         }
 
-        const context = this.conversationMemory?.getConversationContext(botId, playerId) || '';
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
         const destinationText = destinationType === 'person' ? 'this person' : 'the destination';
         
         let fullMessage = '';
@@ -935,7 +935,7 @@ export class IdleBehavior extends BaseBehavior {
         }
 
         // Get conversation context
-        const context = this.conversationMemory?.getConversationContext(botId, playerId) || '';
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
 
         let fullMessage = '';
         let greetingResponseId = greetingReplyId(botId, playerId);
@@ -1121,7 +1121,7 @@ export class IdleBehavior extends BaseBehavior {
         let emotionBlockStarted = false;
         
         try {
-            const context = this.conversationMemory?.getConversationContext(botId, followerUserId) || '';
+            const context = theirTurn(() => this.memoryFor(botId, followerUserId)?.getConversationContext(botId, followerUserId)) || '';
             const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to the ${areaName} area. Let them know you've arrived at the destination, it was nice talking to them, and you'll see them soon. Then say goodbye.`;
             
             // Start typing indicator
@@ -1324,7 +1324,7 @@ export class IdleBehavior extends BaseBehavior {
         let emotionBlockStarted = false;
         
         try {
-            const context = this.conversationMemory?.getConversationContext(botId, followerUserId) || '';
+            const context = theirTurn(() => this.memoryFor(botId, followerUserId)?.getConversationContext(botId, followerUserId)) || '';
             const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to ${personName}. Let them know you've arrived at the destination, it was nice talking to them, and you'll see them soon. Then say goodbye.`;
             
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -1501,8 +1501,8 @@ export class IdleBehavior extends BaseBehavior {
         }
 
         // Get conversation context (includes memory, emotions, relationship history)
-        const context = this.conversationMemory?.getConversationContext(botId, playerId) || '';
-        const playerName = this.resolvePlayerName(botId, playerId, this.conversationMemory, spaceName);
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
+        const playerName = this.resolvePlayerName(botId, playerId, this.memoryFor(botId, playerId), spaceName);
 
         // Generate natural response using AI - not a greeting, just respond naturally
         let fullMessage = '';
