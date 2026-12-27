@@ -2251,6 +2251,7 @@ const chat: BaseTranslation = {
             keyTakenNotSent: "It's out of your message, and it was not sent.",
             keyPasteClear: "Clear message",
             keyPasteSafeForm: "Safe form",
+            keyDeleteForEveryone: "Delete for everyone",
             // GitHub (#2041): Universe's GitHub app is only the sign-in: Bricks work as the person
             // Other people asking a Brick for a job from an app of the person's own (game #2006)
             share: {

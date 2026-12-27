@@ -9,6 +9,7 @@
     import { derived, get, readable, writable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import { openModal } from "svelte-modals";
+    import KeyNoteDelete from "../../Bricks/Apps/KeyNoteDelete.svelte";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import type { ChatMessage, ChatRoom, ChatRoomMembershipManagement } from "../../Connection/ChatConnection";
     import getCloseImg from "../../images/get-close.png";
@@ -1860,6 +1861,12 @@
                                     plain={entry.message.local === true}
                                 />
                             {/key}
+                            {#if entry.message.keyNoteId}
+                                {@const note = $messages.find((message) => message.id === entry.message.keyNoteId)}
+                                {#if note}
+                                    <KeyNoteDelete {note} />
+                                {/if}
+                            {/if}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
                             {/if}

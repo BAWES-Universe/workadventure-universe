@@ -3254,6 +3254,18 @@ describe('MatrixDmBridge', () => {
             expect(client.sendMessage.mock.calls.some((call: any[]) => /Keys don't go in chat/.test(String(call[2]?.body)))).toBe(true);
         });
 
+        it('names the note on its line about a key, so its sender can delete it, and keeps no copy of the sound', async () => {
+            const spoken = ['sk_', 'live_51Habcdefghijklmnop12345'].join('');
+            deps.removeAttachment = vi.fn(async () => undefined);
+            deps.noteHearing.hear.mockImplementation(async (_bot: string, _id: string, _clip: unknown, _sender: unknown, onStart?: () => void) => {
+                onStart?.();
+                return { ok: true, text: `my key is ${spoken}`, provider: 'soniox', timings: {} };
+            });
+            await bridge.onEvent(note);
+            expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, { msgtype: 'm.text', body: keyInChatReply('en'), 'universe.key_note': '$note1' });
+            expect(deps.removeAttachment).toHaveBeenCalledWith('https://files.test/note.m4a');
+        });
+
         it('reads the whole transcript for a key, so one past the cut-off is held back too (CodeRabbit on #2048)', async () => {
             const spoken = ['sk_', 'live_51Habcdefghijklmnop12345'].join('');
             deps.noteHearing.hear.mockImplementation(async (_bot: string, _id: string, _clip: unknown, _sender: unknown, onStart?: () => void) => {

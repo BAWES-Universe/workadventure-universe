@@ -39,3 +39,20 @@ export async function uploadAttachmentWithLink(data: Buffer, mimeType: string, f
         clearTimeout(timeout);
     }
 }
+
+/** Takes a file put on the uploader by `uploadAttachment` off it again. The uploader answers 200 for one already gone. */
+export async function removeAttachment(location: string): Promise<void> {
+    const uploaderUrl = process.env.UPLOADER_URL;
+    const botServiceToken = process.env.BOT_SERVICE_TOKEN;
+    if (!uploaderUrl || !botServiceToken) return;
+    // The file's id is the end of its link, the uploader's own or a signed one of its bucket
+    const fileId = decodeURIComponent(new URL(location).pathname.split('/').pop() ?? '');
+    if (!fileId) return;
+    const response = await fetch(`${uploaderUrl}/upload-file/${encodeURIComponent(fileId)}`, {
+        method: 'DELETE',
+        headers: { 'x-bot-service-token': botServiceToken },
+        signal: AbortSignal.timeout(10_000),
+    });
+    void response.body?.cancel().catch(() => undefined);
+    if (!response.ok) console.warn(`[uploadAttachment] Could not remove a file from the uploader: ${response.status}`);
+}

@@ -135,6 +135,8 @@ export const APP_OFFER_KEY = 'universe.app_offer';
 export const APP_CONNECTED_EVENT = 'universe.app_connected';
 /** "Safe form" tapped on the key warning in the person's own Brick's chat (game #2044): no words of theirs, only their language. */
 export const KEY_FORM_ASK_EVENT = 'universe.key_form_ask';
+/** On the Brick's line about a key in a voice message: that message, so the game can offer its sender to delete it for everyone. */
+export const KEY_NOTE_FIELD = 'universe.key_note';
 /** On the synthesized message that carries a Brick on after an App was connected: `{ app, name }` (never sent by a person). */
 export const APP_CONNECTED_KEY = 'universe.app_connected';
 
@@ -287,6 +289,8 @@ export interface MatrixDmBridgeDeps {
     approvals?: MatrixDmApprovals;
     /** Upload a file someone sent so the bot can read it like a bubble upload. Returns a URL, or null to skip it. */
     uploadAttachment?(data: Buffer, mimeType: string, filename: string): Promise<string | null>;
+    /** Takes a copy made with `uploadAttachment` off the uploader. */
+    removeAttachment?(url: string): Promise<void>;
     /** Hearing for voice notes (#1979 follow-up): without it a note reaches the bot as the audio file it always was. */
     noteHearing?: Pick<NoteHearingService, 'hear' | 'canHear' | 'limits'>;
     /** One short in-character "not now" from a resting bot, or '' to leave only the plain note. */
@@ -2780,7 +2784,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await releaseCompleted();
             if (catchUp) return;
             // Every paste gets the answer: the person is waiting on this message, like any other, and a dropped one would leave them guessing
-            await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: keyInChatReply(language) }).catch(() => undefined);
+            const note = content.msgtype === 'm.audio' ? { [KEY_NOTE_FIELD]: event.event_id } : {};
+            await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: keyInChatReply(language), ...note }).catch(() => undefined);
         };
         // A message read back from the durable inbox had its key taken out before it was kept (the store never holds one): the mark says there was one, and it is refused as it was live
         // A live event is looked at whole (a file's NAME, its caption, any text of it), not only its body: the inbox keeps a copy with the keys taken out, but the router hands the handler the event as it came
@@ -2878,6 +2883,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (heard === 'unheard') return;
             // Words heard in a note are screened like typed ones: never shown, remembered or given to the model
             if (heard === HEARD_A_KEY) {
+                // The copy made for the Brick to read is not kept: nobody is shown it, and the key is in its sound
+                for (const file of read.attachments) {
+                    if (file.mediaType === 'audio') void this.deps.removeAttachment?.(file.url).catch(() => undefined);
+                }
                 await refuseKey();
                 return;
             }
