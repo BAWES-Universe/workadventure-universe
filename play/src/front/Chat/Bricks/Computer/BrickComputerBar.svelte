@@ -352,6 +352,10 @@
         text-align: start;
         cursor: pointer;
     }
+    /* With the link under it, the words sit on it: the spare height of the tap target goes above them */
+    .cb-tx:not(:only-child) {
+        justify-content: flex-end;
+    }
     /* The notice is a sentence, not a way into the jobs */
     span.cb-tx {
         cursor: default;
