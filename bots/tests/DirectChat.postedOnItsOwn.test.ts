@@ -101,6 +101,14 @@ const reminder = {
 } as unknown as DueRun;
 
 describe('what a Brick posts on its own is part of the conversation', () => {
+    it('leaves another Brick’s outcome to the hand-over, which writes it once and never after a Forget', async () => {
+        const { dm } = service();
+        const { bridge, deps } = chat(dm);
+        await expect(bridge.speakInDirectChat(BRICK, SARA, 'Build Brick: the page is fine.', 'brick-work:job-1', { room: ROOM, work: 'job-1' })).resolves.toMatchObject({ ok: true });
+        expect(deps.keepPosted).not.toHaveBeenCalled();
+    });
+
+
     it('reads the answer to a reminder against the reminder, not against what was talked about before', async () => {
         const { dm, asked, say, lines } = service();
         await say('Here is issue 1821 of the newsletter');
