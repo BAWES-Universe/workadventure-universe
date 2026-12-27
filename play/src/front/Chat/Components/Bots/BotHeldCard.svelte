@@ -3,7 +3,7 @@
     import { readable, type Readable } from "svelte/store";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
-    import type { BotHeld } from "../../Bots/BotHeld";
+    import { readWaitsForWord, type BotHeld, type WaitsForWord } from "../../Bots/BotHeld";
     import { replyLimitTime } from "../../Bots/BotReplyLimit";
     import { openBrickMind, openBrickPage } from "../../Bricks/Templates/OpenBrick";
     import UsedUpButtons from "./UsedUpButtons.svelte";
@@ -12,13 +12,20 @@
     /**
      * The card for a goal or task that waits for usage (words and look approved 27 Dec 2026): its name, which opens it on its
      * Brick's page, one line on why, how far it got and when it goes on, then "Ask for more" and "Use my own AI account".
-     * Only its owner is in this chat.
+     * One whose Brick has moved to an AI account of its owner's waits for their word: it says so and offers "Go on", for as
+     * long as it waits. Only its owner is in this chat.
      */
     export let held: BotHeld;
     /** A deleted notice shows nothing of the task, as any deleted message */
     export let deleted: Readable<boolean> = readable(false);
 
     $: text = $LL.chat.brick.usage.goals;
+
+    /** A tap's own key: the same tap sent twice is one run */
+    const newTapKey = (): string =>
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
     // Past its time the card says only what was so: no buttons. It turns over by itself in an open chat
     let now = Date.now();
@@ -45,7 +52,46 @@
     }
     /** The Brick's own words, ended as a sentence so the time can follow them */
     const sentence = (words: string) => (/[.!?…؟]$/.test(words) ? words : `${words}.`);
-    $: tasks = [held.words, ...(held.more ?? [])];
+    $: tasks = [{ words: held.words, itemId: held.itemId }, ...(held.more ?? [])];
+
+    // Which of its tasks wait for their word, read from Orbit: a tap here, or elsewhere, ends that
+    let forWord: Record<string, WaitsForWord> = {};
+    let account = "";
+    let going: Record<string, boolean> = {};
+    let started: Record<string, boolean> = {};
+    let problem = "";
+    function readItems() {
+        if (!held.itemId) return;
+        botApiService
+            .getBrickItems(held.botId)
+            .then((value) => {
+                forWord = readWaitsForWord(value);
+                const first = tasks.find((task) => task.itemId && forWord[task.itemId])?.itemId;
+                if (first) account = forWord[first].account;
+            })
+            .catch((e) => console.warn("Could not read whether a task waits for your word", e));
+    }
+    readItems();
+    $: yours = tasks.some((task) => task.itemId && (forWord[task.itemId] || started[task.itemId]));
+    function goOn(itemId: string) {
+        const waits = forWord[itemId];
+        if (!waits || going[itemId] || started[itemId]) return;
+        going = { ...going, [itemId]: true };
+        problem = "";
+        botApiService
+            .tapBrickItem(held.botId, itemId, "run", newTapKey(), waits.key)
+            .then(() => (started = { ...started, [itemId]: true }))
+            .catch((e) => {
+                console.warn("Could not go on with the task", e);
+                const code = (e as { code?: unknown } | null)?.code;
+                // Moved to another account meanwhile: the card names that one now, and waits for a word for it
+                if (code !== "account_changed") {
+                    problem = code === "busy" ? $LL.chat.brick.goals.runBusy() : $LL.chat.brick.goals.tapFailed();
+                }
+                readItems();
+            })
+            .finally(() => (going = { ...going, [itemId]: false }));
+    }
 
     let asking = false;
     let failed = false;
@@ -91,7 +137,12 @@
     }
 </script>
 
-<svelte:window on:focus={readAsked} />
+<svelte:window
+    on:focus={() => {
+        readAsked();
+        readItems();
+    }}
+/>
 
 {#if $deleted}
     <p class="mx-3 mb-3 py-2 px-2 m-0 text-xs flex items-center italic gap-2 opacity-50" data-testid="botHeldDeleted">
@@ -100,21 +151,53 @@
     </p>
 {:else}
     <div class="held mx-3 mb-3 flex flex-col" data-testid="botHeldCard">
-        {#if !ahead}
+        {#if !ahead && !yours}
             <b class="title" dir="auto">{text.waited({ brick: held.botName })}</b>
         {/if}
-        {#each tasks as words, index (index)}
-            <button
-                class="task"
-                type="button"
-                data-testid="botHeldTask"
-                on:click|stopPropagation={() => openBrickPage(held.botId, { backToChat: true })}
-            >
-                <span dir="auto">{words}</span>
-                <IconChevronRight class="rtl:-scale-x-100" aria-hidden="true" />
-            </button>
+        {#each tasks as { words, itemId }, index (index)}
+            <div class="named">
+                <button
+                    class="task"
+                    type="button"
+                    data-testid="botHeldTask"
+                    on:click|stopPropagation={() => openBrickPage(held.botId, { backToChat: true })}
+                >
+                    <span dir="auto">{words}</span>
+                    <IconChevronRight class="rtl:-scale-x-100" aria-hidden="true" />
+                </button>
+                <!-- With two or more, each has its own -->
+                {#if tasks.length > 1 && itemId && (forWord[itemId] || started[itemId])}
+                    <button
+                        class="go small"
+                        type="button"
+                        data-testid="botHeldGoOn"
+                        disabled={going[itemId] || started[itemId]}
+                        on:click={() => goOn(itemId)}
+                    >
+                        {started[itemId] ? $LL.chat.brick.goals.runStarted() : text.goOn()}
+                    </button>
+                {/if}
+            </div>
         {/each}
-        {#if ahead}
+        {#if yours}
+            <p class="line" dir="auto">
+                {text.cardWaitingForYou()}
+                {#if held.status}<bdi>{sentence(held.status)}</bdi>{/if}
+                {text.cardOnYourAccount({ account })}
+            </p>
+            {#if tasks.length === 1 && held.itemId}
+                <button
+                    class="go"
+                    type="button"
+                    data-testid="botHeldGoOn"
+                    disabled={going[held.itemId] || started[held.itemId]}
+                    on:click={() => held.itemId && goOn(held.itemId)}
+                >
+                    {started[held.itemId] ? $LL.chat.brick.goals.runStarted() : text.goOn()}
+                </button>
+            {/if}
+            {#if problem}<p class="line" role="status">{problem}</p>{/if}
+        {:else if ahead}
             <p class="line" dir="auto">
                 {text.cardWaiting({ why: why(held.figures, text) })}
                 {#if held.status}<bdi>{sentence(held.status)}</bdi>{/if}
@@ -172,9 +255,37 @@
         line-height: 18px;
         color: rgba(255, 255, 255, 0.75);
     }
+    .named {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+    .go {
+        width: 100%;
+        min-height: 44px;
+        padding: 0 16px;
+        border: 0;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #8629fc, #4156f6);
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+    }
+    .go:disabled {
+        cursor: default;
+        opacity: 0.7;
+    }
+    .go.small {
+        flex: none;
+        width: auto;
+        min-height: 36px;
+    }
     .task {
         display: flex;
         align-items: center;
+        flex: 1;
+        min-width: 0;
         gap: 4px;
         width: 100%;
         min-height: 32px;

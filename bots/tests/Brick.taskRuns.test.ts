@@ -515,7 +515,7 @@ describe('what waits for usage is said once', () => {
         const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { held: [heldNotice()] });
         await runner.tick();
         expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', heldText(heldNotice()), 'brick-held:item-9:wait-1', {
-            fields: { 'universe.held': { v: 1, kind: 'goal', resumesAt: '2026-11-15T08:20:00.000Z', words: 'Visa in hand before 12 Dec' } },
+            fields: { 'universe.held': { v: 1, kind: 'goal', resumesAt: '2026-11-15T08:20:00.000Z', words: 'Visa in hand before 12 Dec', itemId: 'item-9' } },
         });
         expect(api.keepHeldTold).toHaveBeenCalledWith('item-9', 'wait-1', expect.any(String));
     });
