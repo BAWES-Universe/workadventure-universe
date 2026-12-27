@@ -638,6 +638,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 addBrickTitle: "{app}에 Brick 추가",
                 addBrickSub: "{app}을(를) 사용할 수 있는 Brick을 고르세요.",
                 addBrickNone: "내 Brick이 모두 이미 {app}을(를) 사용하고 있습니다.",
+                roomBrickApps: "방에 있는 Brick은 자신의 페이지에서 App을 받습니다.",
                 removeBrick: "{brick}이(가) {app}을(를) 사용하지 못하게 하기",
                 brickCard: "{app}을(를) 쓰는 {brick}",
                 oneByOne: "작업을 하나씩 설정",

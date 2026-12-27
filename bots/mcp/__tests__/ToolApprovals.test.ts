@@ -257,8 +257,7 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
         await settle();
         const last = field(held.sent.at(-1)!.content);
         // The last words the chat took show the result, not the question with its buttons again
-        expect(JSON.stringify(last)).toContain('Created WEB-12');
-        expect(last.answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
+        expect(last.answer).toEqual({ option: 'approve' });
         // A card that has been settled is never edited (the same call asked again is a new card)
         const ofFirst = () => held.sent.filter((m) => field(m.content).id === 'act_1').length;
         const edits = ofFirst();
@@ -287,7 +286,7 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
         finish([{ type: 'text', text: 'Created WEB-12' }]);
         await settle();
         await settle();
-        expect(field(held.sent.at(-1)!.content).answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
+        expect(field(held.sent.at(-1)!.content).answer).toEqual({ option: 'approve' });
     });
 
     it('stops a tap on a card that did not ask about a workflow when the check now finds the change touches one, and runs nothing', async () => {
@@ -373,7 +372,7 @@ describe('showing the card', () => {
 });
 
 describe('Create (approve)', () => {
-    it('runs the saved call once, tells Orbit it succeeded, and puts what came back on the card', async () => {
+    it('runs the saved call once, tells Orbit it succeeded, and tells the bot what came back, never the card', async () => {
         await s.approvals.propose(input());
         await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
@@ -383,7 +382,8 @@ describe('Create (approve)', () => {
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'succeeded' }]);
         const edit = s.sent.at(-1)!.content;
         expect(edit['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card0' });
-        expect(field(edit).answer).toEqual({ option: 'approve', result: 'Created WEB-12' });
+        expect(field(edit).answer).toEqual({ option: 'approve' });
+        expect(JSON.stringify(edit)).not.toContain('Created WEB-12');
         expect(s.outcomes).toEqual([expect.objectContaining({ state: 'done', title: 'Create issue', result: 'Created WEB-12', person: SARA })]);
     });
 
@@ -488,8 +488,49 @@ describe('Create (approve)', () => {
         await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'failed' }]);
-        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('Tool error: no such team');
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('It did not work.');
+        expect(JSON.stringify(s.sent.at(-1)!.content)).not.toContain('no such team');
         expect(s.outcomes[0]).toMatchObject({ state: 'failed', result: 'Tool error: no such team' });
+    });
+
+    it("keeps the connector's own line for a call that did not run", async () => {
+        s = setup({ runResult: { error: 'Sign-in expired. Nothing ran', outcome: 'failed' } });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('Sign-in expired. Nothing ran');
+    });
+
+    it.each([
+        ["an App's error", { error: 'Tool error: 2 of 5 sent', outcome: 'failed' }, undefined],
+        ['a call that was never sent', { error: "Couldn't reach it. Nothing ran", outcome: 'not_sent' }, true],
+        ['an expired sign-in', { error: 'Sign-in expired. Nothing ran', outcome: 'failed' }, true],
+    ])('tells the follow-up whether nothing ran, after %s', async (_what, runResult, notSent) => {
+        s = setup({ runResult });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.outcomes[0].state).toBe('failed');
+        expect(s.outcomes[0].notSent).toBe(notSent);
+    });
+
+    it('keeps an error written for the model off the card, and still tells the bot', async () => {
+        const raw = 'Tool error: {"code":"not_found","hint":"call list_teams first"}';
+        s = setup({ runResult: { error: raw, outcome: 'failed' } });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        // Its data can mean part of it ran, so the card does not say nothing was done
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('It did not work.');
+        expect(s.outcomes[0]).toMatchObject({ state: 'failed', result: raw });
+    });
+
+    it('says nothing was done under a kept-off error only when the call was proven not sent', async () => {
+        s = setup({ runResult: { error: '{"code":"offline"}', outcome: 'not_sent' } });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('It did not work, so nothing was done.');
     });
 
     it('runs an approved call that nobody started when the person taps again after a lost answer, once', async () => {
@@ -902,6 +943,77 @@ describe('typing something else', () => {
     });
 });
 
+describe('what the bot is told about cards no longer waiting', () => {
+    const note = (person = SARA.uuid, room = ROOM) => s.approvals.closedNote('b1', room, person);
+    /** A message from the person, as the direct chat takes it in: a new request first, then the close. */
+    const writes = async (approvals: ToolApprovals, person = SARA) => {
+        approvals.newRequest('b1', ROOM, person);
+        await approvals.onPersonMessage('b1', ROOM, person);
+    };
+
+    it('says none is waiting once their message closed them, in that chat and for that person only', async () => {
+        await s.approvals.propose(input());
+        expect(note()).toBe('');
+        await writes(s.approvals);
+        expect(note()).toContain('no card you showed them in this chat before their last message is waiting');
+        expect(note()).toContain("a goal's or task's step is not covered");
+        expect(note('uuid-other')).toBe('');
+        expect(note(SARA.uuid, '!other:matrix.test')).toBe('');
+    });
+
+    it.each([
+        ['closed it', { action: 'close' }],
+        ['said no', { action: 'decide', option: 'decline' }],
+        ['typed something else', null],
+    ])('says none is waiting, and never to call one done, after they %s', async (_what, how) => {
+        await s.approvals.propose(input());
+        if (how) await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, how));
+        await writes(s.approvals);
+        expect(s.run).not.toHaveBeenCalled();
+        expect(note()).toContain('is waiting for an answer');
+        expect(note()).toContain('Never say one of them was done unless this chat says how it ended.');
+    });
+
+    it('says so after a restart, for a card this server no longer holds', async () => {
+        await s.approvals.propose(input());
+        const fresh = setup();
+        fresh.orbit.actions = s.orbit.actions;
+        await writes(fresh.approvals);
+        expect(fresh.orbit.actions.get('act_1')!.status).toBe('closed');
+        expect(fresh.approvals.closedNote('b1', ROOM, SARA.uuid)).toContain('is waiting for an answer');
+    });
+
+    it('says nothing when the close failed', async () => {
+        await s.approvals.propose(input());
+        await writes(s.approvals);
+        s.orbit.down = true;
+        await writes(s.approvals);
+        expect(note()).toBe('');
+    });
+
+    it('says nothing for a message answered late, which closes nothing', async () => {
+        await writes(s.approvals);
+        s.approvals.newRequest('b1', ROOM, SARA);
+        expect(note()).toBe('');
+    });
+
+    it("says nothing when an earlier message's slow close ends after a newer message", async () => {
+        let release!: () => void;
+        const real = s.orbit.supersede.bind(s.orbit);
+        s.orbit.supersede = (async (...args: Parameters<typeof real>) => {
+            await new Promise<void>((resolve) => (release = resolve));
+            return real(...args);
+        }) as typeof real;
+        s.approvals.newRequest('b1', ROOM, SARA);
+        const closing = s.approvals.onPersonMessage('b1', ROOM, SARA);
+        await settle();
+        s.approvals.newRequest('b1', ROOM, SARA);
+        release();
+        await closing;
+        expect(note()).toBe('');
+    });
+});
+
 describe('whose tap counts', () => {
     it("ignores a tap from someone who did not ask, or in another chat", async () => {
         await s.approvals.propose(input());
@@ -929,7 +1041,7 @@ describe('whose tap counts', () => {
         await settle();
         expect(fresh.run).toHaveBeenCalledTimes(1);
         expect(fresh.sent[0].content['m.relates_to']).toBeUndefined();
-        expect(field(fresh.sent[0].content).answer?.result).toBe('Created WEB-12');
+        expect(field(fresh.sent[0].content).answer).toEqual({ option: 'approve' });
     });
 
     it("ignores a tap on someone else's saved action after a restart", async () => {

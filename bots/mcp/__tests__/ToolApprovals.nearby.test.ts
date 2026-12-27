@@ -4,6 +4,7 @@
  * and a person who comes back gets their cards and replies again. Orbit is a small in-memory stand-in.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { APP_BATCH_TOOL } from '../AppActions';
 import { ToolApprovals, type Asker, type ProposeInput } from '../ToolApprovals';
 import { OrbitActionsUnavailable, type SavedAction } from '../OrbitActions';
 import type { AskField } from '../ApprovalCard';
@@ -102,7 +103,7 @@ interface Setup {
     gitHub: Array<{ place: { botId: string; roomId: string; person: Asker; nearby: boolean }; card: unknown }>;
 }
 
-function setup(options: { write?: (prompt: string) => string | null | Promise<string | null>; runResult?: unknown; cardFails?: boolean } = {}): Setup {
+function setup(options: { write?: (prompt: string) => string | null | Promise<string | null>; runResult?: unknown; cardFails?: boolean; ownChat?: (botId: string, personUuid: string) => Promise<string | undefined> } = {}): Setup {
     const orbit = new FakeOrbit();
     const cards: Setup['cards'] = [];
     const replies: Setup['replies'] = [];
@@ -136,6 +137,7 @@ function setup(options: { write?: (prompt: string) => string | null | Promise<st
         gate: { decide: async () => ASK } as never,
         tools: { find: async () => ENTRY, run },
         followUp: async () => undefined,
+        ownChat: options.ownChat,
         gitHubCard: async (place, card) => void gitHub.push({ place, card }),
         now: () => clock.now,
     });
@@ -145,7 +147,7 @@ function setup(options: { write?: (prompt: string) => string | null | Promise<st
 const input = (overrides: Partial<ProposeInput> = {}): ProposeInput => ({ botId: 'b1', roomId: SPACE, person: KHALID, toolName: 'send_email', toolTitle: 'Send email', entry: ENTRY, args: ARGS, decision: ASK, ...overrides });
 const tap = (ask: string, revision: number, t: Record<string, unknown>) => ({ ask, revision, tap: t as never });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-const fits = (prompt: string) => (prompt.includes('Say that you did it') ? 'Khalid, I sent the email for you.' : prompt.includes('did not do it') ? "Khalid, I didn't send the email." : prompt.includes('changed') ? 'Khalid, I changed the email and need your OK again.' : 'Khalid, I need your OK to send an email for you.');
+const fits = (prompt: string) => (prompt.includes('Say that you did it') ? 'Khalid, I sent the email for you.' : prompt.includes('did not do it') ? "Khalid, I didn't send the email." : prompt.includes('did not work') ? "Khalid, the email didn't work." : prompt.includes('changed') ? 'Khalid, I changed the email and need your OK again.' : 'Khalid, I need your OK to send an email for you.');
 
 let s: Setup;
 beforeEach(() => {
@@ -220,14 +222,14 @@ describe('the line everyone reads', () => {
         expect(result.line).toBe('I need your OK for Send email.');
     });
 
-    it('says the email went out once it ran, for everyone, with what the tool said only on the card', async () => {
+    it('says the email went out once it ran, for everyone, with nothing the tool said on the card', async () => {
         await proposeSaid(input());
         await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
         expect(s.run).toHaveBeenCalledTimes(1);
         expect(s.lines).toEqual(['Khalid, I sent the email for you.']);
         const ended = s.cards.at(-1)!.ask;
-        expect(ended.answer).toMatchObject({ option: 'approve', result: 'Sent to fahad@example.com' });
+        expect(ended.answer).toMatchObject({ option: 'approve', result: 'It worked.' });
         expect(s.lines.join(' ')).not.toContain('fahad');
     });
 
@@ -294,12 +296,12 @@ describe('the line everyone reads', () => {
         expect(s.lines).toEqual([]);
     });
 
-    it("says it didn't when the call failed", async () => {
+    it("says it did not work when the call failed", async () => {
         s = setup({ write: fits, runResult: { error: 'refused', outcome: 'failed' } });
         await proposeSaid(input());
         await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
-        expect(s.lines).toEqual(["Khalid, I didn't send the email."]);
+        expect(s.lines).toEqual(["Khalid, the email didn't work."]);
     });
 });
 
@@ -392,6 +394,107 @@ describe('a tap in a bubble', () => {
         s.approvals.touch('b1', SPACE, KHALID);
         await settle();
         expect(s.orbit.touched).toEqual([`near:${SPACE}`]);
+    });
+});
+
+describe('the line that says how it ended', () => {
+    it('says it did not work when the run failed, never that it was not done', async () => {
+        s = setup({ runResult: { error: 'Tool error: 2 of 5 sent', outcome: 'failed' } });
+        await proposeSaid(input());
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.written.at(-1)!.prompt).toContain('Say that you tried and it did not work.');
+        expect(s.lines.at(-1)).toBe("Khalid, Send email didn't work.");
+    });
+
+    it.each([
+        ['an App\'s own reason, which never goes on a card', { error: 'Tool error: no such address', outcome: 'failed' }, 'It did not work.'],
+        ['a reason written for the model', { error: 'Tool error: {"code":"bad_to"}', outcome: 'failed' }, 'It did not work.'],
+        ['a line that is not the App\'s', { error: 'That App is off. Carry on without it.', outcome: 'not_sent' }, 'It did not work, so nothing was done.'],
+        ["the connector's own line", { error: "Couldn't reach it. Nothing ran", outcome: 'not_sent' }, "Couldn't reach it. Nothing ran"],
+    ])("puts on the asker's card after a failure: %s", async (_what, runResult, shown) => {
+        s = setup({ runResult });
+        await proposeSaid(input());
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.cards.at(-1)!.ask.answer?.result).toBe(shown);
+        expect(s.lines.join(' ')).not.toContain('address');
+    });
+
+    it.each([
+        ['a look-up, when their own chat would answer it', 'looksUp', 'Scout', 'It worked. Ask Scout in your own chat to read the answer.'],
+        ['a look-up, when it would not', 'looksUp', undefined, 'It worked.'],
+        ['anything else', 'changesThings', 'Scout', 'It worked.'],
+    ] as const)("puts only Universe's words on the asker's card after %s", async (_what, heading, name, shown) => {
+        const asked: string[] = [];
+        // An answer that is data, so there is none to show
+        s = setup({ runResult: [{ type: 'text', text: '{"to":"fahad@example.com"}' }], ownChat: async (_bot, person) => (asked.push(person), name) });
+        await proposeSaid(input({ decision: { ...ASK, heading } }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.cards.at(-1)!.ask.answer?.result).toBe(shown);
+        expect(JSON.stringify(s.cards.at(-1)!.ask.answer)).not.toContain('fahad');
+        expect(asked).toEqual(heading === 'looksUp' ? ['uuid-khalid'] : []);
+    });
+
+    const short = 'Your next meeting is at 3 PM.';
+    const middling = `Here is the week. ${'Standup every morning. '.repeat(8)}`.trim();
+    const long = `Here is the month. ${'Standup every morning. '.repeat(20)}`.trim();
+    const hint = 'It worked. Ask Scout in your own chat to read the answer.';
+    it.each([
+        ['a short answer, the Brick\'s owner', short, 'Scout', short],
+        ['a short answer, someone else', short, undefined, short],
+        ['a longer answer, whole', middling, undefined, middling],
+        ['a very long answer, cut', long, undefined, `${long.slice(0, 299).trimEnd()}…`],
+        ['data, the owner', '{"events":[{"title":"Standup"}]}', 'Scout', hint],
+        ['data, someone else', '{"events":[{"title":"Standup"}]}', undefined, 'It worked.'],
+        ['text written for the model', 'Found 3. Call get_event with next_cursor.', undefined, 'It worked.'],
+    ])("shows a look-up's answer on the asker's card and nowhere else: %s", async (_what, text, name, shown) => {
+        s = setup({ runResult: [{ type: 'text', text }], ownChat: async () => name });
+        await proposeSaid(input({ decision: { ...ASK, heading: 'looksUp' } }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.cards.at(-1)!.ask.answer?.result).toBe(shown);
+        // What everyone reads or hears, and what the extra reply that writes it was given
+        const shared = JSON.stringify([s.lines, s.written]);
+        for (const words of ['meeting is at', 'Standup', 'get_event']) expect(shared).not.toContain(words);
+    });
+
+    it('keeps our words after anything that is not a look-up, whatever the App answered', async () => {
+        s = setup({ runResult: [{ type: 'text', text: short }] });
+        await proposeSaid(input({ decision: { ...ASK, heading: 'changesThings' } }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.cards.at(-1)!.ask.answer?.result).toBe('It worked.');
+    });
+
+    it('does not say it worked when the App answered that an action of it failed', async () => {
+        const answer = [{ type: 'text', text: JSON.stringify({ successful: false, data: { results: [{ index: 0, tool_slug: 'send_email', error: 'bounced' }] } }) }];
+        s = setup({ runResult: answer });
+        await proposeSaid(input({ toolName: APP_BATCH_TOOL, args: { tools: [{ tool_slug: 'send_email', arguments: ARGS }] } }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        expect(s.cards.at(-1)!.ask.answer?.result).toBeUndefined();
+    });
+
+    it('still says it was not done after a no', async () => {
+        await proposeSaid(input());
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+        await settle();
+        expect(s.written.at(-1)!.prompt).toContain('Say that you did not do it.');
+        expect(s.lines.at(-1)).toBe("Khalid, I didn't send the email.");
+    });
+
+    it('still says it was not done when nobody answered', async () => {
+        vi.useFakeTimers();
+        await proposeSaid(input());
+        s.clock.now += 11 * 60_000;
+        await vi.advanceTimersByTimeAsync(11 * 60_000);
+        expect(s.cards.at(-1)!.ask.answer).toEqual({ expired: true });
+        expect(s.written.at(-1)!.prompt).toContain('Say that you did not do it.');
+        expect(s.lines.at(-1)).toBe("Khalid, I didn't send the email.");
+        expect(s.run).not.toHaveBeenCalled();
     });
 });
 

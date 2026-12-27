@@ -5233,6 +5233,17 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true });
     });
 
+    it.each([
+        ["an App's error", { result: 'Tool error: 2 of 5 sent' }, 'Part of it may have been done, so do not say that nothing was done.'],
+        ['a call that was never sent', { result: "Couldn't reach it. Nothing ran", notSent: true as const }, 'It did not work, so nothing was done.'],
+        ['an expired sign-in', { result: 'Sign-in expired. Nothing ran', notSent: true as const }, 'It did not work, so nothing was done.'],
+    ])('tells the bot what is known about a failed run: %s', async (_what, failed, said) => {
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'failed', ...failed, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        const note = deps.reply.mock.calls.at(-1)[2];
+        expect(note).toContain(said);
+        if (!('notSent' in failed)) expect(note).not.toContain('so nothing was done.');
+    });
+
     it('does not say it worked when it may not have', async () => {
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'unknown', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
         expect(deps.reply.mock.calls.at(-1)[2]).toContain('Do not say it worked');
