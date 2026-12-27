@@ -5,6 +5,10 @@ const { tryGetCurrentGameScene, getCurrentGameScene } = vi.hoisted(() => ({
     getCurrentGameScene: vi.fn(),
 }));
 
+vi.hoisted(() => {
+    // The browser settings the stores read when they load.
+    (window as unknown as { env: Record<string, unknown> }).env = {};
+});
 vi.mock("phaser", () => ({
     default: {
         Input: {

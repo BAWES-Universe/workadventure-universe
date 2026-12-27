@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => {
         update: (updater: (val: WokaMenuData | undefined) => WokaMenuData | undefined) => {
             setMenu(updater(menuValue));
         },
+        expect: vi.fn(),
+        settle: vi.fn(),
         addAction: vi.fn((action: WokaMenuAction) => {
             if (!menuValue) return;
             setMenu({ ...menuValue, actions: [...menuValue.actions, action] });
@@ -48,6 +50,10 @@ vi.mock("../../Connection/LocalUserStore", () => ({
     },
 }));
 
+vi.mock("../../Notification/Push/PushDevice", () => ({ refreshThisDeviceOnce: vi.fn() }));
+vi.mock("../../Chat/Bricks/BrickVisitStore", () => ({ provideOwnPosition: vi.fn() }));
+vi.mock("../../Chat/Bricks/BrickHomeStore", () => ({ provideBrickLocator: vi.fn() }));
+vi.mock("../../Chat/Bricks/Templates/TemplateCardAction", () => ({ addTemplateAction: vi.fn() }));
 vi.mock("../../Stores/MenuStore", () => ({
     mapEditorActivated: writable(false),
     userIsConnected: writable(false),
@@ -96,6 +102,9 @@ vi.mock("./services/BotApiService", () => ({
         initialize: mocks.initializeApi,
         notifyRoomEnter: mocks.notifyRoomEnter,
         notifyRoomLeave: mocks.notifyRoomLeave,
+        setOwnPlaceProvider: vi.fn(),
+        getBotAccess: vi.fn(() => Promise.resolve({ allowed: true })),
+        syncVisitingBrick: vi.fn(),
         isInitialized: mocks.isInitialized,
         getRoomId: mocks.getRoomId,
         summonBot: vi.fn(() => Promise.resolve()),
@@ -206,7 +215,8 @@ describe("bots module summon-button timer cleanup (#1037)", () => {
             userUuid: "bot-room-2",
             actions: [],
         });
-        await Promise.resolve();
+        // Summon is added once the bot's owner has been asked whether this person may call it
+        await vi.advanceTimersByTimeAsync(0);
         expect(mocks.wokaMenuStoreMock.addAction).toHaveBeenCalledWith(
             expect.objectContaining({ actionName: "Summon" })
         );
