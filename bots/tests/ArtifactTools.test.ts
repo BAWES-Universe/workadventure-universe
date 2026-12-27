@@ -54,6 +54,11 @@ describe('artifact tools', () => {
         expect(change.function.description).toContain('small edits');
     });
 
+    it('tells the model to put a soft dark fade behind words on a picture', () => {
+        const [make] = artifactToolDefinitions();
+        expect(make.function.description).toContain('put a soft dark fade behind them');
+    });
+
     it('tells the model to write a Doc paragraph on one line, never wrapped by hand', () => {
         const [make, change] = artifactToolDefinitions();
         const props = (tool: { function: { parameters: object } }) => (tool.function.parameters as { properties: Record<string, { description?: string; items?: { properties: Record<string, { description?: string }> } }> }).properties;
