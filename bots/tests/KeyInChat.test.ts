@@ -138,7 +138,7 @@ describe('the mark kept for a voice note', () => {
 describe('keyNearbyReply', () => {
     it('keeps what is true outside a direct chat, in every language: no deleting, and no form to ask for', () => {
         expect(keyNearbyReply('en')).toBe(
-            "That looks like a key, so I didn't read it or keep it. Please change that key, because anyone who can see it could use it. Keys don't go in chat."
+            "That looks like a key, so I didn't read it or keep it. Please change that key, because anyone who saw or heard it could use it. Keys don't go in chat."
         );
         for (const language of ['en', 'ar', 'ca', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pt', 'zh'] as const) {
             const words = keyNearbyReply(language);
