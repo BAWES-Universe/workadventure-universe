@@ -327,6 +327,12 @@
         );
     }
     onDestroy(() => voiceWordsSubscription?.unsubscribe());
+    // Spoken words that look like a key: never sent, they go into the message box once there is one, under its warning
+    $: spokenWordsHeld = proximityRoom ? proximityRoom.spokenWordsHeld : readable([]);
+    $: if (proximityRoom && messageInputBarRef && $spokenWordsHeld.length > 0) {
+        for (const words of $spokenWordsHeld) messageInputBarRef.putText(words);
+        proximityRoom.spokenWordsHeld.set([]);
+    }
     onDestroy(() => callBarInChatStore.set(false));
     function editVoiceDraft(turnId: string) {
         const words = proximityRoom?.editVoiceDraft(turnId);

@@ -29,6 +29,7 @@ import type { SpaceInterface, SpaceUserExtended } from "../../../Space/SpaceInte
 import type { SpaceRegistryInterface } from "../../../Space/SpaceRegistry/SpaceRegistryInterface";
 import { chatVisibilityStore } from "../../../Stores/ChatStore";
 import { openChat } from "../../openChat";
+import { looksLikeAKeyPastedWords } from "../../Bricks/Apps/KeyShapes";
 import {
     isAChatRoomIsVisible,
     navChat,
@@ -364,6 +365,8 @@ export class ProximityChatRoom implements ChatRoom {
      * Never sent by themselves.
      */
     readonly voiceWordsForComposer = new Subject<string>();
+    /** Spoken words that look like a key, kept (never saved) until this chat's message box is on screen to take them. */
+    readonly spokenWordsHeld: Writable<string[]> = writable([]);
     // Expiry timers of the typing entries, by spaceUserId of the sender
     private typingExpiryTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
     // Set only while `quoting` runs: the reply the composer took before an upload
@@ -1218,8 +1221,17 @@ export class ProximityChatRoom implements ChatRoom {
         }
     }
 
-    /** What the person said, as their own line in the chat: with the mic mark, and the bot and turn named on it. */
+    /**
+     * What the person said, as their own line in the chat: with the mic mark, and the bot and turn named on it.
+     * Words that look like a key are not sent: they wait for the message box, unsent.
+     */
     private sendSpokenLine(line: SpokenLine): void {
+        if (looksLikeAKeyPastedWords(line.text)) {
+            this.spokenWordsHeld.update((held) => [...held, line.text]);
+            openChat("bubble");
+            this.showIfNothingOpen();
+            return;
+        }
         this.sendMessage(
             line.text,
             "proximity",
@@ -1258,6 +1270,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceVoiceDraftSubscription?.unsubscribe();
         this.spaceVoiceDoneSubscription?.unsubscribe();
         this.voiceDrafts.set([]);
+        this.spokenWordsHeld.set([]);
     }
 
     /** The fixed reply limit card, in place of the bot's last one, opening the chat if it is closed. */
