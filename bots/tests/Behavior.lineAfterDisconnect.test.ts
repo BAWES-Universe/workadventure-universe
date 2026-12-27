@@ -1,0 +1,49 @@
+/**
+ * A line with a file can finish being read after its connection ended. The behaviour has a new, empty memory by then:
+ * the whole line, the meeting it starts and what it says about the person, goes into the memory its turn began with.
+ */
+import { describe, expect, it, vi } from 'vitest';
+
+import { PatrolBehavior } from '../behaviors/PatrolBehavior';
+import { SocialBehavior } from '../behaviors/SocialBehavior';
+import { ConversationMemory } from '../memory/ConversationMemory';
+
+const behaviors = {
+    social: () => new SocialBehavior({ type: 'social', assignedSpace: { center: { x: 0, y: 0 }, radius: 200 } } as never),
+    patrol: () => new PatrolBehavior({ type: 'patrol', waypoints: [{ x: 0, y: 0 }, { x: 50, y: 0 }] } as never),
+};
+
+for (const [name, make] of Object.entries(behaviors)) {
+    describe(`${name}: a file read past the connection's end`, () => {
+        it('starts the meeting and records the line in the memory the turn began with', async () => {
+            const behavior = make() as any;
+            behavior.setBot({
+                getBotId: () => 'bot-1',
+                getState: () => ({ getPosition: () => ({ x: 0, y: 0 }) }),
+                getPlayerInfo: () => ({ name: 'Sam' }),
+                getBubbleUserIds: () => undefined,
+                startTyping: vi.fn(),
+                stopTyping: vi.fn(),
+            });
+            const memory = new ConversationMemory();
+            behavior.setConversationMemory(memory);
+            behavior.userIdToUuid.set(1, 'wa-uuid-1');
+            behavior.safeGenerateResponse = vi.fn(async () => undefined);
+            behavior.readBubbleFiles = vi.fn(async () => {
+                behavior.leaveMemory([1]);
+                return { augmented: 'my name is Sam', line: 'my name is Sam [file]', keep: () => undefined, arrived: { heard: undefined } };
+            });
+            const started = vi.spyOn(memory, 'startConversation');
+            const added = vi.spyOn(memory, 'addMessage');
+            const learned = vi.spyOn(memory, 'extractPersonalInfo');
+
+            await behavior.turnOf(1)(() => behavior.onChatMessage('space', 'my name is Sam', 1, 'https://files.example/a.pdf'));
+
+            expect(started).toHaveBeenCalledWith('bot-1', 1);
+            expect(added).toHaveBeenCalled();
+            expect(learned).toHaveBeenCalled();
+            expect(behavior.conversationMemory).not.toBe(memory);
+            expect(behavior.conversationMemory.getMemory('bot-1', 1)).toBeFalsy();
+        });
+    });
+}

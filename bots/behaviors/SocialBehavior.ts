@@ -608,8 +608,9 @@ export class SocialBehavior extends BaseBehavior {
         
         const currentTime = Date.now();
         
-        // Start conversation in memory (this creates memory if it doesn't exist)
-        this.conversationMemory?.startConversation(botId, playerId);
+        // Start conversation in memory (this creates memory if it doesn't exist). In the memory this line's turn began
+        // with, where there is one: a file of theirs may have been read past the connection's end
+        (ConversationMemory.ofTurn(botId, playerId) ?? this.conversationMemory)?.startConversation(botId, playerId);
         
         // Start conversation tracking
         this.activeConversations.set(playerId, createConversationState(playerId, spaceName));
@@ -828,8 +829,10 @@ export class SocialBehavior extends BaseBehavior {
         }
         
         // Store player's message in memory (original, without augmented file content)
-        if (arrived) this.conversationMemory?.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
-        else this.conversationMemory?.addMessage(botId, senderId, historyMessage, 'person', spaceName);
+        // The memory this line's turn began with: a file of theirs may have been read past the connection's end
+        const memory = ConversationMemory.ofTurn(botId, senderId) ?? this.conversationMemory;
+        if (arrived) memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
+        else memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName);
         keepFiles();
 
         // Store player's message in conversation storage (original, without augmented file content)
@@ -842,7 +845,7 @@ export class SocialBehavior extends BaseBehavior {
         }
 
         // Extract personal information from original user message
-        this.conversationMemory?.extractPersonalInfo(botId, senderId, originalUserMessage, arrived ? arrived.heard : spaceName);
+        memory?.extractPersonalInfo(botId, senderId, originalUserMessage, arrived ? arrived.heard : spaceName);
         
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
             console.log(`[SocialBehavior] Generating AI response for player ${senderId}...`);
