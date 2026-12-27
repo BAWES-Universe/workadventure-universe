@@ -153,6 +153,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 addBrickTitle: "为 {app} 添加 Brick",
                 addBrickSub: "选择一个可以使用 {app} 的 Brick。",
                 addBrickNone: "你的所有 Brick 都已在使用 {app}。",
+                roomBrickApps: "房间里的 Brick 在它自己的页面上添加 App。",
                 removeBrick: "停止让 {brick} 使用 {app}",
                 brickCard: "{brick} 与 {app}",
                 oneByOne: "逐个设置每个操作",

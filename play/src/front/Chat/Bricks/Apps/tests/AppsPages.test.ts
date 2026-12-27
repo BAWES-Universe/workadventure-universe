@@ -986,6 +986,47 @@ describe("the Apps pages (#2001)", () => {
             });
         });
 
+        const linkTools = (tools: unknown[]) =>
+            game.getMcpServerTools.mockResolvedValue({
+                serverId: "s1",
+                kind: "tools",
+                state: "confirmed",
+                policyRevision: 3,
+                settings: {
+                    looksUp: "rightAway",
+                    makesNew: "asksFirst",
+                    changesThings: "asksFirst",
+                    deletesOrSends: "off",
+                },
+                tools,
+                truncated: false,
+                totalSeen: null,
+            });
+
+        it("shows the choices of an App added by its link on the card, with its own screen's words", async () => {
+            linkTools([
+                action("a1", "list_songs", "List songs", "looksUp"),
+                action("a2", "create_song", "Create song", "makesNew"),
+            ]);
+            page = new AppPage({ target, props: { appId: "gmail", onBack: () => {} } });
+            await settle();
+            const card = byId("appBrickCard");
+            expect(words(card)).not.toContain("hasn't said what it can do yet");
+            // Only the kinds it has
+            expect(card?.querySelectorAll('[data-testid="appBrickCardRow"]')).toHaveLength(2);
+            for (const word of ["Right away", "Asks first", "Off"]) expect(words(card)).toContain(word);
+            expect(byId("appBrickCard-looksUp-rightAway")).not.toBeNull();
+            expect(byId("appBrickOneByOne")).not.toBeNull();
+        });
+
+        it("says an App hasn't said what it can do only while none of it has been read", async () => {
+            linkTools([]);
+            page = new AppPage({ target, props: { appId: "gmail", onBack: () => {} } });
+            await settle();
+            expect(words(byId("appBrickCard"))).toContain("hasn't said what it can do yet");
+            expect(byId("appBrickOneByOne")).toBeNull();
+        });
+
         it("titles the Brick's screen with the App and the Brick, and a heading's screen with the heading", async () => {
             page = new AppPage({ target, props: { appId: "gmail", onBack: () => {} } });
             await settle();
@@ -1085,6 +1126,23 @@ describe("the Apps pages (#2001)", () => {
             await click("appRowOpen");
             expect(words(byId("appBrickCard"))).toContain("Brick with Tavily");
             expect(byId("appBrickScreen")).toBeNull();
+        });
+
+        it("says where a room Brick gets Apps when the person has no Brick to pick", async () => {
+            game.getMyApp.mockResolvedValue(appPage({ app: tavily({ bricks: [] }), canLetUse: [] }));
+            await open();
+            expect(byId("appAddBrick")).toBeNull();
+            expect(words(byId("appRoomBricks"))).toBe("A Brick in a room gets its Apps on its own page.");
+        });
+
+        it("says in Add a Brick why a room Brick is not listed", async () => {
+            game.getMyApp.mockResolvedValue(
+                appPage({ app: tavily({ bricks: [] }), canLetUse: [{ id: "b2", name: "Scout" }] })
+            );
+            await open();
+            expect(byId("appRoomBricks")).toBeNull();
+            await click("appAddBrick");
+            expect(words(byId("appAddBrickRoom"))).toBe("A Brick in a room gets its Apps on its own page.");
         });
 
         it("says Only for you, and has no Lent to at all, for an app signed in as the person", async () => {

@@ -464,6 +464,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 addBrickTitle: "{app}にBrickを追加",
                 addBrickSub: "{app}を使えるBrickを選んでください。",
                 addBrickNone: "あなたのBrickはすべて{app}をすでに使っています。",
+                roomBrickApps: "ルームにいる Brick の App は、その Brick 自身のページで追加します。",
                 removeBrick: "{brick}が{app}を使わないようにする",
                 brickCard: "{app}を使う{brick}",
                 oneByOne: "アクションを1つずつ設定",

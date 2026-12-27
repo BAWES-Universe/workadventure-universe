@@ -491,6 +491,10 @@
                     </div>
                 {:else}
                     <p class="pg-cn pad">{text.directory.bricksUsingNone()}</p>
+                    <!-- With no Brick of their own to pick, nothing else here says where a room Brick gets the App -->
+                    {#if page.canLetUse.length === 0}
+                        <p class="pg-cn pad" data-testid="appRoomBricks">{text.directory.roomBrickApps()}</p>
+                    {/if}
                 {/each}
                 {#if page.canLetUse.length > 0}
                     <button
@@ -699,6 +703,8 @@
         {:else}
             <p class="pg-cn">{text.directory.addBrickNone({ app: app.name })}</p>
         {/each}
+        <!-- Only Bricks in no room are listed, so a room Brick is missed here -->
+        <p class="pg-cn" data-testid="appAddBrickRoom">{text.directory.roomBrickApps()}</p>
         <svelte:fragment slot="buttons">
             <PageButton tall testId="appAddBrickClose" on:click={() => (sheet = undefined)}>{text.cancel()}</PageButton>
         </svelte:fragment>
