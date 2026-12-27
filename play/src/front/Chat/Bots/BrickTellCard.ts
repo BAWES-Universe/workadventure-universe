@@ -21,6 +21,13 @@ export const STATUS_PAGE = "/admin/status";
 
 const PLACE = /^#[a-z][\w=-]{0,60}$/;
 
+const REPLY = /^#reply=([\w-]{1,54})$/;
+
+/** The request a "Write back" button answers, when it is one: it opens a box under the card instead of going anywhere. */
+export function replyRequestId(href: string): string | undefined {
+    return REPLY.exec(href)?.[1];
+}
+
 function buttonOf(value: unknown): BrickTellButton | undefined {
     if (!value || typeof value !== "object") return undefined;
     const { label, href } = value as Partial<BrickTellButton>;

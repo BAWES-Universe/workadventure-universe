@@ -1,8 +1,37 @@
 <script lang="ts">
-    import type { BrickTellCard } from "./BrickTellCard";
+    import LL from "../../../i18n/i18n-svelte";
+    import { botApiService } from "../../external-modules/bots/services/BotApiService";
+    import { replyRequestId, type BrickTellCard } from "./BrickTellCard";
 
     /** The buttons under something a Brick tells its owner. A place in Universe is followed by the chat's own link handling. */
     export let card: BrickTellCard;
+
+    $: words = $LL.chat.brick.told;
+
+    let writingTo: string | undefined;
+    let note = "";
+    let state: "writing" | "sending" | "sent" | "failed" | "tooMany" = "writing";
+
+    function write(requestId: string) {
+        writingTo = requestId;
+        state = "writing";
+    }
+
+    function send() {
+        if (!writingTo || !note.trim() || state === "sending") return;
+        state = "sending";
+        botApiService
+            .writeBackToTeam(writingTo, note.trim())
+            .then((sent) => {
+                state = sent ? "sent" : "failed";
+                if (sent) {
+                    writingTo = undefined;
+                    note = "";
+                }
+            })
+            // What was typed stays in the box, to send again
+            .catch((error: { status?: number }) => (state = error?.status === 429 ? "tooMany" : "failed"));
+    }
 </script>
 
 <div class="brick-tell-card" class:with-words={card.title || card.line} data-testid="brickTellCard">
@@ -14,16 +43,53 @@
     {/if}
     <div class="brick-tell-actions">
         {#each card.buttons as button, index (index)}
-            <a
-                class="brick-tell-button"
-                class:u-cta={index === 0}
-                class:second={index > 0}
-                href={button.href}
-                target={button.href.startsWith("#") ? undefined : "_blank"}
-                rel="noreferrer noopener">{button.label}</a
-            >
+            {@const requestId = replyRequestId(button.href)}
+            {#if !requestId}
+                <a
+                    class="brick-tell-button"
+                    class:u-cta={index === 0}
+                    class:second={index > 0}
+                    href={button.href}
+                    target={button.href.startsWith("#") ? undefined : "_blank"}
+                    rel="noreferrer noopener">{button.label}</a
+                >
+            {:else if !writingTo}
+                <button
+                    type="button"
+                    class="brick-tell-button"
+                    class:u-cta={index === 0}
+                    class:second={index > 0}
+                    on:click|stopPropagation={() => write(requestId)}>{button.label}</button
+                >
+            {/if}
         {/each}
     </div>
+    {#if writingTo}
+        <form class="brick-tell-write" on:submit|preventDefault={send}>
+            <!-- What is typed here is not a chat shortcut -->
+            <textarea
+                bind:value={note}
+                rows="3"
+                maxlength="900"
+                dir="auto"
+                aria-label={card.buttons.find((button) => replyRequestId(button.href))?.label}
+                on:keydown|stopPropagation
+                on:keyup|stopPropagation
+                on:keypress|stopPropagation
+            />
+            <div class="brick-tell-actions">
+                <button type="submit" class="brick-tell-button u-cta" disabled={state === "sending" || !note.trim()}
+                    >{words.send()}</button
+                >
+                <button type="button" class="brick-tell-button second" on:click={() => (writingTo = undefined)}
+                    >{words.cancel()}</button
+                >
+            </div>
+        </form>
+    {/if}
+    {#if state === "sent"}<span class="brick-tell-line" role="status">{words.sent()}</span>{/if}
+    {#if writingTo && state === "failed"}<span class="brick-tell-line" role="alert">{words.failed()}</span>{/if}
+    {#if writingTo && state === "tooMany"}<span class="brick-tell-line" role="alert">{words.tooMany()}</span>{/if}
 </div>
 
 <style lang="scss">
@@ -78,6 +144,29 @@
         text-decoration: none;
         color: white;
         -webkit-tap-highlight-color: transparent;
+    }
+    button.brick-tell-button {
+        border: 0;
+        cursor: pointer;
+    }
+    button.brick-tell-button:disabled {
+        opacity: 0.5;
+    }
+    .brick-tell-write {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+    .brick-tell-write textarea {
+        width: 100%;
+        box-sizing: border-box;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        background: rgba(0, 0, 0, 0.25);
+        color: white;
+        /* 16px keeps a phone from zooming into the box */
+        font-size: 16px;
+        padding: 8px;
     }
     .brick-tell-button.second {
         background: rgba(255, 255, 255, 0.1);

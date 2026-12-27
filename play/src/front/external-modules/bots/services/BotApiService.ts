@@ -1843,6 +1843,15 @@ export class BotApiService {
         });
     }
 
+    /** "Write back" under the team's answer to "Request assistance". Answers whether Orbit has it. */
+    async writeBackToTeam(requestId: string, note: string): Promise<boolean> {
+        const answer = await this.appsCall("/api/me/usage/request-assistance", {
+            method: "POST",
+            body: JSON.stringify({ about: "reply", id: requestId, note }),
+        });
+        return (answer as { sent?: unknown } | null)?.sent === true;
+    }
+
     /** The apps the person connected, with the Bricks of theirs that use each, and the Bricks they have. */
     async getMyApps(): Promise<unknown> {
         return await this.appsCall("/api/me/apps");
