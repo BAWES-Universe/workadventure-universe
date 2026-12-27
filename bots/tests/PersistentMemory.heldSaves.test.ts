@@ -291,6 +291,21 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(taken).toEqual([]);
         expect(hash.size).toBe(0);
     });
+    it('leaves a save Orbit is still not answering when the time is up for the next server', async () => {
+        const { hash, saves } = store();
+        const first = server({ away: false });
+        await first.loadMemories(BOT);
+        vi.spyOn(first.getMemoryStorage(), 'saveMemory').mockImplementation(() => new Promise<boolean>(() => undefined));
+        await annaSays(first, 'I like green tea');
+        await first.keepForNextServer(saves);
+        expect(hash.size).toBe(1);
+
+        const next = server({ away: false, holds: () => [] });
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(lines(taken.at(-1))).toEqual(['I like green tea']);
+    });
+
     it('leaves nothing of a person who was forgotten while their save was on its way', async () => {
         const { hash, saves } = store();
         const first = server({ away: false });
