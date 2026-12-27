@@ -2217,9 +2217,16 @@ export class BotApiService {
         });
     }
 
-    /** Everything one Brick did by itself for its owner, newest first (game #2002): `{ runs, next }`; `before` is the last page's `next`. */
-    async getBrickDid(brickId: string, before?: string): Promise<unknown> {
-        const query = before ? `?before=${encodeURIComponent(before)}` : "";
+    /**
+     * Everything one Brick did by itself for its owner, newest first (game #2002): `{ runs, next }`; `before` is the last page's
+     * `next`, and `itemId` keeps one goal's, task's or watch's own runs.
+     */
+    async getBrickDid(brickId: string, before?: string, itemId?: string): Promise<unknown> {
+        const asked = [
+            ...(before ? [`before=${encodeURIComponent(before)}`] : []),
+            ...(itemId ? [`item=${encodeURIComponent(itemId)}`] : []),
+        ];
+        const query = asked.length > 0 ? `?${asked.join("&")}` : "";
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/did${query}`, {});
     }
 

@@ -19,7 +19,7 @@
 import type { GoalAsk, TaskResult } from './BrickTaskRun';
 import type { StepsField } from '../ai/ToolSteps';
 import { itemReminder } from './BrickCheckDecision';
-import { appsWaitText, awayText, captionOf, restText, wakeOf, WAKE_KEY, type RunWake, type WakeCaption } from './BrickWake';
+import { appsWaitText, awayText, captionOf, checkedAgainText, restText, wakeOf, WAKE_KEY, type RunWake, type WakeCaption } from './BrickWake';
 import { hideSecrets } from './hideSecretsInChat';
 import { createHash } from 'node:crypto';
 import type { EarlierWords } from './ComputerReports';
@@ -643,8 +643,12 @@ export class BrickRunner {
                 if (!(await permit())) return;
                 await showDrafts(false);
             }
-            await this.sayAboutWake(run, !!outcome.drafts || !!outcome.asked, result.records?.complete === true);
-            await this.api.report(run.runId, { attempt: run.attempt, state: 'done', outcome: 'quiet', ...(outcome.more ? { more: true } : {}), result: (result.progress.statusLine ?? 'Nothing new').slice(0, RESULT_MAX), ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}), ...recordsOfReport(result.records) });
+            const found = !!outcome.drafts || !!outcome.asked;
+            const complete = result.records?.complete === true;
+            await this.sayAboutWake(run, found, complete);
+            // After a time the App could not be watched, the watch's history says it was looked at again
+            const line = run.wake?.away && complete && !found ? checkedAgainText(run.words) : (result.progress.statusLine ?? 'Nothing new');
+            await this.api.report(run.runId, { attempt: run.attempt, state: 'done', outcome: 'quiet', ...(outcome.more ? { more: true } : {}), result: line.slice(0, RESULT_MAX), ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}), ...recordsOfReport(result.records) });
             return;
         }
         // Something to say: nothing goes out for a run that was changed while the model worked
@@ -681,15 +685,15 @@ export class BrickRunner {
     }
 
     /**
-     * The fixed lines after a woken run: the App was away (and whether the look after found anything), and that this was the
-     * day's most. Each under the run's own transaction id, so a run handed out again says it once. A line that cannot be said
+     * The fixed lines after a woken run: the App could not be watched (and what the look after found), and that this was the
+     * day's most. A time that ended by itself, looked at in full with nothing found, is not said: it is in the watch's history. Each under the run's own transaction id, so a run handed out again says it once. A line that cannot be said
      * is left: it never holds back the run's report.
      */
     private async sayAboutWake(run: DueRun, found: boolean, complete: boolean): Promise<void> {
         const { wake, matrixUserId } = run;
         if (!wake || !matrixUserId) return;
         const lines: [string, string][] = [];
-        if (wake.away) lines.push([awayText(wake.app, wake.away, found, run.timeZone, run.words, complete), transactionIdOfAway(run.runId)]);
+        if (wake.away && (found || !complete || wake.away.signedOut)) lines.push([awayText(wake.app, wake.away, found, run.timeZone, run.words, complete, run.brickId), transactionIdOfAway(run.runId)]);
         if (wake.restsUntil && wake.maxPerDay !== null) lines.push([restText(wake.maxPerDay, wake.restsUntil, run.timeZone, run.words, run.itemId), transactionIdOfRest(run.runId)]);
         for (const [text, transactionId] of lines) {
             try {

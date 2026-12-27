@@ -15,6 +15,29 @@ import { loadMyBricks, myBricksStore } from "./MyBricksStore";
  */
 export const BRICK_CHAT_LINK = "#brick-chat=";
 
+/**
+ * "[Check the rest](#check-rest=<brick>)" under a Brick's line that it has not seen everything from a time it could not
+ * watch an App (approved 27 Dec 2026): a tap says those words to that Brick for its owner, in its chat.
+ */
+export const CHECK_REST_LINK = "#check-rest=";
+/** The only words such a tap can say (English and Arabic): a link that carries any other words sends nothing. */
+const CHECK_REST_WORDS = ["Check the rest", "افحص الباقي"];
+const checking = new Set<string>();
+
+export async function checkTheRest(brickId: string, words: string): Promise<void> {
+    if (!CHECK_REST_WORDS.includes(words) || checking.has(brickId)) return;
+    // A second tap while the first is on its way sends nothing more
+    checking.add(brickId);
+    try {
+        if (!isMine(brickId)) await loadMyBricks();
+        if (!isMine(brickId)) return;
+        const room = await openBrickChat(brickId);
+        room?.sendMessage(words);
+    } finally {
+        checking.delete(brickId);
+    }
+}
+
 /** The Brick a link points at, when it is such a link. */
 export function brickChatLinkId(href: string | null | undefined): string | undefined {
     if (!href?.startsWith(BRICK_CHAT_LINK)) return undefined;
@@ -82,6 +105,14 @@ export function brickChatLinks(node: HTMLElement): { destroy: () => void } {
             event.preventDefault();
             const itemId = href.slice(WAKE_MAX_LINK.length);
             if (/^[\w-]{1,64}$/.test(itemId)) openWakeMax(itemId);
+            return;
+        }
+        if (href?.startsWith(CHECK_REST_LINK)) {
+            // Never followed, even a broken one
+            event.preventDefault();
+            const brickId = href.slice(CHECK_REST_LINK.length);
+            if (/^[\w-]{1,64}$/.test(brickId))
+                checkTheRest(brickId, anchor?.textContent?.trim() ?? "").catch((error) => console.error(error));
             return;
         }
         if (href?.startsWith(KEY_FORM_LINK)) {

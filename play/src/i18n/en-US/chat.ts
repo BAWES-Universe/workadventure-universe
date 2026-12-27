@@ -1561,6 +1561,7 @@ const chat: BaseTranslation = {
             listSub: "Something new in one of your Apps, and {name} gets to work.",
             lastWoke: "Last woke {when}",
             turnedOff: "Turned off",
+            watching: "Watching {app}",
             also: "You could also ask for",
             add: "Add",
             tell: "Tell {name} in chat",

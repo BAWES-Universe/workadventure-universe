@@ -677,6 +677,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             listSub: "شيء جديد في أحد تطبيقاتك (Apps)، فيبدأ {name} العمل.",
             lastWoke: "آخر تنبيه {when}",
             turnedOff: "متوقف",
+            watching: "يراقب {app}",
             also: "يمكنك أيضاً أن تطلب",
             add: "إضافة",
             tell: "أخبر {name} في المحادثة",

@@ -10,6 +10,7 @@ const game = vi.hoisted(() => ({
     getBrickWake: vi.fn<(brickId: string) => Promise<unknown>>(),
     setBrickWakeMax: vi.fn<(brickId: string, itemId: string, max: number) => Promise<unknown>>(),
     getBrickItems: vi.fn<(brickId: string) => Promise<unknown>>(),
+    getBrickDid: vi.fn<(brickId: string, before?: string, itemId?: string) => Promise<unknown>>(),
     tapBrickItem: vi.fn<(brickId: string, itemId: string, action: string) => Promise<unknown>>(),
     open: vi.fn<(brickId: string) => Promise<unknown>>(),
     send: vi.fn<(words: string) => void>(),
@@ -23,6 +24,7 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         getBrickWake: game.getBrickWake,
         setBrickWakeMax: game.setBrickWakeMax,
         getBrickItems: game.getBrickItems,
+        getBrickDid: game.getBrickDid,
         getAllBrickItems: () => Promise.resolve({ items: [] }),
         onIdentityChange: () => undefined,
         tapBrickItem: game.tapBrickItem,
@@ -185,6 +187,33 @@ describe("the page and the row", () => {
         (all("wakeSwitch")[1] as HTMLInputElement).click();
         await settle();
         expect(game.tapBrickItem).toHaveBeenCalledWith(BOT, "w2", "resume");
+    });
+
+    it("opens a watch's own history from its row: what came of each look, then when", async () => {
+        game.getBrickItems.mockResolvedValue({ items: [watch("w1", "on")] });
+        game.getBrickDid.mockResolvedValue({
+            runs: [
+                {
+                    runId: "r1",
+                    itemId: "w1",
+                    words: "Draft a reply to a customer",
+                    kind: "watch",
+                    dueAt: new Date().toISOString(),
+                    finishedAt: new Date().toISOString(),
+                    state: "done",
+                    outcome: "quiet",
+                    result: "Checked again, nothing new",
+                },
+            ],
+            next: null,
+        });
+        await openPage();
+        await press("wakeOpen");
+        expect(game.getBrickDid).toHaveBeenCalledWith(BOT, undefined, "w1");
+        expect(text()).toContain("Refund emails");
+        expect(text(all("brickDidWatching")[0])).toBe("Watching Shop Inbox");
+        expect(text(all("brickDidRun")[0])).toMatch(/^Checked again, nothing new ?Today, /);
+        expect(all("wakeRow")).toHaveLength(0);
     });
 
     it("shows the switch as it really is when the change is refused", async () => {
