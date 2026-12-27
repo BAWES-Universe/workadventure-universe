@@ -12,6 +12,7 @@
     import { selectedChatMessageToEdit } from "../../Stores/ChatStore";
     import { ProximityChatMessage } from "../../Connection/Proximity/ProximityChatRoom";
     import LinkPreview from "../../LinkPreview/LinkPreview.svelte";
+    import { botIdFromChatId } from "../../Bots/BotChatStatus";
     import ReplyCards from "../../Bots/ReplyCards/ReplyCards.svelte";
     import { firstLinkIsInACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
@@ -127,6 +128,8 @@
         messageId: id,
         sentAt: date ?? undefined,
         brickDirect: message.brickDirect === true,
+        // Nearby chat knows a Brick by its user in the space, a Matrix chat by its id
+        brick: message.brickDirect === true || sender?.isBot === true || botIdFromChatId(sender?.chatId) !== undefined,
         chatId: sender?.chatId,
         uuid: sender?.uuid,
         nearby: message instanceof ProximityChatMessage,
