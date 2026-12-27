@@ -245,3 +245,8 @@ export { default as IconPackage } from "~icons/tabler/package";
 export { default as IconCloud } from "~icons/tabler/cloud";
 export { default as IconFolderFilled } from "~icons/tabler/folder-filled";
 export { default as IconUpload } from "~icons/tabler/upload";
+export { default as IconApple } from "~icons/tabler/apple";
+export { default as IconBallFootball } from "~icons/tabler/ball-football";
+export { default as IconBulb } from "~icons/tabler/bulb";
+export { default as IconCat } from "~icons/tabler/cat";
+export { default as IconPlane } from "~icons/tabler/plane";
