@@ -140,7 +140,8 @@ export function appsWaitText(apps: string[], resumesAt: string, timeZone: string
     // The allowance is a calendar month's and `resumesAt` is where the next one starts
     const month = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', month: 'long' }).format(new Date(new Date(resumesAt).getTime() - 1));
     const day = new Intl.DateTimeFormat(locale, { timeZone: zoneOf(timeZone), day: 'numeric', month: 'long' }).format(new Date(resumesAt));
-    if (arabic) return `استخدامك للتطبيقات لشهر ${month} قد نفد. لا يمكنني متابعة ${apps.join(' و')} حتى ${day}، إلا إذا حصلت على المزيد. يمكنك الدردشة معي.`;
+    if (arabic) return `استخدامك للتطبيقات لشهر ${month} قد نفد\n\nلا يمكنني متابعة ${apps.join(' و')} حتى ${day}، إلا إذا حصلت على المزيد. يمكنك الدردشة معي.`;
     const names = apps.length > 1 ? `${apps.slice(0, -1).join(', ')} and ${apps[apps.length - 1]}` : apps[0];
-    return `Your App use for ${month} is used up. I can't watch ${names} until ${day}, unless you get more. You can still chat with me.`;
+    // The first paragraph is the card's title
+    return `Your App use for ${month} is used up\n\nI can't watch ${names} until ${day}, unless you get more. You can still chat with me.`;
 }
