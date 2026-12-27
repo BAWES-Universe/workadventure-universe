@@ -23,6 +23,8 @@ const game = vi.hoisted(() => ({
 }));
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
+// The real one opens the Bricks page, which needs the whole game
+vi.mock("../OpenUsage", () => ({ openUsagePage: vi.fn() }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
 // "Ask for more" on the card goes through the Usage store, which only needs to know someone is signed in

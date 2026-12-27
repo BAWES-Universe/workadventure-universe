@@ -11,10 +11,13 @@ const game = vi.hoisted(() => ({
     askForMoreUsage: vi.fn<(category?: string) => Promise<unknown>>(),
     onIdentityChange: () => () => undefined,
     warn: vi.fn<(message: string) => void>(),
+    openUsage: vi.fn<() => void>(),
 }));
 // The tests run Svelte's server build, where onMount does nothing; the pieces read the computer on mount.
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
+// The real one opens the Bricks page, which needs the whole game
+vi.mock("../OpenUsage", () => ({ openUsagePage: game.openUsage }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
 // "Ask for more" on the card goes through the Usage store, which only needs to know someone is signed in
@@ -236,6 +239,10 @@ describe("a Brick's computer on screen (#2000)", () => {
         const working = new BrickComputerBar({ target, props: { brick } });
         await settle();
         expect(byId("brickComputerWhoseTime")?.textContent).toBe("Uses your computer time");
+        // The line is its own button, outside the one that opens the jobs, and it opens Usage
+        expect(byId("brickComputerBarOpen")?.contains(byId("brickComputerWhoseTime"))).toBe(false);
+        byId("brickComputerWhoseTime")?.click();
+        expect(game.openUsage).toHaveBeenCalledTimes(1);
         working.$destroy();
 
         // A wait for their sign-in is not counted; having the screen is

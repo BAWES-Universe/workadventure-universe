@@ -151,7 +151,7 @@ describe("the Usage page (#1999)", () => {
         await open();
         expect(text()).toContain("Over half left this month");
         expect(text()).toContain("Starts again on 1 Dec");
-        expect(text()).toContain("Only used when a Brick needs its computer for a job.");
+        expect(text()).toContain("Used while a Brick works on its computer, and while you use its screen yourself.");
         expect(text()).toContain("1.4 GB");
         expect(text()).toContain("No limit for now");
         expect(byId("usageAskForMore")).toBeNull();

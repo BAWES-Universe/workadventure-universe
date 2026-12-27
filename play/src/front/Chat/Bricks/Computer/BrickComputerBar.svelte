@@ -8,6 +8,7 @@
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { isRested } from "../../Bots/BotComputerLine";
     import { longDay } from "../Brick";
+    import { openUsagePage } from "../OpenUsage";
     import { askMyUsageForMore } from "../UsageStore";
     import {
         brickComputerJobAction,
@@ -171,23 +172,34 @@
         <div class="cb" data-testid="brickComputerBar">
             <div class="cb-hd">
                 <span class="cb-ic"><IconDeviceDesktop font-size="20" /></span>
-                <button
-                    type="button"
-                    class="cb-tx"
-                    aria-label={$LL.chat.brick.computer.jobsOpen({ name: brick.name })}
-                    data-testid="brickComputerBarOpen"
-                    on:click={() => openComputerJobs(brick)}
-                    ><span class="cb-h"
-                        >{$LL.chat.brick.computer.machine({ name: brick.name })}<IconChevronRight
-                            class="cb-cv"
-                            font-size="15"
-                        /></span
-                    ><span class="cb-l">{fullLine}</span
-                    >{#if state === "waking" || state === "working" || (state === "waiting" && personHasScreen(view))}<span
+                <div class="cb-col">
+                    <button
+                        type="button"
+                        class="cb-tx"
+                        aria-label={$LL.chat.brick.computer.jobsOpen({ name: brick.name })}
+                        data-testid="brickComputerBarOpen"
+                        on:click={() => openComputerJobs(brick)}
+                        ><span class="cb-h"
+                            >{$LL.chat.brick.computer.machine({ name: brick.name })}<IconChevronRight
+                                class="cb-cv"
+                                font-size="15"
+                            /></span
+                        ><span class="cb-l">{fullLine}</span></button
+                    >
+                    <!-- Its own row, as a link: a tap opens Usage, which says what counts -->
+                    {#if state === "waking" || state === "working" || (state === "waiting" && personHasScreen(view))}
+                        <button
+                            type="button"
                             class="cb-l cb-whose"
-                            data-testid="brickComputerWhoseTime">{$LL.chat.brick.computer.usesYourTime()}</span
-                        >{/if}</button
-                >
+                            data-testid="brickComputerWhoseTime"
+                            on:click={() => openUsagePage()}
+                            ><span class="cb-u">{$LL.chat.brick.computer.usesYourTime()}</span><IconChevronRight
+                                class="cb-cv"
+                                font-size="13"
+                            /></button
+                        >
+                    {/if}
+                </div>
                 {#if state === "working"}
                     <span class="cb-live" data-testid="brickComputerLive"
                         ><i aria-hidden="true" />{$LL.chat.brick.computer.live()}</span
@@ -315,6 +327,14 @@
         background: rgba(134, 41, 252, 0.22);
         color: #c4b5fd;
     }
+    /* The bar's words, and under them the link to Usage */
+    .cb-col {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        align-items: stretch;
+        min-width: 0;
+    }
     .cb-tx {
         display: flex;
         flex: 1;
@@ -381,7 +401,25 @@
         background: #fbbf24;
     }
     .cb-whose {
-        margin-top: 3px;
+        display: flex;
+        align-self: flex-start;
+        align-items: center;
+        gap: 1px;
+        min-height: 24px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        font-family: inherit;
+        color: rgba(244, 242, 250, 0.82);
+        cursor: pointer;
+    }
+    .cb-u {
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+    :global([dir="rtl"]) .cb-whose :global(.cb-cv) {
+        transform: scaleX(-1);
     }
     /* Under "Ask for more", the right-hand button (the left-hand one in a right-to-left page) */
     .cb-back {
