@@ -63,6 +63,12 @@ describe("reading Orbit's answers about apps (#2001)", () => {
         });
     });
 
+    it("keeps an app's logo only when it is Orbit's own logo route", () => {
+        expect(parseMyApp(app({ logo: "/api/me/apps/logo/github" }))?.logo).toBe("/api/me/apps/logo/github");
+        expect(parseMyApp(app({ logo: "https://logos.example.com/g.png" }))?.logo).toBeNull();
+        expect(parseMyApp(app())?.logo).toBeNull();
+    });
+
     it("does not read an app that is not one, or a list with one row it cannot read", () => {
         expect(parseMyApp(null)).toBeUndefined();
         expect(parseMyApp({ ...app(), id: "" })).toBeUndefined();

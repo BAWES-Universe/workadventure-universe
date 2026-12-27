@@ -35,6 +35,8 @@ export interface ConversationMessage {
     heard?: Heard;
     /** A reply of the bot made from a file review's notes (the person's own file material): a later reply that reads this line is made from them too, and is held back from a room someone joined. */
     fromReview?: boolean;
+    /** The chat event of something the bot posted on its own: a run tried again, also after a restart, keeps it once. */
+    eventId?: string;
 }
 
 export interface EmotionalWound {
@@ -502,6 +504,23 @@ export class ConversationMemory {
         if (sender === 'person' && learn) {
             this.extractPersonalInfo(botId, playerId, withoutFileNotes(message), heard, now);
         }
+    }
+
+    /**
+     * Something the bot posted on its own in a person's direct chat (a reminder, a goal's news), kept in the conversation so
+     * their answer to it is read against it. It is not a talk with them: nothing about how often or how lately they met
+     * changes, and nothing is learned about them from it. `at`: when it was posted. A chat event already there is not added again.
+     */
+    addOwnPost(botId: string, playerId: number, message: string, spaceName: string, at: number, eventId: string): void {
+        const memory = this.getOrCreateMemory(botId, playerId);
+        if (memory.conversationHistory.some((line) => line.eventId === eventId)) return;
+        const heard = this.heardIn(botId, playerId, spaceName, 'bot');
+        memory.conversationHistory.push({ message: this.hiddenBotMessage(message), sender: 'bot', timestamp: at, spaceName, eventId, ...(heard ? { heard } : {}) });
+        const keep = this.historyLimit(botId);
+        while (memory.conversationHistory.length > keep) {
+            memory.conversationHistory.shift();
+        }
+        memory.lastUpdated = Date.now();
     }
 
     /**

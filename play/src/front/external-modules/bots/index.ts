@@ -462,7 +462,7 @@ function injectBotEditorTool(sidebar: HTMLElement, options: ExtensionModuleOptio
     button.className = "peer p-3 aspect-square w-12 rounded hover:bg-white/10";
     button.id = "BotEditor";
     button.type = "button";
-    button.title = "Bot Editor";
+    button.title = "Brick Editor";
 
     // Create robot icon SVG
     const iconSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -556,7 +556,7 @@ function injectBotEditorTool(sidebar: HTMLElement, options: ExtensionModuleOptio
     const tooltip = document.createElement("div");
     tooltip.className =
         "bg-contrast/90 backdrop-blur-xl text-white tooltip absolute text-nowrap p-2 invisible opacity-0 transition-all peer-hover:visible peer-hover:opacity-100 rounded top-1/2 -translate-y-1/2 right-[130%]";
-    tooltip.textContent = "Bot Editor";
+    tooltip.textContent = "Brick Editor";
 
     toolButton.appendChild(button);
     toolButton.appendChild(tooltip);
@@ -1151,7 +1151,7 @@ function registerSummonButtonsForBots() {
 
 /** Tell the player why a Summon did not happen, in a short line. Every failure goes through here. */
 function showSummonFailure(failure: SummonFailure, botName: string | undefined, reason?: string): void {
-    const name = botName || "The bot";
+    const name = botName || "The Brick";
     // The owner's limits come in the bot server's own words (the owner's line when one is set); without them, plain ones
     const text =
         reason ||

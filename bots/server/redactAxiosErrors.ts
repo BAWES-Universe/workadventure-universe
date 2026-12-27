@@ -6,7 +6,8 @@
  * and Sentry Logs whenever Orbit or an MCP server failed.
  *
  * This interceptor runs once, before any caller sees the error, and keeps only what is useful for debugging: the
- * method, the address without secret query values, the status and the answer. Callers still get the same AxiosError
+ * method, the address without secret query values, the status and the answer's own short reason. The rest of the answer
+ * can quote what was sent, or be somebody's memories, so it is not logged. Callers still get the same AxiosError
  * (`axios.isAxiosError`, `error.response.status` and `error.response.data` are unchanged).
  */
 
@@ -44,6 +45,13 @@ export function redactUrl(url: string): string {
     return changed ? `${withoutLogin.slice(0, queryStart)}?${params.toString()}` : withoutLogin;
 }
 
+/** The short reason an answer gives for refusing, never the whole answer. */
+export function reasonOf(data: unknown): string {
+    const { error, message } = (typeof data === 'object' && data !== null ? data : {}) as Record<string, unknown>;
+    const reason = typeof error === 'string' ? error : typeof message === 'string' ? message : '';
+    return reason.slice(0, 200) || 'no reason given';
+}
+
 /** Hide a property from logging (`util.inspect`, `JSON.stringify`) while leaving it readable for code. */
 function hide(target: object, property: string): void {
     if (!Object.prototype.hasOwnProperty.call(target, property)) return;
@@ -76,6 +84,9 @@ export function redactAxiosError(error: unknown): unknown {
     if (axiosError.response) {
         hide(axiosError.response, 'request');
         hide(axiosError.response, 'config');
+        const answer = axiosError.response as unknown as Record<string, unknown>;
+        answer.reason = reasonOf(answer.data);
+        hide(axiosError.response, 'data');
     }
     return error;
 }
