@@ -190,21 +190,30 @@ export class ChatAccounts {
         );
     }
 
-    /** What they sent, room by room, for "Download my data". Only what they wrote themselves. */
+    /**
+     * What they sent, room by room, for "Download my data". Only what they wrote themselves. `partial`: an account that may
+     * be theirs is left out, so whoever makes their file has to say it is not all there.
+     */
     async messages(
         person: ChatPerson,
         cursor?: MessageCursor
-    ): Promise<{ chats: { id: string; name: string; messages: SentMessage[] }[]; next?: MessageCursor }> {
-        const senders = (await this.accountsOf(person)).accounts.map((account) => account.name);
+    ): Promise<{
+        chats: { id: string; name: string; messages: SentMessage[] }[];
+        next?: MessageCursor;
+        partial?: true;
+    }> {
+        const { accounts, byAddressOnly } = await this.accountsOf(person);
+        const senders = accounts.map((account) => account.name);
+        const partial: { partial?: true } = byAddressOnly ? { partial: true } : {};
         const chats: { id: string; name: string; messages: SentMessage[] }[] = [];
-        if (senders.length === 0) return { chats };
+        if (senders.length === 0) return { chats, ...partial };
         const filter = encode(JSON.stringify({ senders, types: SENT_TYPES }));
         const rooms = (await this.rooms()).sort((a, b) => (a.id < b.id ? -1 : 1));
         let count = 0;
         let looked = 0;
         for (const room of rooms) {
             if (cursor && room.id < cursor.room) continue;
-            if (looked++ >= ROOMS_PER_PAGE) return { chats, next: { room: room.id } };
+            if (looked++ >= ROOMS_PER_PAGE) return { chats, next: { room: room.id }, ...partial };
             let from = room.id === cursor?.room ? cursor.from : undefined;
             const messages: SentMessage[] = [];
             const close = () => {
@@ -213,7 +222,7 @@ export class ChatAccounts {
             for (;;) {
                 if (count >= MESSAGES_PER_PAGE) {
                     close();
-                    return { chats, next: { room: room.id, ...(from ? { from } : {}) } };
+                    return { chats, next: { room: room.id, ...(from ? { from } : {}) }, ...partial };
                 }
                 const page = await this.expect(
                     "get",
@@ -232,13 +241,14 @@ export class ChatAccounts {
             }
             close();
         }
-        return { chats };
+        return { chats, ...partial };
     }
 
-    /** The files they uploaded to chats. */
-    async files(person: ChatPerson): Promise<SentFile[]> {
+    /** The files they uploaded to chats. `partial` as for their messages. */
+    async files(person: ChatPerson): Promise<{ files: SentFile[]; partial?: true }> {
         const files: SentFile[] = [];
-        for (const account of (await this.accountsOf(person)).accounts) {
+        const { accounts, byAddressOnly } = await this.accountsOf(person);
+        for (const account of accounts) {
             let from: unknown = 0;
             while (from !== undefined) {
                 const page: Record<string, unknown> = await this.expect(
@@ -255,7 +265,7 @@ export class ChatAccounts {
                 from = page.next_token;
             }
         }
-        return files;
+        return { files, ...(byAddressOnly ? { partial: true } : {}) };
     }
 
     /** Whether this file is one they uploaded: the only kind handed out. */

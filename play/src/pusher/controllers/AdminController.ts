@@ -449,6 +449,7 @@ export class AdminController extends BaseHttpController {
      *     description: The chat side of "Download my data" and of deleting an account. "lock" and "unlock" answer "done".
      *       "keep" and "erase" take a while and answer "working" until asked again after they finish. "messages" (paged by
      *       "cursor") and "files" answer what the person sent; POST /chat-account/file {id} answers one file's bytes.
+     *       "messages" and "files" say "partial": true where an account that may be theirs was left out of the answer.
      *       "provider" names the sign-in service "subject" is from, by the chat server's own name for it: needed where that
      *       server offers more than one.
      *     tags:
@@ -498,7 +499,7 @@ export class AdminController extends BaseHttpController {
                 } else if (action === "messages") {
                     res.json({ state: "done", ...(await accounts.messages(person, cursor)) });
                 } else if (action === "files") {
-                    res.json({ state: "done", files: await accounts.files(person) });
+                    res.json({ state: "done", ...(await accounts.files(person)) });
                 } else {
                     // A later erasure of the same sign-in has its own moment, so it is another job
                     const state = await this.chatAccountJobs.ask(

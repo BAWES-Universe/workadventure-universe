@@ -145,7 +145,7 @@ describe("the chat side of deleting an account", () => {
 
     it("closes only the account under their own sign-in service when another gives the same subject", async () => {
         const { chat, did } = chatServer(sameSubject(), ["oidc-a", "oidc-b"]);
-        expect((await chat.files({ ...numbered, provider: "oidc-a" })).length).toBe(1);
+        expect((await chat.files({ ...numbered, provider: "oidc-a" })).files.length).toBe(1);
         await chat.remove({ ...numbered, provider: "oidc-a" }, true);
         expect(did("deactivate").map((c) => decodeURIComponent(c.path))).toEqual([
             "_synapse/admin/v1/deactivate/@sam:chat",
@@ -482,9 +482,28 @@ describe("the chat part of Download my data", () => {
         expect((await chat.messages(person, first.next)).next).toBeUndefined();
     });
 
+    it("says it is not all there when an account that may be theirs is left out", async () => {
+        // The address lookup answers with the first account carrying it: here the old one
+        const { chat, rooms, calls } = chatServer({
+            "@old:chat": { ...me(), external_ids: [], threepids: [{ medium: "email", address: "sam@corp.com" }] },
+            "@sam:chat": me(),
+        });
+        rooms["!a:chat"] = {
+            members: ["@kim:chat"],
+            events: [{ type: "m.room.message", content: { body: "hello" } }],
+        };
+        const messages = await chat.messages(person);
+        expect(messages.partial).toBe(true);
+        expect(messages.chats).toHaveLength(1);
+        const files = await chat.files(person);
+        expect(files.partial).toBe(true);
+        expect(files.files).toHaveLength(1);
+        expect(calls.some((c) => decodeURIComponent(c.path).includes("users/@old:chat/"))).toBe(false);
+    });
+
     it("hands out only files they uploaded", async () => {
         const { chat } = chatServer({ "@sam:chat": me() });
-        expect(await chat.files(person)).toEqual([{ id: "mine", name: "cat.png", size: 3 }]);
+        expect(await chat.files(person)).toEqual({ files: [{ id: "mine", name: "cat.png", size: 3 }] });
         expect(await chat.uploaded(person, "mine")).toBe(true);
         expect(await chat.uploaded(person, "theirs")).toBe(false);
         expect(await chat.uploaded(person, "gone")).toBe(false);
