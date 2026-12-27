@@ -1746,6 +1746,19 @@ export class BotApiService {
     }
 
     /**
+     * "Request assistance" about one bill (item 6): the Universe team gets that bill, its date and what the person wrote, and
+     * nothing else. Orbit's call ships with the button. Throws when Orbit refuses or can't be reached.
+     */
+    async requestAssistanceAboutBill(bill: { grantKey: string } | { lotId: string }, note?: string): Promise<unknown> {
+        const response = await this.fetch("/api/me/usage/request-assistance", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ about: "bill", ...bill, ...(note ? { note } : {}) }),
+        });
+        return response.json();
+    }
+
+    /**
      * "Ask for more" on the Usage page, when Instant Apps credit or computer time is used up (the category says which;
      * Orbit reads none as the computer's). Only a request to the Universe team: no debt. Throws when Orbit refuses or
      * can't be reached.

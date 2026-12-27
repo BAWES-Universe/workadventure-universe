@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { billContent, type BillToSay } from "./BillLine";
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
@@ -229,6 +230,9 @@ export interface MatrixDmApprovals {
 export interface MatrixDmBridgeDeps {
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
     getBotConfig(botId: string, fresh?: boolean): Promise<BotConfiguration | null>;
+    /** A bill the Brick's owner has not been told (null for anyone else), and saying that it was. */
+    takeBill?(botId: string, userUuid: string): Promise<BillToSay | null>;
+    billSaid?(botId: string, userUuid: string, bill: BillToSay): Promise<void>;
     checkAccess(botId: string, chatId: string): Promise<DmAccessResult>;
     /**
      * Whether this person really has this App connected for this Brick (game #2001), asked before the Brick carries on as if they had.
@@ -1691,6 +1695,24 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
     }
 
+    /**
+     * The bill line (item 6): only into the person's own direct chat with their own Brick, with nobody else there. Nothing here ever
+     * holds a reply back or fails it.
+     */
+    private async sayBill(botId: string, botUserId: string, roomId: string, person: DmPerson): Promise<void> {
+        const { takeBill, billSaid } = this.deps;
+        if (!takeBill || !billSaid || person.isGuest || this.saysNothing(botId)) return;
+        try {
+            if ((await this.isOnlyTheTwoOf(botId, person.matrixUserId, roomId)) !== true) return;
+            const bill = await takeBill(botId, person.uuid);
+            if (!bill || this.saysNothing(botId) || !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return;
+            await this.say(botId, () => this.client.sendMessage(botUserId, roomId, billContent(bill)));
+            await billSaid(botId, person.uuid, bill);
+        } catch (error) {
+            console.warn(`[MatrixDmBridge] Could not say a bill from bot ${botId}:`, error instanceof Error ? error.message : error);
+        }
+    }
+
     /** Whether this room is the direct chat of the bot and this person, which is still only theirs (read from the chat, never taken from the tap). */
     async isDirectRoomOf(botId: string, roomId: string, matrixUserId: string): Promise<boolean> {
         return (await this.directRoomOf(botId, matrixUserId).catch(() => null)) === roomId;
@@ -2944,6 +2966,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 throw error;
             }
             paidBegun = true;
+            // Said once, before the answer, and then the Brick carries on with what was asked
+            await this.sayBill(botId, botUserId, event.room_id, person);
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
                 ...(event.event_id ? { eventId: event.event_id } : {}),

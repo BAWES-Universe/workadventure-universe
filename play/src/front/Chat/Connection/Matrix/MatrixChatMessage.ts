@@ -29,7 +29,8 @@ import {
 } from "../../Bricks/Brick";
 import { readBrickReports, type BrickReport } from "../../Bricks/BrickReport";
 import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
-import { LL } from "../../../../i18n/i18n-svelte";
+import { LL, locale } from "../../../../i18n/i18n-svelte";
+import { billDay, readBill } from "../../Bricks/Bill";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
@@ -733,6 +734,12 @@ export class MatrixChatMessage implements ChatMessage {
         // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
         if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
         const original = this.event.getOriginalContent();
+        // A Brick's bill line is drawn in the person's language from its fields, not from the English fallback
+        const bill = this.type === "text" ? readBill(this.event.getSender(), original) : undefined;
+        if (bill) {
+            const usage = get(LL).chat.brick.usage;
+            return { ...content, body: usage.billLine({ day: billDay(bill.until, get(locale)), price: bill.price }) };
+        }
         const forwarded = readForwarded(original);
         if (!forwarded) return content;
         // The plain words an app that does not know the field shows must be the same words the field says: another app can write a field that says

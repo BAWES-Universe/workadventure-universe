@@ -4,6 +4,7 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
+import { parseBillToSay, type BillToSay } from "../matrix/BillLine";
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
 import { reasonOf } from './redactAxiosErrors';
@@ -2975,6 +2976,39 @@ export class AdminApiService {
             console.warn(`[AdminApiService] Reply limit check failed, letting the reply through: ${msg}`);
             return { allowed: true };
         }
+    }
+
+    /**
+     * A bill this Brick's owner has not been told about yet, taken for this server alone (Orbit answers nothing for anyone but the
+     * owner). Null when there is none, or Orbit can't say: a reply never waits on it for long.
+     */
+    async takeBill(botId: string, userId: string): Promise<BillToSay | null> {
+        const botServiceToken = process.env.BOT_SERVICE_TOKEN;
+        if (!this.isConfigured() || !botServiceToken) return null;
+        try {
+            const response = await axios.post(
+                `${this.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/bill`,
+                { userId },
+                { headers: { Authorization: `Bearer ${botServiceToken}` }, timeout: 3000 }
+            );
+            return parseBillToSay((response.data as { bill?: unknown } | undefined)?.bill) ?? null;
+        } catch (error) {
+            // An Orbit from before bills has no such address
+            if (axios.isAxiosError(error) && error.response?.status === 404) return null;
+            console.warn(`[AdminApiService] Could not ask for a bill: ${(error as Error)?.message ?? "Unknown error"}`);
+            return null;
+        }
+    }
+
+    /** The bill line reached the chat, so it is never said again. A lost answer here only means it may be said once more. */
+    async billSaid(botId: string, userId: string, bill: BillToSay): Promise<void> {
+        const botServiceToken = process.env.BOT_SERVICE_TOKEN;
+        if (!this.isConfigured() || !botServiceToken) return;
+        await axios.put(
+            `${this.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/bill`,
+            { userId, billKey: bill.billKey, priceCents: bill.priceCents },
+            { headers: { Authorization: `Bearer ${botServiceToken}` }, timeout: 5000 }
+        );
     }
 
     /**
