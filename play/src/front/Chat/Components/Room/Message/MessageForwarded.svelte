@@ -15,8 +15,8 @@
     export let part: "label" | "body";
 
     function textOf(body: string, emojis: Record<string, EmojiOrigin> = {}): Readable<ChatMessageContent> {
-        // Forwarded words travel without pictures: a universe's own emoji is drawn where it is that universe's, else
-        // it reads as its name
+        // A universe's own emoji is drawn from that universe's list where it is that universe's, else from the copy the
+        // forward carries, else it reads as its name
         return readable({
             body,
             url: undefined,

@@ -343,6 +343,8 @@ export interface ChatMessageReaction {
     users: MapStore<string, ChatUser & { emoji?: EmojiOrigin }>;
     /** Nearby: a name in the key means the emoji of the universe the person is in. */
     universeEmoji?: boolean;
+    /** Holds a copy of a picture that came with a reaction, while it is shown. */
+    holdPicture?: (mxc: string) => { url: Promise<string | undefined>; release: () => void };
     react: () => void;
     reacted: Readable<boolean>;
 }
@@ -389,8 +391,9 @@ export type ChatMessageContent = {
     forwarded?: {
         note: string;
         words: string;
-        wordsEmojis?: Record<string, EmojiOrigin>;
-        noteEmojis?: Record<string, EmojiOrigin>;
+        /** `url`: the picture from the copy the forward carries, once fetched. */
+        wordsEmojis?: Record<string, EmojiOrigin & { url?: string }>;
+        noteEmojis?: Record<string, EmojiOrigin & { url?: string }>;
     };
     /**
      * The plain words of a text that is shown from its HTML form (a reply, whose `body` is the HTML): what Forward sends on, so

@@ -306,3 +306,19 @@ describe("the plain words of a reply", () => {
         ).toBeUndefined();
     });
 });
+
+describe("the pictures a forward carries", () => {
+    it("are fetched while it is shown, for its words and its note", async () => {
+        const emoji = { id: "p", universeId: "there", mxc: "mxc://matrix.test/party" };
+        const field = { ...FIELD, wordsEmojis: { party: emoji }, noteEmojis: { party: emoji } };
+        const body = `Forwarded:\n> ${field.words}\n\n${field.note}`;
+        const message = make({ msgtype: "m.text", body, "universe.forwarded": field });
+        const stop = message.content.subscribe(() => {});
+        await Promise.resolve();
+        await Promise.resolve();
+        const url = "blob:https://play.test/image";
+        expect(get(message.content).forwarded?.wordsEmojis?.party.url).toBe(url);
+        expect(get(message.content).forwarded?.noteEmojis?.party.url).toBe(url);
+        stop();
+    });
+});

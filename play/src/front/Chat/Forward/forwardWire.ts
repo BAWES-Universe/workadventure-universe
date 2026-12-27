@@ -172,8 +172,10 @@ function readOrigins(value: unknown): Record<string, EmojiOrigin> | undefined {
     const origins: [string, EmojiOrigin][] = [];
     for (const [name, origin] of Object.entries(value).slice(0, MAX_EMOJIS_PER_MESSAGE)) {
         if (!origin || typeof origin !== "object") continue;
-        const { id, universeId } = origin as Record<string, unknown>;
-        if (typeof id === "string" && typeof universeId === "string") origins.push([name, { id, universeId }]);
+        const { id, universeId, mxc } = origin as Record<string, unknown>;
+        if (typeof id !== "string" || typeof universeId !== "string") continue;
+        const picture = typeof mxc === "string" && mxc.startsWith("mxc://") ? { mxc } : {};
+        origins.push([name, { id, universeId, ...picture }]);
     }
     return origins.length > 0 ? Object.fromEntries(origins) : undefined;
 }

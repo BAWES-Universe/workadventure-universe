@@ -1,8 +1,8 @@
 <script lang="ts">
-    import { createEventDispatcher } from "svelte";
+    import { createEventDispatcher, onDestroy } from "svelte";
     import type { ChatMessageReaction } from "../../Connection/ChatConnection";
     import LL from "../../../../i18n/i18n-svelte";
-    import { customEmojiName } from "../../../../common/CustomEmoji";
+    import { customEmojiName, sharedEmoji } from "../../../../common/CustomEmoji";
     import { emojiIsFromHere, universeEmojis } from "../../../Components/EmojiPicker/customEmoji";
     import EmojiGlyph from "../../../Components/EmojiPicker/EmojiGlyph.svelte";
     import { LONG_PRESS_MS } from "./MessageActions/messageGestures";
@@ -19,6 +19,31 @@
         !reaction.universeEmoji &&
         customEmojiName(key) !== undefined &&
         Array.from($users.values()).some((user) => !emojiIsFromHere(user.emoji, $universeEmojis));
+
+    // From another universe it is drawn from the copy the reaction carries, when everyone on it meant the same one.
+    // One of this universe that is gone reads as its name, copy or not.
+    $: meant = elsewhere ? sharedEmoji(Array.from($users.values(), (user) => user.emoji)) : undefined;
+    $: holdCopy(meant && meant.universeId !== $universeEmojis?.universeId ? meant.mxc : undefined);
+
+    let copy: string | undefined;
+    let heldMxc: string | undefined;
+    let release: (() => void) | undefined;
+
+    function holdCopy(mxc: string | undefined) {
+        if (mxc === heldMxc) return;
+        release?.();
+        heldMxc = mxc;
+        copy = undefined;
+        const hold = mxc ? reaction.holdPicture?.(mxc) : undefined;
+        release = hold?.release;
+        hold?.url
+            .then((url) => {
+                if (heldMxc === mxc) copy = url;
+            })
+            .catch((error) => console.warn(error));
+    }
+
+    onDestroy(() => release?.());
 
     $: names = Array.from($users.values())
         .map((user) => user.username)
@@ -74,7 +99,9 @@
         aria-pressed={$reacted}
         data-testid={`${key}_reactionButton`}
     >
-        <span class="emoji"><EmojiGlyph value={key} asName={elsewhere} /></span>
+        <span class="emoji">
+            <EmojiGlyph value={key} asName={elsewhere} src={copy} on:error={() => (copy = undefined)} />
+        </span>
         <span class="count">{$users.size}</span>
     </button>
 {/if}

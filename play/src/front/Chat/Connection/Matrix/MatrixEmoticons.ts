@@ -8,7 +8,7 @@ import {
     universeEmojisByName,
 } from "../../../Components/EmojiPicker/customEmoji";
 import type { CustomEmoji } from "../../../Components/EmojiPicker/customEmoji";
-import { findEmojiNames, MAX_EMOJIS_PER_MESSAGE } from "../../../../common/CustomEmoji";
+import { customEmojiName, findEmojiNames, MAX_EMOJIS_PER_MESSAGE } from "../../../../common/CustomEmoji";
 import type { EmojiOrigin } from "../../../../common/CustomEmoji";
 import type { ForwardedEmojis, ForwardMaterial } from "../../Forward/forwardWire";
 
@@ -52,10 +52,54 @@ export function forwardEmojis(
     return { ...(wordsEmojis ? { wordsEmojis } : {}), ...(noteEmojis ? { noteEmojis } : {}) };
 }
 
-/** What a reaction with one of the universe's own emojis says beside its name. */
-export function reactionEmojiContent(key: string): Record<string, unknown> {
-    const origins = emojiOriginsIn(key);
-    return origins ? { [UNIVERSE_EMOJIS_KEY]: origins } : {};
+/**
+ * The same origins with a copy of each picture of this universe on the chat's server, so that someone in another
+ * universe sees it, as they do in a message. One that cannot be uploaded goes without, and reads as its name there.
+ */
+export async function withPictures(
+    client: MatrixClient,
+    origins: Record<string, EmojiOrigin>
+): Promise<Record<string, EmojiOrigin>> {
+    const universe = get(universeEmojis);
+    const copied = await Promise.all(
+        Object.entries(origins).map(async ([name, origin]): Promise<[string, EmojiOrigin]> => {
+            if (origin.mxc || origin.universeId !== universe?.universeId) return [name, origin];
+            const emoji = universe?.emojis.find((candidate) => candidate.id === origin.id);
+            if (!emoji) return [name, origin];
+            try {
+                return [name, { ...origin, mxc: await inTime(pictureOnChatServer(client, emoji)) }];
+            } catch (error) {
+                console.warn(error);
+                return [name, origin];
+            }
+        })
+    );
+    return Object.fromEntries(copied);
+}
+
+/** A forward's emojis, the words' and the note's, each with a copy of its picture. */
+export async function forwardPictures(client: MatrixClient, emojis: ForwardedEmojis): Promise<ForwardedEmojis> {
+    const { wordsEmojis, noteEmojis } = emojis;
+    return {
+        ...(wordsEmojis ? { wordsEmojis: await withPictures(client, wordsEmojis) } : {}),
+        ...(noteEmojis ? { noteEmojis: await withPictures(client, noteEmojis) } : {}),
+    };
+}
+
+/**
+ * What a reaction with one of the universe's own emojis says beside its name. `meant` is the emoji already on the chip
+ * that was tapped: tapping it adds that same one, whichever universe the person is in.
+ */
+export function reactionEmojiContent(
+    client: MatrixClient,
+    key: string,
+    meant?: EmojiOrigin
+): Record<string, unknown> | Promise<Record<string, unknown>> {
+    const name = customEmojiName(key);
+    const origins = name && meant ? { [name]: meant } : emojiOriginsIn(key);
+    // Nothing to copy: there at once, so that any other reaction is sent on the click
+    if (!origins) return {};
+    return withPictures(client, origins).then((copied) => ({ [UNIVERSE_EMOJIS_KEY]: copied }));
 }
 
 const EMOTICON_NAME = /^:?([a-z0-9_]{2,32}):?$/;
@@ -156,17 +200,19 @@ export function readEmoticons(content: Record<string, unknown>): Record<string, 
         if (!name || !mxc.startsWith("mxc://")) continue;
         // Each is downloaded: a message names only so many, and any after that read as their names
         if (!found.has(name) && found.size >= MAX_EMOJIS_PER_MESSAGE) continue;
-        found.set(name, { mxc, ...originOf(known, name) });
+        found.set(name, { ...originOf(known, name), mxc });
     }
     return found.size > 0 ? Object.fromEntries(found) : undefined;
 }
 
 function originOf(known: unknown, name: string): EmojiOrigin {
     if (!known || typeof known !== "object" || !Object.prototype.hasOwnProperty.call(known, name)) return {};
-    const { id, universeId } = ((known as Record<string, unknown>)[name] ?? {}) as Record<string, unknown>;
+    const { id, universeId, mxc } = ((known as Record<string, unknown>)[name] ?? {}) as Record<string, unknown>;
     return {
         ...(typeof id === "string" ? { id } : {}),
         ...(typeof universeId === "string" ? { universeId } : {}),
+        // Only a picture on the chat's own media: never an address someone else's app could point anywhere
+        ...(typeof mxc === "string" && mxc.startsWith("mxc://") ? { mxc } : {}),
     };
 }
 

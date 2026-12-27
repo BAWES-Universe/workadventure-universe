@@ -1,3 +1,4 @@
+import { MapStore } from "@workadventure/store-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MatrixEvent, Room } from "matrix-js-sdk";
 import { EventStatus, EventType } from "matrix-js-sdk";
@@ -104,7 +105,27 @@ describe("MatrixChatMessage reactions", () => {
         const send = vi.spyOn(server.room.client, "sendEvent");
         const message = new MatrixChatMessage(fakeEvent(), server.room);
         const done = message.toggleReaction(":karak:");
+        await vi.advanceTimersByTimeAsync(0);
         expect(send.mock.calls[0][2]).toMatchObject({ "com.bawes.emojis": { karak: { id: "k1", universeId: "u1" } } });
+        await server.answer();
+        await vi.advanceTimersByTimeAsync(1000);
+        await done;
+        universeEmojis.set(undefined);
+    });
+
+    it("adds the emoji a tapped chip shows, with its copy, not one of the same name from here", async () => {
+        const karak = { id: "k1", name: "karak", url: "blob:k", animated: false, addedByName: null, canRemove: false };
+        universeEmojis.set({ universeId: "u1", universeName: "Here", canAdd: false, emojis: [karak] });
+        const server = fakeRoom();
+        const send = vi.spyOn(server.room.client, "sendEvent");
+        const message = new MatrixChatMessage(fakeEvent(), server.room);
+        const theirs = { id: "other", universeId: "u2", mxc: "mxc://chat.test/theirs" };
+        const users = new MapStore<string, { emoji: typeof theirs }>();
+        users.set("@sara:test", { emoji: theirs });
+        message.reactions.set(":karak:", { users } as unknown as Parameters<typeof message.reactions.set>[1]);
+        const done = message.toggleReaction(":karak:", true);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(send.mock.calls[0][2]).toMatchObject({ "com.bawes.emojis": { karak: theirs } });
         await server.answer();
         await vi.advanceTimersByTimeAsync(1000);
         await done;

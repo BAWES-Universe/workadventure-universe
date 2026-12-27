@@ -13,6 +13,8 @@ export function customEmojiName(value: string): string | undefined {
 export interface EmojiOrigin {
     id?: string;
     universeId?: string;
+    /** A copy of the picture on the chat's server, for someone in another universe. A reaction and a forward carry it. */
+    mxc?: string;
 }
 
 /** The most emojis of one message, or of one part of a forward, that are told apart. The rest read as their names. */
@@ -37,4 +39,16 @@ export function findEmojiNames(
         else name.lastIndex = end - 1;
     }
     return found;
+}
+
+/**
+ * The one emoji that everyone on a reaction meant, with a copy of its picture if any of them sent one. Undefined when
+ * they meant different ones of that name, or one of them did not say.
+ */
+export function sharedEmoji(origins: readonly (EmojiOrigin | undefined)[]): EmojiOrigin | undefined {
+    const [first] = origins;
+    if (!first?.id || !first.universeId) return undefined;
+    if (origins.some((origin) => origin?.id !== first.id || origin?.universeId !== first.universeId)) return undefined;
+    const mxc = origins.find((origin) => origin?.mxc)?.mxc;
+    return { id: first.id, universeId: first.universeId, ...(mxc ? { mxc } : {}) };
 }

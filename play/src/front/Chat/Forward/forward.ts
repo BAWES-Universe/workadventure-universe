@@ -71,10 +71,16 @@ export function forwardMaterialOf(message: ChatMessage, content: ChatMessageCont
 
 /** What the names in a message's words mean: as it said, so that another universe does not draw its own of them. */
 function emojisOf(content: ChatMessageContent): Pick<ForwardMaterial, "emojis" | "emojisFromHere"> {
-    if (content.forwarded) return content.forwarded.wordsEmojis ? { emojis: content.forwarded.wordsEmojis } : {};
+    if (content.forwarded) {
+        const said = Object.entries(content.forwarded.wordsEmojis ?? {}).map(
+            ([name, { id, universeId, mxc }]) => [name, { id, universeId, ...(mxc ? { mxc } : {}) }] as const
+        );
+        return said.length > 0 ? { emojis: Object.fromEntries(said) } : {};
+    }
     if (content.universeEmoji) return { emojisFromHere: true };
-    const carried = Object.entries(content.emoticons ?? {}).flatMap(([name, { id, universeId }]) =>
-        id && universeId ? [[name, { id, universeId }] as const] : []
+    // The message's own copy of each picture goes along
+    const carried = Object.entries(content.emoticons ?? {}).flatMap(([name, { id, universeId, mxc }]) =>
+        id && universeId ? [[name, { id, universeId, ...(mxc ? { mxc } : {}) }] as const] : []
     );
     return carried.length > 0 ? { emojis: Object.fromEntries(carried) } : {};
 }

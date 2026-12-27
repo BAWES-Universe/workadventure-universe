@@ -7,6 +7,7 @@ import { customEmojiName } from "../../../../common/CustomEmoji";
 import type { EmojiOrigin } from "../../../../common/CustomEmoji";
 import { chatUserFactory } from "./MatrixChatUser";
 import { readEmojiOrigin } from "./MatrixEmoticons";
+import { holdMatrixMedia } from "./MatrixMedia";
 
 type EventId = string;
 type ChatUserWithEventId = ChatUser & { eventId: EventId; emoji?: EmojiOrigin };
@@ -66,6 +67,10 @@ export class MatrixChatMessageReaction implements ChatMessageReaction {
         if (get(this.reacted) && userId === this.matrixRoom.myUserId) {
             this.reacted.set(false);
         }
+    }
+
+    holdPicture(mxc: string) {
+        return holdMatrixMedia(this.matrixRoom.client, mxc, "image/webp");
     }
 
     react() {

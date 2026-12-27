@@ -232,6 +232,18 @@ describe("what is read from an event", () => {
         });
         expect(readForwarded({ [FORWARDED_KEY]: { v: 2, note: "n", words: "w" } })).toBeUndefined();
         expect(readForwarded({ [FORWARDED_KEY]: "x" })).toBeUndefined();
+        // A carried picture is kept only when it is on the chat's own media
+        const tea = (mxc: string) => ({ tea: { id: "t", universeId: "u", mxc } });
+        const read = readForwarded({
+            [FORWARDED_KEY]: {
+                v: 1,
+                words: ":tea:",
+                wordsEmojis: tea("mxc://chat.test/t"),
+                noteEmojis: tea("https://track.example/t.png"),
+            },
+        });
+        expect(read?.wordsEmojis).toEqual(tea("mxc://chat.test/t"));
+        expect(read?.noteEmojis).toEqual({ tea: { id: "t", universeId: "u" } });
         expect(readForwarded(undefined)).toBeUndefined();
         expect(readForwarded({})).toBeUndefined();
     });
@@ -286,7 +298,8 @@ describe("the emojis a forward's words name", () => {
     it("keeps the ones the message said, so another universe does not draw its own", () => {
         const karak = { mxc: "mxc://chat.test/karak", id: "k1", universeId: "u2" };
         const material = forwardMaterialOf(message("text"), content({ body: ":karak:", emoticons: { karak } }));
-        expect(material?.emojis).toEqual({ karak: { id: "k1", universeId: "u2" } });
+        // With the message's own copy of the picture, for a chat read in yet another universe
+        expect(material?.emojis).toEqual({ karak: { id: "k1", universeId: "u2", mxc: "mxc://chat.test/karak" } });
         expect(material?.emojisFromHere).toBeUndefined();
     });
 

@@ -74,7 +74,7 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
-import { emoticonContent, forwardEmojis, universeEmojisIn } from "./MatrixEmoticons";
+import { emoticonContent, forwardEmojis, forwardPictures, universeEmojisIn } from "./MatrixEmoticons";
 import { NotSentOutbox } from "./NotSentOutbox";
 import { NotSentRows } from "./NotSentRows";
 import { MatrixChatMessage } from "./MatrixChatMessage";
@@ -794,7 +794,7 @@ export class MatrixChatRoom
                 existingMessageWithReactions.reactions.set(
                     reactionKey,
                     new MatrixChatMessageReaction(this.matrixRoom, event, () =>
-                        existingMessageWithReactions.toggleReaction(reactionKey)
+                        existingMessageWithReactions.toggleReaction(reactionKey, true)
                     )
                 );
                 return;
@@ -1556,11 +1556,14 @@ export class MatrixChatRoom
         forwardsInProgress.set(material, inRooms);
         let progress = inRooms.get(roomId);
         if (!progress) {
+            // Copies of the pictures go along, unless they would make the event too long to send
+            const pictured = await forwardPictures(this.matrixRoom.client, emojis);
+            const sent = wordsTooLong(material, noteText, pictured) ? emojis : pictured;
             const contents: Record<string, unknown>[] = [];
             if (material.files.length === 0) {
-                contents.push(forwardTextContent(material, note, emojis));
+                contents.push(forwardTextContent(material, note, sent));
             } else {
-                const field = forwardedField(note, material.words, emojis);
+                const field = forwardedField(note, material.words, sent);
                 for (const [index, copy] of material.files.entries()) {
                     // Read and uploaded one after the other, before anything is sent
                     // eslint-disable-next-line no-await-in-loop
