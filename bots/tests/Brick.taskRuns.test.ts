@@ -517,6 +517,15 @@ describe('what waits for usage is said once', () => {
         expect(api.keepHeldTold).toHaveBeenCalledWith('item-9', 'wait-1');
     });
 
+    it('puts the used-up line’s buttons on the App one: which allowance, and when it is back', async () => {
+        const notice = heldNotice({ apps: ['Gmail'], resumesAt: '2027-01-01T00:00:00.000Z' });
+        const { runner, say } = setUp([], result({ kind: 'unsure' }), { held: [notice] });
+        await runner.tick();
+        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', heldText(notice), 'brick-held:item-9:wait-1', {
+            usage: { product: 'apps', resumesAt: '2027-01-01T00:00:00.000Z' },
+        });
+    });
+
     it('says when it carries on, in the person’s own zone, and that nothing is lost and chat still works', () => {
         const text = heldText(heldNotice());
         expect(text).toContain('goals and tasks have used their part of your usage for now');

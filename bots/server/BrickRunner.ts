@@ -172,9 +172,12 @@ export type TaskOutcome =
  */
 export type SpokeAnswer = { ok: true; eventId: string; earlier?: EarlierWords } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' };
 
+/** What a used-up line's buttons are drawn from (game UsageRecovery): which allowance ran out, and when it is back. */
+export type UsageRecovery = { product: 'apps'; resumesAt: string };
+
 /** Says something in a person's own chat with a Brick. */
 export interface BrickSpeaker {
-    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string }; wake?: WakeCaption; again?: boolean }): Promise<SpokeAnswer>;
+    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string }; wake?: WakeCaption; usage?: UsageRecovery; again?: boolean }): Promise<SpokeAnswer>;
 }
 
 /** The kinds of run this server can run, asked of Orbit's due list so it never hands out (and burns) what nothing here will try. Without a model, only reminders. */
@@ -831,7 +834,11 @@ export class BrickRunner {
             await this.api.keepHeldTold(notice.itemId, notice.waitId);
             return;
         }
-        const spoke = await this.speaker.say(notice.brickId, notice.matrixUserId, heldText(notice), transactionIdOfHeld(notice.itemId, notice.waitId));
+        const text = heldText(notice);
+        const transactionId = transactionIdOfHeld(notice.itemId, notice.waitId);
+        const spoke = notice.apps?.length
+            ? await this.speaker.say(notice.brickId, notice.matrixUserId, text, transactionId, { usage: { product: 'apps', resumesAt: notice.resumesAt } })
+            : await this.speaker.say(notice.brickId, notice.matrixUserId, text, transactionId);
         if ('eventId' in spoke) {
             await this.api.keepHeldTold(notice.itemId, notice.waitId);
         } else if (spoke.reason !== 'unsure') {
