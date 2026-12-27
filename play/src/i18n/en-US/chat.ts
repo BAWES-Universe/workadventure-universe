@@ -2802,7 +2802,7 @@ const chat: BaseTranslation = {
         versions: "Versions",
         more: "More",
         makeCopy: "Make a copy",
-        makeCopyHelp: "Yours to change with any Brick",
+        makeCopyHelp: "Saved as your own",
         makeCopyFailed: "Could not make a copy. Try again.",
         code: "Code",
         preview: "Preview",

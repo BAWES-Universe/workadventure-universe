@@ -271,6 +271,13 @@ describe("ArtifactsService", () => {
             { headers: { Authorization: "secret", DNT: "1" } }
         );
         expect(answer.artifact.title).toBe("Quests board");
+
+        await service.copy(ID, 2, viewer, { dnt: false, gpc: false });
+        expect(http.post).toHaveBeenLastCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/copy`,
+            { viewer, version: 2 },
+            { headers: { Authorization: "secret", "x-artifact-privacy": "allowed" } }
+        );
         expect(answer).not.toHaveProperty("version");
     });
 

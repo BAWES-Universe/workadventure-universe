@@ -1273,7 +1273,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         versions: "الإصدارات",
         more: "المزيد",
         makeCopy: "إنشاء نسخة",
-        makeCopyHelp: "تصبح ملكك ويمكنك تعديلها مع أي Brick",
+        makeCopyHelp: "تُحفظ كنسخة خاصة بك",
         makeCopyFailed: "تعذّر إنشاء النسخة. حاول مرة أخرى.",
         code: "الكود",
         preview: "معاينة",

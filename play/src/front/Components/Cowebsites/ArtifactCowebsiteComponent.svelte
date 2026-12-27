@@ -128,7 +128,7 @@
     /** A file is being made; a second tap waits for it. */
     let downloading = false;
     /** The short line under the document after a download: the file's name, or that it could not be made. */
-    let downloadNote: { kind: "saved" | "failed"; name: string } | undefined;
+    let downloadNote: { kind: "saved" | "failed" | "copyFailed"; name: string } | undefined;
     let downloadNoteTimer: ReturnType<typeof setTimeout> | undefined;
     /** How long the line stays. */
     const DOWNLOAD_NOTE_MS = 3000;
@@ -919,7 +919,10 @@
             );
         } catch (error) {
             console.warn("Could not copy an artifact", error);
-            if (!destroyed) duplicateFailed = true;
+            if (destroyed) return;
+            duplicateFailed = true;
+            // Said at the foot of the window when the More list was put away while the copy was being made
+            if (!moreOpen) showDownloadNote("copyFailed");
         } finally {
             // eslint-disable-next-line require-atomic-updates -- The button stays disabled through the request.
             duplicating = false;
@@ -957,7 +960,7 @@
         });
     }
 
-    function showDownloadNote(kind: "saved" | "failed", name = "") {
+    function showDownloadNote(kind: "saved" | "failed" | "copyFailed", name = "") {
         downloadNote = { kind, name };
         if (downloadNoteTimer) clearTimeout(downloadNoteTimer);
         downloadNoteTimer = setTimeout(() => (downloadNote = undefined), DOWNLOAD_NOTE_MS);
@@ -1941,13 +1944,17 @@
     {#if downloadNote}
         <div
             class="download-note"
-            class:failed={downloadNote.kind === "failed"}
-            role={downloadNote.kind === "failed" ? "alert" : "status"}
+            class:failed={downloadNote.kind !== "saved"}
+            role={downloadNote.kind === "saved" ? "status" : "alert"}
             data-testid="artifactDownloadNote"
         >
-            {downloadNote.kind === "failed"
-                ? $LL.chat.artifacts.downloadFailed()
-                : $LL.chat.artifacts.downloadSaved({ name: downloadNote.name })}
+            {#if downloadNote.kind === "copyFailed"}
+                {$LL.chat.artifacts.makeCopyFailed()}
+            {:else if downloadNote.kind === "failed"}
+                {$LL.chat.artifacts.downloadFailed()}
+            {:else}
+                {$LL.chat.artifacts.downloadSaved({ name: downloadNote.name })}
+            {/if}
         </div>
     {/if}
 

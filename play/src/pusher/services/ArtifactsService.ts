@@ -285,8 +285,8 @@ export class ArtifactsService {
 
     /**
      * Make a copy (game #1422): the person's own artifact from the version named, the latest when none is. Orbit decides
-     * whether they may open the original; the copy is in no chat. `privacy` is their browser's own opt-out, which Orbit
-     * only learns from us.
+     * whether they may open the original; the copy is in no chat. `privacy` is their browser's own opt-out: Orbit counts
+     * nothing outside its own records unless we say we looked and found none.
      */
     copy(
         id: string,
@@ -294,10 +294,12 @@ export class ArtifactsService {
         viewer: ArtifactViewer,
         privacy?: { dnt: boolean; gpc: boolean }
     ): Promise<SharedArtifact> {
-        return this.call(`/api/artifacts/${encodeURIComponent(id)}/copy`, { viewer, version }, Shared, "post", {
+        const headers: Record<string, string> = {
             ...(privacy?.dnt ? { DNT: "1" } : {}),
             ...(privacy?.gpc ? { "Sec-GPC": "1" } : {}),
-        });
+        };
+        if (privacy && !privacy.dnt && !privacy.gpc) headers["x-artifact-privacy"] = "allowed";
+        return this.call(`/api/artifacts/${encodeURIComponent(id)}/copy`, { viewer, version }, Shared, "post", headers);
     }
 
     /**

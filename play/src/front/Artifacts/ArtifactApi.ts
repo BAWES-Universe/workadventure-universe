@@ -211,14 +211,24 @@ export async function unpublishArtifact(
 }
 
 /** Make a copy: the person's own artifact, made from the version they are looking at, in no chat. */
-export async function copyArtifact(
+export function copyArtifact(
     id: string,
     version: number,
     chat: ArtifactChat | undefined
 ): Promise<OpenedArtifact["artifact"]> {
-    return (await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/copy`, { chat, version }))
-        .artifact;
+    // A window closed and opened again while its copy is being made joins that request, so it is not made twice
+    const key = `${id}:${version}`;
+    let request = copying.get(key);
+    if (!request) {
+        request = post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/copy`, { chat, version })
+            .then((answer) => answer.artifact)
+            .finally(() => copying.delete(key));
+        copying.set(key, request);
+    }
+    return request;
 }
+
+const copying = new Map<string, Promise<OpenedArtifact["artifact"]>>();
 
 /** The page "Anyone with the link" opens: Orbit's, view only and without signing in. None without Orbit. */
 export function artifactLink(id: string, orbitUrl: string | undefined = ADMIN_URL): string | undefined {

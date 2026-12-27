@@ -126,7 +126,7 @@ describe("Make a copy in the artifact window's More list", () => {
         const { target, view } = await open(true);
         byId(target, "artifactMore")?.click();
         await settle();
-        expect(byId(target, "artifactMakeCopy")?.textContent).toContain("Yours to change with any Brick");
+        expect(byId(target, "artifactMakeCopy")?.textContent).toContain("Saved as your own");
         byId(target, "artifactMakeCopy")?.click();
         await vi.waitFor(() => expect(openArtifactFromCard).toHaveBeenCalledOnce());
         await settle();
@@ -152,6 +152,29 @@ describe("Make a copy in the artifact window's More list", () => {
         expect(byId(target, "artifactCopyMadeFailed")?.textContent).toContain("Could not make a copy");
         expect(byId(target, "artifactMakeCopy")?.hasAttribute("disabled")).toBe(false);
         expect(openArtifactFromCard).not.toHaveBeenCalled();
+        view.$destroy();
+    });
+
+    it("still says so when the More list was closed while the copy was being made", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        let fail: (error: Error) => void = () => undefined;
+        api.copyArtifact.mockImplementationOnce(
+            () =>
+                new Promise((_resolve, reject) => {
+                    fail = reject;
+                })
+        );
+        const { target, view } = await open(true);
+        byId(target, "artifactMore")?.click();
+        await settle();
+        byId(target, "artifactMakeCopy")?.click();
+        byId(target, "artifactMore")?.click();
+        await settle();
+        fail(new Error("offline"));
+        await settle();
+
+        expect(byId(target, "artifactMoreMenu")).toBeNull();
+        expect(byId(target, "artifactDownloadNote")?.textContent).toContain("Could not make a copy");
         view.$destroy();
     });
 
