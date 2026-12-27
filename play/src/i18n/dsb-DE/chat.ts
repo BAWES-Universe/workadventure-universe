@@ -132,6 +132,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "{failed} z {total} datajow njejo se dało wulašowaś. Hyšći {{failed:su|jo|su|su|su|su}} w chaśe.",
     deleteRetry: "Hyšći raz wopytaś",
+    messageNotSent: "Njepósłane.",
     emoji: {
         icon: "Symbol k wótcynjenju abo zacynjenju wuzwólonego emoji-menija",
         search: "Emoje pytaś...",
@@ -581,7 +582,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} móžo ze źěłom dalej cyniś.",
         lineSent: "{bot} jo se groniło, až móžo dalej cyniś.",
         lineRetryInChat:
-            "Twója powěsć {bot} hyšći njejo wótesłana. Tłocz w swójich chatach na „Refresh Chat“, aby ju wótpósłał.",
+            "Twója powěsć {bot} hyšći njejo wótesłana. Tłocz w chaśe pód powěsću na „Hyšći raz wopytaś“, aby ju wótpósłał.",
         lineNotSent: "Twója powěsć {bot} njejo wótesłana. Tłocz na Dalej, aby ju znowego pósłał.",
         sending: "Sćelo se…",
         lineUnknown: "GitHub njedajo se rowno pšašaś. Móžoš Universe weto pśistup daś.",
@@ -616,6 +617,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         saidOwnCopyNearby: "{bot}, daj pšosym změny do mójeje swójskeje kopije.",
         onlyYou: "Jano ty wiźiš toś tu kórtku. {bot} słuša tebje.",
         close: "Zacyniś",
+    },
+    emojiPicker: {
+        title: "Wuběrk emojijow",
+        search: "Emojije pytaś",
+        results: "Wuslědki",
+        noResults: "Žedne emojije namakane",
+        frequentlyUsed: "Cesto wužywane",
+        skinTone: "Barwa kóže",
+        loading: "Zacytujo se…",
+        loadError: "Emojije njedaju se zacytaś",
+        retry: "Hyšći raz wopytaś",
+        skinTones: {
+            default: "Standard",
+            light: "Swětła",
+            mediumLight: "Srjejźnje swětła",
+            medium: "Srjejźna",
+            mediumDark: "Srjejźnje śamna",
+            dark: "Śamna",
+        },
+        groups: {
+            smileysPeople: "Smejkotaki a luźe",
+            animalsNature: "Zwěrjeta a pśiroda",
+            foodDrink: "Jěźa a piśe",
+            travelPlaces: "Drogowanje a městna",
+            activities: "Aktiwity",
+            objects: "Objekty",
+            symbols: "Symbole",
+            flags: "Chórgoje",
+        },
     },
 };
 

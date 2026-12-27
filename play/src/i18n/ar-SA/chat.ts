@@ -166,6 +166,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailed: "تعذّر الحذف. لا تزال في المحادثة.",
     deleteFailedFiles: "تعذّر حذف {failed} من {total} من الملفات. لا تزال في المحادثة.",
     deleteRetry: "حاول مرة أخرى",
+    messageNotSent: "لم تُرسل.",
     emoji: {
         icon: "رمز لفتح أو إغلاق نافذة اختيار الرموز التعبيرية",
         search: "ابحث عن الرموز التعبيرية...",
@@ -474,11 +475,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     reconnect: "إعادة الاتصال", // Reconnect
     failedToJoinRoom: "فشل في الانضمام إلى الغرفة", // Failed to join room
     failedToLeaveRoom: "فشل في مغادرة الغرفة", // Failed to leave room
-    refreshChat: "تحديث الدردشة", // Refresh Chat
-    dismiss: "رفض", // Dismiss
-    whoops: "عذرًا! حدث خطأ ما", // Whoops! Something went wrong
     failedToOpenRoom: "فشل في فتح الغرفة: {roomId}", // Failed to open room: {roomId}
-    refreshChatError: "فشل في تحديث الدردشة", // Failed to refresh chat
     discord: {
         chatBand: {
             configure: "تكوين", // Configure
@@ -564,6 +561,27 @@ const chat: DeepPartial<Translation["chat"]> = {
         offlineHint: "أعضاء هذا العالم غير المتصلين الآن.",
         collapse: "طيّ {section}",
         expand: "توسيع {section}",
+    },
+    roomCard: {
+        hereNow: "{count} هنا الآن",
+        nobody: "لا أحد هنا الآن",
+        oneHere: "{first} هنا",
+        twoHere: "{first} و{second} هنا",
+        threeHere: "{first} و{second} و{third} هنا",
+        oneAndOneOther: "{first} وشخص آخر هنا",
+        oneAndOthers: "{first} و{count} من الآخرين هنا",
+        twoAndOneOther: "{first} و{second} وشخص آخر هنا",
+        twoAndOthers: "{first} و{second} و{count} من الآخرين هنا",
+        visitAria: "زيارة {room}",
+        leaveOne: "ستغادر محادثتك مع {first}.",
+        leaveTwo: "ستغادر محادثتك مع {first} و{second}.",
+        leaveOthers: "ستغادر محادثتك مع {first} و{count} من الآخرين.",
+        leave: "ستغادر محادثتك.",
+        stay: "البقاء",
+        lockedTitle: "لا يمكنك فتح هذه الغرفة",
+        lockedBody: "إنها خاصة، أو لم تعد موجودة.",
+        signInTitle: "سجّل الدخول لرؤية هذه الغرفة",
+        signIn: "تسجيل الدخول",
     },
     botStatus: {
         online: "متصل",
@@ -653,6 +671,47 @@ const chat: DeepPartial<Translation["chat"]> = {
             signInBlocked: "لم تفتح نافذة تسجيل الدخول. اسمح بالنوافذ المنبثقة لهذه الصفحة ثم حاول مرة أخرى.",
             couldNotLet: "تم ربط {name}، لكن تعذر السماح لهذا Brick باستخدامه. اختره من Apps.",
             couldNotResume: "تم ربط {name} ويمكن لهذا Brick استخدامه. اطلب منه مرة أخرى ليكمل.",
+        },
+        work: {
+            needsYou: "بانتظارك",
+            workingNow: "يعمل الآن",
+            needsOk: "{name} بحاجة إلى موافقتك",
+            see: "عرض",
+            stop: "إيقاف",
+            stopFailed: "تعذّر الإيقاف. حاول مرة أخرى.",
+            live: "مباشر",
+            cardLabel: "مهمة: {title}",
+            stateWorking: "يعمل",
+            stateNeedsYou: "بانتظارك",
+            stateDone: "انتهى",
+            stateStopped: "توقف",
+            stateNoAnswer: "لا رد",
+            stateFailed: "لم يكتمل",
+            lineWorking: "يعمل على طلبك",
+            lineNeedsYou: "بانتظار موافقتك",
+            lineDone: "أجاب",
+            lineStopped: "توقف قبل الإجابة",
+            lineNoAnswer: "انتهى دون إجابة",
+            lineFailed: "تعذّر إكمال هذا الطلب",
+            appStepRan: "خطوة التطبيق (App) التي وافقت عليها نُفّذت بالفعل.",
+            appStepMaybe: "بدأت خطوة التطبيق (App)، ولم أستطع التأكد من النتيجة.",
+            reasonProviderDown: "تعذّر الوصول إلى الذكاء الاصطناعي الخاص به",
+            reasonUsage: "تعذّر المتابعة بالاستخدام المتاح",
+            reasonAccess: "تغيّرت الصلاحيات قبل انتهاء العمل",
+            reasonSecondHop: "حاول تمرير العمل مرة أخرى",
+            reasonScope: "تلك الخطوة خارج طلبك",
+            reasonOpenPair: "بين هذين الـ Brick طلب مفتوح بالفعل",
+            reasonLoop: "عاد الطلب نفسه بتعليمات مختلفة",
+            reasonDeclined: "رفضت خطوة التطبيق (App)",
+            reasonAppFailed: "لم تكتمل خطوة التطبيق (App)",
+            workedWith: "عمل مع {name}",
+            recordTitle: "ما قيل",
+            recordSub: "{title} · {day}",
+            onlyYou: "أنت فقط ترى هذا",
+            fromTo: "{from} إلى {to}",
+            back: "رجوع",
+            recordGone: "لا يوجد سجل لعرضه.",
+            yourBrick: "Brick الخاص بك",
         },
         // The card that asks before a paid start (the 17 Dec mock): a job of theirs is on record, so the new one waits for a tap or a typed yes
         newJobCard: {
@@ -1532,7 +1591,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         removeFailed: "تعذّر حذف المفتاح الآن. حاول مرة أخرى.",
         lineIn: "يستطيع {bot} متابعة العمل.",
         lineSent: "تم إخبار {bot} بالمتابعة.",
-        lineRetryInChat: "لم تُرسَل رسالتك إلى {bot} بعد. اضغط «تحديث الدردشة» في محادثاتك لإرسالها.",
+        lineRetryInChat: "لم تُرسَل رسالتك إلى {bot} بعد. اضغط «حاول مرة أخرى» تحت الرسالة في الدردشة لإرسالها.",
         lineNotSent: "لم تُرسَل رسالتك إلى {bot}. اضغط «تابع» لإرسالها مرة أخرى.",
         sending: "جارٍ الإرسال…",
         lineUnknown: "تعذّر سؤال GitHub الآن. لا يزال بإمكانك منح Universe الوصول.",
@@ -1567,6 +1626,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         saidOwnCopyNearby: "{bot}، ضع التغييرات في نسختي الخاصة من فضلك.",
         onlyYou: "أنت وحدك ترى هذه البطاقة. {bot} لك.",
         close: "إغلاق",
+    },
+    emojiPicker: {
+        title: "منتقي رموز المشاعر",
+        search: "ابحث عن رمز",
+        results: "النتائج",
+        noResults: "لا توجد رموز مطابقة",
+        frequentlyUsed: "المستخدمة كثيرًا",
+        skinTone: "درجة لون البشرة",
+        loading: "جارٍ التحميل…",
+        loadError: "تعذر تحميل رموز المشاعر",
+        retry: "حاول مرة أخرى",
+        skinTones: {
+            default: "افتراضي",
+            light: "فاتح",
+            mediumLight: "فاتح متوسط",
+            medium: "متوسط",
+            mediumDark: "داكن متوسط",
+            dark: "داكن",
+        },
+        groups: {
+            smileysPeople: "الوجوه والأشخاص",
+            animalsNature: "الحيوانات والطبيعة",
+            foodDrink: "الطعام والشراب",
+            travelPlaces: "السفر والأماكن",
+            activities: "الأنشطة",
+            objects: "الأشياء",
+            symbols: "الرموز",
+            flags: "الأعلام",
+        },
     },
 };
 
