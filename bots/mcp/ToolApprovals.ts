@@ -26,7 +26,7 @@ import type { AskLine } from './ApprovalCard';
 import { batchOutcomes, isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { batchCalls } from './AppBatch';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
-import { isOwnErrorLine, type ToolServerEntry } from './MCPConnector';
+import { isOwnErrorLine, APP_ERROR_PREFIX, type ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
 import type { QuestionField } from './QuestionCard';
@@ -872,8 +872,9 @@ export class ToolApprovals {
             if (outcome === 'uncertain') return void (await finish('uncertain', { unknown: true }, 'unknown'));
             const otherwise = outcome === 'notSent' ? NOT_SENT_LINE : FAILED_LINE;
             const why = errorLine(result, otherwise);
-            // The bot is told why as it came. The App's own reason: not Universe's "nothing was sent" lines, which are written for the bot
-            const reason = outcome === 'failed' && why !== otherwise && !isOwnErrorLine(why) ? answerLine(why) : undefined;
+            // The bot is told why as it came. A person reads only the App's own words: our other lines are written for the bot
+            const line = outcome === 'failed' && why.startsWith(APP_ERROR_PREFIX) ? answerLine(why.slice(APP_ERROR_PREFIX.length)) : undefined;
+            const reason = line && line.charAt(0).toUpperCase() + line.slice(1);
             // Near others nobody says why, so the asker's card does; in a direct chat the Brick does
             const said = failureLine(card, why, otherwise);
             return void (await finish(outcome, { result: card.nearby && reason ? `${said} ${reason}` : said }, 'failed', why, card.nearby ? undefined : reason));

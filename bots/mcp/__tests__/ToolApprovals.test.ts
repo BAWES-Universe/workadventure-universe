@@ -190,7 +190,10 @@ describe("an App's line on a direct chat's card", () => {
         ['the Brick said it', answer, async () => true, undefined],
         ['the Brick could not say it', answer, fails, 'Your next meeting is at 3 PM.'],
         ['saying it threw', answer, throws, 'Your next meeting is at 3 PM.'],
-        ['a failure the Brick could not explain', failed, fails, 'It did not work. Tool error: no such team'],
+        ['a failure the Brick could not explain', failed, fails, 'It did not work. No such team'],
+        ['a line for the bot about what the service answered', { error: 'The service did not do it (it answered 404). Say so in one plain line.', outcome: 'failed' }, fails, 'It did not work.'],
+        ['a line for the bot about a key', { error: 'The service did not accept the key, so it may have stopped working. This was not done. Tell the person to open Apps and tap Replace key.', outcome: 'failed' }, fails, 'It did not work.'],
+        ["a shared job's line", { error: "That didn't work just now.", outcome: 'failed' }, fails, 'It did not work.'],
         ['data, which is never a line', [{ type: 'text', text: '{"a":1}' }], fails, undefined],
     ])('is there only when nobody else says it: %s', async (_what, runResult, followUp, shown) => {
         s = setup({ runResult, followUp });

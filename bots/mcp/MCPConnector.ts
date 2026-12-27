@@ -402,6 +402,9 @@ const MAY_HAVE_RUN_HINT =
     'The call reached the tool server but no answer came back. It may have run. Do not call this tool again in this ' +
     'reply. Tell the person it may have worked and to check before asking again.';
 
+/** Comes before a tool server's own words about a failure. Every other error line is ours, and many are written for the bot. */
+export const APP_ERROR_PREFIX = 'Tool error: ';
+
 /** The connector's own two lines for a call that did not run, written for people: never a tool server's words (those start "Tool error:"). */
 export const isOwnErrorLine = (line: string): boolean => line === NOT_SENT_ERROR || line === SIGN_IN_EXPIRED_ERROR;
 
@@ -1370,7 +1373,7 @@ export class MCPConnector {
             const errMsg = [response.error.message || JSON.stringify(response.error), errData === undefined || errData === null ? '' : typeof errData === 'string' ? errData : JSON.stringify(errData)].filter((part) => part !== '').join(' ');
             // The server's words can quote what the tool was given (an email, a file): the log keeps the outcome only
             console.warn(`[MCPConnector] Tool ${toolName} returned an error`);
-            return { error: `Tool error: ${errMsg}`, outcome: 'failed' satisfies ToolCallOutcome };
+            return { error: `${APP_ERROR_PREFIX}${errMsg}`, outcome: 'failed' satisfies ToolCallOutcome };
         }
 
         // A tool that ran but failed answers with isError and its reason as content: an error like the ones above
@@ -1392,7 +1395,7 @@ export class MCPConnector {
             // Make my own copy runs on the person's sign-in only, so a key for one repository is no way in for it: the card says so, and the
             // game offers none. Decided here from the tool that was refused
             const forFork = access !== null && toolName === GITHUB_FORK_TOOL;
-            return { error: `Tool error: ${reason || `${toolName} failed`}`, outcome: 'failed' satisfies ToolCallOutcome, ...(access ? { githubAccess: forFork ? { ...access, forFork: true } : access } : {}) };
+            return { error: `${APP_ERROR_PREFIX}${reason || `${toolName} failed`}`, outcome: 'failed' satisfies ToolCallOutcome, ...(access ? { githubAccess: forFork ? { ...access, forFork: true } : access } : {}) };
         }
 
         if (response.result && Array.isArray(response.result.content)) {
