@@ -120,6 +120,22 @@ describe("the card for a check that waits for usage", () => {
         expect(byId("usedUpAsk")?.hasAttribute("disabled")).toBe(false);
     });
 
+    it("lets them ask again once the ask was answered and they are still out", async () => {
+        show();
+        byId("usedUpAsk")?.click();
+        await vi.waitFor(() => expect(byId("usedUpAsk")?.textContent).toContain("askedToday"));
+        // Still open: it stays as asked
+        api.getMyUsage.mockResolvedValue({ chat: { asked: true } });
+        const reads = api.getMyUsage.mock.calls.length;
+        window.dispatchEvent(new Event("focus"));
+        await vi.waitFor(() => expect(api.getMyUsage.mock.calls.length).toBeGreaterThan(reads));
+        expect((byId("usedUpAsk") as HTMLButtonElement).disabled).toBe(true);
+        api.getMyUsage.mockResolvedValue({ chat: { asked: false, canAskForMore: true } });
+        window.dispatchEvent(new Event("focus"));
+        await vi.waitFor(() => expect((byId("usedUpAsk") as HTMLButtonElement).disabled).toBe(false));
+        expect(byId("usedUpAsk")?.textContent).not.toContain("asked");
+    });
+
     it("offers your own AI account as the second way", () => {
         show();
         expect(byId("botHeldKey")?.textContent).toContain("ownAccount");

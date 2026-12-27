@@ -51,11 +51,24 @@
     let failed = false;
     let askedAt: string | undefined = undefined;
     let askedEarlier = false;
-    // An ask still open from before (another device, a reload): said, not asked again
-    void botApiService
-        .getMyUsage()
-        .then((usage) => (askedEarlier = (usage as { chat?: { asked?: unknown } } | null)?.chat?.asked === true))
-        .catch((e) => console.warn("Could not read whether more was already asked", e));
+    // An ask still open from before (another device, a reload): said, not asked again. One answered while they are still out can
+    // be asked again, so it is read again when they come back to the window
+    function readAsked() {
+        // What showed as asked before Orbit was read: only that is taken back, never an ask made meanwhile
+        const before = askedAt;
+        botApiService
+            .getMyUsage()
+            .then((usage) => {
+                const chat = (usage as { chat?: { asked?: unknown; canAskForMore?: unknown } } | null)?.chat;
+                if (chat?.asked === true) askedEarlier = true;
+                else if (chat?.asked === false && chat.canAskForMore === true) {
+                    askedEarlier = false;
+                    if (askedAt === before) askedAt = undefined;
+                }
+            })
+            .catch((e) => console.warn("Could not read whether more was already asked", e));
+    }
+    readAsked();
     function askForMore() {
         if (asking || askedAt || askedEarlier) return;
         asking = true;
@@ -73,6 +86,8 @@
             .finally(() => (asking = false));
     }
 </script>
+
+<svelte:window on:focus={readAsked} />
 
 {#if $deleted}
     <p class="mx-3 mb-3 py-2 px-2 m-0 text-xs flex items-center italic gap-2 opacity-50" data-testid="botHeldDeleted">
