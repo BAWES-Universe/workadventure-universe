@@ -234,7 +234,7 @@ describe("a model that writes less than the key allows (Orbit #673)", () => {
         const bot = { id: "b1", name: "Scout", aiProviderRef: "key-1", aiModel: "openai/gpt-4o-mini" } as BotData;
         const component = await mount(bot, options({ keys: [openRouter] }));
         expect(labels()).toEqual(["Model's limit · 16.4k", "8k", "4k"]);
-        expect(note()).toBe("gpt-4o-mini writes up to 16.4k tokens, so this bot stops there. The key allows 32k.");
+        expect(note()).toBe("gpt-4o-mini writes up to 16.4k tokens, so this Brick stops there. The key allows 32k.");
 
         // Another model on the key: one with no known limit, then one that writes more than the key allows
         component.$set({ bot: { ...bot, aiModel: "deepseek/deepseek-v4-flash" } });
