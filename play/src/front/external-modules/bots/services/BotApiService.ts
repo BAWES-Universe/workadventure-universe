@@ -895,6 +895,13 @@ export class BotApiService {
         }
     }
 
+    /** "Check now" on one of the player's own keys: asks its company for an answer. True when it works. */
+    async checkMyAiKey(keyId: string): Promise<boolean> {
+        const response = await this.fetch(`/api/me/ai-keys/${encodeURIComponent(keyId)}/check`, { method: "POST" });
+        const body = (await response.json()) as { status?: unknown };
+        return body.status === "working";
+    }
+
     /**
      * A bot's voice for the people who manage it (Orbit #740, game #1668): on or off, the versions, the keys its maker
      * lent here, what Universe AI starts from and the server's voice limits. Throws when Orbit can't say.
@@ -1750,7 +1757,7 @@ export class BotApiService {
      * Orbit reads none as the computer's). Only a request to the Universe team: no debt. Throws when Orbit refuses or
      * can't be reached.
      */
-    async askForMoreUsage(category?: "apps" | "computer"): Promise<unknown> {
+    async askForMoreUsage(category?: "apps" | "computer" | "replies"): Promise<unknown> {
         const response = await this.fetch("/api/me/usage/ask-for-more", {
             method: "POST",
             ...(category

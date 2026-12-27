@@ -1489,6 +1489,7 @@ message BotReplyLimitMessage {
   string who = 3;       // "guest" | "member" | "maker": which button the card shows
   string botId = 4;
   string botName = 5;
+  optional bool noTime = 6;  // the person has no Universe AI replies at all: name no time
 }
 
 /**

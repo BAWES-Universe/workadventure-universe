@@ -12,7 +12,8 @@ let service: AdminApiService;
 let answer: { status: number; body: string };
 let asked: { url?: string; auth?: string; body?: Record<string, unknown> };
 
-const ASK = { userId: 'wa-sara', isGuest: false, source: 'universe-ai' as const };
+const ASK = { userId: 'wa-sara', isGuest: false, source: 'universe-ai' as const };import { replyLimitContent } from '../matrix/BotStatusNotes';
+
 const NO = { allowed: false, limit: 'universe-ai', resetsAt: '2026-10-27T20:20:00.000Z', who: 'member' };
 
 beforeAll(async () => {
@@ -50,6 +51,17 @@ describe('asking Orbit for a reply allowance', () => {
     it("passes on Orbit's no with the card's facts", async () => {
         answer = { status: 200, body: JSON.stringify(NO) };
         expect(await service.checkReplyAllowance('bot-1', ASK)).toEqual(NO);
+    });
+
+    it('passes on that there is no time to name, and then names none in the direct message', async () => {
+        answer = { status: 200, body: JSON.stringify({ ...NO, noTime: true }) };
+        const no = await service.checkReplyAllowance('bot-1', ASK);
+        expect(no).toEqual({ ...NO, noTime: true });
+        if ('limit' in no) {
+            const content = replyLimitContent(no, 'Scout');
+            expect(content.body).toBe("You've used your Universe AI replies for now.");
+            expect(content['universe.reply_limit']).toMatchObject({ noTime: true });
+        }
     });
 
     it('lets the reply through when Orbit fails', async () => {
