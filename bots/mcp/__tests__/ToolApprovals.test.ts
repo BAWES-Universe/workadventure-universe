@@ -492,6 +492,16 @@ describe('Create (approve)', () => {
         expect(s.outcomes[0]).toMatchObject({ state: 'failed', result: 'Tool error: no such team' });
     });
 
+    it('keeps an error written for the model off the card, and still tells the bot', async () => {
+        const raw = 'Tool error: {"code":"not_found","hint":"call list_teams first"}';
+        s = setup({ runResult: { error: raw, outcome: 'failed' } });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('It did not work, so nothing was done.');
+        expect(s.outcomes[0]).toMatchObject({ state: 'failed', result: raw });
+    });
+
     it('runs an approved call that nobody started when the person taps again after a lost answer, once', async () => {
         await s.approvals.propose(input());
         const real = s.orbit.decide.bind(s.orbit);

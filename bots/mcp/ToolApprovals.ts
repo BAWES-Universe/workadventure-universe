@@ -17,7 +17,7 @@
  * is shown again as a new notice instead of being edited.
  */
 import { isMailTool } from '../server/BrickAppAnswer';
-import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
+import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, readsForPeople, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
 import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
@@ -858,7 +858,8 @@ export class ToolApprovals {
             }
             if (outcome === 'uncertain') return void (await finish('uncertain', { unknown: true }, 'unknown'));
             const why = errorLine(result);
-            return void (await finish(outcome, { result: why }, 'failed', why));
+            // The bot is told why as the App wrote it; the card only when that reads for people
+            return void (await finish(outcome, { result: readsForPeople(why) ? why : FAILED_LINE }, 'failed', why));
         } catch (error) {
             console.warn(`[ToolApprovals] Running ${id} stopped:`, errorText(error));
             if (!started) {
@@ -1200,9 +1201,11 @@ function randomKey(): string {
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+const FAILED_LINE = 'It did not work, so nothing was done.';
+
 function errorLine(result: unknown): string {
     const text = result && typeof result === 'object' ? (result as { error?: unknown }).error : undefined;
-    return typeof text === 'string' && text ? text.slice(0, 300) : 'It did not work, so nothing was done.';
+    return typeof text === 'string' && text ? text.slice(0, 300) : FAILED_LINE;
 }
 
 /** A ready-made App's card links to what the Brick may do with that App (game "Ask, Do, Ignore" for Bricks). */

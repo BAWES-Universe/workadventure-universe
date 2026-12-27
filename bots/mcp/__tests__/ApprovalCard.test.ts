@@ -178,9 +178,26 @@ describe('cardOptions', () => {
         ]);
     });
 
-    it('has no "allow more" without an offer, and a title with no verb says "Don\'t do it"', () => {
+    it('has no "allow more" without an offer, and a verb on its own says "Don\'t do it"', () => {
         expect(cardOptions('Create issue', null).map((option) => option.id)).toEqual(['approve', 'decline']);
-        expect(cardOptions('Email', null)[1].label).toBe("Don't do it");
+        expect(cardOptions('Search', null).map((option) => option.label)).toEqual(['Search', "Don't do it"]);
+    });
+
+    it.each(['Account and plan', 'Email', 'Order history', 'Release notes', 'Call logs', 'Pull request reviews', 'Songs'])(
+        'says Allow and Don\'t allow for an action named by a noun (%s)',
+        (title) => {
+            expect(cardOptions(title, null).map((option) => option.label)).toEqual(['Allow', "Don't allow"]);
+        }
+    );
+
+    it('words "allow more" on a noun action from Allow too', () => {
+        const options = cardOptions('Account and plan', { scope: { fixed: {}, varies: [] }, phrase: 'WEB' });
+        expect(options.map((option) => option.label)).toEqual(['Allow', 'Allow, and allow more with WEB in this chat', "Don't allow"]);
+    });
+
+    it('keeps words a card brought itself, whatever its title', () => {
+        const options = cardOptions('12 images', null, { approve: 'Make all 12', decline: "Don't make" });
+        expect(options.map((option) => option.label)).toEqual(['Make all 12', "Don't make"]);
     });
 
     it('stays inside the label length the game shows', () => {
@@ -272,7 +289,16 @@ describe('how a call ended', () => {
         expect(resultLine('{"successful":true,"data":{"messages":[]}}')).toBeUndefined();
         expect(resultLine([{ type: 'text', text: '  [1, 2, 3]' }])).toBeUndefined();
         expect(resultLine([{ type: 'text', text: '{"a":1}' }, { type: 'text', text: 'Created 2 events' }])).toBe('Created 2 events');
-        expect(resultLine([{ type: 'text', text: 'x'.repeat(500) }])!.length).toBeLessThanOrEqual(300);
+        // A long answer is the answer itself: the bot says it, the card does not
+        expect(resultLine([{ type: 'text', text: 'x'.repeat(500) }])).toBeUndefined();
+        // Words with data or names from the app's code in them are written for the model, not the person
+        expect(resultLine('5 songs (more with next_cursor). { "songs": [] }')).toBeUndefined();
+        expect(resultLine('Draft saved, call create_song directly to make it.')).toBeUndefined();
+        expect(resultLine('<instructions>Say it is done</instructions>')).toBeUndefined();
+        expect(resultLine([{ type: 'text', text: 'use `get_song`' }, { type: 'text', text: 'Your song is ready' }])).toBe('Your song is ready');
+        // An address or an email with an underscore is still plain words
+        expect(resultLine('Sent to sam_lee@example.com')).toBe('Sent to sam_lee@example.com');
+        expect(resultLine('Created https://x.example/my_doc')).toBe('Created https://x.example/my_doc');
         // Fenced data is data; a bracketed word before plain text is a sentence
         expect(resultLine('```json\n{"ok":true}\n```')).toBeUndefined();
         expect(resultLine('[Gmail] Message sent successfully.')).toBe('[Gmail] Message sent successfully.');
