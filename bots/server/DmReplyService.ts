@@ -495,24 +495,37 @@ export class DmReplyService extends BaseBehavior {
         }
     }
 
+    forgetMark(): number {
+        return this.conversationMemory?.forgetMark?.() ?? 0;
+    }
+
     /**
      * What a Brick posted on its own in this person's direct chat (a reminder, a goal's news, a finished computer job), kept in
      * the conversation: without it their answer is read against whatever was talked about before. It takes its turn behind a
-     * reply in progress, and what they write next waits behind it. Never throws.
+     * reply in progress, and what they write next waits behind it. Never throws. False: it could not be kept, so it may be
+     * offered again. `posted`: the Forgets so far when it was sent (forgetMark): one of this person since takes it too.
      */
-    keepPosted(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number, eventId: string): Promise<void> {
+    keepPosted(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number, eventId: string, posted?: number): Promise<boolean> {
         const key = `${botId}|${person.matrixUserId}`;
         // Words that come from now on are never batched into an answer that was in line before this was posted
         this.waiting.delete(key);
         const previous = this.queues.get(key);
+        const memory = this.conversationMemory;
+        // The first read of a Brick's memories takes in Forgets from long before this was posted: those are no news of one
+        const mark =
+            this.loadedBots.has(botId) || this.botManager.getBot(botId)
+                ? Promise.resolve(posted ?? memory?.forgetMark?.() ?? 0)
+                : this.ensureMemoriesLoaded(botId).then(() => memory?.forgetMark?.() ?? 0);
         const next = (previous ?? Promise.resolve())
             .catch(() => undefined)
             .then(async () => {
-                const memory = this.conversationMemory;
-                if (!memory) return;
+                if (!memory) return true;
+                const since = await mark;
                 await this.ensureMemoriesLoaded(botId);
                 // What is saved replaces what Orbit holds, so nothing is added to a conversation that could not be read
-                if (!this.loadedBots.has(botId) && !this.botManager.getBot(botId)) return;
+                if (!this.loadedBots.has(botId) && !this.botManager.getBot(botId)) return false;
+                // Forgotten while this waited: the words are not put back
+                if (memory.forgottenAfter?.(botId, person.uuid, since)) return true;
                 const playerId = this.playerIdFor(person.matrixUserId);
                 const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
                 withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
@@ -521,9 +534,11 @@ export class DmReplyService extends BaseBehavior {
                 if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
                     withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
                 }
+                return true;
             })
             .catch((error) => {
                 console.warn(`[DmReplyService] Bot ${botId} could not keep what it posted:`, error instanceof Error ? error.message : error);
+                return false;
             });
         this.queues.set(key, next);
         void next.finally(() => {

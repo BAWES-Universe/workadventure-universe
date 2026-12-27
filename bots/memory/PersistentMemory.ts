@@ -662,6 +662,10 @@ export class PersistentMemory extends ConversationMemory {
         this.heldUpTo.set(memory, this.forgetCount);
     }
 
+    override forgottenAfter(botId: string, userUuid: string, mark: number): boolean {
+        return this.forgottenSince(botId, userUuid, mark);
+    }
+
     private noteForgetOf(botId: string, userUuid: string): void {
         this.lastForgetOf.set(`${botId}|${playerIdOf(userUuid)}`, ++this.forgetCount);
     }
@@ -2118,12 +2122,15 @@ export class PersistentMemory extends ConversationMemory {
                         PersistentMemory.hasEveryLine(memory.conversationHistory, left.conversationHistory, this.historyLimit(botId)) &&
                         this.activeOf(botId, memory.userUuid).length === 0;
                     const startedBlank = late && !this.heldFromRead.delete(loadedMemoryKey) && !sentBefore;
+                    // Every line can be there and a file still not: it waited in the chat of the server that left this, not in the one that saved them
+                    const holdsItsFiles = !left || PersistentMemory.holdsEveryFile(memory, left);
                     // Left by the last server, while another one saved them too: each holds what the other does not
                     const theirLast = memory.conversationHistory[memory.conversationHistory.length - 1];
                     const parted =
                         !!left &&
-                        !sentBefore &&
-                        (memory.lastUpdated >= left.lastUpdated || (!!theirLast && !left.conversationHistory.some((line) => line.timestamp === theirLast.timestamp && line.sender === theirLast.sender)));
+                        (sentBefore
+                            ? !holdsItsFiles
+                            : memory.lastUpdated >= left.lastUpdated || (!!theirLast && !left.conversationHistory.some((line) => line.timestamp === theirLast.timestamp && line.sender === theirLast.sender)));
                     // So too when Orbit refused what is held here: neither takes the other's place
                     if (!startedBlank && (this.behind.delete(loadedMemoryKey) || parted)) {
                         this.dropRecordedForgets(botId, memory);
@@ -2298,6 +2305,12 @@ export class PersistentMemory extends ConversationMemory {
         return JSON.stringify([item.createdAt, item.originalUrl || item.url, item.audience !== undefined]);
     }
 
+    /** Whether every file that waits in `other` waits in `memory` too. */
+    private static holdsEveryFile(memory: BotPlayerMemory, other: BotPlayerMemory): boolean {
+        const held = new Set((memory.pendingMedia ?? []).map(PersistentMemory.fileId));
+        return (other.pendingMedia ?? []).every((item) => held.has(PersistentMemory.fileId(item)));
+    }
+
     /** The files a number's copy had waiting when another copy of the person was made from it (also one to save), or it from another. */
     private readonly filesShared = new Map<string, Set<string>>();
 
@@ -2424,6 +2437,9 @@ export class PersistentMemory extends ConversationMemory {
             for (const other of copies) {
                 if (other !== freshest) memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, other.conversationHistory, this.historyLimit(botId));
             }
+            // A file waits in the chat it was asked for in, and one copy is saved for all of them: it carries the files of all
+            const files = this.waitingFiles(botId, waiting.userUuid, freshest, copies);
+            if (files.length > 0 || memory.pendingMedia?.length) memory.pendingMedia = files;
             // Held until Orbit takes it
             const held = () => {
                 this.waitingForRead.set(key, waiting);

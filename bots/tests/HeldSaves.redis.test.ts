@@ -18,7 +18,7 @@ describe.runIf(!!URL)('held saves (a real Redis)', () => {
     });
 
     it('takes an entry out only while it is as it was read', async () => {
-        const held = new HeldSaves(() => client as unknown as HeldSavesRedis);
+        const held = new HeldSaves(() => client as unknown as HeldSavesRedis, 3000, null);
         const memory = (name: string) => JSON.stringify({ botId, userUuid: name, late: false, known: false, memory: { conversationHistory: [], personalInfo: { facts: [] } } });
         await client.hSet(KEY, `${botId}:anna`, memory('anna'));
         await client.hSet(KEY, `${botId}:ben`, memory('ben'));

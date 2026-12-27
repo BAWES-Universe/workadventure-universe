@@ -94,12 +94,16 @@ export class HeldSaves {
     constructor(
         private readonly redis: () => HeldSavesRedis | null,
         private readonly deadlineMs = 3000,
-        /** What is left is sealed with a key made from it: the store is shared, and it holds what people said and who they are. */
-        private readonly secret = process.env.BOT_SERVICE_TOKEN
+        /**
+         * What is left is sealed with a key made from it: the store is shared, and it holds what people said and who they are.
+         * Without one nothing is left there. `null`, for tests only, leaves it unsealed.
+         */
+        private readonly secret: string | null | undefined = process.env.BOT_SERVICE_TOKEN
     ) {}
 
     async keep(saves: HeldSave[]): Promise<void> {
         if (saves.length === 0 && this.left.size === 0) return;
+        if (saves.length > 0 && this.secret !== null && !this.secret) throw new Error('There is no BOT_SERVICE_TOKEN to seal with: nothing is left in the shared store');
         const client = this.client();
         const there = this.written.size > 0 ? await this.within(client.hGetAll(KEY)) : {};
         const now = new Set<string>();
@@ -169,7 +173,7 @@ export class HeldSaves {
 
     /**
      * The same text at the same place seals the same way, so an entry is still compared as it was written. The place is
-     * sealed with it: an entry moved under another does not open. Without a token nothing is saved to Orbit either.
+     * sealed with it: an entry moved under another does not open.
      */
     private seal(field: string, changed: number, text: string): string {
         if (!this.secret) return text;

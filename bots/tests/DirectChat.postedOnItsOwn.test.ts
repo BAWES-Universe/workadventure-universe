@@ -199,6 +199,8 @@ describe('what a Brick posts on its own is part of the conversation', () => {
             expect.objectContaining({ userUuid: sara.uuid, conversationHistory: [expect.objectContaining({ message: REMINDER, sender: 'bot' })] }),
             'periodic',
             // Whether no Forget of the person came while it was on its way
+            expect.any(Function),
+            // And what to do if Orbit refuses it
             expect.any(Function)
         );
         vi.useRealTimers();
@@ -231,3 +233,52 @@ describe('what a Brick posts on its own is part of the conversation', () => {
         vi.useRealTimers();
     });
 });
+
+describe('keeping what a Brick posted', () => {
+    it('does not put back what was forgotten while the post waited behind a reply', async () => {
+        vi.useFakeTimers();
+        const persistent = new PersistentMemory({ debounceInterval: 10 });
+        Object.assign(persistent.getMemoryStorage(), { saveMemory: async () => true, loadMemories: async () => [] });
+        const { dm, say, lines, stopAnswering, carryOn } = service(persistent);
+        await say('hello');
+        stopAnswering();
+        const reply = say('and another thing');
+        const kept = dm.keepPosted(BRICK, sara, REMINDER, Date.now(), '$reminder');
+        persistent.forget(BRICK, { everyone: false, userUuids: [sara.uuid] });
+        carryOn();
+        await reply;
+        expect(await kept).toBe(true);
+        expect(lines()).not.toContain(`bot: ${REMINDER}`);
+        vi.useRealTimers();
+    });
+
+    it('does not put back what was forgotten while the post was being sent', async () => {
+        const persistent = new PersistentMemory({ debounceInterval: 10 });
+        Object.assign(persistent.getMemoryStorage(), { saveMemory: async () => true, loadMemories: async () => [] });
+        const { dm, lines } = service(persistent);
+        const posted = dm.forgetMark();
+        persistent.forget(BRICK, { everyone: false, userUuids: [sara.uuid] });
+        await dm.keepPosted(BRICK, sara, REMINDER, Date.now(), '$reminder', posted);
+        expect(lines()).toEqual([]);
+    });
+
+    it('offers a post again when it could not be kept the first time', async () => {
+        const { dm } = service();
+        const { bridge, deps } = chat(dm);
+        deps.keepPosted.mockImplementationOnce(async () => false);
+        await bridge.speakInDirectChat(BRICK, SARA, REMINDER, 'computer-report:7');
+        await new Promise((resolve) => setImmediate(resolve));
+        deps.keepPosted.mockImplementationOnce(async () => false);
+        await (bridge as any).keepPost(BRICK, SARA, { uuid: sara.uuid, isGuest: false }, '$posted-1', REMINDER, Date.now());
+        expect(deps.keepPosted).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not keep the words of a second try whose message cannot be read', async () => {
+        const { dm } = service();
+        const { bridge, client, deps } = chat(dm);
+        client.getEvent.mockResolvedValue(null as never);
+        await bridge.speakInDirectChat(BRICK, SARA, REMINDER, 'computer-report:7', { again: true });
+        expect(deps.keepPosted).not.toHaveBeenCalled();
+    });
+});
+

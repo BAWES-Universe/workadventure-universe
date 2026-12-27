@@ -997,6 +997,16 @@ export class ConversationMemory {
         return 0;
     }
 
+    /** A point among the Forgets, to ask later whether one of a person came after it (forgottenAfter). */
+    forgetMark(): number {
+        return this.forgetsSoFar();
+    }
+
+    /** Whether this person, or everyone, has been forgotten since forgetMark() answered `mark`. Only a memory kept with Orbit has Forgets. */
+    forgottenAfter(_botId: string, _userUuid: string, _mark: number): boolean {
+        return false;
+    }
+
     /** Whose this number is, as far as is known. */
     protected ownerOf(key: string): string | undefined {
         return this.memories.get(key)?.userUuid;

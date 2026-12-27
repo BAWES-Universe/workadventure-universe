@@ -31,7 +31,7 @@ function store() {
             };
         },
     };
-    return { hash, client, saves: new HeldSaves(() => client) };
+    return { hash, client, saves: new HeldSaves(() => client, 3000, null) };
 }
 
 describe('PersistentMemory: saves left for the next bot server', () => {
@@ -115,7 +115,7 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         ] as const) {
             await annaSays(server_, 'send me both');
             server_.getMemory(BOT, NUMBER)!.pendingMedia = [...files];
-            await stop(server_, new HeldSaves(() => client));
+            await stop(server_, new HeldSaves(() => client, 3000, null));
         }
         expect(hash.size).toBe(2);
         taken = [];
@@ -148,7 +148,7 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await annaSays(other, 'and theirs');
         // The same file asked for again later is another one
         other.getMemory(BOT, NUMBER)!.pendingMedia = [{ ...sent }, { ...theirs }, { ...sent, createdAt: 4 }];
-        await stop(other, new HeldSaves(() => client));
+        await stop(other, new HeldSaves(() => client, 3000, null));
 
         await next.takeFromLastServer(saves);
         await vi.advanceTimersByTimeAsync(31_000);
@@ -419,7 +419,7 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await annaSays(first, 'I like green tea');
         await stop(first, saves);
         const next = server({ away: false });
-        await next.takeFromLastServer(new HeldSaves(() => client));
+        await next.takeFromLastServer(new HeldSaves(() => client, 3000, null));
         await vi.advanceTimersByTimeAsync(31_000);
         await stop(first, saves);
         expect(hash.size).toBe(0);
@@ -435,11 +435,11 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await stop(first, saves);
 
         // It reads the entry and is gone before the bot is read and the save made: nothing of its own is written
-        await server({ away: true }).takeFromLastServer(new HeldSaves(() => client));
+        await server({ away: true }).takeFromLastServer(new HeldSaves(() => client, 3000, null));
         expect(hash.size).toBe(1);
 
         const third = server({ away: false });
-        await third.takeFromLastServer(new HeldSaves(() => client));
+        await third.takeFromLastServer(new HeldSaves(() => client, 3000, null));
         await vi.advanceTimersByTimeAsync(31_000);
         expect(lines(taken.at(-1))).toEqual(['I like green tea']);
         expect(hash.size).toBe(0);
@@ -455,7 +455,7 @@ describe('PersistentMemory: saves left for the next bot server', () => {
 
         const next = server({ away: true });
         const report = vi.spyOn(next.getMemoryStorage(), 'acknowledgeForgets').mockResolvedValue(true);
-        await next.takeFromLastServer(new HeldSaves(() => client));
+        await next.takeFromLastServer(new HeldSaves(() => client, 3000, null));
         const drop = client.eval;
         client.eval = async () => {
             throw new Error('store is away');
@@ -480,7 +480,7 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await first.loadMemories(BOT);
         await annaSays(first, 'I like green tea');
         await stop(first, saves);
-        const taking = new HeldSaves(() => client);
+        const taking = new HeldSaves(() => client, 3000, null);
         const [held] = await taking.take();
         hash.set(held.claim.field, `${held.claim.raw} `);
         await taking.drop([held.claim]);
@@ -772,12 +772,12 @@ describe('PersistentMemory: saves left for the next bot server', () => {
             vi.mocked(memory.getMemoryStorage().saveMemory).mockResolvedValue(false);
             await annaSays(memory, line);
         }
-        const stores = [new HeldSaves(() => client), new HeldSaves(() => client)];
+        const stores = [new HeldSaves(() => client, 3000, null), new HeldSaves(() => client, 3000, null)];
         // Each writes twice, and neither sees the other's before it writes
         await Promise.all([one.keepForNextServer(stores[0]), two.keepForNextServer(stores[1])]);
         await Promise.all([one.keepForNextServer(stores[0]), two.keepForNextServer(stores[1])]);
 
-        await server({ away: false }).takeFromLastServer(new HeldSaves(() => client));
+        await server({ away: false }).takeFromLastServer(new HeldSaves(() => client, 3000, null));
         await vi.advanceTimersByTimeAsync(100_000);
         expect(lines(taken.at(-1))).toEqual(['I like green tea', 'I like jazz']);
         expect(taken.at(-1)?.personalInfo.preferences).toEqual(expect.arrayContaining(['green tea', 'jazz']));
@@ -786,7 +786,7 @@ describe('PersistentMemory: saves left for the next bot server', () => {
 
     it('loses nothing when a server stops before it has found what the one before it left', async () => {
         const { hash, client } = store();
-        const saves = () => new HeldSaves(() => client);
+        const saves = () => new HeldSaves(() => client, 3000, null);
         const first = server({ away: false });
         await first.loadMemories(BOT);
         vi.mocked(first.getMemoryStorage().saveMemory).mockResolvedValue(false);
@@ -813,11 +813,11 @@ describe('PersistentMemory: saves left for the next bot server', () => {
             await memory.loadMemories(BOT);
             vi.mocked(memory.getMemoryStorage().saveMemory).mockResolvedValue(false);
             await annaSays(memory, line);
-            await memory.keepForNextServer(new HeldSaves(() => client));
+            await memory.keepForNextServer(new HeldSaves(() => client, 3000, null));
         }
         expect(hash.size).toBe(2);
         const next = server({ away: true });
-        await next.takeFromLastServer(new HeldSaves(() => client));
+        await next.takeFromLastServer(new HeldSaves(() => client, 3000, null));
         next.forget(BOT, { everyone: false, userUuids: ['anna'], rows: [{ id: 'row-1', userUuid: 'anna' }] });
         await vi.advanceTimersByTimeAsync(100);
         expect(hash.size).toBe(0);
@@ -899,14 +899,14 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         client.eval = async () => {
             throw new Error('store is away');
         };
-        await server({ away: false, holds: () => [structuredClone(row)] }).takeFromLastServer(new HeldSaves(() => client));
+        await server({ away: false, holds: () => [structuredClone(row)] }).takeFromLastServer(new HeldSaves(() => client, 3000, null));
         await vi.advanceTimersByTimeAsync(31_000);
         row = structuredClone(taken.at(-1)!);
         expect(row.relationship.totalMessages).toBe(2);
         client.eval = drop;
         expect(hash.size).toBe(1);
 
-        await server({ away: false, holds: () => [structuredClone(row)] }).takeFromLastServer(new HeldSaves(() => client));
+        await server({ away: false, holds: () => [structuredClone(row)] }).takeFromLastServer(new HeldSaves(() => client, 3000, null));
         await vi.advanceTimersByTimeAsync(31_000);
         expect(taken.at(-1)?.relationship.totalMessages).toBe(2);
         expect(lines(taken.at(-1))).toEqual(['I like jazz', 'I like green tea']);
@@ -923,7 +923,7 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await stop(first, saves);
         const next = server({ away: true });
         const report = vi.spyOn(next.getMemoryStorage(), 'acknowledgeForgets').mockResolvedValue(true);
-        await next.takeFromLastServer(new HeldSaves(() => client));
+        await next.takeFromLastServer(new HeldSaves(() => client, 3000, null));
         // A stop writes twice: the last lines come after the next server has read
         first.addMessage(BOT, NUMBER, 'and jazz', 'person', 'bubble');
         await stop(first, saves);
@@ -944,13 +944,13 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await vi.advanceTimersByTimeAsync(40_000);
         await stop(first, saves);
         const next = server({ away: true });
-        await next.takeFromLastServer(new HeldSaves(() => client));
+        await next.takeFromLastServer(new HeldSaves(() => client, 3000, null));
         const hung = vi.fn(() => new Promise<number>(() => undefined));
         client.eval = hung;
         next.forget(BOT, { everyone: true, userUuids: [] });
         next.setUserUuid(BOT, NUMBER, 'dana', true);
         next.addMessage(BOT, NUMBER, 'me too', 'person', 'bubble');
-        const leaving = next.keepForNextServer(new HeldSaves(() => client));
+        const leaving = next.keepForNextServer(new HeldSaves(() => client, 3000, null));
         // One try is waited for, not one for each of them: the write comes after that
         await vi.advanceTimersByTimeAsync(3_100);
         expect([...hash.values()].map((raw) => (JSON.parse(raw) as { userUuid: string }).userUuid)).toContain('dana');
@@ -958,6 +958,50 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await vi.advanceTimersByTimeAsync(3_100);
         await leaving;
         expect(hung).toHaveBeenCalledTimes(2);
+    });
+
+    const waitingFile = (url: string) => ({ url, mediaType: 'file' as const, mimeType: 'application/pdf', createdAt: 1, retryCount: 0 });
+
+    it('leaves nothing in the shared store when there is no token to seal it with', async () => {
+        const { hash, client } = store();
+        const first = server({ away: true });
+        await annaSays(first, 'I like green tea');
+        await expect(stop(first, new HeldSaves(() => client, 3000, ''))).rejects.toThrow('BOT_SERVICE_TOKEN');
+        expect(hash.size).toBe(0);
+    });
+
+    it('keeps a waiting file that a newer copy in Orbit, with every line, does not hold', async () => {
+        const { hash, saves } = store();
+        const first = server({ away: true });
+        await annaSays(first, 'send me a');
+        first.getMemory(BOT, NUMBER)!.pendingMedia = [waitingFile('https://files.example/a.pdf')];
+        await stop(first, saves);
+        const left = (JSON.parse([...hash.values()][0]) as { memory: BotPlayerMemory }).memory;
+        const row = { ...left, personalInfo: { ...left.personalInfo, facts: new Map() }, pendingMedia: [], lastUpdated: left.lastUpdated + 1 };
+
+        const next = server({ away: false, holds: () => [structuredClone(row)] });
+        await next.takeFromLastServer(saves);
+        await next.loadMemories(BOT);
+        await vi.advanceTimersByTimeAsync(31_000);
+
+        expect(taken.at(-1)?.pendingMedia.map((one) => one.url)).toEqual(['https://files.example/a.pdf']);
+    });
+
+    it('saves the files waiting in every chat of a person once Orbit can be read', async () => {
+        const orbit = { away: true };
+        const memory = server(orbit);
+        await memory.loadMemories(BOT).catch(() => undefined);
+        for (const [number, line] of [[NUMBER, 'send me a'], [NUMBER + 1, 'send me b']] as const) {
+            memory.setUserUuid(BOT, number, 'anna', true);
+            memory.addMessage(BOT, number, line, 'person', 'bubble');
+        }
+        memory.getMemory(BOT, NUMBER)!.pendingMedia = [waitingFile('https://files.example/a.pdf')];
+        memory.getMemory(BOT, NUMBER + 1)!.pendingMedia = [waitingFile('https://files.example/b.pdf')];
+        await vi.advanceTimersByTimeAsync(40_000);
+        orbit.away = false;
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(taken.at(-1)?.pendingMedia.map((one) => one.url).sort()).toEqual(['https://files.example/a.pdf', 'https://files.example/b.pdf']);
     });
 
     it('leaves the files waiting in every chat of a person, each once', async () => {
@@ -984,7 +1028,7 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await stop(first, saves);
         const next = server({ away: false, holds: () => [] });
         vi.spyOn(next.getMemoryStorage(), 'forgetsSince').mockResolvedValue({ numbered: false, notice: { everyone: false, userUuids: ['anna'] } });
-        await next.takeFromLastServer(new HeldSaves(() => client));
+        await next.takeFromLastServer(new HeldSaves(() => client, 3000, null));
         await vi.advanceTimersByTimeAsync(31_000);
         expect(taken).toEqual([]);
         expect(hash.size).toBe(0);
@@ -997,9 +1041,9 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await stop(first, saves);
         const next = server({ away: true });
         vi.spyOn(next.getMemoryStorage(), 'forgetsSince').mockResolvedValue({ numbered: true, notice: null, heard: 42 });
-        await next.takeFromLastServer(new HeldSaves(() => client));
+        await next.takeFromLastServer(new HeldSaves(() => client, 3000, null));
         hash.clear();
-        await next.keepForNextServer(new HeldSaves(() => client));
+        await next.keepForNextServer(new HeldSaves(() => client, 3000, null));
         expect((JSON.parse([...hash.values()][0]) as { heard?: number }).heard).toBe(42);
     });
 
