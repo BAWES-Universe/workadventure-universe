@@ -14,6 +14,8 @@ import {
 } from "matrix-js-sdk";
 import type { MatrixClient } from "matrix-js-sdk";
 import { get } from "svelte/store";
+import { universeEmojis } from "../../../../Components/EmojiPicker/customEmoji";
+import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
 
 vi.hoisted(() => {
     (window as unknown as { env: Record<string, unknown> }).env = {};
@@ -246,6 +248,28 @@ describe("a message the chat server does not take", () => {
             expect(words(chat)).toEqual(["first"]);
         }
     );
+
+    // Such a message is handed on only after its pictures, so the box lets its words go later than for any other
+    it("keeps a refused message with a universe's emoji, its words and the message it answers", async () => {
+        const tea = { id: "tea", name: "tea", url: "blob:tea", animated: false, addedByName: null, canRemove: false };
+        universeEmojis.set({ universeId: "u1", universeName: "Here", canAdd: false, emojis: [tea] });
+        const { chat } = open();
+        answer = refuseWords("time for :tea:");
+        selectedChatMessageToReply.set({ id: "$asked" } as never);
+
+        chat.sendMessage("time for :tea:");
+        await chat.wordsOnTheWay();
+        await vi.waitFor(() => expect(words(chat)).toEqual(["time for :tea:"]));
+
+        answer = () => "take";
+        rows(chat)[0].unsent!.retry();
+        await vi.waitFor(() => expect(requests).toHaveLength(2));
+        expect(requests[1].content).toMatchObject({
+            body: "time for :tea:",
+            "m.relates_to": { "m.in_reply_to": { event_id: "$asked" } },
+        });
+        universeEmojis.set(undefined);
+    });
 
     it("does not take the one queued behind it along: two in flight, the first refused, the second still goes", async () => {
         const { chat, room } = open();

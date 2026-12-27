@@ -24,12 +24,14 @@
 </script>
 
 <!-- One line on purpose: a line break here would be a space in the words -->
-{#each parts as part, index (index)}{#if part.url}<img
+{#each parts as part, index (index)}{#if part.url}<!-- svelte-ignore a11y-no-noninteractive-element-to-interactive-role --><img
             use:emojiCards={content}
             class="custom-emoji"
             src={part.url}
             alt={part.text}
             title={part.text}
+            tabindex="0"
+            role="button"
         />{:else}{part.text}{/if}{/each}
 
 <style>
