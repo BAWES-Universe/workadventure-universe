@@ -139,7 +139,7 @@ for (const [name, make] of Object.entries(all)) {
         it('makes the greeting from what was said before, also when the connection ended while it was being allowed', async () => {
             const { behavior, memory, asked } = ready();
             memory.startConversation('bot-1', 1);
-            memory.addMessage('bot-1', 1, 'My boat is called Seagull', 'player', 'room#space');
+            memory.addMessage('bot-1', 1, 'My boat is called Seagull', 'person', 'room#space');
             behavior.activeConversations.set(1, { playerId: 1, spaceName: 'room#space', messageQueue: [], pendingAnswers: [] });
             behavior.currentSpaceName = 'room#space';
 
@@ -151,7 +151,7 @@ for (const [name, make] of Object.entries(all)) {
         it('makes a reply from what was said before, also when the connection ended before it was asked for', async () => {
             const { behavior, memory, asked } = ready();
             memory.startConversation('bot-1', 1);
-            memory.addMessage('bot-1', 1, 'My boat is called Seagull', 'player', 'room#space');
+            memory.addMessage('bot-1', 1, 'My boat is called Seagull', 'person', 'room#space');
 
             await behavior.turnOf(1)(async () => {
                 behavior.leaveMemory([1]);
