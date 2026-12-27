@@ -1018,7 +1018,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         
         try {
             // Get conversation context (use first follower for context, but message goes to all)
-            const context = this.conversationMemory?.getConversationContext(botId, followerPlayer.userId) || '';
+            const context = theirTurn(() => this.memoryFor(botId, followerPlayer.userId)?.getConversationContext(botId, followerPlayer.userId)) || '';
             
             // Generate arrival and goodbye message using AI
             const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to the ${areaName} area. Let them know you've arrived at the destination, it was nice talking to them, and you'll see them soon. Then say goodbye.`;
@@ -1198,7 +1198,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         
         try {
             // Get conversation context (use first follower for context, but message goes to all)
-            const context = this.conversationMemory?.getConversationContext(botId, followerPlayer.userId) || '';
+            const context = theirTurn(() => this.memoryFor(botId, followerPlayer.userId)?.getConversationContext(botId, followerPlayer.userId)) || '';
             
             // Generate arrival and goodbye message using AI
             const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to ${personName}. Let them know you've arrived at the destination, it was nice talking to them, and you'll see them soon. Then say goodbye.`;
@@ -1349,7 +1349,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         }
 
         // Get conversation context
-        const context = this.conversationMemory?.getConversationContext(botId, playerId) || '';
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
 
         let fullMessage = '';
         let greetingResponseId = greetingReplyId(botId, playerId);
@@ -1504,8 +1504,8 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         }
 
         // Get conversation context (includes memory, emotions, relationship history)
-        const context = this.conversationMemory?.getConversationContext(botId, playerId) || '';
-        const playerName = this.resolvePlayerName(botId, playerId, this.conversationMemory, spaceName);
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
+        const playerName = this.resolvePlayerName(botId, playerId, this.memoryFor(botId, playerId), spaceName);
 
         // Generate natural response using AI - not a greeting, just respond naturally
         let fullMessage = '';
@@ -1773,7 +1773,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         }
 
         // Get conversation context (includes memory, emotions, relationship history)
-        const context = this.conversationMemory?.getConversationContext(botId, playerId) || '';
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
 
         // Generate streaming response
         let fullMessage = '';
@@ -2027,7 +2027,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
             return;
         }
 
-        const context = this.conversationMemory?.getConversationContext(botId, playerId) || '';
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
         const destinationText = destinationType === 'person' ? 'this person' : 'the destination';
         
         let fullMessage = '';

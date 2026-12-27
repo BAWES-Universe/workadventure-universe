@@ -119,8 +119,9 @@ for (const [name, make] of Object.entries(all)) {
                 yield { content: 'Good to see you.' };
                 yield { done: true };
             };
-            behavior.setServices({ generateBotResponseStream: says, generateGreetingStream: says } as never, {} as never);
-            return { behavior, memory, added: vi.spyOn(memory, 'addMessage') };
+            const asked = vi.fn(says);
+            behavior.setServices({ generateBotResponseStream: asked, generateGreetingStream: asked } as never, {} as never);
+            return { behavior, memory, asked, added: vi.spyOn(memory, 'addMessage') };
         }
 
         it('records the greeting in the memory it began with', async () => {
@@ -133,6 +134,31 @@ for (const [name, make] of Object.entries(all)) {
 
             expect(added).toHaveBeenCalledWith('bot-1', 1, 'Good to see you.', 'bot', 'room#space');
             expect(behavior.conversationMemory.getMemory('bot-1', 1)).toBeFalsy();
+        });
+
+        it('makes the greeting from what was said before, also when the connection ended while it was being allowed', async () => {
+            const { behavior, memory, asked } = ready();
+            memory.startConversation('bot-1', 1);
+            memory.addMessage('bot-1', 1, 'My boat is called Seagull', 'player', 'room#space');
+            behavior.activeConversations.set(1, { playerId: 1, spaceName: 'room#space', messageQueue: [], pendingAnswers: [] });
+            behavior.currentSpaceName = 'room#space';
+
+            await behavior.heldTurn(1)(() => behavior.generateAIGreeting('room#space', 1, 'bot-1'));
+
+            expect(JSON.stringify(asked.mock.calls)).toContain('Seagull');
+        });
+
+        it('makes a reply from what was said before, also when the connection ended before it was asked for', async () => {
+            const { behavior, memory, asked } = ready();
+            memory.startConversation('bot-1', 1);
+            memory.addMessage('bot-1', 1, 'My boat is called Seagull', 'player', 'room#space');
+
+            await behavior.turnOf(1)(async () => {
+                behavior.leaveMemory([1]);
+                await behavior.generateAIResponseStream('room#space', 1, 'hello', 'bot-1');
+            });
+
+            expect(JSON.stringify(asked.mock.calls)).toContain('Seagull');
         });
 
         it.each(['sendAreaArrivalMessage', 'sendPersonArrivalMessage'])('%s records what was said on arriving', async (arrival) => {
