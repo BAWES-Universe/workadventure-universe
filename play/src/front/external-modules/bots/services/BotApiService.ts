@@ -1585,6 +1585,21 @@ export class BotApiService {
         return await this.brickWrite("/api/bricks", { method: "POST", body: JSON.stringify(brick) });
     }
 
+    /** The jobs the person's Bricks have open with each other (game #2277). Answers with `{ cards }`. */
+    async getMyBrickWork(): Promise<unknown> {
+        return await this.brickWrite("/api/bricks/work-cards", {});
+    }
+
+    /** One job, open or ended: `{ record }`. Throws with `status` 404 when there is none to show. */
+    async getBrickWorkRecord(workId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/work-cards/${encodeURIComponent(workId)}`, {});
+    }
+
+    /** Stop on a job. Answers with `{ status }`, how the job stands now. */
+    async stopBrickWork(workId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/work-cards/${encodeURIComponent(workId)}/stop`, { method: "POST" });
+    }
+
     /**
      * A Brick's computer as its owner sees it (game #2000): whether it is on, what it is doing, how much of the month is
      * left. Only reads; it never makes or wakes anything. `{ computer }`.
@@ -2218,9 +2233,16 @@ export class BotApiService {
         });
     }
 
-    /** Everything one Brick did by itself for its owner, newest first (game #2002): `{ runs, next }`; `before` is the last page's `next`. */
-    async getBrickDid(brickId: string, before?: string): Promise<unknown> {
-        const query = before ? `?before=${encodeURIComponent(before)}` : "";
+    /**
+     * Everything one Brick did by itself for its owner, newest first (game #2002): `{ runs, next }`; `before` is the last page's
+     * `next`, and `itemId` keeps one goal's, task's or watch's own runs.
+     */
+    async getBrickDid(brickId: string, before?: string, itemId?: string): Promise<unknown> {
+        const asked = [
+            ...(before ? [`before=${encodeURIComponent(before)}`] : []),
+            ...(itemId ? [`item=${encodeURIComponent(itemId)}`] : []),
+        ];
+        const query = asked.length > 0 ? `?${asked.join("&")}` : "";
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/did${query}`, {});
     }
 

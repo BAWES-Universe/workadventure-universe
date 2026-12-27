@@ -113,21 +113,41 @@ describe('what the Brick says in the chat', () => {
         expect(WAKE_KEY).toBe('universe.wake');
     });
 
-    it('says once that the App was away, and whether the look after found anything', async () => {
-        const away = { from: '2026-12-07T10:00:00.000Z', to: '2026-12-07T10:20:00.000Z' };
-        const nothing = runner({ kind: 'result', result: { kind: 'nothing_new', progress: {}, records: { raised: [], held: [], complete: true } } });
-        await nothing.once(run({ wake: wake({ away }) }));
-        expect(nothing.speaker.say.mock.calls.map((call) => [call[2], call[3]])).toEqual([
-            ['Shop Inbox was away from 1:00 PM to 1:20 PM. I checked again after and found nothing missed.', 'brick-away:run-1'],
-        ]);
-        const something = runner({ kind: 'result', result: { kind: 'tell', message: 'A return request arrived.', needsYou: false, progress: {}, records: { raised: [], held: [], complete: true } } });
-        await something.once(run({ wake: wake({ away }) }));
-        expect(something.speaker.say.mock.calls[1][2]).toContain('what I found is above');
-        // Something found in a look that read only part: the line says the rest was not looked at
+    const gap = { from: '2026-12-07T10:00:00.000Z', to: '2026-12-07T10:20:00.000Z' };
+    const signedOut = { ...gap, signedOut: true };
+    const readAll: TaskOutcome = { kind: 'result', result: { kind: 'nothing_new', progress: {}, records: { raised: [], held: [], complete: true } } };
+    const toldAll: TaskOutcome = { kind: 'result', result: { kind: 'tell', message: 'A return request arrived.', needsYou: false, progress: {}, records: { raised: [], held: [], complete: true } } };
+
+    it('says once that it could not watch the App, and what the look after found', async () => {
+        const nothing = runner(readAll);
+        await nothing.once(run({ wake: wake({ away: signedOut }) }));
+        expect(nothing.speaker.say.mock.calls.map((call) => [call[2], call[3]])).toEqual([['I couldn’t watch Shop Inbox from 1:00 PM to 1:20 PM. I checked again and found nothing new.', 'brick-away:run-1']]);
+        const something = runner(toldAll);
+        await something.once(run({ wake: wake({ away: gap }) }));
+        expect(something.speaker.say.mock.calls[1][2]).toBe('I couldn’t watch Shop Inbox from 1:00 PM to 1:20 PM. I checked again, and what I found is above.');
+        // A look that read only part says so whatever it found, with the button to have the rest looked at
         const partly = runner(spoke);
-        await partly.once(run({ wake: wake({ away }) }));
-        expect(partly.speaker.say.mock.calls[1][2]).toContain("couldn't look at everything");
-        expect(awayText('Shop Inbox', { from: '2026-12-06T20:00:00Z', to: '2026-12-07T10:20:00Z' }, false, 'Asia/Kuwait')).toContain('from 11:00 PM on Sun, Dec 6 to 1:20 PM');
+        await partly.once(run({ wake: wake({ away: gap }) }));
+        expect(partly.speaker.say.mock.calls[1][2]).toBe('I couldn’t watch Shop Inbox from 1:00 PM to 1:20 PM. I checked again, and what I found is above. I haven’t seen everything from that time.\n\n[Check the rest](#check-rest=brick-1)');
+    });
+
+    it('says nothing about a time that ended by itself when the look read everything and found nothing', async () => {
+        const { speaker, api, once } = runner(readAll);
+        await once(run({ wake: wake({ away: gap }) }));
+        expect(speaker.say).not.toHaveBeenCalled();
+        expect(api.report).toHaveBeenCalledWith('run-1', expect.objectContaining({ outcome: 'quiet', result: 'Checked again, nothing new' }));
+        // Read in part, the same time is said
+        const part = runner(quiet);
+        await part.once(run({ wake: wake({ away: gap }) }));
+        expect(part.speaker.say.mock.calls[0][2]).toContain('I checked again. I haven’t seen everything from that time.');
+    });
+
+    it('tells the look which time to read', () => {
+        const prompt = taskPrompt(run({ wake: wake({ away: gap }) }), { name: 'Desk', instructions: '' }, new Date('2026-12-07T10:21:00Z'), { apps: true });
+        expect(prompt).toContain('You could not watch Shop Inbox from');
+        expect(prompt).toContain('1:00 PM');
+        expect(wakeOf({ app: 'A', away: signedOut })?.away?.signedOut).toBe(true);
+        expect(wakeOf({ app: 'A', away: gap })?.away?.signedOut).toBeUndefined();
     });
 
     it('says when that was the day’s most, with the button to raise it', async () => {
@@ -151,13 +171,17 @@ describe('what the Brick says in the chat', () => {
 
 describe('the lines about an App that was away or used up', () => {
     const away = { from: '2026-12-06T08:00:00Z', to: '2026-12-06T09:30:00Z' };
-    it('says nothing was missed only after a look that read everything, in the job’s language', () => {
-        expect(awayText('Gmail', away, false, 'Asia/Kuwait')).toContain('found nothing missed');
-        const part = awayText('Gmail', away, false, 'Asia/Kuwait', 'Check my mail', false);
-        expect(part).not.toContain('nothing missed');
-        expect(part).toContain('couldn\'t look at everything');
-        expect(awayText('Gmail', away, true, 'Asia/Kuwait', 'Check my mail', false)).toContain('couldn\'t look at everything');
-        expect(awayText('Gmail', away, false, 'Asia/Kuwait', 'تابع بريدي وجهز الردود')).toContain('لم أجد شيئًا فائتًا');
+    it('claims a full look only after one, in the job’s language', () => {
+        expect(awayText('Gmail', away, false, 'Asia/Kuwait')).toContain('found nothing new');
+        const part = awayText('Gmail', away, false, 'Asia/Kuwait', 'Check my mail', false, 'brick-9');
+        expect(part).not.toContain('nothing new');
+        expect(part).toContain('I haven’t seen everything');
+        expect(part).toContain('[Check the rest](#check-rest=brick-9)');
+        const arabic = awayText('Gmail', away, false, 'Asia/Kuwait', 'تابع بريدي وجهز الردود', false, 'brick-9');
+        expect(arabic).toContain('لم أطّلع على كل ما في تلك الفترة');
+        expect(arabic).toContain('[افحص الباقي](#check-rest=brick-9)');
+        expect(awayText('Gmail', away, false, 'Asia/Kuwait', 'تابع بريدي وجهز الردود')).toContain('لم أجد جديدًا');
+        expect(awayText('Gmail', { from: '2026-12-05T20:00:00Z', to: '2026-12-06T10:20:00Z' }, false, 'Asia/Kuwait')).toContain('from 11:00 PM on Sat, Dec 5 to 1:20 PM');
         expect(appsWaitText(['Gmail'], '2027-01-01T00:00:00Z', 'Asia/Kuwait', 'تابع بريدي')).toContain('استخدام التطبيقات');
         expect(appsWaitText(['Gmail', 'Slack'], '2027-01-01T00:00:00Z', 'Asia/Kuwait')).toContain('Gmail and Slack can\'t wake me');
     });

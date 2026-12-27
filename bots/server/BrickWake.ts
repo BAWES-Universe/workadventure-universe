@@ -9,7 +9,8 @@ export interface RunWake {
     eventName: string | null;
     /** When what woke it arrived; null for a look at a set time, a Run now or a look after being away. */
     arrivedAt: string | null;
-    away: { from: string; to: string } | null;
+    /** The time the App could not be watched; `signedOut` when its owner had to sign in again to end it. */
+    away: { from: string; to: string; signedOut?: true } | null;
     /** This look follows the one before by a few minutes: what it reads came in since. */
     more?: boolean;
     /** This was the last wake of the owner's most a day: when it can be woken again. */
@@ -48,7 +49,7 @@ export function wakeOf(raw: unknown): RunWake | null {
         app,
         eventName: text(wake.eventName),
         arrivedAt: time(wake.arrivedAt),
-        away: from && to ? { from, to } : null,
+        away: from && to ? { from, to, ...(away?.signedOut === true ? { signedOut: true as const } : {}) } : null,
         ...(wake.more === true ? { more: true } : {}),
         restsUntil: time(wake.restsUntil),
         maxPerDay: typeof wake.maxPerDay === 'number' ? wake.maxPerDay : null,
@@ -81,21 +82,34 @@ function onClock(iso: string, beside: string, timeZone: string, arabic: boolean)
     return arabic ? `${clock} يوم ${day(iso)}` : `${clock} on ${day(iso)}`;
 }
 
-/** "It also says when it may have missed something": after the look that followed, with whether that look found anything. */
-export function awayText(app: string, away: { from: string; to: string }, found: boolean, timeZone: string, words = '', complete = true): string {
+/**
+ * "[Check the rest](#check-rest=<brick>)": the button under a line that says not everything was seen. Tapped, it says those
+ * words to the Brick for its owner (game BrickChatLink).
+ */
+export const CHECK_REST_LINK = '#check-rest=';
+
+/**
+ * What the Brick says after the look that followed a time it could not watch the App (words approved 27 Dec 2026), in the
+ * language of the job's words. "Nothing new" and "what I found" without "I haven't seen everything" both claim a full look, so
+ * a look that didn't read everything always says so. Whether anything is said at all is the runner's to decide.
+ */
+export function awayText(app: string, away: { from: string; to: string }, found: boolean, timeZone: string, words = '', complete = true, brickId = ''): string {
     const arabic = inArabic(words);
     const from = onClock(away.from, away.to, timeZone, arabic);
     const to = onClock(away.to, away.to, timeZone, arabic);
-    if (arabic) {
-        const when = `تعذّر الوصول إلى ${app} من ${from} إلى ${to}.`;
-        if (!complete) return `${when} تحققتُ مرة أخرى بعد ذلك، لكني لم أستطع الاطلاع على كل ما في تلك الفترة.`;
-        return found ? `${when} تحققتُ مرة أخرى بعد ذلك، وما وجدته أعلاه.` : `${when} تحققتُ مرة أخرى بعد ذلك ولم أجد شيئًا فائتًا.`;
-    }
-    const when = `${app} was away from ${from} to ${to}.`;
-    // A look that didn't read everything says so, whatever it did find: "nothing missed" and "what I found" both claim a full look
-    if (!complete) return `${when} I checked again after, but couldn't look at everything from that time.`;
-    return found ? `${when} I checked again after, and what I found is above.` : `${when} I checked again after and found nothing missed.`;
+    const when = arabic ? `لم أستطع متابعة ${app} من ${from} إلى ${to}.` : `I couldn’t watch ${app} from ${from} to ${to}.`;
+    const looked = found
+        ? arabic ? 'تحققتُ مرة أخرى، وما وجدته أعلاه.' : 'I checked again, and what I found is above.'
+        : !complete
+          ? arabic ? 'تحققتُ مرة أخرى.' : 'I checked again.'
+          : arabic ? 'تحققتُ مرة أخرى ولم أجد جديدًا.' : 'I checked again and found nothing new.';
+    if (complete) return `${when} ${looked}`;
+    const said = `${when} ${looked} ${arabic ? 'لم أطّلع على كل ما في تلك الفترة.' : 'I haven’t seen everything from that time.'}`;
+    return brickId ? `${said}\n\n[${arabic ? 'افحص الباقي' : 'Check the rest'}](${CHECK_REST_LINK}${brickId})` : said;
 }
+
+/** The line of a look that followed such a time, read everything and found nothing: what the watch's history shows. */
+export const checkedAgainText = (words: string): string => (inArabic(words) ? 'تحققتُ مرة أخرى، لا جديد' : 'Checked again, nothing new');
 
 /** A chat link that opens the Brick's goals and tasks with this watch's "most a day" ready to change (game BrickChatLink). */
 export const WAKE_MAX_LINK = '#wake-max=';

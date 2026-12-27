@@ -7,6 +7,7 @@
     import PageSwitch from "../../external-modules/bots/components/page/PageSwitch.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import AppLogo from "./Apps/AppLogo.svelte";
+    import BrickDidPage from "./BrickDidPage.svelte";
     import { openBrickChat } from "./BrickChat";
     import { brickGoalsList, sayNext, sayTapProblem, type GoalItem } from "./BrickGoals";
     import {
@@ -24,7 +25,8 @@
 
     /**
      * "What wakes <Brick>" (approved item 44, picture k-list): everything an App wakes this Brick for, each with its own
-     * switch, what else could be asked for, and the way into the chat, where watching is asked for and agreed to.
+     * switch, what else could be asked for, and the way into the chat, where watching is asked for and agreed to. A
+     * watch's row opens its history.
      */
     export let botId: string;
     export let name: string;
@@ -36,6 +38,7 @@
     let busy = new Set<string>();
     // A switch Orbit refused is drawn again, so it shows what is really so
     let drawn = 0;
+    let opened: GoalItem | undefined;
 
     $: watches = $items.filter((item) => item.wake !== undefined && item.state !== "done");
     $: suggestions = wakeSuggestions(
@@ -104,60 +107,71 @@
     }
 </script>
 
-<div class="wp flex h-full min-h-0 flex-col" data-testid="brickWakesPage">
-    <PanelHeader title={$LL.chat.brick.wake.listTitle({ name })} {onBack} backLabel={name} canHide={false} />
-    <div class="body bkg">
-        <p class="bkg-lead">{$LL.chat.brick.wake.listSub({ name })}</p>
-        {#if $state === "failed"}
-            <div class="bkg-retry">
-                <p class="bkg-lead" data-testid="wakesFailed">{$LL.chat.brick.goals.loadFailed({ name })}</p>
-                <PageButton testId="wakesRetry" on:click={load}>{$LL.chat.brick.goals.retry()}</PageButton>
-            </div>
-        {:else if $state === "loading"}
-            <p class="bkg-lead" data-testid="wakesLoading">{$LL.chat.brick.loading()}</p>
-        {:else}
-            {#each watches as item (item.id)}
-                <div class="wrow" data-testid="wakeRow">
-                    <AppLogo name={item.wake?.app ?? ""} logo={item.wake?.logo ?? null} size={42} />
-                    <span class="mtx">
-                        <span class="t">{titleOf(item)}</span>
-                        <span class="s" data-testid="wakeRowLine">{line(item, $LL, $locale)}</span>
-                    </span>
-                    {#key drawn}
-                        <PageSwitch
-                            checked={item.state === "on"}
-                            label={titleOf(item)}
-                            disabled={busy.has(item.id)}
-                            testId="wakeSwitch"
-                            onChange={(on) => switchTo(item, on)}
-                        />
-                    {/key}
+{#if opened}
+    <BrickDidPage
+        {botId}
+        {name}
+        watch={{ itemId: opened.id, title: titleOf(opened), app: opened.wake?.app ?? "" }}
+        onBack={() => (opened = undefined)}
+    />
+{:else}
+    <div class="wp flex h-full min-h-0 flex-col" data-testid="brickWakesPage">
+        <PanelHeader title={$LL.chat.brick.wake.listTitle({ name })} {onBack} backLabel={name} canHide={false} />
+        <div class="body bkg">
+            <p class="bkg-lead">{$LL.chat.brick.wake.listSub({ name })}</p>
+            {#if $state === "failed"}
+                <div class="bkg-retry">
+                    <p class="bkg-lead" data-testid="wakesFailed">{$LL.chat.brick.goals.loadFailed({ name })}</p>
+                    <PageButton testId="wakesRetry" on:click={load}>{$LL.chat.brick.goals.retry()}</PageButton>
                 </div>
-            {/each}
-            {#if suggestions.length > 0}
-                <h3>{$LL.chat.brick.wake.also()}</h3>
-                {#each suggestions as app (wakeKey(app))}
-                    <div class="wrow" data-testid="wakeSuggestion">
-                        <AppLogo name={app.name} logo={app.logo} size={42} />
-                        <span class="mtx"><span class="t">{suggestionOf(app, $LL)}</span></span>
-                        <button
-                            type="button"
-                            class="add"
-                            data-testid="wakeAdd"
-                            aria-label={`${$LL.chat.brick.wake.add()}: ${suggestionOf(app, $LL)}`}
-                            on:click={() =>
-                                tell($LL.chat.brick.wake.addWords({ app: app.name, what: suggestionOf(app, $LL) }))}
-                            >{$LL.chat.brick.wake.add()}</button
-                        >
+            {:else if $state === "loading"}
+                <p class="bkg-lead" data-testid="wakesLoading">{$LL.chat.brick.loading()}</p>
+            {:else}
+                {#each watches as item (item.id)}
+                    <div class="wrow" data-testid="wakeRow">
+                        <button type="button" class="open" data-testid="wakeOpen" on:click={() => (opened = item)}>
+                            <AppLogo name={item.wake?.app ?? ""} logo={item.wake?.logo ?? null} size={42} />
+                            <span class="mtx">
+                                <span class="t">{titleOf(item)}</span>
+                                <span class="s" data-testid="wakeRowLine">{line(item, $LL, $locale)}</span>
+                            </span>
+                        </button>
+                        {#key drawn}
+                            <PageSwitch
+                                checked={item.state === "on"}
+                                label={titleOf(item)}
+                                disabled={busy.has(item.id)}
+                                testId="wakeSwitch"
+                                onChange={(on) => switchTo(item, on)}
+                            />
+                        {/key}
                     </div>
                 {/each}
+                {#if suggestions.length > 0}
+                    <h3>{$LL.chat.brick.wake.also()}</h3>
+                    {#each suggestions as app (wakeKey(app))}
+                        <div class="wrow" data-testid="wakeSuggestion">
+                            <AppLogo name={app.name} logo={app.logo} size={42} />
+                            <span class="mtx"><span class="t">{suggestionOf(app, $LL)}</span></span>
+                            <button
+                                type="button"
+                                class="add"
+                                data-testid="wakeAdd"
+                                aria-label={`${$LL.chat.brick.wake.add()}: ${suggestionOf(app, $LL)}`}
+                                on:click={() =>
+                                    tell($LL.chat.brick.wake.addWords({ app: app.name, what: suggestionOf(app, $LL) }))}
+                                >{$LL.chat.brick.wake.add()}</button
+                            >
+                        </div>
+                    {/each}
+                {/if}
             {/if}
-        {/if}
-        <button type="button" class="bkg-go-btn tell" data-testid="wakesTell" on:click={() => tell()}>
-            <IconMessage font-size="19" />{$LL.chat.brick.wake.tell({ name })}
-        </button>
+            <button type="button" class="bkg-go-btn tell" data-testid="wakesTell" on:click={() => tell()}>
+                <IconMessage font-size="19" />{$LL.chat.brick.wake.tell({ name })}
+            </button>
+        </div>
     </div>
-</div>
+{/if}
 
 <style>
     .wp {
@@ -183,6 +197,21 @@
     }
     .wrow + .wrow {
         border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .open {
+        display: flex;
+        flex: 1;
+        min-width: 0;
+        align-items: center;
+        gap: 12px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        font: inherit;
+        color: inherit;
+        text-align: start;
+        cursor: pointer;
     }
     .mtx {
         display: flex;

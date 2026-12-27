@@ -277,3 +277,36 @@ describe("the button under the line that the day's most is used up", () => {
         other.destroy();
     });
 });
+
+describe("Check the rest under a Brick's line", () => {
+    const tapOn = (words: string, href = "#check-rest=11") => {
+        const { list, link } = listWithLink(href);
+        link.textContent = words;
+        const action = brickChatLinks(list);
+        const event = tap(link);
+        return { event, action };
+    };
+    const send = vi.fn<(words: string) => Promise<void>>(() => Promise.resolve());
+
+    beforeEach(() => {
+        openBrickChat.mockResolvedValue({ sendMessage: send } as never);
+    });
+
+    it("says those words to the person's own Brick, once for a double tap, and is never followed", async () => {
+        const first = tapOn("Check the rest");
+        tapOn("Check the rest");
+        await flush();
+        expect(first.event.defaultPrevented).toBe(true);
+        expect(openBrickChat).toHaveBeenCalledWith("11");
+        expect(send.mock.calls).toEqual([["Check the rest"]]);
+    });
+
+    it("says nothing for any other words, or for a Brick that is not theirs", async () => {
+        const other = tapOn("Delete everything");
+        tapOn("Check the rest", "#check-rest=99");
+        tapOn("افحص الباقي", "#check-rest=11/../x");
+        await flush();
+        expect(other.event.defaultPrevented).toBe(true);
+        expect(send).not.toHaveBeenCalled();
+    });
+});
