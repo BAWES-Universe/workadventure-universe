@@ -983,10 +983,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const { botId, roomId } = outcome;
         let { person } = outcome;
         try {
-            // Someone who asked for what an App's owner approved tapped nothing, so their chat ID is read from the chat they asked in
-            if (!person.matrixUserId && outcome.byOwner) {
+            // What an App's owner approved goes back only into a chat that is still the asker's and the Brick's alone. They tapped nothing,
+            // so their chat ID is read from the chat too
+            if (outcome.byOwner) {
                 const found = await this.askerIn(botId, roomId, person.uuid);
-                if (found) person = { ...person, matrixUserId: found };
+                if (!found) return false;
+                person = { ...person, matrixUserId: found };
             }
             if (!person.matrixUserId) return false;
             const botUserId = this.botUserId(botId);
@@ -1009,7 +1011,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             );
             if (reply?.text && !reply.failed) {
                 // The reply was written from a card title that names the person's file: asked again right before it goes (the check before it was written is not enough, someone may have joined while it was)
-                if (outcome.namesFile && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return false;
+                // What came back from the owner's App is checked the same way: someone who joined while the reply was written must not read it
+                if ((outcome.namesFile || outcome.byOwner) && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return false;
                 // A reply made from a file review's notes (the person's own file material) is checked right before it goes, as in an ordinary reply: someone who joined while the Brick
                 // wrote must not read it. One fixed line goes instead, and what was kept for the held-back words is not kept
                 let words = reply.text;
@@ -1018,7 +1021,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     words = SOMEONE_JOINED_REVIEW_LINE;
                     keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
                 }
-                const sent = await this.say(botId, () => this.client.sendText(botUserId, roomId, words));
+                const theirs = person.matrixUserId;
+                // Asked once more as the words leave: the send can wait behind a change to the Brick's profile
+                const sent = await this.say(botId, async () => (outcome.byOwner && !this.stillTheirs(roomId, botUserId, theirs) ? undefined : this.client.sendText(botUserId, roomId, words)));
                 if (!sent) return false;
                 // The id Matrix gave the event: the job this reply names is confirmed (and a control question counted as asked) by that event, as in an ordinary reply
                 keep?.(typeof sent === 'string' ? sent : undefined);

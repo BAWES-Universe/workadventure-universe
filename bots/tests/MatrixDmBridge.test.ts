@@ -5192,6 +5192,21 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'It was sent.');
     });
 
+    it('says nothing of what an App owner approved when someone joined while the reply was being written', async () => {
+        await bridge.onEvent(message('hello'));
+        deps.checkAccess.mockImplementation(async () => ({ allowed: true, reason: null, user: { uuid: 'uuid-alice', name: 'Alice', isGuest: false } }));
+        const keep = vi.fn();
+        deps.reply.mockImplementationOnce(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, state_key: BOB, content: { membership: 'join' } } as any);
+            return { text: 'The supplier wrote back: Monday is fine.', media: [], keep };
+        });
+        client.sendText.mockClear();
+        const said = await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', byOwner: true, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(said).toBe(false);
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(keep).not.toHaveBeenCalled();
+    });
+
     it('GPT/CodeRabbit: the reply of an approved action that names a computer job is kept with the id Matrix gave its event (the job is confirmed by that event)', async () => {
         const keep = vi.fn();
         client.sendText.mockResolvedValueOnce('$howitended');

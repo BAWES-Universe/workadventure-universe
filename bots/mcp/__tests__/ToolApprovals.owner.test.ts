@@ -3,7 +3,7 @@
  * talking; only the owner's tap runs it; the person who asked hears how it ended.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ToolApprovals } from '../ToolApprovals';
+import { ToolApprovals, withWorkflowLine } from '../ToolApprovals';
 import { OrbitActionsUnavailable, type SavedAction } from '../OrbitActions';
 import type { AppUseAnswer } from '../AppUse';
 import { ASK_KEY, type AskField } from '../ApprovalCard';
@@ -77,7 +77,8 @@ class FakeOrbit {
     }
 }
 
-function setup(use: AppUseAnswer = ALLOWED, over: { ownerRoom?: boolean; ownChat?: boolean; orbit?: FakeOrbit } = {}) {
+function setup(use: AppUseAnswer = ALLOWED, over: { ownerRoom?: boolean; ownChat?: boolean; orbit?: FakeOrbit; failSends?: number } = {}) {
+    let failSends = over.failSends ?? 0;
     const orbit = over.orbit ?? new FakeOrbit();
     const sent: Array<{ room: string; content: Record<string, any> }> = [];
     const said: Array<{ room: string; text: string }> = [];
@@ -90,6 +91,7 @@ function setup(use: AppUseAnswer = ALLOWED, over: { ownerRoom?: boolean; ownChat
         orbit: orbit as never,
         cards: {
             send: async (_bot, room, content) => {
+                if (failSends-- > 0) throw new Error('chat is down');
                 sent.push({ room, content });
                 return `$card${sent.length}`;
             },
@@ -144,6 +146,31 @@ describe('an Ask on an App shared on a map Brick', () => {
         await s.propose();
         await s.propose();
         expect(s.sent).toHaveLength(1);
+    });
+
+    it('shows the card on the next ask when it could not be shown and the saved step could not be closed, and only once after that', async () => {
+        const s = setup(ALLOWED, { failSends: 1 });
+        s.orbit.cancel = async () => {
+            throw new Error('Orbit is down');
+        };
+        expect(await s.propose()).toMatchObject({ kind: 'failed' });
+        expect(s.sent).toHaveLength(0);
+        expect(await s.propose()).toMatchObject({ kind: 'waiting', result: { status: 'waiting_for_ok' } });
+        expect(s.sent).toHaveLength(1);
+        await s.propose();
+        expect(s.sent).toHaveLength(1);
+    });
+
+    it('keeps the line about who asked and the workflow line when the details fill the card, and counts what is left out', async () => {
+        const s = setup();
+        const args = Object.fromEntries(Array.from({ length: 24 }, (_, index) => [`field_${index}`, `value ${index}`]));
+        await s.approvals.propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: 'send_email', toolTitle: 'Send email', entry: ENTRY, args, decision: { ...ASK, coversWorkflows: true } });
+        const lines = field(s.sent[0].content).lines.map((line) => line.text);
+        expect(lines).toHaveLength(20);
+        expect(lines[0]).toBe('Sara (Staff) asked in Headquarters');
+        expect(lines[19]).toBe(withWorkflowLine([], true)[0].text);
+        // 17 details are shown, so 7 of the 24 are said to be left out
+        expect(lines[18]).toBe('…and 7 more details');
     });
 
     it('asks nobody and runs nothing when the person may not use the App, or the owner cannot be reached', async () => {

@@ -283,12 +283,20 @@ const CARD_LINES_MAX = 20;
  * A card that also asks about changing a GitHub Actions workflow ends with that line, always shown: when the call's own lines fill the card,
  * the last of them makes room for it.
  */
-export function withWorkflowLine(lines: AskLine[], coversWorkflows: boolean, unchecked = false): AskLine[] {
+export function withWorkflowLine(lines: AskLine[], coversWorkflows: boolean, unchecked = false, max = CARD_LINES_MAX): AskLine[] {
     // A card that asks about the workflow already says what Orbit found; the other line is for one that could not be checked
     const line = coversWorkflows ? WORKFLOW_CARD_LINE : unchecked ? WORKFLOW_UNCHECKED_LINE : null;
-    if (!line) return lines;
-    const kept = lines.length < CARD_LINES_MAX ? lines : [...lines.slice(0, CARD_LINES_MAX - 2), { text: `…and ${lines.length - (CARD_LINES_MAX - 2)} more details` }];
-    return [...kept, { text: line }];
+    if (!line) return shortened(lines, max);
+    return [...shortened(lines, max - 1), { text: line }];
+}
+
+/** At most `max` lines, the last then saying how many details are not shown, counting what an earlier cut already left out. */
+function shortened(lines: AskLine[], max: number): AskLine[] {
+    if (lines.length <= max) return lines;
+    const last = lines[lines.length - 1];
+    const earlier = last.label === undefined ? /^…and (\d+) more details$/.exec(last.text) : null;
+    const shown = lines.slice(0, max - 1);
+    return [...shown, { text: `…and ${lines.length - shown.length + (earlier ? Number(earlier[1]) - 1 : 0)} more details` }];
 }
 
 export class ToolApprovals {
@@ -527,15 +535,15 @@ export class ToolApprovals {
             askedIn: conversationKeyOf(roomId, person.playerId !== undefined),
             ...(decision.coversWorkflows ? { coversWorkflows: true as const } : {}),
         });
-        // The same thing asked again while the card waits: it is that card, and the owner is not told twice
-        if (!saved.created) return { kind: 'waiting', result: WAITING_OWNER_RESULT };
+        // The same thing asked again while the card waits: it is that card, and the owner is not told twice. One that was never shown is shown now
+        if (!saved.created && !(await this.noCardShown(saved.action.id))) return { kind: 'waiting', result: WAITING_OWNER_RESULT };
         const { action } = saved;
         const said = cardWords(toolName, input.toolTitle, args, entry.inputSchema, entry.serverName, entry.serverId);
         const facts: CardFacts = {
             action,
             title: said.title,
             ...(entry.serverName ? { actsAs: entry.serverName } : {}),
-            lines: ownerLines(ask.askerLabel, ask.place, withWorkflowLine(said.lines, decision.coversWorkflows === true, decision.workflowUnchecked === true)),
+            lines: ownerLines(ask.askerLabel, ask.place, said.lines, decision.coversWorkflows === true, decision.workflowUnchecked === true),
             offer: null,
             notReviewed: decision.notReviewed,
             waitMinutes: Math.max(1, Math.round((Date.parse(action.reviewExpiresAt) - this.now()) / 60_000)),
@@ -557,12 +565,19 @@ export class ToolApprovals {
             card.eventId = await this.sendCard(card, buildAsk(facts, this.now()), false);
         } catch (error) {
             console.warn(`[ToolApprovals] Could not show the owner's card for ${toolName}:`, errorText(error));
-            await this.deps.orbit.cancel(botId, action.id, { actorKey: ask.ownerUuid, revision: action.revision }).catch(() => undefined);
+            const closed = await this.deps.orbit.cancel(botId, action.id, { actorKey: ask.ownerUuid, revision: action.revision }).then(
+                () => true,
+                () => false
+            );
+            // Still waiting at Orbit with no card: the same thing asked again must show it, not join it
+            if (!closed) await this.cardNotShown(action.id);
+            else if (!saved.created) await this.cardShown(action.id);
             return failed;
         }
         card.shownAt = this.now();
         this.keep(action.id, card);
         this.scheduleExpiry(action.id, card);
+        if (!saved.created) await this.cardShown(action.id);
         return { kind: 'waiting', result: WAITING_OWNER_RESULT };
     }
 
@@ -763,7 +778,7 @@ export class ToolApprovals {
             action,
             title: said.title,
             ...(entry?.serverName ? { actsAs: entry.serverName } : {}),
-            lines: action.asked ? ownerLines(action.asked.label, action.asked.place, withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked)) : withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
+            lines: action.asked ? ownerLines(action.asked.label, action.asked.place, said.lines, action.coversWorkflows === true, again.unchecked) : withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
             ...(action.asked ? { buttons: OWNER_BUTTONS } : said.buttons ? { buttons: said.buttons } : {}),
             ...(said.unfolded ? { unfolded: true } : {}),
             offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
@@ -1359,8 +1374,9 @@ export class ToolApprovals {
 const OWNER_BUTTONS = { approve: 'Allow once', decline: 'No' };
 
 /** The owner's card says first who asked and where, then what would be done. */
-function ownerLines(label: string, place: string, lines: AskLine[]): AskLine[] {
-    return [{ text: `${label} asked in ${place}` }, ...lines].slice(0, CARD_LINES_MAX);
+function ownerLines(label: string, place: string, lines: AskLine[], coversWorkflows: boolean, unchecked: boolean): AskLine[] {
+    // The line about who asked takes its place first, so what is cut is details, never the workflow line
+    return [{ text: `${label} asked in ${place}` }, ...withWorkflowLine(lines, coversWorkflows, unchecked, CARD_LINES_MAX - 1)];
 }
 
 /** Who asked, read back from the saved card. A bubble is gone after a restart, so nobody there is told. */

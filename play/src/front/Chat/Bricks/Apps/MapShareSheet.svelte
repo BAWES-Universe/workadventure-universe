@@ -58,15 +58,17 @@
         if (saving || !ready) return;
         saving = true;
         failed = "";
+        // What Orbit is told: a choice moved while it answers changes nothing about this save
+        const sent = audience;
         try {
             const serverId = await botApiService.setSharedApp(botId, connectionId, {
-                audience,
-                roleIds: audience === "roles" ? roleIds : [],
+                audience: sent,
+                roleIds: sent === "roles" ? roleIds : [],
                 ...(!share || picked ? { settings } : {}),
             });
             // Others will ask them for their OK in their own chat with this Brick
             // (Loaded here: the chat client is heavy and nothing else in this sheet needs it)
-            if (audience !== "onlyMe")
+            if (sent !== "onlyMe")
                 import("../BrickChat")
                     .then(({ makeSureOfBrickChat }) => makeSureOfBrickChat(botId))
                     .catch(() => undefined);

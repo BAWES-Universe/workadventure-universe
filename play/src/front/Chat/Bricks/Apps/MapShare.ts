@@ -116,13 +116,16 @@ export interface WhoWords {
     everyone: () => string;
     onlyYou: () => string;
     onlyName: (args: { name: string }) => string;
+    onlyOwner: () => string;
     onlyRoles: (args: { roles: string }) => string;
 }
 
 /** "Everyone", "Staff only", "Only you": who may use a shared App, as its row says it */
 export function whoLine(share: SharedApp, roles: ShareRole[], words: WhoWords): string {
     if (share.audience === "everyone") return words.everyone();
-    const owner = () => (share.mine || !share.ownerName ? words.onlyYou() : words.onlyName({ name: share.ownerName }));
+    // "Only you" is said to the App's own person alone: an owner whose name is not known is still someone else
+    const owner = () =>
+        share.mine ? words.onlyYou() : share.ownerName ? words.onlyName({ name: share.ownerName }) : words.onlyOwner();
     if (share.audience === "onlyMe") return owner();
     const names = roles.filter((role) => share.roleIds.includes(role.id)).map((role) => role.name);
     // Every chosen role is gone: then only the person whose App it is can use it

@@ -3372,11 +3372,11 @@ export class BotApiService {
      * Create an MCP server for a bot
      */
     async createBotMcpServer(botId: string, data: CreateMcpServerDto): Promise<McpServer> {
-        const response = await this.fetch(`/api/bots/${botId}/mcp-servers`, {
+        // A deadline, as for every call about Apps: a lost answer is looked into by the sheet that made it
+        return (await this.appsCall(`/api/bots/${botId}/mcp-servers`, {
             method: "POST",
             body: JSON.stringify(data),
-        });
-        return response.json();
+        })) as McpServer;
     }
 
     /**
@@ -3394,7 +3394,7 @@ export class BotApiService {
      * Delete an MCP server for a bot
      */
     async deleteBotMcpServer(botId: string, id: string): Promise<void> {
-        await this.fetch(`/api/bots/${botId}/mcp-servers/${id}`, {
+        await this.appsCall(`/api/bots/${botId}/mcp-servers/${id}`, {
             method: "DELETE",
         });
     }

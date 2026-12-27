@@ -28,6 +28,8 @@
     const feed = createDirectoryFeed((query) => botApiService.getAppDirectory(query));
     let adding = false;
     let shares: MapShares | undefined;
+    /** The person's own connected Apps could not be read: said, with a way to ask again */
+    let sharesFailed = false;
     let query = "";
     /** The App whose own page is open, to sign in to it */
     let opened: DirectoryApp | undefined;
@@ -42,10 +44,12 @@
     $: others = $feed.apps.filter((app) => !app.connectionId || !has.has(app.connectionId));
 
     async function loadShares() {
+        sharesFailed = false;
         try {
             shares = parseMapShares(await botApiService.getSharedApps(botId));
         } catch (error) {
             console.warn("Could not read the Brick's shared Apps", error);
+            sharesFailed = true;
         }
     }
 
@@ -123,6 +127,10 @@
                 feed.setQuery(query);
             }}
         />
+        {#if sharesFailed}
+            <p role="alert">{$LL.chat.brick.apps.loadFailed()}</p>
+            <PageButton on:click={() => void loadShares()}>{form.tryAgain()}</PageButton>
+        {/if}
         <MapYourApps apps={yours} onAdd={(app) => (sharing = app)} />
         <span class="sec">{words.moreApps()}</span>
         {#if $feed.loading}

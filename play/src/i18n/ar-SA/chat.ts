@@ -679,6 +679,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 everyone: "الجميع",
                 onlyYou: "أنت فقط",
                 onlyName: "{name} فقط",
+                onlyOwner: "صاحبه فقط", // Only its owner
                 onlyRoles: "{roles} فقط",
                 whoCanUse: "من يمكنه استخدامه: {who}",
                 changeWho: "تغيير",

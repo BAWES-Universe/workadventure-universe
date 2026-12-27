@@ -869,11 +869,16 @@
     <BotToolsServerScreen
         bot={currentBot}
         {serverId}
-        onOpenHeading={(heading) => (toolsScreen = { kind: "heading", serverId, heading })}
+        onOpenHeading={(heading, readOnly) => (toolsScreen = { kind: "heading", serverId, heading, readOnly })}
         onGone={() => (toolsScreen = null)}
     />
 {:else if currentBot && toolsScreen?.kind === "heading"}
-    <BotToolsHeadingScreen bot={currentBot} serverId={toolsScreen.serverId} heading={toolsScreen.heading} />
+    <BotToolsHeadingScreen
+        bot={currentBot}
+        serverId={toolsScreen.serverId}
+        heading={toolsScreen.heading}
+        readOnly={toolsScreen.readOnly}
+    />
 {:else if currentBot && toolsScreen?.kind === "approvals"}
     <BotToolsApprovalsScreen bot={currentBot} />
 {:else if currentBot && editingAdvanced}

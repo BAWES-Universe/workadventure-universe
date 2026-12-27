@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount } from "svelte";
+    import { onDestroy, onMount } from "svelte";
     import { get } from "svelte/store";
     import MapApps from "../../../Chat/Bricks/Apps/MapApps.svelte";
     import { parseMapShares, whoLine, type MapShares, type SharedApp } from "../../../Chat/Bricks/Apps/MapShare";
@@ -84,6 +84,10 @@
             window.close();
         }
     });
+
+    /** A sign-in can end long after it was started: nothing more is done for an editor that is gone */
+    let gone = false;
+    onDestroy(() => (gone = true));
 
     // ─── API calls ──────────────────────────────────────────────────────────────────
 
@@ -257,15 +261,16 @@
         if (reconnectingServerId !== null) return;
         reconnectingServerId = server.id;
         reconnectBlocked = false;
-        const result = await reconnectBotServer(botId, server.id);
+        const askedFor = botId;
+        const result = await reconnectBotServer(askedFor, server.id);
         /* eslint-disable require-atomic-updates */
         reconnectBlocked = result === "blocked";
         reconnectingServerId = null;
         /* eslint-enable require-atomic-updates */
         // The provider said yes: Orbit has the new sign-in and clears the mark. Read the page again, and check the tools.
-        if (result === "done") {
+        if (result === "done" && !gone && botId === askedFor) {
             await loadServers();
-            void handleTestConnection(server.id);
+            if (!gone && botId === askedFor) void handleTestConnection(server.id);
         }
     }
 

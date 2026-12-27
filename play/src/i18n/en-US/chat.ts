@@ -2075,6 +2075,7 @@ const chat: BaseTranslation = {
                 everyone: "Everyone",
                 onlyYou: "Only you",
                 onlyName: "Only {name:string}",
+                onlyOwner: "Only its owner",
                 onlyRoles: "{roles:string} only",
                 whoCanUse: "Who can use it: {who:string}",
                 changeWho: "Change",

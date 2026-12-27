@@ -17,6 +17,8 @@ const game = vi.hoisted(() => ({
     getAppDirectory: vi.fn<() => Promise<unknown>>(),
     createBotMcpServer: vi.fn(),
 }));
+const ownChat = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock("../../BrickChat", () => ({ makeSureOfBrickChat: ownChat }));
 // The tests run Svelte's server build, where onMount does nothing
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
@@ -123,6 +125,19 @@ describe("Apps a map Brick owner lets it use", () => {
         expect(onDone).toHaveBeenCalledWith("grant-1");
     });
 
+    it("says so when the person's own Apps could not be read, and reads them again on Try again", async () => {
+        screen?.$destroy();
+        target.innerHTML = "";
+        game.getSharedApps.mockRejectedValueOnce(new Error("no"));
+        screen = new MapApps({ target, props: { botId: "map", onClose, onDone } });
+        await settle();
+        expect(words(byId("map-app-directory"))).toContain("Couldn't load your apps.");
+        expect(all("map-your-app")).toHaveLength(0);
+        await click([...document.querySelectorAll("button")].find((button) => words(button) === "Try again") ?? null);
+        expect(all("map-your-app")).toHaveLength(1);
+        expect(words(byId("map-app-directory"))).not.toContain("Couldn't load your apps.");
+    });
+
     it("saves the chosen roles and what the Brick may do", async () => {
         await click(byId("map-your-app-add"));
         await click(byId("map-share-roles"));
@@ -137,6 +152,23 @@ describe("Apps a map Brick owner lets it use", () => {
             roleIds: ["r-staff"],
             settings: { lookUp: "rightAway", make: "asksFirst", change: "asksFirst", deleteSend: "off" },
         });
+    });
+
+    it("sets up the owner's chat by what was saved, also when the choice was moved while Orbit answered", async () => {
+        let answered: (serverId: string) => void = () => undefined;
+        game.setSharedApp.mockImplementationOnce(
+            () =>
+                new Promise<string>((resolve) => {
+                    answered = resolve;
+                })
+        );
+        await click(byId("map-your-app-add"));
+        await click(byId("map-share-everyone"));
+        await click(byId("map-share-save"));
+        await click(byId("map-share-only-me"));
+        answered("grant-1");
+        await settle();
+        await vi.waitFor(() => expect(ownChat).toHaveBeenCalledWith("map"));
     });
 
     it("says so and stays open when Orbit refuses", async () => {
@@ -154,6 +186,7 @@ describe("who may use a shared App, in words", () => {
         everyone: () => "Everyone",
         onlyYou: () => "Only you",
         onlyName: ({ name }: { name: string }) => `Only ${name}`,
+        onlyOwner: () => "Only its owner",
         onlyRoles: ({ roles }: { roles: string }) => `${roles} only`,
     };
     const share = (change: Partial<SharedApp>): SharedApp => ({
@@ -175,6 +208,10 @@ describe("who may use a shared App, in words", () => {
         expect(whoLine(share({ audience: "onlyMe", mine: false }), roles, says)).toBe("Only Omar");
         // A role that is gone lets nobody else in, and the line says that
         expect(whoLine(share({ roleIds: ["gone"] }), roles, says)).toBe("Only you");
+        // Another person whose name is not known is never "you"
+        expect(whoLine(share({ audience: "onlyMe", mine: false, ownerName: null }), roles, says)).toBe(
+            "Only its owner"
+        );
     });
 
     it("reads nothing from an answer that is not the list", () => {

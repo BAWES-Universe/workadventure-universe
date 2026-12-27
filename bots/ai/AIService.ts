@@ -4715,7 +4715,7 @@ ${toolsOffClosing()}`;
      * owner (the use check names whom to ask for everyone else). The card names a repository of the owner's, so anything unsure drops it.
      */
     private async dropOthersGitHubAccess(
-        toolResults: Array<{ name: string; result: unknown }>,
+        toolResults: Array<{ name: string; result: unknown; ranOn?: string | null | string[] }>,
         toolServerMap: Map<string, ToolServerEntry>,
         botId: string | undefined,
         playerId: number | undefined,
@@ -4725,11 +4725,20 @@ ${toolsOffClosing()}`;
     ): Promise<void> {
         for (const one of toolResults) {
             const entry = toolServerMap.get(one.name);
-            if (!entry?.sharedByOwner || !pluckGitHubAccess(structuredClone(one.result))) continue;
+            if (!entry || !pluckGitHubAccess(structuredClone(one.result))) continue;
+            // The App or Apps that ran the call (a Brick can have several under one tool name); every one of them when that is not known
+            const ids = one.ranOn === undefined ? [] : [one.ranOn].flat().map((id) => id ?? '');
+            const ran = appsOf(entry).filter((app) => ids.includes(app.connectionId ?? ''));
+            const shared = (ran.length > 0 ? ran : appsOf(entry)).filter((app) => app.sharedByOwner);
             const asker = botId && playerId !== undefined ? this.chatCallFor(botId, playerId, botClient, spaceName)?.person.identifier : playerUuid;
-            // eslint-disable-next-line no-await-in-loop
-            const use = botId && asker && this.appUse ? await this.appUse(botId, entry.serverId, { requesterKey: asker, callId: crypto.randomUUID(), heading: 'looksUp' }) : null;
-            if (!use?.allowed || use.askOwner) pluckGitHubAccess(one.result);
+            for (const app of shared) {
+                // eslint-disable-next-line no-await-in-loop
+                const use = botId && asker && this.appUse ? await this.appUse(botId, app.serverId, { requesterKey: asker, callId: crypto.randomUUID(), heading: 'looksUp' }) : null;
+                if (!use?.allowed || use.askOwner) {
+                    pluckGitHubAccess(one.result);
+                    break;
+                }
+            }
         }
     }
 
@@ -6199,7 +6208,7 @@ ${toolsOffClosing()}`;
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources,
         computerTurn?: ComputerRequest
-    ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
+    ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true; ranOn?: string | null | string[] }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
         // Filter out invalid tool calls (empty name, undefined, etc.)
@@ -6886,7 +6895,11 @@ ${toolsOffClosing()}`;
         // Wait for all tool calls to complete in parallel
         const results = await Promise.all(toolPromises);
         await recorded.catch(() => undefined);
-        return results;
+        // Where a shared App could have run a call, its answer says which App did: its GitHub card is judged by that one
+        return results.map((ran) => {
+            const entry = toolServerMap?.get(ran.name);
+            return ranOn.has(ran.id) && entry && appsOf(entry).some((app) => app.sharedByOwner) ? { ...ran, ranOn: ranOn.get(ran.id) } : ran;
+        });
     }
 
     /**

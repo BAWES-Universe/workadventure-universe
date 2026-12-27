@@ -30,7 +30,7 @@
 
     export let bot: BotData;
     export let serverId: string;
-    export let onOpenHeading: (heading: Heading | "unsorted") => void;
+    export let onOpenHeading: (heading: Heading | "unsorted", readOnly: boolean) => void;
     /** The server was removed from here: back to the bot page */
     export let onGone: () => void;
     /**
@@ -252,7 +252,7 @@
                             <button
                                 type="button"
                                 class="ts-result"
-                                on:click={() => onOpenHeading(headingOf(tool) ?? "unsorted")}
+                                on:click={() => onOpenHeading(headingOf(tool) ?? "unsorted", theirs)}
                             >
                                 <b>{toolLabel(tool)}</b>
                                 {#if tool.description}<span class="ts-desc">{tool.description}</span>{/if}
@@ -296,7 +296,7 @@
                             type="button"
                             class="ts-row"
                             data-testid="bot-tools-open-{heading}"
-                            on:click={() => onOpenHeading(heading)}
+                            on:click={() => onOpenHeading(heading, theirs)}
                         >
                             <span class="ts-rowtx">
                                 <span class="ts-count"
