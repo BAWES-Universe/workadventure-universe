@@ -39,10 +39,10 @@ describe("Entity.destroy", () => {
     it("drops the pending property update, so it never runs on a destroyed entity", () => {
         vi.useFakeTimers();
         const late = vi.fn();
-        const entity = Object.assign(Object.create(Entity.prototype) as Entity, {
+        const entity = Object.assign(Object.create(Entity.prototype) as object, {
             updatePropertyActivableTimeOut: setTimeout(late, 1000),
             outlineColorStoreUnsubscribe: vi.fn(),
-        });
+        }) as unknown as { destroy(): void };
 
         entity.destroy();
         vi.runAllTimers();

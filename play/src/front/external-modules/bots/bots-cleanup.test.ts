@@ -212,6 +212,7 @@ describe("bots module summon-button timer cleanup (#1037)", () => {
         // Opening the Woka menu for the new room's bot attaches the Summon action
         mocks.wokaMenuStoreMock.set({
             wokaName: "Bot Two",
+            userId: 2,
             userUuid: "bot-room-2",
             actions: [],
         });
