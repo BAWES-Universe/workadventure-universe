@@ -5239,6 +5239,19 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'The budget file is now on the computer.');
     });
 
+    it('says nothing after a tap when the answer read their computer and someone else is in the chat by then', async () => {
+        await bridge.onEvent(message('hello'));
+        const keep = vi.fn();
+        deps.reply.mockImplementationOnce(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, state_key: BOB, content: { membership: 'join' } } as any);
+            return { text: 'The file says port 4100.', media: [], fromComputer: true, keep };
+        });
+        client.sendText.mockClear();
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Read files on the computer', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(keep).not.toHaveBeenCalled();
+    });
+
     it('marks that line as a note from the system, so nothing is learned about the person from it', async () => {
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
         expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true });
@@ -5460,6 +5473,30 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         expect(sentWith('universe.brick_offer')).toHaveLength(0);
         expect(keep).not.toHaveBeenCalled();
         expect(keepWarning).toHaveBeenCalledWith(SOMEONE_JOINED_REVIEW_LINE, '$evt');
+    });
+
+    it('says nothing of an answer made from a look at their computer once someone else has joined', async () => {
+        await bridge.onEvent(invite());
+        const keep = vi.fn();
+        const card = { id: 'a1', title: 'Shop setup', kind: 'html' };
+        deps.reply.mockImplementationOnce(async () => {
+            await joins();
+            return { text: 'Your shop runs on port 4100.', media: [], artifacts: [card], fromComputer: true, newJob: { title: 'Start again' }, keep, bricks: [offerNote] };
+        });
+        client.sendText.mockClear();
+        client.sendMessage.mockClear();
+        await bridge.onEvent(message('how is my shop set up?'));
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(client.sendMessage.mock.calls.filter((call: any[]) => call[2]?.msgtype !== 'm.notice')).toEqual([]);
+        expect(JSON.stringify(client.sendMessage.mock.calls)).not.toContain('4100');
+        expect(keep).not.toHaveBeenCalled();
+    });
+
+    it('sends an answer made from a look as usual while the chat is still theirs alone', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValueOnce({ text: 'Your shop runs on port 4100.', media: [], fromComputer: true });
+        await bridge.onEvent(message('how is my shop set up?'));
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Your shop runs on port 4100.');
     });
 
     it('sends no new-job card and no offer when someone joins while the words are being sent', async () => {

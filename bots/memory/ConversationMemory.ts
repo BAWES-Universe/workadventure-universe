@@ -465,6 +465,12 @@ export class ConversationMemory {
         return this.getMemory(botId, playerId)?.conversationHistory.some((line) => line.fromReview === true) === true;
     }
 
+    /** Whether words off the Brick's computer were read for the answer being made, or are still in view from an earlier one. */
+    holdsComputerWords(botId: string, playerId: number): boolean {
+        const memory = this.getMemory(botId, playerId);
+        return !!memory?.computerRead || !!memory?.conversationHistory.some((line) => !!line.fromComputer);
+    }
+
     /**
      * Add a message to conversation history
      */

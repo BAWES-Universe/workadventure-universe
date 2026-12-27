@@ -296,6 +296,45 @@ describe('the reply that asked', () => {
         expect((await reply(async () => 'failed', '')).out.text).toBe(CARD_NOT_SHOWN_LINE);
     });
 
+    it('marks an answer that read the computer, and a later one while it is in view, as theirs alone', async () => {
+        const { DmReplyService } = await import('../server/DmReplyService');
+        const memory = new ConversationMemory();
+        const dm = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
+        let look = true;
+        const interims: unknown[] = [];
+        Object.assign(dm, {
+            playerIds: new Map(),
+            nextPlayerId: -1,
+            loadedBots: new Set([BOT]),
+            botManager: { getBot: () => null },
+            getBotConfig: async () => ({ botId: BOT, name: 'Scout', aiProviderRef: 'p' }),
+            shouldShowToolCalls: async () => false,
+            aiService: {
+                generateBotResponseStream: async function* (_bot: string, playerId: number) {
+                    if (look) {
+                        memory.getMemory(BOT, playerId)!.computerRead = Date.now();
+                        yield { content: 'Let me check.', done: false };
+                        yield { content: '', done: false, reset: true };
+                    }
+                    yield { content: 'Port 4100.', done: true };
+                },
+                botLimitsFor: () => ({ fileTextChars: 2_000_000 }),
+                readCharsFor: () => 50_000,
+            },
+            conversationMemory: memory,
+            conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
+            collectImageUrls: async () => [],
+        });
+        const onInterimMessage = async (_text: string, alone?: boolean) => void interims.push(alone);
+        const first = await (dm as any).replyNow(BOT, person, 'How is my shop set up?', [], { roomId: ROOM, onInterimMessage });
+        expect(first.fromComputer).toBe(true);
+        expect(interims).toEqual([true]);
+        first.keep('$1');
+        look = false;
+        const later = await (dm as any).replyNow(BOT, person, 'And the port again?', [], { roomId: ROOM, onInterimMessage });
+        expect(later.fromComputer).toBe(true);
+    });
+
     it('gives the turn after a tap the yes, or the "Not now", and no other turn either', async () => {
         const yes = await reply(async () => 'none', 'Port 5432.', { note: true, lookAllowed: [file('a.txt')] });
         expect(yes.seen).toEqual([{ allowed: [file('a.txt')], declined: undefined }]);

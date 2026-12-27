@@ -1007,6 +1007,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 { roomId, note: true, ...(outcome.namesFile ? { namesFile: true } : {}), ...(outcome.look ? (outcome.look.yes ? { lookAllowed: outcome.look.files } : { lookDeclined: true }) : {}) }
             );
             if (reply?.text && !reply.failed) {
+                // A reply made with their computer's words in view is for them alone: once someone else is here this is no one-to-one chat, where the bot says nothing
+                if (reply.fromComputer && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return;
                 // The reply was written from a card title that names the person's file: asked again right before it goes (the check before it was written is not enough, someone may have joined while it was)
                 if (outcome.namesFile && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return;
                 // A reply made from a file review's notes (the person's own file material) is checked right before it goes, as in an ordinary reply: someone who joined while the Brick
@@ -3053,8 +3055,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // What was kept and confirmed for the held-back answer (its words in the history, the jobs its lines named) is not done: the one line that went is kept instead
                 reply.keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
             }
-            // A reply made from a review's notes is checked again right before each part that comes after its words (a card, a file): the first part to find someone else in the room stops the rest
-            const alone = (): boolean => !reply.usedReviewNotes || this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
+            // A reply made with their computer's words in view (a look) is theirs alone too. Someone who joined while the Brick wrote makes this a group chat, where it says nothing:
+            // no words, file or card of this answer goes, and nothing of it is kept or confirmed
+            if (reply.fromComputer && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
+                reply.text = '';
+                reply.media = [];
+                reply.artifacts = undefined;
+            }
+            // A reply made from a review's notes or a look is checked again right before each part that comes after its words (a card, a file): the first part to find someone else in the room stops the rest
+            const alone = (): boolean => !(reply.usedReviewNotes || reply.fromComputer) || this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
             // The id Matrix gave the event that carries the words of the reply (none when the send was suppressed, or gave none)
             let wordsEvent: string | undefined;
             // The notes this reply sent to the Universe team ride on its words, whichever card the words carry too

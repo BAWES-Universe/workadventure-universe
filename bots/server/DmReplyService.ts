@@ -226,6 +226,8 @@ export interface DmReply {
     releaseApp?: () => Promise<void>;
     /** A tool's sign-in expired and this person manages the bot (#1819): the Reconnect card to send after the reply. */
     toolSignIn?: ToolSignInCard;
+    /** The reply was made with their computer's words in view (a look): it is for them alone, so nothing of it goes once anyone else has joined the chat. */
+    fromComputer?: boolean;
     /** The reply was made from a file review's notes: it must not go where anyone else has joined the chat. */
     usedReviewNotes?: boolean;
     /** Says how the Reconnect card's send went (see AIStreamChunk.toolSignInDelivery) */
@@ -710,9 +712,12 @@ export class DmReplyService extends BaseBehavior {
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
         let steps: ReplySteps | undefined;
         let showSteps: boolean | undefined;
+        // Words off their computer are theirs alone too: the same check as a review's notes, asked afresh because a look can happen at any step of this answer
+        const fromComputer = () => memory.holdsComputerWords?.(botId, playerId) === true;
+        const forThemAlone = () => usedReviewNotes || fromComputer();
         const showStepsNow = async () => {
             // `usedReviewNotes` rides with the line: a step names what the Brick made or sent (a file made from a review's notes carries its name), so the chat holds it to the same room check
-            if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), usedReviewNotes);
+            if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), forThemAlone());
         };
         // The App the person just connected is the first thing the line says, shown whatever the bot's tool-calls switch says
         // (it is what they did, not a call the bot made), as in the mock: "Connected Google Calendar · Used Find Events"
@@ -755,7 +760,7 @@ export class DmReplyService extends BaseBehavior {
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
                     const interim = withoutRoomCardMark(parseEmotionsFromResponse(fullMessage).cleanedResponse);
-                    if (interim) await hooks.onInterimMessage?.(interim, usedReviewNotes);
+                    if (interim) await hooks.onInterimMessage?.(interim, forThemAlone());
                     if (chunk.toolSteps?.length) {
                         showSteps ??= await this.shouldShowToolCalls(botId);
                         if (showSteps) {
@@ -1039,6 +1044,7 @@ export class DmReplyService extends BaseBehavior {
             ...(reportsDelivered ? { reportsDelivered } : {}),
             ...(toolSignIn ? { toolSignIn, ...(toolSignInDelivery ? { toolSignInDelivery } : {}) } : {}),
             ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
+            ...(fromComputer() ? { fromComputer: true } : {}),
             ...(githubAccess ? { githubAccess } : {}),
         };
     }
