@@ -431,7 +431,8 @@
 
     function ownBrickChat(): OwnBrickChat | undefined {
         const chat = room;
-        if (!(chat instanceof MatrixChatRoom) || !partner?.chatId || !$myBricksByChatId.has(partner.chatId)) return undefined;
+        if (!(chat instanceof MatrixChatRoom) || !partner?.chatId || !$myBricksByChatId.has(partner.chatId))
+            return undefined;
         return {
             lastBrickWords: () => {
                 const last = [...get(chat.messages)].reverse().find((message) => !message.isMyMessage);
