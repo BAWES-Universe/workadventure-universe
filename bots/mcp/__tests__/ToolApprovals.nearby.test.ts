@@ -4,6 +4,7 @@
  * and a person who comes back gets their cards and replies again. Orbit is a small in-memory stand-in.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { APP_BATCH_TOOL } from '../AppActions';
 import { ToolApprovals, type Asker, type ProposeInput } from '../ToolApprovals';
 import { OrbitActionsUnavailable, type SavedAction } from '../OrbitActions';
 import type { AskField } from '../ApprovalCard';
@@ -102,7 +103,7 @@ interface Setup {
     gitHub: Array<{ place: { botId: string; roomId: string; person: Asker; nearby: boolean }; card: unknown }>;
 }
 
-function setup(options: { write?: (prompt: string) => string | null | Promise<string | null>; runResult?: unknown; cardFails?: boolean } = {}): Setup {
+function setup(options: { write?: (prompt: string) => string | null | Promise<string | null>; runResult?: unknown; cardFails?: boolean; ownChat?: (botId: string, personUuid: string) => Promise<string | undefined> } = {}): Setup {
     const orbit = new FakeOrbit();
     const cards: Setup['cards'] = [];
     const replies: Setup['replies'] = [];
@@ -136,6 +137,7 @@ function setup(options: { write?: (prompt: string) => string | null | Promise<st
         gate: { decide: async () => ASK } as never,
         tools: { find: async () => ENTRY, run },
         followUp: async () => undefined,
+        ownChat: options.ownChat,
         gitHubCard: async (place, card) => void gitHub.push({ place, card }),
         now: () => clock.now,
     });
@@ -220,14 +222,14 @@ describe('the line everyone reads', () => {
         expect(result.line).toBe('I need your OK for Send email.');
     });
 
-    it('says the email went out once it ran, for everyone, with what the tool said only on the card', async () => {
+    it('says the email went out once it ran, for everyone, with nothing the tool said on the card', async () => {
         await proposeSaid(input());
         await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
         expect(s.run).toHaveBeenCalledTimes(1);
         expect(s.lines).toEqual(['Khalid, I sent the email for you.']);
         const ended = s.cards.at(-1)!.ask;
-        expect(ended.answer).toMatchObject({ option: 'approve', result: 'Gmail says: Sent to fahad@example.com' });
+        expect(ended.answer).toMatchObject({ option: 'approve', result: 'It worked.' });
         expect(s.lines.join(' ')).not.toContain('fahad');
     });
 
@@ -406,7 +408,7 @@ describe('the line that says how it ended', () => {
     });
 
     it.each([
-        ['a plain reason, marked as the App\'s words', { error: 'Tool error: no such address', outcome: 'failed' }, 'It did not work. Gmail says: no such address'],
+        ['an App\'s own reason, which never goes on a card', { error: 'Tool error: no such address', outcome: 'failed' }, 'It did not work.'],
         ['a reason written for the model', { error: 'Tool error: {"code":"bad_to"}', outcome: 'failed' }, 'It did not work.'],
         ['a line that is not the App\'s', { error: 'That App is off. Carry on without it.', outcome: 'not_sent' }, 'It did not work, so nothing was done.'],
         ["the connector's own line", { error: "Couldn't reach it. Nothing ran", outcome: 'not_sent' }, "Couldn't reach it. Nothing ran"],
@@ -417,6 +419,31 @@ describe('the line that says how it ended', () => {
         await settle();
         expect(s.cards.at(-1)!.ask.answer?.result).toBe(shown);
         expect(s.lines.join(' ')).not.toContain('address');
+    });
+
+    it.each([
+        ['a look-up, when their own chat would answer it', 'looksUp', 'Scout', 'It worked. Ask Scout in your own chat to read the answer.'],
+        ['a look-up, when it would not', 'looksUp', undefined, 'It worked.'],
+        ['anything else', 'changesThings', 'Scout', 'It worked.'],
+    ] as const)("puts only Universe's words on the asker's card after %s", async (_what, heading, name, shown) => {
+        const asked: string[] = [];
+        s = setup({ ownChat: async (_bot, person) => (asked.push(person), name) });
+        await proposeSaid(input({ decision: { ...ASK, heading } }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.cards.at(-1)!.ask.answer?.result).toBe(shown);
+        expect(JSON.stringify(s.cards.at(-1)!.ask.answer)).not.toContain('fahad');
+        expect(asked).toEqual(heading === 'looksUp' ? ['uuid-khalid'] : []);
+    });
+
+    it('does not say it worked when the App answered that an action of it failed', async () => {
+        const answer = [{ type: 'text', text: JSON.stringify({ successful: false, data: { results: [{ index: 0, tool_slug: 'send_email', error: 'bounced' }] } }) }];
+        s = setup({ runResult: answer });
+        await proposeSaid(input({ toolName: APP_BATCH_TOOL, args: { tools: [{ tool_slug: 'send_email', arguments: ARGS }] } }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        expect(s.cards.at(-1)!.ask.answer?.result).toBeUndefined();
     });
 
     it('still says it was not done after a no', async () => {

@@ -943,48 +943,71 @@ describe('typing something else', () => {
     });
 });
 
-describe('what the bot is told about cards that closed', () => {
+describe('what the bot is told about cards no longer waiting', () => {
     const note = (person = SARA.uuid, room = ROOM) => s.approvals.closedNote('b1', room, person);
+    /** A message from the person, as the direct chat takes it in: a new request first, then the close. */
+    const writes = async (approvals: ToolApprovals, person = SARA) => {
+        approvals.newRequest('b1', ROOM, person);
+        await approvals.onPersonMessage('b1', ROOM, person);
+    };
 
-    it.each([
-        ['they closed it', async () => void (await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'close' })))],
-        ['they wrote something else instead', async () => void (await s.approvals.onPersonMessage('b1', ROOM, SARA))],
-        ['they said no to it', async () => void (await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'decline' })))],
-    ])('says it is not waiting, and that %s', async (how, close) => {
+    it('says none is waiting once their message closed them, in that chat and for that person only', async () => {
         await s.approvals.propose(input());
         expect(note()).toBe('');
-        await close();
-        expect(note()).toContain(`- "Create issue": ${how}.`);
-        expect(note()).toContain('none of these is waiting');
+        await writes(s.approvals);
+        expect(note()).toContain('no card you showed them in this chat before their last message is waiting');
+        expect(note()).toContain("a goal's or task's step is not covered");
         expect(note('uuid-other')).toBe('');
         expect(note(SARA.uuid, '!other:matrix.test')).toBe('');
     });
 
-    it('stops saying so once the card is reviewed again', async () => {
+    it.each([
+        ['closed it', { action: 'close' }],
+        ['said no', { action: 'decide', option: 'decline' }],
+    ])('still says so long after they %s', async (_what, how) => {
         await s.approvals.propose(input());
-        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'close' }));
-        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 2, { action: 'reviewAgain' }));
-        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_2', 1, { action: 'decide', option: 'approve' }));
-        await settle();
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, how));
+        await writes(s.approvals);
+        expect(note()).toContain('is waiting for an answer');
+    });
+
+    it('says so after a restart, for a card this server no longer holds', async () => {
+        await s.approvals.propose(input());
+        const fresh = setup();
+        fresh.orbit.actions = s.orbit.actions;
+        await writes(fresh.approvals);
+        expect(fresh.orbit.actions.get('act_1')!.status).toBe('closed');
+        expect(fresh.approvals.closedNote('b1', ROOM, SARA.uuid)).toContain('is waiting for an answer');
+    });
+
+    it('says nothing when the close failed', async () => {
+        await s.approvals.propose(input());
+        await writes(s.approvals);
+        s.orbit.down = true;
+        await writes(s.approvals);
         expect(note()).toBe('');
     });
 
-    it('drops the closed card when the same action is asked again with a new card and approved', async () => {
-        await s.approvals.propose(input());
-        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'close' }));
-        await s.approvals.propose(input());
-        expect(note()).toBe('');
-        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_2', 1, { action: 'decide', option: 'approve' }));
-        await settle();
-        expect(s.run).toHaveBeenCalledTimes(1);
+    it('says nothing for a message answered late, which closes nothing', async () => {
+        await writes(s.approvals);
+        s.approvals.newRequest('b1', ROOM, SARA);
         expect(note()).toBe('');
     });
 
-    it('keeps the closed card when a different action is asked', async () => {
-        await s.approvals.propose(input());
-        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'close' }));
-        await s.approvals.propose(input({ toolName: 'delete_issue', toolTitle: 'Delete issue' }));
-        expect(note()).toContain('- "Create issue": they closed it.');
+    it("says nothing when an earlier message's slow close ends after a newer message", async () => {
+        let release!: () => void;
+        const real = s.orbit.supersede.bind(s.orbit);
+        s.orbit.supersede = (async (...args: Parameters<typeof real>) => {
+            await new Promise<void>((resolve) => (release = resolve));
+            return real(...args);
+        }) as typeof real;
+        s.approvals.newRequest('b1', ROOM, SARA);
+        const closing = s.approvals.onPersonMessage('b1', ROOM, SARA);
+        await settle();
+        s.approvals.newRequest('b1', ROOM, SARA);
+        release();
+        await closing;
+        expect(note()).toBe('');
     });
 });
 
