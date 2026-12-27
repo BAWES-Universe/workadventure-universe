@@ -52,6 +52,8 @@ export interface GoalItem {
     doneAt: number | null;
     /** Since when it waits because the person's usage for goals and tasks is used up. */
     heldSince: number | null;
+    /** It waits and the person has no Universe AI usage at all, so nothing says when it carries on. */
+    noUsage: boolean;
     /** The one question this goal has open for its person. */
     asking: GoalAsk | null;
     /** The clock a daily time is read on (the zone it was set in), when Orbit says one the runtime knows. */
@@ -155,6 +157,7 @@ function readItem(one: unknown, goalId: string | null, of: BrickOf): GoalItem | 
         result: line(row.result),
         doneAt: time(row.doneAt),
         heldSince: time(row.heldSince),
+        noUsage: row.noUsage === true,
         asking: row.asking === "unsure" || row.asking === "date_passed" ? row.asking : null,
         timeZone: knownZone(row.timeZone),
         goalId,
@@ -320,7 +323,9 @@ function whenWords(
 export function sayStatus(item: GoalItem, ll: TranslationFunctions): string {
     const g = ll.chat.brick.goals;
     if (item.state === "paused") return g.statusPaused();
-    if (item.heldSince !== null) return g.statusHeld();
+    if (item.heldSince !== null) return item.noUsage ? g.statusNoUsage() : g.statusHeld();
+    // A question is open: they are the one being waited on
+    if (item.asking) return g.statusAsking();
     if (item.statusLine) return item.statusLine;
     if (item.waitingFor) return g.statusWaiting({ what: item.waitingFor });
     return g.statusOnTrack();
@@ -376,9 +381,10 @@ export type GoalTap = "pause" | "resume" | "done" | "reopen" | "snooze" | "keep"
 /**
  * How a tap ended: Orbit took it and the list is fresh, Orbit refused it, or Orbit took it but the list could not be read again.
  * Run now says more: it `started` (the row itself does not change, so the person is told), or why Orbit would not start it: one is
- * already running (`busy`), the usage for goals and tasks is used up (`no_room`), or the runs for today are (`runs_a_day`).
+ * already running (`busy`), the usage for goals and tasks is used up (`no_room`), the person has no Universe AI usage at all (`no_usage`), or
+ * the runs for today are used up (`runs_a_day`).
  */
-export type GoalTapResult = "taken" | "refused" | "stale" | "started" | "busy" | "no_room" | "runs_a_day";
+export type GoalTapResult = "taken" | "refused" | "stale" | "started" | "busy" | "no_room" | "no_usage" | "runs_a_day";
 
 /** What to tell the person about a tap that did not go through (null when nothing needs saying). */
 export function sayTapProblem(result: GoalTapResult, ll: TranslationFunctions): string | null {
@@ -392,6 +398,8 @@ export function sayTapProblem(result: GoalTapResult, ll: TranslationFunctions): 
             return g.runBusy();
         case "no_room":
             return g.runNoRoom();
+        case "no_usage":
+            return g.runNoUsage();
         case "runs_a_day":
             return g.runsADay();
         default:
@@ -405,7 +413,12 @@ const newTapKey = (): string =>
         ? crypto.randomUUID()
         : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
-const RUN_REFUSALS: Record<string, GoalTapResult> = { busy: "busy", no_room: "no_room", runs_a_day: "runs_a_day" };
+const RUN_REFUSALS: Record<string, GoalTapResult> = {
+    busy: "busy",
+    no_room: "no_room",
+    no_usage: "no_usage",
+    runs_a_day: "runs_a_day",
+};
 
 export interface BrickGoalsList {
     items: Readable<GoalItem[]>;

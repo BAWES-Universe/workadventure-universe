@@ -4,6 +4,9 @@ import { tick } from "svelte";
 vi.mock("../../../Connection/ConnectionManager", () => ({
     connectionManager: { applications: [], youtubeToolActivated: true },
 }));
+// Room links have their own tests (LinkPreviewRoom); their card reads the game's stores
+vi.mock("../roomLinkOfChat", () => ({ roomLinkOfChat: () => undefined }));
+vi.mock("../RoomLinkCard.svelte", () => ({ default: class {} }));
 vi.mock("../../../Stores/CoWebsiteStore", async () => {
     const { writable } = await import("svelte/store");
     return { coWebsites: writable([]), openedByPersonCoWebsite: <T>(coWebsite: T) => coWebsite };
@@ -46,12 +49,9 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
                 artifacts: {
                     kindPage: text("Page"),
                     badgePage: text("PAGE"),
-                    cardLine: ({ kind, version }: { kind: string; version: number }) =>
-                        `${kind} · Version ${version} · Tap to open`,
-                    linkCardLine: ({ kind, maker }: { kind: string; maker: string }) =>
-                        `${kind} · By ${maker} · Tap to open`,
-                    linkCardLineOpen: ({ kind, maker }: { kind: string; maker: string }) =>
-                        `${kind} · By ${maker} · Open`,
+                    cardLine: ({ version }: { version: number }) => `Version ${version} · Tap to open`,
+                    linkCardLine: ({ maker }: { maker: string }) => `By ${maker} · Tap to open`,
+                    linkCardLineOpen: ({ maker }: { maker: string }) => `By ${maker} · Open`,
                     cardAria: ({ title }: { title: string }) => `Open ${title}`,
                 },
             },
@@ -112,7 +112,8 @@ describe("an artifact's share link pasted in a chat", () => {
         await show(`Here is the page ${LINK}`);
         const card = target.querySelector<HTMLButtonElement>('[data-testid="artifactCard"]');
         expect(card?.textContent).toContain("Dubai trip, day 3");
-        expect(card?.textContent).toContain("Page · By Laura · Tap to open");
+        expect(card?.textContent).toContain("By Laura · Tap to open");
+        expect(card?.textContent).not.toContain("Page");
         expect(card?.textContent).toContain("PAGE");
         expect(target.querySelector('[data-testid="webLinkPreview"]')).toBeNull();
         expect(fetchWebPreview).not.toHaveBeenCalled();
@@ -124,6 +125,22 @@ describe("an artifact's share link pasted in a chat", () => {
             undefined,
             undefined
         );
+    });
+
+    it("shows what it opened after a tap: a renamed newer version's title, maker and label", async () => {
+        const opened = (version: number, title: string, makerName: string) =>
+            answer(200, { artifact: { id: ID, title, kind: "page", makerName, version } });
+        vi.spyOn(globalThis, "fetch")
+            .mockResolvedValueOnce(opened(4, "Dubai trip, day 3", "Laura"))
+            .mockResolvedValueOnce(opened(5, "Dubai trip, days 3 and 4", "Omar"));
+        await show(`Here is the page ${LINK}`);
+        const card = target.querySelector<HTMLButtonElement>('[data-testid="artifactCard"]');
+
+        card?.click();
+        await vi.waitFor(() => expect(card?.textContent).toContain("Dubai trip, days 3 and 4"));
+        expect(card?.textContent).toContain("By Omar");
+        expect(card?.textContent).not.toContain("Laura");
+        expect(card?.getAttribute("aria-label")).toBe("Open Dubai trip, days 3 and 4");
     });
 
     it("stays a plain link when the person may not open it, showing nothing about the artifact", async () => {
