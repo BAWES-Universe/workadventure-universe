@@ -2040,8 +2040,8 @@ export class AIService {
                     source: resolved.source,
                 });
                 if (allowance && 'limit' in allowance) {
-                    const { limit, resetsAt, who } = allowance;
-                    yield { content: '', done: true, replyLimit: { limit, resetsAt, who }, metadata: { tokensUsed: 0, latency: Date.now() - startTime } };
+                    const { limit, resetsAt, who, noTime } = allowance;
+                    yield { content: '', done: true, replyLimit: { limit, resetsAt, who, ...(noTime ? { noTime } : {}) }, metadata: { tokensUsed: 0, latency: Date.now() - startTime } };
                     return;
                 }
             }
