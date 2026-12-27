@@ -10,6 +10,10 @@ const REDACTED = "[email]";
 /** An address needs a domain ending in letters, so `package@1.2.3` and chat ids are left alone. Bounded, so a long line costs no more than its length. */
 const EMAIL = /[\p{L}\p{N}._+%-]{1,64}(?:@|%40)[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){0,8}\.\p{L}{2,24}/gu;
 
+/** How far down an error's causes and a value are followed: far past any real one, and well short of what the stack can take. */
+const DEEPEST = 100;
+const TOO_DEEP = "[too deep]";
+
 export function withoutEmails(value: unknown): unknown {
     if (typeof value === "string") return value.replace(EMAIL, REDACTED);
     if (typeof value !== "object" || value === null) return value;
@@ -22,12 +26,15 @@ export function withoutEmails(value: unknown): unknown {
 }
 
 /** An error stays an error: what reports it still finds where it was thrown (withProviderFrames). `seen`: one can name itself, or its cause it. */
-function errorWithoutEmails(error: Error, seen = new Map<Error, Error>()): Error {
+function errorWithoutEmails(error: Error, seen = new Map<Error, Error>(), depth = 0): Error {
     const done = seen.get(error);
     if (done) return done;
     // Whatever a library put there: this runs inside the console, and must never throw for the line it writes
     const text = (value: unknown) => (typeof value === "string" ? value : inspect(value)).replace(EMAIL, REDACTED);
-    const inner = (value: unknown) => (value instanceof Error ? errorWithoutEmails(value, seen) : withoutEmails(withoutEmailsDeep(value)));
+    const inner = (value: unknown) => {
+        if (!(value instanceof Error)) return withoutEmails(withoutEmailsDeep(value));
+        return depth < DEEPEST ? errorWithoutEmails(value, seen, depth + 1) : TOO_DEEP;
+    };
     const copy = new Error(text(error.message));
     seen.set(error, copy);
     copy.name = text(error.name);
@@ -42,7 +49,7 @@ function errorWithoutEmails(error: Error, seen = new Map<Error, Error>()): Error
  * A copy with no address in any string, however deep, for what is sent as it is rather than printed (a log's values, an
  * error report). Nothing handed in is changed: it may be what the server is still using.
  */
-export function withoutEmailsDeep<T>(value: T, seen = new Map<object, unknown>()): T {
+export function withoutEmailsDeep<T>(value: T, seen = new Map<object, unknown>(), depth = 0): T {
     if (typeof value === "string") return value.replace(EMAIL, REDACTED) as T;
     if (typeof value !== "object" || value === null) return value;
     const plain =
@@ -52,9 +59,11 @@ export function withoutEmailsDeep<T>(value: T, seen = new Map<object, unknown>()
     if (!plain) return value;
     const done = seen.get(value);
     if (done) return done as T;
+    // What is further down is left out, never handed on as it was
+    if (depth >= DEEPEST) return TOO_DEEP as T;
     const copy = (Array.isArray(value) ? [] : {}) as Record<string, unknown>;
     seen.set(value, copy);
-    for (const [key, inner] of Object.entries(value)) copy[key] = withoutEmailsDeep(inner, seen);
+    for (const [key, inner] of Object.entries(value)) copy[key] = withoutEmailsDeep(inner, seen, depth + 1);
     return copy as T;
 }
 

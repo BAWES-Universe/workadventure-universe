@@ -81,6 +81,22 @@ describe("what the bot server writes down", () => {
         expect(inspect(withoutEmails(odd))).not.toContain("sam@");
     });
 
+    it("never throws for an error carrying a very deep value or a very long chain of causes", () => {
+        let deep: unknown = { at: "sam@example.com" };
+        let causes = new Error("sam@example.com");
+        for (let level = 0; level < 20_000; level++) {
+            deep = { next: deep };
+            causes = Object.assign(new Error("sam@example.com"), { cause: causes });
+        }
+        for (const error of [Object.assign(new Error("for sam@example.com"), { deep }), causes]) {
+            const clean = withoutEmails(error) as Error;
+            expect(clean.message).not.toContain("sam@");
+            // What is past the limit is left out, not handed on as it was
+            expect(inspect(clean, { depth: Infinity })).not.toContain("sam@");
+        }
+        expect(JSON.stringify(withoutEmailsDeep(deep))).toContain("[too deep]");
+    });
+
     it("finds an address a %j or %o line would write out from deep inside an object", () => {
         const lines: unknown[][] = [];
         const keep = (...args: unknown[]) => void lines.push(args);
