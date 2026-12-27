@@ -266,20 +266,21 @@
     };
 
     function onEmoteClick(event: MouseEvent, index: number, emoji: string) {
-        whyAnchor = event.currentTarget as HTMLElement;
         if (editing) {
             pickEmote(index, event.currentTarget as HTMLElement);
         } else {
-            playEmote(index, emoji);
+            playEmote(index, emoji, event.currentTarget as HTMLElement);
         }
     }
 
-    function playEmote(index: number, emoji: string) {
+    function playEmote(index: number, emoji: string, button: HTMLElement) {
         const favourite = $emoteDataStore.get(index);
         if (!isEmoteIndex(index) || !favourite) return;
         // Another universe's own emoji, or one since removed: it cannot be sent here. The tap says why instead.
         if (!favouriteIsHere(favourite, $universeEmojis)) {
             whyIndex = index;
+            // Where "Pick again" opens the picker, so it moves only with the emote the note is about
+            whyAnchor = button;
             return;
         }
         displayEmote(index, "express_tray");
