@@ -1372,3 +1372,63 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(replyShown(box.target)).toBeUndefined();
     });
 });
+
+describe("words waiting on an emoji's picture, when the chat is opened again", () => {
+    beforeEach(() => {
+        drafts.clear();
+        selectedChatMessageToReply.set(null);
+    });
+    afterEach(() => {
+        [...open].forEach(closeBox);
+        document.body.innerHTML = "";
+    });
+
+    const field = (target: HTMLElement) => {
+        const found = target.querySelector<HTMLDivElement>('[data-testid="messageInput"]');
+        if (!found) throw new Error("No message box");
+        return found;
+    };
+    const send = (target: HTMLElement) => target.querySelector<HTMLButtonElement>('[data-testid="sendMessageButton"]');
+
+    async function sendWaiting(room: MatrixChatRoom) {
+        const upload = held<void>();
+        const sendMessage = vi.fn();
+        Object.assign(room, { sendMessage, wordsOnTheWay: () => upload.promise });
+        const first = await openBox(room);
+        field(first.target).innerHTML = "tea :karak:";
+        field(first.target).dispatchEvent(new Event("input"));
+        await settle();
+        send(first.target)?.click();
+        await settle();
+        return { first, upload, sendMessage };
+    }
+
+    it("holds them in the new box, unsendable, and lets them go once they are in the chat", async () => {
+        const room = chatA();
+        const { first, upload, sendMessage } = await sendWaiting(room);
+        closeBox(first.box);
+        const again = await openBox(room);
+        expect(field(again.target).innerHTML).toBe("tea :karak:");
+        expect(send(again.target)?.disabled).toBe(true);
+
+        upload.resolve();
+        await settle();
+        expect(field(again.target).innerHTML).toBe("");
+        expect(send(again.target)?.disabled ?? false).toBe(false);
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not bring them back when no box is open as they go, and keeps what was typed after them", async () => {
+        const room = chatA();
+        const { first, upload } = await sendWaiting(room);
+        field(first.target).innerHTML = "tea :karak: and more";
+        field(first.target).dispatchEvent(new Event("input"));
+        await settle();
+        closeBox(first.box);
+
+        upload.resolve();
+        await settle();
+        const again = await openBox(room);
+        expect(field(again.target).innerHTML).toBe(" and more");
+    });
+});

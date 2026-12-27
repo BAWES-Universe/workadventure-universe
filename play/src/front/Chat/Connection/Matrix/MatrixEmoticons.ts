@@ -10,6 +10,7 @@ import {
 import type { CustomEmoji } from "../../../Components/EmojiPicker/customEmoji";
 import { findEmojiNames, MAX_EMOJIS_PER_MESSAGE } from "../../../../common/CustomEmoji";
 import type { EmojiOrigin } from "../../../../common/CustomEmoji";
+import type { ForwardedEmojis, ForwardMaterial } from "../../Forward/forwardWire";
 
 /** Which emoji of which universe each name in the message is, so that one removed later shows as its name there. */
 export const UNIVERSE_EMOJIS_KEY = "com.bawes.emojis";
@@ -39,6 +40,16 @@ export function emojiOriginsIn(words: string): Record<string, EmojiOrigin> | und
     const named = universeEmojisIn(words).slice(0, MAX_EMOJIS_PER_MESSAGE);
     if (named.length === 0) return undefined;
     return Object.fromEntries(named.map(({ name, id }) => [name, { id, universeId }]));
+}
+
+/** Which emojis a forward says its names mean: the words' as their message said, the note's from where it is written. */
+export function forwardEmojis(
+    material: Pick<ForwardMaterial, "words" | "emojis" | "emojisFromHere">,
+    note: string
+): ForwardedEmojis {
+    const wordsEmojis = material.emojisFromHere ? emojiOriginsIn(material.words) : material.emojis;
+    const noteEmojis = emojiOriginsIn(note);
+    return { ...(wordsEmojis ? { wordsEmojis } : {}), ...(noteEmojis ? { noteEmojis } : {}) };
 }
 
 /** What a reaction with one of the universe's own emojis says beside its name. */

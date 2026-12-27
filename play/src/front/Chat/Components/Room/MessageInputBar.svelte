@@ -14,6 +14,10 @@
         restoreReply: (messageId: string) => Promise<void>;
     }[] = [];
 
+    // Words a chat has not sent yet because an emoji's picture is still uploading, for whichever box shows that chat
+    type WordsOnTheWay = { words: string; sent: Promise<void> };
+    const wordsOnTheWay = new Map<string, WordsOnTheWay>();
+
     // Per chat, two counts that say whether a reply waited for (a lookup, an upload) is still wanted: `touches` goes up
     // when a message is picked to reply to and when the chat's box opens (not for the second one of a slide), `sends` when
     // anything is sent.
@@ -697,7 +701,6 @@
             // the chat, so that they are still there if the page is closed meanwhile
             const waiting = destination.room instanceof MatrixChatRoom ? destination.room.wordsOnTheWay() : undefined;
             if (waiting) {
-                isUploading = true;
                 // Saved as this chat's draft too, so that they come back after a reload
                 if (keepsDraft && !hasSpaceDrafts) {
                     draftMessageService.saveDraft({
@@ -708,15 +711,37 @@
                         replyingToMessageId: null,
                     });
                 }
-                await waiting.finally(() => (isUploading = false));
-                // Anything typed meanwhile stays; what went leaves the box
-                if (message.startsWith(submittedDraft)) message = message.slice(submittedDraft.length);
-                composerDraftStore.clearIfUnchanged(draftRoomId, submittedDraft);
-                forgetSentDraft(submittedDraft);
+                const onTheWay = { words: submittedDraft, sent: waiting };
+                wordsOnTheWay.set(draftRoomId, onTheWay);
+                waiting
+                    .finally(() => {
+                        if (wordsOnTheWay.get(draftRoomId) === onTheWay) wordsOnTheWay.delete(draftRoomId);
+                    })
+                    .catch((error) => console.error(error));
+                await holdUntilSent(onTheWay);
                 return;
             }
             clearComposerIfUnchanged(submittedDraft);
         }
+    }
+
+    /**
+     * The box keeps words that are on their way, and sends nothing else, until they are in the chat; then they leave it,
+     * and the chat's saved draft. Anything typed after them stays.
+     */
+    async function holdUntilSent({ words, sent }: WordsOnTheWay) {
+        isUploading = true;
+        await sent.finally(() => (isUploading = false));
+        const rest = (held: string) => (held.startsWith(words) ? held.slice(words.length) : held);
+        message = rest(message);
+        composerDraftStore.clearIfUnchanged(draftRoomId, words);
+        if (!keepsDraft || hasSpaceDrafts) return;
+        const where = { id: draftId, roomId: room.id, userId: localUserStore.getChatId() };
+        await draftMessageService.updateDraft(draftId, (saved) => ({
+            ...saved,
+            ...where,
+            message: rest(saved?.message ?? ""),
+        }));
     }
 
     /**
@@ -886,6 +911,9 @@
         checkedTextOnly = textOnly;
         // Taken before anything is waited for: the field takes typing from the start
         const typedBeforeRead = message;
+        // Words this chat is still sending are in its draft: they come back held, and leave once they are in the chat
+        const onTheWay = wordsOnTheWay.get(draftRoomId);
+        if (onTheWay) isUploading = true;
         await checkUploads(textOnly);
         // The reply a draft names is over if something was sent since it was written: before this read, or during it
         const sentBeforeRead = sentSinceSaved.has(draftRoomId);
@@ -918,6 +946,7 @@
                 await restoreReply(draft.replyingToMessageId);
             }
         }
+        if (onTheWay) holdUntilSent(onTheWay).catch((error) => console.error(error));
         // The screen of a Brick's chat being made, shown again: what was typed and not sent when it was left comes back
         // Not into a box already gone: what was kept stays for the screen shown next
         if (room instanceof PendingBrickChatRoom && !destroyed) {

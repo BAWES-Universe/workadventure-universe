@@ -380,6 +380,19 @@ describe("the Forward sheet", () => {
         expect(get(chatDoneToastStore)?.text).toBe("Forwarded to Email Brick, but not to Sara. Try again.");
     });
 
+    it("counts which emojis the names mean when it says whether words are too long", async () => {
+        const r = rooms();
+        const emojis = Object.fromEntries(
+            Array.from({ length: 50 }, (_, index) => [
+                `tea_${index}`,
+                { id: "a".repeat(36), universeId: "b".repeat(36) },
+            ])
+        );
+        await show({ kind: "text", words: "a".repeat(22_000), files: [], emojis }, [r.sara]);
+        expect(q("forwardTooLong")).not.toBeNull();
+        expect(sendButton().disabled).toBe(true);
+    });
+
     it("does not send words that are too long to travel, and says so", async () => {
         const r = rooms();
         await show({ kind: "text", words: "é".repeat(12_000), files: [] }, [r.sara]);

@@ -74,7 +74,7 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
-import { emojiOriginsIn, emoticonContent, universeEmojisIn } from "./MatrixEmoticons";
+import { emoticonContent, forwardEmojis, universeEmojisIn } from "./MatrixEmoticons";
 import { NotSentOutbox } from "./NotSentOutbox";
 import { NotSentRows } from "./NotSentRows";
 import { MatrixChatMessage } from "./MatrixChatMessage";
@@ -1544,10 +1544,7 @@ export class MatrixChatRoom
      */
     async sendForwardOrThrow(material: ForwardMaterial, noteText: string): Promise<void> {
         const note = cleanNote(noteText);
-        // The words keep the emojis of the message they come from; the note is written here, so its names are this universe's
-        const wordsEmojis = material.emojisFromHere ? emojiOriginsIn(material.words) : material.emojis;
-        const noteEmojis = emojiOriginsIn(note);
-        const emojis = { ...(wordsEmojis ? { wordsEmojis } : {}), ...(noteEmojis ? { noteEmojis } : {}) };
+        const emojis = forwardEmojis(material, note);
         if (wordsTooLong(material, noteText, emojis)) {
             throw new Error("These words and the note are too long to forward");
         }
