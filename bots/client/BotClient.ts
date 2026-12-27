@@ -272,7 +272,7 @@ export class BotClient {
 
     /**
      * The number this connection knows a person by: their player number, or one of their own for a caller from another
-     * room. The connection holds it until they leave the world (letNumberGo) or it ends (leaveMemory). `hold` is false for
+     * room. The connection holds it until they are gone (letGoIfGone) or it ends (leaveMemory). `hold` is false for
      * word of someone going, which holds nothing anew.
      */
     private personNumber(spaceUserId: string | undefined, hold = true): number {
@@ -490,10 +490,22 @@ export class BotClient {
         return true;
     }
 
-    /** Someone has left the world: nothing is kept for their number, which may be given to someone else. */
-    private letNumberGo(id: number): void {
-        if (!this.heldNumbers.delete(id) || !this.unhold(id)) return;
-        for (const behavior of [this.behavior, ...this.pastBehaviors.map((past) => past.deref())]) behavior?.releaseNumbers?.([id]);
+    /**
+     * Nothing is kept under the number of someone the bot no longer sees in its room and shares no bubble or meeting room
+     * with. The two are told in either order. What is said of the whole world does not count: numbers repeat from room to
+     * room there. In a call only the caller is seen, and the call's end lets go of them.
+     */
+    private letGoIfGone(ids: number[]): void {
+        if (this.config.callOnly) return;
+        const here = new Set(this.audience.everyone().map((spaceUserId) => BotClient.playerIdOf(spaceUserId)));
+        const gone = ids.filter((id) => !this.players.has(id) && !here.has(id) && this.heldNumbers.delete(id) && this.unhold(id));
+        if (gone.length === 0) return;
+        for (const behavior of [this.behavior, ...this.pastBehaviors.map((past) => past.deref())]) behavior?.releaseNumbers?.(gone);
+    }
+
+    /** The bot is out of a space, and its behaviour knows: who was in it with the bot may be gone from the room already. */
+    private partedFrom(spaceUserIds: string[]): void {
+        this.letGoIfGone(spaceUserIds.map((spaceUserId) => BotClient.playerIdOf(spaceUserId)));
     }
 
     /**
@@ -1629,11 +1641,12 @@ export class BotClient {
             return;
         }
 
+        let were: string[] = [];
         try {
             this.voice?.spaceLeft(spaceName);
             this.speech?.spaceLeft(spaceName);
             this.attention.spaceLeft(spaceName);
-            this.audience.spaceLeft(spaceName);
+            were = this.audience.spaceLeft(spaceName);
             this.readers.spaceLeft(spaceName);
             const wasMeeting = this.isMeetingSpace(spaceName);
             await this.emitLeaveSpace(spaceName);
@@ -1644,6 +1657,8 @@ export class BotClient {
             }
         } catch (error) {
             console.error(`[Bot ${this.config.botId}] Error leaving space ${spaceName}:`, error);
+        } finally {
+            this.partedFrom(were);
         }
     }
 
@@ -3366,17 +3381,19 @@ export class BotClient {
     }
 
     private async leaveMeetingSpace(spaceName: string): Promise<void> {
+        let were: string[] = [];
         try {
             this.emitRemoveSpaceFilter(spaceName);
             this.voice?.spaceLeft(spaceName);
             this.speech?.spaceLeft(spaceName);
             this.attention.spaceLeft(spaceName);
-            this.audience.spaceLeft(spaceName);
+            were = this.audience.spaceLeft(spaceName);
             this.readers.spaceLeft(spaceName);
             await this.emitLeaveSpace(spaceName);
         } catch (error) {
             console.warn(`[Bot ${this.config.botId}] Could not leave meeting room ${spaceName}:`, error);
         }
+        this.partedFrom(were);
         this.spaces.delete(spaceName);
         this.sendAvailability(AvailabilityStatus.ONLINE);
     }
@@ -3793,6 +3810,7 @@ export class BotClient {
                 this.toldNoChat.delete(message.userLeftMessage.userId);
                 this.players.delete(message.userLeftMessage.userId);
                 this.behavior?.onPlayerLeft(message.userLeftMessage.userId);
+                this.letGoIfGone([message.userLeftMessage.userId]);
                 break;
 
             case 'groupUpdateMessage':
@@ -4160,7 +4178,7 @@ export class BotClient {
                     this.behavior.onSpaceUserLeft(message.removeSpaceUserMessage.spaceName, leftPlayerId);
                 }
                 // After everything that still speaks of them by it
-                if (message.removeSpaceUserMessage.spaceName === WORLD_SPACE) this.letNumberGo(goneId);
+                this.letGoIfGone([goneId]);
                 break;
             }
 
@@ -4358,6 +4376,7 @@ export class BotClient {
     }
 
     private async handleLeaveSpaceRequest(request: LeaveSpaceRequestMessage): Promise<void> {
+        let were: string[] = [];
         try {
             // Unregister as a space watcher before leaving
             // This matches frontend behavior and ensures proper cleanup
@@ -4366,7 +4385,7 @@ export class BotClient {
             this.voice?.spaceLeft(request.spaceName);
             this.speech?.spaceLeft(request.spaceName);
             this.attention.spaceLeft(request.spaceName);
-            this.audience.spaceLeft(request.spaceName);
+            were = this.audience.spaceLeft(request.spaceName);
             this.readers.spaceLeft(request.spaceName);
             const wasMeeting = this.isMeetingSpace(request.spaceName);
             await this.emitLeaveSpace(request.spaceName);
@@ -4374,6 +4393,8 @@ export class BotClient {
             this.afterSpaceLeft(request.spaceName, wasMeeting);
         } catch (error) {
             console.error(`[Bot ${this.config.botId}] Error leaving space:`, error);
+        } finally {
+            this.partedFrom(were);
         }
     }
     
