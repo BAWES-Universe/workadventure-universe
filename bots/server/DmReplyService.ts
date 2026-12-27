@@ -500,7 +500,7 @@ export class DmReplyService extends BaseBehavior {
      * the conversation: without it their answer is read against whatever was talked about before. It takes its turn behind a
      * reply in progress, and what they write next waits behind it. Never throws.
      */
-    keepPosted(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number): Promise<void> {
+    keepPosted(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number, eventId: string): Promise<void> {
         const key = `${botId}|${person.matrixUserId}`;
         // Words that come from now on are never batched into an answer that was in line before this was posted
         this.waiting.delete(key);
@@ -516,7 +516,7 @@ export class DmReplyService extends BaseBehavior {
                 const playerId = this.playerIdFor(person.matrixUserId);
                 const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
                 withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
-                memory.addOwnPost(botId, playerId, words, DM_SPACE_NAME, at);
+                memory.addOwnPost(botId, playerId, words, DM_SPACE_NAME, at, eventId);
                 // A first line creates the memory after the uuid was set, so it is named again
                 if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
                     withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);

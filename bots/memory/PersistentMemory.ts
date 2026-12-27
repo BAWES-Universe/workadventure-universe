@@ -1032,8 +1032,8 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /** Keeps what the bot posted on its own, and saves the history with it (debounced). */
-    override addOwnPost(botId: string, playerId: number, message: string, spaceName: string, at: number): void {
-        super.addOwnPost(botId, playerId, message, spaceName, at);
+    override addOwnPost(botId: string, playerId: number, message: string, spaceName: string, at: number, eventId: string): void {
+        super.addOwnPost(botId, playerId, message, spaceName, at, eventId);
         this.scheduleDebouncedSave(botId, playerId);
     }
 

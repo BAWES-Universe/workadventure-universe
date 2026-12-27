@@ -247,7 +247,7 @@ export interface MatrixDmBridgeDeps {
     releaseReadyApps?(botId: string, userUuid: string, keys: string[]): Promise<void>;
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null>;
     /** What a bot posted on its own in a person's direct chat: kept in its conversation with them, so their answer is read against it. Never throws. */
-    keepPosted?(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number): Promise<void>;
+    keepPosted?(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number, eventId: string): Promise<void>;
     /** Optional shared store so the bot still knows its rooms after a restart. */
     rooms?: {
         rememberDmRoom(roomId: string, botId: string): Promise<void>;
@@ -1525,7 +1525,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         this.keptPosts.add(eventId);
         if (this.keptPosts.size > DIRECT_ROOMS_MAX) this.keptPosts.delete(this.keptPosts.values().next().value!);
         // Not waited for: it takes its turn behind a reply in progress, and the run that posted must not wait for that
-        void this.deps.keepPosted(botId, { matrixUserId, uuid: person.uuid, isGuest: person.isGuest }, words, at).catch((error: any) => {
+        void this.deps.keepPosted(botId, { matrixUserId, uuid: person.uuid, isGuest: person.isGuest }, words, at, eventId).catch((error: any) => {
             console.warn(`[MatrixDmBridge] Could not keep what bot ${botId} posted:`, error?.message ?? error);
         });
     }

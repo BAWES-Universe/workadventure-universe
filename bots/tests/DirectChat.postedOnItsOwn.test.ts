@@ -152,7 +152,7 @@ describe('what a Brick posts on its own is part of the conversation', () => {
         // After a restart: Matrix keeps the first words of the transaction id, so those are what the person reads
         const restarted = chat(dm);
         await restarted.bridge.speakInDirectChat(BRICK, SARA, 'Three parcels left the shop.', 'brick-run:run-2', { again: true });
-        expect(restarted.deps.keepPosted).toHaveBeenCalledWith(BRICK, expect.objectContaining({ uuid: sara.uuid }), 'One parcel left the shop.', expect.any(Number));
+        expect(restarted.deps.keepPosted).toHaveBeenCalledWith(BRICK, expect.objectContaining({ uuid: sara.uuid }), 'One parcel left the shop.', expect.any(Number), '$posted-1');
         await vi.waitFor(() => expect(lines()).toEqual(['bot: Two parcels left the shop.', 'bot: One parcel left the shop.']));
     });
 
@@ -168,7 +168,7 @@ describe('what a Brick posts on its own is part of the conversation', () => {
 
     it('is not a talk with the person: their first words after it are still a first meeting', async () => {
         const { dm, memory, say } = service();
-        await dm.keepPosted(BRICK, sara, REMINDER, Date.now());
+        await dm.keepPosted(BRICK, sara, REMINDER, Date.now(), '$reminder');
         const known = () => memory.getMemory(BRICK, dm.playerIdFor(SARA))!;
         expect(known().relationship).toMatchObject({ totalConversations: 0, totalMessages: 0 });
         await say('it arrived');
@@ -181,7 +181,7 @@ describe('what a Brick posts on its own is part of the conversation', () => {
         const { dm, lines } = service(memory);
         Object.assign(dm, { loadedBots: new Set() });
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        await dm.keepPosted(BRICK, sara, REMINDER, Date.now());
+        await dm.keepPosted(BRICK, sara, REMINDER, Date.now(), '$reminder');
         expect(lines()).toEqual([]);
         warn.mockRestore();
     });
@@ -192,13 +192,40 @@ describe('what a Brick posts on its own is part of the conversation', () => {
         const saveMemory = vi.fn(async () => undefined);
         Object.assign(persistent.getMemoryStorage(), { saveMemory, loadMemories: async () => [] });
         const { dm } = service(persistent);
-        await dm.keepPosted(BRICK, sara, REMINDER, Date.now());
+        await dm.keepPosted(BRICK, sara, REMINDER, Date.now(), '$reminder');
         await vi.advanceTimersByTimeAsync(20);
         expect(saveMemory).toHaveBeenCalledWith(
             BRICK,
             expect.objectContaining({ userUuid: sara.uuid, conversationHistory: [expect.objectContaining({ message: REMINDER, sender: 'bot' })] }),
             'periodic'
         );
+        vi.useRealTimers();
+    });
+
+    it('is kept once when the same message is offered again after a restart', async () => {
+        vi.useFakeTimers();
+        const saved: any[] = [];
+        const process = () => {
+            const persistent = new PersistentMemory({ debounceInterval: 10 });
+            Object.assign(persistent.getMemoryStorage(), {
+                saveMemory: async (_botId: string, memory: unknown) => void saved.push(structuredClone(memory)),
+                loadMemories: async () => saved.slice(-1),
+            });
+            const running = service(persistent);
+            Object.assign(running.dm, { loadedBots: new Set() });
+            return running;
+        };
+        // The same transaction id gives the same Matrix event, before and after
+        const report = async (dm: DmReplyService) => {
+            await chat(dm).bridge.speakInDirectChat(BRICK, SARA, REMINDER, 'computer-report:7');
+            await vi.advanceTimersByTimeAsync(20);
+        };
+        await report(process().dm);
+        expect(saved.at(-1).conversationHistory).toHaveLength(1);
+
+        const restarted = process();
+        await report(restarted.dm);
+        expect(restarted.lines()).toEqual([`bot: ${REMINDER}`]);
         vi.useRealTimers();
     });
 });
