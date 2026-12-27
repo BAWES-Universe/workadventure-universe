@@ -14,6 +14,8 @@ import { drawCustomEmojis } from "../customEmojiHtml";
 import EmojiWords from "../EmojiWords.svelte";
 import Reaction from "../../../Chat/Components/Room/Reaction.svelte";
 import { ProximityChatMessageReaction } from "../../../Chat/Connection/Proximity/ProximityMessageRelations";
+import { loadLocale } from "../../../../i18n/i18n-util.sync";
+import { setLocale } from "../../../../i18n/i18n-svelte";
 import type { ChatMessageContent } from "../../../Chat/Connection/ChatConnection";
 import {
     emoticonContent,
@@ -210,5 +212,21 @@ describe("a reaction chip with a universe's own emoji", () => {
         Object.assign(elsewhere, { universeEmoji: false });
         expect(chip(elsewhere)).toEqual({ picture: undefined, text: ":karak:" });
         universeEmojis.set(undefined);
+    });
+
+    it("says who reacted without a colon running into the name's own", () => {
+        loadLocale("en-US");
+        setLocale("en-US");
+        const label = (key: string) => {
+            const reaction = new ProximityChatMessageReaction(key, () => {});
+            reaction.users.set("sara", { chatId: "sara", username: "Sara" } as never);
+            const target = document.createElement("div");
+            const drawn = new Reaction({ target, props: { reaction } });
+            const said = target.querySelector("button")?.getAttribute("aria-label");
+            drawn.$destroy();
+            return said;
+        };
+        expect(label(":party:")).toBe("Sara reacted with :party:");
+        expect(label("👍")).toBe("Reacted with 👍: Sara");
     });
 });

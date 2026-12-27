@@ -38,7 +38,11 @@
         : notHere.universeName
         ? $LL.chat.emojiPicker.from.universe({ universe: notHere.universeName })
         : $LL.chat.emojiPicker.from.elsewhere();
-    $: whoReacted = $LL.chat.messageActions.reactedBy({ emoji: key, names }) + (from && ` · ${from}`);
+    $: sentence =
+        customEmojiName(key) === undefined
+            ? $LL.chat.messageActions.reactedBy({ emoji: key, names })
+            : $LL.chat.messageActions.reactedByName({ emoji: key, names });
+    $: whoReacted = sentence + (from && ` · ${from}`);
 
     // Holding a chip on a phone shows who reacted (the reactions bar draws it, outside its scrolling row); a mouse
     // gets the same text as a tooltip.
