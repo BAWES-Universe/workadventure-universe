@@ -928,6 +928,7 @@ export class PersistentMemory extends ConversationMemory {
         for (const known of [this.inOrbit, this.heldOfKnown, this.behind]) {
             for (const key of [...known]) if (key.startsWith(prefix) && isForgotten(key.slice(prefix.length))) known.delete(key);
         }
+        for (const key of [...this.filesHeld.keys()]) if (key.startsWith(prefix) && isForgotten(key.slice(prefix.length))) this.filesHeld.delete(key);
         for (const key of [...this.claims.keys()]) if (key.startsWith(prefix) && isForgotten(key.slice(prefix.length))) this.noLongerHeld(key, true);
         // It is not sent any more (whileAsking), nor left for the next bot server
         for (const saving of [...this.beingSaved]) if (saving.botId === botId && isForgotten(saving.userUuid)) this.beingSaved.delete(saving);
@@ -1421,6 +1422,7 @@ export class PersistentMemory extends ConversationMemory {
         // An earlier save that Orbit was slow to answer holds less than one begun since, and must not land on top of it
         const key = savedKey(botId, userUuid);
         this.newestSave.set(key, saving);
+        this.noteFiles(key, memory);
         const newest = () => this.newestSave.get(key) === saving;
         // And Orbit keeps whichever arrives last, so this one goes when the one under way has been answered
         const before = this.underWay.get(key);
@@ -1933,6 +1935,7 @@ export class PersistentMemory extends ConversationMemory {
             if (here) this.takeLate(botId, memory, userUuid, false);
             else {
                 this.loadedMemoriesByUuid.set(key, memory);
+                this.noteFiles(key, memory);
                 if (!late) this.heldFromRead.add(key);
             }
             if (known) this.heldOfKnown.add(key);
@@ -2103,7 +2106,10 @@ export class PersistentMemory extends ConversationMemory {
                     // What Orbit hands back may hold a thing the person forgot (it could not be told, or an older copy was restored): it is dropped again
                     this.dropRecordedForgets(botId, memory);
                     if (startedBlank) this.takeLate(botId, memory, memory.userUuid);
-                    else this.loadedMemoriesByUuid.set(loadedMemoryKey, memory);
+                    else {
+                        this.loadedMemoriesByUuid.set(loadedMemoryKey, memory);
+                        this.noteFiles(loadedMemoryKey, memory);
+                    }
                     storedCount++;
                 } else {
                     if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -2239,13 +2245,35 @@ export class PersistentMemory extends ConversationMemory {
         // whoever goes on from one of them picks the last changed
         let was: number | undefined;
         let changed = saved.lastUpdated || 0;
+        const known = new Set(this.filesHeld.get(key));
         for (const memory of [...held].sort((a, b) => a.lastUpdated - b.lastUpdated)) {
-            this.putUnder(memory, saved, Math.max(this.historyLimit(botId), memory.maxHistorySize || 0), blank);
+            this.putUnder(memory, saved, Math.max(this.historyLimit(botId), memory.maxHistorySize || 0), blank, known);
+            this.noteFiles(key, memory);
             if (memory.lastUpdated !== was) changed = Math.max(memory.lastUpdated, changed + 1);
             was = memory.lastUpdated;
             memory.lastUpdated = changed;
         }
         if (!kept) this.loadedMemoriesByUuid.set(key, saved);
+        if (held.size === 0) this.noteFiles(key, saved);
+    }
+
+    /**
+     * The files that waited here for each person. One that waits no more was sent or given up, so a copy from elsewhere that
+     * still has it does not bring it back: it would be sent twice.
+     */
+    private readonly filesHeld = new Map<string, Set<string>>();
+
+    /** One file queued once: a file sent again later is another one. Its link may change as it is uploaded. */
+    private static fileId(item: PendingMedia): string {
+        return JSON.stringify([item.createdAt, item.originalUrl || item.url, item.audience !== undefined]);
+    }
+
+    private noteFiles(key: string, memory: BotPlayerMemory): void {
+        if (!memory.pendingMedia?.length) return;
+        const files = this.filesHeld.get(key) ?? new Set<string>();
+        for (const item of memory.pendingMedia) files.add(PersistentMemory.fileId(item));
+        // Only the latest: a copy that still has an older one is long replaced
+        this.filesHeld.set(key, new Set([...files].slice(-50)));
     }
 
     /**
@@ -2253,7 +2281,7 @@ export class PersistentMemory extends ConversationMemory {
      * from, and what was learned since stays on top. One that did not begin blank shares a past with it: its counts are not
      * added up, and of two things that do not stand together the later one does.
      */
-    private putUnder(memory: BotPlayerMemory, saved: BotPlayerMemory, max: number, blank: boolean): void {
+    private putUnder(memory: BotPlayerMemory, saved: BotPlayerMemory, max: number, blank: boolean, known?: ReadonlySet<string>): void {
         // Each thing from the copy it was said last in. Where neither says when: from the copy with the later news, ours
         // when ours is the one begun without theirs
         const savedLater = !blank && (saved.personalInfo.lastInfoUpdate || 0) > (memory.personalInfo.lastInfoUpdate || 0);
@@ -2271,16 +2299,16 @@ export class PersistentMemory extends ConversationMemory {
             importantEvents: [...new Map(events.map((event) => [JSON.stringify(event), { ...event }])).values()],
         };
         // Feelings built over time stand; what changed them since is felt again on top of them, and any new wound is added
+        const felt = memory.feltUnread ?? [];
+        delete memory.feltUnread;
+        const oursStands = !blank && memory.emotions.lastEmotionUpdate >= saved.emotions.lastEmotionUpdate;
+        const { botEmotion, personEmotion, wounds: healed } = oursStands ? memory.emotions : this.feelAgain(saved, felt);
         const wounds = new Map<string, EmotionalWound>();
-        for (const wound of [...saved.emotions.wounds, ...memory.emotions.wounds]) {
+        for (const wound of [...saved.emotions.wounds, ...healed, ...memory.emotions.wounds]) {
             // One wound in two copies has healed by different amounts in them: it is kept once, as healed as either has it
             const same = JSON.stringify([wound.timestamp, wound.type, wound.severity, wound.trigger]);
             if (wound.healed >= (wounds.get(same)?.healed ?? wound.healed)) wounds.set(same, { ...wound });
         }
-        const felt = memory.feltUnread ?? [];
-        delete memory.feltUnread;
-        const oursStands = !blank && memory.emotions.lastEmotionUpdate >= saved.emotions.lastEmotionUpdate;
-        const { botEmotion, personEmotion } = oursStands ? memory.emotions : this.feelAgain(saved, felt);
         memory.emotions = {
             ...(oursStands ? memory.emotions : saved.emotions),
             botEmotion,
@@ -2289,7 +2317,7 @@ export class PersistentMemory extends ConversationMemory {
             wounds: [...wounds.values()],
         };
         memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, saved.conversationHistory ?? [], max);
-        memory.pendingMedia = PersistentMemory.mergePending(memory.pendingMedia ?? [], saved.pendingMedia ?? [], memory.maxPendingMedia || 5);
+        memory.pendingMedia = PersistentMemory.mergePending(memory.pendingMedia ?? [], (saved.pendingMedia ?? []).filter((item) => !known?.has(PersistentMemory.fileId(item))), memory.maxPendingMedia || 5);
         memory.playerName = memory.playerName || saved.playerName;
         memory.userId = memory.userId || saved.userId;
         memory.createdAt = Math.min(memory.createdAt, saved.createdAt);

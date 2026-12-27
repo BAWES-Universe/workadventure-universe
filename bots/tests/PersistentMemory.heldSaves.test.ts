@@ -132,6 +132,29 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         ]);
     });
 
+    it('does not bring back a file it has sent since, from a copy that still has it waiting', async () => {
+        const { client, saves } = store();
+        const file = (url: string, createdAt: number) => ({ url, mediaType: 'file' as const, mimeType: 'application/pdf', createdAt, retryCount: 0 });
+        const [sent, waits, theirs] = [file('https://files.example/sent.pdf', 1), file('https://files.example/waits.pdf', 2), file('https://files.example/theirs.pdf', 3)];
+        const orbit = { away: false };
+        const next = server(orbit);
+        await next.loadMemories(BOT);
+        await annaSays(next, 'send me both');
+        next.getMemory(BOT, NUMBER)!.pendingMedia = [{ ...sent }, { ...waits }];
+        await annaSays(next, 'are they there?');
+        // Sent now. Another server, which still has it from Orbit, stops
+        next.getMemory(BOT, NUMBER)!.pendingMedia = [{ ...waits }];
+        const other = server({ away: true });
+        await annaSays(other, 'and theirs');
+        // The same file asked for again later is another one
+        other.getMemory(BOT, NUMBER)!.pendingMedia = [{ ...sent }, { ...theirs }, { ...sent, createdAt: 4 }];
+        await stop(other, new HeldSaves(() => client));
+
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(next.getMemory(BOT, NUMBER)!.pendingMedia).toEqual([waits, theirs, { ...sent, createdAt: 4 }]);
+    });
+
     it('leaves nothing of the turn being answered in what it keeps, and everything kept of the person', async () => {
         const { hash, saves } = store();
         const first = server({ away: true });

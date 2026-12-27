@@ -178,6 +178,8 @@ describe('PersistentMemory: saved memories that could not be read', () => {
         // Healed enough by the second change for trust to come back
         expect(saved.at(-1)!.emotions.botEmotion.trust).toBeGreaterThan(60);
         expect(saved.at(-1)!.emotions.wounds).toHaveLength(1);
+        // Twice an hour's tenth for ten hours, as each change found it
+        expect(saved.at(-1)!.emotions.wounds[0].healed).toBeCloseTo(17.6, 1);
     });
 
     it('keeps a fall that could not show on a bot that knew nothing yet', async () => {
