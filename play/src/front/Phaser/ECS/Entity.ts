@@ -227,7 +227,8 @@ export class Entity extends Phaser.GameObjects.Image implements ActivatableInter
     }
 
     public isActivatable(): boolean {
-        return this.activatable;
+        // A deleted entity has no scene anymore, but can still be in the list of objects near the player.
+        return this.activatable && !!this.scene;
     }
 
     public getEntityData(): Required<WAMEntityData> {

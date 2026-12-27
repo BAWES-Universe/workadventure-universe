@@ -63,4 +63,24 @@ describe("ActivatablesManager.removeActivatableObject", () => {
 
         expect(manager.getSelectedActivatableObject()).toBe(farther);
     });
+
+    it("gives the nearby object its outline back when the hovered one is removed", () => {
+        const manager = makeManager();
+        const near = Object.assign(makeActivatable(10), {
+            characterCloseByOutline: vi.fn(),
+            characterFarAwayOutline: vi.fn(),
+            pointerOverOutline: vi.fn(),
+            pointerOutOutline: vi.fn(),
+        });
+        const hovered = makeActivatable(500);
+        manager.updateActivatableObjectsDistances([near]);
+        manager.deduceSelectedActivatableObjectByDistance();
+        manager.handlePointerOverActivatableObject(hovered);
+        near.characterCloseByOutline.mockClear();
+
+        manager.removeActivatableObject(hovered);
+
+        expect(manager.getSelectedActivatableObject()).toBe(near);
+        expect(near.characterCloseByOutline).toHaveBeenCalledTimes(1);
+    });
 });

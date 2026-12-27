@@ -49,4 +49,17 @@ describe("Entity.destroy", () => {
 
         expect(late).not.toHaveBeenCalled();
     });
+
+    it("is no longer activatable once it has lost its scene", () => {
+        const entity = Object.assign(Object.create(Entity.prototype) as object, {
+            activatable: true,
+            scene: {},
+        }) as unknown as { scene: unknown; isActivatable(): boolean };
+        expect(entity.isActivatable()).toBe(true);
+
+        // Phaser's destroy() clears the scene.
+        entity.scene = undefined;
+
+        expect(entity.isActivatable()).toBe(false);
+    });
 });

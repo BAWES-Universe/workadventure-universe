@@ -159,6 +159,13 @@ export class ActivatablesManager {
                 object.pointerOutOutline();
             }
             this.selectedActivatableObjectByPointer = undefined;
+            // Hovering took the outline off the object next to the player: give it back, as pointing away does.
+            if (
+                this.selectedActivatableObjectByDistance !== object &&
+                isOutlineable(this.selectedActivatableObjectByDistance)
+            ) {
+                this.selectedActivatableObjectByDistance.characterCloseByOutline(this.outlineColor);
+            }
             selectionChanged = true;
         }
         if (this.selectedActivatableObjectByDistance === object) {
