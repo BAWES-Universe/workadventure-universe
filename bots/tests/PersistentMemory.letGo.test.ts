@@ -300,6 +300,60 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(saved.at(-1)?.lines).toEqual(['look [file 12: plan]', 'look [file 13: plan]']);
     });
 
+    it.each([['still connected', false], ['gone', true]])('gives a line that has left the history no part in naming the one said with it, the person %s', async (_how, gone) => {
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        const sent = () => {
+            memory.addMessage(BOT, NUMBER, 'look [file: plan]', 'person', 'bubble');
+            return memory.fileNoteNamer(BOT, NUMBER);
+        };
+        const [first, second] = [sent(), sent()];
+        while (lines().filter((line) => line.startsWith('look')).length > 1) memory.addMessage(BOT, NUMBER, 'and then', 'bot', 'bubble');
+        if (gone) memory.release(BOT, NUMBER);
+
+        first('[file: plan]', '[file 12: plan]');
+        second('[file: plan]', '[file 13: plan]');
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved.at(-1)?.lines[0]).toBe('look [file 13: plan]');
+    });
+
+    it.each([['still connected', false], ['gone', true]])('keeps and names both files of one moment when another tab saves in between, the first tab %s', async (_how, gone) => {
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        const sent = () => {
+            memory.addMessage(BOT, NUMBER, 'look [file: plan]', 'person', 'bubble');
+            return memory.fileNoteNamer(BOT, NUMBER);
+        };
+        const [first, second] = [sent(), sent()];
+        await vi.advanceTimersByTimeAsync(10);
+        if (gone) memory.release(BOT, NUMBER);
+        memory.addMessage(BOT, NUMBER + 1, 'said in the second tab', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(saved.at(-1)?.lines).toEqual(['look [file: plan]', 'look [file: plan]', 'said in the second tab']);
+
+        second('[file: plan]', '[file 13: plan]');
+        first('[file: plan]', '[file 12: plan]');
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved.at(-1)?.lines).toEqual(['look [file 12: plan]', 'look [file 13: plan]', 'said in the second tab']);
+    });
+
+    it('saves the name of a file whose tab was closed, from the tab still open', async () => {
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        memory.addMessage(BOT, NUMBER + 1, 'said in the second tab', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(10);
+        memory.addMessage(BOT, NUMBER, 'look [file: plan]', 'person', 'bubble');
+        const name = memory.fileNoteNamer(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        name('[file: plan]', '[file 12: plan]');
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(saved.at(-1)?.lines).toEqual(['said in the second tab', 'look [file 12: plan]']);
+    });
+
     it('names a file whose line was only written after the connection ended', async () => {
         annaSpeaks();
         const annasTurn = memory.turnOf(BOT, NUMBER);
