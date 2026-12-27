@@ -8,6 +8,7 @@ const audio: DeepPartial<Translation["audio"]> = {
         allow: "تفعيل الصوت", // Allow audio
         error: "تعذر تحميل الصوت", // Could not load sound
         notAllowed: "▶️ التشغيل التلقائي غير مسموح. اضغط [المسافة] أو انقر هنا للتشغيل!",
+        notAllowedTouch: "اضغط في أي مكان لتشغيل موسيقى الخريطة",
     },
     message: "رسالة صوتية", // Voice message
     disable: "إيقاف الميكروفون", // Disable microphone

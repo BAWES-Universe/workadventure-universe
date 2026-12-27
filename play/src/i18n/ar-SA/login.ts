@@ -16,7 +16,10 @@ const login: DeepPartial<Translation["login"]> = {
     privacyPolicy: "سياسة الخصوصية", // Privacy Policy
     cookiePolicy: "سياسة ملفات تعريف الارتباط", // Cookie Policy
     continue: "استمر", // Continue
+    eyebrow: "تعديل اسمك",
+    heading: "بماذا يناديك الناس؟",
     hint: "يرى الجميع في الغرفة اسمك فوق صورتك الرمزية.",
+    close: "العودة إلى غرفتك",
 };
 
 export default login;
