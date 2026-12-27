@@ -407,6 +407,66 @@ describe("a map list left out of date by a shutdown", () => {
         expect(JSON.parse(cache)).toMatchObject({ version: WAMVersionHash });
     });
 
+    it("reads a room that another writer marked again, in case its write lands after", async () => {
+        vi.useFakeTimers();
+        let room = { ...wam, mapUrl: "old.tmj" };
+        let cache = JSON.stringify({ version: `${WAMVersionHash}-unrepaired`, maps: {}, unrepaired: ["room.wam"] });
+        const storage = {
+            readFileAsString: (path: string) => Promise.resolve(path === "room.wam" ? JSON.stringify(room) : cache),
+            writeStringAsFile: (_path: string, content: string) => {
+                cache = content;
+                return Promise.resolve();
+            },
+        };
+        const service = new MapListService(storage as unknown as FileSystemInterface, new WebHookService(undefined));
+        // Read before the write of the process that marked it got there.
+        await service.readCacheFile("host");
+        expect(JSON.parse(cache)).toMatchObject({ maps: { "room.wam": { mapUrl: "old.tmj" } } });
+        room = { ...wam, mapUrl: "new.tmj" };
+
+        await vi.advanceTimersByTimeAsync(MapListService.lateWriteChecksMs[0]);
+
+        expect(JSON.parse(cache)).toMatchObject({ maps: { "room.wam": { mapUrl: "new.tmj" } } });
+        vi.clearAllTimers();
+        vi.useRealTimers();
+    });
+
+    it("answers with the list when many rooms to repair are slow, and keeps them queued", async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const readMs = MapListService.repairReadMs;
+        // Longer than the whole answer may take, and over before anything is tried again.
+        MapListService.repairReadMs = MapListService.repairBudgetMs * 1.5;
+        const unrepaired = Array.from({ length: 250 }, (_, i) => `room${i}.wam`);
+        const cache = JSON.stringify({ version: `${WAMVersionHash}-unrepaired`, maps: {}, unrepaired });
+        const storage = {
+            readFileAsString: (path: string) =>
+                path.endsWith(".wam")
+                    ? new Promise<string>(() => {
+                          // A store that never answers for these rooms.
+                      })
+                    : Promise.resolve(cache),
+            writeStringAsFile: vi.fn(),
+        };
+        const service = new MapListService(storage as unknown as FileSystemInterface, new WebHookService(undefined));
+        let answered: MapsCacheFileFormat | undefined;
+        const reading = service.readCacheFile("host").then((list) => {
+            answered = list;
+        });
+
+        await vi.advanceTimersByTimeAsync(MapListService.repairBudgetMs);
+        await reading;
+
+        expect(answered?.unrepaired).toHaveLength(250);
+        expect(storage.writeStringAsFile).not.toHaveBeenCalled();
+        // The reads still running give their place back.
+        await vi.advanceTimersByTimeAsync(MapListService.repairReadMs);
+        vi.clearAllTimers();
+        vi.useRealTimers();
+        // eslint-disable-next-line require-atomic-updates
+        MapListService.repairReadMs = readMs;
+    });
+
     it("notes a queued repair before it reads the room, and gives up on a read that never ends", async () => {
         vi.useFakeTimers();
         vi.spyOn(console, "error").mockImplementation(() => undefined);

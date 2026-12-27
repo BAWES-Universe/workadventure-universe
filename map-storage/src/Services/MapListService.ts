@@ -98,6 +98,10 @@ export class MapListService {
     private static readonly WRITE_WAIT_MS = 2_000;
     // A room that takes longer to read stays queued for repair, and does not hold up the list.
     public static repairReadMs = 5_000;
+    // All the rooms one answer of the list reads back, together. What is left stays queued.
+    public static repairBudgetMs = 10_000;
+    // When a room that another writer marked is read again: its file write can still have been on its way.
+    public static lateWriteChecksMs = [30_000, 300_000];
 
     private static maxReadLimit = pLimit(MAX_SIMULTANEOUS_FS_READS);
 
@@ -506,9 +510,9 @@ export class MapListService {
             // Noted by a process that stopped before it could repair them.
             if (cache.unrepaired?.length) {
                 repair ??= { domain, domainsByPath: new Map<string, string>() };
-                for (const path of cache.unrepaired) {
-                    if (!repair.domainsByPath.has(path)) repair.domainsByPath.set(path, domain);
-                }
+                const noted = cache.unrepaired.filter((path) => !repair?.domainsByPath.has(path));
+                for (const path of noted) repair.domainsByPath.set(path, domain);
+                if (noted.length) this.lookAgainLater(domain, noted);
                 this.repairs.set(key, repair);
                 // Not left to the next reader if this attempt fails.
                 this.retryRepairsLater();
@@ -518,21 +522,11 @@ export class MapListService {
             // A failed repair must not make a readable list unavailable or block other repairs.
             const next = { ...cache, maps: { ...cache.maps } };
             const repaired = new Map<string, string>();
-            await Promise.all(
-                [...repair.domainsByPath].map(([path, sourceDomain]) =>
-                    MapListService.maxReadLimit(async () => {
-                        try {
-                            const entry = await this.repairEntryInTime(path, sourceDomain);
-                            if (entry) next.maps[path] = entry;
-                            else delete next.maps[path];
-                            repaired.set(path, sourceDomain);
-                        } catch (error) {
-                            Sentry.captureException(error);
-                            console.error("Could not repair map list entry", path, error);
-                        }
-                    })
-                )
-            );
+            await this.repairWithinBudget(repair.domainsByPath, (path, sourceDomain, entry) => {
+                if (entry) next.maps[path] = entry;
+                else delete next.maps[path];
+                repaired.set(path, sourceDomain);
+            });
             if (!repaired.size) return cache;
             forgetUnrepaired(next, [...repaired.keys()]);
             try {
@@ -555,6 +549,61 @@ export class MapListService {
             if (!repair.domainsByPath.size) this.repairs.delete(key);
             return next;
         });
+    }
+
+    /**
+     * Reads back the rooms to repair and hands over each one read in time, so that the list is not held up by many
+     * slow ones. Those started and not read go to the back of the queue, behind the ones not tried yet.
+     */
+    private async repairWithinBudget(
+        queued: Map<string, string>,
+        found: (path: string, domain: string, entry: MapsCacheSingleMapFormat | undefined) => void
+    ): Promise<void> {
+        const unfinished = new Map<string, string>();
+        let over = false;
+        const reads = [...queued].map(([path, domain]) =>
+            MapListService.maxReadLimit(async () => {
+                if (over) return;
+                unfinished.set(path, domain);
+                try {
+                    const entry = await this.repairEntryInTime(path, domain);
+                    if (over) return;
+                    found(path, domain, entry);
+                    unfinished.delete(path);
+                } catch (error) {
+                    Sentry.captureException(error);
+                    console.error("Could not repair map list entry", path, error);
+                }
+            })
+        );
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+            Promise.all(reads),
+            new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, MapListService.repairBudgetMs);
+                timer.unref?.();
+            }),
+        ]);
+        clearTimeout(timer);
+        over = true;
+        for (const [path, domain] of unfinished) {
+            queued.delete(path);
+            queued.set(path, domain);
+        }
+        if (unfinished.size) this.retryRepairsLater();
+    }
+
+    /** A repair read from a file as it was is out of date again once a late write lands: the rooms are read again. */
+    private lookAgainLater(domain: string, paths: string[]): void {
+        const keys = paths.map((path) => mapPathUsingDomain("/" + path, domain));
+        for (const wait of MapListService.lateWriteChecksMs) {
+            setTimeout(() => {
+                if (this.draining) return;
+                this.queueRemovalRepairs(domain, keys)
+                    .then(() => this.readCacheFile(domain))
+                    .catch((error) => console.error("Could not look at map list entries again", keys, error));
+            }, wait).unref?.();
+        }
     }
 
     private async readCacheFileNoLimit(domain: string, version?: FileVersion, nbTry = 0): Promise<MapsCacheFileFormat> {

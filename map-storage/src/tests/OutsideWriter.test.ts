@@ -143,6 +143,34 @@ describe("a map file written by another writer", () => {
         expect(Object.keys(kept.entities)).toEqual(["peer"]);
     });
 
+    it("counts only the room details that show as known after a lost reply", async () => {
+        const details = async (commandId: string, metadata: { name: string; description?: string }) => {
+            const map = await mapsManager.getOrLoadGameMap(key);
+            await mapsManager.executeCommand(key, "localhost", {
+                commandId,
+                execute: () => {
+                    const wam = map.getWam();
+                    if (!wam) throw new Error("Missing WAM");
+                    wam.metadata = metadata;
+                    return Promise.resolve(undefined);
+                },
+            });
+        };
+        // A write that never gets there: another writer saves details of its own instead.
+        vi.mocked(fileSystem.writeStringAsFile).mockImplementationOnce(() => Promise.reject(new Error("reply lost")));
+        await details("both", { name: "Mine", description: "Draft" });
+        await vi.advanceTimersByTimeAsync(15_000);
+        await details("name only", { name: "Mine" });
+        // It does have the draft description, as if that part of the write had been seen.
+        otherWriter({ metadata: { name: "Theirs", description: "Their own words" } });
+        await mapsManager.flushLoadedMaps();
+
+        expect((saved() as unknown as { metadata: object }).metadata).toEqual({
+            name: "Mine",
+            description: "Their own words",
+        });
+    });
+
     it("takes another writer's return to an older value once a later save is confirmed", async () => {
         await place("desk", 10);
         await vi.advanceTimersByTimeAsync(15_000);

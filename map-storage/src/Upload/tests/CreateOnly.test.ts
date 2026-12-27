@@ -445,6 +445,42 @@ describe("WAM writes", () => {
         }
     });
 
+    it("never takes out another upload of the same ZIP when its own write was lost", async () => {
+        const checks = UploadController.lateWriteChecksMs;
+        UploadController.lateWriteChecksMs = [200];
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        try {
+            await disk.writeStringAsFile(key, JSON.stringify(blank));
+            const write = disk.writeStringAsFile.bind(disk);
+            const written: string[] = [];
+            vi.spyOn(disk, "writeStringAsFile").mockImplementation((file, content) => {
+                written.push(content);
+                if (written.length > 1) return write(file, content);
+                vi.spyOn(disk, "readFileAsString").mockRejectedValueOnce(new Error("store away"));
+                return Promise.reject(new Error("reply lost"));
+            });
+            expect((await upload("map.wam", replacing)).status).toBe(500);
+            // The same ZIP through another map-storage, which knows nothing of the watch above.
+            await write(key, JSON.stringify(blank));
+            expect((await upload("map.wam", replacing)).status).toBe(200);
+            const [first, second] = written;
+            expect(second).not.toBe(first);
+            expect(JSON.parse(second)).toEqual(JSON.parse(first));
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            UploadController.lateWriteChecksMs = checks;
+            quiet.mockRestore();
+        }
+    });
+
+    it("replaces an old file with a folder that holds a room", async () => {
+        await disk.writeStringAsFile("rooms/a/level", "a file, not a folder");
+
+        expect((await upload("level/map.wam", replacing)).status).toBe(200);
+
+        expect(await disk.readFileAsString("rooms/a/level/map.wam")).toBe(replacing);
+    });
+
     it("takes in a folder under the name an old file had", async () => {
         await disk.writeStringAsFile("rooms/a/more", "a file, not a folder");
 
@@ -527,7 +563,7 @@ describe("WAM writes", () => {
 
         expect((await upload("map.wam", replacement)).status).toBe(200);
         await edit;
-        expect(seen).toBe(replacement);
+        expect(seen?.trimEnd()).toBe(replacement);
     });
 
     it("frees the rooms it holds when the removal fails", async () => {

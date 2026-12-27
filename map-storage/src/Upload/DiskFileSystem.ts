@@ -82,7 +82,8 @@ export class DiskFileSystem implements FileSystemInterface {
         try {
             return (await fs.promises.stat(this.getFullPath(virtualPath))).isFile();
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+            // ENOTDIR: a file stands where a folder of the path would be, so nothing is at it.
+            if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
             throw error;
         }
     }

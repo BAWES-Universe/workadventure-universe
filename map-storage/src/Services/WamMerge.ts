@@ -48,23 +48,32 @@ function mergeFields(base: Fields, ours: Fields, theirs: Fields, clash: () => vo
     );
 }
 
-// `base` with the changes of `attempted` that `theirs` shows.
-function shown(base: unknown, attempted: unknown, theirs: unknown): unknown {
+// `base` with the changes of `attempted` that `theirs` shows. An "item" is one thing with an id of its own, and
+// "items" holds them by that id: entities, areas, properties.
+function shown(
+    base: unknown,
+    attempted: unknown,
+    theirs: unknown,
+    kind: "value" | "item" | "items" = "value"
+): unknown {
     if (isDeepStrictEqual(base, attempted) || isDeepStrictEqual(theirs, base)) return base;
     if (isDeepStrictEqual(theirs, attempted)) return attempted;
     if (isFields(attempted) && isFields(theirs)) {
         // Only that write can have made something with this id: theirs was written after it.
-        if (base === undefined) return attempted;
+        if (base === undefined && kind === "item") return attempted;
         const was = isFields(base) ? base : {};
         const keys = new Set([...Object.keys(was), ...Object.keys(attempted)]);
-        return Object.fromEntries(
+        const within = (key: string) => (kind === "items" ? "item" : key === "entities" ? "items" : "value");
+        const fields = Object.fromEntries(
             [...keys]
-                .map((key): [string, unknown] => [key, shown(was[key], attempted[key], theirs[key])])
+                .map((key): [string, unknown] => [key, shown(was[key], attempted[key], theirs[key], within(key))])
                 .filter(([, value]) => value !== undefined)
         );
+        // Something others can write too, such as the room's details: only the fields that show are known.
+        return base === undefined && !Object.keys(fields).length ? undefined : fields;
     }
     if (isIdList(attempted) && isIdList(theirs) && (base === undefined || isIdList(base))) {
-        return Object.values(shown(byId(base), byId(attempted), byId(theirs)) as Fields);
+        return Object.values(shown(byId(base), byId(attempted), byId(theirs), "items") as Fields);
     }
     return base;
 }

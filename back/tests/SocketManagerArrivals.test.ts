@@ -98,4 +98,26 @@ describe("a room someone is still on their way into", () => {
 
         expect(await manager.getOrCreateRoom(roomId)).toBe(next);
     });
+
+    it("stays while a variable is being saved for it", async () => {
+        const roomId = "https://play.workadventu.re/_/global/localhost/variable.json";
+        const manager = new SocketManager();
+        const admin = { sendUserJoin: vi.fn(), sendUserLeft: vi.fn() } as unknown as Admin;
+        const room = await manager.getOrCreateRoom(roomId);
+        let release = () => {};
+        const writing = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const set = vi.spyOn(room, "setVariable").mockReturnValueOnce(writing);
+        const saving = manager.saveVariable(roomId, "door", "open");
+        await vi.waitFor(() => expect(set).toHaveBeenCalled());
+
+        // The last one to watch the room goes while the value is on its way.
+        manager.leaveAdminRoom(await manager.handleJoinAdminRoom(admin, roomId), admin);
+
+        expect(await manager.getOrCreateRoom(roomId)).toBe(room);
+        release();
+        await saving;
+        expect(await manager.getOrCreateRoom(roomId)).not.toBe(room);
+    });
 });

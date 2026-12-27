@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { z, ZodError } from "zod";
 import type { Express, Request } from "express";
 import multer from "multer";
@@ -64,6 +65,12 @@ const upload = multer({
         fileSize: MAX_UNCOMPRESSED_SIZE, // The compressed size cannot be bigger than the uncompressed size so it is safe to put this limit.
     },
 });
+
+/** The same JSON, ending in blanks that spell out a random number. */
+function markedAsOwn(json: string): string {
+    const bits = [...randomBytes(8)].map((byte) => byte.toString(2).padStart(8, "0")).join("");
+    return `${json.trimEnd()}\n${bits.replace(/0/g, " ").replace(/1/g, "\t")}\n`;
+}
 
 export class UploadController {
     // When to look again for a write that had not shown up: see announceIfItLands.
@@ -338,7 +345,9 @@ export class UploadController {
                         for (const zipEntry of zipEntries) {
                             const key = mapPath(path.join(directory, zipEntry.path), req);
                             if (path.extname(key) !== ".wam" || newWams.has(key)) continue;
-                            const content = suppliedWam(zipEntry.path);
+                            // Bytes no other upload writes: putting a room back can never undo another upload of the
+                            // same ZIP, here or on another map-storage.
+                            const content = markedAsOwn(suppliedWam(zipEntry.path));
                             const wamUrl = urlOf(zipEntry.path);
                             writingRoom(zipEntry.path);
                             // Deleted since it was looked at: the deletion stands. Another map-storage can also

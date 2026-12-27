@@ -330,8 +330,8 @@ export class SocketManager {
     }
 
     async saveVariable(roomUrl: string, variable: string, newValue: string): Promise<void> {
-        const room = await this.getOrCreateRoom(roomUrl);
-        await room.setVariable(variable, newValue, "RoomApi");
+        // Held until the write is over: let go before, a new instance could load the value from before it.
+        await this.enterRoom(roomUrl, (room) => room.setVariable(variable, newValue, "RoomApi"));
     }
 
     leaveRoom(room: GameRoom, user: User) {
