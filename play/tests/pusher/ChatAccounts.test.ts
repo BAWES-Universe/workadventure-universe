@@ -166,6 +166,21 @@ describe("the chat side of deleting an account", () => {
         expect(calls.every((c) => c.method === "get")).toBe(true);
     });
 
+    it("does not say it is done when the service named is not one the chat server offers", async () => {
+        const { chat, calls } = chatServer(sameSubject(), ["oidc-a", "oidc-b"]);
+        const misnamed = { subject: "123", provider: "a" };
+        await expect(chat.remove(misnamed, true)).rejects.toBeInstanceOf(NotTheirChatAccount);
+        await expect(chat.files(misnamed)).rejects.toBeInstanceOf(NotTheirChatAccount);
+        expect(calls.every((c) => c.method === "get")).toBe(true);
+    });
+
+    it("finds an account by the service named also when that one is offered no longer", async () => {
+        const { "@sam:chat": sam } = sameSubject();
+        const { chat, did } = chatServer({ "@sam:chat": sam }, ["oidc-new"]);
+        await chat.remove({ subject: "123", provider: "oidc-a" }, true);
+        expect(did("deactivate").length).toBe(1);
+    });
+
     it("looks past an empty page of a room for what comes after it", async () => {
         const { chat, did, rooms } = chatServer({ "@sam:chat": me() });
         const line = {

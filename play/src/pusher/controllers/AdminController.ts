@@ -449,6 +449,8 @@ export class AdminController extends BaseHttpController {
      *     description: The chat side of "Download my data" and of deleting an account. "lock" and "unlock" answer "done".
      *       "keep" and "erase" take a while and answer "working" until asked again after they finish. "messages" (paged by
      *       "cursor") and "files" answer what the person sent; POST /chat-account/file {id} answers one file's bytes.
+     *       "provider" names the sign-in service "subject" is from, by the chat server's own name for it: needed where that
+     *       server offers more than one.
      *     tags:
      *      - Admin endpoint
      *     parameters:
@@ -461,8 +463,9 @@ export class AdminController extends BaseHttpController {
      *       200:
      *         description: '{ "state": "done" } or { "state": "working" }'
      *       409:
-     *         description: A chat account that may be theirs (the one recorded, or one only their address leads to) could not
-     *           be checked as theirs, so that one was not read or changed
+     *         description: A chat account that may be theirs (the one recorded, one only their address leads to, or one under
+     *           a sign-in service that cannot be told from theirs) could not be checked as theirs, so that one was not read
+     *           or changed
      */
     chatAccount(): void {
         this.app.post("/chat-account", [adminToken], async (req: Request, res: Response) => {

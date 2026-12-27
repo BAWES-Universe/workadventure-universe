@@ -291,6 +291,7 @@ export class ChatAccounts {
         const signIn = await this.signedInWith(person);
         for (const id of signIn.found) ids.add(id);
         const theirService = person.provider ?? (signIn.offered.length === 1 ? signIn.offered[0] : undefined);
+        const known = theirService !== undefined && signIn.offered.includes(theirService);
 
         const accounts: Account[] = [];
         let refused = false;
@@ -306,9 +307,9 @@ export class ChatAccounts {
             const threepids = list(user.threepids).map(record);
             const sameSubject = externalIds.filter((link) => link.external_id === person.subject);
             const theirs = sameSubject.some((link) => link.auth_provider === theirService);
-            // Under a service that cannot be told from theirs: several are offered and none was named, or it is offered no
-            // longer (renamed, or replaced)
-            const maybe = sameSubject.some((link) => !theirService || !signIn.offered.includes(link.auth_provider));
+            // Under a service that cannot be told from theirs: several are offered and none was named, the one named is not
+            // offered, or the account's is offered no longer (renamed, or replaced)
+            const maybe = sameSubject.some((link) => !known || !signIn.offered.includes(link.auth_provider));
             // An account tied to another sign-in is that one's, also when it still carries their address
             const addressOnly =
                 !theirs &&
@@ -333,14 +334,17 @@ export class ChatAccounts {
         return { accounts, byAddressOnly };
     }
 
-    /** The sign-in services the chat server offers, and the accounts it ties to this subject or address at any of them. */
+    /**
+     * The sign-in services the chat server offers, and the accounts it ties to this subject or address at any of them, or at
+     * the one named.
+     */
     private async signedInWith(person: ChatPerson): Promise<{ offered: string[]; found: string[] }> {
         const flows = list((await this.expect("get", "_matrix/client/v3/login")).flows).map(record);
         const offered = flows
             .flatMap((flow) => list(flow.identity_providers).map((service) => record(service).id))
             .filter((id): id is string => typeof id === "string");
         const found: string[] = [];
-        for (const service of offered) {
+        for (const service of new Set([...offered, ...(person.provider ? [person.provider] : [])])) {
             for (const subject of [person.subject, person.email]) {
                 if (!subject) continue;
                 const answer = await this.call(
