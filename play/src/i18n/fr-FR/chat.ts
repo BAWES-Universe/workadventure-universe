@@ -1130,7 +1130,10 @@ const chat: DeepPartial<Translation["chat"]> = {
             nameRules: "Utilisez 2 à 32 lettres de a à z, chiffres ou tirets bas.",
             nameTaken: ":{name}: est déjà utilisé ici. Choisissez un autre nom.",
             nameStandard: ":{name}: est un emoji standard. Choisissez un autre nom.",
-            full: "Cet univers n'a plus de place pour ce type d'emoji.",
+            full: "Cet univers n'a plus de place pour ce type d'emoji. Demandez à un admin de faire de la place.",
+            fullRemove:
+                "Cet univers n'a plus de place pour ce type d'emoji. Retirez-en un dans Orbit pour faire de la place.",
+            tooMany: "Cela fait beaucoup d'emojis d'un coup. Réessayez dans une minute.",
             notAPicture: "Ce fichier n'est pas une image utilisable. Essayez PNG, JPG, GIF ou WebP.",
             forbidden: "Vous ne pouvez pas ajouter d'emojis ici.",
             failed: "Impossible d'ajouter l'emoji. Réessayez.",

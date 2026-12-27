@@ -744,7 +744,10 @@ const chat: DeepPartial<Translation["chat"]> = {
             nameRules: "Gebruik 2 tot 32 letters a tot z, cijfers of liggende streepjes.",
             nameTaken: ":{name}: wordt hier al gebruikt. Kies een andere naam.",
             nameStandard: ":{name}: is een standaardemoji. Kies een andere naam.",
-            full: "In dit universum is geen plaats voor meer emoji's van dit soort.",
+            full: "In dit universum is geen plaats voor meer emoji's van dit soort. Vraag een beheerder om ruimte te maken.",
+            fullRemove:
+                "In dit universum is geen plaats voor meer emoji's van dit soort. Verwijder er een in Orbit om ruimte te maken.",
+            tooMany: "Dat zijn veel emoji's tegelijk. Probeer het over een minuut opnieuw.",
             notAPicture: "Dat bestand is geen afbeelding die we kunnen gebruiken. Probeer PNG, JPG, GIF of WebP.",
             forbidden: "Je kunt hier geen emoji's toevoegen.",
             failed: "De emoji kon niet worden toegevoegd. Probeer het opnieuw.",

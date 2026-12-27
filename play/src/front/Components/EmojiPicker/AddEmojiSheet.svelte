@@ -2,7 +2,7 @@
     import { onDestroy } from "svelte";
     import LL from "../../../i18n/i18n-svelte";
     import { MAX_EMOJI_UPLOAD_BYTES } from "../../../common/CustomEmoji";
-    import { addUniverseEmoji, CustomEmojiError } from "./customEmoji";
+    import { addUniverseEmoji, CustomEmojiError, universeEmojis } from "./customEmoji";
     import { IconPhoto } from "@wa-icons";
 
     export let universeName: string;
@@ -59,7 +59,12 @@
             case "name_taken":
                 return words.nameTaken({ name });
             case "full":
-                return words.full();
+                // Only someone who may remove any of them is told to; anyone else is sent to who can
+                return $universeEmojis?.emojis.length && $universeEmojis.emojis.every((emoji) => emoji.canRemove)
+                    ? words.fullRemove()
+                    : words.full();
+            case "too_many":
+                return words.tooMany();
             case "too_big":
                 return words.tooBig();
             case "not_a_picture":

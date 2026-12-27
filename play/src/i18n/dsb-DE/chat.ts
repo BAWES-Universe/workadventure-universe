@@ -651,7 +651,10 @@ const chat: DeepPartial<Translation["chat"]> = {
             nameRules: "Wužyj 2 do 32 pismikow a do z, licbow abo pódsmužkow.",
             nameTaken: ":{name}: se how južo wužywa. Wubjeŕ druge mě.",
             nameStandard: ":{name}: jo standardny emoji. Wubjeŕ druge mě.",
-            full: "W toś tom uniwersumje njejo městna za dalšne emojije toś teje družyny.",
+            full: "W toś tom uniwersumje njejo městna za dalšne emojije toś teje družyny. Pšos administratora wó městno.",
+            fullRemove:
+                "W toś tom uniwersumje njejo městna za dalšne emojije toś teje družyny. Wótpóraj jaden w Orbit, aby městno nastało.",
+            tooMany: "To su wjele emojijow naraz. Wopytaj za minutu hyšći raz.",
             notAPicture: "Toś ta dataja njejo wobraz, kótaryž móžomy wužywaś. Wopytaj PNG, JPG, GIF abo WebP.",
             forbidden: "Njamóžoš how emojije pśidaś.",
             failed: "Emoji njedajo se pśidaś. Wopytaj hyšći raz.",
