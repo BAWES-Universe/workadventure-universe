@@ -48,6 +48,7 @@ import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTra
 import { BOT_ASK_ANSWER_EVENT, botAskAnswerContent, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
 import {
     APP_CONNECTED_EVENT,
+    KEY_FORM_ASK_EVENT,
     BRICK_MAKE_KEY,
     COMPUTER_NEW_JOB_KEY,
     STARTER_KEY,
@@ -1101,6 +1102,20 @@ export class MatrixChatRoom
             {
                 app: app.app,
                 name: app.name,
+            } as never
+        );
+    }
+
+    /**
+     * "Safe form" in the person's own Brick's chat (game #2044). No message of theirs goes with it: the event only tells
+     * the Brick to ask which App the key is for, in their language.
+     */
+    async askForKeyForm(language: string): Promise<void> {
+        await this.matrixRoom.client.sendEvent(
+            this.matrixRoom.roomId,
+            KEY_FORM_ASK_EVENT as never,
+            {
+                language,
             } as never
         );
     }

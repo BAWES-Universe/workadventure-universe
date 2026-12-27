@@ -459,6 +459,8 @@ export function readNewJobOffer(
 export const APP_OFFER_KEY = "universe.app_offer";
 /** What the game sends the room once the person connected an App from that card: the Brick carries on with what they asked. */
 export const APP_CONNECTED_EVENT = "universe.app_connected";
+/** Asks a Brick to ask which App a key is for, before it makes the safe form (bot server: matrix/MatrixDmBridge) */
+export const KEY_FORM_ASK_EVENT = "universe.key_form_ask";
 
 /** An offer to connect an App, as the card shows it and as the taps need it. */
 export interface AppOffer {

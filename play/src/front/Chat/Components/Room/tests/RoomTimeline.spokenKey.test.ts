@@ -75,6 +75,7 @@ vi.mock("../../../../WebRtc/AudioStream/ScriptingInputAudioStreamManager", () =>
 import { ProximityChatRoom } from "../../../Connection/Proximity/ProximityChatRoom";
 import { loadLocale } from "../../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../../i18n/i18n-svelte";
+import { userIsConnected } from "../../../../Stores/MenuStore";
 import RoomTimeline from "../RoomTimeline.svelte";
 
 type PublicEvent = { sender: string } & Record<string, unknown>;
@@ -119,7 +120,7 @@ const hears = (state: string, text: string) => ({
 
 const KEY_WORDS = "my key is AIzaSyD4x9kQ2mT7vB1nC8pL5wR3jH6gF0aE2uY";
 
-describe("a spoken line that looks like a key, on the screen", () => {
+describe("a spoken line with a key in it, on the screen", () => {
     beforeAll(() => {
         loadLocale("en-US");
         setLocale("en-US");
@@ -127,7 +128,7 @@ describe("a spoken line that looks like a key, on the screen", () => {
         Element.prototype.scroll = () => undefined;
     });
 
-    it("lands in the message box, unsent, under the key warning, also when it came before the chat was on screen", async () => {
+    it("reaches the message box without the key, unsent, under the warning, also when it came before the chat was on screen", async () => {
         const fake = createFakeSpace();
         const room = new ProximityChatRoom(
             "room_1",
@@ -153,9 +154,64 @@ describe("a spoken line that looks like a key, on the screen", () => {
         const view = new RoomTimeline({ target, props: { room } });
 
         await vi.waitFor(() => expect(target.querySelector('[data-testid="keyPasteStrip"]')).not.toBeNull());
-        expect(target.querySelector('[contenteditable="true"]')?.textContent).toContain(KEY_WORDS);
+        const box = target.querySelector('[contenteditable="true"]')?.textContent;
+        expect(box).toBe("my key is");
         expect(get(room.spokenWordsHeld)).toEqual([]);
         expect(fake.space.emitPublicMessage.mock.calls.filter(([event]) => event.$case === "spaceMessage")).toEqual([]);
+        view.$destroy();
+        room.destroy();
+    });
+
+    it("takes a pasted key out of the box at once, and holds a typed one until it is cleared", async () => {
+        const fake = createFakeSpace();
+        const room = new ProximityChatRoom(
+            "room_2",
+            {
+                joinSpace: () => Promise.resolve(fake.space as unknown as SpaceInterface),
+                leaveSpace: () => Promise.resolve(),
+            } as unknown as SpaceRegistryInterface,
+            { newChatMessageWritingStatusStream: new Subject() },
+            { getPlayers: () => new Map() } as unknown as RemotePlayersRepository,
+            { playBubbleInSound: vi.fn(), playBubbleOutSound: vi.fn() },
+            () => undefined
+        );
+        await room.joinSpace("bubble", [], true);
+        fake.space.usersStore.set(
+            new Map([[nora.spaceUserId, { ...nora, pictureStore: writable(undefined) } as SpaceUserExtended]])
+        );
+        userIsConnected.set(true);
+        const target = document.createElement("div");
+        document.body.appendChild(target);
+        const view = new RoomTimeline({ target, props: { room } });
+        await vi.waitFor(() => expect(target.querySelector('[contenteditable="true"]')).not.toBeNull());
+        const box = target.querySelector<HTMLDivElement>('[contenteditable="true"]');
+        if (!box) throw new Error("no message box");
+        const strip = () => target.querySelector('[data-testid="keyPasteStrip"]');
+        const button = (name: string) => target.querySelector<HTMLButtonElement>(`[data-testid="${name}"]`);
+
+        const range = document.createRange();
+        range.selectNodeContents(box);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+        const paste = new Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(paste, "clipboardData", { value: { files: [], getData: () => KEY_WORDS } });
+        box.dispatchEvent(paste);
+
+        await vi.waitFor(() => expect(strip()).not.toBeNull());
+        expect(box.textContent).toBe("my key is");
+        expect(strip()?.textContent).toContain("It's out of your message, and it was not sent.");
+        expect(button("keyPasteSafeForm")).not.toBeNull();
+        expect(button("keyPasteClear")).toBeNull();
+
+        box.innerHTML = KEY_WORDS;
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+        await vi.waitFor(() => expect(button("keyPasteClear")).not.toBeNull());
+        expect(strip()?.textContent).toContain("This message was not sent. Add it on the safe form instead.");
+        expect(box.textContent).toBe(KEY_WORDS);
+
+        userIsConnected.set(false);
+        await vi.waitFor(() => expect(button("keyPasteSafeForm")).toBeNull());
+        expect(strip()?.textContent).not.toContain("safe form");
         view.$destroy();
         room.destroy();
     });

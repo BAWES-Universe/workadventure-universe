@@ -2245,10 +2245,12 @@ const chat: BaseTranslation = {
             keyOpenFailed: "Couldn't open the form. Try again.",
             // The strip over the message box when a key is pasted into a Brick's chat
             keyPasteTitle: "That looks like a key. Keys don't go in chat.",
-            keyPasteLine:
-                "Add it in Apps: it is stored safely there and your Brick can use it. This message was not sent.",
+            keyPasteLine: "This message was not sent. Add it on the safe form instead.",
+            keyPasteNotSent: "This message was not sent.",
+            keyTakenLine: "It's out of your message, and it was not sent. Add it on the safe form instead.",
+            keyTakenNotSent: "It's out of your message, and it was not sent.",
             keyPasteClear: "Clear message",
-            keyPasteApps: "Open Apps",
+            keyPasteSafeForm: "Safe form",
             // GitHub (#2041): Universe's GitHub app is only the sign-in: Bricks work as the person
             // Other people asking a Brick for a job from an app of the person's own (game #2006)
             share: {

@@ -3,7 +3,7 @@
  * message box warns before such words are sent, and offers the safe form. Deliberately narrow: a missed one is caught on the server
  * too (bots/ai/KeyTools.ts), and a wrongly caught one only asks.
  */
-const KEY_SHAPES = [
+export const KEY_SHAPES = [
     /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{12,}\b/,
     // Where a digit is asked for, it keeps a class name or a placeholder from being taken for a key. Each look ahead is
     // bounded, so a long line of look-alikes costs a set amount at each place it is tried.
