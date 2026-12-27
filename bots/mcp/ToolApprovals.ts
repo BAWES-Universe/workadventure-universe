@@ -1249,7 +1249,7 @@ const CHANGE_WINDOW_MS = 5 * 60_000;
 
 /** Told to the bot in a direct message (see `closedNote`). A goal's or task's step is not closed by a message, so it is left out. */
 const NONE_WAITING_NOTE =
-    "**CARDS:** no card you showed them in this chat before their last message is waiting for an answer (a goal's or task's step is not covered). Do not say one is, and ask again only if they want it.";
+    "**CARDS:** no card you showed them in this chat before their last message is waiting for an answer (a goal's or task's step is not covered). Do not say one is, and ask again only if they want it. Never say one of them was done unless this chat says how it ended.";
 const MAX_CHATS = 2_000;
 
 function randomKey(): string {

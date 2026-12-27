@@ -964,11 +964,14 @@ describe('what the bot is told about cards no longer waiting', () => {
     it.each([
         ['closed it', { action: 'close' }],
         ['said no', { action: 'decide', option: 'decline' }],
-    ])('still says so long after they %s', async (_what, how) => {
+        ['typed something else', null],
+    ])('says none is waiting, and never to call one done, after they %s', async (_what, how) => {
         await s.approvals.propose(input());
-        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, how));
+        if (how) await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, how));
         await writes(s.approvals);
+        expect(s.run).not.toHaveBeenCalled();
         expect(note()).toContain('is waiting for an answer');
+        expect(note()).toContain('Never say one of them was done unless this chat says how it ended.');
     });
 
     it('says so after a restart, for a card this server no longer holds', async () => {
