@@ -7,6 +7,9 @@
     /** Whose page this is, when there is a name to show. */
     export let owner: string | undefined = undefined;
     export let back: () => void;
+
+    // The words around the other website's name, which is kept in its own direction between them
+    $: [beforeSite, afterSite] = $LL.chat.artifacts.leftOpen({ site: "\u0000" }).split("\u0000");
 </script>
 
 <!-- Shown in place of a page that tried to send its reader to another website. Nothing reloads by itself: a page that
@@ -25,7 +28,7 @@
     >
     {#if site}
         <a class="choice" href={site.address} target="_blank" rel="noopener noreferrer" data-testid="artifactLeftOpen"
-            >{$LL.chat.artifacts.leftOpen()} <IconExternalLink font-size="18" /></a
+            ><span>{beforeSite}<bdi dir="ltr">{site.name}</bdi>{afterSite}</span> <IconExternalLink font-size="18" /></a
         >
     {/if}
 </div>
@@ -64,6 +67,8 @@
         line-height: 1.25;
         font-weight: 700;
         text-wrap: balance;
+        /* The game sets its headings in capitals; this one reads as a sentence, as approved */
+        text-transform: none;
     }
     .site {
         display: inline-flex;
@@ -105,7 +110,9 @@
         max-width: 320px;
         min-height: 48px;
         box-sizing: border-box;
-        padding: 0 18px;
+        padding: 10px 18px;
+        text-align: center;
+        line-height: 1.35;
         border: 1px solid rgba(255, 255, 255, 0.14);
         border-radius: 999px;
         background: rgba(255, 255, 255, 0.06);
@@ -114,6 +121,14 @@
         color: #fff;
         text-decoration: none;
         cursor: pointer;
+    }
+    /* The name wraps rather than being cut: its end says whose it is */
+    .choice span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+    .choice :global(svg) {
+        flex: none;
     }
     .choice.main {
         border-color: transparent;
