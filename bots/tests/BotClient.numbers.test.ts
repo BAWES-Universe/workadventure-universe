@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BotClient } from '../client/BotClient';
 import { ConversationMemory } from '../memory/ConversationMemory';
+import { PersistentMemory } from '../memory/PersistentMemory';
 import { IdleBehavior } from '../behaviors/IdleBehavior';
 import { callSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 
@@ -87,44 +88,98 @@ describe('BotClient: the number a connection knows a person by', () => {
         expect(home.memory.getMemory('b1', 7)).toBeNull();
     });
 
-    const leaves = (client: BotClient, spaceName: string, spaceUserId: string) =>
-        (client as unknown as { handleSubMessage(message: unknown): Promise<void> }).handleSubMessage({ $case: 'removeSpaceUserMessage', removeSpaceUserMessage: { spaceName, spaceUserId } });
-    const held = (client: BotClient) => (client as unknown as { heldNumbers: Set<number> }).heldNumbers;
-
-    it('keeps nothing for the number of someone who left the world, and does not take it again for later word of them', async () => {
+    const BUBBLE = 'a-bubble';
+    const told = (client: BotClient, message: unknown) => (client as unknown as { handleSubMessage(message: unknown): Promise<void> }).handleSubMessage(message);
+    const joins = (client: BotClient, spaceName: string, spaceUserId: string, uuid: string) =>
+        told(client, { $case: 'addSpaceUserMessage', addSpaceUserMessage: { spaceName, user: { spaceUserId, uuid, name: uuid, tags: [] } } });
+    const leaves = (client: BotClient, spaceName: string, spaceUserId: string) => told(client, { $case: 'removeSpaceUserMessage', removeSpaceUserMessage: { spaceName, spaceUserId } });
+    const seen = (client: BotClient, userId: number) =>
+        told(client, { $case: 'userJoinedMessage', userJoinedMessage: { userId, name: 'someone', position: { x: 900, y: 900 }, availabilityStatus: 1 } });
+    const goes = (client: BotClient, userId: number) => told(client, { $case: 'userLeftMessage', userLeftMessage: { userId } });
+    const held = (client: BotClient) => [...(client as unknown as { heldNumbers: Set<number> }).heldNumbers];
+    /** Anna (7) and Ben (8) stand in the bot's room, in a bubble with it. */
+    async function bubble() {
         const one = bot(false);
         Object.defineProperty(one.client, 'getBotId', { value: () => 'b1' });
         one.behavior.setBot(one.client);
-        vi.spyOn(one.behavior, 'onSpaceUserLeft').mockImplementation(() => undefined);
-        const anna = one.number(`${ROOM}_7`);
-        one.number(`${ROOM}_8`);
-        one.memory.addMessage('b1', anna, 'my door code is 4711', 'person');
+        for (const [number, uuid] of [[7, 'anna'], [8, 'ben']] as const) {
+            await seen(one.client, number);
+            await joins(one.client, BUBBLE, `${ROOM}_${number}`, uuid);
+        }
+        one.memory.addMessage('b1', 7, 'my door code is 4711', 'person');
+        return one;
+    }
 
-        await leaves(one.client, 'a-bubble', `${ROOM}_7`);
-        expect(held(one.client)).toEqual(new Set([7, 8]));
-        await leaves(one.client, WORLD_SPACE, `${ROOM}_7`);
-        expect(held(one.client)).toEqual(new Set([8]));
-        expect(one.memory.getMemory('b1', anna)).toBeNull();
-        await leaves(one.client, 'a-bubble', `${ROOM}_7`);
-        expect(held(one.client)).toEqual(new Set([8]));
+    it.each([
+        ['the bubble, then the room', ['bubble', 'room']],
+        ['the room, then the bubble', ['room', 'bubble']],
+    ])('keeps nothing for the number of someone who left %s, and does not take it again for later word of them', async (_order, steps) => {
+        const one = await bubble();
+        for (const [at, step] of steps.entries()) {
+            if (step === 'bubble') await leaves(one.client, BUBBLE, `${ROOM}_7`);
+            else await goes(one.client, 7);
+            expect(held(one.client)).toEqual(at === 0 ? [7, 8] : [8]);
+            expect(one.memory.getMemory('b1', 7) === null).toBe(at === 1);
+        }
+        await leaves(one.client, BUBBLE, `${ROOM}_7`);
+        expect(held(one.client)).toEqual([8]);
         expect(kept(one.behavior)).toBe(one.memory);
         one.client.disconnect();
     });
 
-    it('keeps what is under a number another connection still holds when the person leaves the world', async () => {
-        const home = bot(false);
+    it('gives someone who comes back what they left, though nothing was saved yet', async () => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', '');
+        const one = await bubble();
+        const memory = new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false });
+        vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockResolvedValue(true);
+        one.behavior.setConversationMemory(memory);
+        await joins(one.client, BUBBLE, `${ROOM}_7`, 'anna');
+        memory.addMessage('b1', 7, 'my door code is 4711', 'person');
+
+        await leaves(one.client, BUBBLE, `${ROOM}_7`);
+        await goes(one.client, 7);
+        expect(memory.getMemory('b1', 7)).toBeNull();
+        await seen(one.client, 7);
+        await joins(one.client, BUBBLE, `${ROOM}_7`, 'anna');
+        await vi.waitFor(() => expect(memory.getMemory('b1', 7)?.conversationHistory.map((line) => line.message)).toEqual(['my door code is 4711']));
+        expect(held(one.client)).toEqual([8, 7]);
+        one.client.disconnect();
+        vi.unstubAllEnvs();
+    });
+
+    it('keeps nothing for people who left the room, once the bot is out of the bubble it was in with them', async () => {
+        const one = await bubble();
+        const internals = one.client as unknown as { emitLeaveSpace(spaceName: string): Promise<void>; spaces: Map<string, string> };
+        internals.emitLeaveSpace = async () => undefined;
+        internals.spaces.set(BUBBLE, `${ROOM}_99`);
+        await goes(one.client, 7);
+        await told(one.client, { $case: 'leaveSpaceRequestMessage', leaveSpaceRequestMessage: { spaceName: BUBBLE } });
+        await one.client.leaveSpace(BUBBLE);
+        // Ben still stands in the room
+        expect(held(one.client)).toEqual([8]);
+        expect(one.memory.getMemory('b1', 7)).toBeNull();
+        one.client.disconnect();
+    });
+
+    it('keeps what is under the number of someone here when a person of that number in another room leaves the world', async () => {
+        const one = await bubble();
+        await leaves(one.client, WORLD_SPACE, `${OTHER_ROOM}_7`);
+        expect(held(one.client)).toEqual([7, 8]);
+        expect(one.memory.getMemory('b1', 7)?.conversationHistory).toHaveLength(1);
+        one.client.disconnect();
+    });
+
+    it('keeps what is under a number another connection still holds when the person leaves', async () => {
+        const home = await bubble();
         const call = bot(true);
-        home.behavior.setBot(home.client);
-        vi.spyOn(home.behavior, 'onSpaceUserLeft').mockImplementation(() => undefined);
-        home.number(`${ROOM}_7`);
-        call.number(`${ROOM}_7`);
-        home.memory.addMessage('b1', 7, 'hello', 'person');
-
-        await leaves(home.client, WORLD_SPACE, `${ROOM}_7`);
-        expect(home.memory.getMemory('b1', 7)).not.toBeNull();
-
         call.behavior.setBot(call.client);
         call.behavior.setConversationMemory(home.memory);
+        call.number(`${ROOM}_7`);
+
+        await leaves(home.client, BUBBLE, `${ROOM}_7`);
+        await goes(home.client, 7);
+        expect(home.memory.getMemory('b1', 7)).not.toBeNull();
+
         call.client.disconnect();
         expect(home.memory.getMemory('b1', 7)).toBeNull();
         home.client.disconnect();
