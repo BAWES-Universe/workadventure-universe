@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { PersistentMemory } from '../memory/PersistentMemory';
 import { ConversationMemory, type BotPlayerMemory } from '../memory/ConversationMemory';
-import { memoryItemKey } from '../memory/MemoryItems';
+import { memoryItemKey, memoryItemsOf } from '../memory/MemoryItems';
 
 const BOT = 'bot-1';
 const NUMBER = 7;
@@ -171,6 +171,119 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['look [file 12: plan]']);
     });
 
+    it('saves the name of a file sent in one tab when another tab was saved since', async () => {
+        const times: number[] = [];
+        vi.mocked(memory.getMemoryStorage().saveMemory).mockImplementation(async (_bot, one) => {
+            // Orbit keeps the newest copy and skips an older one
+            if (one.lastUpdated >= (times.at(-1) ?? 0)) {
+                times.push(one.lastUpdated);
+                saved.push({ userUuid: one.userUuid, lines: one.conversationHistory.map((m) => m.message) });
+            }
+            return true;
+        });
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        memory.addMessage(BOT, NUMBER, 'look [file: plan]', 'person', 'bubble');
+        const name = memory.fileNoteNamer(BOT, NUMBER);
+        await vi.advanceTimersByTimeAsync(10);
+        memory.addMessage(BOT, NUMBER + 1, 'said in the second tab', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+
+        name('[file: plan]', '[file 12: plan]');
+        await vi.advanceTimersByTimeAsync(40_000);
+
+        expect(saved.at(-1)?.lines).toEqual(['look [file 12: plan]', 'said in the second tab']);
+    });
+
+    describe('what two tabs of one person each learned', () => {
+        let info: Array<BotPlayerMemory['personalInfo']>;
+        beforeEach(() => {
+            info = [];
+            vi.mocked(memory.getMemoryStorage().saveMemory).mockImplementation(async (_bot, one) => {
+                info.push(structuredClone(one.personalInfo));
+                return true;
+            });
+            memory.setUserUuid(BOT, NUMBER, 'anna', true);
+            memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        });
+        const say = async (number: number, line: string) => {
+            memory.addMessage(BOT, number, line, 'person', 'bubble');
+            await vi.advanceTimersByTimeAsync(1_000);
+        };
+
+        it('is saved together, whichever tab saves last, and kept together when both end', async () => {
+            await say(NUMBER, 'My name is Anna. I like green tea');
+            await say(NUMBER + 1, 'I like jazz');
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(info.at(-1)?.name).toBe('Anna');
+            expect(info.at(-1)?.preferences).toEqual(expect.arrayContaining(['green tea', 'jazz']));
+
+            memory.release(BOT, NUMBER);
+            memory.release(BOT, NUMBER + 1);
+            memory.setUserUuid(BOT, NUMBER + 2, 'anna', true);
+            memory.addMessage(BOT, NUMBER + 2, 'hello again', 'person', 'bubble');
+            expect(memory.getMemory(BOT, NUMBER + 2)?.personalInfo.preferences).toEqual(
+                expect.arrayContaining(['green tea', 'jazz']),
+            );
+        });
+
+        it('takes what was said last where the two disagree', async () => {
+            await say(NUMBER, 'My name is Anna. I like green tea');
+            await say(NUMBER + 1, "My name is Annie. I don't like green tea");
+            // The first tab saves again, without having heard either
+            await say(NUMBER, 'what is the weather');
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(info.at(-1)?.name).toBe('Annie');
+            expect(info.at(-1)?.preferences ?? []).not.toContain('green tea');
+            expect([...(info.at(-1)?.facts.values() ?? [])]).toContain('green tea');
+        });
+
+        it.each([
+            ['a name', 'My name is Anna', 'My name is Sara', 'Anna'],
+            ['a like they took back', 'I like tea', "I don't like tea", 'tea'],
+            ['a dislike they took back', "I don't like tea", 'I like tea', 'tea'],
+            ['a plain like that became the favorite', 'I like pizza', 'My favorite food is pizza', 'pizza'],
+        ])('does not put the older one back when the newer is forgotten: %s', async (_what, before, after, older) => {
+            await say(NUMBER, before);
+            memory.release(BOT, NUMBER);
+            memory.release(BOT, NUMBER + 1);
+            await vi.advanceTimersByTimeAsync(60_000);
+            memory.setUserUuid(BOT, NUMBER, 'anna', true);
+            await say(NUMBER, after);
+            const items = memoryItemsOf(memory.getMemory(BOT, NUMBER)!);
+            expect(items).toHaveLength(1);
+            await memory.forgetThings(BOT, NUMBER, new Set([items[0].id]), new Map([[items[0].id, items[0].kind]]));
+            await say(NUMBER, 'thanks');
+            await vi.advanceTimersByTimeAsync(60_000);
+            const left = [info.at(-1)?.name, ...(info.at(-1)?.preferences ?? []), ...(info.at(-1)?.facts.values() ?? [])];
+            expect(left).not.toContain(older);
+            memory.release(BOT, NUMBER);
+            memory.setUserUuid(BOT, NUMBER + 2, 'anna', true);
+            expect(memoryItemsOf(memory.getMemory(BOT, NUMBER + 2)!)).toEqual([]);
+        });
+
+        it('keeps what was known of them when they speak before the game says who they are', async () => {
+            await say(NUMBER, 'My name is Anna. I like green tea');
+            memory.addMessage(BOT, NUMBER + 5, 'I like jazz', 'person', 'bubble');
+            memory.setUserUuid(BOT, NUMBER + 5, 'anna', true);
+            await say(NUMBER, 'what is the weather');
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(info.at(-1)?.name).toBe('Anna');
+            expect(info.at(-1)?.preferences).toEqual(expect.arrayContaining(['green tea', 'jazz']));
+        });
+
+        it('does not bring back a thing that was forgotten', async () => {
+            await say(NUMBER, 'I like green tea');
+            await say(NUMBER + 1, 'I like jazz');
+            await vi.advanceTimersByTimeAsync(60_000);
+            const like = memoryItemKey('pref', null, 'green tea');
+            await memory.forgetThings(BOT, NUMBER + 1, new Set([like]), new Map([[like, 'pref']]));
+            await say(NUMBER + 1, 'thanks');
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(info.at(-1)?.preferences).toEqual(['jazz']);
+        });
+    });
+
     it('names a file whose line was only written after the connection ended', async () => {
         annaSpeaks();
         const annasTurn = memory.turnOf(BOT, NUMBER);
@@ -217,6 +330,60 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(back.relationship.totalMessages).toBe(2);
         expect(back.personalInfo.name).toBe('Anna');
         expect(back.personalInfo.preferences).toContain('tea');
+    });
+
+    it('sends again what Orbit did not take of someone who has left', async () => {
+        let refusals = 2;
+        vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockImplementation(async (_bot: string, one: BotPlayerMemory) => {
+            if (refusals-- > 0) return false;
+            saved.push({ userUuid: one.userUuid, lines: one.conversationHistory.map((m) => m.message) });
+            return true;
+        });
+        annaSpeaks();
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        annasTurn(() => ConversationMemory.ofTurn(BOT, NUMBER)!.addMessage(BOT, NUMBER, 'and here is the plan', 'person', 'bubble'));
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved.at(-1)).toEqual({ userUuid: 'anna', lines: ['my door code is 4711', 'and here is the plan'] });
+    });
+
+    it('sends again what Orbit did not take while they were still here, with who they are, though they left without another word', async () => {
+        let refuses = true;
+        vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockImplementation(async (_bot: string, one: BotPlayerMemory) => {
+            if (refuses) return false;
+            guests.push([one.userUuid, one.isGuest]);
+            saved.push({ userUuid: one.userUuid, lines: one.conversationHistory.map((m) => m.message) });
+            return true;
+        });
+        annaSpeaks();
+        await vi.advanceTimersByTimeAsync(40_000);
+        memory.release(BOT, NUMBER);
+        refuses = false;
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved).toEqual([{ userUuid: 'anna', lines: ['my door code is 4711'] }]);
+        expect(guests).toEqual([['anna', false]]);
+    });
+
+    it('sends the next save of a person only when the one under way has been answered', async () => {
+        const answers: Array<() => void> = [];
+        const sent: string[][] = [];
+        vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockImplementation((_bot: string, one: BotPlayerMemory) => {
+            sent.push(one.conversationHistory.map((m) => m.message));
+            return new Promise<boolean>((resolve) => answers.push(() => resolve(true)));
+        });
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.addMessage(BOT, NUMBER, 'one', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+        memory.addMessage(BOT, NUMBER, 'two', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(sent).toHaveLength(1);
+
+        answers[0]();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sent.at(-1)).toEqual(['one', 'two']);
+        answers.forEach((answer) => answer());
     });
 
     it('starts the next holder with nothing, also for a line that arrives before the game says who they are', () => {
@@ -457,25 +624,33 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(memory.getMemory(BOT, NUMBER + 1)).toBeNull();
     });
 
-    it('keeps the copies held for a return within their limit as people come and go', () => {
-        const kept = (memory as unknown as { loadedMemoriesByUuid: Map<string, unknown> }).loadedMemoriesByUuid;
+    it('keeps the copy of everyone, however many come and go: nothing reads it from Orbit again', () => {
         for (let person = 0; person < 2100; person++) {
             memory.setUserUuid(BOT, NUMBER, `person-${person}`, true);
             memory.addMessage(BOT, NUMBER, 'hello', 'person', 'bubble');
             memory.release(BOT, NUMBER);
         }
 
-        expect(kept.size).toBeLessThanOrEqual(2000);
+        memory.setUserUuid(BOT, NUMBER, 'person-0', true);
+
+        expect(lines()).toEqual(['hello']);
     });
 
-    it('does not drop the copy of the person who has just left when the limit is passed', () => {
-        const kept = (memory as unknown as { loadedMemoriesByUuid: Map<string, unknown> }).loadedMemoriesByUuid;
+    it('goes on from what it held for someone whose number lost its memory to make room', async () => {
+        (memory as unknown as { maxMemories: number }).maxMemories = 2;
         annaSpeaks();
-        kept.set(`${BOT}_anna`, memory.getMemory(BOT, NUMBER));
-        for (let other = 0; other < 2000; other++) kept.set(`${BOT}_other-${other}`, {});
+        await vi.advanceTimersByTimeAsync(1_000);
+        for (const other of [1, 2]) {
+            memory.setUserUuid(BOT, NUMBER + other, `other-${other}`, true);
+            memory.addMessage(BOT, NUMBER + other, 'hi', 'person', 'bubble');
+            await vi.advanceTimersByTimeAsync(1_000);
+        }
+        expect(memory.getMemory(BOT, NUMBER)).toBeNull();
 
-        memory.release(BOT, NUMBER);
+        memory.addMessage(BOT, NUMBER, 'still here', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(120_000);
 
-        expect(kept.has(`${BOT}_anna`)).toBe(true);
+        expect(lines()).toEqual(['my door code is 4711', 'still here']);
+        expect(saved.filter((one) => one.userUuid === 'anna').at(-1)?.lines).toEqual(['my door code is 4711', 'still here']);
     });
 });
