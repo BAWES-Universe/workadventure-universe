@@ -150,9 +150,12 @@ export class ChatAccounts {
     ) {}
 
     async lock(person: ChatPerson, locked: boolean): Promise<void> {
-        for (const account of (await this.accountsOf(person)).accounts) {
+        const { accounts, byAddressOnly } = await this.accountsOf(person);
+        for (const account of accounts) {
             if (!account.deactivated) await this.setLocked(account.name, locked);
         }
+        // Theirs are done, but not every account that may be theirs was
+        if (byAddressOnly) throw new NotTheirChatAccount();
     }
 
     /** `guard`: given when this is one server's turn at a removal that another may take over. */

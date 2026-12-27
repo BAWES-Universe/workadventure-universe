@@ -466,7 +466,7 @@ export class AdminController extends BaseHttpController {
      *       409:
      *         description: A chat account that may be theirs (the one recorded, one only their address leads to, or one under
      *           a sign-in service that cannot be told from theirs) could not be checked as theirs, so that one was not read
-     *           or changed
+     *           or changed. Any that is shown to be theirs was still locked, unlocked or closed
      */
     chatAccount(): void {
         this.app.post("/chat-account", [adminToken], async (req: Request, res: Response) => {

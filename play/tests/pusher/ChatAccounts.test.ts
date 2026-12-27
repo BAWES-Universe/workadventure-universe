@@ -322,6 +322,25 @@ describe("the chat side of deleting an account", () => {
         expect(did("admin/v2/users/@old:chat").every((c) => c.method === "get")).toBe(true);
     });
 
+    it("locks and unlocks what is shown to be theirs, and says an account only the address leads to was left", async () => {
+        const { chat, did } = chatServer({
+            "@sam:chat": {
+                ...me(),
+                threepids: [],
+                external_ids: [{ auth_provider: "oidc", external_id: "sam's sign-in" }],
+            },
+            "@old:chat": { ...me(), external_ids: [] },
+        });
+        const sam = { subject: "sam's sign-in", email: "sam@corp.com", chatId: "@sam:chat" };
+        await expect(chat.lock(sam, true)).rejects.toBeInstanceOf(NotTheirChatAccount);
+        await expect(chat.lock(sam, false)).rejects.toBeInstanceOf(NotTheirChatAccount);
+        expect(did("admin/v2/users/@sam:chat").flatMap((c) => (c.method === "put" ? [c.body] : []))).toEqual([
+            { locked: true },
+            { locked: false },
+        ]);
+        expect(did("admin/v2/users/@old:chat").every((c) => c.method === "get")).toBe(true);
+    });
+
     it("finds an account by its sign-in when it has no address and was never written down", async () => {
         const { chat, did } = chatServer({
             "@sam:chat": {
