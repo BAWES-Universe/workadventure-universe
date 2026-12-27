@@ -1118,15 +1118,25 @@ export class PersistentMemory extends ConversationMemory {
         }
     }
 
+    /** The turns that began a conversation after their number was let go: it is counted with the line that follows (keepLateLine). */
+    private readonly startedLate = new WeakSet<MemoryTurn>();
+
+    override startConversation(botId: string, playerId: number): void {
+        super.startConversation(botId, playerId);
+        const past = this.pastTurn(`${botId}_${playerId}`);
+        if (past) this.startedLate.add(past);
+    }
+
     /**
      * A line a person said before their number was let go, which only now reaches memory (a file of theirs was still being
      * read): it goes with them, wherever they are kept now. `held` is the turn's own copy, all there is of someone whose
      * first line this was. Nothing is kept of someone who has been forgotten meanwhile.
      */
-    private keepLateLine(botId: string, owner: string, line: ConversationMessage, held: BotPlayerMemory, learn: boolean): void {
+    private keepLateLine(botId: string, owner: string, line: ConversationMessage, held: BotPlayerMemory, learn: boolean, started: boolean): void {
         const add = (memory: BotPlayerMemory) => {
             memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, [line], Math.max(this.historyLimit(botId), memory.maxHistorySize || 0));
-            // It counts, and says what it says about them, as it did for the turn's own copy
+            // It counts, with the conversation it began, and says what it says about them, as it did for the turn's own copy
+            if (started) this.countConversation(memory, line.timestamp);
             memory.relationship.totalMessages++;
             memory.relationship.lastMet = Math.max(memory.relationship.lastMet, line.timestamp);
             if (learn) this.learnFrom(memory, withoutFileNotes(line.message), line.heard, line.timestamp);
@@ -1269,7 +1279,7 @@ export class PersistentMemory extends ConversationMemory {
             const owner = past.holder.owner;
             if (sender === 'person' && line && held && owner && !owner.startsWith('temp-') && !this.forgottenSince(botId, owner, past.forgets)) {
                 // This is the memory's own work: the number the turn began on may be theirs again, and is saved as usual then
-                ConversationMemory.outsideTurns(() => this.keepLateLine(botId, owner, line, held, learn));
+                ConversationMemory.outsideTurns(() => this.keepLateLine(botId, owner, line, held, learn, this.startedLate.delete(past)));
             }
             return;
         }

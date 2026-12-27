@@ -1272,15 +1272,18 @@ export class ConversationMemory {
     startConversation(botId: string, playerId: number): void {
         const memory = this.getOrCreateMemory(botId, playerId);
         const now = Date.now();
-
-        if (memory.relationship.totalConversations === 0) {
-            memory.relationship.firstMet = now;
-            this.addImportantEvent(memory, 'first_meeting', 'First conversation with player', nothingSaid());
-        }
-
-        memory.relationship.totalConversations++;
+        this.countConversation(memory, now);
         memory.relationship.lastMet = now;
         memory.lastUpdated = now;
+    }
+
+    /** One more conversation with this person, their first one noted as such. */
+    protected countConversation(memory: BotPlayerMemory, at: number): void {
+        if (memory.relationship.totalConversations === 0) {
+            memory.relationship.firstMet = at;
+            this.addImportantEvent(memory, 'first_meeting', 'First conversation with player', nothingSaid());
+        }
+        memory.relationship.totalConversations++;
     }
 
     /**
