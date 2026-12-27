@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { describe, afterEach, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import { BrickWorkRunner, type WorkTask } from '../server/BrickWorkRunner';
 import { RUN_ANSWER_MAX } from '../server/BrickAppAnswer';
@@ -220,10 +220,12 @@ it('cancels a woken job during Stop, withholds the late answer and ignores repea
     w.state.run = null;
     await w.runner.tick();
     expect(task.signal?.aborted).toBe(true);
+    expect(w.all('end')).toEqual([]);
     release.resolve();
     await w.runner.idle();
     expect(w.all('finish')).toEqual([]);
-    expect(w.all('end')).toEqual([]);
+    // Only once the model task has settled: the run gives back its place in the shared AI
+    expect(w.all('end')).toEqual([expect.objectContaining({ reason: 'dead_run' })]);
 });
 it('holds an OK, stops the round and never asks the App twice', async () => {
     const w = world(async (task) => {
@@ -436,6 +438,56 @@ it('ends a thrown run and never promotes an earlier tool result to a reply', asy
     expect(w.all('end')).toEqual([expect.objectContaining({ reason: 'dead_run' })]);
     expect(w.all('finish')).toEqual([]);
 });
+describe('the place in the shared AI of a run Orbit stopped', () => {
+    const handBack = [expect.objectContaining({ op: 'end', reason: 'dead_run', claim: 'run-fig', toId: 'build' })];
+
+    it('is given back once the model task has settled, never while it runs', async () => {
+        let settle = () => {};
+        const w = world(async (input) => {
+            await new Promise<void>((resolve) => (settle = resolve));
+            expect(input.signal?.aborted).toBe(true);
+            return { ended: 'not_permitted' as const };
+        });
+        await w.runner.tick();
+        await vi.waitFor(() => expect(w.task).toHaveBeenCalled());
+        w.state.live = false;
+        await w.runner.tick();
+        expect(w.all('end')).toEqual([]);
+        settle();
+        await w.runner.idle();
+        expect(w.all('end')).toEqual(handBack);
+    });
+
+    it('is given back when the answer is refused', async () => {
+        const w = world();
+        const answered = w.command.getMockImplementation()!;
+        w.command.mockImplementation(async (input) => (input.op === 'finish' ? (w.commands.push(input), { ok: false }) : answered(input)));
+        await w.go();
+        expect(w.all('end')).toEqual(handBack);
+    });
+
+    it.each(['the check does not get through', 'this server is stopping'])('is not given back when %s', async (why) => {
+        let settle = () => {};
+        const w = world(async () => {
+            await new Promise<void>((resolve) => (settle = resolve));
+            return { ended: 'not_permitted' as const };
+        });
+        await w.runner.tick();
+        await vi.waitFor(() => expect(w.task).toHaveBeenCalled());
+        if (why === 'this server is stopping') {
+            w.state.live = false;
+            await w.runner.tick();
+            w.runner.stop();
+        } else {
+            w.command.mockRejectedValueOnce(new Error('down'));
+            await w.runner.tick();
+        }
+        settle();
+        await w.runner.idle();
+        expect(w.all('end')).toEqual([]);
+    });
+});
+
 it('uses the already authorized alternate when the platform resolved it', async () => {
     const alternate = { provider: 'shared', account: 'universe-ai', model: 'fennel', source: 'universe-ai' as const };
     const commands: WorkCommand[] = [];

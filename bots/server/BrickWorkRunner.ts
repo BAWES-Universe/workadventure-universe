@@ -69,6 +69,8 @@ function definitions(run: WorkRun): ToolDefinition[] {
 }
 
 const proof = (run: WorkRun) => ({ id: run.id, toId: run.toId, claim: run.claim });
+/** `refused`: Orbit itself said this run may not go on. A check that did not get through says nothing. */
+type Job = { refused: boolean };
 
 /** No scheduler here. Orbit owns both leases. A blocked model cannot prevent
  * a subsequent poll seeing Stop or cancelling the call. While the process holds as many jobs as it may run, a poll only checks them (the
@@ -77,7 +79,7 @@ export class BrickWorkRunner {
     private polling = false;
     private stopped = false;
     private timer?: NodeJS.Timeout;
-    private readonly active = new Map<string, { run: WorkRun; controller: AbortController; work: Promise<void> }>();
+    private readonly active = new Map<string, { run: WorkRun; job: Job; controller: AbortController; work: Promise<void> }>();
     /** Outcomes being handed over. One can wait behind a reply being written, so the poll does not wait for it. */
     private readonly delivering = new Map<string, Promise<void>>();
     constructor(private readonly deps: WorkDeps) {}
@@ -114,9 +116,12 @@ export class BrickWorkRunner {
         this.polling = true;
         try {
             await Promise.all(
-                [...this.active.values()].map(async ({ run, controller }) => {
+                [...this.active.values()].map(async ({ run, job, controller }) => {
                     try {
-                        if (!(await this.deps.api.command({ op: 'check', ...proof(run), action: 'answer' })).ok) controller.abort();
+                        if (!(await this.deps.api.command({ op: 'check', ...proof(run), action: 'answer' })).ok) {
+                            job.refused = true;
+                            controller.abort();
+                        }
                     } catch {
                         controller.abort();
                         this.deps.fault('unavailable');
@@ -131,12 +136,15 @@ export class BrickWorkRunner {
             const { run, notice } = result;
             if (run && !this.active.has(run.claim)) {
                 const controller = new AbortController();
-                const work = this.execute(run, controller.signal)
+                const job: Job = { refused: false };
+                const work = this.execute(run, job, controller.signal)
+                    .catch(() => this.deps.fault('unavailable'))
+                    .then(() => this.handBack(run, job))
                     .catch(() => this.deps.fault('unavailable'))
                     .finally(() => {
                         this.active.delete(run.claim);
                     });
-                this.active.set(run.claim, { run, controller, work });
+                this.active.set(run.claim, { run, job, controller, work });
             }
             if (notice && !this.delivering.has(notice.id)) {
                 const sending = this.deliver(notice)
@@ -177,7 +185,16 @@ export class BrickWorkRunner {
         }
     }
 
-    private async execute(run: WorkRun, signal: AbortSignal) {
+    /**
+     * Orbit closed the job under this run (the owner's Stop, say) and still keeps its place in the shared AI, as a call may be running.
+     * The model task has settled by now, so the run gives the place back. Orbit does nothing else with this for a closed job. Never sent
+     * when Orbit did not answer or this server is stopping: the job may still be held then, and `end` would end it.
+     */
+    private async handBack(run: WorkRun, job: Job) {
+        if (job.refused && !this.stopped) await this.deps.api.command({ op: 'end', ...proof(run), reason: 'dead_run' });
+    }
+
+    private async execute(run: WorkRun, job: Job, signal: AbortSignal) {
         const key = proof(run);
         let closed = false;
         let route: WorkRoute | undefined;
@@ -207,7 +224,10 @@ export class BrickWorkRunner {
                     ...(action === 'model' ? { route } : {}),
                     ...(fileId ? { fileId } : {}),
                 });
-                if (!result.ok) closed = true;
+                if (!result.ok) {
+                    job.refused = true;
+                    closed = true;
+                }
                 return live();
             } catch {
                 closed = true;
@@ -302,6 +322,7 @@ export class BrickWorkRunner {
         }
         if (result.ended === 'failed') return end('provider_down');
         if (result.ended !== 'final' || !answer || !route) return end('no_answer');
-        if (await check('answer')) await this.deps.api.command({ op: 'finish', ...key, route, answer });
+        if (!(await check('answer'))) return;
+        if (!(await this.deps.api.command({ op: 'finish', ...key, route, answer })).ok) job.refused = true;
     }
 }
