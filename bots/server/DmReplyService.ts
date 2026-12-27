@@ -34,7 +34,8 @@ import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
-import { ASKED_LINE, NO_READ_CARD_LINE, type ClosedFile } from '../mcp/ComputerLookCard';
+import type { ClosedFile } from '../mcp/ComputerLookCard';
+import { CARD_NOT_SHOWN_LINE } from '../mcp/ToolApprovals';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
@@ -174,6 +175,8 @@ export interface DmReply {
     media: PendingMedia[];
     /** The AI provider failed on this message, so there is no answer; the person can send it again. */
     failed?: boolean;
+    /** The answer is a card that is already in the chat: there are no words to send, and nothing went wrong. */
+    cardOnly?: boolean;
     /**
      * Why it failed on the person's own AI key, from a short fixed list, and whether to tell the owner (key-refused message). Only on a failed
      * or empty reply that ran on an own key; the chat shows the owner a card with it, anyone else the plain note.
@@ -913,8 +916,8 @@ export class DmReplyService extends BaseBehavior {
         // Files this answer met that mention a password are asked about on ONE card, now that it has met them all (mcp/ComputerLookCard). The yes a reply had was for
         // that reply alone, and ends with it
         const askedToRead = await this.aiService?.askToReadClosed?.(botId, playerId, { uuid: person.uuid, name: person.name ?? null, matrixUserId: person.matrixUserId, isGuest: person.isGuest === true });
-        if (askedToRead === 'failed') replyText = NO_READ_CARD_LINE;
-        else if (askedToRead === 'asked' && !replyText.trim()) replyText = ASKED_LINE;
+        // A card that could not be shown is said under the answer, which stays: it was made from the other files
+        if (askedToRead === 'failed') replyText = replyText.trim() ? `${replyText}\n\n${CARD_NOT_SHOWN_LINE}` : CARD_NOT_SHOWN_LINE;
 
         // Kept only once it was sent: if sending fails the person's message stays the last thing said, so a retry
         // answers it afresh instead of seeing a reply they never got.
@@ -1005,6 +1008,8 @@ export class DmReplyService extends BaseBehavior {
         return {
             text: replyText,
             media,
+            // The card went into the chat and there is nothing to say beside it: an empty answer, and not one that failed
+            ...(askedToRead === 'asked' && !replyText.trim() ? { cardOnly: true } : {}),
             newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
             },

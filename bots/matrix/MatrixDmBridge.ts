@@ -3026,8 +3026,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 return;
             }
             // No reply at all means the bot couldn't be set up to answer (no AI service here), and an empty one leaves the
-            // person with nothing: say so, as for a failure.
-            if (!reply || reply.failed || (!reply.text && !reply.media?.length && !reply.artifacts?.length)) {
+            // person with nothing: say so, as for a failure. One whose answer is a card already in the chat has left them with that card.
+            if (!reply || reply.failed || (!reply.text && !reply.media?.length && !reply.artifacts?.length && !reply.cardOnly)) {
                 // A failed call is logged where it failed; these two were not logged anywhere (#1498)
                 if (!reply) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: no AI service here`);
                 else if (!reply.failed) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: the answer was empty`);

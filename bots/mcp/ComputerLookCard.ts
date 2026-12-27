@@ -100,12 +100,7 @@ export function readClosedNote(files: ReadonlyArray<ClosedFile>, yes: boolean): 
     return (
         `[They tapped yes on your card: for this one answer you may read ${named}.] ` +
         'Read what you need of them now with look_at_computer (view "read", the path as named here) and answer what they asked before the card, briefly. Lines with passwords or keys stay hidden: never guess them. ' +
-        'If the computer is asleep or did not answer, say "It\'s asleep now, so I couldn\'t read it. Ask me again while it\'s working." ' +
+        'If the computer is asleep or did not answer, say so in your own words: you could not read it, and they can ask again while it is working. ' +
         'If a file changed since they said yes, it stays closed and you are asking them again on a new card: say so.'
     );
 }
-
-/** Said when the card could not be shown, in place of the reply that says it asked. */
-export const NO_READ_CARD_LINE = "I couldn't show the card to ask you, so I left those files closed. Ask me again.";
-/** Said when the reply that asked had no words of its own. */
-export const ASKED_LINE = "I've asked you on a card before I read it.";

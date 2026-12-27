@@ -38,6 +38,8 @@ export const GRANT_IDLE_MINUTES = Math.max(1, Number(process.env.BOT_GRANT_IDLE_
 export const GRANT_ABSOLUTE_MINUTES = Math.max(GRANT_IDLE_MINUTES, Number(process.env.BOT_GRANT_ABSOLUTE_MINUTES) || 8 * 60);
 
 const MAX_CARDS = 2000;
+/** Said when a card could not be put in the chat. */
+export const CARD_NOT_SHOWN_LINE = "I couldn't show the card. Try again in a moment.";
 /** The longest how a card ended waits for the line that says the bot asks (a reply that never says it must not hold it back). */
 const ASK_LINE_WAIT_MS = 20_000;
 
@@ -776,7 +778,7 @@ export class ToolApprovals {
             // The card it replaces could show GitHub's card to this person, so the new one can too (a card rebuilt after a restart never can)
             ...(card.ownersCard ? { ownersCard: true } : {}),
         });
-        if (proposed.kind === 'failed') await this.tell(botId, roomId, person, "I couldn't show the card. Try again in a moment.");
+        if (proposed.kind === 'failed') await this.tell(botId, roomId, person, CARD_NOT_SHOWN_LINE);
         // In a bubble there is no reply to carry the line, so it is said here
         else if (proposed.kind === 'waiting' && proposed.line) {
             await this.say(card, proposed.line);

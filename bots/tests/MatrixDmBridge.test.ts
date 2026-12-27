@@ -158,6 +158,17 @@ describe('MatrixDmBridge', () => {
         expect(client.sendMessage.mock.calls.map((call: any[]) => call[2]).filter((c: any) => c?.msgtype === 'm.notice')).toEqual([]);
     });
 
+    it('says nothing more when the answer is a card already in the chat: that is not a failed answer', async () => {
+        await bridge.onEvent(invite());
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        deps.reply.mockResolvedValue({ text: '', media: [], cardOnly: true });
+        await bridge.onEvent(message('read my passwords file'));
+        expect(client.sendText).not.toHaveBeenCalledWith(BOT_USER, ROOM, expect.anything());
+        expect(client.sendMessage.mock.calls.filter((call: any[]) => call[1] === ROOM)).toEqual([]);
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('could not answer'));
+        warn.mockRestore();
+    });
+
     // GPT's sixth answer, finding 9: the durable inbox hands an event out again only while nothing of it was paid for.
     it('says the person is paying as the turn is asked for, and not before (finding 9)', async () => {
         await bridge.onEvent(invite());
