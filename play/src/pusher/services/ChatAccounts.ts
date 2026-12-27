@@ -14,6 +14,8 @@ import { createHash, randomUUID } from "crypto";
 export interface ChatPerson {
     /** The sign-in subject: what the chat server knows them by when they sign in. */
     subject: string;
+    /** The chat server's name for the sign-in service the subject is from. Can be left out where it offers only one. */
+    provider?: string;
     email?: string | null;
     /** The chat ID the game last checked for them. */
     chatId?: string | null;
@@ -224,7 +226,8 @@ export class ChatAccounts {
                     messages.push(sentMessage(event));
                     count += 1;
                 }
-                if (chunk.length === 0 || typeof page.end !== "string" || page.end === from) break;
+                // A page can be empty with more behind it (the filter took everything): only no next one ends it
+                if (typeof page.end !== "string" || page.end === from) break;
                 from = page.end;
             }
             close();
@@ -267,8 +270,9 @@ export class ChatAccounts {
 
     /**
      * Only accounts the chat server ties to this sign-in itself. An address helps find them and proves nothing: it can pass
-     * to somebody else, or stay on an older account. `byAddressOnly`: one was found that only the address ties to them, so
-     * it is neither read nor changed.
+     * to somebody else, or stay on an older account. So can a subject at another sign-in service. `byAddressOnly`: one was
+     * found that only the address ties to them, or a sign-in that cannot be told from theirs, so it is neither read nor
+     * changed.
      */
     private async accountsOf(person: ChatPerson): Promise<{ accounts: Account[]; byAddressOnly: boolean }> {
         const ids = new Set<string>();
@@ -284,7 +288,9 @@ export class ChatAccounts {
             else if (found.status !== 404) throw new Error(`Looking up the address answered ${found.status}`);
         }
         // Also by the sign-in itself: an account can have neither an address nor been written down for them
-        for (const id of await this.signedInWith(person)) ids.add(id);
+        const signIn = await this.signedInWith(person);
+        for (const id of signIn.found) ids.add(id);
+        const theirService = person.provider ?? (signIn.offered.length === 1 ? signIn.offered[0] : undefined);
 
         const accounts: Account[] = [];
         let refused = false;
@@ -295,16 +301,21 @@ export class ChatAccounts {
             if (answer.status !== 200) throw new Error(`Looking up the account answered ${answer.status}`);
             const user = record(answer.data);
             // creation_ts is in seconds
-            if (person.createdBefore && Number(user.creation_ts) * 1000 > person.createdBefore) continue;
+            if (person.createdBefore !== undefined && Number(user.creation_ts) * 1000 > person.createdBefore) continue;
             const externalIds = list(user.external_ids) as Account["externalIds"];
             const threepids = list(user.threepids).map(record);
-            const theirs = externalIds.some((link) => link.external_id === person.subject);
+            const sameSubject = externalIds.filter((link) => link.external_id === person.subject);
+            const theirs = sameSubject.some((link) => link.auth_provider === theirService);
+            // Under a service that cannot be told from theirs: several are offered and none was named, or it is offered no
+            // longer (renamed, or replaced)
+            const maybe = sameSubject.some((link) => !theirService || !signIn.offered.includes(link.auth_provider));
             // An account tied to another sign-in is that one's, also when it still carries their address
             const addressOnly =
                 !theirs &&
-                (externalIds.length > 0
-                    ? externalIds.some((link) => sameEmail(link.external_id, person.email))
-                    : threepids.some((threepid) => sameEmail(threepid.address, person.email)));
+                (maybe ||
+                    (externalIds.length > 0
+                        ? externalIds.some((link) => sameEmail(link.external_id, person.email))
+                        : threepids.some((threepid) => sameEmail(threepid.address, person.email))));
             const deactivated = user.deactivated === true || user.deactivated === 1;
             if (theirs) {
                 // Never the server's own admin or a Brick's account
@@ -322,14 +333,16 @@ export class ChatAccounts {
         return { accounts, byAddressOnly };
     }
 
-    /** The accounts the chat server ties to this sign-in, whichever sign-in service it came through. */
-    private async signedInWith(person: ChatPerson): Promise<string[]> {
+    /** The sign-in services the chat server offers, and the accounts it ties to this subject or address at any of them. */
+    private async signedInWith(person: ChatPerson): Promise<{ offered: string[]; found: string[] }> {
         const flows = list((await this.expect("get", "_matrix/client/v3/login")).flows).map(record);
-        const services = flows.flatMap((flow) => list(flow.identity_providers).map((service) => record(service).id));
+        const offered = flows
+            .flatMap((flow) => list(flow.identity_providers).map((service) => record(service).id))
+            .filter((id): id is string => typeof id === "string");
         const found: string[] = [];
-        for (const service of services) {
+        for (const service of offered) {
             for (const subject of [person.subject, person.email]) {
-                if (typeof service !== "string" || !subject) continue;
+                if (!subject) continue;
                 const answer = await this.call(
                     "get",
                     `_synapse/admin/v1/auth_providers/${encode(service)}/users/${encode(subject)}`
@@ -339,7 +352,7 @@ export class ChatAccounts {
                 else if (answer.status !== 404) throw new Error(`Looking up the sign-in answered ${answer.status}`);
             }
         }
-        return found;
+        return { offered, found };
     }
 
     private async expect(
@@ -616,7 +629,7 @@ export class ChatAccounts {
             );
             const chunk = list(page.chunk) as ChatEvent[];
             found.push(...chunk);
-            if (chunk.length === 0 || typeof page.end !== "string" || page.end === from) return found;
+            if (typeof page.end !== "string" || page.end === from) return found;
             from = page.end;
         }
     }
@@ -877,7 +890,7 @@ export class ChatAccountJobs {
     private readonly unnoted = new Map<string, JobRecord>();
     /** Turns somebody else claimed and has not noted, and since when this server has seen them. */
     private readonly blocked = new Map<string, { epoch: number; since: number }>();
-    /** Jobs with an account still to lock again, being tried from here. */
+    /** Turns with an account still to lock again, being tried from here. */
     private readonly retrying = new Set<string>();
     private readonly owner = randomUUID();
 
@@ -913,6 +926,8 @@ export class ChatAccountJobs {
             if (left.owed.size > 0) {
                 await this.lockOwed(key, left);
                 await this.records.writeTurn(key, left.epoch, noted(left));
+                // The server whose timer was trying may be gone: tried from here until the next ask
+                this.lockLater(key, left);
             }
             // What outlives the answer: how many turns there have been. Locking can take long: a turn that began meanwhile
             // has its own note
@@ -1052,8 +1067,9 @@ export class ChatAccountJobs {
 
     /** Tried until the account is locked or closed, or another server has the job (and with it the note). */
     private lockLater(key: string, turn: Turn): void {
-        if (turn.owed.size === 0 || this.retrying.has(key)) return;
-        this.retrying.add(key);
+        const mine = `${turn.epoch} ${key}`;
+        if (turn.owed.size === 0 || this.retrying.has(mine)) return;
+        this.retrying.add(mine);
         const timer = setTimeout(() => {
             void (async () => {
                 await this.stillMine(key, turn);
@@ -1062,7 +1078,7 @@ export class ChatAccountJobs {
             })()
                 .catch(() => {})
                 .finally(() => {
-                    this.retrying.delete(key);
+                    this.retrying.delete(mine);
                     void this.records
                         .claimed(key, turn.epoch + 1)
                         .catch(() => false)

@@ -26,6 +26,7 @@ const debug = Debug("pusher:requests");
 /** Who a chat account request is about, as Orbit knows them. */
 const chatPersonSchema = z.object({
     subject: z.string().min(1),
+    provider: z.string().min(1).optional(),
     email: z.string().nullish(),
     chatId: z.string().nullish(),
     createdBefore: z.number().optional(),
@@ -498,7 +499,7 @@ export class AdminController extends BaseHttpController {
                 } else {
                     // A later erasure of the same sign-in has its own moment, so it is another job
                     const state = await this.chatAccountJobs.ask(
-                        JSON.stringify([action, person.subject, person.createdBefore ?? null]),
+                        JSON.stringify([action, person.subject, person.createdBefore ?? null, person.provider ?? null]),
                         (guard) => accounts.remove(person, action === "erase", guard)
                     );
                     // Done, and what could not be done with it: Orbit keeps a note of that

@@ -15,7 +15,7 @@ import type {
 } from "../../src/pusher/services/ChatAccounts";
 
 /** A small stand-in for the chat server. The steps were also run against a real Synapse 1.140.0. */
-function chatServer(users: Record<string, Record<string, unknown>>) {
+function chatServer(users: Record<string, Record<string, unknown>>, signInServices = ["oidc"]) {
     const calls: { method: string; path: string; body?: unknown; token?: string }[] = [];
     const rooms: Record<
         string,
@@ -25,6 +25,8 @@ function chatServer(users: Record<string, Record<string, unknown>>) {
             openToAll?: boolean;
             runners?: string[];
             elsewhere?: number;
+            /** Answered one by one instead of `events`: `from` is the number of the page. */
+            pages?: { chunk: Record<string, unknown>[]; end?: string }[];
         }
     > = {};
     const joined = new Map<string, Set<string>>();
@@ -54,11 +56,13 @@ function chatServer(users: Record<string, Record<string, unknown>>) {
         if (url.endsWith("/redact")) return ok({ redact_id: "r1" });
         if (url.includes("redact_status")) return ok({ status: "complete", failed_redactions: {} });
         if (url === "_matrix/client/v3/login") {
-            return ok({ flows: [{ type: "m.login.sso", identity_providers: [{ id: "oidc" }] }] });
+            return ok({ flows: [{ type: "m.login.sso", identity_providers: signInServices.map((id) => ({ id })) }] });
         }
-        if ((match = url.match(/admin\/v1\/auth_providers\/oidc\/users\/(.+)$/))) {
+        if ((match = url.match(/admin\/v1\/auth_providers\/([^/]+)\/users\/(.+)$/))) {
             const found = Object.entries(users).find(([, user]) =>
-                (user.external_ids as { external_id: string }[]).some((link) => link.external_id === match?.[1])
+                (user.external_ids as { auth_provider: string; external_id: string }[]).some(
+                    (link) => link.auth_provider === match?.[1] && link.external_id === match?.[2]
+                )
             );
             return found ? ok({ user_id: found[0] }) : no(404);
         }
@@ -80,7 +84,11 @@ function chatServer(users: Record<string, Record<string, unknown>>) {
             const users = Object.fromEntries((rooms[match[1]].runners ?? []).map((runner) => [runner, 100]));
             return ok({ state: [{ type: "m.room.power_levels", content: { users } }] });
         }
-        if ((match = url.match(/admin\/v1\/rooms\/([^/]+)\/messages$/))) return ok({ chunk: rooms[match[1]].events });
+        if ((match = url.match(/admin\/v1\/rooms\/([^/]+)\/messages$/))) {
+            const { events, pages } = rooms[match[1]];
+            const from = new URLSearchParams(path.split("?")[1]).get("from");
+            return ok(pages ? pages[Number(from ?? 0)] : { chunk: events });
+        }
         if ((match = url.match(/v3\/join\/(.+)$/))) {
             const room = rooms[match[1]];
             const invited = calls.some((c) => c.path.includes("/invite"));
@@ -120,6 +128,62 @@ describe("the chat side of deleting an account", () => {
         const { chat, calls } = chatServer({ "@sam1:chat": me() });
         await chat.remove({ ...person, chatId: null, createdBefore: 50_000 }, true);
         expect(calls.every((c) => c.method === "get")).toBe(true);
+    });
+
+    it("leaves alone every account made since the start of time, when that is the moment given", async () => {
+        const { chat, calls } = chatServer({ "@sam:chat": me() });
+        await chat.remove({ ...person, createdBefore: 0 }, true);
+        expect(calls.every((c) => c.method === "get")).toBe(true);
+    });
+
+    // Two sign-in services can give two people the same subject
+    const sameSubject = () => ({
+        "@sam:chat": { ...me(), external_ids: [{ auth_provider: "oidc-a", external_id: "123" }], threepids: [] },
+        "@kim:chat": { ...me(), external_ids: [{ auth_provider: "oidc-b", external_id: "123" }], threepids: [] },
+    });
+    const numbered = { subject: "123", email: "sam@corp.com", chatId: "@sam:chat" };
+
+    it("closes only the account under their own sign-in service when another gives the same subject", async () => {
+        const { chat, did } = chatServer(sameSubject(), ["oidc-a", "oidc-b"]);
+        expect((await chat.files({ ...numbered, provider: "oidc-a" })).length).toBe(1);
+        await chat.remove({ ...numbered, provider: "oidc-a" }, true);
+        expect(did("deactivate").map((c) => decodeURIComponent(c.path))).toEqual([
+            "_synapse/admin/v1/deactivate/@sam:chat",
+        ]);
+        expect(did("@kim:chat").every((c) => c.method === "get")).toBe(true);
+    });
+
+    it("touches neither where it cannot be told which service is theirs", async () => {
+        const { chat, calls } = chatServer(sameSubject(), ["oidc-a", "oidc-b"]);
+        await expect(chat.remove(numbered, true)).rejects.toBeInstanceOf(NotTheirChatAccount);
+        await expect(chat.messages(numbered)).rejects.toBeInstanceOf(NotTheirChatAccount);
+        expect(calls.every((c) => c.method === "get")).toBe(true);
+    });
+
+    it("does not take an account of a service no longer offered for theirs, nor say it is done without it", async () => {
+        const { chat, calls } = chatServer({ "@sam:chat": me() }, ["oidc-new"]);
+        await expect(chat.remove(person, true)).rejects.toBeInstanceOf(NotTheirChatAccount);
+        expect(calls.every((c) => c.method === "get")).toBe(true);
+    });
+
+    it("looks past an empty page of a room for what comes after it", async () => {
+        const { chat, did, rooms } = chatServer({ "@sam:chat": me() });
+        const line = {
+            event_id: "$join",
+            type: "m.room.member",
+            state_key: "@sam:chat",
+            content: { membership: "join", displayname: "Sam" },
+        };
+        rooms["!a:chat"] = {
+            members: ["@kim:chat"],
+            events: [],
+            runners: ["@kim:chat"],
+            pages: [{ chunk: [], end: "1" }, { chunk: [line] }],
+        };
+        const { chats } = await chat.messages(person);
+        expect(chats[0]?.messages.length).toBe(1);
+        await chat.remove(person, false);
+        expect(did("/redact/$join").length).toBeGreaterThan(0);
     });
 
     it("locks and unlocks", async () => {
@@ -825,6 +889,21 @@ describe("a long job", () => {
             setTimeout(resolve, 80);
         });
         expect(secure).toHaveBeenCalledTimes(3);
+        expect(turns.get("a 1")?.owed).toEqual([]);
+    });
+
+    it("keeps trying a lock left by a server that has restarted since it said the removal failed", async () => {
+        const { server, notes, turns, secure } = shared();
+        notes.set("a", { state: "failed", owner: "gone", beat: 0, epoch: 1, error: "the chat server is away" });
+        turns.set("a 1", { owed: ["@sam:chat"], left: {} });
+        // Not there yet when the next ask comes, back a moment later
+        secure.mockRejectedValueOnce(new Error("down"));
+        await expect(server().ask("a", () => Promise.resolve())).rejects.toThrow("away");
+        expect(turns.get("a 1")?.owed).toEqual(["@sam:chat"]);
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 250);
+        });
+        expect(secure).toHaveBeenCalledTimes(2);
         expect(turns.get("a 1")?.owed).toEqual([]);
     });
 
