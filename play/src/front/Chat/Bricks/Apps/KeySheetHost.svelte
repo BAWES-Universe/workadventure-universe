@@ -17,11 +17,12 @@
 </script>
 
 {#if $listedKeyOpen && active}
-    {#key $listedKeyOpen}
+    <!-- One sheet for each ask: what it sends and answers stays with that ask, even when the App answers after another has taken its place -->
+    {#each [$listedKeyOpen] as ask (ask)}
         <!-- An App of Orbit's list that takes each person's own key: it is kept on their connection, so the sheet says so -->
         <KeyConnectSheet
-            appName={$listedKeyOpen.name}
-            appKey={$listedKeyOpen.key}
+            appName={ask.name}
+            appKey={ask.key}
             fields={[
                 {
                     name: "key",
@@ -32,13 +33,13 @@
                 },
             ]}
             guideUrl={null}
-            safeLine={$LL.chat.brick.apps.directory.listedKeySafe({ app: $listedKeyOpen.name })}
-            connectWith={(body) => botApiService.connectListedApp($listedKeyOpen?.key ?? "", body.key)}
-            onClose={() => $listedKeyOpen?.done({ status: "stopped" })}
-            onConnected={(appId) => $listedKeyOpen?.done({ status: "connected", appId })}
-            onSetupNeeded={() => $listedKeyOpen?.done({ status: "failed" })}
+            safeLine={$LL.chat.brick.apps.directory.listedKeySafe({ app: ask.name })}
+            connectWith={(body) => botApiService.connectListedApp(ask.key, body.key)}
+            onClose={() => ask.done({ status: "stopped" })}
+            onConnected={(appId) => ask.done({ status: "connected", appId })}
+            onSetupNeeded={() => ask.done({ status: "failed" })}
         />
-    {/key}
+    {/each}
 {/if}
 
 {#if $keyFormOpen && active}

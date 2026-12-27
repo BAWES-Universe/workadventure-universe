@@ -37,6 +37,8 @@ export interface SavedAction {
     rememberScope: RememberScope | null;
     /** The card also asked about changing a GitHub Actions workflow (its added line); older Orbits leave it out. */
     coversWorkflows?: boolean;
+    /** A paid App's call only: the task it was asked in. Older Orbits leave it out. */
+    taskKey?: string | null;
     /** When the card closes if nobody answers, on Orbit's clock. */
     reviewExpiresAt: string;
     /** When the person's tap was saved, on Orbit's clock (kept with the action, so it is the same on every replay and after a restart). Older Orbits leave it out. */
@@ -56,6 +58,8 @@ export interface NewAction {
     rememberScope: RememberScope | null;
     /** The card shows the line about changing a GitHub Actions workflow: its tap is that OK too. Sent only when true. */
     coversWorkflows?: true;
+    /** A paid App's call only: the task it is asked in, kept with the action so a restart does not lose it. */
+    taskKey?: string;
     reviewMinutes?: number;
 }
 
