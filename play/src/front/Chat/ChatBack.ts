@@ -1,7 +1,7 @@
 import { derived, get, writable } from "svelte/store";
 import type { Readable } from "svelte/store";
 import { chatVisibilityStore, INITIAL_SIDEBAR_WIDTH } from "../Stores/ChatStore";
-import { selectedChatMessageToReply, shouldRestoreChatStateStore } from "./Stores/ChatStore";
+import { shouldRestoreChatStateStore } from "./Stores/ChatStore";
 import { selectedRoomStore } from "./Stores/SelectRoomStore";
 import { openProfileRoomIdStore } from "./Stores/PartnerProfileStore";
 import { openArtifactsListStore, openRoomDetailsIdStore, openSharedItemsStore } from "./Stores/ChatDetailsStore";
@@ -44,13 +44,15 @@ export const chatDepthStore: Readable<number> = derived(
         chatDepth($visible, $room?.id, $profile, $details, $shared?.roomId, $artifacts)
 );
 
-/** Leaves the conversation for all chats, closing whatever was open over it. */
+/**
+ * Leaves the conversation for all chats, closing whatever was open over it. A picked reply is not touched here: the
+ * message box saves it with this chat's draft and lets it go as it closes.
+ */
 export function leaveChat(): void {
     openProfileRoomIdStore.set(undefined);
     openRoomDetailsIdStore.set(undefined);
     openSharedItemsStore.set(undefined);
     openArtifactsListStore.set(undefined);
-    selectedChatMessageToReply.set(null);
     selectedRoomStore.set(undefined);
     shouldRestoreChatStateStore.set(false);
 }
@@ -60,8 +62,8 @@ export const chatPanelWidthStore = writable(INITIAL_SIDEBAR_WIDTH);
 
 /**
  * Opening a page of the Bricks (a Brick's settings, Apps, Goals, Usage) from a chat. On a wide panel the list and the
- * conversation sit side by side, so the conversation stays open on the right, as contact info does in WhatsApp or
- * Telegram on a desktop: only what was open over it (profile, details, shared items) closes. On a narrow panel, where
+ * conversation sit side by side, so the conversation stays the open one (the page covers it, and Back shows it again,
+ * draft and scroll kept): only what was open over it (profile, details, shared items) closes. On a narrow panel, where
  * the page takes the whole panel, the conversation is left as before. Says whether the conversation stayed open.
  */
 export function leaveChatForBricksPage(): boolean {

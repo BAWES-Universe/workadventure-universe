@@ -34,6 +34,9 @@ eventProcessor.registerPublicEventProcessor("spaceMessage", (event, senderId, us
             // The one person a bot's message is for (#1993). Passed on as it is: the pusher delivers it to that person
             // alone, and only when a bot sent it
             onlyFor: event.spaceMessage.onlyFor,
+            // Which files the pusher saw the sender's receipts for. The receipts themselves are never passed on
+            uploadReceipts: [],
+            provenFileIds: event.spaceMessage.provenFileIds ?? [],
         },
     };
 });
