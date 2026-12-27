@@ -44,13 +44,15 @@ Before any method call, the bot sends a standard MCP `initialize` request:
     "clientInfo": {
       "name": "workadventure-mcp-bot",
       "version": "1.0.0",
-      "player_id": "<player-uuid>"  // null on initial tool discovery
+      "player_id": "<player-id>"  // null on initial tool discovery
     }
   }
 }
 ```
 
-**`player_id`** — stable UUID identifying the player the bot is talking to. Your server can use this to key per-player conversation state, user context, or rate limits. Servers that don't need it can ignore it.
+**`player_id`** — stable id of the player the bot is talking to. Your server can use this to key per-player conversation state, user context, or rate limits. Servers that don't need it can ignore it.
+
+It is never an email address. For a player whose sign-in gives only an email, the bot sends `unverified-` followed by the first 32 hex characters of the SHA-256 of that address. Earlier versions sent such a player's email itself: a server that keyed records on it can move them to the new key by computing the same value.
 
 During initial tool discovery (before any player conversation), the bot sends `player_id: null`. Your `initialize` handler should accept `null` — it means "this is a discovery check, not a player session."
 
