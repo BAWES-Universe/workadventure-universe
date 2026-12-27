@@ -8,6 +8,7 @@ import { ConversationMemory } from '../memory/ConversationMemory';
 import { IdleBehavior } from '../behaviors/IdleBehavior';
 import { callSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 
+const WORLD_SPACE = 'allWorldUser';
 const ROOM = 'http://play.example.test/_/global/maps.example.test/lobby.tmj';
 const OTHER_ROOM = 'http://play.example.test/_/global/maps.example.test/office.tmj';
 
@@ -84,6 +85,49 @@ describe('BotClient: the number a connection knows a person by', () => {
 
         home.client.disconnect();
         expect(home.memory.getMemory('b1', 7)).toBeNull();
+    });
+
+    const leaves = (client: BotClient, spaceName: string, spaceUserId: string) =>
+        (client as unknown as { handleSubMessage(message: unknown): Promise<void> }).handleSubMessage({ $case: 'removeSpaceUserMessage', removeSpaceUserMessage: { spaceName, spaceUserId } });
+    const held = (client: BotClient) => (client as unknown as { heldNumbers: Set<number> }).heldNumbers;
+
+    it('keeps nothing for the number of someone who left the world, and does not take it again for later word of them', async () => {
+        const one = bot(false);
+        Object.defineProperty(one.client, 'getBotId', { value: () => 'b1' });
+        one.behavior.setBot(one.client);
+        vi.spyOn(one.behavior, 'onSpaceUserLeft').mockImplementation(() => undefined);
+        const anna = one.number(`${ROOM}_7`);
+        one.number(`${ROOM}_8`);
+        one.memory.addMessage('b1', anna, 'my door code is 4711', 'person');
+
+        await leaves(one.client, 'a-bubble', `${ROOM}_7`);
+        expect(held(one.client)).toEqual(new Set([7, 8]));
+        await leaves(one.client, WORLD_SPACE, `${ROOM}_7`);
+        expect(held(one.client)).toEqual(new Set([8]));
+        expect(one.memory.getMemory('b1', anna)).toBeNull();
+        await leaves(one.client, 'a-bubble', `${ROOM}_7`);
+        expect(held(one.client)).toEqual(new Set([8]));
+        expect(kept(one.behavior)).toBe(one.memory);
+        one.client.disconnect();
+    });
+
+    it('keeps what is under a number another connection still holds when the person leaves the world', async () => {
+        const home = bot(false);
+        const call = bot(true);
+        home.behavior.setBot(home.client);
+        vi.spyOn(home.behavior, 'onSpaceUserLeft').mockImplementation(() => undefined);
+        home.number(`${ROOM}_7`);
+        call.number(`${ROOM}_7`);
+        home.memory.addMessage('b1', 7, 'hello', 'person');
+
+        await leaves(home.client, WORLD_SPACE, `${ROOM}_7`);
+        expect(home.memory.getMemory('b1', 7)).not.toBeNull();
+
+        call.behavior.setBot(call.client);
+        call.behavior.setConversationMemory(home.memory);
+        call.client.disconnect();
+        expect(home.memory.getMemory('b1', 7)).toBeNull();
+        home.client.disconnect();
     });
 
     it('lets a behaviour that was replaced by a live edit go too', () => {

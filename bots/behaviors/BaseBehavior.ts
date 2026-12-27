@@ -398,9 +398,14 @@ export abstract class BaseBehavior {
             state.messageQueue = [];
             state.pendingAnswers = [];
         }
+        this.releaseNumbers(numbers);
+        this.setConversationMemory(new ConversationMemory());
+    }
+
+    /** These people are gone: what each said is kept as theirs, and nothing stays under their number. */
+    releaseNumbers(numbers: number[]): void {
         const botId = this.bot?.getBotId();
         if (botId) for (const playerId of numbers) this.conversationMemory?.release?.(botId, playerId);
-        this.setConversationMemory(new ConversationMemory());
     }
     
     /**

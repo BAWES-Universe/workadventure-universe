@@ -9,7 +9,8 @@ const REDACTED = "[email]";
 
 /**
  * An address needs a domain ending in letters, so `package@1.2.3` and chat ids are left alone. Its separator, and any
- * character of its domain, may be percent-encoded, more than once (`%40`, `%2540`, `%65`). Bounded, and a text reads
+ * character of its domain, may be percent-encoded, more than once (`%40`, `%2540`, `%65`). The part before it may be
+ * in quotes, escaped or not. Bounded, and a text reads
  * only one way, so a long line costs no more than its length.
  */
 const ESCAPE = "%(?:25){0,4}";
@@ -19,8 +20,10 @@ const LETTER = "(?:4[1-9A-Fa-f]|5[0-9Aa]|6[1-9A-Fa-f]|7[0-9Aa]|[89A-Fa-f][0-9A-F
 const MARKS = "\\p{M}\\u200C\\u200D";
 const LABEL = `(?:[\\p{L}\\p{N}${MARKS}-]|${ESCAPE}(?:2[Dd]|3[0-9]|${LETTER})){1,63}`;
 const DOT = `(?:\\.|${ESCAPE}2[Ee])`;
+/** A local part in quotes, also as a text printed inside another one writes it (`\\"sam\\"`). */
+const QUOTED = `(?:"(?:\\\\.|[^"\\\\\\r\\n]){1,64}"|\\\\"[^"\\\\\\r\\n]{1,64}\\\\")`;
 const EMAIL = new RegExp(
-    `[\\p{L}\\p{N}${MARKS}._+%-]{1,64}(?:@|${ESCAPE}40)${LABEL}(?:${DOT}${LABEL}){0,8}${DOT}(?:\\p{L}|${ESCAPE}${LETTER})(?:[\\p{L}${MARKS}]|${ESCAPE}${LETTER}){1,23}`,
+    `(?:${QUOTED}|[\\p{L}\\p{N}${MARKS}._+%-]{1,64})(?:@|${ESCAPE}40)${LABEL}(?:${DOT}${LABEL}){0,8}${DOT}(?:\\p{L}|${ESCAPE}${LETTER})(?:[\\p{L}${MARKS}]|${ESCAPE}${LETTER}){1,23}`,
     "gu"
 );
 
@@ -73,6 +76,10 @@ function errorWithoutEmails(error: Error, seen = new Map<Error, Error>(), depth 
     if (stack !== undefined) copy.stack = text(stack);
     const cause = read("cause");
     for (const key of Object.keys(error)) if (!["message", "name", "stack", "cause"].includes(key)) Object.assign(copy, { [key]: inner(field(error, key)) });
+    // An AggregateError keeps its errors where Object.keys does not look; console prints them
+    const errors = field(error, "errors");
+    if (Array.isArray(errors) && !Object.prototype.propertyIsEnumerable.call(error, "errors"))
+        Object.defineProperty(copy, "errors", { value: errors.map(inner), writable: true, configurable: true });
     if (cause !== undefined) Object.assign(copy, { cause: inner(cause) });
     return copy;
 }
