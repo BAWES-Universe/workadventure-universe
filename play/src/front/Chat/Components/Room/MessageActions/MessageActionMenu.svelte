@@ -17,8 +17,10 @@
         saveMessageFiles,
     } from "./availableActions";
     import { prepareFiles } from "./saveFiles";
+    import { openPageCode } from "./openPageCode";
     import {
         IconArrowBackUp,
+        IconCode,
         IconCopy,
         IconDownload,
         IconArrowForwardUp,
@@ -236,6 +238,16 @@
             {@const text = $actions.copyText}
             <button role="menuitem" on:click={() => run(() => copyText(text))} data-testid="menuCopyTextButton">
                 <span>{$LL.chat.messageActions.copyText()}</span><IconCopy font-size={18} />
+            </button>
+        {/if}
+        {#if $actions.code}
+            {@const page = $actions.code}
+            <button
+                role="menuitem"
+                on:click={() => run(() => openPageCode(page, message.sender?.username))}
+                data-testid="menuCodeButton"
+            >
+                <span>{$LL.chat.artifacts.code()}</span><IconCode font-size={18} />
             </button>
         {/if}
         {#if files.length > 0}

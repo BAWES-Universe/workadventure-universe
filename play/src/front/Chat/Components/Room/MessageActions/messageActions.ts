@@ -1,5 +1,7 @@
-import type { ChatMessageContent, ChatMessageType } from "../../../Connection/ChatConnection";
+import type { ChatMessage, ChatMessageContent, ChatMessageType } from "../../../Connection/ChatConnection";
 import { isSvgAttachmentUrl } from "../../../../Utils/AttachmentUrls";
+import { botIdFromChatId } from "../../../Bots/BotChatStatus";
+import { isPageFile } from "../../../../FileViewer/htmlPage";
 
 /** The reactions offered in one tap, in the order they are shown (phones show all, the desktop bar the first three). */
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉"] as const;
@@ -182,4 +184,33 @@ export function previewLine(
 /** True when every saveable file is an image, so the menu can say "Save photo" instead of "Save file". */
 export function areAllPhotos(files: SaveableFile[]): boolean {
     return files.length > 0 && files.every((file) => isImageUrl(file.url));
+}
+
+/**
+ * Whether a message's web page file is a card that runs nothing until it is tapped: a Brick sent it, or nearby chat no
+ * longer knows who did (they left before it arrived, so it could have been one).
+ */
+export function showsPageAsCard(message: Pick<ChatMessage, "isMyMessage" | "brickDirect" | "sender">): boolean {
+    if (message.isMyMessage) return false;
+    const { sender } = message;
+    return (
+        message.brickDirect === true ||
+        sender?.isBot === true ||
+        // Nearby chat's stand-in for a sender it does not know
+        sender?.uuid === "0" ||
+        botIdFromChatId(sender?.chatId) !== undefined
+    );
+}
+
+/** The web page file of such a message, for its "Code" action: its card has no button of its own for that. */
+export function pageCodeFile(
+    message: Pick<ChatMessage, "isMyMessage" | "brickDirect" | "sender">,
+    type: ChatMessageType,
+    content: ChatMessageContent
+): SaveableFile | undefined {
+    if (type !== "file" || !showsPageAsCard(message) || content.mediaGone || content.mediaFailed) return undefined;
+    // The same address as the card's, so the window is the one that card shows as open
+    const url = content.deferred?.address ?? content.url;
+    const name = content.filename ?? getSaveableFiles(type, content)[0]?.name;
+    return url !== undefined && name !== undefined && isPageFile(name) ? { url, name } : undefined;
 }
