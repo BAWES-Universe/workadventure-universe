@@ -127,6 +127,27 @@ describe("a map file written by another writer", () => {
         expect(Object.keys(saved().entities)).toEqual(["peer"]);
     });
 
+    it("takes another writer's return to an older value once a later save is confirmed", async () => {
+        await place("desk", 10);
+        await vi.advanceTimersByTimeAsync(15_000);
+        vi.mocked(fileSystem.writeStringAsFile)
+            .mockImplementationOnce(() => Promise.reject(new Error("store unavailable")))
+            .mockImplementationOnce((_path, content) => {
+                stored = content;
+                etag++;
+                return Promise.reject(new Error("reply lost"));
+            });
+        await place("desk", 20);
+        await vi.advanceTimersByTimeAsync(15_000);
+        await place("desk", 30);
+        await vi.advanceTimersByTimeAsync(15_000);
+        await mapsManager.confirmWithStore(key);
+
+        otherWriter({ entities: { desk: chair(20) } });
+        await mapsManager.flushLoadedMaps();
+        expect(saved().entities.desk).toEqual(chair(20));
+    });
+
     it("finishes the shutdown save after another writer changed the file", async () => {
         await place("first");
         otherWriter({ entities: { peer: chair(1) } });

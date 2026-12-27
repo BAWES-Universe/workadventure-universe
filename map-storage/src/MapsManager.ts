@@ -235,6 +235,8 @@ class MapsManager {
         if (!source?.attempted || current !== source.pending) return;
         source.base = source.attempted;
         source.file = current;
+        // The writes before it can no longer land: a later return to one of them is another writer's change.
+        source.earlier = undefined;
     }
 
     public rememberWamUrl(key: string, wamUrl: string): void {
