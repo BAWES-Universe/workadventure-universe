@@ -621,6 +621,12 @@ describe('what waits for usage is said once', () => {
         expect(heldNoticeOf({ ...heldNotice(), facts: { ...facts, share: undefined } })?.facts).toBeUndefined();
     });
 
+    it('carries how far one goal got to its card, and no one goal’s line on a card of several', () => {
+        const notice = heldNoticeOf({ ...heldNotice(), status: ' Found two of three hotels ' })!;
+        expect(heldFieldOf(notice)).toMatchObject({ status: 'Found two of three hotels' });
+        expect(heldFieldOf([notice, heldNotice({ itemId: 'item-10' })])).not.toHaveProperty('status');
+    });
+
     it('for a person with no usage at all, names no time it carries on and says what to do', () => {
         const notice = heldNoticeOf({ ...heldNotice(), noUsage: true })!;
         expect(notice.noUsage).toBe(true);
