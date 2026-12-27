@@ -1687,8 +1687,10 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
             arrived = files.arrived;
         }
 
+        // The memory this line's turn began with: a file of theirs may have been read past the connection's end
+        const memory = ConversationMemory.ofTurn(botId, senderId) ?? this.conversationMemory;
         // Start conversation in memory if needed
-        this.conversationMemory?.startConversation(botId, senderId);
+        memory?.startConversation(botId, senderId);
         
         // Get user info from bot's player map
         const playerInfo = this.bot.getPlayerInfo(senderId);
@@ -1715,8 +1717,6 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         }
         
         // Store player's message in memory (original, without augmented file content)
-        // The memory this line's turn began with: a file of theirs may have been read past the connection's end
-        const memory = ConversationMemory.ofTurn(botId, senderId) ?? this.conversationMemory;
         if (arrived) memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
         else memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName);
         keepFiles();
@@ -1731,7 +1731,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         }
         
         // Extract personal information from original user message
-        this.conversationMemory?.extractPersonalInfo(botId, senderId, originalUserMessage, arrived ? arrived.heard : spaceName);
+        memory?.extractPersonalInfo(botId, senderId, originalUserMessage, arrived ? arrived.heard : spaceName);
 
         // Start typing indicator
         this.bot?.startTyping(spaceName);

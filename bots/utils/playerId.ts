@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 
 /**
  * The id a person is saved under and known by outside this server: never their email (BAWES-Universe/workadventure-universe-admin#505).
@@ -15,18 +15,17 @@ export function playerIdOf(id: string): string {
 /** Tells Orbit this server matches people by playerIdOf, so a Forget may name them that way. */
 export const SAVED_IDS_HEADERS = { "x-player-ids": "saved" } as const;
 
-/** Stands in where no secret is set, so an id can still not be worked out. */
-let processKey: string | undefined;
-
 /**
  * The player_id a tool server or connected App is given. An account or guest id goes as it is. An id made from an email is
  * sealed with this deployment's secret, so that having the address does not give the id, and each server gets its own.
+ * With no secret set there is none to give (null): one made for this run would name the person anew at every restart.
  */
-export function toolPlayerIdOf(id: string, serverUrl: string): string {
+export function toolPlayerIdOf(id: string, serverUrl: string): string | null {
     const saved = playerIdOf(id);
     // A guest an App is used for on somebody else's word comes as "guest:<id>", and that id can be one made from an email too
     if (!/^(guest:)?unverified-/.test(saved)) return saved;
-    const secret = process.env.SECRET_KEY || process.env.BOT_SERVICE_TOKEN || (processKey ??= randomBytes(32).toString("hex"));
+    const secret = process.env.SECRET_KEY || process.env.BOT_SERVICE_TOKEN;
+    if (!secret) return null;
     let server = serverUrl;
     try {
         server = new URL(serverUrl).origin;

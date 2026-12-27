@@ -28,6 +28,18 @@ describe("what the bot server writes down", () => {
             expect(withoutEmails(left)).toBe(left);
     });
 
+    it("takes out an address whose letters are written with marks", () => {
+        for (const address of [
+            "sam@example.\u092d\u093e\u0930\u0924",
+            "sam@exa\u0308mple.com",
+            "zoe\u0308@example.com",
+            "sam@\u0926\u0941\u0928\u093f\u092f\u093e.example",
+        ]) {
+            expect(withoutEmails(`mapUrl https://maps.example/?u=${address} read`)).toBe("mapUrl https://maps.example/?u=[email] read");
+        }
+        expect(withoutEmails("package@1.2.3 and @sam:matrix.example.org stay")).toBe("package@1.2.3 and @sam:matrix.example.org stay");
+    });
+
     it("reads a long line of encoded pieces once through", () => {
         const long = ["a@" + "%2E".repeat(20_000), "a@" + "%2525".repeat(20_000), "a@" + "b%2E".repeat(20_000)];
         const started = Date.now();

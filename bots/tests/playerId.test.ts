@@ -44,11 +44,18 @@ describe("the id a tool server is given", () => {
         expect(toolPlayerIdOf("guest:wa-uuid-1", "https://tools.example/mcp")).toBe("guest:wa-uuid-1");
     });
 
-    it("still cannot be made from the address where no secret is set", () => {
+    it("is not given where no secret is set: it could be neither kept the same nor kept from guessing", () => {
         vi.stubEnv("SECRET_KEY", "");
         vi.stubEnv("BOT_SERVICE_TOKEN", "");
-        const once = toolPlayerIdOf("sam@example.com", "https://tools.example/mcp");
-        expect(once).toMatch(/^player-[0-9a-f]{32}$/);
-        expect(toolPlayerIdOf("sam@example.com", "https://tools.example/mcp")).toBe(once);
+        expect(toolPlayerIdOf("sam@example.com", "https://tools.example/mcp")).toBeNull();
+        expect(toolPlayerIdOf("wa-uuid-1", "https://tools.example/mcp")).toBe("wa-uuid-1");
+    });
+
+    it("is sealed with the service token where that is the only secret", () => {
+        vi.stubEnv("SECRET_KEY", "");
+        vi.stubEnv("BOT_SERVICE_TOKEN", "svc");
+        const id = toolPlayerIdOf("sam@example.com", "https://tools.example/mcp");
+        expect(id).toMatch(/^player-[0-9a-f]{32}$/);
+        expect(toolPlayerIdOf("sam@example.com", "https://tools.example/mcp")).toBe(id);
     });
 });
