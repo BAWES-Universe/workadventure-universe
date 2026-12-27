@@ -116,5 +116,5 @@
 
 <!-- Caption/text below file card -->
 {#if hasCaption}
-    <div class="px-2 py-1 text-sm text-white/90">{$content.body}</div>
+    <div dir="auto" class="px-2 py-1 text-sm text-white/90">{$content.body}</div>
 {/if}

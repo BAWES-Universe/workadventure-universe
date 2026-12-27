@@ -175,7 +175,6 @@ export function linkifyBareDomains(html: string): string {
             link.href = `https://${site}`;
             link.target = "_blank";
             link.rel = "noopener noreferrer";
-            link.style.color = "white";
             link.textContent = site;
             fragment.append(link);
             last = index + site.length;
