@@ -8,6 +8,7 @@ import {
     enterRoomForEmojis,
     universeEmojis,
     universeEmojisByName,
+    whyNotHere,
 } from "../customEmoji";
 import { drawCustomEmojis } from "../customEmojiHtml";
 import EmojiWords from "../EmojiWords.svelte";
@@ -55,6 +56,10 @@ describe("a universe's own emojis", () => {
     afterEach(() => {
         vi.unstubAllGlobals();
         vi.clearAllMocks();
+    });
+
+    it("remember the name of the universe whose list was given", () => {
+        expect(JSON.parse(localStorage.getItem("universeEmojiNames") ?? "{}")).toEqual({ u1: "BAWES" });
     });
 
     it("are known by name once the room is entered, asked with the person's token", () => {
@@ -156,6 +161,31 @@ describe("an emoji a reaction or a forward names", () => {
         // Removed, then another added under the same name
         expect(emojiIsFromHere({ id: "old", universeId: "u1" }, universe)).toBe(false);
         expect(emojiIsFromHere(undefined, universe)).toBe(false);
+    });
+
+    it("says why it is not drawn, naming only a universe the person has been in", () => {
+        localStorage.setItem("universeEmojiNames", JSON.stringify({ u2: "Tea House" }));
+        expect(whyNotHere([{ id: "k1", universeId: "u1" }], universe)).toBeUndefined();
+        expect(whyNotHere([{ id: "old", universeId: "u1" }], universe)).toEqual({ why: "removed" });
+        expect(whyNotHere([{ id: "x", universeId: "u2" }], universe)).toEqual({
+            why: "elsewhere",
+            universeName: "Tea House",
+        });
+        // Never been there: no name. From two places: no one name
+        expect(whyNotHere([{ id: "x", universeId: "u3" }], universe)).toEqual({ why: "elsewhere" });
+        expect(
+            whyNotHere(
+                [
+                    { id: "x", universeId: "u2" },
+                    { id: "y", universeId: "u3" },
+                ],
+                universe
+            )
+        ).toEqual({ why: "elsewhere" });
+        // Another app says nothing about where: nothing is claimed
+        expect(whyNotHere([undefined, {}], universe)).toBeUndefined();
+        expect(whyNotHere([{ id: "x", universeId: "u2" }], undefined)).toBeUndefined();
+        localStorage.clear();
     });
 });
 

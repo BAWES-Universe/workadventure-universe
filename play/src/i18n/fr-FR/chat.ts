@@ -1116,6 +1116,11 @@ const chat: DeepPartial<Translation["chat"]> = {
             dark: "Foncée",
         },
         addEmoji: "Ajouter un emoji",
+        from: {
+            universe: "Emoji de {universe}",
+            elsewhere: "Emoji d'un autre univers",
+            removed: "Cet emoji a été retiré",
+        },
         add: {
             title: "Ajouter un emoji à {universe}",
             choosePicture: "Choisir une image",

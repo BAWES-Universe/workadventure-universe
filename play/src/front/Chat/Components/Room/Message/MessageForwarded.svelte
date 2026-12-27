@@ -4,6 +4,7 @@
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import type { EmojiOrigin } from "../../../../../common/CustomEmoji";
     import LL from "../../../../../i18n/i18n-svelte";
+    import { universeEmojis, whyNotHere } from "../../../../Components/EmojiPicker/customEmoji";
     import MessageText from "./MessageText.svelte";
     import { IconArrowForwardUp } from "@wa-icons";
 
@@ -31,6 +32,9 @@
 
     $: words = textOf(forwarded.words, forwarded.wordsEmojis);
     $: note = textOf(forwarded.note, forwarded.noteEmojis);
+
+    // Emojis of another universe read as their names: say whose they are
+    $: notHere = whyNotHere(Object.values({ ...forwarded.wordsEmojis, ...forwarded.noteEmojis }), $universeEmojis);
 </script>
 
 {#if part === "label"}
@@ -45,6 +49,13 @@
     {#if forwarded.note.trim() !== ""}
         <div data-testid="forwardedNote"><MessageText content={note} hasDepth={false} /></div>
     {/if}
+    {#if notHere?.why === "elsewhere"}
+        <div class="fwd-from" data-testid="forwardedEmojiFrom">
+            {notHere.universeName
+                ? $LL.chat.emojiPicker.from.universe({ universe: notHere.universeName })
+                : $LL.chat.emojiPicker.from.elsewhere()}
+        </div>
+    {/if}
 {/if}
 
 <style>
@@ -56,6 +67,11 @@
         font-size: 12px;
         font-style: italic;
         color: rgba(255, 255, 255, 0.7);
+    }
+    .fwd-from {
+        padding: 0 10px 4px;
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.6);
     }
     /* The copy: a darker block inside the bubble */
     .fwd-words {

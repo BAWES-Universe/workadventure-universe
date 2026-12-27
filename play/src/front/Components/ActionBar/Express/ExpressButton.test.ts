@@ -181,33 +181,39 @@ describe("ExpressButton", () => {
         await settle();
         const slot = () => target.querySelector<HTMLButtonElement>('[data-testid="express-emote-1"]');
         expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("blob:k1");
-        expect(slot()?.disabled).toBe(false);
+        expect(slot()?.getAttribute("aria-disabled")).toBe("false");
 
         // Another universe, with its own emoji of the same name
         universeEmojis.set(universe("u2", "k2"));
         await settle();
         expect(target.querySelector('img[src="blob:k2"]')).toBeNull();
-        expect(slot()?.textContent).toContain(":karak:");
-        expect(slot()?.disabled).toBe(true);
+        expect(slot()?.getAttribute("aria-disabled")).toBe("true");
         emoteStore.set(null);
         slot()?.click();
         await settle();
         expect(get(emoteStore)).toBeNull();
+        // The tap says why instead, with nothing to replace: it still works where it was picked
+        const why = () => target.querySelector('[data-testid="express-why"]');
+        expect(why()).not.toBeNull();
+        expect(target.querySelector('[data-testid="express-pick-again"]')).toBeNull();
+        expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("blob:k1");
 
         // Back in the first universe it works again
         universeEmojis.set(universe("u1", "k1"));
         await settle();
         expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("blob:k1");
-        expect(slot()?.disabled).toBe(false);
+        expect(slot()?.getAttribute("aria-disabled")).toBe("false");
+        expect(why()).toBeNull();
 
         // Removed there, and another added under its name
         universeEmojis.set(universe("u1", "k3"));
         await settle();
         expect(target.querySelector('img[src="blob:k3"]')).toBeNull();
-        expect(slot()?.disabled).toBe(true);
+        expect(slot()?.getAttribute("aria-disabled")).toBe("true");
         slot()?.click();
         await settle();
         expect(get(emoteStore)).toBeNull();
+        expect(target.querySelector('[data-testid="express-pick-again"]')).not.toBeNull();
 
         // A standard favourite beside it still plays
         target.querySelector<HTMLButtonElement>('[data-testid="express-emote-2"]')?.click();
@@ -249,7 +255,7 @@ describe("ExpressButton", () => {
         await settle();
 
         expect(fetch).toHaveBeenCalledTimes(2);
-        expect(target.querySelector<HTMLButtonElement>('[data-testid="express-emote-1"]')?.disabled).toBe(true);
+        expect(target.querySelector('[data-testid="express-emote-1"]')?.getAttribute("aria-disabled")).toBe("true");
         now.mockRestore();
         vi.unstubAllGlobals();
     });

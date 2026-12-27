@@ -781,6 +781,11 @@ const chat: DeepPartial<Translation["chat"]> = {
             dark: "暗い",
         },
         addEmoji: "絵文字を追加",
+        from: {
+            universe: "{universe} の絵文字",
+            elsewhere: "別のユニバースの絵文字",
+            removed: "この絵文字は削除されました",
+        },
         add: {
             title: "{universe} に絵文字を追加",
             choosePicture: "画像を選ぶ",

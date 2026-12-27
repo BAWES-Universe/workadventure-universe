@@ -22,7 +22,14 @@
     import LazyEmote, { warmEmojiPicker } from "../../EmoteMenu/LazyEmote.svelte";
     import type { PickedEmoji } from "../../EmojiPicker/emojiData";
     import EmojiGlyph from "../../EmojiPicker/EmojiGlyph.svelte";
-    import { favouriteIsHere, refreshStaleUniverseEmojis, universeEmojis } from "../../EmojiPicker/customEmoji";
+    import {
+        favouriteIsHere,
+        refreshStaleUniverseEmojis,
+        universeEmojis,
+        whyNotHere,
+    } from "../../EmojiPicker/customEmoji";
+    import type { NotHere, UniverseEmojis } from "../../EmojiPicker/customEmoji";
+    import type { Emoji } from "../../../Stores/Utils/emojiSchema";
     import { availabilityStatusStore, requestedStatusStore } from "../../../Stores/MediaStore";
     import { inputFormFocusStore } from "../../../Stores/UserInputStore";
     import { popupJustClosed } from "../../../Phaser/Game/Say/SayManager";
@@ -44,6 +51,32 @@
     $: effectiveType = forcedType ?? chosenType;
     $: remaining = SAY_MAX_LENGTH - text.length;
     $: canSend = text.trim().length > 0;
+
+    // The dimmed favourite last tapped, to say why it is dimmed
+    let whyIndex: number | undefined;
+    let whyAnchor: HTMLElement | undefined;
+    $: whyEmote = whyIndex === undefined ? undefined : $emoteDataStore.get(whyIndex);
+    $: whyText =
+        !editing && whyEmote && !favouriteIsHere(whyEmote, $universeEmojis)
+            ? reasonFor(whyEmote, $universeEmojis)
+            : undefined;
+
+    /** Undefined while this universe's emojis are not known yet: there is nothing true to say then. */
+    function reasonFor(
+        emote: Emoji,
+        universe: UniverseEmojis | undefined
+    ): { why: NotHere["why"]; text: string } | undefined {
+        if (!universe) return undefined;
+        // One kept without saying which it was counts as changed
+        const notHere = whyNotHere([emote.origin], universe) ?? { why: "removed" };
+        if (notHere.why === "removed") return { why: notHere.why, text: $LL.say.express.changed() };
+        return {
+            why: notHere.why,
+            text: notHere.universeName
+                ? $LL.say.express.fromUniverse({ universe: notHere.universeName })
+                : $LL.say.express.fromElsewhere(),
+        };
+    }
     $: emotes = [...$emoteDataStore.entries()].sort(([a], [b]) => a - b);
     $: phrases = $quickPhrasesStore.map((phrase) =>
         "key" in phrase ? $LL.say.quickPhrases[phrase.key]() : phrase.text
@@ -233,6 +266,7 @@
     };
 
     function onEmoteClick(event: MouseEvent, index: number, emoji: string) {
+        whyAnchor = event.currentTarget as HTMLElement;
         if (editing) {
             pickEmote(index, event.currentTarget as HTMLElement);
         } else {
@@ -242,8 +276,12 @@
 
     function playEmote(index: number, emoji: string) {
         const favourite = $emoteDataStore.get(index);
-        // Another universe's own emoji, or one since removed: it cannot be sent here, only swapped
-        if (!isEmoteIndex(index) || !favourite || !favouriteIsHere(favourite, $universeEmojis)) return;
+        if (!isEmoteIndex(index) || !favourite) return;
+        // Another universe's own emoji, or one since removed: it cannot be sent here. The tap says why instead.
+        if (!favouriteIsHere(favourite, $universeEmojis)) {
+            whyIndex = index;
+            return;
+        }
         displayEmote(index, "express_tray");
         vibrate();
         close({ kind: "emote", emoji });
@@ -537,6 +575,26 @@
         </div>
     {/if}
 
+    {#if whyText}
+        <div
+            class="mt-3 flex items-center justify-center gap-2 text-center text-xs text-white/70"
+            role="status"
+            data-testid="express-why"
+        >
+            <span>{whyText.text}</span>
+            {#if whyText.why === "removed"}
+                <button
+                    type="button"
+                    class="m-0 shrink-0 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-white"
+                    data-testid="express-pick-again"
+                    on:click={() => whyIndex !== undefined && whyAnchor && pickEmote(whyIndex, whyAnchor)}
+                >
+                    {$LL.say.express.pickAgain()}
+                </button>
+            {/if}
+        </div>
+    {/if}
+
     <div
         class="mt-3 grid grid-cols-6 gap-1"
         class:mt-0={!sayEnabled && !editing}
@@ -548,9 +606,13 @@
         {#each emotes as [index, emote], i (index)}
             <button
                 type="button"
-                class="emote-button group relative m-0 flex aspect-square items-center justify-center rounded-xl p-0 disabled:opacity-40"
+                class="emote-button group relative m-0 flex aspect-square items-center justify-center rounded-xl p-0"
                 class:is-picking={pickingSlot === index}
-                disabled={!editing && !favouriteIsHere(emote, $universeEmojis)}
+                class:opacity-40={!editing && !favouriteIsHere(emote, $universeEmojis)}
+                aria-disabled={!editing && !favouriteIsHere(emote, $universeEmojis)}
+                title={!editing && !favouriteIsHere(emote, $universeEmojis)
+                    ? reasonFor(emote, $universeEmojis)?.text
+                    : undefined}
                 style="--i: {i}"
                 aria-label={editing
                     ? $LL.say.express.changeEmote({ emoji: emote.name })
@@ -559,7 +621,11 @@
                 on:click={(event) => onEmoteClick(event, index, emote.emoji)}
             >
                 <span class="emote-glyph text-[1.75rem] leading-none"
-                    ><EmojiGlyph value={emote.emoji} asName={!favouriteIsHere(emote, $universeEmojis)} /></span
+                    ><EmojiGlyph
+                        value={emote.emoji}
+                        asName={!favouriteIsHere(emote, $universeEmojis)}
+                        keptPicture={emote.picture}
+                    /></span
                 >
                 {#if editing}
                     <span

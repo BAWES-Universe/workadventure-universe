@@ -954,6 +954,11 @@ const chat: DeepPartial<Translation["chat"]> = {
             dark: "어두운",
         },
         addEmoji: "이모지 추가",
+        from: {
+            universe: "{universe}의 이모지",
+            elsewhere: "다른 유니버스의 이모지",
+            removed: "삭제된 이모지예요",
+        },
         add: {
             title: "{universe}에 이모지 추가",
             choosePicture: "사진 선택",

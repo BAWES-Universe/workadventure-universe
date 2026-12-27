@@ -52,7 +52,10 @@ function createEmoteDataStore() {
             const own = customEmojiFor(picked.emoji);
             const universeId = get(universeEmojis)?.universeId;
             const emoji: Emoji = { emoji: picked.emoji, name: picked.name };
-            if (own && universeId) emoji.origin = { id: own.id, universeId };
+            if (own && universeId) {
+                emoji.origin = { id: own.id, universeId };
+                emoji.picture = own.url;
+            }
             update((emojis: Map<number, Emoji>) => {
                 emojis.set(get(emoteMenuSubCurrentEmojiSelectedStore), emoji);
                 return emojis;

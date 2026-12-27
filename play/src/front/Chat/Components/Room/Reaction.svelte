@@ -3,7 +3,7 @@
     import type { ChatMessageReaction } from "../../Connection/ChatConnection";
     import LL from "../../../../i18n/i18n-svelte";
     import { customEmojiName } from "../../../../common/CustomEmoji";
-    import { emojiIsFromHere, universeEmojis } from "../../../Components/EmojiPicker/customEmoji";
+    import { emojiIsFromHere, universeEmojis, whyNotHere } from "../../../Components/EmojiPicker/customEmoji";
     import EmojiGlyph from "../../../Components/EmojiPicker/EmojiGlyph.svelte";
     import { LONG_PRESS_MS } from "./MessageActions/messageGestures";
 
@@ -24,7 +24,21 @@
         .map((user) => user.username)
         .filter((name): name is string => !!name)
         .join(", ");
-    $: whoReacted = $LL.chat.messageActions.reactedBy({ emoji: key, names });
+    // A name instead of a picture also says where it is from, with who reacted
+    $: notHere = elsewhere
+        ? whyNotHere(
+              Array.from($users.values()).map((user) => user.emoji),
+              $universeEmojis
+          )
+        : undefined;
+    $: from = !notHere
+        ? ""
+        : notHere.why === "removed"
+        ? $LL.chat.emojiPicker.from.removed()
+        : notHere.universeName
+        ? $LL.chat.emojiPicker.from.universe({ universe: notHere.universeName })
+        : $LL.chat.emojiPicker.from.elsewhere();
+    $: whoReacted = $LL.chat.messageActions.reactedBy({ emoji: key, names }) + (from && ` · ${from}`);
 
     // Holding a chip on a phone shows who reacted (the reactions bar draws it, outside its scrolling row); a mouse
     // gets the same text as a tooltip.
