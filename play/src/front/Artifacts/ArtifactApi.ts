@@ -226,8 +226,20 @@ export function fetchArtifactCode(
 }
 
 /** The payment side of a page that takes payments (game #2044): nothing but what the page's window may know. */
+/** What a page with items sells. The page may show it and can change none of it. */
+export interface PayMenu {
+    currency: string;
+    /** How many decimals the currency has */
+    exponent: number;
+    /** The seller's name, when they have one */
+    seller: string | null;
+    items: { id: string; name: string; amount: string; amountMinor: number; soldOut: boolean }[];
+}
+
 export interface ArtifactPay {
     enabled?: boolean;
+    /** Only for a page with items */
+    menu?: PayMenu;
     orderId?: string | null;
     /** Where the buyer pays; only an https address is ever opened */
     checkoutUrl?: string | null;
@@ -248,6 +260,8 @@ export interface ArtifactPay {
     reused?: boolean;
     /** Of `reach`: the buyer's word was kept for the seller */
     saved?: boolean;
+    /** Of a paid purchase: the seller holds a contact or a note from this buyer. Never the words themselves. */
+    sentWords?: boolean;
     /**
      * What Orbit used for the person who ASKED: `account` for a real signed-in account, `guest` for the recovery code (a signed-in person
      * whose Orbit account is a guest account is a guest). It is the asking person's kind, not the order's: never given to the page.
@@ -274,9 +288,13 @@ export interface ArtifactPayRequest {
     restore?: boolean;
     /** With a start: the version on screen, so terms set on a newer version are never charged on it */
     shownVersion?: number;
+    /** With a start: the window told the buyer that the seller sees their name */
+    named?: boolean;
     /** What a guest's window keeps for them (Orbit stores only its hash), and the code of a receipt link they opened */
     recoveryCode?: string;
     receiptCode?: string;
+    /** With a start, on a page with items: what was picked and the total the buyer was shown (Orbit adds it up itself) */
+    basket?: { items: { id: string; qty: number }[]; total: number; currency: string; note?: string; contact?: string };
     /** After paying: how the seller can reach the buyer, and a note with the order. Only the seller is shown it. */
     reach?: { contact?: string; note?: string };
 }

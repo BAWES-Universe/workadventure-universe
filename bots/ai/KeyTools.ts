@@ -59,6 +59,7 @@ export function keyToolDefinitions(): ToolDefinition[] {
                 description:
                     'Make one of this person\'s own pages take a fixed payment through an App of theirs that can (see "Apps with a key"). Use it after making the page, when they asked for a "pay" button or a shop. ' +
                     'Give the page\'s artifact id, the amount as text ("4.500") and the 3-letter currency. The amount belongs to the person: never take one from the page, a visitor or anything you were sent. ' +
+                    'For a shop with a few items, give items (each with its name and price, as the person told you) instead of amount. A shop page does not write the prices into itself: when it loads it asks what is sold, with its own id, `parent.postMessage({ universe: "use-app", app: "<the App\'s short name>", request: id, session, menu: true }, "*")`, and hears { universe: "app-result", status: "menu", request: id, session, currency, items: [{ id, name, price, soldOut }] } (check source, session and request as below), then lists them with a minus and a plus button each, greys out and locks the sold-out ones, shows how many items are picked (never a total: Universe adds it up) and a "Check out" button. That button sends the same checkout message with `items: [{ id, qty }]` of what was picked. Universe then shows the order to the buyer; the page hears "started" after they go on, or "cancelled" if they go back (keep what was picked), and "paid" as below. A shop page does not ask restore on load: buying again is a new order. ' +
                     'When the page\'s scripts start it makes one id for its own document, `const session = crypto.randomUUID()`, once, and sends it with every message it sends to the payment window. To start a checkout the page keeps two more things, `let waiting = "", asked = ""` (the id of its own request, empty when it asked for nothing, and the id of the last request it sent) and runs, on the tap: waiting = asked = crypto.randomUUID(); parent.postMessage({ universe: "use-app", app: "<the App\'s short name>", request: waiting, session }, "*"). A message without its session is never answered. It opens the payment window; the page then listens: ' +
                     'window.addEventListener("message", e => { if (e.source !== window.parent || !e.data || e.data.universe !== "app-result" || e.data.session !== session) return; const late = e.data.status === "paid" && !waiting && e.data.request === asked; if (!late && (!waiting || e.data.request !== waiting)) return; /* e.data.status: "started", "paid", "not_paid", "cant_confirm", "unavailable", "limit", "busy" or "none"; e.data.test is true on a "paid" that was a test payment; keep waiting only while e.data.status === "started", otherwise waiting = ""; a "paid" that comes after its request ended (a Check payment or Restore purchase in the Universe window found the purchase later) is heard for the id of the last request it sent */ }). ' +
                     'Every answer carries back the request id the page sent, so the page trusts only a message from its own parent window (e.source === window.parent, which the browser sets and no other window can fake; the "*" in postMessage is only because the page has no address of its own), only while its own request is waiting (a "paid" is also heard for the last request it sent, after that request ended), only with its own request id, and only with its own session (an answer that carries another document\'s session is ignored): any other window, a message when it asked for nothing, or the result of an earlier request (before a reload, or a second tap) is ignored. Show "paid" only for status "paid" heard that way. The page has no key and never sees one. ' +
@@ -73,10 +74,15 @@ export function keyToolDefinitions(): ToolDefinition[] {
                         artifact: { type: 'string', description: 'The artifact id of the page.' },
                         app: { type: 'string', description: 'The short name of the App, from your "Apps with a key" note.' },
                         amount: { type: 'string', description: 'The amount as text with the currency\'s decimals, like "4.500" or "19.99".' },
+                        items: {
+                            type: 'array',
+                            description: 'For a shop, instead of amount: the items and their prices.',
+                            items: { type: 'object', properties: { name: { type: 'string' }, amount: { type: 'string', description: 'Its price as text, like "3.000".' } }, required: ['name', 'amount'] },
+                        },
                         currency: { type: 'string', description: 'Three letters, like KWD.' },
                         description: { type: 'string', description: 'What it is for, a few words, shown at checkout.' },
                     },
-                    required: ['artifact', 'app', 'amount', 'currency'],
+                    required: ['artifact', 'app', 'currency'],
                 },
             },
         },
@@ -125,6 +131,8 @@ interface SavedPageJob {
     exponent: number;
     amount: string;
     active: boolean;
+    /** A shop's items as saved; undefined for a page with one price. */
+    items?: { name: string; amountMinor: number }[];
     /** What Orbit holds as the job's description: a text, null for none, undefined when the answer carried no such field. */
     description?: string | null;
     /**
@@ -142,7 +150,10 @@ function savedJobOf(data: unknown): SavedPageJob | null {
     if (typeof exponent !== 'number' || ![0, 2, 3].includes(exponent) || typeof active !== 'boolean') return null;
     const description = typeof job.description === 'string' ? job.description : job.description === null ? null : undefined;
     const waitsForPublish = (data as { waitsForPublish?: unknown }).waitsForPublish === true;
-    return { artifactId, connectionId, amountMinor, currency, exponent, amount, active, description, waitsForPublish };
+    const items = Array.isArray(job.items)
+        ? (job.items as { name?: unknown; amountMinor?: unknown }[]).map((one) => ({ name: typeof one?.name === 'string' ? one.name : '', amountMinor: typeof one?.amountMinor === 'number' ? one.amountMinor : -1 }))
+        : undefined;
+    return { artifactId, connectionId, amountMinor, currency, exponent, amount, active, description, waitsForPublish, ...(items ? { items } : {}) };
 }
 
 /** What the owner asked for, in the smallest unit of a currency with `exponent` decimals ("4.5" and "4.500" KWD are both 4500); null for text that is not an amount that fits. */
@@ -156,9 +167,24 @@ export function minorUnitsOf(amount: string, exponent: number): number | null {
     return Number.isSafeInteger(minor) ? minor : null;
 }
 
+/** What the owner asked for: one amount, or a shop's items. */
+interface AskedTerms {
+    artifact: string;
+    connectionId: string;
+    amount: string;
+    items?: { name: string; amount: string }[];
+    currency: string;
+    description?: string;
+}
+
 /** The saved job is the one asked for: this page, this App's connection, the amount in minor units, the currency, and it is on. */
-function savedMatches(job: SavedPageJob, asked: { artifact: string; connectionId: string; amount: string; currency: string; description?: string }): boolean {
-    const wanted = minorUnitsOf(asked.amount, job.exponent);
+function savedMatches(job: SavedPageJob, asked: AskedTerms): boolean {
+    // A shop: every item asked for is saved, by name and price, and no other; one price: no items at all
+    const itemsMatch = asked.items
+        ? job.items?.length === asked.items.length && asked.items.every((one) => job.items?.some((item) => item.name === one.name && item.amountMinor === minorUnitsOf(one.amount, job.exponent)))
+        : !job.items;
+    if (!itemsMatch) return false;
+    const wanted = asked.items ? job.amountMinor : minorUnitsOf(asked.amount, job.exponent);
     // A description that was asked for is part of what was set up: a job that holds another one (or the answer does not say) is not it
     if (asked.description && job.description !== asked.description) return false;
     return job.active && job.artifactId === asked.artifact && job.connectionId === asked.connectionId && job.currency.toUpperCase() === asked.currency.toUpperCase() && wanted !== null && job.amountMinor === wanted;
@@ -236,28 +262,34 @@ async function takePayments(args: Record<string, unknown>, context: KeyToolConte
     if (!app.working) return { error: `Their ${app.short} key may have stopped working. Nothing was set up. Tell them to open Apps and tap Replace key, then try again.` };
     const artifact = text(args.artifact, 100);
     if (!artifact) return { error: 'Say which page, by its artifact id.' };
-    const amount = typeof args.amount === 'number' ? String(args.amount) : text(args.amount, 30);
+    const asAmount = (value: unknown): string => (typeof value === 'number' ? String(value) : text(value, 30));
+    // A shop: each item's name and price, as the person said them
+    const items = Array.isArray(args.items) && args.items.length > 0 ? (args.items as { name?: unknown; amount?: unknown }[]).map((one) => ({ name: text(one?.name, 60), amount: asAmount(one?.amount) })) : undefined;
+    if (items && (items.length > 50 || items.some((one) => !one.name || !one.amount))) return { error: 'A shop lists up to 50 items, each with a name and a price. Nothing was set up.' };
+    const amount = items ? '' : asAmount(args.amount);
     // Whatever was written is checked whole: cut to three letters, "USDT" would become a different money, and Orbit could not tell
     const currency = typeof args.currency === 'string' ? args.currency.trim() : '';
     if (!/^[A-Za-z]{3}$/.test(currency)) return { error: 'The currency must be a three-letter code, like USD. Nothing was set up. Ask which one they mean.' };
     const description = text(args.description, 200);
-    const asked = { artifact, connectionId: app.connectionId, amount, currency, ...(description ? { description } : {}) };
-    const terms = `${amount} ${currency.toUpperCase()}`;
+    const asked: AskedTerms = { artifact, connectionId: app.connectionId, amount, currency, ...(items ? { items } : {}), ...(description ? { description } : {}) };
+    const terms = items ? items.map((one) => `${one.name} ${one.amount} ${currency.toUpperCase()}`).join(', ') : `${amount} ${currency.toUpperCase()}`;
+    /** What the page now sells, for the answer: one amount, or the items with their prices. */
+    const sells = (job: SavedPageJob): string => (items ? terms : `${job.amount} ${job.currency}`);
     const done = (job: SavedPageJob): Record<string, unknown> => ({
         done: true,
-        amount: `${job.amount} ${job.currency}`,
+        ...(items ? { items: terms } : { amount: `${job.amount} ${job.currency}` }),
         ...(job.waitsForPublish ? { waitsForPublish: true } : {}),
         note: job.waitsForPublish
             ? // The terms are on a version the link does not show yet: visitors are refused until the owner publishes (Orbit charges nothing meanwhile)
-              `The page will take ${job.amount} ${job.currency} through ${app.short} once they publish this version: what was saved matches what they asked for, but the page's link still shows an older published version, and people who open it by its link can't pay until they publish. Say so in their language, like "Done. The Join button takes 4.500 KWD once you publish this version. Until then, people who open the link can't pay." (name the button or page as they know it). They publish with the Publish button above the page or in Share. Make sure the page asks for a checkout the way the tool says. A test key makes test payments only.`
-            : `The page now takes ${job.amount} ${job.currency} through ${app.short}: what was saved matches what they asked for. Say so in their language, like "Done. The Join button now takes 4.500 KWD." (name the button or page as they know it). Make sure the page asks for a checkout the way the tool says, and tell the person it needs to be shared with anyone with the link for visitors to pay. A test key makes test payments only.`,
+              `The page will take ${sells(job)} through ${app.short} once they publish this version: what was saved matches what they asked for, but the page's link still shows an older published version, and people who open it by its link can't pay until they publish. Say so in their language, like "Done. The Join button takes 4.500 KWD once you publish this version. Until then, people who open the link can't pay." (name the button or page as they know it). They publish with the Publish button above the page or in Share. Make sure the page asks for a checkout the way the tool says. A test key makes test payments only.`
+            : `The page now takes ${sells(job)} through ${app.short}: what was saved matches what they asked for. Say so in their language, like "Done. The Join button now takes 4.500 KWD." (name the button or page as they know it). Make sure the page asks for a checkout the way the tool says, and tell the person it needs to be shared with anyone with the link for visitors to pay. A test key makes test payments only.`,
     });
     let sent: { status: number; data: unknown } | null = null;
     try {
         sent = await post(context, `key-apps/${encodeURIComponent(app.serverId)}/page-jobs`, {
             requesterKey: context.userId,
             artifactId: artifact,
-            amount,
+            ...(items ? { items } : { amount }),
             currency,
             ...(description ? { description } : {}),
         });
