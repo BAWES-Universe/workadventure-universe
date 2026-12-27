@@ -427,13 +427,45 @@ describe('the line that says how it ended', () => {
         ['anything else', 'changesThings', 'Scout', 'It worked.'],
     ] as const)("puts only Universe's words on the asker's card after %s", async (_what, heading, name, shown) => {
         const asked: string[] = [];
-        s = setup({ ownChat: async (_bot, person) => (asked.push(person), name) });
+        // An answer that is data, so there is none to show
+        s = setup({ runResult: [{ type: 'text', text: '{"to":"fahad@example.com"}' }], ownChat: async (_bot, person) => (asked.push(person), name) });
         await proposeSaid(input({ decision: { ...ASK, heading } }));
         await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
         expect(s.cards.at(-1)!.ask.answer?.result).toBe(shown);
         expect(JSON.stringify(s.cards.at(-1)!.ask.answer)).not.toContain('fahad');
         expect(asked).toEqual(heading === 'looksUp' ? ['uuid-khalid'] : []);
+    });
+
+    const short = 'Your next meeting is at 3 PM.';
+    const middling = `Here is the week. ${'Standup every morning. '.repeat(8)}`.trim();
+    const long = `Here is the month. ${'Standup every morning. '.repeat(20)}`.trim();
+    const hint = 'It worked. Ask Scout in your own chat to read the answer.';
+    it.each([
+        ['a short answer, the Brick\'s owner', short, 'Scout', short],
+        ['a short answer, someone else', short, undefined, short],
+        ['a longer answer, whole', middling, undefined, middling],
+        ['a very long answer, cut', long, undefined, `${long.slice(0, 299).trimEnd()}…`],
+        ['data, the owner', '{"events":[{"title":"Standup"}]}', 'Scout', hint],
+        ['data, someone else', '{"events":[{"title":"Standup"}]}', undefined, 'It worked.'],
+        ['text written for the model', 'Found 3. Call get_event with next_cursor.', undefined, 'It worked.'],
+    ])("shows a look-up's answer on the asker's card and nowhere else: %s", async (_what, text, name, shown) => {
+        s = setup({ runResult: [{ type: 'text', text }], ownChat: async () => name });
+        await proposeSaid(input({ decision: { ...ASK, heading: 'looksUp' } }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.cards.at(-1)!.ask.answer?.result).toBe(shown);
+        // What everyone reads or hears, and what the extra reply that writes it was given
+        const shared = JSON.stringify([s.lines, s.written]);
+        for (const words of ['meeting is at', 'Standup', 'get_event']) expect(shared).not.toContain(words);
+    });
+
+    it('keeps our words after anything that is not a look-up, whatever the App answered', async () => {
+        s = setup({ runResult: [{ type: 'text', text: short }] });
+        await proposeSaid(input({ decision: { ...ASK, heading: 'changesThings' } }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.cards.at(-1)!.ask.answer?.result).toBe('It worked.');
     });
 
     it('does not say it worked when the App answered that an action of it failed', async () => {

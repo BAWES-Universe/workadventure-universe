@@ -17,7 +17,7 @@
  * is shown again as a new notice instead of being edited.
  */
 import { isMailTool } from '../server/BrickAppAnswer';
-import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, readsForPeople, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
+import { askEdit, askNotice, buildAsk, cardTitle, cardWords, answerLine, outcomeOf, readsForPeople, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
 import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
@@ -861,9 +861,9 @@ export class ToolApprovals {
                 if (quantity.known) this.made.add(this.countKey(botId, roomId, person), quantity.count, requestEpoch);
             }
             if (outcome === 'succeeded') {
-                // The bot is told whatever came back (as data) and says it in its own words. No App's words go on a card: a file
-                // card's line is Universe's own, and in a bubble, where the bot says only the title, the card says that it worked
-                const line = isFileCard(card) ? resultLine(result) : card.nearby ? await this.workedLine(card, action, entry, result) : undefined;
+                // The bot is told whatever came back (as data) and says it in its own words. A file card's line is Universe's own.
+                // In a bubble, where the bot says only the title, the asker's card holds a look-up's answer, else that it worked
+                const line = isFileCard(card) ? resultLine(result) : card.nearby ? await this.nearbyLine(card, action, entry, result) : undefined;
                 return void (await finish('succeeded', line ? { result: line } : {}, 'done', resultText(result, isMailTool(action.toolName, entry.serverName))));
             }
             if (outcome === 'uncertain') return void (await finish('uncertain', { unknown: true }, 'unknown'));
@@ -898,10 +898,13 @@ export class ToolApprovals {
     /* ------------------------------- nearby chat and voice ------------------------------- */
 
     /**
-     * What the asker's card says after a call that worked in a bubble. Nothing when an App answered that some of it failed. A
-     * look-up also says where the answer is, when asking the Brick in their own chat would give it.
+     * What the asker's card says after a call that worked in a bubble. A look-up shows its answer when that reads for people.
+     * Otherwise it says that it worked, or nothing when an App answered that some of it failed. A look-up with no answer to
+     * show also says where to read it, when asking the Brick in their own chat would give it.
      */
-    private async workedLine(card: Card, action: SavedAction, entry: ToolServerEntry, result: unknown): Promise<string | undefined> {
+    private async nearbyLine(card: Card, action: SavedAction, entry: ToolServerEntry, result: unknown): Promise<string | undefined> {
+        const answer = action.heading === 'looksUp' ? answerLine(result) : undefined;
+        if (answer) return answer;
         if (isBatchTool(action.toolName) || entry.appAction !== undefined) {
             const slugs = batchCalls(action.arguments)?.map((call) => call.slug) ?? [action.toolName];
             if (batchOutcomes(result, slugs, 'succeeded').some((one) => one !== 'succeeded')) return undefined;

@@ -395,6 +395,8 @@ export function resultText(result: unknown, mail = false, max: number = RUN_ANSW
 
 /** A success longer than this is the answer itself, not a line saying it worked: the bot says it in its own words. */
 const DONE_LINE_MAX = 160;
+/** The most of a look-up's answer that goes on a card. */
+const ANSWER_LINE_MAX = 300;
 
 /**
  * Whether an App's text reads as something said to a person. An App writes its answers for the model, so one with data in
@@ -405,20 +407,32 @@ export function readsForPeople(text: string): boolean {
     return !looksLikeData(text) && !/[{}`]|<\/?[a-z][^<>]*>|[a-z0-9]_[a-z0-9]/i.test(words);
 }
 
+/** The tool's texts that read for people, each on one line. */
+function readableLines(result: unknown): string[] {
+    const items = Array.isArray(result) ? result : [result];
+    return items.flatMap((item) => {
+        const text = typeof item === 'string' ? item : isPlain(item) && item.type === 'text' && typeof item.text === 'string' ? item.text : undefined;
+        const line = text?.replace(/\s+/g, ' ').trim();
+        return line && readsForPeople(line) ? [line] : [];
+    });
+}
+
 /**
  * What the tool gave back, on one short line for the card: its first text that is short and reads for people, or nothing.
  * Anything else is never a line on the card: the bot says what came back in its own words (it is still told what came
  * back, see `resultText`).
  */
 export function resultLine(result: unknown): string | undefined {
-    const items = Array.isArray(result) ? result : [result];
-    for (const item of items) {
-        const text = typeof item === 'string' ? item : isPlain(item) && item.type === 'text' && typeof item.text === 'string' ? item.text : undefined;
-        const line = text?.replace(/\s+/g, ' ').trim();
-        if (!line || line.length > DONE_LINE_MAX || !readsForPeople(line)) continue;
-        return line;
-    }
-    return undefined;
+    return readableLines(result).find((line) => line.length <= DONE_LINE_MAX);
+}
+
+/**
+ * A look-up's answer for a card in a bubble, the one place the asker reads it (there the bot says only the title): the
+ * first text that reads for people, cut when it is long.
+ */
+export function answerLine(result: unknown): string | undefined {
+    const line = readableLines(result)[0];
+    return line === undefined ? undefined : clip(line, ANSWER_LINE_MAX);
 }
 
 /* --------------------------------------- taps --------------------------------------- */
