@@ -44,7 +44,7 @@ import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { RedisToolCallsSettingStore, type ToolCallsRedis } from './ToolCallsSettingStore';
 import { createComputerRunner, probeRelay, relayUrlFromEnv, runnerOrbitFor, type ComputerRunner } from './ComputerRunner';
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
-import { noLongerThan } from './noLongerThan';
+import { stopInOrder } from './stopInOrder';
 import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { linkOfStore } from '../services/ChatFiles';
@@ -471,9 +471,6 @@ if (isDevelopment) {
     console.log('[BotServer] AutoPilot disabled (production mode)');
 }
 
-/** How long shutdown waits for direct messages being answered. */
-const DM_SHUTDOWN_GRACE_MS = 8000;
-
 // Graceful shutdown handler
 async function shutdown(signal: string) {
     console.log(`[BotServer] Received ${signal}, shutting down gracefully...`);
@@ -492,27 +489,8 @@ async function shutdown(signal: string) {
         voiceLoadWatch?.stop();
         fileReadingWatch?.stop();
         
-        // Stop API server
-        // Direct messages already taken in get their answer first; new ones go back to Synapse for the next bot server.
-        // Waiting messages a drain took but hasn't started on go back in line (before the shared store closes), and the
-        // ones being answered get the same time. Kept under the container's stop grace, so nothing is killed mid-way.
-        // The Brick's chats being cleared wait in the same breath, never after it: no new Brick is started, and the one under way is asked for
-        // again by the next bot server if it does not finish. All three share the one grace, which stays under the container's stop time.
-        const waited = await noLongerThan(DM_SHUTDOWN_GRACE_MS + 1000, 'direct messages', Promise.all([
-            matrixRouter ? matrixRouter.settle(DM_SHUTDOWN_GRACE_MS) : true,
-            matrixBridge ? matrixBridge.stop(DM_SHUTDOWN_GRACE_MS) : true,
-            chatPurges?.stop(DM_SHUTDOWN_GRACE_MS),
-            // What is waiting now goes in the same time, so only the last lines are left for shutdown() below
-            botManager.saveMemoryBeforeStopping(),
-        ]));
-        const [settled, drained] = waited ?? [false, false];
-        if (!settled || !drained) {
-            console.warn('[BotServer] Some direct messages were still being answered at shutdown');
-        }
-        await botAPI?.stop();
-        
-        // Shutdown bot manager (disconnects all bots)
-        await botManager.shutdown();
+        // Then what takes time: direct messages, the API server, the Bricks and their memory
+        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, api: botAPI, bots: botManager });
         
         process.exit(0);
     } catch (error) {

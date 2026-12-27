@@ -263,7 +263,7 @@ describe('keeping what a Brick posted', () => {
     });
 
     /** A Brick whose memories were not read yet, posting; `read` is what the first read of them does. */
-    function unread(read: (persistent: PersistentMemory) => Promise<never[]>) {
+    function unread(read: (persistent: PersistentMemory) => Promise<unknown[]>) {
         const persistent = new PersistentMemory({ debounceInterval: 10 });
         const loadMemories = vi.fn(() => read(persistent));
         Object.assign(persistent.getMemoryStorage(), { saveMemory: async () => true, loadMemories });
