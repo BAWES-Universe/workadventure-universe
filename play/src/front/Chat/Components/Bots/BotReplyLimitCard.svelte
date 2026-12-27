@@ -1,16 +1,21 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import type { BotReplyLimit } from "../../Bots/BotReplyLimit";
     import { replyLimitCardKind, replyLimitTime } from "../../Bots/BotReplyLimit";
-    import { askedBotMakers } from "../../Bots/BotReplyLimitAsks";
+    import { askedBotMakers, askedForMoreReplies, switchedToOwnKey } from "../../Bots/BotReplyLimitAsks";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { sendLogin } from "../../Utils";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
-    import { openBotPage } from "../../../external-modules/bots/index";
-    import { IconBell, IconCheck, IconClock, IconEye, IconKey, IconLogin } from "@wa-icons";
+    import { canOpenOrbit, openOrbitPage } from "../../../external-modules/admin-api/index";
+    import { modalVisibilityStore } from "../../../Stores/ModalStore";
+    import UsedUpButtons from "./UsedUpButtons.svelte";
+    import { IconClock, IconEye, IconLogin } from "@wa-icons";
 
     /**
      * The fixed card a bot shows one person who reached a reply limit (#1159, mock approved 26 Oct 2026): when it
-     * answers again in their own clock, and the one way out that fits them. Only they see it; no AI wrote it.
+     * answers again in their own clock, and the way out that fits them. Only they see it; no AI wrote it.
+     * A signed-in person out of Universe AI replies (approved 27 Dec 2026) asks for more first. The Brick's maker can also
+     * use their own AI account: fixed steps, then a real test of the key, and the Brick moves to it only when they say so.
      */
     export let replyLimit: BotReplyLimit;
 
@@ -34,59 +39,212 @@
             else askFailed = true;
         });
     }
+
+    $: askedAt = $askedForMoreReplies.get(askKey);
+    /** What is being waited on, so a second tap or a second return does nothing. */
+    const busy = new Set<"more" | "test" | "switch">();
+    let askingMore = false;
+    let askMoreFailed = false;
+
+    /** An ask still open from before (the card drawn again): Orbit knows of it, though not here when it was made. */
+    let askedEarlier = false;
+    async function readAsked() {
+        try {
+            const usage = (await botApiService.getMyUsage()) as { chat?: { asked?: unknown } } | null;
+            askedEarlier = usage?.chat?.asked === true;
+        } catch {
+            // Unknown: the button stays, and asking again finds the open ask
+        }
+    }
+    if (replyLimit.limit === "universe-ai" && replyLimit.who !== "guest") void readAsked();
+
+    async function askForMore() {
+        if (busy.has("more") || askedAt || askedEarlier) return;
+        busy.add("more");
+        askingMore = true;
+        askMoreFailed = false;
+        const key = askKey;
+        try {
+            const answer = (await botApiService.askForMoreUsage("replies")) as { askedAt?: unknown };
+            askedForMoreReplies.add(
+                key,
+                typeof answer?.askedAt === "string" ? answer.askedAt : new Date().toISOString()
+            );
+        } catch {
+            askMoreFailed = true;
+        } finally {
+            busy.delete("more");
+            askingMore = busy.has("more");
+        }
+    }
+
+    /** "steps" and "works" are the two cards after "Use my own AI account". */
+    let view: "limit" | "steps" | "works" = "limit";
+    $: switched = $switchedToOwnKey.get(askKey);
+    let ownKey: { id: string; name: string } | undefined;
+    /** The keys there were before AI keys was opened, while we wait for the person to come back from it. */
+    let keysBefore: Set<string> | undefined;
+    let switching = false;
+    let switchFailed = false;
+
+    async function openAiKeys() {
+        openOrbitPage("/admin/you/ai-keys");
+        keysBefore = new Set((await botApiService.getMyAiKeys())?.map((key) => key.id) ?? []);
+    }
+
+    /** Back from AI keys: the key just added (or else the newest they have) is asked for a real answer. */
+    async function testKey() {
+        const before = keysBefore;
+        if (!before || busy.has("test") || view !== "steps") return;
+        busy.add("test");
+        try {
+            const keys = await botApiService.getMyAiKeys();
+            const key = keys?.find((one) => !before.has(one.id)) ?? keys?.[keys.length - 1];
+            if (key && (await botApiService.checkMyAiKey(key.id)) && view === "steps") {
+                ownKey = key;
+                view = "works";
+            }
+        } catch {
+            // Orbit could not be asked: the steps stay, and coming back again asks again
+        } finally {
+            busy.delete("test");
+        }
+    }
+
+    let orbitOpen = false;
+    const unsubscribeOrbit = modalVisibilityStore.subscribe((visible) => {
+        if (orbitOpen && !visible) void testKey();
+        orbitOpen = visible;
+    });
+    onDestroy(unsubscribeOrbit);
+
+    async function goOn() {
+        if (!ownKey || busy.has("switch")) return;
+        busy.add("switch");
+        switching = true;
+        switchFailed = false;
+        const key = askKey;
+        try {
+            await botApiService.updateBot(replyLimit.botId, { aiProviderRef: ownKey.id });
+            switchedToOwnKey.add(key, ownKey.name);
+        } catch {
+            switchFailed = true;
+        } finally {
+            busy.delete("switch");
+            switching = busy.has("switch");
+        }
+    }
+
+    $: second =
+        kind === "member"
+            ? {
+                  label: asked ? $LL.chat.replyLimit.asked() : $LL.chat.replyLimit.askMaker({ name }),
+                  onPress: (): void => void askMaker(),
+                  testId: "botReplyLimitAsk",
+                  done: asked,
+              }
+            : canOpenOrbit()
+            ? {
+                  label: $LL.chat.usedUp.ownAccount(),
+                  onPress: (): void => {
+                      view = "steps";
+                  },
+                  testId: "botReplyLimitKey",
+              }
+            : undefined;
 </script>
 
+<svelte:window on:focus={() => void testKey()} />
+
 <div class="reply-limit mx-3 mb-3 flex flex-col" data-testid="botReplyLimitCard">
-    <div class="flex items-start gap-2.5">
-        <IconClock class="reply-limit-icon" />
-        <div class="flex min-w-0 flex-col gap-0.5">
-            <b class="reply-limit-title" dir="auto">
-                {#if kind === "member" || kind === "maker"}
-                    {$LL.chat.replyLimit.titleUniverseAi()}
-                {:else if kind === "guest"}
-                    {$LL.chat.replyLimit.titleGuest()}
-                {:else}
-                    {$LL.chat.replyLimit.titleBot({ name })}
-                {/if}
-            </b>
+    {#if switched !== undefined || view === "works"}
+        <div class="flex min-w-0 flex-col gap-0.5" data-testid="botReplyLimitKeyWorks">
+            <b class="reply-limit-title" dir="auto">{$LL.chat.replyLimit.worksTitle()}</b>
             <p class="reply-limit-line m-0" dir="auto">
-                {#if kind === "member"}
-                    {$LL.chat.replyLimit.lineMember({ name, time })}
-                {:else if kind === "maker"}
-                    {$LL.chat.replyLimit.lineMaker({ name, time })}
-                {:else if kind === "guest"}
-                    {$LL.chat.replyLimit.lineGuest({ time })}
-                {:else}
-                    {$LL.chat.replyLimit.lineBot({ name, time })}
-                {/if}
+                {$LL.chat.replyLimit.worksLine({ account: switched ?? ownKey?.name ?? "" })}
             </p>
         </div>
-    </div>
-    {#if kind === "member"}
-        <button
-            class="reply-limit-cta"
-            class:done={asked}
-            disabled={asking || asked}
-            on:click={askMaker}
-            data-testid="botReplyLimitAsk"
-        >
-            {#if asked}
-                <IconCheck />{$LL.chat.replyLimit.asked()}
-            {:else}
-                <IconBell />{$LL.chat.replyLimit.askMaker({ name })}
+        {#if switched === undefined}
+            <button class="reply-limit-cta" disabled={switching} on:click={goOn} data-testid="botReplyLimitGoOn">
+                {$LL.chat.replyLimit.goOn()}
+            </button>
+            <button class="reply-limit-plain" on:click={() => (view = "limit")} data-testid="botReplyLimitNotNow">
+                {$LL.chat.replyLimit.notNow()}
+            </button>
+            {#if switchFailed}
+                <span class="reply-limit-hint" role="status">{$LL.chat.replyLimit.switchFailed()}</span>
             {/if}
-        </button>
-        {#if askFailed}
-            <span class="reply-limit-hint" role="status">{$LL.chat.replyLimit.askFailed()}</span>
         {/if}
-    {:else if kind === "guest"}
-        <button class="reply-limit-cta" on:click={sendLogin} data-testid="botReplyLimitSignIn">
-            <IconLogin />{$LL.chat.replyLimit.signIn()}
+    {:else if view === "steps"}
+        <div class="flex min-w-0 flex-col gap-1" data-testid="botReplyLimitSteps">
+            <b class="reply-limit-title" dir="auto">{$LL.chat.replyLimit.stepsTitle()}</b>
+            <p class="reply-limit-line m-0" dir="auto">{$LL.chat.replyLimit.stepsWho()}</p>
+            <ol class="reply-limit-line reply-limit-steps m-0" dir="auto">
+                <li>{$LL.chat.replyLimit.stepAccount()}</li>
+                <li>{$LL.chat.replyLimit.stepKey()}</li>
+                <li>{$LL.chat.replyLimit.stepPaste()}</li>
+            </ol>
+            <p class="reply-limit-line m-0" dir="auto">{$LL.chat.replyLimit.notASubscription()}</p>
+        </div>
+        <button class="reply-limit-cta" on:click={openAiKeys} data-testid="botReplyLimitOpenKeys">
+            {$LL.chat.replyLimit.openAiKeys()}
         </button>
-    {:else if kind === "maker"}
-        <button class="reply-limit-cta" on:click={() => openBotPage(replyLimit.botId)} data-testid="botReplyLimitKey">
-            <IconKey />{$LL.chat.replyLimit.useMyKey()}
+        <button
+            class="reply-limit-plain"
+            disabled={askingMore}
+            on:click={() => {
+                view = "limit";
+                void askForMore();
+            }}
+            data-testid="botReplyLimitAskInstead"
+        >
+            {$LL.chat.replyLimit.askForMoreInstead()}
         </button>
+    {:else}
+        <div class="flex items-start gap-2.5">
+            <IconClock class="reply-limit-icon" />
+            <div class="flex min-w-0 flex-col gap-0.5">
+                <b class="reply-limit-title" dir="auto">
+                    {#if kind === "member" || kind === "maker"}
+                        {$LL.chat.replyLimit.titleUniverseAi()}
+                    {:else if kind === "guest"}
+                        {$LL.chat.replyLimit.titleGuest()}
+                    {:else}
+                        {$LL.chat.replyLimit.titleBot({ name })}
+                    {/if}
+                </b>
+                <p class="reply-limit-line m-0" dir="auto">
+                    {#if kind === "member" || kind === "maker"}
+                        {#if replyLimit.noTime}
+                            {askedAt || askedEarlier ? "" : $LL.chat.replyLimit.needMore()}
+                        {:else if askedAt || askedEarlier}
+                            {$LL.chat.replyLimit.backAtAsked({ time })}
+                        {:else}
+                            {$LL.chat.replyLimit.backAt({ time })}
+                        {/if}
+                    {:else if kind === "guest"}
+                        {$LL.chat.replyLimit.lineGuest({ time })}
+                    {:else}
+                        {$LL.chat.replyLimit.lineBot({ name, time })}
+                    {/if}
+                </p>
+            </div>
+        </div>
+        {#if kind === "member" || kind === "maker"}
+            <UsedUpButtons
+                {askedAt}
+                {askedEarlier}
+                asking={askingMore}
+                failed={askMoreFailed}
+                onAsk={() => void askForMore()}
+                {second}
+                secondFailed={askFailed ? $LL.chat.replyLimit.askFailed() : undefined}
+            />
+        {:else if kind === "guest"}
+            <button class="reply-limit-cta" on:click={sendLogin} data-testid="botReplyLimitSignIn">
+                <IconLogin />{$LL.chat.replyLimit.signIn()}
+            </button>
+        {/if}
     {/if}
     <span class="reply-limit-who"><IconEye />{$LL.chat.replyLimit.onlyYou()}</span>
 </div>
@@ -141,10 +299,21 @@
     .reply-limit-cta:disabled {
         cursor: default;
     }
-    .reply-limit-cta.done {
-        background: rgba(167, 139, 250, 0.18);
-        box-shadow: none;
-        color: rgba(255, 255, 255, 0.85);
+    .reply-limit-plain {
+        width: 100%;
+        min-height: 44px;
+        padding: 0 16px;
+        border: 0;
+        border-radius: 999px;
+        font-size: 14px;
+        font-weight: 700;
+        color: #fff;
+        background: rgba(255, 255, 255, 0.08);
+        cursor: pointer;
+    }
+    .reply-limit-steps {
+        padding-inline-start: 18px;
+        list-style: decimal;
     }
     .reply-limit-hint {
         font-size: 12px;
