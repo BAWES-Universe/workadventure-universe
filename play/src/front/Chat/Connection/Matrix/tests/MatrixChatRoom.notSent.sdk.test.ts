@@ -85,7 +85,8 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
 
 const refuseWords = (words: string) => (content: Record<string, unknown>) => content.body === words ? "refuse" : "take";
 
-const chats: MatrixChatRoom[] = [];
+/** How to close each page a test opened. */
+const pages: (() => void)[] = [];
 
 interface Page {
     encrypted?: boolean;
@@ -100,17 +101,21 @@ interface Page {
 /** A page: a new client and room, as after a load. `prepare` runs before the SDK reads back what it had saved. */
 function open(options: Page = {}) {
     const user = options.user ?? USER_ID;
+    let closed = false;
     const client = createClient({
         baseUrl: "https://hs.test",
         userId: user,
         store: options.browserStore ? new IndexedDBStore({ indexedDB: {} as IDBFactory, localStorage }) : undefined,
         accessToken: "token",
-        fetchFn: fakeFetch as unknown as typeof fetch,
+        // The SDK of a closed page may still try: that is neither asked nor answered
+        fetchFn: ((...asked: Parameters<typeof fakeFetch>) =>
+            closed ? new Promise<Response>(() => {}) : fakeFetch(...asked)) as unknown as typeof fetch,
     });
     options.prepare?.(client);
     client.uploadContent = (file) => Promise.resolve({ content_uri: `mxc://hs.test/${(file as File).name}` });
     if (options.encrypted) {
         const crypto = {
+            stop: () => {},
             isEncryptionEnabledInRoom: () => Promise.resolve(true),
             encryptEvent: (event: MatrixEvent) => {
                 event.makeEncrypted(EventType.RoomMessageEncrypted, { ciphertext: "sealed" }, "key", "key");
@@ -140,8 +145,14 @@ function open(options: Page = {}) {
     client.store.storeRoom(room);
     client.emit(ClientEvent.Room, room);
     const chat = new MatrixChatRoom(room, vi.fn() as never);
-    chats.push(chat);
-    return { client, room, chat };
+    const close = () => {
+        if (closed) return;
+        closed = true;
+        client.stopClient();
+        chat.destroy();
+    };
+    pages.push(close);
+    return { client, room, chat, close };
 }
 
 const rows = (chat: MatrixChatRoom) => get(chat.notSentMessages);
@@ -174,6 +185,24 @@ const onDevice = () =>
         .map((key) => `${key} ${localStorage.getItem(key)}`)
         .join();
 
+const SPARE = "universe-chat-not-sent-spare";
+/** The keys of what the device keeps of the messages. */
+const keptKeys = () => Object.keys(localStorage).filter((key) => key !== SPARE);
+
+/** Leaves no room at all on the device: the browser's own limit does the rest. Returns how to give it back. */
+function fillDevice() {
+    for (let size = 4_194_304, n = 0; size >= 1; size /= 2) {
+        try {
+            for (;;) localStorage.setItem(`fill${String(n++).padStart(4, "0")}`, "x".repeat(size));
+        } catch {
+            // Smaller, then
+        }
+    }
+    return () => {
+        for (const key of Object.keys(localStorage)) if (key.startsWith("fill")) localStorage.removeItem(key);
+    };
+}
+
 /** Lets the sends under way (and what follows them) finish. */
 const settle = () =>
     new Promise<void>((resolve) => {
@@ -192,7 +221,7 @@ describe("a message the chat server does not take", () => {
         vi.spyOn(console, "warn").mockImplementation(() => {});
     });
     afterEach(() => {
-        chats.splice(0).forEach((chat) => chat.destroy());
+        pages.splice(0).forEach((close) => close());
     });
 
     it.each(["refuse", "offline"] as const)(
@@ -437,7 +466,7 @@ describe("a message the chat server does not take", () => {
 
         it("leaves the other tab as soon as one deletes it", async () => {
             const { one, two } = await inTwoTabs();
-            const [key] = Object.keys(localStorage);
+            const [key] = keptKeys();
             rows(one.chat)[0].unsent!.discard();
             window.dispatchEvent(new StorageEvent("storage", { key }));
             expect(rows(two.chat)).toEqual([]);
@@ -470,17 +499,53 @@ describe("a message the chat server does not take", () => {
             expect(await afterReload()).toEqual([]);
         });
 
-        it("leaves nothing on the device once deleted, and a tab left open since does not bring it back", async () => {
+        it("leaves none of its words on the device once deleted, and a tab left open since does not bring it back", async () => {
             const { one, two } = await inTwoTabs();
             const row = rows(two.chat)[0];
             rows(one.chat)[0].unsent!.discard();
-            expect(Object.keys(localStorage)).toHaveLength(0);
+            const [said, ...more] = keptKeys();
+            expect(more).toEqual([]);
+            expect(localStorage.getItem(said)).toMatch(/^\d+$/);
             vi.spyOn(Date, "now").mockReturnValue(Date.now() + 30 * 24 * 60 * 60 * 1000);
             row.unsent!.retry();
             await settle();
             vi.mocked(Date.now).mockRestore();
             expect(requests).toHaveLength(1);
             expect(await afterReload()).toEqual([]);
+        });
+
+        it("remembers a deletion for a month, and longer while the SDK could still read the message back", async () => {
+            const { one } = await inTwoTabs();
+            rows(one.chat)[0].unsent!.discard();
+            const [said] = keptKeys();
+            const txnId = requests[0].txnId;
+            const now = Date.now();
+            const clock = vi.spyOn(Date, "now");
+            const daysLater = async (days: number) => {
+                clock.mockReturnValue(now + days * 24 * 60 * 60 * 1000);
+                expect(await afterReload()).toEqual([]);
+                return localStorage.getItem(said) !== null;
+            };
+            expect(await daysLater(29)).toBe(true);
+            localStorage.setItem(`mx_pending_events_${ROOM_ID}`, JSON.stringify([{ txn_id: txnId }]));
+            expect(await daysLater(31)).toBe(true);
+            localStorage.removeItem(`mx_pending_events_${ROOM_ID}`);
+            // One that a tab wrote before it heard, found only now
+            localStorage.setItem(
+                said.replace("-over:", ":"),
+                JSON.stringify({
+                    type: "m.room.message",
+                    content: { msgtype: "m.text", body: "hello" },
+                    sender: USER_ID,
+                    room_id: ROOM_ID,
+                    event_id: `~${ROOM_ID}:${txnId}`,
+                    origin_server_ts: now,
+                    txn_id: txnId,
+                })
+            );
+            expect(await daysLater(31)).toBe(false);
+            expect(keptKeys()).toEqual([]);
+            clock.mockRestore();
         });
 
         it("is not written again when it is refused again, so nothing can undo a deletion in the other", async () => {
@@ -586,7 +651,7 @@ describe("a message the chat server does not take", () => {
 
     describe("deleted in one tab while the one it was sent in is still trying", () => {
         /** Sent in one tab while the server is in trouble; the second finds the SDK's copy, sends it too and is refused. */
-        async function deleteInSecond() {
+        async function deleteInSecond(beforeDelete?: () => void) {
             answer = () => "trouble";
             const sender = open({ browserStore: true });
             sender.chat.sendMessage("hello");
@@ -596,10 +661,11 @@ describe("a message the chat server does not take", () => {
             await settle();
             expect(words(second.chat)).toEqual(["hello"]);
             const [key] = Object.keys(localStorage).filter((kept) => kept.startsWith("universe-chat-not-sent:"));
+            beforeDelete?.();
             rows(second.chat)[0].unsent!.discard();
             /** The browser tells the other tab. */
             const tell = () => window.dispatchEvent(new StorageEvent("storage", { key, newValue: null }));
-            return { sender, tell };
+            return { sender, second, tell };
         }
         /** The SDK's own next try in the first tab, refused. */
         async function nextTry() {
@@ -624,6 +690,83 @@ describe("a message the chat server does not take", () => {
             expect(onDevice()).not.toContain("hello");
         }, 15_000);
 
+        it.each(["kept as not sent", "still in the SDK's own copy"])(
+            "stays deleted when the first tab closes before it heard of it, with the message %s",
+            async (left) => {
+                const { sender } = await deleteInSecond();
+                const pending = `mx_pending_events_${ROOM_ID}`;
+                // A tab sees what another one writes a little later: until then it does not find the deletion
+                const spy = vi
+                    .spyOn(Storage.prototype, "getItem")
+                    .mockImplementation((key) =>
+                        key.startsWith("universe-chat-not-sent-over:")
+                            ? null
+                            : (localStorage as unknown as Record<string, string | undefined>)[key] ?? null
+                    );
+                if (left === "kept as not sent") await nextTry();
+                else sender.room["savePendingEvents"]();
+                expect(onDevice()).toContain("hello");
+                spy.mockRestore();
+                sender.close();
+                expect(localStorage.getItem(pending) !== null).toBe(left !== "kept as not sent");
+                requests = [];
+                const third = open({ browserStore: true });
+                await settle();
+                expect(rows(third.chat)).toEqual([]);
+                expect(requests).toEqual([]);
+                expect(onDevice()).not.toContain("hello");
+            },
+            15_000
+        );
+
+        /** What a page opened after all the others were closed shows. */
+        async function inThird(...opened: ReturnType<typeof open>[]) {
+            for (const page of opened) page.close();
+            requests = [];
+            const third = open({ browserStore: true });
+            await settle();
+            expect(requests).toEqual([]);
+            return words(third.chat);
+        }
+
+        it("stays deleted when the storage was full at that moment", async () => {
+            let makeRoom = () => {};
+            const { sender, second } = await deleteInSecond(() => {
+                // Not even the kept message is there to make room
+                for (const key of keptKeys()) localStorage.removeItem(key);
+                makeRoom = fillDevice();
+                expect(localStorage.getItem(SPARE)).not.toBeNull();
+            });
+            second.close();
+            makeRoom();
+            await nextTry();
+            expect(await inThird(sender)).toEqual([]);
+        }, 15_000);
+
+        it("stays deleted when there was no room even for that, as long as its tab is there once there is some", async () => {
+            let makeRoom = () => {};
+            const { sender, second } = await deleteInSecond(() => {
+                for (const key of Object.keys(localStorage)) localStorage.removeItem(key);
+                makeRoom = fillDevice();
+            });
+            expect(keptKeys().filter((key) => !key.startsWith("fill"))).toEqual([]);
+            makeRoom();
+            window.dispatchEvent(new StorageEvent("storage", { key: "fill0000", newValue: null }));
+            expect(keptKeys()).toEqual([expect.stringContaining("universe-chat-not-sent-over:")]);
+            await nextTry();
+            expect(await inThird(sender, second)).toEqual([]);
+        }, 15_000);
+
+        it("stays deleted when a tab on an earlier version deleted it, which only takes it away", async () => {
+            const { sender, second, tell } = await deleteInSecond();
+            for (const key of keptKeys()) if (key.includes("-over:")) localStorage.removeItem(key);
+            expect(onDevice()).not.toContain("not-sent-over");
+            tell();
+            await nextTry();
+            expect(rows(sender.chat)).toEqual([]);
+            expect(await inThird(sender, second)).toEqual([]);
+        }, 15_000);
+
         it("is not saved again with the next message, so a reload neither shows nor sends it", async () => {
             const { sender, tell } = await deleteInSecond();
             tell();
@@ -632,8 +775,7 @@ describe("a message the chat server does not take", () => {
             await settle();
             expect(onDevice()).toContain("next");
             expect(onDevice()).not.toContain("hello");
-            sender.client.stopClient();
-            sender.chat.destroy();
+            sender.close();
             requests = [];
             answer = () => "refuse";
             const after = open({ browserStore: true });
@@ -728,7 +870,7 @@ describe("a message the chat server does not take", () => {
             client.store.storeRoom(room);
             client.emit(ClientEvent.Room, room);
             const chat = new MatrixChatRoom(room, vi.fn() as never);
-            chats.push(chat);
+            pages.push(() => chat.destroy());
             chat.sendMessage("late");
             await settle();
             expect(words(chat)).toEqual(["late"]);
