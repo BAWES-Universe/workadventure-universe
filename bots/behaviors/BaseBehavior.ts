@@ -374,6 +374,14 @@ export abstract class BaseBehavior {
     }
 
     /**
+     * The same, for work that has to be taken in hand before its first wait (a greeting, a goodbye, an arrival): what it
+     * records once the connection has ended goes into the memory it began with. Runs it as it is where there is none.
+     */
+    protected heldTurn(playerId: number): <T>(work: () => T) => T {
+        return this.turnOf(playerId) ?? (<T>(work: () => T) => work());
+    }
+
+    /**
      * Where what a reply says about a person is recorded: the memory its turn began with. The connection may have ended
      * while the reply was made, and the behaviour's own is a new, empty one from then on.
      */

@@ -1,4 +1,4 @@
-import { inspect } from "util";
+import { format, inspect } from "util";
 import { describe, expect, it } from "vitest";
 import * as Sentry from "@sentry/node";
 import { installEmailRedaction, withoutEmails, withoutEmailsDeep } from "../server/redactEmails";
@@ -172,5 +172,33 @@ describe("what the bot server writes down", () => {
         expect(sent.length).toBeGreaterThan(0);
         expect(request.headers.Authorization).toBe("BARESECRET");
         for (const secret of ["BARESECRET", "QUERYSECRET", "URLSECRET"]) expect(sent.join()).not.toContain(secret);
+    });
+
+    it("runs no getter to copy an object or an error, and leaves out what cannot be read", () => {
+        const lines: unknown[][] = [];
+        const write = (...args: unknown[]) => lines.push(args);
+        const fake = { log: write, info: write, warn: write, error: write, debug: write } as unknown as Console;
+        installEmailRedaction(fake);
+        const throwing = { enumerable: true, get: (): never => { throw new Error("no"); } };
+        const failed = Object.defineProperty(new Error("no user sam@example.com"), "config", throwing);
+        expect(() => fake.log(failed)).not.toThrow();
+        const copy = lines[0][0] as Error & { config: unknown };
+        expect([copy.message, copy.config]).toEqual(["no user [email]", "[Getter]"]);
+        const nested = Object.defineProperty({ who: "sam@example.com" }, "lazy", throwing);
+        expect(withoutEmailsDeep({ nested })).toEqual({ nested: { who: "[email]", lazy: "[Getter]" } });
+        const unreadable = Object.defineProperty(new Error("sam@example.com"), "cause", throwing);
+        expect((withoutEmails(unreadable) as Error & { cause: unknown }).cause).toBe("[unreadable]");
+    });
+
+    it("never reads a format mark out of a first value it had to clean", () => {
+        const lines: string[] = [];
+        const write = (...args: unknown[]) => lines.push(format(...args));
+        const fake = { log: write, info: write, warn: write, error: write, debug: write } as unknown as Console;
+        installEmailRedaction(fake);
+        fake.log({ note: "sam@example.com %j" }, { count: 7 });
+        expect(lines[0]).toContain("%j");
+        expect(lines[0]).toContain("{ count: 7 }");
+        fake.log({ note: "x@example.com %j" }, { a: { b: { c: { mail: "sam@example.com" } } } });
+        expect(lines[1]).not.toContain("@");
     });
 });
