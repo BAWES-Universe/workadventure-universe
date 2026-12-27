@@ -10,6 +10,8 @@ import { MapDataService } from './MapDataService';
 import type { BotConfiguration } from './AdminApiService';
 import { ConversationMemory } from '../memory/ConversationMemory';
 import { PersistentMemory } from '../memory/PersistentMemory';
+import type { MemoryForgetHandler } from '../memory/ForgetNotice';
+import { HeldSaves, type HeldSavesRedis } from '../memory/HeldSaves';
 import { RedisForgetQueue } from '../memory/ForgetQueue';
 import { MemoryStorage } from '../memory/MemoryStorage';
 import { ResponseProcessor } from '../ai/ResponseProcessor';
@@ -143,6 +145,9 @@ export interface VisitSince {
     clientId: string;
 }
 
+/** How long shutdown waits for memory to reach Orbit: saves usually take well under a second. */
+const SHUTDOWN_SAVE_GRACE_MS = 5000;
+
 /** What a visit sync answers: the Brick now on the map, or why none was put there. */
 export interface VisitSyncAnswer {
     botId: string | null;
@@ -232,10 +237,14 @@ export class BotManager {
             this.conversationMemory = persistentMemory;
             // Orbit tells the bot server who a manager asked a private bot to forget (#435)
             // Files still being kept for them are dropped too (#1508); Orbit already removed what it had
-            this.adminApiService.setForgetHandler?.((botId, notice) => {
+            // A memory save and read bring the same notice as the check does, each Forget once: all go to the same place
+            const forgetPeople: MemoryForgetHandler = (botId, notice) => {
                 chatFileKeeper.forget(botId, notice);
                 persistentMemory.forget(botId, notice);
-            });
+            };
+            this.adminApiService.setForgetHandler?.(forgetPeople);
+            persistentMemory.getMemoryStorage?.()?.setForgetHandler?.(forgetPeople);
+            this.adminApiService.setForgetsHeard?.(persistentMemory.forgetsHeard);
             // Things a person forgot one at a time, in their list in Orbit or in the chat (#2003)
             this.adminApiService.setItemForgetHandler?.((botId, items) => persistentMemory.forgetItems(botId, items));
             
@@ -348,6 +357,7 @@ export class BotManager {
                     () => this.botRegistry.forgetQueueClient(),
                     () => this.botRegistry.forgetQueueInUse()
                 ));
+        await this.takeUnsentMemory();
         
         // Register this server with capacity
         const capacity = parseInt(process.env.BOT_SERVER_CAPACITY || '100', 10);
@@ -1946,6 +1956,35 @@ export class BotManager {
         }
     }
 
+    /** Where memory Orbit has not taken waits between two bot servers. */
+    private readonly heldSaves = new HeldSaves(() => this.botRegistry.forgetQueueClient() as unknown as HeldSavesRedis | null);
+
+    private async takeUnsentMemory(): Promise<void> {
+        if (!(this.conversationMemory instanceof PersistentMemory)) return;
+        try {
+            await this.conversationMemory.takeFromLastServer(this.heldSaves);
+        } catch (error) {
+            console.warn(`[BotManager] Could not fetch the memory the last bot server left: ${error instanceof Error ? error.message : 'unknown error'}`);
+        }
+    }
+
+    /** Waiting and in-flight saves of memory, within what is left of the container's stop time. */
+    async saveMemoryBeforeStopping(): Promise<void> {
+        if (!(this.conversationMemory instanceof PersistentMemory)) return;
+        let limit: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<boolean>((resolve) => {
+            limit = setTimeout(() => resolve(false), SHUTDOWN_SAVE_GRACE_MS);
+        });
+        const saved = await Promise.race([this.conversationMemory.flushAllPendingSaves().then(() => true), late]);
+        clearTimeout(limit);
+        if (!saved) console.warn('[BotManager] Some memory was still being saved at shutdown');
+        try {
+            await this.conversationMemory.keepForNextServer(this.heldSaves);
+        } catch (error) {
+            console.error(`[BotManager] Memory Orbit has not taken is lost with this process: ${error instanceof Error ? error.message : 'unknown error'}`);
+        }
+    }
+
     /**
      * Shutdown all bots gracefully
      */
@@ -1965,7 +2004,12 @@ export class BotManager {
         }
         this.calls.clear();
         const shutdownPromises = Array.from(this.bots.keys()).map(botId => this.despawnBot(botId));
-        await Promise.all(shutdownPromises);
+        try {
+            await Promise.all(shutdownPromises);
+        } finally {
+            // Before the shared store closes and the process ends: what people said last may not be in Orbit yet
+            await this.saveMemoryBeforeStopping();
+        }
 
         // Clear room tracking
         this.roomsWithBots.clear();
