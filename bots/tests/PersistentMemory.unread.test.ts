@@ -158,6 +158,28 @@ describe('PersistentMemory: saved memories that could not be read', () => {
         expect(last.emotions.botEmotion.familiarity).toBeCloseTo(81.09, 1);
     });
 
+    it('lets an old wound heal across the changes replayed on it, as it does when they are made one after another', async () => {
+        const hurt = () => {
+            const one = before();
+            one.emotions.wounds = [{ type: 'insult', severity: 4, timestamp: Date.now() - 36_000_000, trigger: 'x', healed: 15.6 }];
+            return one;
+        };
+        const kind = { personSentiment: 60, isInsult: false, insultSeverity: 0, context: 'sincere' };
+        vi.mocked(memory.getMemoryStorage().loadMemories).mockImplementation(async () => {
+            if (away) throw new Error('Orbit is away');
+            return [hurt()];
+        });
+        annaSays('hi');
+        memory.updateEmotionsFromAI(BOT, NUMBER, kind);
+        memory.updateEmotionsFromAI(BOT, NUMBER, kind);
+        away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+
+        // Healed enough by the second change for trust to come back
+        expect(saved.at(-1)!.emotions.botEmotion.trust).toBeGreaterThan(60);
+        expect(saved.at(-1)!.emotions.wounds).toHaveLength(1);
+    });
+
     it('keeps a fall that could not show on a bot that knew nothing yet', async () => {
         annaSays('hi');
         memory.updateEmotionsFromAI(BOT, NUMBER, { personSentiment: -80, isInsult: true, insultSeverity: 3, context: 'angry' });

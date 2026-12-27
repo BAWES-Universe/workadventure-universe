@@ -1151,8 +1151,10 @@ export class ConversationMemory {
             botEmotion: { ...from.emotions.botEmotion },
             personEmotion: { ...from.emotions.personEmotion },
         };
+        // Once: a wound heals a little each time it is weighed, and keeps what it healed for the next change
+        const theirs = from.emotions.wounds.map((wound) => ({ ...wound }));
         for (const change of changes) {
-            emotions.wounds = [...from.emotions.wounds, ...change.wounds].map((wound) => ({ ...wound }));
+            emotions.wounds = [...theirs, ...change.wounds.map((wound) => ({ ...wound }))];
             const then = { ...from, emotions, relationship: { ...from.relationship, totalMessages: from.relationship.totalMessages + change.messages } };
             if (change.ai) this.feel(then, change.ai, this.getWoundModifier(then));
             if (change.botEmotion) emotions.botEmotion = { ...emotions.botEmotion, ...change.botEmotion };

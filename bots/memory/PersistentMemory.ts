@@ -9,7 +9,7 @@
  */
 
 import { withoutFileNotes } from '../services/ChatFiles';
-import { ConversationMemory, MAX_DISLIKES, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo, type FeltChange } from './ConversationMemory';
+import { ConversationMemory, MAX_DISLIKES, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type EmotionalWound, type PendingMedia, type PersonalInfo, type FeltChange } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
 import type { HeldClaim, HeldSave, HeldSaves } from './HeldSaves';
@@ -2250,7 +2250,12 @@ export class PersistentMemory extends ConversationMemory {
             importantEvents: [...new Map(events.map((event) => [JSON.stringify(event), { ...event }])).values()],
         };
         // Feelings built over time stand; what changed them since is felt again on top of them, and any new wound is added
-        const wounds = [...saved.emotions.wounds, ...memory.emotions.wounds];
+        const wounds = new Map<string, EmotionalWound>();
+        for (const wound of [...saved.emotions.wounds, ...memory.emotions.wounds]) {
+            // One wound in two copies has healed by different amounts in them: it is kept once, as healed as either has it
+            const same = JSON.stringify([wound.timestamp, wound.type, wound.severity, wound.trigger]);
+            if (wound.healed >= (wounds.get(same)?.healed ?? wound.healed)) wounds.set(same, { ...wound });
+        }
         const felt = memory.feltUnread ?? [];
         delete memory.feltUnread;
         const oursStands = !blank && memory.emotions.lastEmotionUpdate >= saved.emotions.lastEmotionUpdate;
@@ -2260,13 +2265,31 @@ export class PersistentMemory extends ConversationMemory {
             botEmotion,
             personEmotion,
             ...(felt.length > 0 ? { lastEmotionUpdate: memory.emotions.lastEmotionUpdate } : {}),
-            wounds: [...new Map(wounds.map((wound) => [JSON.stringify(wound), { ...wound }])).values()],
+            wounds: [...wounds.values()],
         };
         memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, saved.conversationHistory ?? [], max);
-        if (!memory.pendingMedia?.length) memory.pendingMedia = (saved.pendingMedia ?? []).map((item) => ({ ...item }));
+        memory.pendingMedia = PersistentMemory.mergePending(memory.pendingMedia ?? [], saved.pendingMedia ?? [], memory.maxPendingMedia || 5);
         memory.playerName = memory.playerName || saved.playerName;
         memory.userId = memory.userId || saved.userId;
         memory.createdAt = Math.min(memory.createdAt, saved.createdAt);
+    }
+
+    /**
+     * The files two copies have waiting, as one list: each once (one link, for the same kind of reader: them alone, or
+     * whoever is there), with the most tries either copy made. What is held stays; the other's are added while there is room.
+     */
+    private static mergePending(held: PendingMedia[], other: PendingMedia[], max: number): PendingMedia[] {
+        const merged = [...held];
+        for (const item of other) {
+            const links = [item.url, item.originalUrl].filter(Boolean);
+            const kept = merged.find((one) => (one.audience === undefined) === (item.audience === undefined) && (links.includes(one.url) || (!!one.originalUrl && links.includes(one.originalUrl))));
+            if (kept) {
+                kept.retryCount = Math.max(kept.retryCount, item.retryCount);
+                if (item.lastRetryAt) kept.lastRetryAt = Math.max(kept.lastRetryAt ?? 0, item.lastRetryAt);
+                kept.originalUrl ??= item.originalUrl;
+            } else if (merged.length < max) merged.push({ ...item });
+        }
+        return merged;
     }
 
     private startWaiting(botId: string): void {

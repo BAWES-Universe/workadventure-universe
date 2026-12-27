@@ -106,6 +106,32 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(hash.size).toBe(0);
     });
 
+    it('keeps the waiting files of both when two stopped servers each left one, and each file once', async () => {
+        const { hash, client, saves } = store();
+        const file = (url: string, retryCount = 0) => ({ url, mediaType: 'file' as const, mimeType: 'application/pdf', createdAt: 1, retryCount });
+        for (const [server_, files] of [
+            [server({ away: true }), [file('https://files.example/a.pdf'), file('https://files.example/both.pdf', 2)]],
+            [server({ away: true }), [file('https://files.example/b.pdf'), file('https://files.example/both.pdf')]],
+        ] as const) {
+            await annaSays(server_, 'send me both');
+            server_.getMemory(BOT, NUMBER)!.pendingMedia = [...files];
+            await stop(server_, new HeldSaves(() => client));
+        }
+        expect(hash.size).toBe(2);
+        taken = [];
+
+        const next = server({ away: false, holds: () => [] });
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(31_000);
+
+        const waiting = taken.at(-1)!.pendingMedia;
+        expect(waiting.map((one) => [one.url, one.retryCount]).sort()).toEqual([
+            ['https://files.example/a.pdf', 0],
+            ['https://files.example/b.pdf', 0],
+            ['https://files.example/both.pdf', 2],
+        ]);
+    });
+
     it('leaves nothing of the turn being answered in what it keeps, and everything kept of the person', async () => {
         const { hash, saves } = store();
         const first = server({ away: true });
