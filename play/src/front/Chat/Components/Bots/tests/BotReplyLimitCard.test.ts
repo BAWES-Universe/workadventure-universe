@@ -9,6 +9,7 @@ const game = vi.hoisted(() => ({
     getMyAiKeys: vi.fn<() => Promise<Array<{ id: string; name: string }> | null>>(),
     checkMyAiKey: vi.fn<(keyId: string) => Promise<boolean>>(),
     updateBot: vi.fn<(botId: string, data: unknown) => Promise<unknown>>(),
+    changeMyBrick: vi.fn<(botId: string, change: unknown) => Promise<unknown>>(),
     getBrickItems: vi.fn<(botId: string) => Promise<unknown>>(),
     tapBrickItem: vi.fn<(botId: string, itemId: string, action: string, key?: string) => Promise<unknown>>(),
     openOrbitPage: vi.fn<(path: string) => void>(),
@@ -64,6 +65,8 @@ describe("the reply limit card (approved 27 Dec)", () => {
         game.getMyAiKeys.mockResolvedValue([]);
         game.checkMyAiKey.mockResolvedValue(true);
         game.updateBot.mockResolvedValue({});
+        // A bot in a room, unless a test says otherwise: Orbit's route for a Brick with no room does not know it
+        game.changeMyBrick.mockRejectedValue(Object.assign(new Error("Brick not found"), { status: 404 }));
         game.getBrickItems.mockResolvedValue({ items: [] });
         game.tapBrickItem.mockResolvedValue({});
     });
@@ -183,6 +186,54 @@ describe("the reply limit card (approved 27 Dec)", () => {
         expect(text()).toContain("This uses your OpenAI account");
         expect(text()).not.toContain("Couldn't do that right now");
         expect(byId("botReplyLimitNotNow")).toBeNull();
+    });
+
+    it("saves a Brick with no room on its owner's route, without the bot server", async () => {
+        game.changeMyBrick.mockResolvedValue({ brick: {} });
+        game.getMyAiKeys.mockResolvedValue([{ id: "key-1", name: "OpenAI" }]);
+        await show(limit({ who: "maker" }));
+        await press("botReplyLimitKey");
+        await press("botReplyLimitOpenKeys");
+        await comeBack();
+        await press("botReplyLimitGoOn");
+        expect(game.changeMyBrick).toHaveBeenCalledWith("b-1", { aiProviderRef: "key-1" });
+        expect(game.updateBot).not.toHaveBeenCalled();
+        expect(byId("botReplyLimitGoOn")).toBeNull();
+    });
+
+    it("says it couldn't, without another way round, when Orbit refuses the Brick's save", async () => {
+        game.changeMyBrick.mockRejectedValue(Object.assign(new Error("no"), { status: 400 }));
+        game.getMyAiKeys.mockResolvedValue([{ id: "key-1", name: "OpenAI" }]);
+        await show(limit({ who: "maker" }));
+        await press("botReplyLimitKey");
+        await press("botReplyLimitOpenKeys");
+        await comeBack();
+        await press("botReplyLimitGoOn");
+        expect(game.updateBot).not.toHaveBeenCalled();
+        expect(text()).toContain("Couldn't do that right now. Try again.");
+    });
+
+    it("tests the key when AI keys was closed before the old keys had been read", async () => {
+        let answer: (keys: Array<{ id: string; name: string }>) => void = () => {};
+        game.openOrbitPage.mockImplementationOnce(() => modalVisibilityStore.set(true));
+        game.getMyAiKeys.mockImplementationOnce(
+            () =>
+                new Promise((done) => {
+                    answer = done;
+                })
+        );
+        game.getMyAiKeys.mockResolvedValue([{ id: "key-1", name: "OpenAI" }]);
+        await show(limit({ who: "maker" }));
+        await press("botReplyLimitKey");
+        await press("botReplyLimitOpenKeys");
+        modalVisibilityStore.set(false);
+        answer([]);
+        await new Promise<void>((done) => {
+            setTimeout(done);
+        });
+        await tick();
+        expect(game.checkMyAiKey).toHaveBeenCalledWith("key-1");
+        expect(text()).toContain("Your key works");
     });
 
     it("says it couldn't when moving the Brick fails, and lets them try again", async () => {

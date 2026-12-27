@@ -90,11 +90,16 @@
     let switching = false;
     let switchFailed = false;
 
+    /** AI keys was closed again before the keys from before it opened had been read. */
+    let closedBeforeRead = false;
+
     async function openAiKeys() {
         keysBefore = undefined;
+        closedBeforeRead = false;
         openOrbitPage("/admin/you/ai-keys");
         const keys = await botApiService.getMyAiKeys();
         keysBefore = keys ? new Set(keys.map((key) => key.id)) : null;
+        if (closedBeforeRead) void testKey();
     }
 
     /**
@@ -127,7 +132,9 @@
     const unsubscribeOrbit = modalVisibilityStore.subscribe((visible) => {
         const closed = orbitOpen && !visible;
         orbitOpen = visible;
-        if (closed) void testKey();
+        if (!closed) return;
+        if (keysBefore === undefined) closedBeforeRead = true;
+        else void testKey();
     });
     onDestroy(unsubscribeOrbit);
 
@@ -144,6 +151,19 @@
         return waiting[0]?.id as string | undefined;
     }
 
+    /**
+     * Puts the Brick on the key. A Brick with no room is saved on its owner's own route; one that stands in a room is not
+     * found there and is saved through the bot server, which also updates it where it stands.
+     */
+    async function moveToKey(botId: string, keyId: string) {
+        try {
+            await botApiService.changeMyBrick(botId, { aiProviderRef: keyId });
+        } catch (error) {
+            if ((error as { status?: number }).status !== 404) throw error;
+            await botApiService.updateBot(botId, { aiProviderRef: keyId });
+        }
+    }
+
     async function goOn() {
         if (!ownKey || busy.has("switch")) return;
         busy.add("switch");
@@ -153,7 +173,7 @@
         const { id, name: account } = ownKey;
         try {
             const botId = replyLimit.botId;
-            await botApiService.updateBot(botId, { aiProviderRef: id });
+            await moveToKey(botId, id);
             // Saved: the Brick is on their key from here, so the card says so whatever happens next
             switchedToOwnKey.add(key, account);
             const stopped = await stoppedItem(botId);
