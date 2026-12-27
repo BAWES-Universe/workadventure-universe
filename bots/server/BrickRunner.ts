@@ -207,7 +207,7 @@ export interface BrickRunnerApi {
     keepAsked?(runId: string): Promise<boolean>;
     /** The person was told their goal or task waits for usage. Only after it went out. */
     /** `eventId`: the message a new card went out as, so its time can be changed there later. */
-    keepHeldTold(itemId: string, waitId: string, eventId?: string): Promise<boolean>;
+    keepHeldTold(itemId: string, waitId: string, eventId?: string, delivery?: string): Promise<boolean>;
 }
 
 /** Runs a watch, a briefing or a goal on a model (game #2002); see BrickTaskModel in the bot server. */
@@ -923,7 +923,9 @@ export class BrickRunner {
         const [first] = group;
         const told = async (eventId?: string) => {
             for (const notice of group) {
-                await (eventId ? this.api.keepHeldTold(notice.itemId, notice.waitId, eventId) : this.api.keepHeldTold(notice.itemId, notice.waitId));
+                // Named by its message, so a confirm that arrives late never counts for the next telling of the same wait
+                if (notice.delivery) await this.api.keepHeldTold(notice.itemId, notice.waitId, eventId, notice.delivery);
+                else await (eventId ? this.api.keepHeldTold(notice.itemId, notice.waitId, eventId) : this.api.keepHeldTold(notice.itemId, notice.waitId));
             }
         };
         if (!first.matrixUserId) {
