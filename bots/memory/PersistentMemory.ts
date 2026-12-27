@@ -107,6 +107,12 @@ declare module './ConversationMemory' {
 const savedKey = (botId: string, userUuid: string): string => `${botId}_${playerIdOf(userUuid)}`;
 const samePerson = (one: string | undefined, other: string | undefined): boolean => !!one && !!other && playerIdOf(one) === playerIdOf(other);
 
+/** Which of two copies of a person was begun without what Orbit holds of them: the one held `here`, the one put under it (`there`). */
+interface Begun {
+    here?: boolean;
+    there?: boolean;
+}
+
 export class PersistentMemory extends ConversationMemory {
     private memoryStorage: MemoryStorage;
     private debounceTimers: Map<string, NodeJS.Timeout> = new Map(); // key: "botId_playerId"
@@ -936,7 +942,7 @@ export class PersistentMemory extends ConversationMemory {
                 this.loadedMemoriesByUuid.delete(key);
             }
         }
-        for (const known of [this.inOrbit, this.heldOfKnown, this.behind]) {
+        for (const known of [this.inOrbit, this.heldOfKnown, this.heldFromRead, this.behind]) {
             for (const key of [...known]) if (key.startsWith(prefix) && isForgotten(key.slice(prefix.length))) known.delete(key);
         }
         for (const key of [...this.filesHeld.keys()]) if (key.startsWith(prefix) && isForgotten(key.slice(prefix.length))) this.filesHeld.delete(key);
@@ -1908,7 +1914,8 @@ export class PersistentMemory extends ConversationMemory {
             saves.push({
                 botId,
                 userUuid,
-                late: this.unread.has(botId) && !this.readOnce.has(botId),
+                // Not so once a copy from a server that had read Orbit joined it: then it holds what Orbit had too
+                late: this.unread.has(botId) && !this.readOnce.has(botId) && !this.heldFromRead.has(key),
                 known: this.inOrbit.has(key) || this.heldOfKnown.has(key),
                 ...(this.behind.has(key) ? { behind: true } : {}),
                 ...(heard === undefined ? {} : { heard }),
@@ -1980,17 +1987,14 @@ export class PersistentMemory extends ConversationMemory {
             if (answer.heard !== undefined && (!here || this.checkedTo.has(key))) this.checkedTo.set(key, Math.min(answer.heard, this.checkedTo.get(key) ?? answer.heard));
             if (behind || here || this.readOnce.has(botId)) this.behind.add(key);
             if (here) {
-                // What is here was begun by this server without what Orbit holds (no copy from the store joined it, and no read):
-                // its counts are of what was said here, and add to the copy's
-                const apart = claims.length === 0 && !this.readOnce.has(botId);
-                this.takeLate(botId, memory, userUuid, apart);
-                // The copy had read Orbit, so what is here now holds that count: the first read does not add it again
-                if (apart && !late) this.heldFromRead.add(key);
+                // Begun by this server without what Orbit holds: no read, and no copy of a server that had read joined it
+                this.takeLate(botId, memory, userUuid, { here: !this.readOnce.has(botId) && !this.heldFromRead.has(key), there: late });
             } else {
                 this.loadedMemoriesByUuid.set(key, memory);
                 this.noteFiles(key, memory);
-                if (!late) this.heldFromRead.add(key);
             }
+            // The copy had read Orbit, so what is held now has that in it: the first read does not add it again
+            if (!late && !this.readOnce.has(botId)) this.heldFromRead.add(key);
             if (known) this.heldOfKnown.add(key);
             this.waitingForRead.set(key, { botId, userUuid });
             this.unread.add(botId);
@@ -2151,7 +2155,7 @@ export class PersistentMemory extends ConversationMemory {
                     // So too when Orbit refused what is held here: neither takes the other's place
                     if (!startedBlank && (this.behind.delete(loadedMemoryKey) || parted)) {
                         this.dropRecordedForgets(botId, memory);
-                        this.takeLate(botId, memory, memory.userUuid, false);
+                        this.takeLate(botId, memory, memory.userUuid, {});
                         storedCount++;
                         continue;
                     }
@@ -2159,7 +2163,7 @@ export class PersistentMemory extends ConversationMemory {
                     if (!startedBlank && (this.loadedMemoriesByUuid.get(loadedMemoryKey)?.lastUpdated ?? 0) > memory.lastUpdated) continue;
                     // What Orbit hands back may hold a thing the person forgot (it could not be told, or an older copy was restored): it is dropped again
                     this.dropRecordedForgets(botId, memory);
-                    if (startedBlank) this.takeLate(botId, memory, memory.userUuid);
+                    if (startedBlank) this.takeLate(botId, memory, memory.userUuid, { here: true });
                     else {
                         this.loadedMemoriesByUuid.set(loadedMemoryKey, memory);
                         this.noteFiles(loadedMemoryKey, memory);
@@ -2274,16 +2278,16 @@ export class PersistentMemory extends ConversationMemory {
         const theirs = memories.filter((one) => !!one.userUuid && savedKey(botId, one.userUuid) === key);
         for (const saved of this.withoutForgotten(botId, theirs, seen)) {
             this.dropRecordedForgets(botId, saved);
-            this.takeLate(botId, saved, userUuid, false);
+            this.takeLate(botId, saved, userUuid, {});
         }
         return true;
     }
 
     /**
-     * What Orbit holds of a person, put under every copy held here: read after the bot had already met them again (`blank`),
-     * or after Orbit refused a save of theirs, when the copies here went on from an older one.
+     * What Orbit holds of a person, put under every copy held here: read after the bot had already met them again (`begun.here`),
+     * or after Orbit refused a save of theirs, when the copies here went on from an older one. Also a copy the last bot server left.
      */
-    private takeLate(botId: string, saved: BotPlayerMemory, userUuid: string, blank = true): void {
+    private takeLate(botId: string, saved: BotPlayerMemory, userUuid: string, begun: Begun): void {
         const key = savedKey(botId, userUuid);
         const kept = this.loadedMemoriesByUuid.get(key);
         const held = new Set([...this.activeOf(botId, userUuid), ...(kept ? [kept] : [])]);
@@ -2301,13 +2305,14 @@ export class PersistentMemory extends ConversationMemory {
         let changed = saved.lastUpdated || 0;
         const known = new Set(this.filesHeld.get(key));
         for (const memory of [...held].sort((a, b) => a.lastUpdated - b.lastUpdated)) {
-            this.putUnder(memory, saved, Math.max(this.historyLimit(botId), memory.maxHistorySize || 0), blank, known);
+            this.putUnder(memory, saved, Math.max(this.historyLimit(botId), memory.maxHistorySize || 0), begun, known);
             this.noteFiles(key, memory);
             if (memory.lastUpdated !== was) changed = Math.max(memory.lastUpdated, changed + 1);
             was = memory.lastUpdated;
             memory.lastUpdated = changed;
         }
-        if (!kept) this.loadedMemoriesByUuid.set(key, saved);
+        // One begun without what Orbit has is no copy to go on from where a fuller one is held
+        if (!kept && (held.size === 0 || begun.here || !begun.there)) this.loadedMemoriesByUuid.set(key, saved);
         if (held.size === 0) this.noteFiles(key, saved);
     }
 
@@ -2360,31 +2365,48 @@ export class PersistentMemory extends ConversationMemory {
 
     /**
      * `saved` is what a person had before, `memory` one begun without it: nothing they had is lost to the blanks it started
-     * from, and what was learned since stays on top. One that did not begin blank shares a past with it: its counts are not
-     * added up, and of two things that do not stand together the later one does.
+     * from, and what was learned since stays on top. `begun` says which of the two were begun without what Orbit holds: such a
+     * one counted and felt only what is new, which comes on top of the other, but for the lines both have. Two that both began
+     * with it share a past: their counts are not added up, and of two things that do not stand together the later one does.
      */
-    private putUnder(memory: BotPlayerMemory, saved: BotPlayerMemory, max: number, blank: boolean, known?: ReadonlySet<string>): void {
+    private putUnder(memory: BotPlayerMemory, saved: BotPlayerMemory, max: number, begun: Begun, known?: ReadonlySet<string>): void {
         // Each thing from the copy it was said last in. Where neither says when: from the copy with the later news, ours
         // when ours is the one begun without theirs
-        const savedLater = !blank && (saved.personalInfo.lastInfoUpdate || 0) > (memory.personalInfo.lastInfoUpdate || 0);
+        const blank = !!begun.here || !!begun.there;
+        const [infoThere, infoHere] = [saved.personalInfo.lastInfoUpdate || 0, memory.personalInfo.lastInfoUpdate || 0];
+        const savedLater = !begun.here && (begun.there ? infoThere >= infoHere : infoThere > infoHere);
         const [newer, older] = savedLater ? [saved.personalInfo, memory.personalInfo] : [memory.personalInfo, saved.personalInfo];
-        const count = (a: number, b: number) => (blank ? a + b : Math.max(a, b));
+        // One begun without what Orbit holds has no feelings built over time, so the other's stand, whichever is later
+        const oursStands = begun.here ? false : begun.there ? true : memory.emotions.lastEmotionUpdate >= saved.emotions.lastEmotionUpdate;
+        const [stands, other] = oursStands ? [memory, saved] : [saved, memory];
+        const [counted, more] = [stands.relationship, other.relationship];
+        const news = blank ? PersistentMemory.newLines(other, stands, max) : 0;
+        // Counted in both: what was felt up to there is in the one that stands already
+        const shared = more.totalMessages - news;
+        const totalHeard = counted.totalMessages;
         memory.personalInfo = joinPersonalInfo(newer, older);
         const events = [...saved.relationship.importantEvents, ...memory.relationship.importantEvents];
         memory.relationship = {
             ...saved.relationship,
-            // One that began blank counted only what is new, which comes on top
-            totalConversations: count(saved.relationship.totalConversations, memory.relationship.totalConversations),
-            totalMessages: count(saved.relationship.totalMessages, memory.relationship.totalMessages),
+            totalConversations: blank && shared === 0 ? counted.totalConversations + more.totalConversations : Math.max(counted.totalConversations, more.totalConversations),
+            totalMessages: Math.max(totalHeard + news, more.totalMessages),
             firstMet: Math.min(memory.relationship.firstMet, saved.relationship.firstMet),
             lastMet: Math.max(memory.relationship.lastMet, saved.relationship.lastMet),
             importantEvents: [...new Map(events.map((event) => [JSON.stringify(event), { ...event }])).values()],
         };
         // Feelings built over time stand; what changed them since is felt again on top of them, and any new wound is added
-        const felt = memory.feltUnread ?? [];
-        delete memory.feltUnread;
-        const oursStands = !blank && memory.emotions.lastEmotionUpdate >= saved.emotions.lastEmotionUpdate;
-        const { botEmotion, personEmotion, wounds: healed } = oursStands ? memory.emotions : this.feelAgain(saved, felt);
+        const felt = oursStands && !blank ? [] : (other.feltUnread ?? []).filter((change) => !blank || shared === 0 || change.messages > shared);
+        const { botEmotion, personEmotion, wounds: healed } = this.feelAgain(stands, felt);
+        // Neither has what Orbit holds: all of it is felt again on top of that, once it is read
+        const waiting =
+            begun.here && begun.there
+                ? [
+                      ...(saved.feltUnread ?? []),
+                      ...felt.map((change) => ({ ...change, messages: change.messages + totalHeard - shared, wounds: [...saved.emotions.wounds, ...change.wounds].map((wound) => ({ ...wound })) })),
+                  ]
+                : [];
+        if (waiting.length > 0) memory.feltUnread = waiting;
+        else delete memory.feltUnread;
         const wounds = new Map<string, EmotionalWound>();
         for (const wound of [...saved.emotions.wounds, ...healed, ...memory.emotions.wounds]) {
             // One wound in two copies has healed by different amounts in them: it is kept once, as healed as either has it
@@ -2392,10 +2414,10 @@ export class PersistentMemory extends ConversationMemory {
             if (wound.healed >= (wounds.get(same)?.healed ?? wound.healed)) wounds.set(same, { ...wound });
         }
         memory.emotions = {
-            ...(oursStands ? memory.emotions : saved.emotions),
+            ...stands.emotions,
             botEmotion,
             personEmotion,
-            ...(felt.length > 0 ? { lastEmotionUpdate: memory.emotions.lastEmotionUpdate } : {}),
+            ...(felt.length > 0 ? { lastEmotionUpdate: Math.max(memory.emotions.lastEmotionUpdate, saved.emotions.lastEmotionUpdate) } : {}),
             wounds: [...wounds.values()],
         };
         memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, saved.conversationHistory ?? [], max);
@@ -2516,6 +2538,31 @@ export class PersistentMemory extends ConversationMemory {
      * Both histories as one, in time order, each message once, keeping the last `max`. Two copies of one message have
      * the same time, sender and text, except that one may carry a vision note at its end: the longer copy is kept.
      */
+    /**
+     * How many messages `one` counted that `other` did not. Two that have no line in common count apart. Of two that have, only
+     * the lines that are not in the other are new: whatever went from a full history came before them.
+     */
+    private static newLines(one: BotPlayerMemory, other: BotPlayerMemory, max: number): number {
+        const [lines, left] = [one.conversationHistory ?? [], [...(other.conversationHistory ?? [])]];
+        const from = left.length >= max ? (left[0]?.timestamp ?? 0) : 0;
+        let missing = 0;
+        let both = 0;
+        for (const line of lines) {
+            const index = left.findIndex(
+                (theirs) =>
+                    theirs.timestamp === line.timestamp &&
+                    theirs.sender === line.sender &&
+                    (theirs.message === line.message || PersistentMemory.withNote(theirs.message, line.message) || PersistentMemory.withNote(line.message, theirs.message))
+            );
+            if (index !== -1) {
+                left.splice(index, 1);
+                both++;
+                // Only what the person said is counted (addMessage)
+            } else if (line.sender === 'person' && line.timestamp >= from) missing++;
+        }
+        return both === 0 ? one.relationship.totalMessages : Math.min(missing, one.relationship.totalMessages);
+    }
+
     private static mergeHistories(current: ConversationMessage[], other: ConversationMessage[], max: number): ConversationMessage[] {
         const sameMessage = (a: ConversationMessage, b: ConversationMessage) =>
             a.timestamp === b.timestamp &&

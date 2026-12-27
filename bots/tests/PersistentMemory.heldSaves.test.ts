@@ -586,7 +586,7 @@ describe('PersistentMemory: saves left for the next bot server', () => {
 
     it('drops a copy a week after it last changed, however often it is handed on, and keeps the newer ones beside it', async () => {
         const day = 24 * 60 * 60 * 1000;
-        const { hash, saves } = store();
+        const { hash, client, saves } = store();
         const away = async () => {
             const one = server({ away: true });
             vi.mocked(one.getMemoryStorage().loadMemories).mockResolvedValueOnce([]);
@@ -598,8 +598,10 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await stop(first, saves);
         vi.setSystemTime(Date.now() + 6 * day);
         const second = server({ away: true });
-        await second.takeFromLastServer(saves);
-        await stop(second, saves);
+        // Each server has its own hold on the store
+        const later = new HeldSaves(() => client, 3000, null);
+        await second.takeFromLastServer(later);
+        await stop(second, later);
         expect(hash.size).toBeGreaterThan(0);
 
         vi.setSystemTime(Date.now() + 2 * day);
@@ -940,6 +942,157 @@ describe('PersistentMemory: saves left for the next bot server', () => {
 
         // What Orbit had, the line the stopped server heard and the line this one heard
         expect(taken.at(-1)!.relationship.totalMessages).toBe(92);
+    });
+
+    describe('a copy joined with what is held, one of them begun without what Orbit has', () => {
+        const insult = { personSentiment: -80, isInsult: true, insultSeverity: 7, context: 'angry' };
+        /** What Orbit has of Anna: 90 messages, and feelings built over time. */
+        const inOrbit = async () => {
+            await annaSays(server({ away: false }), 'I like jazz');
+            const had = structuredClone(taken.at(-1)!);
+            had.relationship = { ...had.relationship, totalConversations: 9, totalMessages: 90 };
+            had.emotions.botEmotion = { ...had.emotions.botEmotion, anger: 0, happiness: 40, familiarity: 80, trust: 60 };
+            had.emotions.personEmotion = { ...had.emotions.personEmotion, anger: 0, happiness: 40 };
+            vi.setSystemTime(Date.now() + 60_000);
+            return had;
+        };
+        const starts = async (had: BotPlayerMemory, read: boolean) => {
+            const orbit = { away: !read, holds: () => [structuredClone(had)] };
+            const bots = server(orbit);
+            await bots.loadMemories(BOT).catch(() => undefined);
+            return { orbit, bots };
+        };
+
+        it.each([
+            ['had', 'before'],
+            ['had', 'after'],
+            ['had not', 'before'],
+            ['had not', 'after'],
+        ])('counts what Orbit had once over two stopped servers: the first %s read it, and the last talks %s it takes the copy', async (read, when) => {
+            const { saves } = store();
+            const had = await inOrbit();
+            const one = await starts(had, read === 'had');
+            one.orbit.away = true;
+            await annaSays(one.bots, 'one');
+            await stop(one.bots, saves);
+            const two = await starts(had, false);
+            await two.bots.takeFromLastServer(saves);
+            await annaSays(two.bots, 'two');
+            await stop(two.bots, saves);
+
+            const { orbit, bots } = await starts(had, false);
+            if (when === 'before') await annaSays(bots, 'three');
+            await bots.takeFromLastServer(saves);
+            if (when === 'after') await annaSays(bots, 'three');
+            orbit.away = false;
+            await vi.advanceTimersByTimeAsync(62_000);
+
+            expect(lines(taken.at(-1))).toEqual(['I like jazz', 'one', 'two', 'three']);
+            expect(taken.at(-1)!.relationship.totalMessages).toBe(93);
+        });
+
+        it.each([
+            [true, false],
+            [false, true],
+            [false, false],
+        ])('counts every line of two servers that stopped side by side (one had read Orbit: %s, the other: %s)', async (oneRead, twoRead) => {
+            const { client } = store();
+            const had = await inOrbit();
+            for (const [read, line] of [[oneRead, 'one'], [twoRead, 'two']] as const) {
+                const { orbit, bots } = await starts(had, read);
+                orbit.away = true;
+                await annaSays(bots, line);
+                await stop(bots, new HeldSaves(() => client, 3000, null));
+            }
+
+            const { orbit, bots } = await starts(had, false);
+            await annaSays(bots, 'three');
+            await bots.takeFromLastServer(new HeldSaves(() => client, 3000, null));
+            orbit.away = false;
+            await vi.advanceTimersByTimeAsync(62_000);
+
+            expect(lines(taken.at(-1))).toEqual(['I like jazz', 'one', 'two', 'three']);
+            expect(taken.at(-1)!.relationship.totalMessages).toBe(93);
+        });
+
+        it('does not count again what the copy says when Orbit has it already', async () => {
+            const { saves } = store();
+            const had = await inOrbit();
+            const one = await starts(had, false);
+            await annaSays(one.bots, 'one');
+            one.bots.updateEmotionsFromAI(BOT, NUMBER, insult);
+            // Another server took the copy and sent it, and stopped before the copy was out of the store
+            const said = structuredClone(one.bots.getMemory(BOT, NUMBER)!.conversationHistory);
+            // The Brick's answer had not reached Orbit: only what the person says is counted
+            one.bots.addMessage(BOT, NUMBER, 'calm down', 'bot', 'bubble');
+            await vi.advanceTimersByTimeAsync(1000);
+            await stop(one.bots, saves);
+            had.conversationHistory.push(...said);
+            had.relationship.totalMessages += 1;
+            had.emotions.botEmotion.anger = 56;
+
+            const { orbit, bots } = await starts(had, false);
+            await annaSays(bots, 'three');
+            await bots.takeFromLastServer(saves);
+            orbit.away = false;
+            await vi.advanceTimersByTimeAsync(62_000);
+
+            expect(lines(taken.at(-1))).toEqual(['I like jazz', 'one', 'calm down', 'three']);
+            expect(taken.at(-1)!.relationship.totalMessages).toBe(92);
+            expect(taken.at(-1)!.emotions.botEmotion.anger).toBe(56);
+        });
+
+        it.each([
+            ['talked with them before it took the copy', false, true],
+            ['had read Orbit', true, false],
+            ['had read Orbit and talked with them', true, true],
+        ])('keeps the feelings built over time and what was felt at the stopped server, when the next one %s', async (_what, read, talks) => {
+            const { saves } = store();
+            const had = await inOrbit();
+            const one = await starts(had, false);
+            await annaSays(one.bots, 'You are awful');
+            one.bots.updateEmotionsFromAI(BOT, NUMBER, insult);
+            await stop(one.bots, saves);
+
+            const { orbit, bots } = await starts(had, read);
+            if (talks) await annaSays(bots, 'three');
+            await bots.takeFromLastServer(saves);
+            orbit.away = false;
+            await vi.advanceTimersByTimeAsync(62_000);
+
+            const { relationship, emotions } = taken.at(-1)!;
+            expect(relationship.totalMessages).toBe(talks ? 92 : 91);
+            expect(emotions.botEmotion.anger).toBeGreaterThan(40);
+            expect(emotions.botEmotion.familiarity).toBeGreaterThan(70);
+            expect(emotions.wounds).toHaveLength(1);
+        });
+
+        it('puts what Orbit has under a person who talks again after a Forget dropped the copy left of them', async () => {
+            const { saves } = store();
+            const had = await inOrbit();
+            const one = await starts(had, true);
+            one.orbit.away = true;
+            await annaSays(one.bots, 'one');
+            await stop(one.bots, saves);
+
+            const { orbit, bots } = await starts(had, false);
+            await bots.takeFromLastServer(saves);
+            bots.forget(BOT, { everyone: false, userUuids: ['anna'] });
+            // Another server heard them after the Forget
+            vi.setSystemTime(Date.now() + 1000);
+            taken = [];
+            await annaSays(server({ away: false }), 'I like tea');
+            const since = structuredClone(taken.at(-1)!);
+            orbit.holds = () => [structuredClone(since)];
+            vi.setSystemTime(Date.now() + 1000);
+            await annaSays(bots, 'hello');
+            orbit.away = false;
+            taken = [];
+            await vi.advanceTimersByTimeAsync(62_000);
+
+            expect(lines(taken.at(-1))).toEqual(['I like tea', 'hello']);
+            expect(taken.at(-1)!.relationship.totalMessages).toBe(2);
+        });
     });
 
     it('takes a forgotten person out of the store also when the stopping server wrote them there again', async () => {
