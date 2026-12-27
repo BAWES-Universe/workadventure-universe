@@ -137,7 +137,14 @@ export class IoSocketController {
                         data = jwtTokenManager.verifyAdminSocketToken(token);
                     } catch (e) {
                         console.error(`Admin socket access refused: ${describeError(e)}`);
-                        reportFailure("play/pusher/controllers/IoSocketController", "Admin socket access refused", e);
+                        // A token that is wrong or old is turned away, which is not our failure
+                        if (!(e instanceof JsonWebTokenError)) {
+                            reportFailure(
+                                "play/pusher/controllers/IoSocketController",
+                                "Admin socket access refused",
+                                e
+                            );
+                        }
                         ws.send(
                             JSON.stringify({
                                 type: "Error",
