@@ -81,7 +81,9 @@
             }
         } catch (error) {
             console.warn("Could not change who is in a Brick", error);
-            const code = refusalCode(error);
+            // A key that is not theirs any more, or a Brick that now takes none, is a change like any other
+            const said = refusalCode(error);
+            const code = said === "unknown_key" || said === "fixed_provider" ? "changed" : said;
             refused = code === "has_computer" || code === "changed" || code === "taken_off" ? code : "other";
             // What the card said is no longer so: show what is
             if (code === "changed") {

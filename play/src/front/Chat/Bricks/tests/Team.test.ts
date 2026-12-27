@@ -243,6 +243,24 @@ describe("a Brick a team shares: its people", () => {
         expect(byId("brickMyKeyAdd")).toBeUndefined();
     });
 
+    it.each(["unknown_key", "fixed_provider"])(
+        "shows how things are now when the key they picked can no longer be used (%s)",
+        async (code) => {
+            const people = [person("Sara", { holder: true, part: "runs" }), person("Omar", { you: true })];
+            const mine = (options: { id: string; name: string }[]) =>
+                view("uses", people, { myKey: { chosen: null, gone: false, options } });
+            await open(mine([{ id: "k-deep", name: "My DeepSeek" }]));
+            // The key was removed on their AI keys page after this page was read
+            api.getBrickPeople.mockResolvedValue(mine([]));
+            api.setMyBrickKey.mockRejectedValue(Object.assign(new Error("refused"), { code }));
+            all("brickMyKeyRow")[1].click();
+            await settle();
+            expect(target.textContent).toContain("This changed since you looked");
+            expect(all("brickMyKeyRow")).toHaveLength(1);
+            expect(all("brickMyKeyRow")[0].getAttribute("aria-checked")).toBe("true");
+        }
+    );
+
     it("offers to add a key to someone with none, and says when the chosen one is gone", async () => {
         const people = [person("Sara", { holder: true, part: "runs" }), person("Omar", { you: true })];
         await open(view("uses", people, { myKey: { chosen: null, gone: false, options: [] } }));
