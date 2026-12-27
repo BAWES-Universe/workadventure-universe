@@ -215,6 +215,8 @@ describe("bots module summon-button timer cleanup (#1037)", () => {
             userId: 2,
             userUuid: "bot-room-2",
             actions: [],
+            pending: [],
+            opening: 1,
         });
         // Summon is added once the bot's owner has been asked whether this person may call it
         await vi.advanceTimersByTimeAsync(0);
