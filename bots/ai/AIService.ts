@@ -177,6 +177,7 @@ import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
+import { noteOwnUpload } from '../services/OurUploads';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
@@ -788,7 +789,7 @@ export class AIService {
                 // and returning CDN URLs so the AI can use send_image/send_audio/etc.
                 const narrowed = shared ? narrowToReturns(rawResult, shared.returns) : rawResult;
                 if (Array.isArray(narrowed)) {
-                    const processed = await this.processMcpResourceContent(narrowed);
+                    const processed = await this.processMcpResourceContent(narrowed, use?.botId && playerUuid ? { botId: use.botId, person: playerUuid } : undefined);
                     return processed.content;
                 }
                 return narrowed;
@@ -1192,7 +1193,11 @@ export class AIService {
             // Orbit always says; if it ever didn't, the safe reading is that the person typed the address
             // The number of the Brick's choice that Orbit served this for. Not kept when the answer is for someone else: a reply
             // served to them (on a model a lend may have narrowed) says nothing about the Brick's own choice
-            config.ownKey = { addressTyped: answer.keyAddressTyped !== false, ...(typeof answer.assignment === 'number' && !answer.forOthers ? { assignment: answer.assignment } : {}) };
+            config.ownKey = {
+                addressTyped: answer.keyAddressTyped !== false,
+                ...(typeof answer.assignment === 'number' && !answer.forOthers ? { assignment: answer.assignment } : {}),
+                ...(shortText(answer.keyVersion, 64) ? { keyVersion: answer.keyVersion } : {}),
+            };
         }
         return { resting: false, config, source: answer.source, ...(answer.forOthers ? { forOthers: true } : {}), vision: this.visionFromAnswer(answer.vision) };
     }
@@ -4029,7 +4034,7 @@ ${toolsOffClosing()}`;
                 }
 
                 // A reply through a person's own key: tell Orbit how it went (a cancelled one says nothing either way).
-                // 401 and 403 mean the provider rejected the key, which marks it Down at once.
+                // 401 and 403 are sent as `rejected`. Orbit marks the key Down on a 401, and checks it first after a 403.
                 const status = errorStatus ?? followUpErrorStatus;
                 // Turned down for asking too often while the length guard asked again: that was us, not the key
                 const rateLimitedByGuard = askedAgainForLength && status === 429;
@@ -4046,6 +4051,9 @@ ${toolsOffClosing()}`;
                         ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
                         ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
                         ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
+                        // Health is kept for each model of a key, so every reply names the one it went out on, and which version of the key
+                        ...(shortText(config.providerId, 100) && shortText(config.model, 255) ? { sentModel: config.model } : {}),
+                        ...(config.ownKey?.keyVersion ? { keyVersion: config.ownKey.keyVersion } : {}),
                     };
                     this.adminApiService
                         .reportAiHealth(botId, { ...(failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true }), ...sentOn })
@@ -5407,14 +5415,18 @@ ${toolsOffClosing()}`;
         tools: any[];
         maxSteps: number;
         signal?: AbortSignal;
-        permit: () => Promise<boolean>;
-        runTool: (name: string, args: Record<string, unknown>) => Promise<string>;
+        /** `paidBy` says Universe AI pays for the model reached, so Orbit can check the usage of a run it did not check for that. */
+        permit: (paidBy?: 'universe') => Promise<boolean>;
+        runTool: (name: string, args: Record<string, unknown>, last?: boolean) => Promise<string>;
         final: string;
         usage: { runId: string; attempt: number; userId?: string };
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
-        const resolved = await this.resolveProvider(opts.providerId, opts.botId);
+        // Asked as the owner, as their own reply is: a Brick that is out visiting is otherwise asked about for nobody, and would be served
+        // Universe AI for a check on its owner's own key
+        const resolved = await this.resolveProvider(opts.providerId, opts.botId, opts.usage.userId ? { asker: opts.usage.userId } : undefined);
         if (resolved.resting) return { ended: 'resting' };
         const config = resolved.config;
+        const paidBy = 'source' in resolved && resolved.source === 'own-key' ? undefined : ('universe' as const);
         // The rounds of a run keep the room a chat reply's steps have ("Room for tool results in one reply"): older results are set aside
         // to a line and what still passes the room together is cut from the newest answer, saying so, so eight rounds of long answers never outgrow the model's context
         const room = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars, true);
@@ -5424,7 +5436,7 @@ ${toolsOffClosing()}`;
         let nudged = false;
         for (let round = 1; round <= opts.maxSteps; round++) {
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
-            if (!(await opts.permit())) return { ended: 'not_permitted' };
+            if (!(await opts.permit(paidBy))) return { ended: 'not_permitted' };
             // One ledger for each call: each is a usage row of its own
             const ledger = new UsageLedger();
             const startedAt = Date.now();
@@ -5491,11 +5503,11 @@ ${toolsOffClosing()}`;
             const results: { id: string; name: string; text: string }[] = [];
             let finished = false;
             for (const call of pending) {
-                if (!(await opts.permit())) return { ended: 'not_permitted' };
+                if (!(await opts.permit(paidBy))) return { ended: 'not_permitted' };
                 const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
-                    text = await opts.runTool(call.name, args);
+                    text = await opts.runTool(call.name, args, round >= opts.maxSteps);
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
                     console.warn(`[AIService] A step of a goal or task failed (${call.name}):`, error instanceof Error ? error.message : error);
@@ -5724,7 +5736,12 @@ ${toolsOffClosing()}`;
         // Marked as a replay: the same file asked for again is not a new one, so it never makes up for a file that was cut off earlier in the turn
         if (earlier) return { ...(await earlier), replayed: true };
         const making = runMakeFile(args, {
-            upload: async (file) => (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null,
+            upload: async (file) => {
+                const location = (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null;
+                // A direct chat's file is this Brick's own upload for this person (a bubble's needs no saying)
+                if (location && !botClient && memory?.userUuid) noteOwnUpload(location, botId, memory.userUuid);
+                return location;
+            },
             send: async (file, url) => {
                 if (this.someoneCameSince(botClient, spaceName, playerId, present)) return SOMEONE_CAME;
                 return this.sendMadeFile(file, url, {
@@ -6183,7 +6200,7 @@ ${toolsOffClosing()}`;
         if (validToolCalls.length !== toolCalls.length) {
             const invalidCalls = toolCalls.filter(tc => !tc || !tc.name || tc.name.trim() === '');
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                console.warn(`[AIService] Filtered out ${invalidCalls.length} invalid tool calls:`, invalidCalls);
+                console.warn(`[AIService] Filtered out ${invalidCalls.length} invalid tool calls`);
             }
         }
         
@@ -6831,7 +6848,7 @@ ${toolsOffClosing()}`;
                         } else {
                             // Log unknown tool for debugging
                             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                                console.warn(`[AIService] Unknown tool called: ${toolCall.name || '(empty)'}`, toolCall);
+                                console.warn(`[AIService] Unknown tool called: ${toolCall.name || '(empty)'}`);
                             }
                             result = { error: `Unknown tool: ${toolCall.name || '(empty name)'}` };
                         }
@@ -8248,7 +8265,9 @@ ${toolsOffClosing()}`;
      *          interceptor.
      */
     private async processMcpResourceContent(
-        content: any[]
+        content: any[],
+        /** The Brick and the person the call runs for, when both are known: each upload is noted as theirs. */
+        owner?: { botId: string; person: string }
     ): Promise<{ content: any[]; mediaUrls: string[] }> {
         const uploaderUrl = process.env.UPLOADER_URL;
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
@@ -8309,8 +8328,8 @@ ${toolsOffClosing()}`;
                 }
 
                 if (!uploadResponse.ok) {
-                    const errorText = await uploadResponse.text();
-                    console.warn(`[AIService] MCP resource blob upload failed (${uploadResponse.status}): ${errorText}`);
+                    void uploadResponse.body?.cancel().catch(() => undefined);
+                    console.warn(`[AIService] MCP resource blob upload failed (${uploadResponse.status})`);
                     // Keep the original item on failure — better than silently dropping
                     processed.push(item);
                     continue;
@@ -8325,6 +8344,8 @@ ${toolsOffClosing()}`;
                     processed.push(item);
                     continue;
                 }
+
+                if (owner) noteOwnUpload(cdnUrl, owner.botId, owner.person);
 
                 // Deduplicate: if multiple content items resolved to the same CDN
                 // URL, only emit one text reference so the AI isn't flooded with
