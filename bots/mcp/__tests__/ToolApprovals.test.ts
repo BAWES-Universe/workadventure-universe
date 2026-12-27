@@ -912,6 +912,33 @@ describe('typing something else', () => {
     });
 });
 
+describe('what the bot is told about cards that closed', () => {
+    const note = (person = SARA.uuid, room = ROOM) => s.approvals.closedNote('b1', room, person);
+
+    it.each([
+        ['they closed it', async () => void (await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'close' })))],
+        ['they wrote something else instead', async () => void (await s.approvals.onPersonMessage('b1', ROOM, SARA))],
+        ['they said no to it', async () => void (await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'decline' })))],
+    ])('says it is not waiting, and that %s', async (how, close) => {
+        await s.approvals.propose(input());
+        expect(note()).toBe('');
+        await close();
+        expect(note()).toContain(`- "Create issue": ${how}.`);
+        expect(note()).toContain('none of these is waiting');
+        expect(note('uuid-other')).toBe('');
+        expect(note(SARA.uuid, '!other:matrix.test')).toBe('');
+    });
+
+    it('stops saying so once the card is reviewed again', async () => {
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'close' }));
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 2, { action: 'reviewAgain' }));
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_2', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(note()).toBe('');
+    });
+});
+
 describe('whose tap counts', () => {
     it("ignores a tap from someone who did not ask, or in another chat", async () => {
         await s.approvals.propose(input());

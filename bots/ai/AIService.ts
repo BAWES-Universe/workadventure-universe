@@ -2414,7 +2414,10 @@ export class AIService {
             const roomApps = channel === 'dm' && !botClient && botId && !this.ownBricks.has(botId) && !forOthers && !options?.onlyForThem && (adminApiService ?? this.adminApiService)?.isConfigured?.()
                 ? roomAppsNote(!!talker.userId && talker.isGuest !== true && (await this.toolGate.canManage?.(botId, talker.userId)) === true)
                 : '';
-            const systemPrompt = [basePrompt, brickAbilities, roomApps, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? [])].filter(Boolean).join('\n\n');
+            // In a direct message, the cards that closed without running: told last, after what the provider caches
+            const dm = channel === 'dm' && !botClient && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+            const closedCards = dm?.dmRoomId && dm.userUuid ? this.approvals?.closedNote?.(botId!, dm.dmRoomId, dm.userUuid) ?? '' : '';
+            const systemPrompt = [basePrompt, brickAbilities, roomApps, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? []), closedCards].filter(Boolean).join('\n\n');
             if (turn) turn.artifactTools = tools.some((tool) => writesArtifact(tool?.function?.name ?? ''));
             if (turn) turn.fileTools = tools.some((tool) => tool?.function?.name === MAKE_FILE_TOOL);
 
