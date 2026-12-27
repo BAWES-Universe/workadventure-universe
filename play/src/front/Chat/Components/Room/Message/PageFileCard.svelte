@@ -25,7 +25,6 @@
     import {
         closePage,
         onPageSlotFree,
-        pagesLimited,
         pageToAskAbout,
         takePageSlot,
         type PageSlot,
@@ -41,8 +40,8 @@
      * A web page file in the chat. A small one runs by itself, in the same locked box as the window's (htmlPage.ts). A
      * big one says its size and waits for a tap. So does one that was stopped or that the game did not close normally
      * around (pageRuns.ts), one whose sender you blocked, one whose nearby file is not on our uploader, and one over a
-     * phone's limit (pageSlots.ts). A page well out of view is let go, and starts again when it is back; on a phone or
-     * tablet, one the person has used stays, and is closed for another only if they say so.
+     * phone's limit (pageSlots.ts). A page well out of view is let go, and starts again when it is back, unless the
+     * person has used it: that one stays, and is closed for another only if they say so. Leaving the chat closes all.
      *
      * A Brick's page, in any chat, is shown like an artifact instead: a small card that opens it in the window,
      * running. Nothing of a Brick's runs or asks an outside site for anything before that tap.
@@ -101,7 +100,8 @@
     $: if (near && url) read(url, wanted).catch((error) => console.error(error));
     $: shownSize = size ?? deferred?.size;
     $: kindWords = $LL.chat.fileViewer.webPageFile();
-    $: line = shownSize === undefined ? kindWords : `${kindWords} · ${formatFileSize(shownSize)}`;
+    $: line =
+        shownSize === undefined ? kindWords : `${kindWords} · ${formatFileSize(shownSize).replace(" ", "\u00a0")}`;
     /** Held back by the chat: not downloaded yet. */
     $: notHere = url === undefined && deferred !== undefined;
     $: waiting = !srcdoc && (held || notHere || large || wanted);
@@ -340,8 +340,8 @@
                 }
             } else if (near)
                 leaving = setTimeout(() => {
-                    // On a phone, closing a page the person used is theirs to say.
-                    if (usedAt !== undefined && pagesLimited()) return;
+                    // A page the person used is not let go behind their back.
+                    if (usedAt !== undefined) return;
                     near = false;
                     unload();
                 }, LINGER_MS);

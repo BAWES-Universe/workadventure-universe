@@ -22,11 +22,6 @@ function max(): number {
     return typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches ? TOUCH_MAX : Infinity;
 }
 
-/** Whether pages are counted on this device. */
-export function pagesLimited(): boolean {
-    return max() !== Infinity;
-}
-
 /** A place for a page, as the function that gives it back; nothing when none can be had without asking. */
 export function takePageSlot(page: PageSlot, tapped: boolean): (() => void) | undefined {
     let giveUp: PageSlot | undefined;
