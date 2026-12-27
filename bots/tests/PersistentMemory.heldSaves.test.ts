@@ -443,6 +443,25 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(hash.size).toBe(0);
     });
 
+    it('sends what it merged as changed since both, so Orbit takes it where it places copies by their time of change', async () => {
+        const { hash, saves } = store();
+        // Saved by a bot server that numbers nothing, and changed after anything left here
+        const since = { ...(await leftAndSavedSince(saves)), lastUpdated: Date.now() + 5_000 };
+        const next = server({ away: false, holds: () => [structuredClone(since)] });
+        vi.mocked(next.getMemoryStorage().saveMemory).mockImplementation(async (_bot, one, _type, _stands, onRefused) => {
+            if (one.lastUpdated <= since.lastUpdated) {
+                onRefused?.();
+                return false;
+            }
+            taken.push(structuredClone(one));
+            return true;
+        });
+        await next.takeFromLastServer(saves);
+        await vi.advanceTimersByTimeAsync(62_000);
+        expect(lines(taken.at(-1))).toEqual(expect.arrayContaining(['I like green tea', 'I like jazz']));
+        expect(hash.size).toBe(0);
+    });
+
     it.each([['before', false], ['after', true]])('puts what was left and what another server saved %s it together, with nothing refused', async (_when, savedAfter) => {
         const { hash, saves } = store();
         const other = async () => {

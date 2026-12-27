@@ -2238,6 +2238,8 @@ export class PersistentMemory extends ConversationMemory {
         memory.playerName = memory.playerName || saved.playerName;
         memory.userId = memory.userId || saved.userId;
         memory.createdAt = Math.min(memory.createdAt, saved.createdAt);
+        // Both together are newer than either: Orbit sets a numbered copy against an unnumbered one by this time
+        memory.lastUpdated = Math.max(Date.now(), (saved.lastUpdated || 0) + 1);
     }
 
     private startWaiting(botId: string): void {
