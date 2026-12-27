@@ -527,6 +527,10 @@ export class S3FileSystem implements FileSystemInterface {
                     if (statusOf(err) === 403) res.set("X-Absence-Inferred", "1");
                     next();
                 } else {
+                    // Refused and not proven missing, yet nothing is listed under the name: a caller that knows
+                    // another name for the file can try that one.
+                    if (statusOf(err) === 403 && (await this.isUnlisted(virtualPath)))
+                        Object.assign(err as object, { unlisted: true });
                     next(err);
                 }
             });

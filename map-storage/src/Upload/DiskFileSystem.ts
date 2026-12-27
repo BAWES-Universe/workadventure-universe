@@ -37,32 +37,34 @@ export class DiskFileSystem implements FileSystemInterface {
         filesFromZip: string[],
         removed?: (key: string) => void
     ): Promise<void> {
-        try {
-            const fullPath = this.getFullPath(directory);
-            if (await fs.pathExists(fullPath)) {
-                const files = await this.getAllFilesWithin(fullPath, fullPath);
-                const promises: Promise<void>[] = [];
-                for (const file of files) {
-                    if (RECOVERY_COPY.test(file)) continue;
-                    if (file.includes(".wam")) {
-                        const tmjKey = file.slice().replace(".wam", ".tmj");
-                        // Keep the old WAM until its replacement is published under the edit lock.
-                        if (filesFromZip.includes(tmjKey) || filesFromZip.includes(file)) {
-                            continue;
-                        }
+        const fullPath = this.getFullPath(directory);
+        if (await fs.pathExists(fullPath)) {
+            const files = await this.getAllFilesWithin(fullPath, fullPath);
+            const promises: Promise<void>[] = [];
+            for (const file of files) {
+                if (RECOVERY_COPY.test(file)) continue;
+                if (file.includes(".wam")) {
+                    const tmjKey = file.slice().replace(".wam", ".tmj");
+                    // Keep the old WAM until its replacement is published under the edit lock.
+                    if (filesFromZip.includes(tmjKey) || filesFromZip.includes(file)) {
+                        continue;
                     }
-                    promises.push(
-                        fs.promises.unlink(path.resolve(fullPath, file)).then(() => {
-                            removed?.(path.posix.join(directory, file).replace(/^\/+/, ""));
-                        })
-                    );
                 }
-                // Keep the directory lock until every unlink has finished, even on a partial failure.
-                const results = await Promise.allSettled(promises);
-                for (const result of results) if (result.status === "rejected") throw result.reason;
+                promises.push(
+                    fs.promises.unlink(path.resolve(fullPath, file)).then(
+                        () => {
+                            removed?.(path.posix.join(directory, file).replace(/^\/+/, ""));
+                        },
+                        (error: NodeJS.ErrnoException) => {
+                            // Gone already is what was wanted.
+                            if (error.code !== "ENOENT") throw error;
+                        }
+                    )
+                );
             }
-        } catch (error) {
-            console.error(`[${new Date().toISOString()}]`, error);
+            // Keep the directory lock until every unlink has finished, even on a partial failure.
+            const results = await Promise.allSettled(promises);
+            for (const result of results) if (result.status === "rejected") throw result.reason;
         }
     }
 

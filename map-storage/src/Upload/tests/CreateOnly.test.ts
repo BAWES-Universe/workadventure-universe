@@ -43,6 +43,7 @@ vi.mock("../../MapsManager", () => ({
         reconcilePendingPatch: vi.fn(),
         distrustFile: vi.fn(),
         keepUnsaved,
+        withUnsaved: (_key: string, stored: string) => Promise.resolve(stored),
     },
 }));
 vi.mock("../../fileSystem", () => ({ fileSystem: {} }));
@@ -385,6 +386,46 @@ describe("WAM writes", () => {
 
         expect(await disk.readFileAsString(key)).toBe(JSON.stringify(blank));
         expect(await disk.readFileAsString(other)).toBe(JSON.stringify(blank));
+    });
+
+    it.each(["at once", "late"])("puts a room back when its write lands %s but is never confirmed", async (when) => {
+        const checks = UploadController.lateWriteChecksMs;
+        UploadController.lateWriteChecksMs = [50, 50];
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        try {
+            await disk.writeStringAsFile(key, JSON.stringify(blank));
+            const write = disk.writeStringAsFile.bind(disk);
+            const read = disk.readFileAsString.bind(disk);
+            let land: () => Promise<void> = () => Promise.resolve();
+            vi.spyOn(disk, "writeStringAsFile").mockImplementationOnce(async (file, content) => {
+                land = () => write(file, content);
+                if (when === "at once") await land();
+                // Neither the reply nor the read-back that follows gets through.
+                vi.spyOn(disk, "readFileAsString").mockRejectedValueOnce(new Error("store away"));
+                throw new Error("reply lost");
+            });
+
+            expect((await upload("map.wam", replacing)).status).toBe(500);
+            if (when === "late") await land();
+
+            await vi.waitFor(async () => expect(await read(key)).toBe(JSON.stringify(blank)));
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            UploadController.lateWriteChecksMs = checks;
+            quiet.mockRestore();
+        }
+    });
+
+    it("fails a ZIP, and puts the room back, when an old file cannot be removed", async () => {
+        await disk.writeStringAsFile(key, JSON.stringify(blank));
+        await disk.writeStringAsFile("rooms/a/old.tmj", "old map");
+        vi.spyOn(fs, "unlink").mockRejectedValueOnce(Object.assign(new Error("EACCES"), { code: "EACCES" }));
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+        expect((await upload("map.wam", replacing)).status).toBe(500);
+        quiet.mockRestore();
+
+        expect(await disk.readFileAsString(key)).toBe(JSON.stringify(blank));
     });
 
     it("lets no edit of a replaced room come between the removal and the write", async () => {

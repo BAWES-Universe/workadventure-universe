@@ -74,8 +74,9 @@ export function serveWam(
                 }
                 if (canonical === key) return fileSystem.serveStaticFile(key, res, next);
                 fileSystem.serveStaticFile(canonical, res, (error?: unknown) => {
-                    if (error) return next(error);
-                    fileSystem.serveStaticFile(key, res, next);
+                    if (error && !(error as { unlisted?: boolean }).unlisted) return next(error);
+                    // A refusal is still the answer where the other name has no file either.
+                    fileSystem.serveStaticFile(key, res, (second?: unknown) => next(second ?? error));
                 });
             }
         };

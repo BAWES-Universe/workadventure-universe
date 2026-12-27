@@ -223,13 +223,19 @@ describe("a map file written by another writer", () => {
         await sent("first");
         await mapsManager.saveMapNow(key, true);
         // They moved what we had saved: sending it again would put it back.
-        otherWriter({ ...(JSON.parse(stored ?? "{}") as object), entities: { first: chair(99) } });
+        otherWriter({
+            ...(JSON.parse(stored ?? "{}") as object),
+            lastCommandId: "their-command",
+            entities: { first: chair(99) },
+        });
         await sent("later");
         await mapsManager.flushLoadedMaps();
 
         expect(saved().entities).toEqual({ first: chair(99), later: chair(10) });
         expect(after("their-command")).toEqual(["place-later"]);
         expect(after("place-first")).toEqual(["place-later"]);
+        // Someone who read our copy before either command still needs both.
+        expect(after("older")).toEqual(["place-first", "place-later"]);
     });
 
     it("shows another writer's save to readers of a map that was not edited", async () => {

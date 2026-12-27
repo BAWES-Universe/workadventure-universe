@@ -75,8 +75,8 @@ type Persisted = {
 class MapsManager {
     private loadedMaps: Map<string, GameMap>;
     private loadedMapsCommandsQueue: Map<string, EditMapCommandMessage[]>;
-    // The last command already in the file another writer built on, for a map merged with theirs.
-    private readonly builtOn = new Map<string, string>();
+    // For a map merged with another writer's file: that file's last command, and the last of ours already in it.
+    private readonly mergedWith = new Map<string, { theirs: string; seen: string | undefined }>();
     // Loading may migrate the file. Remember both versions without keeping another copy of every map.
     private readonly persisted = new WeakMap<GameMap, Persisted>();
     private readonly checkedAt = new WeakMap<GameMap, number>();
@@ -307,7 +307,8 @@ class MapsManager {
         this.persisted.set(next, { file: fingerprint(stored), loaded: fingerprint(theirs), base: theirs, version });
         this.checkedAt.set(next, Date.now());
         this.loadedMaps.set(key, next);
-        if (seen !== undefined) this.builtOn.set(key, seen);
+        if (written.lastCommandId !== undefined) this.mergedWith.set(key, { theirs: written.lastCommandId, seen });
+        else this.mergedWith.delete(key);
         const message = "Map file changed by another writer. Merged it into the editor copy.";
         console.warn(`[${new Date().toISOString()}] ${message}`, key, { clashed });
         Sentry.captureMessage(message, { level: "warning", extra: { key, clashed } });
@@ -327,6 +328,21 @@ class MapsManager {
             });
         }
         if (fingerprint(JSON.stringify(next.getWam())) !== fingerprint(theirs)) this.keepSaving(key);
+    }
+
+    /** `stored` with the changes this copy has not saved, as saving them would leave the file. Under the edition lock. */
+    public async withUnsaved(key: string, stored: string): Promise<string> {
+        const map = this.getGameMap(key);
+        const source = map && this.persisted.get(map);
+        const unsaved = this.getUnsavedWam(key);
+        if (!source || !unsaved) return stored;
+        const hash = fingerprint(stored);
+        if (source.file === hash || source.pending === hash) return JSON.stringify(unsaved);
+        // Another writer changed the file since: both sides' changes go in.
+        const theirs = wamFileMigration.migrate(JSON.parse(stored));
+        const { merged, clashed } = mergeWam(JSON.parse(source.base) as WAMFileFormat, unsaved, theirs);
+        if (clashed) await this.keepCopy(key, "replaced", stored);
+        return JSON.stringify(merged);
     }
 
     /** Before a file is replaced on request: keeps the edits this copy has not saved. Under the edition lock. */
@@ -565,10 +581,11 @@ class MapsManager {
             if (commandIndex === -1) {
                 // Most of the time, the last command id of the map will not be part of the queue
                 // This is always true unless the last change was done less that 30 seconds ago.
-                // In this case, let's apply the whole queue. After a merge with another writer's file, their
-                // readers must not have what that file was built on applied again: it would undo what they did.
-                const theirs = this.builtOn.get(mapKey);
-                return queue.slice(queue.findIndex((command) => command.id === theirs) + 1);
+                // In this case, let's apply the whole queue. A reader of another writer's file is the exception: what
+                // that file was built on must not be applied again, as it would undo what they did.
+                const merged = this.mergedWith.get(mapKey);
+                if (merged?.theirs !== commandId) return queue;
+                return queue.slice(queue.findIndex((command) => command.id === merged.seen) + 1);
             }
             return queue.slice(commandIndex + 1);
         }
@@ -664,7 +681,7 @@ class MapsManager {
         console.info(`[${new Date().toISOString()}] UPLOAD/DELETE DETECTED. CLEAR CACHE FOR: ${key}`);
         this.loadedMaps.delete(key);
         this.loadedMapsCommandsQueue.delete(key);
-        this.builtOn.delete(key);
+        this.mergedWith.delete(key);
         this.clearSaveMapInterval(key);
     }
 

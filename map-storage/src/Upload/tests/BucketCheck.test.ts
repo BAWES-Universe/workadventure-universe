@@ -519,6 +519,8 @@ describe("the startup bucket check", () => {
         // Past the share, the refusal stands: it is not called missing.
         const statuses = answers.slice(30).map((answer) => (answer as S3ServiceException).$metadata.httpStatusCode);
         expect(statuses).toEqual([403, 403]);
+        // Nothing is listed under the name, so a caller with another name for the file may try that.
+        expect(answers[31]).toMatchObject({ unlisted: true });
     });
 
     it.each([

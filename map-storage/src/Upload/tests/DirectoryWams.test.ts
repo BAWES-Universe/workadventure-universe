@@ -559,6 +559,30 @@ describe("folder changes and unsaved edits", () => {
         }
     );
 
+    it("puts back a room with what was changed in it and not saved, when a ZIP cannot finish", async () => {
+        await disk.writeStringAsFile(key, blank);
+        const old = await mapsManager.getOrLoadGameMap(key);
+        old.updateLastCommandIdProperty("unsaved");
+        vi.spyOn(disk, "deleteFilesExceptWAM").mockRejectedValueOnce(new Error("store away"));
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+        const archive = archiver("zip");
+        const chunks: Buffer[] = [];
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        archive.append(JSON.stringify({ ...JSON.parse(blank), mapUrl: "./new.tmj" }), { name: "map.wam" });
+        await archive.finalize();
+        const body = new FormData();
+        body.append("directory", "/rooms/a");
+        body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+        const response = await fetch(url + "/upload", { method: "POST", body });
+
+        expect(response.status).toBe(500);
+        expect(JSON.parse(await disk.readFileAsString(key))).toMatchObject({
+            ...JSON.parse(blank),
+            lastCommandId: "unsaved",
+        });
+    });
+
     it.each(["PUT", "ZIP"])("reconciles an ambiguous %s replacement before another edit", async (method) => {
         await disk.writeStringAsFile(key, blank);
         const old = await mapsManager.getOrLoadGameMap(key);
@@ -582,8 +606,8 @@ describe("folder changes and unsaved edits", () => {
         let loseConfirmation = true;
         let written = false;
         vi.spyOn(disk, "writeStringAsFile").mockImplementation((name, bytes) => {
-            // The map list is written too, after a failed ZIP.
-            if (name === key) {
+            // The map list is written too, after a failed ZIP. A ZIP's put-back of the room does not get through.
+            if (name === key && !written) {
                 stored = bytes;
                 written = true;
             }

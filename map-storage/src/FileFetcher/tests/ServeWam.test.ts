@@ -141,3 +141,35 @@ it("finds a room kept only under the forwarded host with its port, as an upload 
         server.closeAllConnections();
     }
 });
+
+it.each([
+    ["nothing is listed under it", true, 200],
+    ["it cannot be told whether the file is there", false, 403],
+])("when the first name is refused and %s", async (_case, unlisted, status) => {
+    const app = express();
+    app.set("trust proxy", true);
+    const serveStaticFile = vi.fn((key: string, res: express.Response, next: express.NextFunction) => {
+        if (key === "maps.example.test:8443/a/map.wam") return void res.send({});
+        next(Object.assign(new Error("Forbidden"), { status: 403, unlisted }));
+    });
+    app.get(
+        /.*\.wam$/,
+        serveWam({ serveStaticFile } as unknown as FileSystemInterface, () => undefined)
+    );
+    app.use((error: { status: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+        res.status(error.status).end();
+    });
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test server address");
+    try {
+        const response = await fetch(`http://127.0.0.1:${address.port}/a/map.wam`, {
+            headers: { "X-Forwarded-Host": "maps.example.test:8443" },
+        });
+        expect(response.status).toBe(status);
+    } finally {
+        server.close();
+        server.closeAllConnections();
+    }
+});

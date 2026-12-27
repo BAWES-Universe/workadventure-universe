@@ -297,7 +297,8 @@ export class UploadController {
 
                     // Rooms that exist are replaced first, while the files they name are all still there: a store that
                     // refuses one, because another map-storage changed the room meanwhile, leaves the folder as it was.
-                    const replacedRooms: { key: string; wamUrl: string; previous: string; content: string }[] = [];
+                    type Replaced = { key: string; wamUrl: string; previous: string; content: string; unsure: boolean };
+                    const replacedRooms: Replaced[] = [];
                     const replaceRooms = async () => {
                         for (const zipEntry of zipEntries) {
                             const key = mapPath(path.join(directory, zipEntry.path), req);
@@ -316,6 +317,12 @@ export class UploadController {
                                     if (!(error instanceof FileNotFoundError)) throw error;
                                     throw new Error(`${key} was removed during the upload`, { cause: error });
                                 });
+                            // Noted before the write: one whose outcome is never learnt is put back too. With what
+                            // people had changed and not saved yet, which the write takes out of the room.
+                            // eslint-disable-next-line no-await-in-loop
+                            const before = await mapsManager.withUnsaved(key, previous);
+                            const room = { key, wamUrl, previous: before, content, unsure: false };
+                            replacedRooms.push(room);
                             // eslint-disable-next-line no-await-in-loop
                             await this.writeWamReplacement(
                                 key,
@@ -323,27 +330,49 @@ export class UploadController {
                                 storageDomain(req),
                                 () => this.announceReplacement(wamUrl, storageDomain(req), key),
                                 version
-                            );
-                            replacedRooms.push({ key, wamUrl, previous, content });
+                            ).catch((error: unknown) => {
+                                // A refused write is never in the file; any other failed one can still land.
+                                if (isWriteConflict(error)) replacedRooms.pop();
+                                else room.unsure = true;
+                                throw error;
+                            });
                             wamToPurge.push(wamUrl);
+                        }
+                    };
+                    /** Writes the earlier file back over our own write, and says whether it was there to write over. */
+                    const putBack = async ({ key, previous, content }: Replaced) => {
+                        const version: FileVersion = {};
+                        try {
+                            // Only over our own write: what someone else put there since stays.
+                            if ((await this.fileSystem.readFileAsString(key, version)) !== content) return false;
+                            await this.fileSystem.writeStringAsFile(key, previous, version);
+                            mapsManager.clearAfterUpload(key);
+                            return true;
+                        } catch (error) {
+                            console.error(`[${new Date().toISOString()}] Could not put ${key} back`, error);
+                            Sentry.captureException(error);
+                            return false;
                         }
                     };
                     /** Puts back the rooms replaced by an upload that could not go on. */
                     const restoreRooms = async () => {
-                        for (const { key, wamUrl, previous, content } of replacedRooms.reverse()) {
-                            const version: FileVersion = {};
-                            try {
-                                // Only over our own write: what someone else put there since stays.
-                                // eslint-disable-next-line no-await-in-loop
-                                if ((await this.fileSystem.readFileAsString(key, version)) !== content) continue;
-                                // eslint-disable-next-line no-await-in-loop
-                                await this.fileSystem.writeStringAsFile(key, previous, version);
-                                mapsManager.clearAfterUpload(key);
-                            } catch (error) {
-                                console.error(`[${new Date().toISOString()}] Could not put ${key} back`, error);
-                                Sentry.captureException(error);
+                        for (const room of replacedRooms.reverse()) {
+                            const { key, wamUrl, content } = room;
+                            const announce = () => this.announceReplacement(wamUrl, storageDomain(req), key);
+                            // eslint-disable-next-line no-await-in-loop
+                            if (!(await putBack(room)) && room.unsure) {
+                                // Our write can still land: it is put back then.
+                                const later = () => {
+                                    editionLocks
+                                        .waitForLock(key, async () => {
+                                            await putBack(room);
+                                        })
+                                        .then(announce)
+                                        .catch((error) => Sentry.captureException(error));
+                                };
+                                this.announceIfItLands(key, content, undefined, later, true);
                             }
-                            this.announceReplacement(wamUrl, storageDomain(req), key);
+                            announce();
                         }
                     };
 
