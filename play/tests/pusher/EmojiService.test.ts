@@ -39,6 +39,12 @@ describe("EmojiService", () => {
         );
     });
 
+    it("passes on how many of each kind the universe may hold", async () => {
+        const data = { ...UNIVERSE, limits: { maxStill: 50, maxAnimated: 25, maxDimension: 128, maxKilobytes: 256 } };
+        const { emojis } = service(vi.fn(() => Promise.resolve({ data })));
+        expect(await emojis.list(ROOM, PERSON)).toEqual({ ...UNIVERSE, limits: { maxStill: 50, maxAnimated: 25 } });
+    });
+
     it("has none without Orbit, or with an Orbit that has no emojis", async () => {
         const none = { universeId: "", universeName: "", emojis: [], canAdd: false };
         expect(await new EmojiService(undefined, undefined).list(ROOM, PERSON)).toEqual(none);

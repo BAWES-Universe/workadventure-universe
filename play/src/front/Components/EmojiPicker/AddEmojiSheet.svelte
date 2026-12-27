@@ -2,7 +2,8 @@
     import { onDestroy } from "svelte";
     import LL from "../../../i18n/i18n-svelte";
     import { MAX_EMOJI_UPLOAD_BYTES } from "../../../common/CustomEmoji";
-    import { addUniverseEmoji, CustomEmojiError, universeEmojis } from "./customEmoji";
+    import { addUniverseEmoji, CustomEmojiError, fullKinds, universeEmojis, whoCanMakeRoom } from "./customEmoji";
+    import type { UniverseEmojis } from "./customEmoji";
     import { IconPhoto } from "@wa-icons";
 
     export let universeName: string;
@@ -20,6 +21,18 @@
     let saving = false;
     let gone = false;
     let input: HTMLInputElement;
+    // What had no room for the picture that was refused: another picture may be of the other kind
+    let refused: "all" | "still" | "moving" | undefined;
+
+    $: full = fullKinds($universeEmojis) === "all" ? "all" : refused;
+    $: noRoom = full ? noRoomWords(full, $universeEmojis) : "";
+
+    function noRoomWords(kind: "all" | "still" | "moving", universe: UniverseEmojis | undefined): string {
+        const words = $LL.chat.emojiPicker.add;
+        const held = { all: words.noRoomAll, still: words.noRoomStill, moving: words.noRoomMoving };
+        const toDo = { any: words.removeOne, own: words.removeOwn, none: words.askAdmin };
+        return `${held[kind]()} ${toDo[whoCanMakeRoom(universe, kind)]()}`;
+    }
 
     /** A name as it may be typed: lower case letters, numbers and underscores, without the colons. */
     function cleaned(typed: string): string {
@@ -34,6 +47,7 @@
         const chosen = (event.currentTarget as HTMLInputElement).files?.[0];
         if (!chosen) return;
         problem = "";
+        refused = undefined;
         if (chosen.size > MAX_EMOJI_UPLOAD_BYTES) {
             problem = $LL.chat.emojiPicker.add.tooBig();
             return;
@@ -58,11 +72,6 @@
                 return usable.test(name) ? words.nameStandard({ name }) : words.nameRules();
             case "name_taken":
                 return words.nameTaken({ name });
-            case "full":
-                // Only someone who may remove any of them is told to; anyone else is sent to who can
-                return $universeEmojis?.emojis.length && $universeEmojis.emojis.every((emoji) => emoji.canRemove)
-                    ? words.fullRemove()
-                    : words.full();
             case "too_many":
                 return words.tooMany();
             case "too_big":
@@ -77,7 +86,7 @@
     }
 
     function add() {
-        if (!picture || saving) return;
+        if (!picture || saving || noRoom) return;
         if (!usable.test(name)) {
             problem = $LL.chat.emojiPicker.add.nameRules();
             return;
@@ -90,7 +99,9 @@
                 if (!gone) onAdded(added);
             })
             .catch((error) => {
-                problem = problemOf(error instanceof CustomEmojiError ? error.code : "");
+                const code = error instanceof CustomEmojiError ? error.code : "";
+                if (code === "full") refused = fullKinds($universeEmojis) ?? "all";
+                else problem = problemOf(code);
                 saving = false;
             });
     }
@@ -163,15 +174,20 @@
         </div>
     {/if}
 
-    {#if problem}
-        <p class="problem" role="alert">{problem}</p>
+    {#if noRoom || problem}
+        <p class="problem" role="alert">{noRoom || problem}</p>
     {/if}
 
     <div class="buttons">
         <button type="button" class="cancel" on:click|stopPropagation={onCancel}
             >{$LL.chat.emojiPicker.add.cancel()}</button
         >
-        <button type="submit" class="save" disabled={!picture || name.length < 2 || saving} data-testid="addEmojiSave">
+        <button
+            type="submit"
+            class="save"
+            disabled={!picture || name.length < 2 || saving || !!noRoom}
+            data-testid="addEmojiSave"
+        >
             {saving ? $LL.chat.emojiPicker.add.adding() : $LL.chat.emojiPicker.addEmoji()}
         </button>
     </div>

@@ -31,6 +31,8 @@ const UniverseEmojis = z.object({
     universeName: z.string(),
     emojis: z.array(UniverseEmoji),
     canAdd: z.boolean(),
+    // How many of each kind the universe may hold, so that the add sheet can say there is no room before a try
+    limits: z.object({ maxStill: z.number(), maxAnimated: z.number() }).optional(),
     // The universes the person is a member of, so that an emoji's card may name one. Absent from an older Orbit
     memberOf: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
 });

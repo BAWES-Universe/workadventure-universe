@@ -19,6 +19,7 @@ export interface UniverseEmojis {
     universeName: string;
     emojis: CustomEmoji[];
     canAdd: boolean;
+    limits?: { maxStill: number; maxAnimated: number };
     /** The universes this person is a member of. */
     memberOf?: { id: string; name: string }[];
 }
@@ -158,11 +159,35 @@ export async function addUniverseEmoji(name: string, picture: Blob): Promise<voi
         const body = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
         // The server refuses a body over its limit before it reads a code out of it
         const code = response.status === 413 ? "too_big" : typeof body?.error === "string" ? body.error : "unavailable";
+        // What the list says is what there is room for now, and whose it is
+        if (code === "full") {
+            asking = undefined;
+            await refreshUniverseEmojis().catch((error) => console.warn(error));
+        }
         throw new CustomEmojiError(code);
     }
     // One asked for before the add may still be on its way: ask anew
     asking = undefined;
     await refreshUniverseEmojis();
+}
+
+/** Which kinds have no room left: undefined while both have some. */
+export function fullKinds(universe: UniverseEmojis | undefined): "all" | "still" | "moving" | undefined {
+    if (!universe?.limits) return undefined;
+    const moving = universe.emojis.filter((emoji) => emoji.animated).length;
+    const fullStill = universe.emojis.length - moving >= universe.limits.maxStill;
+    const fullMoving = moving >= universe.limits.maxAnimated;
+    if (fullStill && fullMoving) return "all";
+    if (fullStill) return "still";
+    return fullMoving ? "moving" : undefined;
+}
+
+/** Whether the person may remove any emoji of the full kind, only some they added, or none. */
+export function whoCanMakeRoom(universe: UniverseEmojis | undefined, full: "all" | "still" | "moving") {
+    const held = (universe?.emojis ?? []).filter((emoji) => full === "all" || emoji.animated === (full === "moving"));
+    const removable = held.filter((emoji) => emoji.canRemove).length;
+    if (removable === 0) return "none";
+    return removable === held.length ? "any" : "own";
 }
 
 /** One emoji's picture, through our own server, to be copied into a private chat. */
