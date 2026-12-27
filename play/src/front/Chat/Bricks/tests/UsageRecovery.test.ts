@@ -55,6 +55,22 @@ describe("Private usage recovery", () => {
         }
     });
 
+    it("shows a notice's first paragraph as its title, and a single paragraph as plain words", async () => {
+        const notice = { product: "apps" as const, resumesAt, botId: "brick" };
+        card = new Recovery({
+            target,
+            props: { notice, line: "Your App use is used up\n\nYou can still chat with me." },
+        });
+        await tick();
+        expect(target.querySelector("p.title")?.textContent).toBe("Your App use is used up");
+        expect(target.textContent).toContain("You can still chat with me.");
+        card.$destroy();
+        card = new Recovery({ target, props: { notice, line: "Waiting for more usage." } });
+        await tick();
+        expect(target.querySelector("p.title")).toBeNull();
+        expect(target.textContent).toContain("Waiting for more usage.");
+    });
+
     it("sends once, disallows a second tap while pending, and confirms only after the owner request succeeds", async () => {
         let done!: (sent: boolean) => void;
         actions.askForAppUsage.mockImplementationOnce(

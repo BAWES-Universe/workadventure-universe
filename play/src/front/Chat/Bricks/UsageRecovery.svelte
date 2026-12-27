@@ -7,6 +7,10 @@
     export let line = "";
 
     $: words = $LL.chat.brick.usage;
+    // A notice with a first paragraph of its own is a title and what it means (the approved drawing); one paragraph is just the words
+    $: [first, ...rest] = line.split("\n\n");
+    $: title = rest.length ? first : "";
+    $: body = rest.length ? rest.join("\n\n") : first;
     // An own AI key is a way on for everyone. An App has none shown here: the notice does not say which App stopped, and not every App
     // can be finished on one's own account, so a button for it could lead nowhere
     $: ai = notice.product === "goals";
@@ -32,7 +36,8 @@
 </script>
 
 <div class="recovery" data-testid="usageRecovery">
-    {#if line}<p>{line}</p>{/if}
+    {#if title}<p class="title">{title}</p>{/if}
+    {#if body}<p>{body}</p>{/if}
     <div class="actions">
         {#if state !== "sent"}
             <button class="u-cta" type="button" disabled={state === "pending"} on:click|stopPropagation={ask}
@@ -74,6 +79,10 @@
     }
     p {
         margin: 0.5rem 0;
+    }
+    .title {
+        font-weight: 700;
+        font-size: 1rem;
     }
     button {
         border: 1px solid transparent;

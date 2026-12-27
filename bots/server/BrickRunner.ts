@@ -344,13 +344,13 @@ export function heldText(notice: HeldNotice): string {
     const product = notice.product ?? 'goals';
     if (notice.type === 'gift') {
         if (product === 'instant') return 'You have more web searches now. Thanks for waiting.';
-        if (product === 'apps') return 'You have more App allowance now. Thanks for waiting.';
+        if (product === 'apps') return 'You have more App use now. Thanks for waiting.';
         return 'You have more usage for goals and tasks now. Thanks for waiting.';
     }
     const label = routineName(notice);
     if (notice.type === 'back') {
         if (product === 'instant') return 'Back to normal. You can search the web again.';
-        if (product === 'apps') return 'Back to normal. Your App allowance is back.';
+        if (product === 'apps') return 'Back to normal. Your App use is back.';
         if (!notice.skipped) return 'Back to normal. Your goals and tasks can run again.';
         return `Back to normal. I paused ${label.toLowerCase()} ${notice.skipped} ${notice.skipped === 1 ? 'time' : 'times'} while usage was out.`;
     }
@@ -360,10 +360,10 @@ export function heldText(notice: HeldNotice): string {
     }
     const { month, date } = monthlyReset(notice);
     if (product === 'apps' && notice.shared) {
-        return `The App allowance everyone shares is used up for ${month}. It comes back on ${date}.\n\nStill working: chat with me.`;
+        return `The App use everyone shares is used up for ${month}\n\nIt comes back on ${date}. You can still chat with me.`;
     }
     return product === 'apps'
-        ? `Your App allowance for ${month} is used up. It comes back on ${date}.\n\nStill working: chat with me.`
+        ? `Your App use for ${month} is used up\n\nIt comes back on ${date}, unless you get more. You can still chat with me.`
         : `Your free web searches for ${month} are used up. They come back on ${date}. Still working: chat with me, and any search App you connected yourself.`;
 }
 
