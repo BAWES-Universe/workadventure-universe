@@ -44,6 +44,7 @@ import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { RedisToolCallsSettingStore, type ToolCallsRedis } from './ToolCallsSettingStore';
 import { createComputerRunner, probeRelay, relayUrlFromEnv, runnerOrbitFor, type ComputerRunner } from './ComputerRunner';
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
+import { noLongerThan } from './noLongerThan';
 import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { linkOfStore } from '../services/ChatFiles';
@@ -495,13 +496,14 @@ async function shutdown(signal: string) {
         // ones being answered get the same time. Kept under the container's stop grace, so nothing is killed mid-way.
         // The Brick's chats being cleared wait in the same breath, never after it: no new Brick is started, and the one under way is asked for
         // again by the next bot server if it does not finish. All three share the one grace, which stays under the container's stop time.
-        const [settled, drained] = await Promise.all([
+        const waited = await noLongerThan(DM_SHUTDOWN_GRACE_MS + 1000, 'direct messages', Promise.all([
             matrixRouter ? matrixRouter.settle(DM_SHUTDOWN_GRACE_MS) : true,
             matrixBridge ? matrixBridge.stop(DM_SHUTDOWN_GRACE_MS) : true,
             chatPurges?.stop(DM_SHUTDOWN_GRACE_MS),
             // What is waiting now goes in the same time, so only the last lines are left for shutdown() below
             botManager.saveMemoryBeforeStopping(),
-        ]);
+        ]));
+        const [settled, drained] = waited ?? [false, false];
         if (!settled || !drained) {
             console.warn('[BotServer] Some direct messages were still being answered at shutdown');
         }
