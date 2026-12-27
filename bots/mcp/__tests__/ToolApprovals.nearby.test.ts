@@ -145,7 +145,7 @@ function setup(options: { write?: (prompt: string) => string | null | Promise<st
 const input = (overrides: Partial<ProposeInput> = {}): ProposeInput => ({ botId: 'b1', roomId: SPACE, person: KHALID, toolName: 'send_email', toolTitle: 'Send email', entry: ENTRY, args: ARGS, decision: ASK, ...overrides });
 const tap = (ask: string, revision: number, t: Record<string, unknown>) => ({ ask, revision, tap: t as never });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-const fits = (prompt: string) => (prompt.includes('Say that you did it') ? 'Khalid, I sent the email for you.' : prompt.includes('did not do it') ? "Khalid, I didn't send the email." : prompt.includes('changed') ? 'Khalid, I changed the email and need your OK again.' : 'Khalid, I need your OK to send an email for you.');
+const fits = (prompt: string) => (prompt.includes('Say that you did it') ? 'Khalid, I sent the email for you.' : prompt.includes('did not do it') ? "Khalid, I didn't send the email." : prompt.includes('did not work') ? "Khalid, the email didn't work." : prompt.includes('changed') ? 'Khalid, I changed the email and need your OK again.' : 'Khalid, I need your OK to send an email for you.');
 
 let s: Setup;
 beforeEach(() => {
@@ -294,12 +294,12 @@ describe('the line everyone reads', () => {
         expect(s.lines).toEqual([]);
     });
 
-    it("says it didn't when the call failed", async () => {
+    it("says it did not work when the call failed", async () => {
         s = setup({ write: fits, runResult: { error: 'refused', outcome: 'failed' } });
         await proposeSaid(input());
         await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
-        expect(s.lines).toEqual(["Khalid, I didn't send the email."]);
+        expect(s.lines).toEqual(["Khalid, the email didn't work."]);
     });
 });
 
@@ -392,6 +392,36 @@ describe('a tap in a bubble', () => {
         s.approvals.touch('b1', SPACE, KHALID);
         await settle();
         expect(s.orbit.touched).toEqual([`near:${SPACE}`]);
+    });
+});
+
+describe('the line that says how it ended', () => {
+    it('says it did not work when the run failed, never that it was not done', async () => {
+        s = setup({ runResult: { error: 'Tool error: 2 of 5 sent', outcome: 'failed' } });
+        await proposeSaid(input());
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.written.at(-1)!.prompt).toContain('Say that you tried and it did not work.');
+        expect(s.lines.at(-1)).toBe("Khalid, the email didn't work.");
+    });
+
+    it('still says it was not done after a no', async () => {
+        await proposeSaid(input());
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+        await settle();
+        expect(s.written.at(-1)!.prompt).toContain('Say that you did not do it.');
+        expect(s.lines.at(-1)).toBe("Khalid, I didn't send the email.");
+    });
+
+    it('still says it was not done when nobody answered', async () => {
+        vi.useFakeTimers();
+        await proposeSaid(input());
+        s.clock.now += 11 * 60_000;
+        await vi.advanceTimersByTimeAsync(11 * 60_000);
+        expect(s.cards.at(-1)!.ask.answer).toEqual({ expired: true });
+        expect(s.written.at(-1)!.prompt).toContain('Say that you did not do it.');
+        expect(s.lines.at(-1)).toBe("Khalid, I didn't send the email.");
+        expect(s.run).not.toHaveBeenCalled();
     });
 });
 

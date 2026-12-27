@@ -956,7 +956,7 @@ export class ToolApprovals {
     }
 
     /** How a card ended, for everyone in the bubble, once. The card itself already says it to the person who asked. */
-    private async endLine(card: Card, moment: Extract<Moment, 'sent' | 'notDone'>): Promise<void> {
+    private async endLine(card: Card, moment: Extract<Moment, 'sent' | 'notDone' | 'failed'>): Promise<void> {
         if (!card.nearby || card.said) return;
         card.said = true;
         clearTimeout(card.timer);
@@ -983,7 +983,7 @@ export class ToolApprovals {
         if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
-        else if (outcome.state === 'failed') await this.endLine(card, 'notDone');
+        else if (outcome.state === 'failed') await this.endLine(card, 'failed');
     }
 
     /** The line that says the bot asks was said: what comes after it may be said now. */

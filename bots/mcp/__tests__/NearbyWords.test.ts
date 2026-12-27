@@ -6,11 +6,12 @@ import { describe, expect, it } from 'vitest';
 import { acceptLine, fallbackLine, isConfirm, nameForLine, tapInstead, wordsPrompt } from '../NearbyWords';
 
 describe('the line when the extra AI reply fails', () => {
-    it('is the title as it is, at each of the four moments', () => {
+    it('is the title as it is, at each of the five moments', () => {
         expect(fallbackLine('ask', 'Khalid', 'Send email')).toBe('Khalid, I need your OK for Send email.');
         expect(fallbackLine('changed', 'Khalid', 'Send email')).toBe('Khalid, I changed Send email and need your OK again.');
         expect(fallbackLine('sent', 'Khalid', 'Send email')).toBe('Khalid, Send email is done.');
         expect(fallbackLine('notDone', 'Khalid', 'Send email')).toBe('Khalid, Send email was not done.');
+        expect(fallbackLine('failed', 'Khalid', 'Send email')).toBe("Khalid, Send email didn't work.");
     });
 
     it('starts with a capital when there is no name', () => {
