@@ -349,6 +349,8 @@ export class UploadController {
                             console.warn(`[${new Date().toISOString()}] Could not remove a copy of ${room.key}`, error);
                         });
                     const replacedRooms: Replaced[] = [];
+                    // A copy the ZIP itself brings is kept, whatever made it.
+                    const brought = new Set(zipEntries.map((entry) => mapPath(path.join(directory, entry.path), req)));
                     const replaceRooms = async () => {
                         for (const zipEntry of zipEntries) {
                             const key = mapPath(path.join(directory, zipEntry.path), req);
@@ -376,7 +378,7 @@ export class UploadController {
                             // Kept in the store until the upload can no longer be undone: putting it back can fail,
                             // and the server can stop. Where it cannot be kept, the room is not replaced.
                             // eslint-disable-next-line no-await-in-loop
-                            const drop = await mapsManager.keepWhileReplacing(key, before);
+                            const drop = await mapsManager.keepWhileReplacing(key, before, (copy) => brought.has(copy));
                             const room = { key, wamUrl, previous: before, content, unsure: false, dropCopy: drop };
                             replacedRooms.push(room);
                             // eslint-disable-next-line no-await-in-loop
@@ -515,8 +517,14 @@ export class UploadController {
                             },
                             async () => {
                                 // Past undoing from here.
-                                await Promise.all(replacedRooms.map(dropCopy));
                                 await publish();
+                                // Until all of the ZIP is in, a copy can be the one way back to what a room held.
+                                if (!failed) await Promise.all(replacedRooms.map(dropCopy));
+                                else if (replacedRooms.length)
+                                    console.warn(
+                                        `[${new Date().toISOString()}] ZIP upload failed part way. These rooms were replaced, what they held is kept beside them`,
+                                        JSON.stringify(replacedRooms.map((room) => room.key))
+                                    );
                             }
                         );
                     } catch (error) {

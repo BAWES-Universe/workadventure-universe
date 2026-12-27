@@ -716,6 +716,50 @@ describe("folder changes and unsaved edits", () => {
         expect(await disk.readFileAsString("rooms/a/" + copy)).toContain("unsaved");
     });
 
+    it("keeps what a replaced room held when a later entry of the ZIP fails", async () => {
+        const saved = blank.replace("map.tmj", "saved.tmj");
+        await disk.writeStringAsFile(key, saved);
+        await disk.writeStringAsFile("rooms/a/tileset1.png", "old tiles");
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const upload = async (entries: [string, string][]) => {
+            const chunks: Buffer[] = [];
+            const archive = archiver("zip");
+            archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+            for (const [name, content] of entries) archive.append(content, { name });
+            await archive.finalize();
+            const body = new FormData();
+            body.append("directory", "/rooms/a");
+            body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+            return (await fetch(url + "/upload", { method: "POST", body })).status;
+        };
+        const copies = async () => (await disk.listFiles("rooms/a")).filter(isRecoveryCopy);
+        vi.spyOn(disk, "writeFile").mockRejectedValueOnce(new Error("disk full"));
+
+        expect(
+            await upload([
+                ["map.wam", blank],
+                ["tileset1.png", "tiles"],
+            ])
+        ).toBe(500);
+
+        const [kept, ...others] = await copies();
+        expect(others).toEqual([]);
+        expect(await disk.readFileAsString("rooms/a/" + kept)).toBe(saved);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("kept beside them"), JSON.stringify([key]));
+
+        // The same room content again, replaced by a ZIP that brings that copy back: it stays.
+        await disk.writeStringAsFile(key, saved);
+        await disk.deleteFiles("rooms/a/" + kept);
+        expect(
+            await upload([
+                ["map.wam", blank],
+                [kept, saved],
+            ])
+        ).toBe(200);
+        expect(await copies()).toEqual([kept]);
+    });
+
     it("deletes a single file that is not a room's", async () => {
         await disk.writeStringAsFile("rooms/a/picture.png", "bytes");
         const response = await fetch(url + "/rooms/a/picture.png", { method: "DELETE" });
