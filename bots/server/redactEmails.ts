@@ -15,10 +15,12 @@ const REDACTED = "[email]";
 const ESCAPE = "%(?:25){0,4}";
 /** The bytes an encoded letter is written with: ASCII letters, and those of a letter beyond ASCII. None of them is "25". */
 const LETTER = "(?:4[1-9A-Fa-f]|5[0-9Aa]|6[1-9A-Fa-f]|7[0-9Aa]|[89A-Fa-f][0-9A-Fa-f])";
-const LABEL = `(?:[\\p{L}\\p{N}-]|${ESCAPE}(?:2[Dd]|3[0-9]|${LETTER})){1,63}`;
+/** What a letter is written with besides itself: the marks on it (Indic vowels, a decomposed umlaut), and the two joiners. */
+const MARKS = "\\p{M}\\u200C\\u200D";
+const LABEL = `(?:[\\p{L}\\p{N}${MARKS}-]|${ESCAPE}(?:2[Dd]|3[0-9]|${LETTER})){1,63}`;
 const DOT = `(?:\\.|${ESCAPE}2[Ee])`;
 const EMAIL = new RegExp(
-    `[\\p{L}\\p{N}._+%-]{1,64}(?:@|${ESCAPE}40)${LABEL}(?:${DOT}${LABEL}){0,8}${DOT}(?:\\p{L}|${ESCAPE}${LETTER}){2,24}`,
+    `[\\p{L}\\p{N}${MARKS}._+%-]{1,64}(?:@|${ESCAPE}40)${LABEL}(?:${DOT}${LABEL}){0,8}${DOT}(?:\\p{L}|${ESCAPE}${LETTER})(?:[\\p{L}${MARKS}]|${ESCAPE}${LETTER}){1,23}`,
     "gu"
 );
 
