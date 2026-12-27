@@ -16,7 +16,7 @@
      * answers again in their own clock, and the way out that fits them. Only they see it; no AI wrote it.
      * A signed-in person out of Universe AI replies (approved 27 Dec 2026) asks for more first. The Brick's maker can also
      * use their own AI account: fixed steps, then a real test of the key, and the Brick moves to it only when they say so.
-     * This card names no goal or task, so it starts none: a waiting one is taken up from its own card or page.
+     * This card names no goal or task, so it asks for none to run. (Orbit itself takes up waiting ones on an own key.)
      */
     export let replyLimit: BotReplyLimit;
 
