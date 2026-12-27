@@ -97,6 +97,8 @@ export const BRICK_NOT_MADE_TEXT = "I couldn't make it just now. Ask me again in
 const NOTE_HISTORY_MAX = 1500;
 const NEW_CONVERSATION_AFTER_MS = 30 * 60 * 1000;
 const CONFIG_CACHE_MS = 60 * 1000;
+/** The longest a post waits for the first read of its Brick's memories (forgetMark). */
+const READ_BEFORE_POST_MS = 5 * 1000;
 /** Orbit gets this long to send a bot's settings before the lookup counts as failed (the person hears "couldn't answer"). */
 const CONFIG_TIMEOUT_MS = 10 * 1000;
 const MAX_TRACKED_PEOPLE = 10000;
@@ -495,7 +497,16 @@ export class DmReplyService extends BaseBehavior {
         }
     }
 
-    forgetMark(): number {
+    /**
+     * The Forgets so far, for a post about to be sent (keepPosted). The first read of a Brick's memories takes in Forgets from
+     * long before: it comes first, so that they are no news of one. Not waited for long: a post that goes out before that read is
+     * done is not kept when the read names its person, as nothing says which of the two came first.
+     */
+    async forgetMark(botId: string): Promise<number> {
+        let timer: NodeJS.Timeout | undefined;
+        const longEnough = new Promise<void>((resolve) => (timer = setTimeout(resolve, READ_BEFORE_POST_MS)));
+        await Promise.race([this.ensureMemoriesLoaded(botId), longEnough]);
+        clearTimeout(timer);
         return this.conversationMemory?.forgetMark?.() ?? 0;
     }
 
@@ -511,11 +522,8 @@ export class DmReplyService extends BaseBehavior {
         this.waiting.delete(key);
         const previous = this.queues.get(key);
         const memory = this.conversationMemory;
-        // The first read of a Brick's memories takes in Forgets from long before this was posted: those are no news of one
-        const mark =
-            this.loadedBots.has(botId) || this.botManager.getBot(botId)
-                ? Promise.resolve(posted ?? memory?.forgetMark?.() ?? 0)
-                : this.ensureMemoriesLoaded(botId).then(() => memory?.forgetMark?.() ?? 0);
+        const read = this.loadedBots.has(botId) || this.botManager.getBot(botId);
+        const mark = posted ?? (read ? (memory?.forgetMark?.() ?? 0) : this.forgetMark(botId));
         const next = (previous ?? Promise.resolve())
             .catch(() => undefined)
             .then(async () => {

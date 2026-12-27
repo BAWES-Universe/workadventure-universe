@@ -970,20 +970,21 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(hash.size).toBe(0);
     });
 
-    it('keeps a waiting file that a newer copy in Orbit, with every line, does not hold', async () => {
-        const { hash, saves } = store();
-        const first = server({ away: true });
+    it('keeps a file that began to wait after Orbit took the last line', async () => {
+        const { saves } = store();
+        const orbit = { away: false };
+        const first = server(orbit);
+        await first.loadMemories(BOT);
         await annaSays(first, 'send me a');
-        first.getMemory(BOT, NUMBER)!.pendingMedia = [waitingFile('https://files.example/a.pdf')];
+        const row = structuredClone(taken.at(-1)!);
+        first.getMemory(BOT, NUMBER)!.pendingMedia = [{ ...waitingFile('https://files.example/a.pdf'), createdAt: Date.now() }];
+        orbit.away = true;
+        (first as unknown as { scheduleDebouncedSave(bot: string, number: number): void }).scheduleDebouncedSave(BOT, NUMBER);
         await stop(first, saves);
-        const left = (JSON.parse([...hash.values()][0]) as { memory: BotPlayerMemory }).memory;
-        const row = { ...left, personalInfo: { ...left.personalInfo, facts: new Map() }, pendingMedia: [], lastUpdated: left.lastUpdated + 1 };
-
         const next = server({ away: false, holds: () => [structuredClone(row)] });
         await next.takeFromLastServer(saves);
         await next.loadMemories(BOT);
         await vi.advanceTimersByTimeAsync(31_000);
-
         expect(taken.at(-1)?.pendingMedia.map((one) => one.url)).toEqual(['https://files.example/a.pdf']);
     });
 
@@ -1002,6 +1003,64 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await vi.advanceTimersByTimeAsync(120_000);
 
         expect(taken.at(-1)?.pendingMedia.map((one) => one.url).sort()).toEqual(['https://files.example/a.pdf', 'https://files.example/b.pdf']);
+    });
+
+    it('does not send a file again when the server that sent it stopped before it was out of the store', async () => {
+        const { hash, client, saves } = store();
+        const first = server({ away: true });
+        await first.loadMemories(BOT).catch(() => undefined);
+        await annaSays(first, 'send me a');
+        first.getMemory(BOT, NUMBER)!.pendingMedia = [waitingFile('https://files.example/a.pdf')];
+        await stop(first, saves);
+        const drop = client.eval;
+        client.eval = async () => {
+            throw new Error('store is away');
+        };
+        const second = server({ away: false, holds: () => [] });
+        await second.takeFromLastServer(new HeldSaves(() => client, 3000, null));
+        await vi.advanceTimersByTimeAsync(31_000);
+        // Anna comes, gets the file and says thanks
+        second.setUserUuid(BOT, NUMBER, 'anna', true);
+        const held = second.getMemory(BOT, NUMBER)!;
+        expect(held.pendingMedia.length).toBe(1);
+        held.pendingMedia = [];
+        second.syncSnapshot(BOT, NUMBER, held);
+        second.addMessage(BOT, NUMBER, 'thanks', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+        const row = structuredClone(taken.at(-1)!);
+        expect(row.pendingMedia).toEqual([]);
+        client.eval = drop;
+        expect(hash.size).toBe(1);
+        const third = server({ away: false, holds: () => [structuredClone(row)] });
+        await third.takeFromLastServer(new HeldSaves(() => client, 3000, null));
+        await third.loadMemories(BOT);
+        await vi.advanceTimersByTimeAsync(31_000);
+        third.setUserUuid(BOT, NUMBER, 'anna', true);
+        expect(third.getMemory(BOT, NUMBER)!.pendingMedia).toEqual([]);
+    });
+
+    it('carries the files that wait in the other chats of a person in every save, until they are sent', async () => {
+        const memory = server({ away: false });
+        await memory.loadMemories(BOT);
+        for (const number of [NUMBER, NUMBER + 1]) memory.setUserUuid(BOT, number, 'anna', true);
+        memory.addMessage(BOT, NUMBER, 'send me a', 'person', 'bubble');
+        memory.getMemory(BOT, NUMBER)!.pendingMedia = [waitingFile('https://files.example/a.pdf')];
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(taken.at(-1)?.pendingMedia.length).toBe(1);
+        memory.addMessage(BOT, NUMBER + 1, 'hello', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(taken.at(-1)?.pendingMedia.length).toBe(1);
+        // Sent in the first chat: no save brings it back
+        const one = memory.getMemory(BOT, NUMBER)!;
+        one.pendingMedia = [];
+        memory.syncSnapshot(BOT, NUMBER, one);
+        memory.addMessage(BOT, NUMBER + 1, 'and again', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(taken.at(-1)?.pendingMedia).toEqual([]);
+        memory.release(BOT, NUMBER);
+        memory.addMessage(BOT, NUMBER + 1, 'once more', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(taken.at(-1)?.pendingMedia).toEqual([]);
     });
 
     it('leaves the files waiting in every chat of a person, each once', async () => {

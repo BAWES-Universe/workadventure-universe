@@ -248,8 +248,8 @@ export interface MatrixDmBridgeDeps {
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null>;
     /** What a bot posted on its own in a person's direct chat: kept in its conversation with them, so their answer is read against it. Never throws. */
     keepPosted?(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number, eventId: string, posted?: number): Promise<boolean | void>;
-    /** The Forgets so far, taken before a post is sent and handed to keepPosted with it. */
-    forgetMark?(): number;
+    /** The Forgets so far, taken before a post is sent and handed to keepPosted with it. Never throws. */
+    forgetMark?(botId: string): Promise<number>;
     /** Optional shared store so the bot still knows its rooms after a restart. */
     rooms?: {
         rememberDmRoom(roomId: string, botId: string): Promise<void>;
@@ -1365,9 +1365,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
         if ('reason' in room) return { ok: false, reason: room.reason };
+        const forgets = await this.deps.forgetMark?.(botId);
         // When it was posted: taken before the send, so it is never later than what Orbit is told afterwards
         const postedAt = Date.now();
-        const forgets = this.deps.forgetMark?.();
         try {
             // A "Worked on its computer" line above what is said (a computer job that finished): a notice, so it never notifies on its own, under its own
             // transaction id so a retry is the same line. A lost line must not cost the person the message.

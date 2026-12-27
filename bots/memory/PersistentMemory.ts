@@ -1416,18 +1416,22 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /**
-     * Orbit keeps one history of a person and a save replaces it: what one tab saves carries the lines of their other chats
-     * too, or the last tab to save would take the lines of the others out.
+     * Orbit keeps one copy of a person and a save replaces it: what one tab saves carries the lines of their other chats
+     * too, and the files that wait in them, or the last tab to save would take those of the others out.
      */
     private withEveryLine(botId: string, userUuid: string, memory: BotPlayerMemory): BotPlayerMemory {
         const snapshot = this.loadedMemoriesByUuid.get(savedKey(botId, userUuid));
-        const active = [...this.getAllMemories()].filter(([name, other]) => name.startsWith(`${botId}_`) && samePerson(this.personOf(name, other), userUuid)).map(([, other]) => other);
+        const active = [...this.getAllMemories()].filter(([name, other]) => name.startsWith(`${botId}_`) && samePerson(this.personOf(name, other), userUuid));
+        // Orbit has the files of each from here on: one that waits there no more was sent, and the next save leaves it out
+        for (const [name, other] of active) this.noteShared(name, other);
+        const others = [...active.map(([, other]) => other), ...(snapshot ? [snapshot] : [])];
         const max = Math.max(this.historyLimit(botId), memory.maxHistorySize || 0);
         let lines = memory.conversationHistory;
-        for (const other of [...active, ...(snapshot ? [snapshot] : [])]) {
-            if (other !== memory) lines = PersistentMemory.mergeHistories(lines, other.conversationHistory, max);
-        }
-        return lines === memory.conversationHistory ? memory : { ...this.cloneMemory(memory), conversationHistory: lines.map((line) => ({ ...line })) };
+        for (const other of others) if (other !== memory) lines = PersistentMemory.mergeHistories(lines, other.conversationHistory, max);
+        const files = this.waitingFiles(botId, userUuid, memory, others);
+        const ids = (items: PendingMedia[]) => items.map(PersistentMemory.fileId).join();
+        if (lines === memory.conversationHistory && ids(files) === ids(memory.pendingMedia ?? [])) return memory;
+        return { ...this.cloneMemory(memory), conversationHistory: lines.map((line) => ({ ...line })), pendingMedia: files };
     }
 
     /** False only when Orbit was asked and did not take it. */
@@ -1891,6 +1895,8 @@ export class PersistentMemory extends ConversationMemory {
             // A file waits in the chat it was asked for in, and one copy is left for all of them: it carries the files of all
             const files = this.waitingFiles(botId, userUuid, freshest, all);
             if (files.length > 0 || memory.pendingMedia?.length) memory.pendingMedia = files;
+            // A file that began to wait after the last line is news too, or a copy Orbit took before it would look as new as this one
+            memory.lastUpdated = Math.max(memory.lastUpdated, ...files.map((file) => file.createdAt));
             const heard = this.forgetsHeard.of(botId) ?? this.checkedTo.get(key);
             saves.push({
                 botId,
@@ -2115,22 +2121,20 @@ export class PersistentMemory extends ConversationMemory {
                     this.inOrbit.add(loadedMemoryKey);
                     // Left by the last server and sent since, but that one stopped before it was out of the store: Orbit has it already
                     const left = this.claims.has(loadedMemoryKey) ? this.loadedMemoriesByUuid.get(loadedMemoryKey) : undefined;
-                    // Its lines say so, every one of them: a row that is only newer may be another server's, without some of these
+                    // Its lines say so, every one of them: a row that is only newer may be another server's, without some of these.
+                    // A file it does not hold was sent since, as a save carries the files of every chat (withEveryLine)
                     const sentBefore =
                         !!left &&
                         memory.lastUpdated >= left.lastUpdated &&
                         PersistentMemory.hasEveryLine(memory.conversationHistory, left.conversationHistory, this.historyLimit(botId)) &&
                         this.activeOf(botId, memory.userUuid).length === 0;
                     const startedBlank = late && !this.heldFromRead.delete(loadedMemoryKey) && !sentBefore;
-                    // Every line can be there and a file still not: it waited in the chat of the server that left this, not in the one that saved them
-                    const holdsItsFiles = !left || PersistentMemory.holdsEveryFile(memory, left);
                     // Left by the last server, while another one saved them too: each holds what the other does not
                     const theirLast = memory.conversationHistory[memory.conversationHistory.length - 1];
                     const parted =
                         !!left &&
-                        (sentBefore
-                            ? !holdsItsFiles
-                            : memory.lastUpdated >= left.lastUpdated || (!!theirLast && !left.conversationHistory.some((line) => line.timestamp === theirLast.timestamp && line.sender === theirLast.sender)));
+                        !sentBefore &&
+                        (memory.lastUpdated >= left.lastUpdated || (!!theirLast && !left.conversationHistory.some((line) => line.timestamp === theirLast.timestamp && line.sender === theirLast.sender)));
                     // So too when Orbit refused what is held here: neither takes the other's place
                     if (!startedBlank && (this.behind.delete(loadedMemoryKey) || parted)) {
                         this.dropRecordedForgets(botId, memory);
@@ -2305,12 +2309,6 @@ export class PersistentMemory extends ConversationMemory {
         return JSON.stringify([item.createdAt, item.originalUrl || item.url, item.audience !== undefined]);
     }
 
-    /** Whether every file that waits in `other` waits in `memory` too. */
-    private static holdsEveryFile(memory: BotPlayerMemory, other: BotPlayerMemory): boolean {
-        const held = new Set((memory.pendingMedia ?? []).map(PersistentMemory.fileId));
-        return (other.pendingMedia ?? []).every((item) => held.has(PersistentMemory.fileId(item)));
-    }
-
     /** The files a number's copy had waiting when another copy of the person was made from it (also one to save), or it from another. */
     private readonly filesShared = new Map<string, Set<string>>();
 
@@ -2437,9 +2435,6 @@ export class PersistentMemory extends ConversationMemory {
             for (const other of copies) {
                 if (other !== freshest) memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, other.conversationHistory, this.historyLimit(botId));
             }
-            // A file waits in the chat it was asked for in, and one copy is saved for all of them: it carries the files of all
-            const files = this.waitingFiles(botId, waiting.userUuid, freshest, copies);
-            if (files.length > 0 || memory.pendingMedia?.length) memory.pendingMedia = files;
             // Held until Orbit takes it
             const held = () => {
                 this.waitingForRead.set(key, waiting);
