@@ -44,13 +44,21 @@ Before any method call, the bot sends a standard MCP `initialize` request:
     "clientInfo": {
       "name": "workadventure-mcp-bot",
       "version": "1.0.0",
-      "player_id": "<player-uuid>"  // null on initial tool discovery
+      "player_id": "<player-id>"  // null on initial tool discovery
     }
   }
 }
 ```
 
-**`player_id`** — stable UUID identifying the player the bot is talking to. Your server can use this to key per-player conversation state, user context, or rate limits. Servers that don't need it can ignore it.
+**`player_id`** — stable id of the player the bot is talking to. Your server can use this to key per-player conversation state, user context, or rate limits. Servers that don't need it can ignore it.
+
+It is never an email address. For a player whose sign-in gives only an email, the bot sends `player-` followed by 32 hex characters made with a secret of the deployment (`SECRET_KEY`, or `BOT_SERVICE_TOKEN` where that is unset; with neither set it sends `null`). Having the address does not let you work it out, and each server origin gets its own, so two servers can't tell it is the same person. It changes if that secret changes or your server moves to another origin.
+
+Earlier versions sent such a player's email itself. To move records keyed on it, ask whoever runs the deployment for the new ids of the addresses you hold. They can work one out with:
+
+```sh
+SERVER=https://tools.example.com EMAIL=sam@example.com node -e 'const c=require("node:crypto");const key=process.env.SECRET_KEY||process.env.BOT_SERVICE_TOKEN;if(!key)throw new Error("Set SECRET_KEY or BOT_SERVICE_TOKEN as the deployment has it");const saved="unverified-"+c.createHash("sha256").update(process.env.EMAIL).digest("hex").slice(0,32);console.log("player-"+c.createHmac("sha256",key).update(`tool-player-id\n${new URL(process.env.SERVER).origin}\n${saved}`).digest("hex").slice(0,32))'
+```
 
 During initial tool discovery (before any player conversation), the bot sends `player_id: null`. Your `initialize` handler should accept `null` — it means "this is a discovery check, not a player session."
 
