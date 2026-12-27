@@ -11,6 +11,7 @@ import type { RememberScope, SavedAction } from './OrbitActions';
 import type { ToolHeading } from './ToolCatalog';
 import { fitAppAnswer, RUN_ANSWER_MAX } from '../server/BrickAppAnswer';
 import { fileCardWords, isBuiltInFileAction } from './ComputerFileCard';
+import { isReadClosedAction, readClosedWords } from './ComputerLookCard';
 import { batchCalls, batchExtras, describeBatch, plainLabel, plainList, plainWords, readsAsWords, withoutProvider } from './AppBatch';
 
 export const ASK_KEY = 'universe.ask';
@@ -136,6 +137,8 @@ export interface CardWords {
     buttons?: ButtonWords;
     /** The card is drawn open, not folded to its first lines: its lines are what the person decides on (a file going to the computer). */
     unfolded?: boolean;
+    /** No "Asks every time" line, on a card whose approved drawing has none. It still asks every time. */
+    quiet?: boolean;
 }
 
 /**
@@ -148,6 +151,7 @@ export function cardWords(toolName: string, toolTitle: string | undefined, args:
     // The cards of a chat file going to the Brick's computer have their own words (file reading, steps 6 and 7): only when the action is ours (an App's tool of the same name is read as that App's)
     const file = isBuiltInFileAction(toolName, serverId) ? fileCardWords(toolName, args) : null;
     if (file) return file;
+    if (isReadClosedAction(toolName, serverId)) return readClosedWords(args);
     const batch = describeBatch(args, appName);
     if (!batch) return { title: cardTitle(toolName, toolTitle), lines: argumentLines(args, inputSchema) };
     const title = clip(batch.title, TITLE_MAX);
@@ -245,11 +249,12 @@ export interface CardFacts {
     app?: { botId: string; serverId: string; name: string };
     /** Drawn open, not folded to its first lines. */
     unfolded?: boolean;
+    quiet?: boolean;
 }
 
 /** The `universe.ask` field for an action as it stands. `answer` is set once the card has ended. */
 export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): AskField {
-    const everyTime = facts.action.heading === 'deletesOrSends' || facts.notReviewed;
+    const everyTime = !facts.quiet && (facts.action.heading === 'deletesOrSends' || facts.notReviewed);
     return {
         v: 1,
         kind: 'approval',
@@ -258,7 +263,7 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
         title: facts.title,
         ...(facts.actsAs ? { actsAs: clip(facts.actsAs, 120) } : {}),
         lines: facts.lines,
-        options: cardOptions(facts.title, everyTime ? null : facts.offer, facts.buttons),
+        options: cardOptions(facts.title, everyTime || facts.quiet ? null : facts.offer, facts.buttons),
         ...(everyTime ? { everyTime: true } : {}),
         ...(facts.notReviewed ? { notReviewed: true } : {}),
         ...(facts.unfolded ? { unfolded: true } : {}),

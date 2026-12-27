@@ -339,6 +339,7 @@ describe('CodeRabbit N7: another chat of the same person starts with none of the
         live.computerControls = controls;
         live.computerRetry = { id: 'job-old', title: 'Visa form' };
         live.computerConfirmations = new ConfirmationQueue();
+        Object.assign(live, { computerRead: 1, lookClosed: [{ path: 'a.txt' }], lookAllowed: [{ path: 'b.txt' }], lookDeclined: true });
         const copy = memory.cloneMemory(live);
         // what the person said is there; the turn's own state is not, and the controls object is never shared
         expect(copy.conversationHistory.map((one: { message: string }) => one.message)).toEqual(live.conversationHistory.map((one: { message: string }) => one.message));
@@ -346,6 +347,7 @@ describe('CodeRabbit N7: another chat of the same person starts with none of the
         expect(copy.computerControls).toBeUndefined();
         expect(copy.computerRetry).toBeUndefined();
         expect(copy.computerConfirmations).toBeUndefined();
+        expect([copy.computerRead, copy.lookClosed, copy.lookAllowed, copy.lookDeclined]).toEqual([undefined, undefined, undefined, undefined]);
         // the question in the active chat is untouched by anything the copy does
         expect(live.computerControls.asks.size).toBe(1);
     });

@@ -1497,6 +1497,11 @@ export class PersistentMemory extends ConversationMemory {
             sentAgain: undefined,
             cardsAgain: undefined,
             filesMade: undefined,
+            // What this turn read of the computer, and the yes or "Not now" it answers, never go to another chat
+            computerRead: undefined,
+            lookClosed: undefined,
+            lookAllowed: undefined,
+            lookDeclined: undefined,
         };
     }
 

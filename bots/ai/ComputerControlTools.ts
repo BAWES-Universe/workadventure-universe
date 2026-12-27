@@ -52,7 +52,7 @@ export function computerControlToolDefinitions(): { type: 'function'; function: 
         function: { name, description, parameters: { type: 'object', properties, ...(required.length ? { required } : {}) } },
     });
     return [
-        tool(COMPUTER_JOBS_TOOL, 'See the jobs on your computer and how each is going: the one working and its step, what needs them, what is waiting in line, what is paused. Use it when they ask how a job is going or what is on your computer. Name a job to also get the steps it took so far.', { job: JOB_ARG, pick: PICK_ARG }),
+        tool(COMPUTER_JOBS_TOOL, 'See the jobs on your computer and how each is going: the one working and its step, what needs them, what is waiting in line, what is paused. Use it when they ask how a job is going. Name a job to also get the steps it took so far.', { job: JOB_ARG, pick: PICK_ARG }),
         tool(PAUSE_JOB_TOOL, 'Pause a job on your computer: it keeps its progress and sign-ins, costs nothing while it waits, and carries on from where it was when they say resume. Use it when they ask you to pause, hold or stop a job "for now". It acts at once: do not ask first.', { job: JOB_ARG, pick: PICK_ARG }),
         tool(RESUME_JOB_TOOL, 'Carry on with a paused job, from where it stopped. It acts at once: do not ask first.', { job: JOB_ARG, pick: PICK_ARG }),
         tool(
