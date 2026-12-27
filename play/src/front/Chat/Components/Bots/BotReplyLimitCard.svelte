@@ -118,6 +118,19 @@
     });
     onDestroy(unsubscribeOrbit);
 
+    /** The goal or task of this Brick that stopped last and still waits, when there is one. */
+    async function stoppedItem(botId: string): Promise<string | undefined> {
+        // A Brick that keeps no goals or tasks has nothing to take up: moving it to the key is all there is to do
+        const answer = (await botApiService.getBrickItems(botId).catch(() => undefined)) as
+            | { items?: Array<{ id?: unknown; heldSince?: unknown }> }
+            | undefined;
+        const waiting = (answer?.items ?? []).filter(
+            (item) => typeof item.id === "string" && typeof item.heldSince === "string"
+        );
+        waiting.sort((a, b) => Date.parse(b.heldSince as string) - Date.parse(a.heldSince as string));
+        return waiting[0]?.id as string | undefined;
+    }
+
     async function goOn() {
         if (!ownKey || busy.has("switch")) return;
         busy.add("switch");
@@ -125,7 +138,11 @@
         switchFailed = false;
         const key = askKey;
         try {
-            await botApiService.updateBot(replyLimit.botId, { aiProviderRef: ownKey.id });
+            const botId = replyLimit.botId;
+            await botApiService.updateBot(botId, { aiProviderRef: ownKey.id });
+            const stopped = await stoppedItem(botId);
+            // Takes up the run that was put off, with its work kept; a second tap adds no second run
+            if (stopped) await botApiService.tapBrickItem(botId, stopped, "run", crypto.randomUUID());
             switchedToOwnKey.add(key, ownKey.name);
         } catch {
             switchFailed = true;
