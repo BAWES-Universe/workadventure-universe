@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -82,11 +83,13 @@ describe("a disk write that stops partway", () => {
     it.each(["text", "bytes", "ZIP entry"])("lets nobody else read %s while it replaces a file", async (kind) => {
         const file = path.join(directory, "room/map.wam");
         await fs.chmod(file, 0o640);
-        const chmod = fs.promises.chmod.bind(fs.promises);
+        // Looked at once the content is in, just before the earlier file's access is copied over.
+        const spied = disk as unknown as { copyAccess: (from: string, to: string, mode: number) => Promise<void> };
+        const copyAccess = spied.copyAccess.bind(disk);
         let whileWritten: number | undefined;
-        vi.spyOn(fs.promises, "chmod").mockImplementationOnce(async (temporary, mode) => {
+        vi.spyOn(spied, "copyAccess").mockImplementationOnce(async (from, temporary, mode) => {
             whileWritten = (await fs.promises.stat(temporary)).mode & 0o777;
-            await chmod(temporary, mode);
+            await copyAccess(from, temporary, mode);
         });
         const entry = { stream: () => Readable.from(["later"]) } as unknown as unzipper.File;
         if (kind === "text") await disk.writeStringAsFile("room/map.wam", "later");
@@ -94,6 +97,63 @@ describe("a disk write that stops partway", () => {
         else await disk.writeFile(entry, "room/map.wam");
         expect(whileWritten).toBe(0o600);
         expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
+    });
+
+    function writeAs(kind: string, content: string) {
+        const entry = { stream: () => Readable.from([content]) } as unknown as unzipper.File;
+        if (kind === "text") return disk.writeStringAsFile("room/map.wam", content);
+        if (kind === "bytes") return disk.writeByteArrayAsFile("room/map.wam", new TextEncoder().encode(content));
+        return disk.writeFile(entry, "room/map.wam");
+    }
+
+    // Access lists need the acl tools and a file system that keeps them.
+    const hasAccessLists = spawnSync("setfacl", ["--version"]).status === 0;
+    const accessList = (file: string) => execFileSync("getfacl", ["-n", "-c", "-p", file], { encoding: "utf-8" });
+
+    it.runIf(hasAccessLists).each(["text", "bytes", "ZIP entry"])(
+        "keeps the access list of a file it replaces with %s",
+        async (kind) => {
+            const file = path.join(directory, "room/map.wam");
+            await fs.chmod(file, 0o600);
+            // One more reader, and nothing for the owning group: the mode alone cannot say that.
+            execFileSync("setfacl", ["-m", "u:65534:r--,g::---,m::r--", file]);
+            const before = accessList(file);
+            await writeAs(kind, "later");
+            expect(accessList(file)).toBe(before);
+            expect(await disk.readFileAsString("room/map.wam")).toBe("later");
+        }
+    );
+
+    /** Runs with only the given folder to find programs in. */
+    async function withPrograms<T>(folder: string, run: () => Promise<T>): Promise<T> {
+        const found = process.env.PATH;
+        process.env.PATH = folder;
+        try {
+            return await run();
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            process.env.PATH = found;
+        }
+    }
+
+    it("gives the mode alone where there is no cp", async () => {
+        const file = path.join(directory, "room/map.wam");
+        await fs.chmod(file, 0o640);
+        await withPrograms(directory, () => disk.writeStringAsFile("room/map.wam", "later"));
+        expect(await disk.readFileAsString("room/map.wam")).toBe("later");
+        expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
+    });
+
+    it("keeps the earlier file when its access cannot be copied", async () => {
+        const programs = path.join(directory, "programs");
+        await fs.mkdir(programs);
+        await fs.writeFile(path.join(programs, "cp"), "#!/bin/sh\necho no space >&2\nexit 1\n", { mode: 0o755 });
+        const before = await disk.readFileAsString("room/map.wam");
+        await expect(withPrograms(programs, () => disk.writeStringAsFile("room/map.wam", "later"))).rejects.toThrow(
+            "no space"
+        );
+        expect(await disk.readFileAsString("room/map.wam")).toBe(before);
+        expect(await fs.readdir(path.join(directory, "room"))).toEqual(["map.wam"]);
     });
 
     // The file as another group would hold it: a test cannot count on belonging to two.

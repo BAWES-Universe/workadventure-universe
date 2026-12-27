@@ -232,10 +232,9 @@ export class UploadController {
                         return;
                     }
 
-                    const filesPathsFromZip = zipEntries
-                        .filter((zipEntry) => zipEntry.path.includes(".wam") || zipEntry.path.includes(".tmj"))
-                        // As the listing names them: an entry can be stored as "/map.wam".
-                        .map((zipEntry) => path.posix.join("/", zipEntry.path).slice(1));
+                    // As the listing names them: an entry can be stored as "/map.wam".
+                    const listedName = (entryPath: string) => path.posix.join("/", entryPath).slice(1);
+                    const filesPathsFromZip = zipEntries.map((zipEntry) => listedName(zipEntry.path));
 
                     const wamFilesNames = zipEntries
                         .filter((zipEntry) => zipEntry.path.includes(".wam"))
@@ -295,7 +294,43 @@ export class UploadController {
                         return content;
                     };
 
-                    // Rooms that exist are replaced first, while the files they name are all still there: a store that
+                    // Files the folder does not have yet go in first: nothing names them until the rooms do. So a server
+                    // that stops never leaves a room naming a file that is not there.
+                    const added = new Set<string>();
+                    const addNewFiles = async () => {
+                        const root = directoryRoot(virtualDirectory);
+                        const folder = root && !root.endsWith("/") ? root + "/" : root;
+                        const existing = new Set(await this.fileSystem.listFiles(folder));
+                        const writes = zipEntries.map(async (zipEntry) => {
+                            const key = mapPath(path.join(directory, zipEntry.path), req);
+                            if (path.extname(key) === ".wam" || isRecoveryCopy(key)) return;
+                            if (existing.has(listedName(zipEntry.path))) return;
+                            try {
+                                await this.fileSystem.writeFile(zipEntry, key);
+                                added.add(key);
+                            } catch (error) {
+                                // Where an old file has the name of a new folder, it goes in once the old one is out.
+                                const code = (error as NodeJS.ErrnoException).code ?? "";
+                                if (!["ENOTDIR", "EEXIST", "EISDIR"].includes(code)) throw error;
+                            }
+                        });
+                        // Every write is over before any of them is taken out again.
+                        const failed = (await Promise.allSettled(writes)).find(
+                            (outcome) => outcome.status === "rejected"
+                        );
+                        if (failed) throw failed.reason;
+                    };
+                    const takeOutAddedFiles = () =>
+                        Promise.all(
+                            [...added].map((key) =>
+                                this.fileSystem.deleteFiles(key).catch((error) => {
+                                    console.error(`[${new Date().toISOString()}] Could not remove ${key}`, error);
+                                    Sentry.captureException(error);
+                                })
+                            )
+                        );
+
+                    // Rooms that exist are replaced next, while the files they named are all still there: a store that
                     // refuses one, because another map-storage changed the room meanwhile, leaves the folder as it was.
                     type Replaced = { key: string; wamUrl: string; previous: string; content: string; unsure: boolean };
                     const replacedRooms: Replaced[] = [];
@@ -354,13 +389,16 @@ export class UploadController {
                             return false;
                         }
                     };
-                    /** Puts back the rooms replaced by an upload that could not go on. */
+                    /** Puts back the rooms replaced by an upload that could not go on. Says whether all of them are. */
                     const restoreRooms = async () => {
+                        let all = true;
                         for (const room of replacedRooms.reverse()) {
                             const { key, wamUrl, content } = room;
                             const announce = () => this.announceReplacement(wamUrl, storageDomain(req), key);
                             // eslint-disable-next-line no-await-in-loop
-                            if (!(await putBack(room)) && room.unsure) {
+                            const back = await putBack(room);
+                            all &&= back;
+                            if (!back && room.unsure) {
                                 // Our write can still land: it is put back then.
                                 const later = () => {
                                     editionLocks
@@ -374,6 +412,7 @@ export class UploadController {
                             }
                             announce();
                         }
+                        return all;
                     };
 
                     // Delete all files in the given filesystem (disk or s3) with the exception of some .wam files
@@ -384,11 +423,13 @@ export class UploadController {
                             filesPathsFromZip,
                             async () => {
                                 await findNewWams();
+                                await addNewFiles();
                                 await replaceRooms();
                             }
                         );
                     } catch (error) {
-                        await restoreRooms();
+                        // A room left as the ZIP has it, or that can still turn out so, keeps the files it names.
+                        if (await restoreRooms()) await takeOutAddedFiles();
                         listed();
                         await releaseHeld();
                         throw error;
@@ -428,7 +469,7 @@ export class UploadController {
                                 })
                             );
                         } else {
-                            promises.push(this.fileSystem.writeFile(zipEntry, key));
+                            if (!added.has(key)) promises.push(this.fileSystem.writeFile(zipEntry, key));
                             const wamPath = key.replace(/\.tmj$/, ".wam");
                             // Never where the ZIP brings the room itself: a blank one, without its access rules,
                             // could take its place if that write failed. And only where there was none: a room
@@ -901,8 +942,8 @@ export class UploadController {
         // Marked again once the file holds the change: a reader of the list can have cleared the first mark after
         // reading the room as it was.
         const updateBriefly = () => briefly(Promise.all([mark(), update()]));
-        // Before the write of a change answered without waiting for the list: a process killed in between leaves
-        // the entry marked for the next one to repair.
+        // Before the write: a process killed before the list has the change leaves the entry marked for the next one
+        // to repair.
         const noteBriefly = () => briefly(mark());
         return { update, notifyLater, updateBriefly, noteBriefly };
     }
@@ -976,7 +1017,7 @@ export class UploadController {
                             result.value
                         );
 
-                        if (linkOnly) await noteBriefly();
+                        await noteBriefly();
                         try {
                             await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString, version);
                         } catch (error) {

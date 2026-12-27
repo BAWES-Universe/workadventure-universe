@@ -261,6 +261,30 @@ class MapsManager {
     }
 
     /**
+     * What this copy and another writer's file both started from. A write of ours whose reply was lost can be in that
+     * file: what it shows of one counts as known, so that what was deleted here since stays deleted.
+     */
+    private mergeBase(
+        source: { base: string; pending?: string; attempted?: string; earlier?: string[] },
+        theirs: WAMFileFormat
+    ) {
+        const unconfirmed = [
+            ...(source.earlier ?? []),
+            ...(source.pending && source.attempted ? [source.attempted] : []),
+        ];
+        const durable = JSON.parse(source.base) as WAMFileFormat;
+        let seen = durable.lastCommandId;
+        const base = unconfirmed.reduce((known, attempt) => {
+            const sent = JSON.parse(attempt) as WAMFileFormat;
+            const next = baseAfterWrite(known, sent, theirs);
+            // Their file shows something of that write, so they had it in front of them.
+            if (!isDeepStrictEqual(next, known)) seen = sent.lastCommandId;
+            return next;
+        }, durable);
+        return { base, seen };
+    }
+
+    /**
      * Another writer changed the file under this copy: the old and new map-storage containers overlapping during a
      * deploy, or a restore. Merge their file into our copy, so later edits are saved again and neither side is lost.
      */
@@ -284,19 +308,7 @@ class MapsManager {
         }
 
         const written = JSON.parse(theirs) as WAMFileFormat;
-        const unconfirmed = [
-            ...(source.earlier ?? []),
-            ...(source.pending && source.attempted ? [source.attempted] : []),
-        ];
-        const durable = JSON.parse(source.base) as WAMFileFormat;
-        let seen = durable.lastCommandId;
-        const base = unconfirmed.reduce((known, attempt) => {
-            const sent = JSON.parse(attempt) as WAMFileFormat;
-            const next = baseAfterWrite(known, sent, written);
-            // Their file shows something of that write, so they had it in front of them.
-            if (!isDeepStrictEqual(next, known)) seen = sent.lastCommandId;
-            return next;
-        }, durable);
+        const { base, seen } = this.mergeBase(source, written);
         const { merged, clashed, superseded } = mergeWam(base, ours, written);
         if (clashed) await this.keepCopy(key, "replaced", stored);
         // The old container writes without conditions, so its older file can look like deletions.
@@ -340,7 +352,7 @@ class MapsManager {
         if (source.file === hash || source.pending === hash) return JSON.stringify(unsaved);
         // Another writer changed the file since: both sides' changes go in.
         const theirs = wamFileMigration.migrate(JSON.parse(stored));
-        const { merged, clashed } = mergeWam(JSON.parse(source.base) as WAMFileFormat, unsaved, theirs);
+        const { merged, clashed } = mergeWam(this.mergeBase(source, theirs).base, unsaved, theirs);
         if (clashed) await this.keepCopy(key, "replaced", stored);
         return JSON.stringify(merged);
     }

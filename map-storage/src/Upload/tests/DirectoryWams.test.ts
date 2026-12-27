@@ -656,6 +656,8 @@ describe("folder changes and unsaved edits", () => {
         await edit(key);
         vi.spyOn(console, "error").mockImplementation(() => undefined);
         vi.spyOn(fileSystem, "writeStringAsFileIfAbsent").mockImplementation(disk.writeStringAsFileIfAbsent.bind(disk));
+        // A file the folder already has is written after the room is.
+        await disk.writeStringAsFile("rooms/a/tileset1.png", "old tiles");
         vi.spyOn(disk, "writeFile").mockRejectedValueOnce(new Error("disk full"));
         const list = vi.spyOn(mapList, "generateCacheFile");
         const archive = archiver("zip");

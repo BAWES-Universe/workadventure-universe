@@ -136,7 +136,8 @@ When map-storage cannot save an edit over a room's file without losing something
 `<room>.wam.unsaved-<hash>.bak` or `<room>.wam.replaced-<hash>.bak`. To read one, copy it to a new name with `POST /copy`.
 
 The copies sit in the same store as the maps, so keep that store private: the public reads maps through map-storage,
-never from the store itself (the local MinIO overlay is for development only). Before rolling back to a map-storage
+never from the store itself (the local MinIO overlay is for development only). A bucket made public by an earlier
+setup stays public: close it with `mc anonymous set none <alias>/<bucket>`. Before rolling back to a map-storage
 version without recovery copies, move or delete the `.bak` copies.
 
 A single recovery copy cannot be deleted or moved through the API. To remove one, delete that file directly in the

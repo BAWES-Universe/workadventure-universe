@@ -1,6 +1,8 @@
 import path from "path";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { pipeline } from "node:stream/promises";
+import { promisify } from "node:util";
 import type { Archiver } from "archiver";
 import type { NextFunction, Response } from "express";
 import * as fs from "fs-extra";
@@ -40,9 +42,11 @@ export class DiskFileSystem implements FileSystemInterface {
         const fullPath = this.getFullPath(directory);
         if (await fs.pathExists(fullPath)) {
             const files = await this.getAllFilesWithin(fullPath, fullPath);
+            const brought = new Set(filesFromZip);
             const promises: Promise<void>[] = [];
             for (const file of files) {
-                if (RECOVERY_COPY.test(file)) continue;
+                // What the ZIP brings under the same name is written over, never removed first.
+                if (RECOVERY_COPY.test(file) || brought.has(file)) continue;
                 if (file.includes(".wam")) {
                     const tmjKey = file.slice().replace(".wam", ".tmj");
                     // Keep the old WAM until its replacement is published under the edit lock.
@@ -120,6 +124,18 @@ export class DiskFileSystem implements FileSystemInterface {
         return path.join(directory, `.wam-create-${randomUUID()}.tmp`);
     }
 
+    /** Node cannot read access lists: GNU cp copies them with the mode, and leaves the content as it is. */
+    private async copyAccess(from: string, to: string, mode: number): Promise<void> {
+        try {
+            await promisify(execFile)("cp", ["--attributes-only", "--preserve=mode", "--", from, to]);
+        } catch (error) {
+            // Without GNU cp (a Mac, BusyBox) only the mode can be given. Any other failure stops the write.
+            const { code, stderr } = error as { code?: unknown; stderr?: string };
+            if (code !== "ENOENT" && !/(illegal|unrecognized) option/.test(stderr ?? "")) throw error;
+            await fs.promises.chmod(to, mode);
+        }
+    }
+
     /**
      * Replaces a file in one step: a write that stops partway (a full disk) leaves the earlier file as it was. Where
      * the folder takes no new file, or the file is mounted on its own, it is written in place, as before.
@@ -146,7 +162,9 @@ export class DiskFileSystem implements FileSystemInterface {
                 const made = await fs.promises.stat(temporary);
                 if (made.uid !== found.uid || made.gid !== found.gid)
                     await fs.promises.chown(temporary, found.uid, found.gid);
-                await fs.promises.chmod(temporary, found.mode);
+                // Takes the mode and the access list of the file it replaces. A plain chmod would drop the list and
+                // give the group what the list's mask allows.
+                await this.copyAccess(target, temporary, found.mode);
             }
             await fs.promises.rename(temporary, target);
         } catch (error) {

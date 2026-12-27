@@ -258,13 +258,19 @@ describe("WAM writes", () => {
         vi.spyOn(console, "error").mockImplementation(() => undefined);
         updateWAMFileInCache.mockRejectedValueOnce(new Error("offline"));
         await disk.writeStringAsFile(key, JSON.stringify(blank));
+        let before: string | undefined;
+        noteUnrepaired.mockImplementationOnce(async () => {
+            before = await disk.readFileAsString(key);
+        });
         const response = await fetch(url, {
             method: "PATCH",
             headers: { "Content-Type": "application/json-patch+json" },
             body: JSON.stringify([{ op: "add", path: "/metadata", value: { name: "Lobby" } }]),
         });
         expect(response.status).toBe(200);
-        expect(noteUnrepaired).toHaveBeenCalledWith(expect.any(String), `/${key}`);
+        // Before the write: a process killed with the file written and the list not leaves a note behind.
+        expect(before).toBe(JSON.stringify(blank));
+        expect(noteUnrepaired).toHaveBeenLastCalledWith(expect.any(String), `/${key}`);
     });
 
     it("refuses a room file name that ends in a slash", async () => {
@@ -367,6 +373,84 @@ describe("WAM writes", () => {
 
         expect(await disk.readFileAsString("rooms/a/old.tmj")).toBe("old map");
         expect(await disk.readFileAsString(key)).toBe(JSON.stringify(blank));
+    });
+
+    const tiles: [string, string][] = [
+        ["old.png", "new tiles"],
+        ["more/new.png", "more tiles"],
+    ];
+    const asItWas = async () => {
+        expect(await disk.readFileAsString(key)).toBe(JSON.stringify(blank));
+        expect(await disk.readFileAsString("rooms/a/old.png")).toBe("old tiles");
+        expect(await disk.exist("rooms/a/more/new.png")).toBe(false);
+    };
+    const roomWithTiles = async () => {
+        await disk.writeStringAsFile(key, JSON.stringify(blank));
+        await disk.writeStringAsFile("rooms/a/old.png", "old tiles");
+    };
+
+    it("has every file a room will name in place before it writes the room", async () => {
+        await roomWithTiles();
+        const write = disk.writeStringAsFile.bind(disk);
+        let found: string[] = [];
+        vi.spyOn(disk, "writeStringAsFile").mockImplementationOnce(async (file, content) => {
+            // What a server that stops right after this write leaves behind.
+            found = [
+                await disk.readFileAsString("rooms/a/old.png"),
+                await disk.readFileAsString("rooms/a/more/new.png"),
+            ];
+            await write(file, content);
+        });
+
+        expect((await upload("map.wam", replacing, ...tiles)).status).toBe(200);
+
+        expect(found).toEqual(["old tiles", "more tiles"]);
+        expect(await disk.readFileAsString("rooms/a/old.png")).toBe("new tiles");
+    });
+
+    it.each(["the store refuses the room", "a new file cannot be written"])(
+        "leaves the folder as it was when %s",
+        async (why) => {
+            await roomWithTiles();
+            if (why === "a new file cannot be written")
+                vi.spyOn(disk, "writeFile").mockRejectedValueOnce(new Error("disk full"));
+            else vi.spyOn(disk, "writeStringAsFile").mockRejectedValueOnce(refusal());
+            const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+            expect((await upload("map.wam", replacing, ...tiles)).status).toBe(500);
+            quiet.mockRestore();
+
+            await asItWas();
+        }
+    );
+
+    it("keeps the new files while the room's write can still land", async () => {
+        const checks = UploadController.lateWriteChecksMs;
+        UploadController.lateWriteChecksMs = [];
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        try {
+            await roomWithTiles();
+            vi.spyOn(disk, "writeStringAsFile").mockImplementationOnce(() => {
+                vi.spyOn(disk, "readFileAsString").mockRejectedValueOnce(new Error("store away"));
+                return Promise.reject(new Error("reply lost"));
+            });
+
+            expect((await upload("map.wam", replacing, ...tiles)).status).toBe(500);
+
+            expect(await disk.readFileAsString("rooms/a/more/new.png")).toBe("more tiles");
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            UploadController.lateWriteChecksMs = checks;
+            quiet.mockRestore();
+        }
+    });
+
+    it("takes in a folder under the name an old file had", async () => {
+        await disk.writeStringAsFile("rooms/a/more", "a file, not a folder");
+
+        expect((await upload("map.wam", replacing, ["more/new.png", "more tiles"])).status).toBe(200);
+
+        expect(await disk.readFileAsString("rooms/a/more/new.png")).toBe("more tiles");
     });
 
     it.each(["another room is refused", "the removal fails"])("puts a replaced room back when %s", async (why) => {

@@ -329,6 +329,7 @@ export class S3FileSystem implements FileSystemInterface {
         }
 
         // Delete all files in the S3 bucket
+        const brought = new Set(filesFromZip);
         let listObjectsResponse: ListObjectsV2CommandOutput;
         let continuationToken: string | undefined;
         do {
@@ -344,6 +345,8 @@ export class S3FileSystem implements FileSystemInterface {
             if (objects && objects.length > 0) {
                 const filteredObjects = objects.filter((o) => {
                     if (o.Key && RECOVERY_COPY.test(o.Key)) return false;
+                    // What the ZIP brings under the same name is written over, never removed first.
+                    if (o.Key && brought.has(o.Key.replace(directory, ""))) return false;
                     if (o.Key?.includes(".wam")) {
                         const wamKey = o.Key?.slice().replace(directory, "");
                         const tmjKey = wamKey.slice().replace(".wam", ".tmj");
