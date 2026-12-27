@@ -148,7 +148,7 @@ export interface VisitSince {
 
 /** How long shutdown waits for memory to reach Orbit: saves usually take well under a second. */
 const SHUTDOWN_SAVE_GRACE_MS = 5000;
-/** How long shutdown waits for any other step. All of them together stay well within the container's 30 s. */
+/** How long shutdown waits for any other step. All the limits of a stop add up to 29 s: a container given 30 s only just fits them. */
 const SHUTDOWN_STEP_MS = 3000;
 /** For leaving what Orbit has not taken in the shared store: one try to clear it, then the write. */
 const SHUTDOWN_HANDOVER_MS = 6000;

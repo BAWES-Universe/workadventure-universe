@@ -1105,6 +1105,7 @@ export class PersistentMemory extends ConversationMemory {
             const restoredMemory = this.getMemory(botId, playerId);
             if (restoredMemory) {
                 this.loadedMemoriesByUuid.set(loadedMemoryKey, this.cloneMemory(restoredMemory));
+                this.noteShared(`${botId}_${playerId}`, restoredMemory);
                 this.shareInfo(botId, playerId);
             }
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -1161,6 +1162,7 @@ export class PersistentMemory extends ConversationMemory {
         if (timer) clearTimeout(timer);
         this.debounceTimers.delete(key);
         this.clearMemory(botId, playerId);
+        this.filesShared.delete(key);
         this.noteLetGo(key);
     }
 
@@ -1197,6 +1199,7 @@ export class PersistentMemory extends ConversationMemory {
         const [newer, older] = kept && kept.lastUpdated > memory.lastUpdated ? [kept, memory] : [memory, kept];
         const copy = { ...this.cloneMemory(newer), userUuid: owner };
         if (older) copy.conversationHistory = PersistentMemory.mergeHistories(copy.conversationHistory, older.conversationHistory, Math.max(this.historyLimit(botId), copy.maxHistorySize || 0));
+        copy.pendingMedia = this.waitingFiles(botId, owner, newer, older ? [older] : []);
         // A thing forgotten since one of the two was written does not come back with its lines
         this.dropRecordedForgets(botId, copy, owner);
         this.loadedMemoriesByUuid.set(key, copy);
@@ -1400,6 +1403,7 @@ export class PersistentMemory extends ConversationMemory {
     /** One save to Orbit, held to every Forget: the copy stays within a Forget's reach until it has gone. */
     private send(botId: string, userUuid: string, memory: BotPlayerMemory, saveType: 'periodic' | 'immediate'): Promise<boolean> {
         // A save is the memory's own work, not the turn's that led to it: its answer may carry a Forget for anybody
+        if (this.getMemory(botId, memory.playerId) === memory) this.noteShared(`${botId}_${memory.playerId}`, memory);
         const sending = ConversationMemory.outsideTurns(() => this.sendNow(botId, userUuid, this.withEveryLine(botId, userUuid, memory), saveType));
         this.sends.add(sending);
         const over = () => void this.sends.delete(sending);
@@ -1875,11 +1879,8 @@ export class PersistentMemory extends ConversationMemory {
             const freshest = all.reduce((a, b) => (b.lastUpdated > a.lastUpdated ? b : a));
             const memory = { ...this.withEveryLine(botId, userUuid, freshest), userUuid };
             // A file waits in the chat it was asked for in, and one copy is left for all of them: it carries the files of all
-            const files = all.reduce(
-                (held, other) => (other === freshest ? held : PersistentMemory.mergePending(held, other.pendingMedia ?? [], memory.maxPendingMedia || 5)),
-                (freshest.pendingMedia ?? []).map((item) => ({ ...item }))
-            );
-            if (files.length > 0) memory.pendingMedia = files;
+            const files = this.waitingFiles(botId, userUuid, freshest, all);
+            if (files.length > 0 || memory.pendingMedia?.length) memory.pendingMedia = files;
             const heard = this.forgetsHeard.of(botId) ?? this.checkedTo.get(key);
             saves.push({
                 botId,
@@ -2291,6 +2292,34 @@ export class PersistentMemory extends ConversationMemory {
         return JSON.stringify([item.createdAt, item.originalUrl || item.url, item.audience !== undefined]);
     }
 
+    /** The files a number's copy had waiting when another copy of the person was made from it (also one to save), or it from another. */
+    private readonly filesShared = new Map<string, Set<string>>();
+
+    private noteShared(key: string, memory: BotPlayerMemory): void {
+        const files = this.filesShared.get(key) ?? new Set<string>();
+        for (const item of memory.pendingMedia ?? []) files.add(PersistentMemory.fileId(item));
+        if (files.size > 0) this.filesShared.set(key, files);
+    }
+
+    /**
+     * The files that wait in any of these copies of a person, each once. One a chat of theirs had and has no more was sent or
+     * given up there: the copy kept from before still has it, and it would be sent twice.
+     */
+    private waitingFiles(botId: string, userUuid: string, freshest: BotPlayerMemory, others: BotPlayerMemory[]): PendingMedia[] {
+        const gone = new Set<string>();
+        for (const [name, memory] of this.getAllMemories()) {
+            const shared = this.filesShared.get(name);
+            if (!shared || !name.startsWith(`${botId}_`) || !samePerson(this.personOf(name, memory), userUuid)) continue;
+            const waiting = new Set((memory.pendingMedia ?? []).map(PersistentMemory.fileId));
+            for (const file of shared) if (!waiting.has(file)) gone.add(file);
+        }
+        const still = (memory: BotPlayerMemory) => (memory.pendingMedia ?? []).filter((item) => !gone.has(PersistentMemory.fileId(item)));
+        return others.reduce(
+            (held, other) => (other === freshest ? held : PersistentMemory.mergePending(held, still(other), freshest.maxPendingMedia || 5)),
+            still(freshest).map((item) => ({ ...item }))
+        );
+    }
+
     private noteFiles(key: string, memory: BotPlayerMemory): void {
         if (!memory.pendingMedia?.length) return;
         const files = this.filesHeld.get(key) ?? new Set<string>();
@@ -2561,6 +2590,7 @@ export class PersistentMemory extends ConversationMemory {
         if (uuidInfo) {
             const loadedMemoryKey = savedKey(botId, uuidInfo.userUuid);
             this.loadedMemoriesByUuid.set(loadedMemoryKey, this.cloneMemory(memory));
+            this.noteShared(key, memory);
         }
     }
 }

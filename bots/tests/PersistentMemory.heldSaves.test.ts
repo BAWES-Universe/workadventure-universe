@@ -1013,7 +1013,7 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         await stop(first, sealing('the token'));
         const [[field, stored]] = [...hash];
         expect(stored.startsWith('v1:')).toBe(true);
-        for (const secret of ['anna@example.com', '4711', 'door code']) expect(`${field} ${Buffer.from(stored.slice(3), 'base64').toString('latin1')} ${stored}`).not.toContain(secret);
+        for (const secret of ['anna@example.com', '4711', 'door code']) expect(`${field} ${Buffer.from(stored.slice(stored.lastIndexOf(':') + 1), 'base64').toString('latin1')} ${stored}`).not.toContain(secret);
 
         expect(await sealing('another token').take()).toEqual([]);
         expect(await new HeldSaves(() => client, 3000, '').take()).toEqual([]);
@@ -1025,5 +1025,82 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(held.claim).toEqual({ field, raw: stored });
         expect(held.userUuid).toBe('anna@example.com');
         expect(held.memory.conversationHistory.map((line) => line.message)).toEqual(['my door code is 4711']);
+    });
+
+    it('takes out a copy no server can open once its days are up, however long the store is kept alive', async () => {
+        const { hash, client } = store();
+        const first = server({ away: true });
+        await annaSays(first, 'I like green tea');
+        await stop(first, new HeldSaves(() => client, 3000, 'the token before'));
+        const now = new HeldSaves(() => client, 3000, 'the token');
+        await vi.advanceTimersByTimeAsync(6 * 24 * 60 * 60_000);
+        expect(await now.take()).toEqual([]);
+        expect(hash.size).toBe(1);
+        await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+        expect(await now.take()).toEqual([]);
+        expect(hash.size).toBe(0);
+    });
+
+    it('does not leave a file that was sent since the person came, though the copy they came back to still has it', async () => {
+        const { hash, saves } = store();
+        const file = (url: string, createdAt: number) => ({ url, mediaType: 'file' as const, mimeType: 'application/pdf', createdAt, retryCount: 0 });
+        const orbit = { away: false, holds: () => [] as BotPlayerMemory[] };
+        const before = server(orbit);
+        await before.loadMemories(BOT);
+        await annaSays(before, 'send me both');
+        const row = { ...taken.at(-1)!, pendingMedia: [file('https://files.example/a.pdf', 1), file('https://files.example/b.pdf', 2)] };
+        orbit.holds = () => [structuredClone(row)];
+        const first = server(orbit);
+        await first.loadMemories(BOT);
+        first.setUserUuid(BOT, NUMBER, 'anna', true);
+        // The first is sent, as the bot server does it
+        first.getMemory(BOT, NUMBER)!.pendingMedia.shift();
+        orbit.away = true;
+        first.addMessage(BOT, NUMBER, 'got one', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+        await stop(first, saves);
+        const left = () => (JSON.parse([...hash.values()][0]) as { memory: BotPlayerMemory }).memory.pendingMedia.map((one) => one.url);
+        expect(left()).toEqual(['https://files.example/b.pdf']);
+        first.release(BOT, NUMBER);
+        await stop(first, saves);
+        expect(left()).toEqual(['https://files.example/b.pdf']);
+    });
+
+    it('still leaves the files of every chat once the chats have ended, as they have by the last save of a stop', async () => {
+        const { hash, saves } = store();
+        const file = (url: string) => ({ url, mediaType: 'file' as const, mimeType: 'application/pdf', createdAt: 1, retryCount: 0 });
+        const first = server({ away: true });
+        for (const number of [NUMBER, NUMBER + 1]) {
+            first.setUserUuid(BOT, number, 'anna', true);
+            first.addMessage(BOT, number, 'send it', 'person', 'bubble');
+        }
+        first.getMemory(BOT, NUMBER)!.pendingMedia = [file('https://files.example/a.pdf')];
+        first.getMemory(BOT, NUMBER + 1)!.pendingMedia = [file('https://files.example/b.pdf')];
+        await vi.advanceTimersByTimeAsync(40_000);
+        await stop(first, saves);
+        for (const number of [NUMBER, NUMBER + 1]) first.release(BOT, number);
+        await stop(first, saves);
+        const left = (JSON.parse([...hash.values()][0]) as { memory: BotPlayerMemory }).memory.pendingMedia;
+        expect(left.map((one) => one.url).sort()).toEqual(['https://files.example/a.pdf', 'https://files.example/b.pdf']);
+    });
+
+    it('does not leave a file that was sent while a save that still had it was on its way', async () => {
+        const { hash, saves } = store();
+        const first = server({ away: false });
+        await first.loadMemories(BOT);
+        vi.spyOn(first.getMemoryStorage(), 'saveMemory').mockImplementation(() => new Promise<boolean>(() => undefined));
+        // Also in another chat, so what is saved is a copy with the lines of both
+        for (const [number, line] of [[NUMBER + 1, 'hello from here'], [NUMBER, 'make me a file']] as const) {
+            first.setUserUuid(BOT, number, 'anna', true);
+            first.addMessage(BOT, number, line, 'person', 'bubble');
+            await vi.advanceTimersByTimeAsync(10);
+        }
+        first.getMemory(BOT, NUMBER)!.pendingMedia = [{ url: 'https://files.example/a.pdf', mediaType: 'file', mimeType: 'application/pdf', createdAt: 1, retryCount: 0 }];
+        await vi.advanceTimersByTimeAsync(40_000);
+        first.getMemory(BOT, NUMBER)!.pendingMedia = [];
+        await first.keepForNextServer(saves);
+        const left = (JSON.parse([...hash.values()][0]) as { memory: BotPlayerMemory }).memory;
+        expect(lines(left)).toEqual(['hello from here', 'make me a file']);
+        expect(left.pendingMedia).toEqual([]);
     });
 });

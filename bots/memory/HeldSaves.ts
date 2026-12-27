@@ -67,8 +67,8 @@ function lasting(memory: BotPlayerMemory): BotPlayerMemory {
     };
 }
 
-/** How a sealed entry starts. */
-const SEALED = 'v1:';
+/** How a sealed entry starts: then when its copy last changed, in the open, and what is sealed. */
+const SEALED = /^v1:(\d+):/;
 
 /** One key to seal with, one to tell where each sealing starts: both made from the token for this only. */
 function sealKeys(secret: string): { sealing: Buffer; placing: Buffer } {
@@ -87,7 +87,7 @@ export class HeldSaves {
     /** What the store is known to have written: an entry of it gone since was fetched by a newer server. */
     private written = new Map<string, string>();
 
-    /** Entries no key here opens, said once each: they stay in the store until they expire. */
+    /** Entries no key here opens, said once each: they stay in the store until their days are up. */
     private readonly closed = new Set<string>();
 
     /** `redis` answers the client while it is connected and null while it is not. */
@@ -109,7 +109,7 @@ export class HeldSaves {
             now.add(field);
             const kept = lasting(save.memory);
             const memory = { ...kept, personalInfo: { ...kept.personalInfo, facts: [...kept.personalInfo.facts] } };
-            const raw = this.seal(field, JSON.stringify({ ...save, memory }));
+            const raw = this.seal(field, save.memory.lastUpdated, JSON.stringify({ ...save, memory }));
             // What the next server has already taken is its own to send: written again unchanged, it would only lie here.
             // A newer copy than the one it took is written, or it would be lost with this process
             if (!(field in there) && this.written.get(field) === raw) continue;
@@ -136,7 +136,11 @@ export class HeldSaves {
         for (const [field, raw] of entries) {
             const text = this.open(field, raw);
             if (text === null) {
-                // Another server's key may open it, and a newer copy may take its place: neither is this one's to drop
+                // Another server's key may open it, and a newer copy may take its place: neither is this one's to drop, until its days are up
+                if (Number(SEALED.exec(raw)?.[1]) <= tooOld) {
+                    unreadable.push({ field, raw });
+                    continue;
+                }
                 if (!this.closed.has(field)) console.warn('[HeldSaves] One entry kept by the last bot server cannot be opened with this server\'s token');
                 this.closed.add(field);
                 continue;
@@ -167,23 +171,25 @@ export class HeldSaves {
      * The same text at the same place seals the same way, so an entry is still compared as it was written. The place is
      * sealed with it: an entry moved under another does not open. Without a token nothing is saved to Orbit either.
      */
-    private seal(field: string, text: string): string {
+    private seal(field: string, changed: number, text: string): string {
         if (!this.secret) return text;
+        const start = `v1:${Math.trunc(changed) || 0}:`;
         const { sealing, placing } = sealKeys(this.secret);
         const iv = createHmac('sha256', placing).update(`${field}\n${text}`).digest().subarray(0, 12);
-        const cipher = createCipheriv('aes-256-gcm', sealing, iv).setAAD(Buffer.from(field));
+        const cipher = createCipheriv('aes-256-gcm', sealing, iv).setAAD(Buffer.from(start + field));
         const sealed = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
-        return SEALED + Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64');
+        return start + Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64');
     }
 
     /** Null for what this token did not seal. */
     private open(field: string, value: string): string | null {
-        if (!this.secret) return value.startsWith(SEALED) ? null : value;
-        if (!value.startsWith(SEALED)) return null;
-        const bytes = Buffer.from(value.slice(SEALED.length), 'base64');
+        const start = SEALED.exec(value)?.[0];
+        if (!this.secret) return start ? null : value;
+        if (!start) return null;
+        const bytes = Buffer.from(value.slice(start.length), 'base64');
         try {
             const opener = createDecipheriv('aes-256-gcm', sealKeys(this.secret).sealing, bytes.subarray(0, 12), { authTagLength: 16 });
-            opener.setAAD(Buffer.from(field)).setAuthTag(bytes.subarray(12, 28));
+            opener.setAAD(Buffer.from(start + field)).setAuthTag(bytes.subarray(12, 28));
             return Buffer.concat([opener.update(bytes.subarray(28)), opener.final()]).toString('utf8');
         } catch {
             return null;
