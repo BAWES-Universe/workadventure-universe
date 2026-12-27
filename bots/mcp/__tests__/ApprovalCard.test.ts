@@ -298,6 +298,13 @@ describe('how a call ended', () => {
         expect(resultLine([{ type: 'text', text: 'use `get_song`' }, { type: 'text', text: 'Your song is ready' }])).toBe('Your song is ready');
         // An address or an email with an underscore is still plain words
         expect(resultLine('Sent to sam_lee@example.com')).toBe('Sent to sam_lee@example.com');
+        // A file name or a handle with an underscore is not a name from code
+        for (const line of ['Found 1 file: Budget_2026.xlsx, changed today.', 'Latest message is from @sara_k: see you at 5.', 'Newest is report_final_v2.pdf.', 'Two replies (@dev_ops and “@sam_lee”).']) {
+            expect(resultLine(line)).toBe(line);
+        }
+        for (const line of ['Now call get_event.', 'Use api.get_event for more.', 'Send page_token to see more.', 'Read data.next_cursor first.']) {
+            expect(resultLine(line)).toBeUndefined();
+        }
         expect(resultLine('Created https://x.example/my_doc')).toBe('Created https://x.example/my_doc');
         // Fenced data is data; a bracketed word before plain text is a sentence
         expect(resultLine('```json\n{"ok":true}\n```')).toBeUndefined();

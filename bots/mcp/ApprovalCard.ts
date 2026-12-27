@@ -400,10 +400,11 @@ const ANSWER_LINE_MAX = 300;
 
 /**
  * Whether an App's text reads as something said to a person. An App writes its answers for the model, so one with data in
- * it, or names from its code ("next_cursor", "call create_song directly"), is not. Addresses are left out of the check.
+ * it, or names from its code ("next_cursor", "call create_song directly"), is not. Addresses, handles ("@sara_k") and file
+ * names ("Budget_2026.xlsx") are left out of the check.
  */
 export function readsForPeople(text: string): boolean {
-    const words = text.replace(/\S+(?:@|:\/\/)\S+/g, ' ');
+    const words = text.replace(/\S+(?:@|:\/\/)\S+|(?<!\S)[(“"']?@\w+|\S+\.[a-z0-9]{2,5}(?!\w)/gi, ' ');
     return !looksLikeData(text) && !/[{}`]|<\/?[a-z][^<>]*>|[a-z0-9]_[a-z0-9]/i.test(words);
 }
 
