@@ -43,6 +43,7 @@ import { chatFileKeeper } from '../services/ChatFileKeeper';
 import { FileRemovalSweeper } from '../services/FileRemovals';
 import { heardInDm, type Heard } from '../memory/Heard';
 import { DM_SPACE_NAME } from './DmReplyService';
+import { noLongerThan } from './noLongerThan';
 
 export interface BotInstance {
     botId: string;
@@ -147,6 +148,8 @@ export interface VisitSince {
 
 /** How long shutdown waits for memory to reach Orbit: saves usually take well under a second. */
 const SHUTDOWN_SAVE_GRACE_MS = 5000;
+/** How long shutdown waits for any other step. All of them together stay well within the container's 30 s. */
+const SHUTDOWN_STEP_MS = 3000;
 
 /** What a visit sync answers: the Brick now on the map, or why none was put there. */
 export interface VisitSyncAnswer {
@@ -2006,7 +2009,7 @@ export class BotManager {
         this.calls.clear();
         const shutdownPromises = Array.from(this.bots.keys()).map(botId => this.despawnBot(botId));
         try {
-            await Promise.all(shutdownPromises);
+            await noLongerThan(SHUTDOWN_STEP_MS, 'the Bricks to leave', Promise.all(shutdownPromises));
         } finally {
             // Before the shared store closes and the process ends: what people said last may not be in Orbit yet
             await this.saveMemoryBeforeStopping();
@@ -2016,7 +2019,7 @@ export class BotManager {
         this.roomsWithBots.clear();
 
         // Disconnect bot registry
-        await this.botRegistry.disconnect();
+        await noLongerThan(SHUTDOWN_STEP_MS, 'the shared store to close', this.botRegistry.disconnect());
 
         this.isInitialized = false;
         console.log('[BotManager] Shutdown complete');

@@ -2,6 +2,7 @@
  * Starting and ending a call with a bot (game #2004): the call's client is its own, never one of the bots standing in
  * a room; there is one live call per person and bot; and the bot hangs up when the caller does.
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BotManager, CALL_JOIN_DEADLINE_MS } from '../server/BotManager';
 import { PersistentMemory } from '../memory/PersistentMemory';
@@ -355,6 +356,33 @@ describe('BotManager shutdown and memory', () => {
         inner.botRegistry = { disconnect: vi.fn().mockImplementation(async () => void order.push('closed')) };
         await manager.shutdown();
         expect(order).toEqual(['saved', 'closed']);
+    });
+
+    it('still saves, and finishes, when Bricks cannot leave and the store does not close', async () => {
+        const { manager } = setup();
+        const memory = new PersistentMemory({});
+        const saved = vi.spyOn(memory, 'flushAllPendingSaves').mockResolvedValue(undefined);
+        const inner = manager as never as { conversationMemory: unknown; botRegistry: unknown; bots: Map<string, unknown> };
+        inner.conversationMemory = memory;
+        const never = () => new Promise<void>(() => undefined);
+        inner.bots.set('b1', { client: { disconnect: never } });
+        inner.botRegistry = { disconnect: never };
+        vi.useFakeTimers();
+        try {
+            let done = false;
+            void manager.shutdown().then(() => (done = true));
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(saved).toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(done).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    // Without `exec`, npm's shell takes the container's stop signal and dies, and none of the above ever runs
+    it('is started in a way that hands the server the stop signal', () => {
+        expect(JSON.parse(readFileSync(`${__dirname}/../package.json`, 'utf8')).scripts.start).toMatch(/^exec /);
     });
 
     it('sends what is said while it stops as it is said, not after the usual wait', async () => {
