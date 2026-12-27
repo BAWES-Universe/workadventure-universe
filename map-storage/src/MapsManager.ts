@@ -16,9 +16,9 @@ import { editionLocks } from "./Services/EditionLocks";
 import { FileNotFoundError } from "./Upload/FileNotFoundError";
 import { UnsafeUpdateError } from "./Upload/UnsafeUpdateError";
 import type { FileVersion } from "./Upload/FileSystemInterface";
-import { mergeWam } from "./Services/WamMerge";
+import { baseAfterWrite, mergeWam } from "./Services/WamMerge";
 import { uploadDetector } from "./Services/UploadDetector";
-import { isWriteConflict } from "./Upload/WriteConflict";
+import { isRefusedOutright, isWriteConflict } from "./Upload/WriteConflict";
 
 // The same content gets the same copy name, so repeats do not pile up.
 const COPY_NAME_KEY = SECRET_KEY || randomBytes(32);
@@ -67,6 +67,8 @@ type Persisted = {
     /** A write whose outcome is not yet known. */
     pending?: string;
     attempted?: string;
+    /** Writes before that one whose outcome was never learnt either, oldest first. */
+    earlier?: string[];
     version: FileVersion;
 };
 
@@ -277,11 +279,16 @@ class MapsManager {
             throw new Error("Map replaced during save with an unreadable file: " + key, { cause: error });
         }
 
-        const { merged, clashed, superseded } = mergeWam(
-            JSON.parse(source.base) as WAMFileFormat,
-            ours,
-            JSON.parse(theirs) as WAMFileFormat
+        const written = JSON.parse(theirs) as WAMFileFormat;
+        const unconfirmed = [
+            ...(source.earlier ?? []),
+            ...(source.pending && source.attempted ? [source.attempted] : []),
+        ];
+        const base = unconfirmed.reduce(
+            (known, attempt) => baseAfterWrite(known, JSON.parse(attempt) as WAMFileFormat, written),
+            JSON.parse(source.base) as WAMFileFormat
         );
+        const { merged, clashed, superseded } = mergeWam(base, ours, written);
         if (clashed) await this.keepCopy(key, "replaced", stored);
         // The old container writes without conditions, so its older file can look like deletions.
         if (superseded) await this.keepCopy(key, "replaced", JSON.stringify(ours));
@@ -482,11 +489,20 @@ class MapsManager {
                 return;
             }
             previous.loaded = undefined;
+            const unsure = { pending: previous.pending, attempted: previous.attempted };
+            // A late one can still land under this write. A few are enough: each is read back before the next.
+            if (previous.pending && previous.attempted && previous.attempted !== content)
+                previous.earlier = [...(previous.earlier ?? []), previous.attempted].slice(-3);
             previous.pending = hash;
             previous.attempted = content;
             try {
                 await fileSystem.writeStringAsFile(mapKey, content, previous.version);
             } catch (error) {
+                // A refused write is not in the file and never will be: merges must not take it for one that may be.
+                if (isRefusedOutright(error)) {
+                    if (unsure.pending && unsure.attempted) Object.assign(previous, unsure);
+                    else previous.attempted = undefined;
+                }
                 // The caller may have no autosave running (a whole-upload deletion): start one to write the file again.
                 this.keepSaving(mapKey);
                 // The next turn reads the file, merges what changed and writes again.

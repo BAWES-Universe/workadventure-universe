@@ -36,6 +36,7 @@ vi.mock("../../MapsManager", () => ({
         clearAfterUpload,
         getLoadedMaps: () => [],
         hasResidentMap: (key: string) => Promise.resolve(Boolean(getGameMap(key))),
+        markPendingPatch: vi.fn(),
         reconcilePendingPatch: vi.fn(),
         distrustFile: vi.fn(),
         keepUnsaved: vi.fn(),
@@ -222,7 +223,24 @@ describe("WAM writes", () => {
             body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "./new.tmj" }]),
         });
         expect(response.status).toBe(200);
-        expect(noteUnrepaired).toHaveBeenCalledWith(expect.any(String), `/${key}`);
+        // Once before the write, and again for the update that failed.
+        expect(noteUnrepaired).toHaveBeenCalledTimes(2);
+        expect(noteUnrepaired).toHaveBeenLastCalledWith(expect.any(String), `/${key}`);
+    });
+
+    it("marks the map list before it writes a map switch", async () => {
+        await disk.writeStringAsFile(key, JSON.stringify(blank));
+        let before: string | undefined;
+        noteUnrepaired.mockImplementationOnce(async () => {
+            before = await disk.readFileAsString(key);
+        });
+        const response = await fetch(url, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json-patch+json" },
+            body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "./new.tmj" }]),
+        });
+        expect(response.status).toBe(200);
+        expect(before).toBe(JSON.stringify(blank));
     });
 
     it("saves any other PATCH even when the map list cannot take it, and notes it", async () => {
@@ -291,11 +309,11 @@ describe("WAM writes", () => {
         const body = new FormData();
         body.append("directory", "/rooms/a");
         body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
-        const lock = vi.spyOn(editionLocks, "waitForLock");
+        const lock = vi.spyOn(editionLocks, "hold");
         try {
             const upload = await fetch(new URL("/upload", url), { method: "POST", body });
             expect(upload.status).toBe(200);
-            expect(lock).toHaveBeenCalledWith(key, expect.any(Function));
+            expect(lock).toHaveBeenCalledWith(key);
             expect(getGameMap(key)).toBeUndefined();
             const patch = await fetch(url, {
                 method: "PATCH",
@@ -306,6 +324,81 @@ describe("WAM writes", () => {
             expect(JSON.parse(await disk.readFileAsString(key))).toEqual({ ...replacement, mapUrl: "./other.tmj" });
         } finally {
             lock.mockRestore();
+        }
+    });
+
+    it("removes nothing for a ZIP whose room cannot be replaced safely", async () => {
+        await disk.writeStringAsFile(key, JSON.stringify(blank));
+        await disk.writeStringAsFile("rooms/a/old.tmj", "old map");
+        vi.spyOn(disk, "assertCanUpdate").mockRejectedValueOnce(new Error("does not honour If-Match"));
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        try {
+            const response = await upload("map.wam", JSON.stringify({ ...blank, mapUrl: "./new.tmj" }));
+            expect(response.status).toBe(500);
+            expect(await disk.readFileAsString("rooms/a/old.tmj")).toBe("old map");
+            expect(await disk.readFileAsString(key)).toBe(JSON.stringify(blank));
+        } finally {
+            quiet.mockRestore();
+        }
+    });
+
+    it("lets no edit of a replaced room come between the removal and the write", async () => {
+        await disk.writeStringAsFile(key, JSON.stringify(blank));
+        const replacement = JSON.stringify({ ...blank, mapUrl: "./new.tmj" });
+        const clear = disk.deleteFilesExceptWAM.bind(disk);
+        let edit: Promise<void> | undefined;
+        let seen: string | undefined;
+        vi.spyOn(disk, "deleteFilesExceptWAM").mockImplementationOnce(async (...args) => {
+            edit = editionLocks.waitForLock(key, async () => {
+                seen = await disk.readFileAsString(key);
+            });
+            await clear(...args);
+        });
+
+        expect((await upload("map.wam", replacement)).status).toBe(200);
+        await edit;
+        expect(seen).toBe(replacement);
+    });
+
+    it("frees the rooms it holds when the removal fails", async () => {
+        await disk.writeStringAsFile(key, JSON.stringify(blank));
+        vi.spyOn(disk, "deleteFilesExceptWAM").mockRejectedValueOnce(new Error("store away"));
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        try {
+            expect((await upload("map.wam", JSON.stringify(blank))).status).toBe(500);
+            let edited = false;
+            await editionLocks.waitForLock(key, () => {
+                edited = true;
+                return Promise.resolve();
+            });
+            expect(edited).toBe(true);
+        } finally {
+            quiet.mockRestore();
+        }
+    });
+
+    it("keeps watching a lost write of an open room, and tells of it only once it lands", async () => {
+        const checks = UploadController.lateWriteChecksMs;
+        UploadController.lateWriteChecksMs = [100];
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        try {
+            await disk.writeStringAsFile(key, JSON.stringify(blank));
+            getGameMap.mockReturnValue({ getWam: () => blank });
+            const write = disk.writeStringAsFile.bind(disk);
+            let late: (() => Promise<void>) | undefined;
+            vi.spyOn(disk, "writeStringAsFile").mockImplementationOnce((file, content) => {
+                late = () => write(file, content);
+                return Promise.reject(new Error("reply lost"));
+            });
+            expect((await put("./late.tmj", {})).status).toBe(500);
+            refresh.mockClear();
+            await late?.();
+            await delay(300);
+            expect(refresh).toHaveBeenCalledOnce();
+        } finally {
+            quiet.mockRestore();
+            // eslint-disable-next-line require-atomic-updates
+            UploadController.lateWriteChecksMs = checks;
         }
     });
 

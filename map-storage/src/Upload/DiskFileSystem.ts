@@ -129,17 +129,23 @@ export class DiskFileSystem implements FileSystemInterface {
         await fs.mkdirp(path.dirname(fullPath));
         // As a plain write would: through a link to its target, and keeping who may read the file.
         const target = await fs.promises.realpath(fullPath).catch(() => fullPath);
-        const mode = await fs.promises.stat(target).then(
-            (stat) => (stat.isFile() ? stat.mode : undefined),
+        const found = await fs.promises.stat(target).then(
+            (stat) => (stat.isFile() ? stat : undefined),
             () => undefined
         );
         // A link whose target is missing: a plain write creates the target and keeps the link.
-        if (mode === undefined && (await this.isLink(fullPath))) return write(fullPath, "w");
+        if (!found && (await this.isLink(fullPath))) return write(fullPath, "w");
         const temporary = this.temporaryPath(path.dirname(target));
         try {
             // Nobody else reads it while it is written: the file it replaces may be private.
-            await write(temporary, "wx", mode === undefined ? undefined : 0o600);
-            if (mode !== undefined) await fs.promises.chmod(temporary, mode);
+            await write(temporary, "wx", found ? 0o600 : undefined);
+            if (found) {
+                // Its owner and group say who may read it too. Where they cannot be given, it is written in place.
+                const made = await fs.promises.stat(temporary);
+                if (made.uid !== found.uid || made.gid !== found.gid)
+                    await fs.promises.chown(temporary, found.uid, found.gid);
+                await fs.promises.chmod(temporary, found.mode);
+            }
             await fs.promises.rename(temporary, target);
         } catch (error) {
             await fs.promises
@@ -147,7 +153,7 @@ export class DiskFileSystem implements FileSystemInterface {
                 .catch((cleanupError) => console.error("Failed to clean up", temporary, cleanupError));
             const code = (error as NodeJS.ErrnoException).code;
             // A full disk met while writing the temporary file is thrown, never written in place.
-            if (mode === undefined || !["EACCES", "EPERM", "EBUSY"].includes(code ?? "")) throw error;
+            if (!found || !["EACCES", "EPERM", "EBUSY"].includes(code ?? "")) throw error;
             await write(target, "w");
         }
     }
@@ -211,6 +217,11 @@ export class DiskFileSystem implements FileSystemInterface {
         return this.replaceFile(this.getFullPath(virtualPath), (file, flag, mode) =>
             fs.promises.writeFile(file, content, { encoding: "utf-8", flag, mode })
         );
+    }
+
+    /** A disk has one writer to a file at a time: there is no stale write for it to refuse. */
+    assertCanUpdate(): Promise<void> {
+        return Promise.resolve();
     }
 
     /** Nothing to find out first: a disk can always create a file without replacing one. */

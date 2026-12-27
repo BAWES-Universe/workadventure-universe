@@ -573,7 +573,7 @@ export class S3FileSystem implements FileSystemInterface {
     }
 
     /** Throws unless the bucket was seen to refuse a stale write. A "no" is checked again: it may be fixed. */
-    private async assertCanUpdate(key: string): Promise<void> {
+    async assertCanUpdate(key: string): Promise<void> {
         if (!this.updatesOnce) await this.checkFor(key);
         if (this.updatesOnce) return;
         if (this.updatesOnce === undefined) {

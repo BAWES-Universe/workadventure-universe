@@ -245,7 +245,15 @@ export class UploadController {
                     // whether that can be trusted before anything is deleted, and under the directory's lock, so
                     // that nothing under it changes between this look and the removal.
                     const newWams = new Set<string>();
+                    // Rooms this ZIP replaces: locked from here until written, so that no edit comes between.
+                    const held = new Map<string, Awaited<ReturnType<typeof editionLocks.hold>>>();
+                    const releaseHeld = async () => {
+                        const releases = [...held.values()].map((release) => release(() => Promise.resolve()));
+                        held.clear();
+                        await Promise.all(releases);
+                    };
                     const findNewWams = async () => {
+                        const replaced = new Set<string>();
                         for (const zipEntry of zipEntries) {
                             const { ext, name } = path.parse(zipEntry.path);
                             if (ext !== ".wam" && (ext !== ".tmj" || wamFilesNames.includes(name))) continue;
@@ -253,15 +261,32 @@ export class UploadController {
                             const wamPath = key.replace(/\.tmj$/, ".wam");
                             // eslint-disable-next-line no-await-in-loop
                             if (!(await this.fileSystem.isFile(wamPath))) newWams.add(wamPath);
-                            // Kept now: if that fails, nothing has been removed or replaced yet.
-                            // eslint-disable-next-line no-await-in-loop
-                            else if (ext === ".wam") await mapsManager.keepUnsaved(wamPath);
+                            else if (ext === ".wam") replaced.add(wamPath);
                         }
                         if (newWams.size > 0) await this.fileSystem.assertCanCreate([...newWams.keys()][0]);
+                        if (replaced.size > 0) await this.fileSystem.assertCanUpdate([...replaced][0]);
+                        // In one order, as every holder of several rooms takes them.
+                        for (const key of [...replaced].sort()) {
+                            // eslint-disable-next-line no-await-in-loop
+                            held.set(key, await editionLocks.hold(key));
+                            // Kept now: if that fails, nothing has been removed or replaced yet.
+                            // eslint-disable-next-line no-await-in-loop
+                            await mapsManager.keepUnsaved(key);
+                        }
                     };
 
                     // Delete all files in the given filesystem (disk or s3) with the exception of some .wam files
-                    await this.removeDirectory(virtualDirectory, storageDomain(req), filesPathsFromZip, findNewWams);
+                    try {
+                        await this.removeDirectory(
+                            virtualDirectory,
+                            storageDomain(req),
+                            filesPathsFromZip,
+                            findNewWams
+                        );
+                    } catch (error) {
+                        await releaseHeld();
+                        throw error;
+                    }
 
                     const promises: Promise<void>[] = [];
                     const wamToPurge: string[] = [];
@@ -286,13 +311,18 @@ export class UploadController {
                             const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
                             writingRoom(zipEntry.path);
                             // Retire the old editor copy before another edit or URL patch can use it.
+                            const locked = held.get(key);
+                            held.delete(key);
+                            const underLock =
+                                locked ?? ((callback: () => Promise<void>) => editionLocks.waitForLock(key, callback));
                             promises.push(
-                                editionLocks.waitForLock(key, async () => {
+                                underLock(async () => {
                                     const content = wamContents.get(zipEntry.path);
                                     if (content === undefined)
                                         throw new Error(`Validated WAM missing: ${zipEntry.path}`);
-                                    // Replaced on purpose, but a failed upload must not lose what was not saved.
-                                    await mapsManager.keepUnsaved(key);
+                                    // Replaced on purpose, but a failed upload must not lose what was not saved. A
+                                    // room held since before the removal kept it then, and nothing has edited it since.
+                                    if (!locked) await mapsManager.keepUnsaved(key);
                                     if (!newWams.has(key)) {
                                         // Deleted since it was looked at: the deletion stands. Another map-storage
                                         // can also delete or move it after this read, so the write names the version
@@ -654,7 +684,13 @@ export class UploadController {
      * A request can still land after its reply is lost. Looks again later, and tells Back and the map list of each
      * change from `before` (unknown if the file could not be read), until it shows `attempted` or the looks run out.
      */
-    private announceIfItLands(key: string, attempted: string, before: string | undefined, announce: () => void): void {
+    private announceIfItLands(
+        key: string,
+        attempted: string,
+        before: string | undefined,
+        announce: () => void,
+        onlyAttempted = false
+    ): void {
         let seen = before;
         const watch = Symbol(key);
         this.lateWrites.set(key, watch);
@@ -672,7 +708,7 @@ export class UploadController {
                 if (!watched()) return;
                 this.fileSystem.readFileAsString(key, undefined, true).then((current) => {
                     if (!watched()) return;
-                    const news = current !== seen;
+                    const news = current !== seen && (!onlyAttempted || current === attempted);
                     seen = current;
                     // Something else can show first: an earlier lost write, or a save over the file.
                     if (current === attempted) this.lateWrites.delete(key);
@@ -737,13 +773,11 @@ export class UploadController {
                     mapsManager.clearAfterUpload(key);
                     throw writeError;
                 }
-                // In memory: announced once the next look confirms it. Otherwise nothing would look again.
+                // In memory: announced once the next look confirms it.
                 if (resident) mapsManager.markPendingPatch(key, content, announce);
-                else {
-                    announce();
-                    // The write can land after that notice.
-                    this.announceIfItLands(key, content, undefined, announce);
-                }
+                else announce();
+                // The write can land after that, and an open room nobody edits stops being looked at.
+                this.announceIfItLands(key, content, undefined, announce, resident !== undefined);
                 mapsManager.distrustFile(key);
                 Sentry.captureException(readError);
                 throw writeError;
@@ -753,8 +787,8 @@ export class UploadController {
                 mapsManager.distrustFile(key);
                 // A half written file cannot be listed: checking it would fail until someone replaces it.
                 if (isJson(current)) this.queueMapListCheck(domain, key);
-                // An open room is read again at its next save. Nothing else would look at a closed one.
-                if (!resident) this.announceIfItLands(key, content, current, announce);
+                // An open room nobody edits stops being looked at, as a closed one is.
+                this.announceIfItLands(key, content, current, announce, resident !== undefined);
             }
             if (resident) mapsManager.reconcilePendingPatch(key, current);
             if (current !== content) throw writeError;
@@ -784,17 +818,26 @@ export class UploadController {
             void update();
         };
         // The answer waits for the list, as long as that is quick: a process stopped after it would leave it behind.
-        const updateBriefly = async () => {
+        const briefly = async (work: Promise<unknown>) => {
             let timer: NodeJS.Timeout | undefined;
             await Promise.race([
-                update(),
+                work,
                 new Promise<void>((resolve) => {
                     timer = setTimeout(resolve, UploadController.listWaitMs);
                 }),
             ]);
             clearTimeout(timer);
         };
-        return { update, notifyLater, updateBriefly };
+        const updateBriefly = () => briefly(update());
+        // Before the write of a change answered without waiting for the list: a process killed in between leaves
+        // the entry marked for the next one to repair.
+        const noteBriefly = () =>
+            briefly(
+                this.mapListService
+                    .noteUnrepaired(domain, filePath)
+                    .catch((error: unknown) => console.warn("Could not mark the map list before a PATCH", error))
+            );
+        return { update, notifyLater, updateBriefly, noteBriefly };
     }
 
     private patch() {
@@ -859,13 +902,14 @@ export class UploadController {
                             return;
                         }
 
-                        const { update, notifyLater, updateBriefly } = this.patchNotifications(
+                        const { update, notifyLater, updateBriefly, noteBriefly } = this.patchNotifications(
                             this.getFullUrlFromRequest(req),
                             storageDomain(req),
                             filePath,
                             result.value
                         );
 
+                        if (linkOnly) await noteBriefly();
                         try {
                             await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString, version);
                         } catch (error) {
@@ -876,16 +920,15 @@ export class UploadController {
                             try {
                                 current = await this.fileSystem.readFileAsString(virtualPath);
                             } catch (readError) {
-                                if (mapsManager.getGameMap(virtualPath)) {
+                                const resident = mapsManager.getGameMap(virtualPath) !== undefined;
+                                const wamUrl = this.getFullUrlFromRequest(req);
+                                const domain = storageDomain(req);
+                                const announce = () => this.announceReplacement(wamUrl, domain, virtualPath);
+                                if (resident)
                                     mapsManager.markPendingPatch(virtualPath, patchedContentString, notifyLater);
-                                } else {
-                                    const wamUrl = this.getFullUrlFromRequest(req);
-                                    const domain = storageDomain(req);
-                                    const announce = () => this.announceReplacement(wamUrl, domain, virtualPath);
-                                    announce();
-                                    // The write can land after that notice.
-                                    this.announceIfItLands(virtualPath, patchedContentString, stored, announce);
-                                }
+                                else announce();
+                                // The write can land after that, and an open room nobody edits stops being looked at.
+                                this.announceIfItLands(virtualPath, patchedContentString, stored, announce, resident);
                                 mapsManager.distrustFile(virtualPath);
                                 Sentry.captureException(readError);
                                 throw error;
@@ -896,13 +939,15 @@ export class UploadController {
                                 if (current === stored) {
                                     mapsManager.distrustFile(virtualPath);
                                     this.queueMapListCheck(storageDomain(req), virtualPath);
-                                    if (!mapsManager.getGameMap(virtualPath)) {
-                                        const wamUrl = this.getFullUrlFromRequest(req);
-                                        const domain = storageDomain(req);
-                                        this.announceIfItLands(virtualPath, patchedContentString, stored, () =>
-                                            this.announceReplacement(wamUrl, domain, virtualPath)
-                                        );
-                                    }
+                                    const wamUrl = this.getFullUrlFromRequest(req);
+                                    const domain = storageDomain(req);
+                                    this.announceIfItLands(
+                                        virtualPath,
+                                        patchedContentString,
+                                        stored,
+                                        () => this.announceReplacement(wamUrl, domain, virtualPath),
+                                        mapsManager.getGameMap(virtualPath) !== undefined
+                                    );
                                 }
                                 throw error;
                             }

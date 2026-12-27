@@ -96,6 +96,8 @@ export class MapListService {
     private readonly writing = new Set<{ domain: string; path: string; done: Promise<unknown> }>();
     // Kept short, as every wait of a shutdown: a write still pending after it is only noted in the list.
     private static readonly WRITE_WAIT_MS = 2_000;
+    // A room that takes longer to read stays queued for repair, and does not hold up the list.
+    public static repairReadMs = 5_000;
 
     private static maxReadLimit = pLimit(MAX_SIMULTANEOUS_FS_READS);
 
@@ -296,6 +298,28 @@ export class MapListService {
         return Promise.all([...lists.values()].map(({ domain, paths }) => this.noteOrDiscard(domain, paths)));
     }
 
+    private noteRepairs(): Promise<unknown> {
+        return Promise.all(
+            [...this.repairs.values()].map(({ domain, domainsByPath }) =>
+                this.noteOrDiscard(domain, [...domainsByPath.keys()])
+            )
+        );
+    }
+
+    private repairEntryInTime(path: string, domain: string): Promise<MapsCacheSingleMapFormat | undefined> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        return Promise.race([
+            this.readRepairEntry(path, domain),
+            new Promise<never>((_resolve, reject) => {
+                timer = setTimeout(
+                    () => reject(new Error("Reading the room took too long")),
+                    MapListService.repairReadMs
+                );
+                timer.unref?.();
+            }),
+        ]).finally(() => clearTimeout(timer));
+    }
+
     /** Called once HTTP and gRPC have stopped accepting work, including edits that queued a refresh. */
     public async drain(): Promise<void> {
         // The repairs below are the last ones: a timer must not start more while their notifications are awaited.
@@ -316,16 +340,15 @@ export class MapListService {
             clearTimeout(timer);
         }
         await Promise.allSettled(this.pending.values());
+        // The next process knows nothing of the queued repairs: noted before they are tried, as reading a room can be
+        // slow and the process can be stopped while it is.
+        await this.noteRepairs();
         // The WAMs have been flushed. Repair failed refreshes even if nobody opened /maps before restart.
         const results = await Promise.allSettled(
             [...this.repairs.values()].map(({ domain }) => this.readCacheFile(domain))
         );
-        // The next process knows nothing of these repairs: note them in the list.
-        await Promise.all(
-            [...this.repairs.values()].map(({ domain, domainsByPath }) =>
-                this.noteOrDiscard(domain, [...domainsByPath.keys()])
-            )
-        );
+        // Noted again: the attempt above rewrites the list.
+        await this.noteRepairs();
         // Again: a repair above can have read a room's file before a write that is still on its way.
         await this.noteWrites();
         // A final repair can itself start a notification. Finish those requests before process exit.
@@ -499,7 +522,7 @@ export class MapListService {
                 [...repair.domainsByPath].map(([path, sourceDomain]) =>
                     MapListService.maxReadLimit(async () => {
                         try {
-                            const entry = await this.readRepairEntry(path, sourceDomain);
+                            const entry = await this.repairEntryInTime(path, sourceDomain);
                             if (entry) next.maps[path] = entry;
                             else delete next.maps[path];
                             repaired.set(path, sourceDomain);

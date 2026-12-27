@@ -48,6 +48,36 @@ function mergeFields(base: Fields, ours: Fields, theirs: Fields, clash: () => vo
     );
 }
 
+// `base` with the changes of `attempted` that `theirs` shows.
+function shown(base: unknown, attempted: unknown, theirs: unknown): unknown {
+    if (isDeepStrictEqual(base, attempted) || isDeepStrictEqual(theirs, base)) return base;
+    if (isDeepStrictEqual(theirs, attempted)) return attempted;
+    if (isFields(attempted) && isFields(theirs)) {
+        // Only that write can have made something with this id: theirs was written after it.
+        if (base === undefined) return attempted;
+        const was = isFields(base) ? base : {};
+        const keys = new Set([...Object.keys(was), ...Object.keys(attempted)]);
+        return Object.fromEntries(
+            [...keys]
+                .map((key): [string, unknown] => [key, shown(was[key], attempted[key], theirs[key])])
+                .filter(([, value]) => value !== undefined)
+        );
+    }
+    if (isIdList(attempted) && isIdList(theirs) && (base === undefined || isIdList(base))) {
+        return Object.values(shown(byId(base), byId(attempted), byId(theirs)) as Fields);
+    }
+    return base;
+}
+
+/**
+ * A write whose reply was lost can have landed before another writer changed the file. What `theirs` shows of it was
+ * not their change: without this, what was deleted here since that write would come back as their addition.
+ */
+export function baseAfterWrite(base: WAMFileFormat, attempted: WAMFileFormat, theirs: WAMFileFormat): WAMFileFormat {
+    const plain = (wam: WAMFileFormat) => JSON.parse(JSON.stringify(wam)) as Fields;
+    return shown(plain(base), plain(attempted), plain(theirs)) as WAMFileFormat;
+}
+
 /** Whether `next` still has everything `previous` had. Additions do not count. */
 function keepsAll(previous: unknown, next: unknown): boolean {
     if (isIdList(previous) && isIdList(next)) return keepsAll(byId(previous), byId(next));

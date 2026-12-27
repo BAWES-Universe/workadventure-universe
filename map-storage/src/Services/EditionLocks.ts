@@ -36,10 +36,39 @@ function editMap(key: string, edit: () => Promise<void>): Promise<void> {
     return operation.finally(() => edits.delete(operation));
 }
 
+/**
+ * Inside a directory change: takes a room's lock at once and counts as an edit until the returned function has run its
+ * callback, so that no edit of the room comes between, and a later directory change waits for it.
+ */
+async function hold(key: string): Promise<(callback: () => Promise<void>) => Promise<void>> {
+    let run!: (callback: () => Promise<void>) => void;
+    const callback = new Promise<() => Promise<void>>((resolve) => {
+        run = resolve;
+    });
+    let taken!: () => void;
+    const locked = new Promise<void>((resolve) => {
+        taken = resolve;
+    });
+    const operation = mapLocks.waitForLock(key, async () => {
+        taken();
+        await (
+            await callback
+        )();
+    });
+    edits.set(operation, key);
+    const done = operation.finally(() => edits.delete(operation));
+    await Promise.race([locked, done]);
+    return (next) => {
+        run(next);
+        return done;
+    };
+}
+
 /** Ordinary edits on different maps still run concurrently. */
 export const editionLocks = {
     waitForLock: (key: string, callback: () => Promise<void>) =>
         editMap(key, () => mapLocks.waitForLock(key, callback)),
+    hold,
 };
 
 /**

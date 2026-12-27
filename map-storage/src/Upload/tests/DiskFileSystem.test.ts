@@ -96,6 +96,37 @@ describe("a disk write that stops partway", () => {
         expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
     });
 
+    // The file as another group would hold it: a test cannot count on belonging to two.
+    const inAnotherGroup = async () => {
+        const file = path.join(directory, "room/map.wam");
+        await fs.chmod(file, 0o640);
+        const real = await fs.promises.stat(file);
+        const copy = Object.create(Object.getPrototypeOf(real) as object) as fs.Stats;
+        const other = Object.assign(copy, real, { gid: real.gid + 1 });
+        vi.spyOn(fs.promises, "stat").mockResolvedValueOnce(other);
+        return { file, real };
+    };
+
+    it("gives the new file the group of the one it replaces", async () => {
+        const { file, real } = await inAnotherGroup();
+        const chown = vi.spyOn(fs.promises, "chown").mockResolvedValue(undefined);
+        await disk.writeStringAsFile("room/map.wam", "later");
+        expect(chown.mock.calls).toEqual([[expect.stringContaining(".wam-create-"), real.uid, real.gid + 1]]);
+        expect(await disk.readFileAsString("room/map.wam")).toBe("later");
+        expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
+    });
+
+    it("writes in place where the new file cannot be given that group", async () => {
+        const { file, real } = await inAnotherGroup();
+        const refused = Object.assign(new Error("EPERM"), { code: "EPERM" });
+        vi.spyOn(fs.promises, "chown").mockRejectedValue(refused);
+        await disk.writeStringAsFile("room/map.wam", "later");
+        expect((await fs.stat(file)).ino).toBe(real.ino);
+        expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
+        expect(await fs.readdir(path.join(directory, "room"))).toEqual(["map.wam"]);
+        expect(await disk.readFileAsString("room/map.wam")).toBe("later");
+    });
+
     it("creates the target of a link that points nowhere, and keeps the link", async () => {
         const link = path.join(directory, "linked.wam");
         await fs.symlink(path.join(directory, "room/absent.wam"), link);

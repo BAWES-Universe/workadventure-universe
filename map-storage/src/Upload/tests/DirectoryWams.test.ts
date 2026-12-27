@@ -495,6 +495,8 @@ describe("folder changes and unsaved edits", () => {
             let etag = "original";
             let loseConfirmation = false;
             const writes: (string | undefined)[] = [];
+            // Only the room's file is this mock's: a map switch also marks the list first.
+            vi.spyOn(mapList, "noteUnrepaired").mockResolvedValue(undefined);
             vi.spyOn(store, "readFileAsString").mockImplementation((_name, version) => {
                 if (loseConfirmation) {
                     loseConfirmation = false;
