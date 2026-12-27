@@ -463,11 +463,6 @@ const chat: DeepPartial<Translation["chat"]> = {
             dark: "深色",
         },
         addEmoji: "添加表情",
-        from: {
-            universe: "来自 {universe} 的表情",
-            elsewhere: "来自其他宇宙的表情",
-            removed: "此表情已被删除",
-        },
         add: {
             title: "向 {universe} 添加表情",
             choosePicture: "选择图片",

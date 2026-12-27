@@ -165,7 +165,7 @@ describe("ExpressButton", () => {
         expect(options()).toEqual({});
     });
 
-    it("shows a favourite chosen in another universe by its name, and does not send it", async () => {
+    it("keeps another universe's favourite for there, and drops one that was removed", async () => {
         const universe = (universeId: string, id: string) => ({
             universeId,
             universeName: universeId,
@@ -181,50 +181,34 @@ describe("ExpressButton", () => {
         await settle();
         const slot = () => target.querySelector<HTMLButtonElement>('[data-testid="express-emote-1"]');
         expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("blob:k1");
-        expect(slot()?.getAttribute("aria-disabled")).toBe("false");
 
         // Another universe, with its own emoji of the same name
         universeEmojis.set(universe("u2", "k2"));
         await settle();
         expect(target.querySelector('img[src="blob:k2"]')).toBeNull();
-        expect(slot()?.getAttribute("aria-disabled")).toBe("true");
-        emoteStore.set(null);
-        slot()?.click();
-        await settle();
-        expect(get(emoteStore)).toBeNull();
-        // The tap says why instead, with nothing to replace: it still works where it was picked
-        const why = () => target.querySelector('[data-testid="express-why"]');
-        expect(why()).not.toBeNull();
-        expect(target.querySelector('[data-testid="express-pick-again"]')).toBeNull();
-        expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("blob:k1");
+        expect(slot()?.textContent).toContain(":karak:");
+        expect(slot()?.disabled).toBe(true);
 
-        // Back in the first universe it works again
+        // Back in the first universe the choice is still there
         universeEmojis.set(universe("u1", "k1"));
         await settle();
         expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("blob:k1");
-        expect(slot()?.getAttribute("aria-disabled")).toBe("false");
-        expect(why()).toBeNull();
 
-        // Removed there, and another added under its name
+        // Removed there, and another added under its name: it has left for good
         universeEmojis.set(universe("u1", "k3"));
         await settle();
         expect(target.querySelector('img[src="blob:k3"]')).toBeNull();
-        expect(slot()?.getAttribute("aria-disabled")).toBe("true");
+        expect(slot()?.textContent).toContain("👍");
+        emoteStore.set(null);
         slot()?.click();
         await settle();
-        expect(get(emoteStore)).toBeNull();
-        expect(target.querySelector('[data-testid="express-pick-again"]')).not.toBeNull();
-
-        // A standard favourite beside it still plays
-        target.querySelector<HTMLButtonElement>('[data-testid="express-emote-2"]')?.click();
-        await settle();
-        expect(get(emoteStore)?.emoji).toBe("❤️");
+        expect(get(emoteStore)?.emoji).toBe("👍");
         // One rising emote for one play
         expect(target.querySelectorAll(".express-burst")).toHaveLength(1);
         universeEmojis.set(undefined);
     });
 
-    it("asks for an old list again on opening, so a replaced favourite is dimmed before it is pressed", async () => {
+    it("asks for an old list again on opening, so a replaced favourite has left before it is pressed", async () => {
         let id = "k1";
         const fetch = vi.fn(() =>
             Promise.resolve(
@@ -255,7 +239,7 @@ describe("ExpressButton", () => {
         await settle();
 
         expect(fetch).toHaveBeenCalledTimes(2);
-        expect(target.querySelector('[data-testid="express-emote-1"]')?.getAttribute("aria-disabled")).toBe("true");
+        expect(target.querySelector('[data-testid="express-emote-1"]')?.textContent).toContain("👍");
         now.mockRestore();
         vi.unstubAllGlobals();
     });

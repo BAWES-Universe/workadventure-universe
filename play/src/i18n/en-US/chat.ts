@@ -3167,11 +3167,6 @@ const chat: BaseTranslation = {
             dark: "Dark",
         },
         addEmoji: "Add emoji",
-        from: {
-            universe: "Emoji from {universe:string}",
-            elsewhere: "Emoji from another universe",
-            removed: "This emoji was removed",
-        },
         add: {
             title: "Add an emoji to {universe:string}",
             choosePicture: "Choose picture",

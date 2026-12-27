@@ -71,52 +71,7 @@ async function ask(room: string): Promise<void> {
     if (!response.ok) throw new Error(`Universe emojis: ${response.status}`);
     const answer = (await response.json()) as UniverseEmojis;
     // Gone to another room since
-    if (room === roomUrl && Array.isArray(answer?.emojis)) {
-        universeEmojis.set(answer);
-        rememberUniverseName(answer.universeId, answer.universeName);
-    }
-}
-
-/**
- * The universes this person has been in, by id, so that an emoji from one of them can say where it is from. No other
- * universe is ever named: a message only carries ids.
- */
-const UNIVERSE_NAMES_KEY = "universeEmojiNames";
-
-function universeNames(): Record<string, string> {
-    try {
-        const kept = JSON.parse(localStorage.getItem(UNIVERSE_NAMES_KEY) ?? "{}") as unknown;
-        return kept && typeof kept === "object" ? (kept as Record<string, string>) : {};
-    } catch {
-        return {};
-    }
-}
-
-function rememberUniverseName(id: unknown, name: unknown): void {
-    if (typeof id !== "string" || typeof name !== "string" || !name) return;
-    try {
-        localStorage.setItem(UNIVERSE_NAMES_KEY, JSON.stringify({ ...universeNames(), [id]: name }));
-    } catch {
-        // Storage off or full: it is then only "another universe"
-    }
-}
-
-/** Why emojis that were meant are not this universe's: removed (or replaced) here, or from somewhere else. */
-export type NotHere = { why: "removed" } | { why: "elsewhere"; universeName?: string };
-
-export function whyNotHere(origins: (EmojiOrigin | undefined)[], universe?: UniverseEmojis): NotHere | undefined {
-    if (!universe) return undefined;
-    const from = new Set(
-        origins
-            .filter((origin) => origin?.universeId && !emojiIsFromHere(origin, universe))
-            .map((origin) => origin?.universeId as string)
-    );
-    if (from.size === 0) return undefined;
-    const [only] = from;
-    if (from.size > 1) return { why: "elsewhere" };
-    return only === universe.universeId
-        ? { why: "removed" }
-        : { why: "elsewhere", universeName: universeNames()[only] };
+    if (room === roomUrl && Array.isArray(answer?.emojis)) universeEmojis.set(answer);
 }
 
 /** Asks for the list again. A failure keeps what was there. */

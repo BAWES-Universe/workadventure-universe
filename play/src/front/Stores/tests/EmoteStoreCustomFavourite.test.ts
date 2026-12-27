@@ -47,18 +47,26 @@ describe("a favourite that is a universe's own emoji", () => {
         expect(press()).toBe(":karak:");
     });
 
-    it("is not sent in another universe that has its own emoji of that name", () => {
+    it("is not sent in another universe that has its own emoji of that name, and stays chosen", () => {
         universeEmojis.set(universe("u2", "k2"));
         expect(press()).toBeUndefined();
         universeEmojis.set(universe("u1", "k1"));
         expect(press()).toBe(":karak:");
     });
 
-    it("is not sent once removed, also when another is added under its name", () => {
+    it("leaves the favourites for good once removed, also when another is added under its name", () => {
         universeEmojis.set({ universeId: "u1", universeName: "u1", canAdd: false, emojis: [] });
-        expect(press()).toBeUndefined();
+        expect(kept.favourites.get(1)).toEqual({ emoji: "👍", name: "thumbs up" });
         universeEmojis.set(universe("u1", "k3"));
-        expect(press()).toBeUndefined();
+        expect(press()).toBe("👍");
+    });
+
+    it("gives its slot to a usual emoji the row does not have yet", () => {
+        emoteMenuSubCurrentEmojiSelectedStore.select(2);
+        emoteDataStore.pushNewEmoji({ emoji: "👍", name: "thumbs up" });
+        emoteMenuSubCurrentEmojiSelectedStore.select(1);
+        universeEmojis.set({ universeId: "u1", universeName: "u1", canAdd: false, emojis: [] });
+        expect(kept.favourites.get(1)).toEqual({ emoji: "❤️", name: "red heart" });
     });
 
     it("is not sent when which one it was is not known", () => {
@@ -122,6 +130,8 @@ describe("a favourite that is a universe's own emoji", () => {
         await vi.waitFor(() => expect(get(universeEmojis)?.emojis[0].id).toBe("k2"));
         await pause();
         expect(get(emoteStore)).toBeNull();
+        // The second slot already holds 👍, so this one takes another usual emoji
+        expect(kept.favourites.get(1)).toEqual({ emoji: "❤️", name: "red heart" });
         now.mockRestore();
         vi.unstubAllGlobals();
     });

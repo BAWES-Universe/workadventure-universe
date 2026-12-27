@@ -634,11 +634,6 @@ const chat: DeepPartial<Translation["chat"]> = {
             dark: "Ćmowa",
         },
         addEmoji: "Emoji přidać",
-        from: {
-            universe: "Emoji z {universe}",
-            elsewhere: "Emoji z druheho uniwersuma",
-            removed: "Tutón emoji je so wotstronił",
-        },
         add: {
             title: "Emoji do {universe} přidać",
             choosePicture: "Wobraz wubrać",

@@ -1526,11 +1526,6 @@ const chat: DeepPartial<Translation["chat"]> = {
             dark: "داكن",
         },
         addEmoji: "إضافة إيموجي",
-        from: {
-            universe: "إيموجي من {universe}",
-            elsewhere: "إيموجي من عالم آخر",
-            removed: "حُذف هذا الإيموجي",
-        },
         add: {
             title: "إضافة إيموجي إلى {universe}",
             choosePicture: "اختيار صورة",

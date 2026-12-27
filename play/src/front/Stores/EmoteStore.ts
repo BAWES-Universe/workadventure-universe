@@ -6,8 +6,10 @@ import { localUserStore } from "../Connection/LocalUserStore";
 import {
     awaitedUniverseEmojis,
     customEmojiFor,
+    emojiIsFromHere,
     favouriteIsHere,
     universeEmojis,
+    type UniverseEmojis,
 } from "../Components/EmojiPicker/customEmoji";
 import type { Emoji } from "./Utils/emojiSchema";
 import type { QuickPhrase } from "./Utils/quickPhraseSchema";
@@ -27,23 +29,31 @@ function createEmoteMenuStore() {
     };
 }
 
+const DEFAULT_FAVOURITES: readonly Emoji[] = [
+    { emoji: "👍", name: "thumbs up" },
+    { emoji: "❤️", name: "red heart" },
+    { emoji: "😂", name: "face with tears of joy" },
+    { emoji: "👏", name: "clapping hands" },
+    { emoji: "😍", name: "smiling face with heart-eyes" },
+    { emoji: "🙏", name: "folded hands" },
+];
+/** Slots count from 1. */
+const defaultFavourite = (slot: number): Emoji => ({ ...DEFAULT_FAVOURITES[slot - 1] });
+
+/** What fills a slot whose emoji is gone: its usual one, or another usual one where the row already has that. */
+function replacement(slot: number, favourites: Map<number, Emoji>): Emoji {
+    const taken = new Set(Array.from(favourites.values(), (favourite) => favourite.emoji));
+    const usual = defaultFavourite(slot);
+    const other = DEFAULT_FAVOURITES.find((favourite) => !taken.has(favourite.emoji));
+    return !taken.has(usual.emoji) || !other ? usual : { ...other };
+}
+
 function createEmoteDataStore() {
     const { subscribe, set, update } = writable(new Map<number, Emoji>());
 
     //check if favorite emoji already define
     const mapStored = localUserStore.getEmojiFavorite();
-    if (mapStored != undefined) {
-        set(mapStored);
-    } else {
-        const map = new Map<number, Emoji>();
-        map.set(1, { emoji: "👍", name: "thumbs up" });
-        map.set(2, { emoji: "❤️", name: "red heart" });
-        map.set(3, { emoji: "😂", name: "face with tears of joy" });
-        map.set(4, { emoji: "👏", name: "clapping hands" });
-        map.set(5, { emoji: "😍", name: "smiling face with heart-eyes" });
-        map.set(6, { emoji: "🙏", name: "folded hands" });
-        set(map);
-    }
+    set(mapStored ?? new Map(DEFAULT_FAVOURITES.map((_, index) => [index + 1, defaultFavourite(index + 1)])));
 
     return {
         subscribe,
@@ -52,12 +62,20 @@ function createEmoteDataStore() {
             const own = customEmojiFor(picked.emoji);
             const universeId = get(universeEmojis)?.universeId;
             const emoji: Emoji = { emoji: picked.emoji, name: picked.name };
-            if (own && universeId) {
-                emoji.origin = { id: own.id, universeId };
-                emoji.picture = own.url;
-            }
+            if (own && universeId) emoji.origin = { id: own.id, universeId };
             update((emojis: Map<number, Emoji>) => {
                 emojis.set(get(emoteMenuSubCurrentEmojiSelectedStore), emoji);
+                return emojis;
+            });
+        },
+        /** A universe's own emoji that it no longer has, removed or replaced, leaves the favourites for good. */
+        dropRemoved(universe: UniverseEmojis) {
+            update((emojis: Map<number, Emoji>) => {
+                for (const [slot, { origin }] of emojis) {
+                    if (origin?.universeId === universe.universeId && !emojiIsFromHere(origin, universe)) {
+                        emojis.set(slot, replacement(slot, emojis));
+                    }
+                }
                 return emojis;
             });
         },
@@ -83,6 +101,12 @@ export const emotePlayedStore = writable<{ emoji: string; source: ExpressionSour
 export const emoteMenuSubCurrentEmojiSelectedStore = createEmoteMenuSubCurrentEmojiSelectedStore();
 export const emoteMenuStore = createEmoteMenuStore();
 export const emoteDataStore = createEmoteDataStore();
+
+// This is a singleton, so we don't need to unsubscribe.
+// eslint-disable-next-line svelte/no-ignored-unsubscribe
+universeEmojis.subscribe((universe) => {
+    if (universe) emoteDataStore.dropRemoved(universe);
+});
 
 //subscribe to update localstorage favorite emoji
 // This is a singleton, so we don't need to unsubscribe.
