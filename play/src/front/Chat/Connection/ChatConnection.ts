@@ -3,6 +3,7 @@ import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import type { BillAsk } from "../Bricks/Bill";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
@@ -239,6 +240,7 @@ export interface ChatMessage {
     replyLimit?: BotReplyLimit;
     /** Set when the owner's own AI key refused a Brick's reply (or three in a row): drawn as the plain-reason card with a way out. */
     keyRefused?: BotKeyRefused;
+    billAsk?: BillAsk;
     /** Set when a bot says a tool's sign-in expired and this person manages it (#1819): drawn as a card pinned above the message box. */
     toolSignIn?: BotToolSignIn;
     /** Set when GitHub said no to a bot and this person owns it (permission card, 7 Dec 2026): drawn pinned above the message box. */

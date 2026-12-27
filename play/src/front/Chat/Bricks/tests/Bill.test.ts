@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billDay, readBill } from "../Bill";
+import { billDay, readBill, readBillAsk } from "../Bill";
 import { parseUsage } from "../Usage";
 
 const BOT = "@bot_0b7c1d2e-1111-4222-8333-944455556666:matrix.test";
@@ -12,6 +12,13 @@ describe("bills", () => {
         expect(readBill("@alice:matrix.test", content)).toBeUndefined();
         expect(readBill(BOT, { "universe.bill": { until, price: "pay now" } })).toBeUndefined();
         expect(billDay(until, "en-US")).toBe("31 December");
+    });
+
+    it("reads the wrong-bill card only from a Brick's notice, naming one bill", () => {
+        const content = { msgtype: "m.notice", "universe.bill_ask": { grantKey: "g1", until, words: "not right" } };
+        expect(readBillAsk(BOT, content)).toEqual({ grantKey: "g1", words: "not right" });
+        expect(readBillAsk("@alice:matrix.test", content)).toBeUndefined();
+        expect(readBillAsk(BOT, { msgtype: "m.notice", "universe.bill_ask": { words: "x" } })).toBeUndefined();
     });
 
     it("keeps the Usage page's bills, each with the one id it has", () => {

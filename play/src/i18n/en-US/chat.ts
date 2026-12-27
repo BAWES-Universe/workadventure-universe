@@ -1000,6 +1000,11 @@ const chat: BaseTranslation = {
         signIn: "Sign in",
         onlyYou: "Only you see this",
     },
+    billAsk: {
+        title: "Ask the Universe team about this bill?",
+        line: "They get the bill, its date and what you wrote. Your extra keeps working.",
+        notNow: "Not now",
+    },
     usedUp: {
         askForMore: "Ask for more",
         askedToday: "Asked today at {time}",

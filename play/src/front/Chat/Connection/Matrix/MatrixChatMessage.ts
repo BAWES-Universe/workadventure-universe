@@ -30,7 +30,7 @@ import {
 import { readBrickReports, type BrickReport } from "../../Bricks/BrickReport";
 import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
 import { LL, locale } from "../../../../i18n/i18n-svelte";
-import { billDay, readBill } from "../../Bricks/Bill";
+import { billDay, readBill, readBillAsk, type BillAsk } from "../../Bricks/Bill";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
@@ -221,6 +221,7 @@ export class MatrixChatMessage implements ChatMessage {
     roomLink: BotRoomLink | undefined;
     replyLimit: BotReplyLimit | undefined;
     keyRefused: BotKeyRefused | undefined;
+    billAsk: BillAsk | undefined;
     toolSignIn: BotToolSignIn | undefined;
     githubAccess: BotGitHubAccess | undefined;
     artifact: ArtifactCard | undefined;
@@ -286,6 +287,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.replyCards = cards.replyCards;
         this.replyLimit = cards.replyLimit;
         this.keyRefused = cards.keyRefused;
+        this.billAsk = cards.billAsk;
         this.toolSignIn = cards.toolSignIn;
         this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
@@ -627,6 +629,7 @@ export class MatrixChatMessage implements ChatMessage {
             replyCards: this.readReplyCards(sender, content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
+            billAsk: readBillAsk(sender, content),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
@@ -677,6 +680,7 @@ export class MatrixChatMessage implements ChatMessage {
             replyCards: this.replyCards,
             replyLimit: this.replyLimit,
             keyRefused: this.keyRefused,
+            billAsk: this.billAsk,
             toolSignIn: this.toolSignIn,
             githubAccess: this.githubAccess,
             artifact: this.artifact,
@@ -771,6 +775,7 @@ export class MatrixChatMessage implements ChatMessage {
         return !(
             this.botStatus ||
             this.replyLimit ||
+            this.billAsk ||
             this.toolSignIn ||
             this.brickOffer ||
             this.appOffer ||
