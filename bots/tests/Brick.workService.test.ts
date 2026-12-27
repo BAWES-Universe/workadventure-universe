@@ -37,7 +37,7 @@ function service(counted = true) {
     });
     let chatCleared: ((botId: string, roomId: string) => void) | undefined;
     const { runner } = createBrickWorkService(
-        'http://orbit.test',
+        'https://orbit.test',
         ai,
         { getBotConfig: async () => ({ botId: 'build', name: 'Build', brick: {}, aiProviderRef: 'build-route' }) as never, keepSaid: vi.fn() },
         { roomToSpeakIn: vi.fn(), speakInDirectChat: vi.fn(), onChatCleared: (listener) => void (chatCleared = listener) },

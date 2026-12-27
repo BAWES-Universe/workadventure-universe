@@ -14,7 +14,7 @@ import * as Sentry from '@sentry/node';
 
 export function createBrickWorkService(
     adminApiUrl: string,
-    ai: Pick<AIService, 'runBrickTask' | 'appToolsOf' | 'gate'>,
+    ai: Pick<AIService, 'runBrickTask' | 'appToolsOf' | 'gate' | 'runApprovedTool'>,
     dm: Pick<DmReplyService, 'getBotConfig' | 'keepSaid'>,
     bridge: Pick<MatrixDmBridge, 'roomToSpeakIn' | 'speakInDirectChat' | 'onChatCleared'>,
     approvals: TaskAppsDeps['approvals'],
@@ -41,9 +41,10 @@ export function createBrickWorkService(
             gate: ai.gate,
             approvals,
             room: (id, owner) => bridge.roomToSpeakIn(id, owner),
-            // Only the separate approval handler may execute an authorized action.
-            call: async () => {
-                throw new Error('Direct App execution is unavailable');
+            // Only the separate approval handler may execute an authorized action. WorkApps lets nothing but a ready-made App's own lookups through here.
+            call: async (brickId, entry, toolName, args, ownerId, use) => {
+                const config = await dm.getBotConfig(brickId).catch(() => null);
+                return ai.runApprovedTool(brickId, entry, toolName, args, ownerId, config?.toolTimeoutSeconds, use);
             },
         }),
         describeEnd,

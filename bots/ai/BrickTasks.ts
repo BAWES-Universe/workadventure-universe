@@ -558,8 +558,40 @@ const NOT_A_TASK = [
 /** "Do not publish" opens a restriction only when something to do follows it ("do not publish, only draft"); alone it is a retraction. */
 const RESTRICTION_START = TASK_START("don'?t|don’t|do\\s+not|dont|not");
 const RESTRICTION_THEN_TASK = /(?:[,;.]|\s)\s*(?:only|just|but)\s+(?!(?:wait|stop|hold|joking|kidding|forget|cancel|pause|leave\s+it)(?![\p{L}\p{N}_]))\S/iu;
-/** A status or an update asked of the helper, which holds no job state: in a short task these words make it a status request, not work. */
-const STATUS_IN_SHORT_TASK = word("status|progress|any\\s+updates?|updates?\\s+(?:on|about|from)|الوضع|حالة|الجديد");
+/** A condition the task waits on, said first ("if I confirm, publish"): nothing starts until the owner asks again without it. */
+const CONDITION_START = new RegExp(
+    '^[\\s,;:.-]*(?:(?:and|then|ok|okay|please|kindly|also|now|so)[\\s,;:.-]+)*' +
+        '(?:if|unless|once|whenever|in\\s+case|provided|providing|assuming|as\\s+(?:soon|long)\\s+as|on\\s+condition|لو|إذا|اذا|إن|في\\s+حال|بشرط|طالما|حالما|بمجرد|لما|عندما|وقت\\s+ما)' +
+        '(?![\\p{L}\\p{N}_])',
+    'iu'
+);
+/** The same condition on the owner, said last ("publish it if I confirm"). */
+const OWNER_CONDITION_LAST = new RegExp(
+    '(?<![\\p{L}\\p{N}_])(?:(?:if|when|once|after|as\\s+soon\\s+as)\\s+I\\s+(?:confirm|approve|agree|say(?:\\s+(?:so|yes))?|ok|okay|allow)(?:\\s+(?:it|this|that))?' +
+        '|(?:إذا|اذا|لو|لما|بعد\\s+ما)\\s+(?:أكدت|اكدت|وافقت|قلت\\s+لك|سمحت))[^\\p{L}\\p{N}]*$',
+    'iu'
+);
+/**
+ * Asking the helper how things are going, in a short task. The helper holds no job state, so that is not work to pass on. Judged by what is
+ * asked for, not by the word alone: "review the status page" and "review the progress report" are tasks.
+ */
+const WHOSE_JOB = '\\s+(?:on|of|about|from)\\s+(?:it|that|this|the\\s+(?:job|task|work|request|card|review))';
+const NOTHING_MORE = '[^\\p{L}\\p{N}]*$';
+const STATUS_REQUEST = [
+    word('any\\s+(?:(?:status|progress)\\s+)?updates?|update\\s+(?:me|us)'),
+    // Asked to be told it or to report it, and nothing else named after it
+    new RegExp(
+        '^\\s*(?:please\\s+)?(?:(?:give|send|tell|show|share|get|report|provide|check|let\\s+(?:me|us)\\s+know)(?:\\s+(?:me|us))?(?:\\s+(?:on|about))?\\s+)?' +
+            '(?:(?:an?|the|your|its|some)\\s+)?(?:(?:quick|short|latest|current)\\s+)?(?:status|progress|updates?)(?:\\s+updates?)?' +
+            `(?=${NOTHING_MORE}|\\s+(?:so\\s+far|please)${NOTHING_MORE}|${WHOSE_JOB}${NOTHING_MORE})`,
+        'iu'
+    ),
+    new RegExp(
+        '^\\s*(?:(?:أعطني|اعطني|عطني|يعطيني|أرسل|ارسل|خبرني|أخبرني|اخبرني|بلغني|أبلغني|ابلغني|قل\\s+لي)\\s+(?:لي\\s+)?)?' +
+            `(?:[آا]خر\\s+)?(?:الوضع|حالة|الحالة|الجديد|المستجدات)(?:\\s+(?:المهمة|الطلب|العمل))?${NOTHING_MORE}`,
+        'u'
+    ),
+];
 /** The owner taking it back at the end of the message. */
 const RETRACTION = word(
     "actually,?\\s+(?:don'?t|don’t|do\\s+not|no|never|cancel|stop|forget|wait)|no[,.]?\\s+wait|never\\s*mind|scratch\\s+that|on\\s+second\\s+thought|لا\\s+خلاص|خلاص\\s+لا|بلاش"
@@ -636,7 +668,8 @@ function ownerTask(instruction: string, name: string): string {
     if (LATER_LAST_WORDS.some((re) => re.test(task)) || RETRACTION_LAST_WORDS.some((re) => re.test(task))) return unclear;
     if (RESTRICTION_START.test(task) && !RESTRICTION_THEN_TASK.test(task)) return unclear;
     if (RETRACTION.test(task) || RETRACTION_END.test(task)) return unclear;
-    if (task.split(/\s+/u).length <= 6 && STATUS_IN_SHORT_TASK.test(task)) return unclear;
+    if (CONDITION_START.test(task) || OWNER_CONDITION_LAST.test(task)) return unclear;
+    if (task.split(/\s+/u).length <= 6 && STATUS_REQUEST.some((re) => re.test(task))) return unclear;
     return task;
 }
 

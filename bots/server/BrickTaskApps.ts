@@ -53,6 +53,11 @@ export interface TaskAppsSession {
     call(name: string, args: Record<string, unknown>, onSource?: (id: string) => void): Promise<string>;
     /** Whether a card for this check is waiting for the person's OK: the card is the message, and nothing else is done in the check. */
     waiting(): boolean;
+    /**
+     * Why the last step that did not go through failed, when it was not the step itself: `unsure` is a passing fault (the chat, the card or
+     * the call did not answer), `no_chat` is that there is no chat to show a card in. Null when the step was judged and refused, or went through.
+     */
+    fault(): 'unsure' | 'no_chat' | null;
 }
 
 const asText = (value: unknown, mail: boolean): string => {
@@ -62,6 +67,8 @@ const asText = (value: unknown, mail: boolean): string => {
         return JSON.stringify({ error: 'That gave back something that cannot be read.' });
     }
 };
+
+type CallState = { waiting: boolean; fault: 'unsure' | 'no_chat' | null };
 
 const HELD_BY_CARD = JSON.stringify({ error: "A card is already waiting for the person's OK in this check, so nothing else is done now. End the check with finish_check (nothing_new) and say nothing about the card." });
 
@@ -115,12 +122,17 @@ export class TaskApps {
         if (offered.length === 0) return null;
         offered.sort((a, b) => a.function.name.localeCompare(b.function.name));
         // One card ends the check: a model that asks for more steps in the same round does not get them
-        const state = { waiting: false };
+        const state: CallState = { waiting: false, fault: null };
         return {
             definitions: offered,
             has: (name) => servers.has(name),
-            call: (name, args, onSource) => (state.waiting ? Promise.resolve(HELD_BY_CARD) : this.call(run, name, args, servers.get(name), state, onSource)),
+            call: (name, args, onSource) => {
+                if (state.waiting) return Promise.resolve(HELD_BY_CARD);
+                state.fault = null;
+                return this.call(run, name, args, servers.get(name), state, onSource);
+            },
             waiting: () => state.waiting,
+            fault: () => state.fault,
         };
     }
 
@@ -175,7 +187,7 @@ export class TaskApps {
         return null;
     }
 
-    private async call(run: AppRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: { waiting: boolean }, onSource?: (id: string) => void): Promise<string> {
+    private async call(run: AppRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: CallState, onSource?: (id: string) => void): Promise<string> {
         if (!entry) return JSON.stringify({ error: 'That is not something a check can do.' });
         // Every App under this name, for what the link's lookups answer, whichever App the step goes through
         const listed = entry;
@@ -215,6 +227,7 @@ export class TaskApps {
             );
         } catch (error) {
             console.warn(`[TaskApps] A step of a goal or task failed (${name}):`, error instanceof Error ? error.message : error);
+            state.fault = 'unsure';
             return JSON.stringify({ error: 'That did not work just now.' });
         }
     }
@@ -236,7 +249,7 @@ export class TaskApps {
      * joined, oldest App first, with what is Off in any App taken out. An App that must ask first shows its card before anything is asked,
      * and the check ends with it.
      */
-    private async joinedLookup(run: AppRun, name: string, args: Record<string, unknown>, first: ToolServerEntry, state: { waiting: boolean }): Promise<string> {
+    private async joinedLookup(run: AppRun, name: string, args: Record<string, unknown>, first: ToolServerEntry, state: CallState): Promise<string> {
         const apps = [first, ...(first.otherApps ?? [])];
         const readPolicy = this.deps.gate.appPolicy?.bind(this.deps.gate);
         const policies = readPolicy ? await Promise.all(apps.map((app) => readPolicy(run.brickId, app.serverId))) : apps.map(() => null);
@@ -321,10 +334,11 @@ export class TaskApps {
     }
 
     /** The card for this step, in the person's own chat: it waits there, and the run only ends. */
-    private async askFor(run: AppRun, name: string, entry: ToolServerEntry, args: Record<string, unknown>, decision: Extract<GateDecision, { kind: 'ask' }>, state: { waiting: boolean }): Promise<string> {
+    private async askFor(run: AppRun, name: string, entry: ToolServerEntry, args: Record<string, unknown>, decision: Extract<GateDecision, { kind: 'ask' }>, state: CallState): Promise<string> {
         if (!run.matrixUserId) return refused('This needs the person\'s OK on a card, and they have no chat with you to show it in.');
         const room = await this.deps.room(run.brickId, run.matrixUserId);
         if ('reason' in room) {
+            state.fault = room.reason === 'unsure' ? 'unsure' : 'no_chat';
             return refused(room.reason === 'unsure' ? 'The card asking for the person\'s OK could not be shown just now.' : 'This needs the person\'s OK on a card, and there is no chat with them to show it in.');
         }
         const proposed = await this.deps.approvals.propose({
@@ -344,6 +358,7 @@ export class TaskApps {
         if (proposed.kind === 'run') return refused('That could not be asked just now.');
         // A card waits (or already waited): this check ends with it
         if (proposed.kind === 'waiting') state.waiting = true;
+        else state.fault = 'unsure';
         return JSON.stringify(proposed.result);
     }
 }

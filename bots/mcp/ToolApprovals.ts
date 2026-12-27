@@ -902,6 +902,8 @@ export class ToolApprovals {
                 // Stopped before the tool was called: nothing was done, and Orbit is told if it had handed the call out
                 const claimed = attempt as { attemptId: string; action: SavedAction } | null;
                 const done = claimed ? await this.deps.orbit.finish(botId, id, { attemptId: claimed.attemptId, outcome: 'notSent' }).catch(() => null) : null;
+                // A work card is redrawn only with an outcome Orbit recorded: Stop, revocation and a lost lease fence it here too
+                if (isWork(claimed?.action ?? card.facts.action) && (!done || done.status === 'running')) return;
                 await this.redraw(id, card, done ?? claimed?.action, { ...picked, result: "I couldn't start this, so nothing was done. Ask me again." }).catch(() => undefined);
                 await this.afterRun(card, { botId, roomId, person, title, state: 'failed', result: "It couldn't be started, so nothing was done." });
                 return;
@@ -911,6 +913,7 @@ export class ToolApprovals {
             const claimed = attempt as { attemptId: string; action: SavedAction } | null;
             const tell = claimed !== null && !recorded;
             const done = tell ? await this.deps.orbit.finish(botId, id, { attemptId: claimed.attemptId, outcome: 'uncertain' }).catch(() => null) : null;
+            if (tell && isWork(claimed.action) && (!done || done.status === 'running')) return;
             await this.redraw(id, card, done ?? undefined, { ...picked, unknown: true }).catch(() => undefined);
             if (tell) await this.afterRun(card, { botId, roomId, person, title, state: 'unknown' }).catch(() => undefined);
         } finally {

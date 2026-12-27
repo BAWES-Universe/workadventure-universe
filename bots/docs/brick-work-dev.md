@@ -30,6 +30,10 @@ The [replay](../scripts/standin-brick-work.cjs) uses PGlite in memory and local 
 - **Length.** A task is read only from a message of up to 4,000 characters. A longer brief goes in an attached file.
 - **Clearing the chat.** When the owner leaves the chat (Clear chat does this), the bot server tells Orbit, which calls off what began there and sends nothing for it. An outcome that finds its chat gone is settled the same way. Deleting a record in Orbit removes the record only: what was already said stays in the chat, as any message does.
 - **Usage.** A helper's call is counted before the next one is made. A report that fails is sent again; if it still fails the run stops, the job is tried again later, and the report goes on being sent.
+- **Conditions.** A request that waits on something ("if I confirm, …") starts nothing. The owner says it again without the condition.
+- **Apps.** The helper may run a ready-made App's own search and schema lookups, which change nothing, to find the action. The action itself runs only after the owner's OK on a card.
+- **Passing faults.** A chat or card that did not answer sends the job back to Orbit to try again. The third try ends as finished without an answer. Only a step that was judged and not allowed is called outside the ask.
+- **Orbit's address.** The service token goes only over HTTPS, or plain HTTP to a local or private host outside production, as for sessions.
 - **Order.** Orbit ships first. Without its work card routes the worker only logs that Orbit is unavailable, at most once in ten minutes.
 
 Recheck approval taps, room identity, usage and the existing bot-ignore rule in a signed-in session.

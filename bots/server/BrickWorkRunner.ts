@@ -7,6 +7,7 @@ import { hideSecrets } from './hideSecretsInChat';
 import { cutWithNote } from './BrickAppAnswer';
 import { MODEL_RUNS_AT_ONCE } from './BrickRunner';
 import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
+import { isJoinedLookup } from '../mcp/AppLookups';
 
 type Task = Parameters<AIService['runBrickTask']>[0];
 /** What the model loop gave back. `refusal` is the fixed-words reason a provider refused a request inside a stream that answered 200 (#2275), with no status. */
@@ -33,6 +34,8 @@ export type WorkDeps = {
     keep: (from: string, matrixUserId: string, userId: string, text: string) => Promise<void>;
     fault: (reason: EndReason | 'unavailable' | 'delivery' | 'missing_route') => void;
 };
+/** How many times Orbit hands one job out before it gives up on it (its MAX_TRIES). */
+const CARD_TRIES = 3;
 const finish = 'answer_work';
 const read = 'read_work_file';
 function definitions(run: WorkRun): ToolDefinition[] {
@@ -168,6 +171,14 @@ export class BrickWorkRunner {
             this.deps.fault(reason);
             await this.deps.api.command({ ...key, op: 'end', reason });
         };
+        // A passing fault is tried again, as a model's is. The last try says the work did not finish: a retry there would blame the AI.
+        const tryAgain = async () => {
+            if (!live()) return;
+            if (run.attempt >= CARD_TRIES) return end('dead_run');
+            closed = true;
+            this.deps.fault('unavailable');
+            await this.deps.api.command({ ...key, op: 'retry' });
+        };
         const check = async (action: 'model' | 'file' | 'app' | 'answer', fileId?: string) => {
             if (!live()) return false;
             try {
@@ -226,7 +237,12 @@ export class BrickWorkRunner {
             } else if (!['brick_work_list', 'brick_work_stop', finish, read].includes(name) && apps?.has(name)) {
                 if (!(await check('app'))) return refused;
                 const reply = await apps.call(name, args);
-                if (!apps.waiting()) await end('scope');
+                if (apps.waiting()) return reply;
+                // Only a step that was judged and not allowed is outside the ask: a chat or a card that did not answer is not
+                if (apps.fault() === 'unsure') await tryAgain();
+                else if (apps.fault() === 'no_chat') await end('access');
+                // The model reads what a lookup gave and goes on to ask for the step
+                else if (!isJoinedLookup(name)) await end('scope');
                 return reply;
             } else {
                 await end('scope');

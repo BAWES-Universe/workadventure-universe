@@ -2,6 +2,7 @@
  * transport failure is not a refusal. Leave recovery to Orbit's lease. */
 import axios from 'axios';
 import { ORBIT_ACTION_TIMEOUT_MS } from '../mcp/OrbitActions';
+import { canSendSessionTo } from './AdminApiService';
 
 export type WorkRoute = { provider: string; account: string; model: string; source: 'universe-ai' | 'provider' | 'own-key' };
 export type WorkFile = { id: string; name: string; text: string };
@@ -110,12 +111,21 @@ function valid(input: WorkCommand, data: unknown): data is WorkReply {
     }
 }
 
+/** The service token goes only over https, or plain http to a local or private host outside production. */
+function mayCarryToken(base: string): boolean {
+    try {
+        return canSendSessionTo(new URL(base));
+    } catch {
+        return false;
+    }
+}
+
 export class WorkClient {
     constructor(private readonly base: string, private readonly token: () => string | undefined) {}
 
     async command(input: WorkCommand): Promise<WorkReply> {
         const token = this.token();
-        if (!this.base || !token) throw new Error('Work card service unavailable');
+        if (!token || !mayCarryToken(this.base)) throw new Error('Work card service unavailable');
         try {
             const response = await axios.post<unknown>(this.base.replace(/\/$/, '') + '/api/bricks/work-cards', input, {
                 headers: { Authorization: 'Bearer ' + token, 'Cache-Control': 'no-store' },

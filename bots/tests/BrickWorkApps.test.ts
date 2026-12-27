@@ -261,6 +261,97 @@ describe('work card App approval', () => {
         expect(s.gate.decide.mock.calls.every((call) => (call as unknown[])[0] && (call[0] as { botId: string }).botId === 'helper')).toBe(true);
     });
 
+    it('offers a ready-made App’s lookups and batch tool, runs only the lookups, and cards the action', async () => {
+        const readyMade: ToolServerEntry = { ...entry, readyMade: true };
+        const names = ['COMPOSIO_SEARCH_TOOLS', 'COMPOSIO_MULTI_EXECUTE_TOOL'];
+        const decide = vi.fn(async ({ toolName, args }: { toolName: string; args?: Record<string, unknown> }): Promise<GateDecision> => {
+            if (toolName === 'COMPOSIO_SEARCH_TOOLS') return { kind: 'run', heading: 'looksUp', policyRevision: 5, fingerprint: 'fingerprint' };
+            if (!args) return { kind: 'run', policyRevision: 5, fingerprint: 'fingerprint' };
+            const sends = JSON.stringify(args).includes('GMAIL_SEND_EMAIL');
+            return sends ? { kind: 'ask', heading: 'deletesOrSends', notReviewed: false, policyRevision: 5, fingerprint: 'fingerprint' } : { kind: 'run', heading: 'changesThings', policyRevision: 5, fingerprint: 'fingerprint' };
+        });
+        const direct = vi.fn(async (..._args: unknown[]) => ({ tools: ['GMAIL_SEND_EMAIL'] }));
+        const propose = vi.fn(async () => ({ kind: 'waiting' as const, result: { waiting: true } }));
+        const allowed = vi.fn(async () => true);
+        const app = new WorkApps({
+            gate: { decide },
+            discover: async () => ({ tools: names.map((name) => ({ type: 'function', function: { name, description: name, parameters: {} } })), servers: new Map(names.map((name) => [name, readyMade])) }),
+            room: async () => ({ ok: true, roomId: run.roomId }),
+            call: direct,
+            approvals: { propose },
+        });
+        const session = (await app.open(run, allowed))!;
+        expect(session.definitions.map((tool) => tool.function.name)).toEqual(['COMPOSIO_MULTI_EXECUTE_TOOL', 'COMPOSIO_SEARCH_TOOLS']);
+        expect(await session.call('COMPOSIO_SEARCH_TOOLS', { queries: [{ use_case: 'send mail' }] })).toContain('GMAIL_SEND_EMAIL');
+        expect(direct).toHaveBeenCalledTimes(1);
+        expect(direct.mock.calls[0][0]).toBe('helper');
+        // A step with no card of its own is not run, neither is it asked
+        expect(await session.call('COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GMAIL_ADD_LABEL', arguments: {} }] })).toContain('no permission');
+        expect(session.fault()).toBeNull();
+        await session.call('COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GMAIL_SEND_EMAIL', arguments: {} }] });
+        expect(session.waiting()).toBe(true);
+        expect(propose).toHaveBeenCalledWith(expect.objectContaining({ botId: 'start', toolName: 'COMPOSIO_MULTI_EXECUTE_TOOL' }));
+        expect(direct).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['the App is not a ready-made one', { ...entry }, true],
+        ['the job is no longer allowed', { ...entry, readyMade: true }, false],
+    ])('runs no lookup when %s', async (_case, server: ToolServerEntry, live) => {
+        const direct = vi.fn();
+        const app = new WorkApps({
+            gate: { decide: async () => ({ kind: 'run', heading: 'looksUp', policyRevision: 5, fingerprint: 'fingerprint' }) },
+            discover: async () => ({ tools: [{ type: 'function', function: { name: 'COMPOSIO_SEARCH_TOOLS', description: 'x', parameters: {} } }], servers: new Map([['COMPOSIO_SEARCH_TOOLS', server]]) }),
+            room: async () => ({ ok: true, roomId: run.roomId }),
+            call: direct,
+            approvals: { propose: vi.fn() },
+        });
+        let allowed = true;
+        const session = (await app.open(run, async () => allowed))!;
+        allowed = live;
+        await session.call('COMPOSIO_SEARCH_TOOLS', {});
+        expect(direct).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['the chat could not be asked', { ok: false as const, reason: 'unsure' as const }, 'unsure'],
+        ['there is no chat any more', { ok: false as const, reason: 'no_chat' as const }, 'no_chat'],
+    ])('says why no card could be shown when %s', async (_case, answer, why) => {
+        const s = setup();
+        const session = (await s.open())!;
+        s.room.mockResolvedValueOnce(answer);
+        await session.call('create_draft', {});
+        expect(session.fault()).toBe(why);
+        expect(s.orbit.createOrJoin).not.toHaveBeenCalled();
+    });
+
+    it('says a card Orbit could not save is a passing fault', async () => {
+        const s = setup();
+        const session = (await s.open())!;
+        s.orbit.createOrJoin.mockRejectedValueOnce(new Error('down'));
+        await session.call('create_draft', {});
+        expect(session.fault()).toBe('unsure');
+        expect(session.waiting()).toBe(false);
+    });
+
+    it.each([
+        ['before the App was called', false],
+        ['after the App was called', true],
+    ])('does not redraw a work card with an outcome Orbit did not record, stopping %s', async (_case, started) => {
+        const s = setup();
+        await s.propose();
+        s.orbit.finish.mockRejectedValue(new Error('down'));
+        if (started) s.execute.mockRejectedValueOnce(new Error('lost'));
+        else s.find.mockImplementationOnce(() => { throw new Error('lost'); });
+        await s.original.handleTap('start', run.roomId, person, tap);
+        await settle();
+        expect(s.orbit.claim).toHaveBeenCalled();
+        expect(s.execute).toHaveBeenCalledTimes(started ? 1 : 0);
+        expect(s.orbit.finish).toHaveBeenCalled();
+        expect(s.send).toHaveBeenCalledTimes(1);
+        expect(s.followUp).not.toHaveBeenCalled();
+    });
+
     it('asks the owner only about a step that already needs the owner, never about an unreviewed App', () => {
         expect(needsCard({ ...permission, notReviewed: false })).toBe(true);
         expect(needsCard({ ...permission, notReviewed: true })).toBe(false);

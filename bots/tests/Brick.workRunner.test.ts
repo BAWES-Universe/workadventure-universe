@@ -47,7 +47,7 @@ async function reply(input: WorkTask) {
 }
 
 function world(round: Round = reply) {
-    const state = { run: peer as WorkRun | null, notice: null as WorkNotice | null, live: true, waiting: false };
+    const state = { run: peer as WorkRun | null, notice: null as WorkNotice | null, live: true, waiting: false, appFault: null as 'unsure' | 'no_chat' | null };
     const commands: WorkCommand[] = [];
     const command = vi.fn(async (input: WorkCommand): Promise<WorkReply> => {
         commands.push(input);
@@ -66,7 +66,7 @@ function world(round: Round = reply) {
         state.waiting = true;
         return '{"waiting_for_ok":true}';
     });
-    const open = vi.fn(async () => ({ definitions: [], has: (n: string) => n === 'open_pr', call, waiting: () => state.waiting }));
+    const open = vi.fn(async () => ({ definitions: [], has: (n: string) => n === 'open_pr', call, waiting: () => state.waiting, fault: () => state.appFault }));
     const say = vi.fn(async (_from: string, _person: string, _text: string, _txn: string, _extra: { room: string; work: string }) => ({
         ok: true as const,
         eventId: '$result',
@@ -362,6 +362,17 @@ it('only accepts complete service responses and never forwards a rejected reques
         expect.objectContaining({ maxRedirects: 0, headers: expect.objectContaining({ Authorization: 'Bearer fig' }) })
     );
 });
+it('never sends the service token over plain http to a public host, or to an address it cannot read', async () => {
+    const post = vi.spyOn(axios, 'post').mockResolvedValue({ status: 200, data: { ok: true, run: null, notice: null } });
+    for (const base of ['http://orbit.example.com', 'ftp://orbit.example.com', 'orbit', '']) {
+        await expect(new WorkClient(base, () => 'fig').command({ op: 'claim' })).rejects.toThrow('Work card service unavailable');
+    }
+    expect(post).not.toHaveBeenCalled();
+    for (const base of ['https://orbit.example.com', 'http://localhost:3000', 'http://admin:3000']) {
+        expect(await new WorkClient(base, () => 'fig').command({ op: 'claim' })).toEqual({ ok: true, run: null, notice: null });
+    }
+    expect(post).toHaveBeenCalledTimes(3);
+});
 it('does not infer provenance if a worker offers no serving route', async () => {
     const command = vi.fn(async (input: WorkCommand) => (input.op === 'claim' ? { ok: true as const, run: peer, notice: null } : { ok: true as const }));
     const task = vi.fn(async (input: WorkTask) => {
@@ -470,6 +481,35 @@ it('ends a job whose App call neither asked for an OK nor failed', async () => {
     w.call.mockImplementationOnce(async () => '{"ok":true}');
     await w.go();
     expect(w.all('end')).toEqual([expect.objectContaining({ reason: 'scope' })]);
+});
+
+it.each([
+    ['a chat or card that did not answer', 'unsure' as const, 1, 'retry', undefined],
+    ['the same on the last try', 'unsure' as const, 3, 'end', 'dead_run'],
+    ['no chat to show the card in', 'no_chat' as const, 1, 'end', 'access'],
+])('never calls %s a step outside the ask', async (_case, appFault, attempt, op, reason) => {
+    const w = world(async (input) => {
+        await input.runTool('open_pr', {});
+        expect(await input.permit(route)).toBe(false);
+        return { ended: 'not_permitted' as const };
+    });
+    w.state.run = { ...peer, attempt };
+    w.state.appFault = appFault;
+    w.call.mockImplementationOnce(async () => '{"error":"not shown"}');
+    await w.go();
+    const closing = w.commands.filter((c) => c.op === 'end' || c.op === 'retry' || c.op === 'finish');
+    expect(closing).toEqual([expect.objectContaining(reason ? { op, reason } : { op })]);
+});
+
+it('goes on after a ready-made App lookup, so the model can ask for the step it found', async () => {
+    const w = world(async (input) => {
+        expect(await input.runTool('COMPOSIO_SEARCH_TOOLS', {})).toBe('{"tools":[]}');
+        return reply(input);
+    });
+    w.open.mockResolvedValueOnce({ definitions: [], has: (n: string) => n === 'COMPOSIO_SEARCH_TOOLS', call: async () => '{"tools":[]}', waiting: () => false, fault: () => null });
+    await w.go();
+    expect(w.all('end')).toEqual([]);
+    expect(w.all('finish')).toHaveLength(1);
 });
 
 it('cuts a very long answer to what a chat can carry and says so', async () => {
