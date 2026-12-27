@@ -1031,6 +1031,12 @@ export class PersistentMemory extends ConversationMemory {
         this.scheduleDebouncedSave(botId, playerId);
     }
 
+    /** Keeps what the bot posted on its own, and saves the history with it (debounced). */
+    override addOwnPost(botId: string, playerId: number, message: string, spaceName: string, at: number): void {
+        super.addOwnPost(botId, playerId, message, spaceName, at);
+        this.scheduleDebouncedSave(botId, playerId);
+    }
+
     /**
      * Append a vision-description note to the last person message AND persist
      * the annotated history (debounced), so the description survives restarts.

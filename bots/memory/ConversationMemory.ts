@@ -503,6 +503,22 @@ export class ConversationMemory {
     }
 
     /**
+     * Something the bot posted on its own in a person's direct chat (a reminder, a goal's news), kept in the conversation so
+     * their answer to it is read against it. It is not a talk with them: nothing about how often or how lately they met
+     * changes, and nothing is learned about them from it. `at`: when it was posted.
+     */
+    addOwnPost(botId: string, playerId: number, message: string, spaceName: string, at: number): void {
+        const memory = this.getOrCreateMemory(botId, playerId);
+        const heard = this.heardIn(botId, playerId, spaceName, 'bot');
+        memory.conversationHistory.push({ message: this.hiddenBotMessage(message), sender: 'bot', timestamp: at, spaceName, ...(heard ? { heard } : {}) });
+        const keep = this.historyLimit(botId);
+        while (memory.conversationHistory.length > keep) {
+            memory.conversationHistory.shift();
+        }
+        memory.lastUpdated = Date.now();
+    }
+
+    /**
      * Drops things a person asked this bot to forget in the chat (#2003), by key, with what was built from them, and tells
      * Orbit. Only a memory that is kept with Orbit has it (PersistentMemory); a memory held in this process alone does not,
      * and the bot then has no tool for it. Returns how many things went.
