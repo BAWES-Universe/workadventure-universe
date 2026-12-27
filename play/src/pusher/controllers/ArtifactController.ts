@@ -5,7 +5,7 @@ import type { ResponseWithUserIdentifier } from "../middlewares/Authenticated";
 import { authenticated } from "../middlewares/Authenticated";
 import { PerUserRateLimiter } from "../services/LinkPreviewService";
 import { ArtifactsError, artifactsService, CHANGE_SCOPES, OPEN_SCOPES } from "../services/ArtifactsService";
-import type { ArtifactViewer } from "../services/ArtifactsService";
+import type { ArtifactPayRequest, ArtifactViewer } from "../services/ArtifactsService";
 import { socketManager } from "../services/SocketManager";
 import { isBubbleSpaceName } from "../services/SpaceJoinPolicy";
 import { BaseHttpController } from "./BaseHttpController";
@@ -29,12 +29,54 @@ const OpenBody = z.object({
     version: z.number().int().min(1).optional(),
 });
 const ViewerBody = z.object({ chat: Chat.optional() });
-const InChatBody = z.object({ chat: Chat, offset: z.number().int().min(0).max(1_000_000).optional() });
+const InChatBody = z.object({
+    chat: Chat,
+    offset: z.number().int().min(0).max(1_000_000).optional(),
+    /** The bot of a direct chat: its list also holds what that bot made for this person in other chats. */
+    botId: z.string().min(1).max(255).optional(),
+});
 const OwnedBody = z.object({ offset: z.number().int().min(0).max(1_000_000).optional() });
 const RestoreBody = z.object({ chat: Chat.optional(), number: z.number().int().min(1) });
 const PayBody = z
-    .object({ chat: Chat.optional(), start: z.boolean().optional(), order: z.string().min(1).max(100).optional() })
+    .object({
+        chat: Chat.optional(),
+        start: z.boolean().optional(),
+        order: z.string().min(1).max(100).optional(),
+        /** The window's own id for one purchase wish (never the page's): the same one again finds the order it made. */
+        intentId: z
+            .string()
+            .regex(/^[A-Za-z0-9_-]{8,64}$/)
+            .optional(),
+        /** Check payment: where the order made for `intentId` stands. */
+        check: z.boolean().optional(),
+        /** Restore purchase: this buyer's verified paid order for the page's offer. */
+        restore: z.boolean().optional(),
+        /** What a guest's window keeps for them (Orbit stores only its hash), and the code of a receipt link they opened. Orbit checks their form. */
+        recoveryCode: z.string().max(200).optional(),
+        receiptCode: z.string().max(200).optional(),
+        /** With a start: the version the window has open. Orbit never charges terms set on a newer version on it. */
+        shownVersion: z.number().int().min(1).max(1_000_000).optional(),
+    })
     .strict();
+/**
+ * One thing at a time: a checkout, a look at an order, a check of a wish, or a restore. A check is about one wish, and a wish
+ * only goes with a start or a check. Null for anything else.
+ */
+export function parsePayBody(
+    raw: unknown
+): { chat: z.infer<typeof Chat> | undefined; request: ArtifactPayRequest } | null {
+    const body = PayBody.safeParse(raw);
+    if (!body.success) return null;
+    const { chat, ...request } = body.data;
+    if ([request.start, request.order, request.check, request.restore].filter(Boolean).length > 1) return null;
+    if (request.check && !request.intentId) return null;
+    if (request.intentId && !request.start && !request.check) return null;
+    // The version on screen goes only with a start (it is what the start is checked against)
+    if (request.shownVersion !== undefined && !request.start) return null;
+    return { chat, request };
+}
+const UnpublishBody = z.object({ chat: Chat.optional() }).strict();
+const PublishBody = z.object({ chat: Chat.optional(), version: z.number().int().min(1).optional() }).strict();
 const ShareBody = z
     .object({
         chat: Chat.optional(),
@@ -61,7 +103,7 @@ export function viewerOf(
 
 function sendError(res: Response, error: unknown, what: string): void {
     if (error instanceof ArtifactsError) {
-        res.status(error.status).json({ error: error.code });
+        res.status(error.status).json({ error: error.code, ...(error.unsure ? { unsure: true } : {}) });
         return;
     }
     // Never the artifact or the person: only that it broke
@@ -113,6 +155,12 @@ export class ArtifactController extends BaseHttpController {
         this.app.options("/artifacts/:id/share", (req: Request, res: Response) => {
             res.status(200).send("");
         });
+        this.app.options("/artifacts/:id/publish", (req: Request, res: Response) => {
+            res.status(200).send("");
+        });
+        this.app.options("/artifacts/:id/unpublish", (req: Request, res: Response) => {
+            res.status(200).send("");
+        });
         this.app.options("/artifacts/:id/pay", (req: Request, res: Response) => {
             res.status(200).send("");
         });
@@ -139,7 +187,7 @@ export class ArtifactController extends BaseHttpController {
                 async (viewer) => {
                     const body = InChatBody.safeParse(req.body ?? {});
                     if (!body.success) throw new ArtifactsError("invalid_request", 400);
-                    return artifactsService.listInChat(viewer(body.data.chat), body.data.offset ?? 0);
+                    return artifactsService.listInChat(viewer(body.data.chat), body.data.offset ?? 0, body.data.botId);
                 },
                 true
             );
@@ -238,8 +286,8 @@ export class ArtifactController extends BaseHttpController {
          * @openapi
          * /artifacts/{id}/share:
          *   post:
-         *     description: The owner says who can open it ("me", "chat" or "link") and who can ask for changes ("owner" or
-         *       "openers"), one or both. Answers with the artifact as it now is.
+         *     description: The owner says who can open it ("me", "chat", "link" or "public") and who can ask for changes ("owner"
+         *       or "openers"), one or both. Answers with the artifact as it now is.
          *     responses:
          *       200:
          *         description: The artifact with its new sharing
@@ -268,12 +316,76 @@ export class ArtifactController extends BaseHttpController {
 
         /**
          * @openapi
+         * /artifacts/{id}/publish:
+         *   post:
+         *     description: The owner publishes a version of an artifact shared by link or Public (game #2115): people who open
+         *       it only by its link see that version, under the title it has now, until the owner publishes another. The
+         *       body names the version the owner was looking at; the latest when it does not. Answers { artifact }.
+         *     responses:
+         *       200:
+         *         description: The artifact as it now is, with `published`
+         *       403:
+         *         description: The person may open it but is not its owner
+         *       404:
+         *         description: No such artifact or version, or the person may not open it
+         *       409:
+         *         description: It is not shared by link or Public ("not_shared")
+         *       429:
+         *         description: Too many requests; try again in a minute
+         */
+        this.app.post(
+            "/artifacts/:id/publish",
+            [authenticated],
+            async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(req, res, "publish", async (viewer, id) => {
+                    const body = PublishBody.safeParse(req.body ?? {});
+                    if (!body.success) throw new ArtifactsError("invalid_request", 400);
+                    return artifactsService.publish(id, body.data.version, viewer(body.data.chat));
+                });
+            }
+        );
+
+        /**
+         * @openapi
+         * /artifacts/{id}/unpublish:
+         *   post:
+         *     description: The owner takes an artifact shared by link back from everyone who has the link (Publish round 2):
+         *       from the next look a visitor is told it is not there, one who has it open too. The owner and the people in its
+         *       chat still open it, and it can be published again. Answers { artifact }.
+         *     responses:
+         *       200:
+         *         description: The artifact as it now is, with no `published`
+         *       403:
+         *         description: The person may open it but is not its owner
+         *       404:
+         *         description: No such artifact, or the person may not open it
+         *       409:
+         *         description: It is not shared by link or Public ("not_shared")
+         *       429:
+         *         description: Too many requests; try again in a minute
+         */
+        this.app.post(
+            "/artifacts/:id/unpublish",
+            [authenticated],
+            async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(req, res, "unpublish", async (viewer, id) => {
+                    const body = UnpublishBody.safeParse(req.body ?? {});
+                    if (!body.success) throw new ArtifactsError("invalid_request", 400);
+                    return artifactsService.unpublish(id, viewer(body.data.chat));
+                });
+            }
+        );
+
+        /**
+         * @openapi
          * /artifacts/{id}/pay:
          *   post:
          *     description: The payment side of a page that takes payments (game #2044). With neither `start` nor `order`,
          *       answers { enabled }. `start: true` starts a checkout for the amount its owner set (the body holds no amount)
-         *       and answers { orderId, checkoutUrl, app }. `order` answers where that order stands { status, checkoutUrl,
-         *       testPayment }. Whoever may open the artifact may pay on it.
+         *       and answers { orderId, checkoutUrl, app }; with the window's own `intentId` a start sent again finds the order
+         *       it made. `order` answers where that order stands { status, checkoutUrl, testPayment, pollAfterMs }. `check`
+         *       (with `intentId`) answers the same for the order that wish made, and `restore` answers { status: paid | checking
+         *       | none } for this buyer's purchase. A guest's window sends its `recoveryCode`. Whoever may open the artifact may pay on it.
          *     responses:
          *       200:
          *         description: What was asked
@@ -286,10 +398,9 @@ export class ArtifactController extends BaseHttpController {
          */
         this.app.post("/artifacts/:id/pay", [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
             await this.answer(req, res, "pay on", async (viewer, id) => {
-                const body = PayBody.safeParse(req.body ?? {});
-                if (!body.success || (body.data.start && body.data.order))
-                    throw new ArtifactsError("invalid_request", 400);
-                const { chat, ...request } = body.data;
+                const parsed = parsePayBody(req.body ?? {});
+                if (!parsed) throw new ArtifactsError("invalid_request", 400);
+                const { chat, request } = parsed;
                 return artifactsService.pay(id, request, viewer(chat));
             });
         });

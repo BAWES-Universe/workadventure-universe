@@ -15,8 +15,11 @@ services:
       PUSHER_URL: ${PUSHER_URL:-http://play.workadventure.localhost}
       WS_URL: ${WS_URL:-}
       ADMIN_API_URL: ${ADMIN_API_URL:-}
+      # Orbit's public address that the game builds share links with, when the bot server reaches Orbit on another one
+      ADMIN_URL: ${ADMIN_URL:-}
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN}
       BOT_SERVICE_TOKEN: ${BOT_SERVICE_TOKEN}
+      BOT_TEST_TOKEN: ${BOT_TEST_TOKEN:-}
       BOT_ARTIFACTS_ENABLED: ${BOT_ARTIFACTS_ENABLED:-false}
       UPLOADER_URL: ${UPLOADER_URL:-http://uploader:8080}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}

@@ -68,9 +68,180 @@ describe("ArtifactsService", () => {
         );
         expect(started).toEqual({ orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example" });
         http.post.mockResolvedValueOnce({ data: { status: "paid", checkoutUrl: null, testPayment: true } } as never);
-        expect(await service.pay(ID, { order: "o1" }, viewer)).toEqual({ status: "paid", checkoutUrl: null, testPayment: true });
+        expect(await service.pay(ID, { order: "o1" }, viewer)).toEqual({
+            status: "paid",
+            checkoutUrl: null,
+            testPayment: true,
+        });
         http.post.mockRejectedValueOnce(orbitError(429, { error: "limit" }));
         await expect(service.pay(ID, { start: true }, viewer)).rejects.toEqual(new ArtifactsError("limit", 429));
+    });
+
+    it("keeps whether a restore found the buyer's own order or a receipt's (via), and drops a word it does not know", async () => {
+        const http = { put: vi.fn(), post: vi.fn() };
+        const service = new ArtifactsService("http://orbit", "token", http);
+        http.post.mockResolvedValueOnce({ data: { status: "checking", via: "own", pollAfterMs: 2000 } });
+        expect(await service.pay(ID, { restore: true }, viewer)).toEqual({
+            status: "checking",
+            via: "own",
+            pollAfterMs: 2000,
+        });
+        http.post.mockResolvedValueOnce({ data: { status: "checking", via: "receipt", orderId: "o1" } });
+        expect(await service.pay(ID, { restore: true }, viewer)).toMatchObject({ via: "receipt", orderId: "o1" });
+        http.post.mockResolvedValueOnce({ data: { status: "checking", via: "somebody" } });
+        expect(await service.pay(ID, { restore: true }, viewer)).toEqual({ status: "checking" });
+    });
+
+    it("keeps Orbit's 'unsure' on a start's 409 refusal (an order may have been made), and nothing else about a plain refusal", async () => {
+        const http = { put: vi.fn(), post: vi.fn() };
+        const service = new ArtifactsService("http://orbit", "token", http);
+        http.post.mockRejectedValueOnce(orbitError(409, { error: "unavailable", unsure: true }));
+        await expect(service.pay(ID, { start: true, intentId: "w1234567890" }, viewer)).rejects.toEqual(
+            new ArtifactsError("unavailable", 409, true)
+        );
+        http.post.mockRejectedValueOnce(orbitError(409, { error: "unavailable" }));
+        const clear = await service.pay(ID, { start: true, intentId: "w1234567890" }, viewer).catch((e) => e);
+        expect(clear).toMatchObject({ code: "unavailable", status: 409, unsure: false });
+        // Only a real true counts
+        http.post.mockRejectedValueOnce(orbitError(409, { error: "unavailable", unsure: "yes" }));
+        const odd = await service.pay(ID, { start: true, intentId: "w1234567890" }, viewer).catch((e) => e);
+        expect(odd).toMatchObject({ code: "unavailable", status: 409, unsure: false });
+    });
+
+    it("keeps longWait on a checking answer (a closed order the service has not settled), and drops anything that is not true without losing the answer", async () => {
+        const http = { put: vi.fn(), post: vi.fn() };
+        const service = new ArtifactsService("http://orbit", "token", http);
+        http.post.mockResolvedValueOnce({
+            data: { status: "checking", via: "own", orderId: "o1", longWait: true, pollAfterMs: 3000 },
+        });
+        expect(await service.pay(ID, { restore: true }, viewer)).toEqual({
+            status: "checking",
+            via: "own",
+            orderId: "o1",
+            longWait: true,
+            pollAfterMs: 3000,
+        });
+        const odds = [false, "true", 1, null, { a: 1 }];
+        for (const odd of odds) {
+            http.post.mockResolvedValueOnce({ data: { status: "checking", orderId: "o1", longWait: odd } });
+        }
+        const answers = await Promise.all(
+            odds.map(() => service.pay(ID, { check: true, orderId: "o1" } as never, viewer))
+        );
+        for (const answer of answers) {
+            expect(answer).toMatchObject({ status: "checking", orderId: "o1" });
+            expect(answer.longWait).toBeUndefined();
+        }
+        // an older Orbit says nothing of it
+        http.post.mockResolvedValueOnce({ data: { status: "checking", orderId: "o1" } });
+        expect((await service.pay(ID, { check: true, orderId: "o1" } as never, viewer)).longWait).toBeUndefined();
+    });
+
+    it("keeps the status of an answer whose pollAfterMs is odd (a fraction, a negative, a huge number, a word)", async () => {
+        const http = { put: vi.fn(), post: vi.fn() };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        const answers = [
+            [1500.5, 1500.5],
+            [-5, -5],
+            [99_999_999, 99_999_999],
+            ["soon", undefined],
+        ] as const;
+        for (const [odd] of answers) {
+            http.post.mockResolvedValueOnce({ data: { status: "paid", orderId: "o1", pollAfterMs: odd } } as never);
+        }
+        const told = await Promise.all(
+            answers.map(() => service.pay(ID, { check: true, orderId: "o1" } as never, viewer))
+        );
+        expect(told.map((answer) => answer.status)).toEqual(["paid", "paid", "paid", "paid"]);
+        expect(told.map((answer) => answer.pollAfterMs)).toEqual(answers.map(([, kept]) => kept));
+    });
+
+    it("sends a wish, a check, a restore and a guest's code to Orbit, and keeps what a window needs of the answer (pollAfterMs, none, paidAt)", async () => {
+        const http = { put: vi.fn(), post: vi.fn() };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        const code = "R".repeat(43);
+        http.post.mockResolvedValueOnce({
+            data: {
+                orderId: "o1",
+                checkoutUrl: "https://checkout.examplepay.com/c1",
+                app: "Example",
+                amount: "1.000",
+                currency: "KWD",
+                reused: true,
+            },
+        } as never);
+        expect(await service.pay(ID, { start: true, intentId: "w1234567890", recoveryCode: code }, viewer)).toEqual({
+            orderId: "o1",
+            checkoutUrl: "https://checkout.examplepay.com/c1",
+            app: "Example",
+            reused: true,
+        });
+        expect(http.post).toHaveBeenLastCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/pay`,
+            { viewer, start: true, intentId: "w1234567890", recoveryCode: code },
+            { headers: { Authorization: "secret" } }
+        );
+        http.post.mockResolvedValueOnce({
+            data: {
+                status: "checking",
+                checkoutUrl: null,
+                testPayment: false,
+                orderId: "o1",
+                pollAfterMs: 5000,
+                secret: "x",
+            },
+        } as never);
+        expect(await service.pay(ID, { check: true, intentId: "w1234567890", recoveryCode: code }, viewer)).toEqual({
+            status: "checking",
+            checkoutUrl: null,
+            testPayment: false,
+            orderId: "o1",
+            pollAfterMs: 5000,
+        });
+        http.post.mockResolvedValueOnce({
+            data: {
+                status: "paid",
+                testPayment: false,
+                orderId: "o9",
+                pollAfterMs: 3000,
+                paidAt: "2026-11-19T08:00:00.000Z",
+            },
+        } as never);
+        expect(await service.pay(ID, { restore: true, recoveryCode: code, receiptCode: code }, viewer)).toMatchObject({
+            status: "paid",
+            orderId: "o9",
+            paidAt: "2026-11-19T08:00:00.000Z",
+        });
+        http.post.mockResolvedValueOnce({
+            data: { status: "none", testPayment: false, orderId: null, pollAfterMs: 3000 },
+        } as never);
+        expect(await service.pay(ID, { restore: true, recoveryCode: code }, viewer)).toMatchObject({
+            status: "none",
+            orderId: null,
+        });
+        // A guest with no usable code is refused in words, not turned into a different error
+        http.post.mockRejectedValueOnce(orbitError(400, { error: "buyer_required" }));
+        await expect(service.pay(ID, { restore: true }, viewer)).rejects.toEqual(
+            new ArtifactsError("buyer_required", 400)
+        );
+    });
+
+    it("keeps who Orbit says the asking buyer is (account or guest) on every answer, and drops a word it does not know", async () => {
+        const http = { put: vi.fn(), post: vi.fn() };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        http.post.mockResolvedValueOnce({
+            data: { orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example", buyer: "guest" },
+        } as never);
+        expect(
+            await service.pay(ID, { start: true, intentId: "w1234567890", recoveryCode: "c".repeat(43) }, viewer)
+        ).toMatchObject({ buyer: "guest" });
+        http.post.mockResolvedValueOnce({ data: { status: "paid", testPayment: false, buyer: "account" } } as never);
+        expect(
+            await service.pay(ID, { check: true, intentId: "w1234567890", recoveryCode: "c".repeat(43) }, viewer)
+        ).toMatchObject({ buyer: "account" });
+        http.post.mockResolvedValueOnce({ data: { status: "none", buyer: "someone else" } } as never);
+        const other = await service.pay(ID, { restore: true, recoveryCode: "c".repeat(43) }, viewer);
+        expect(other).toEqual({ status: "none" });
     });
 
     it("opens an artifact as the viewer, with the admin token, and keeps only what the game uses", async () => {
@@ -249,6 +420,120 @@ describe("ArtifactsService", () => {
         expect(answer.artifact.openScope).toBe("link");
     });
 
+    it("shares as Public, and publishes a version as the viewer with a POST, keeping what was published (game #2115)", async () => {
+        const published = { version: 2, at: "2026-11-20T09:12:00.000Z" };
+        const http = {
+            put: vi.fn(() => Promise.resolve({ data: { artifact: { ...opened.artifact, openScope: "public" } } })),
+            post: vi.fn(() =>
+                Promise.resolve({ data: { artifact: { ...opened.artifact, openScope: "public", published } } })
+            ),
+        };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        expect((await service.share(ID, { openScope: "public" }, viewer)).artifact.openScope).toBe("public");
+        const answer = await service.publish(ID, 2, viewer);
+        expect(http.post).toHaveBeenCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/publish`,
+            { viewer, version: 2 },
+            { headers: { Authorization: "secret" } }
+        );
+        expect(answer.artifact.published).toEqual(published);
+        // An Orbit that does not say it yet is read as nothing published
+        const old = new ArtifactsService("https://orbit.test", "secret", {
+            put: vi.fn(),
+            post: vi.fn(() => Promise.resolve({ data: { artifact: opened.artifact } })),
+        });
+        expect((await old.publish(ID, undefined, viewer)).artifact.published).toBeUndefined();
+    });
+
+    it("unpublishes as the viewer with a POST, and passes on the new fields of an Orbit that says them (Publish round 2)", async () => {
+        const http = {
+            put: vi.fn(),
+            post: vi.fn(() =>
+                Promise.resolve({
+                    data: {
+                        artifact: {
+                            ...opened.artifact,
+                            openScope: "link",
+                            published: null,
+                            followsLatest: false,
+                            updatedAt: "2026-12-08T09:40:00.000Z",
+                        },
+                    },
+                })
+            ),
+        };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        const answer = await service.unpublish(ID, viewer);
+        expect(http.post).toHaveBeenCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/unpublish`,
+            { viewer },
+            { headers: { Authorization: "secret" } }
+        );
+        expect(answer.artifact).toMatchObject({
+            published: null,
+            followsLatest: false,
+            updatedAt: "2026-12-08T09:40:00.000Z",
+        });
+        // Not the owner: the refusal is passed on with its status and code
+        const notOwner = new ArtifactsService("https://orbit.test", "secret", {
+            put: vi.fn(),
+            post: vi.fn(() =>
+                Promise.reject(orbitError(403, { error: "owner_only", message: "Only the owner can do this." }))
+            ),
+        });
+        await expect(notOwner.unpublish(ID, viewer)).rejects.toEqual(new ArtifactsError("owner_only", 403));
+    });
+
+    it("keeps the title and the publish time of each version, and an older Orbit that does not say them still answers", async () => {
+        const version = {
+            number: 2,
+            summary: "Changed",
+            askedByName: "Sara",
+            sizeBytes: 10,
+            createdAt: "2026-12-08T09:40:00.000Z",
+            url: "https://files.test/2.html",
+        };
+        const http = {
+            put: vi.fn(),
+            post: vi.fn().mockResolvedValueOnce({
+                data: {
+                    versions: [
+                        { ...version, title: "Summer meetup", publishedAt: "2026-12-08T09:12:00.000Z" },
+                        version,
+                    ],
+                },
+            }),
+        };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        const list = await service.listVersions(ID, viewer);
+        expect(list[0]).toMatchObject({ title: "Summer meetup", publishedAt: "2026-12-08T09:12:00.000Z" });
+        expect(list[1].title).toBeUndefined();
+    });
+
+    it("tells a published version that is gone to its owner, and passes on that it cannot be published", async () => {
+        const http = {
+            put: vi.fn(),
+            post: vi.fn(() =>
+                Promise.resolve({
+                    data: {
+                        ...opened,
+                        artifact: {
+                            ...opened.artifact,
+                            published: { version: 1, at: "2026-11-20T09:12:00.000Z", available: false },
+                        },
+                    },
+                })
+            ),
+        };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        expect((await service.open(ID, viewer)).artifact.published).toMatchObject({ version: 1, available: false });
+        const notShared = new ArtifactsService("https://orbit.test", "secret", {
+            put: vi.fn(),
+            post: vi.fn(() => Promise.reject(orbitError(409, { error: "not_shared", message: "Share it first." }))),
+        });
+        await expect(notShared.publish(ID, 2, viewer)).rejects.toEqual(new ArtifactsError("not_shared", 409));
+    });
+
     it("passes Orbit's refusal on with its status and code", async () => {
         const http = {
             put: vi.fn(),
@@ -289,6 +574,21 @@ describe("ArtifactsService", () => {
         expect(answer.next).toBe(50);
         expect(answer.artifacts[0]).toMatchObject({ id: ID, yours: false, updatedAt: row.updatedAt });
         expect(answer.artifacts[0]).not.toHaveProperty("makerBotId");
+    });
+
+    it("names the bot of a direct chat so its list also holds what the bot made elsewhere", async () => {
+        const http = {
+            put: vi.fn(),
+            post: vi.fn(() => Promise.resolve({ data: { artifacts: [], total: 0, next: null } })),
+        };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        const chat = { kind: "dm" as const, ref: "!room:chat.example" };
+        await service.listInChat({ ...viewer, inChat: false, chat }, 0, "bot-1");
+        expect(http.post).toHaveBeenCalledWith(
+            "https://orbit.test/api/artifacts/chat",
+            { viewer: { ...viewer, inChat: false, chat }, offset: 0, botId: "bot-1" },
+            { headers: { Authorization: "secret" } }
+        );
     });
 
     it("lists every artifact the person owns a page at a time, naming only the person", async () => {

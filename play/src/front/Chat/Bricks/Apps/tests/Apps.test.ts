@@ -63,6 +63,12 @@ describe("reading Orbit's answers about apps (#2001)", () => {
         });
     });
 
+    it("keeps an app's logo only when it is Orbit's own logo route", () => {
+        expect(parseMyApp(app({ logo: "/api/me/apps/logo/github" }))?.logo).toBe("/api/me/apps/logo/github");
+        expect(parseMyApp(app({ logo: "https://logos.example.com/g.png" }))?.logo).toBeNull();
+        expect(parseMyApp(app())?.logo).toBeNull();
+    });
+
     it("does not read an app that is not one, or a list with one row it cannot read", () => {
         expect(parseMyApp(null)).toBeUndefined();
         expect(parseMyApp({ ...app(), id: "" })).toBeUndefined();
@@ -197,7 +203,7 @@ describe("the words around apps (#2001)", () => {
     });
 
     it("says a day in the short form, and nothing for a day it cannot read", () => {
-        expect(dayOf("2026-11-12T09:00:00.000Z", "en-US")).toBe("12 Nov");
+        expect(dayOf("2026-11-12T12:00:00", "en-US")).toBe("12 Nov");
         expect(dayOf(null, "en-US")).toBe("");
         expect(dayOf("not a day", "en-US")).toBe("");
     });

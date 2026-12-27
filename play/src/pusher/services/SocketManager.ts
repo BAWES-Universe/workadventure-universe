@@ -79,6 +79,8 @@ import { SpaceConnection } from "../models/SpaceConnection";
 import type { UpgradeFailedData } from "../controllers/IoSocketController";
 import { eventProcessor } from "../models/eventProcessorInit";
 import { forgetSpeakInvitation, setMegaphoneSettings } from "../models/MegaphoneRights";
+import { onlyForOfBotsOnly } from "../models/SpaceToFrontDispatcher";
+import { withProvenUploads } from "../models/UploadProof";
 import { areaSpacesToLeave } from "./AreaSpaceEviction";
 import { emitInBatch } from "./IoSocketHelpers";
 import { probeEmbeddableWebsite } from "./EmbeddableWebsiteProbe";
@@ -147,6 +149,8 @@ export class SocketManager implements ZoneEventListener {
         lookupPlace: (playUri) => this.friendsPresence.placeOf(playUri),
     });
     private readonly friendActionLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
+    /** Of its own: the game sends a person's saved Blocks on every load, which must not use up their friend actions. */
+    private readonly requestBlockLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
     private readonly friendSearchLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
     private readonly ringLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
 
@@ -792,7 +796,7 @@ export class SocketManager implements ZoneEventListener {
                 );
                 Sentry.captureException(
                     new Error(
-                        `User ${socketData.name} thinks he is in space ${spaceName} but this space does not exist anymore.`
+                        `User ${socketData.userId} thinks he is in space ${spaceName} but this space does not exist anymore.`
                     )
                 );
             }
@@ -898,7 +902,7 @@ export class SocketManager implements ZoneEventListener {
                 );
                 Sentry.captureException(
                     new Error(
-                        `User ${socketData.name} thinks he is in space ${spaceName} but this space does not exist anymore.`
+                        `User ${socketData.userId} thinks he is in space ${spaceName} but this space does not exist anymore.`
                     )
                 );
                 return { space: null, spaceName, success: false };
@@ -1282,7 +1286,10 @@ export class SocketManager implements ZoneEventListener {
         const socketData = client.getUserData();
         if (!socketData.canEdit) {
             Sentry.captureException(
-                new Error(`Security exception, the client tried to update the map: ${JSON.stringify(socketData)}`)
+                // The ids only: the socket data holds the sign-in token, the email and the IP address.
+                new Error(
+                    `Security exception, user ${socketData.userId} tried to update the map in ${socketData.roomId}`
+                )
             );
             // Emit error message
             socketData.emitInBatch({
@@ -1559,6 +1566,8 @@ export class SocketManager implements ZoneEventListener {
                         at: request.sentAt,
                     })),
                     blocked: list.blocked.map((person) => ({ uuid: person.uuid, name: person.name ?? "" })),
+                    requestBlocked: list.requestBlocked ?? [],
+                    readAt: list.readAt,
                 },
             };
         } catch (e) {
@@ -1573,22 +1582,30 @@ export class SocketManager implements ZoneEventListener {
         if (refused) {
             return refused;
         }
-        if (!this.friendActionLimiter.take(client)) {
+        const { action, targetUuid, chosenAgo, device, seq, seen } = query;
+        // Orbit orders the choices of one person's devices by this server's clock
+        const chosenAt = chosenAgo === undefined ? undefined : Math.max(0, Date.now() - chosenAgo);
+        const everydayBlock = action === "block_requests" || action === "unblock_requests";
+        if (!(everydayBlock ? this.requestBlockLimiter : this.friendActionLimiter).take(client)) {
             return { $case: "error", error: { message: "rate_limited" } };
         }
-        const { action, targetUuid } = query;
         if (!isFriendAction(action)) {
             return { $case: "friendActionAnswer", friendActionAnswer: { relationship: "", error: "unknown_action" } };
         }
         const userUuid = client.getUserData().userUuid;
         try {
-            const relationship = await friendsService.act(userUuid, targetUuid, action);
+            const relationship = await friendsService.act(userUuid, targetUuid, action, chosenAt, {
+                device,
+                seq,
+                seen,
+            });
             if (action === "remove" || action === "block") {
                 this.friendsPresence.unlink(userUuid, targetUuid);
             }
             if (targetUuid !== userUuid) {
                 const toTell = [
-                    ...this.friendsPresence.socketsOf(targetUuid),
+                    // Never the person blocked: a reload with nothing new in it would tell them
+                    ...(everydayBlock ? [] : this.friendsPresence.socketsOf(targetUuid)),
                     ...this.friendsPresence.socketsOf(userUuid).filter((socket) => socket !== client),
                 ];
                 for (const socket of toTell) {
@@ -2006,10 +2023,28 @@ export class SocketManager implements ZoneEventListener {
             throw new Error("User id not found");
         }
 
+        // Only a bot may say that an event is for one person alone (#1993): the sending socket's own tags and uuid are the identity the pusher
+        // trusts, so from anyone else that field is cleared before the event goes on. A message's upload receipts are checked against the sender
+        // and stop here
+        const spaceEvent = publicEvent.spaceEvent?.event
+            ? {
+                  ...publicEvent.spaceEvent,
+                  event: withProvenUploads(
+                      onlyForOfBotsOnly(publicEvent.spaceEvent.event, {
+                          tags: socketData.tags,
+                          uuid: socketData.userUuid,
+                      }),
+                      socketData.userIdentifier,
+                      SECRET_KEY
+                  ),
+              }
+            : publicEvent.spaceEvent;
+
         space.forwarder.forwardMessageToSpaceBack({
             $case: "publicEvent",
             publicEvent: {
                 ...publicEvent,
+                ...(spaceEvent ? { spaceEvent } : {}),
                 senderUserId: socketData.spaceUserId,
             },
         });

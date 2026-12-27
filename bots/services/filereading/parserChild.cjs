@@ -1,0 +1,16 @@
+'use strict';
+// The parser process starts here, in plain JavaScript, so it needs no ts-node or tsx: the TypeScript of the readers is turned
+// into JavaScript as it is loaded, with the compiler the bot server already has.
+const fs = require('fs');
+const ts = require('typescript');
+
+require.extensions['.ts'] = function load(module, filename) {
+    const source = fs.readFileSync(filename, 'utf8');
+    const out = ts.transpileModule(source, {
+        fileName: filename,
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true, resolveJsonModule: true },
+    });
+    module._compile(out.outputText, filename);
+};
+
+require('./parserChild.ts');

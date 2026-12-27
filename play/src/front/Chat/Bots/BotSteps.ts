@@ -85,7 +85,7 @@ export function parseBotSteps(value: unknown): BotSteps | undefined {
             again: step.again === true,
             note: text(step.note) || undefined,
             kind: STEP_KINDS.includes(step.kind as string) ? (step.kind as BotStepKind) : undefined,
-            secs: seconds(step.secs),
+            secs: fromMs(step.ms) ?? seconds(step.secs),
             shows: lines(step.shows),
         });
     }
@@ -93,7 +93,7 @@ export function parseBotSteps(value: unknown): BotSteps | undefined {
         state: field.state as BotSteps["state"],
         line,
         startedAt: typeof field.startedAt === "number" && Number.isFinite(field.startedAt) ? field.startedAt : 0,
-        took: seconds(field.took),
+        took: fromMs(field.tookMs) ?? seconds(field.took),
         steps,
     };
 }
@@ -105,6 +105,27 @@ export function parseBotSteps(value: unknown): BotSteps | undefined {
 export function workKindOf(steps: BotSteps): BotStepKind | undefined {
     if (steps.state !== "working") return undefined;
     return currentStep(steps)?.kind ?? "write";
+}
+
+/**
+ * What a steps line says about how this reply went, for the Brick's tile (Living Bricks): a failed or unknown step, or a
+ * reply that stopped part-way, is `failed`. A step waiting for the person's OK is `waiting`. `allOk` needs the line to be
+ * done, with at least one step, every step done and none of the rest, so a reply with no steps never counts as a success.
+ */
+export interface StepSignals {
+    hadWork: boolean;
+    failed: boolean;
+    waiting: boolean;
+    allOk: boolean;
+}
+
+export function stepSignals(steps: BotSteps): StepSignals {
+    const list = steps.steps;
+    const failed =
+        steps.state === "stopped" || list.some((step) => step.state === "failed" || step.state === "unknown");
+    const waiting = list.some((step) => step.state === "waiting");
+    const allOk = !failed && steps.state === "done" && list.length > 0 && list.every((step) => step.state === "done");
+    return { hadWork: list.length > 0, failed, waiting, allOk };
 }
 
 /** What a step shows under its words: why it didn't work or may have run, else what it was about. */
@@ -123,6 +144,30 @@ export function currentStep(steps: BotSteps): BotStep | undefined {
     return [...steps.steps].reverse().find((step) => step.state === "running");
 }
 
+/**
+ * A line still "working" this long after it started is not working any more: the longest single step is 10 minutes, so an hour
+ * means the bot server never said how it ended (a stale copy kept in the chat's cache, or a reply cut off). It shows as stopped.
+ */
+export const STEPS_STALE_AFTER_MS = 60 * 60 * 1000;
+
+/**
+ * The line as it should be drawn at `nowMs`: a working line that began over an hour ago reads as stopped, with a summary of
+ * what finished, so no clock counts on and nothing spins. `stale` says it was changed, so the game shows it quietly (grey, not red).
+ */
+export function stoppedIfStale(steps: BotSteps, nowMs: number): { steps: BotSteps; stale: boolean } {
+    if (steps.state !== "working" || steps.startedAt <= 0 || nowMs - steps.startedAt <= STEPS_STALE_AFTER_MS) {
+        return { steps, stale: false };
+    }
+    const finished = [...new Set(steps.steps.filter((step) => step.state === "done").map((step) => step.done))];
+    return { steps: { ...steps, state: "stopped", line: finished.join(" · ") }, stale: true };
+}
+
+/** How long until a working line goes stale (for a timer that clears what it drives), or undefined when it is not working or has no start. */
+export function msUntilStale(steps: BotSteps, nowMs: number): number | undefined {
+    if (steps.state !== "working" || steps.startedAt <= 0) return undefined;
+    return Math.max(0, steps.startedAt + STEPS_STALE_AFTER_MS - nowMs) + 1;
+}
+
 /** "1:05" for 65 seconds, "12:03" for longer; the clock beside a working line. */
 export function stepsClock(seconds: number): string {
     const s = Math.max(0, Math.floor(seconds));
@@ -134,6 +179,14 @@ export function tookWords(secs: number): string {
     if (secs < 10) return `${Math.round(secs * 10) / 10}s`;
     const whole = Math.round(secs);
     return whole < 60 ? `${whole}s` : `${Math.floor(whole / 60)}m ${whole % 60}s`;
+}
+
+/**
+ * Seconds from the whole milliseconds the bot server sends (`ms`, `tookMs`). Matrix refuses a number with a fraction in an
+ * event, so the bot server never sends seconds with tenths; lines sent before that carry `secs` and `took`, read as before.
+ */
+function fromMs(value: unknown): number | undefined {
+    return typeof value === "number" && Number.isFinite(value) ? seconds(value / 1000) : undefined;
 }
 
 function seconds(value: unknown): number | undefined {

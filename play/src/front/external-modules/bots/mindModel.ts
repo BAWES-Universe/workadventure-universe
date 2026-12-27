@@ -23,6 +23,8 @@ export type RunsOnCard =
           group: "own-computer" | "hosted" | null;
           universe: string;
           status: "working" | "down";
+          /** Replies in a row the model refused (3 or more says "Refusing requests"). */
+          refused: number;
           ifDown: "universe-ai" | "stop";
           logo: string | null;
           plainIcon: "plug" | "chip" | null;
@@ -36,6 +38,7 @@ export type RunsOnCard =
           picked: true;
           selectable: false;
           status: "working" | "down";
+          refused: number;
           ifDown: "universe-ai" | "stop";
           logo: string | null;
           plainIcon: "plug" | "chip" | null;
@@ -69,6 +72,7 @@ export function runsOnCards(
                           selectable: false,
                           status: options.currentKey.status,
                           ifDown: options.currentKey.ifDown,
+                          refused: options.currentKey.refusedReplies ?? 0,
                           logo: options.currentKey.logo ?? null,
                           plainIcon: options.currentKey.plainIcon ?? null,
                       }
@@ -81,6 +85,7 @@ export function runsOnCards(
                           selectable: false,
                           status: options.currentKey.status,
                           ifDown: options.currentKey.ifDown,
+                          refused: options.currentKey.refusedReplies ?? 0,
                           logo: options.currentKey.logo ?? null,
                           plainIcon: options.currentKey.plainIcon ?? null,
                       }
@@ -114,6 +119,7 @@ export function runsOnCards(
             group: key.group,
             universe: key.universeName,
             status: key.status,
+            refused: key.refusedReplies ?? 0,
             ifDown: key.ifDown,
             logo: key.logo ?? null,
             plainIcon: key.plainIcon ?? null,
@@ -195,4 +201,19 @@ export function canPick(options: BotAiOptions, card: RunsOnCard): boolean {
 /** What a new bot starts on: Universe AI when Orbit says it is ready, otherwise nothing is decided here (the page keeps its old choice). */
 export function newBotRef(options: BotAiOptions | null): string | undefined {
     return options?.universeAi.available ? UNIVERSE_AI_REF : undefined;
+}
+
+/** Replies in a row a key's model must have refused before the page says so: the same number Orbit and the bot server use. */
+export const REFUSED_REPLIES_TO_SHOW = 3;
+
+/** How many replies in a row the key a bot is on had refused, when that is enough to say so (the key is still working); 0 otherwise. */
+export function refusedRunOf(options: BotAiOptions | null, ref: string | null | undefined): number {
+    if (!options) return 0;
+    const current = ref ?? options.current ?? null;
+    if (!current || !isOwnKeyRef(current)) return 0;
+    const key = options.keys.find((entry) => entry.id === current);
+    const info = key ?? (options.currentKey?.id === current ? options.currentKey : undefined);
+    if (!info || info.status === "down") return 0;
+    const count = info.refusedReplies ?? 0;
+    return count >= REFUSED_REPLIES_TO_SHOW ? Math.min(count, 99) : 0;
 }

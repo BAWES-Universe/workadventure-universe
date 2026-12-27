@@ -11,7 +11,10 @@
     import { openNextOn } from "../../external-modules/bots/components/BotDetailView.svelte";
     import { shortDay, type BrickCard, type DeletedBrickCard } from "./Brick";
     import BrickPage from "./BrickPage.svelte";
+    import { openBrickChat } from "./BrickChat";
     import BrickPicture from "./BrickPicture.svelte";
+    import BricksNow from "./BricksNow.svelte";
+    import DeletedBrickFiles from "./DeletedBrickFiles.svelte";
     import {
         loadMyBricks,
         myBricksListFailed,
@@ -44,6 +47,8 @@
      * opens everything the person gave any of their Bricks (#2002), the Apps row the Apps page (#2001), and the Usage row the
      * Usage page (#1999).
      *
+     * Above the list, "Needs you" and "Working now" (#2277) show only while there is something in them.
+     *
      * Drawn like the bots list of the map editor (BotList and BotRow): the same header, sections, rows and switch.
      */
     type Section = "active" | "inactive";
@@ -56,10 +61,13 @@
     let collapsed: Record<Section, boolean> = { active: false, inactive: false };
     // The Brick whose own page is open over the list
     let pageOfId: string | undefined;
+    // Opened from the Brick's chat (its profile's Settings row): the page says "Chat with {name}" and Back returns there
+    let pageFromChat = false;
     let undoing = new Set<string>();
     // The Usage page, open over the list. A link in a Brick's answer ("What it used") asks for it, with one receipt open.
     let usageOpen = false;
     let usageReceiptId: string | undefined;
+    let usageReceiptRequest = 0;
     // The Apps page, open over the list. A link or a card elsewhere (a Brick's "Connect my apps") asks for it to open.
     let appsOpen = false;
     // The Goals and tasks page, open over the list. A Brick's own page opened from it goes back to it.
@@ -82,6 +90,7 @@
         goalsOpen = false;
         pageOfId = undefined;
         usageReceiptId = $usagePageRequest.receiptId;
+        usageReceiptRequest = $usagePageRequest.request;
         usageOpen = true;
         takeUsagePageRequest();
     }
@@ -92,7 +101,7 @@
         usageOpen = false;
         goalsOpen = false;
         pageOfId = $brickPageRequest;
-        takeBrickPageRequest();
+        pageFromChat = takeBrickPageRequest().backToChat;
     }
 
     $: list = $LL.mapEditor.edit.bots.page.list;
@@ -111,6 +120,7 @@
     }));
 
     $: pageOf = pageOfId ? (bricks ?? []).find((brick) => brick.id === pageOfId) : undefined;
+    $: pageBackTitle = pageOf && pageFromChat ? $LL.chat.brick.backToChat({ name: pageOf.name }) : undefined;
     $: deletedBricks = $myDeletedBricksStore;
     // The Usage row says it in a line: the Universe AI bar, in plain words
     $: usageText = $LL.chat.brick.usage;
@@ -141,6 +151,7 @@
     /** A goal or task tapped on the Goals and tasks page: its Brick's page, open on Goals and tasks. */
     function openGoalOn(brickId: string) {
         openNextOn("goals");
+        pageFromChat = false;
         pageOfId = brickId;
     }
 
@@ -196,7 +207,18 @@
     }
 
     function open(brick: BrickCard) {
+        pageFromChat = false;
         pageOfId = brick.id;
+    }
+
+    /** Back from a Brick's page: to the Bricks list, or, when it was opened from the Brick's chat, to that chat again. */
+    function backFromPage() {
+        const brickId = pageOfId;
+        pageOfId = undefined;
+        if (!pageFromChat || !brickId) return;
+        pageFromChat = false;
+        bricksPageOpenStore.set(false);
+        openBrickChat(brickId).catch((error) => console.error(error));
     }
 
     function onRowKey(event: KeyboardEvent, brick: BrickCard) {
@@ -213,9 +235,19 @@
 {#if appsOpen}
     <AppsPage onBack={() => (appsOpen = false)} />
 {:else if usageOpen}
-    <UsagePage onBack={() => (usageOpen = false)} receiptId={usageReceiptId} looks={brickLooks} />
+    <UsagePage
+        onBack={() => (usageOpen = false)}
+        receiptId={usageReceiptId}
+        receiptRequest={usageReceiptRequest}
+        looks={brickLooks}
+    />
 {:else if pageOf}
-    <BrickPage brick={pageOf} onBack={() => (pageOfId = undefined)} onDeleted={() => (pageOfId = undefined)} />
+    <BrickPage
+        brick={pageOf}
+        backTitle={pageBackTitle}
+        onBack={backFromPage}
+        onDeleted={() => (pageOfId = undefined)}
+    />
 {:else if goalsOpen}
     <GoalsPage onBack={() => (goalsOpen = false)} onOpen={openGoalOn} looks={brickLooks} names={brickNames} />
 {:else}
@@ -248,6 +280,7 @@
                 <p class="bk-note" data-testid="bricksNone">{$LL.chat.brick.none()}</p>
             {/if}
             <div class="bk-scroll">
+                <BricksNow />
                 {#each sections as section (section.key)}
                     {#if section.bricks.length > 0}
                         <button
@@ -321,6 +354,7 @@
                         </div>
                     {/each}
                 {/if}
+                <DeletedBrickFiles />
             </div>
             <div class="bk-use">
                 <div data-testid="bricksGoalsRow">

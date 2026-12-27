@@ -115,6 +115,16 @@ const speakingEvents = (send: ReturnType<typeof vi.fn>) =>
         .map((s) => [s.responseId, s.speaking]);
 
 describe('a voice bot says the words it writes', () => {
+    it('notes when a reply began even when the stream hider holds its first piece back (CodeRabbit on #2207)', async () => {
+        const t = await voiceBot();
+        t.worker({ type: 'participant.join' });
+        const speech = (t.bot as unknown as { speech: { begin: (id: string) => void } }).speech;
+        const begin = vi.spyOn(speech, 'begin');
+        // `AKIA…` could be the start of a key: the hider holds the whole piece, and nothing of it goes to the chat yet
+        t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-hhh', 'AKIAIOSFODNN', false);
+        expect(begin).toHaveBeenCalledWith('bot-voice-1-player-3-hhh');
+    });
+
     it('says a reply once it is final, the same words, after it is in the chat', async () => {
         const t = await voiceBot();
         t.worker({ type: 'participant.join' });

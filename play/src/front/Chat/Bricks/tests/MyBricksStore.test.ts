@@ -61,6 +61,7 @@ import {
     deleteMyBrick,
     forgetMyBricks,
     loadMyBricks,
+    loadMyBricksAfterPending,
     makeMyBrick,
     myBricksByChatId,
     myBricksListFailed,
@@ -116,6 +117,45 @@ describe("a person's own Bricks", () => {
         expect(api.listMyBricks).toHaveBeenCalledTimes(1);
         await loadMyBricks();
         expect(api.ensureMyBrick).toHaveBeenCalledTimes(2);
+    });
+
+    it("are read again after the read in progress when a Brick was made meanwhile, and the answer says whether that read listed them", async () => {
+        // The first read goes out before the Brick exists; it answers with the old list
+        let answerFirst: (value: unknown) => void = () => {};
+        api.listMyBricks.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answerFirst = resolve;
+                })
+        );
+        const first = loadMyBricks();
+        await vi.waitFor(() => expect(api.listMyBricks).toHaveBeenCalledTimes(1));
+        let listed: boolean | undefined;
+        const later = loadMyBricksAfterPending().then((ok) => (listed = ok));
+        answerFirst({ bricks: [card()] });
+        await first;
+        await later;
+        expect(api.listMyBricks).toHaveBeenCalledTimes(2);
+        expect(get(myBricksStore)?.map((brick) => brick.id)).toEqual([BRICK, MADE]);
+        expect(listed).toBe(true);
+    });
+
+    it("say when the read after the pending one could not list the Bricks", async () => {
+        api.listMyBricks.mockRejectedValue(new Error("offline"));
+        expect(await loadMyBricksAfterPending()).toBe(false);
+    });
+
+    it("say the read after the pending one could not list the Bricks when nothing at all was read (neither the Brick everyone gets nor the list), and ask again after", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        api.ensureMyBrick.mockRejectedValue(new Error("offline"));
+        api.listMyBricks.mockRejectedValue(new Error("offline"));
+        expect(await loadMyBricksAfterPending()).toBe(false);
+        expect(get(myBricksStore)).toBeUndefined();
+        // Orbit is back: the next ask reads, and says so
+        api.ensureMyBrick.mockResolvedValue({ brick: card() });
+        api.listMyBricks.mockResolvedValue({ bricks: [card()] });
+        expect(await loadMyBricksAfterPending()).toBe(true);
+        expect(get(myBricksStore)?.map((brick) => brick.id)).toEqual([BRICK]);
     });
 
     it("are never asked for on behalf of a guest", async () => {
@@ -409,6 +449,25 @@ describe("turning a Brick on or off", () => {
         });
     });
 
+    it("does not call a read 'read' when a switch that Orbit has not answered set every try aside, and reads again once the switch ended", async () => {
+        let answer: (value: unknown) => void = () => undefined;
+        api.setBrickEnabled.mockReturnValue(
+            new Promise((resolve) => {
+                answer = resolve;
+            })
+        );
+        const saving = setMyBrickEnabled(MADE, false);
+        const before = api.listMyBricks.mock.calls.length;
+        // The switch is still out: all three tries are set aside, nothing is applied, and the caller is told it must ask again
+        expect(await loadMyBricksAfterPending()).toBe(false);
+        expect(api.listMyBricks.mock.calls.length - before).toBe(3);
+        expect(enabled(MADE)).toBe(false);
+        answer({ brick: { ...made, enabled: false } });
+        await saving;
+        // The switch ended: the next ask reads the list, and says so
+        expect(await loadMyBricksAfterPending()).toBe(true);
+    });
+
     it("puts the switch back when Orbit refuses, and says it was not saved", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
         api.setBrickEnabled.mockRejectedValue(new Error("API error: 500"));
@@ -532,6 +591,64 @@ describe("how the chat draws a person's own Bricks", () => {
             expect(api.makeMyBrick).toHaveBeenCalledWith({ name: "Teal Brick", characterTextureId: "brick-teal" });
             expect(get(myBricksStore)?.map((brick) => brick.name)).toEqual(["Brick", "Recipe Brick", "Teal Brick"]);
             expect(get(myBricksByChatId).get(`@bot_${STUDIO}:chat.test`)?.name).toBe("Teal Brick");
+        });
+
+        it("sends the request key it was given, so a tap tried again gives back the first Brick", async () => {
+            await loadMyBricks();
+            api.makeMyBrick.mockResolvedValue({
+                brick: card({ id: STUDIO, name: "Teal Brick", characterTextureId: "brick-teal", isDefault: false }),
+            });
+            await makeMyBrick("Teal Brick", "brick-teal", { requestKey: "key-1" });
+            expect(api.makeMyBrick).toHaveBeenCalledWith({
+                name: "Teal Brick",
+                characterTextureId: "brick-teal",
+                requestKey: "key-1",
+            });
+        });
+
+        it("tells onLimit when they can make another, and makes nothing, when Orbit says they made too many Bricks this hour", async () => {
+            await loadMyBricks();
+            const limited = Object.assign(new Error("You've made a lot of Bricks this hour. Try again at 3:40 PM."), {
+                status: 429,
+                code: "new_bricks_limit",
+                retryAt: "2026-11-21T12:40:00.000Z",
+            });
+            api.makeMyBrick.mockRejectedValue(limited);
+            const heard: (string | undefined)[] = [];
+            expect(
+                await makeMyBrick("Teal Brick", "brick-teal", { onLimit: (retryAt) => heard.push(retryAt) })
+            ).toBeUndefined();
+            expect(heard).toEqual(["2026-11-21T12:40:00.000Z"]);
+            expect(get(myBricksStore)).toHaveLength(2);
+            // Any other 429 is an ordinary failure
+            api.makeMyBrick.mockRejectedValue(Object.assign(new Error("slow down"), { status: 429 }));
+            expect(
+                await makeMyBrick("Teal Brick", "brick-teal", { onLimit: (retryAt) => heard.push(retryAt) })
+            ).toBeUndefined();
+            expect(heard).toHaveLength(1);
+        });
+
+        it("does not tell onLimit about a refusal that arrives after the person signed out of that account", async () => {
+            await loadMyBricks();
+            let refuse: (error: unknown) => void = () => undefined;
+            api.makeMyBrick.mockReturnValue(
+                new Promise((_resolve, reject) => {
+                    refuse = reject;
+                })
+            );
+            const heard: (string | undefined)[] = [];
+            const pending = makeMyBrick("Teal Brick", "brick-teal", { onLimit: (retryAt) => heard.push(retryAt) });
+            // Signed out (and maybe into another account) while the make was out
+            forgetMyBricks();
+            refuse(
+                Object.assign(new Error("too many"), {
+                    status: 429,
+                    code: "new_bricks_limit",
+                    retryAt: "2026-11-21T12:40:00.000Z",
+                })
+            );
+            expect(await pending).toBeUndefined();
+            expect(heard).toEqual([]);
         });
 
         it("makes nothing and changes nothing when Orbit refuses", async () => {
@@ -660,6 +777,33 @@ describe("how the chat draws a person's own Bricks", () => {
             // Nobody shows it while the game stops offering it; then a list shows it again
             looks.catalog.set(offered(["woka-ada"]));
             expect(get(picture)).toBeUndefined();
+        });
+
+        it("drops the picture when the game forgets the WOKAs (the room changed), so a failed new read does not leave the old room's one", () => {
+            const offered = {
+                woka: {
+                    collections: [
+                        {
+                            name: "WOKAs",
+                            position: 0,
+                            textures: [{ id: "woka-cleo", name: "Cleo", url: "resources/cleo.png", position: 0 }],
+                        },
+                    ],
+                },
+            };
+            looks.catalog.set(offered);
+            const picture = brickPicture("woka-cleo");
+            const seen: (string | undefined)[] = [];
+            const stop = picture.subscribe((value) => seen.push(value));
+            expect(seen[seen.length - 1]).toBe("drawn:http://pusher.test/resources/cleo.png");
+            // The room changed: the list is dropped, and the new read has not answered (or failed)
+            looks.catalog.set(null);
+            expect(seen[seen.length - 1]).toBeUndefined();
+            expect(get(picture)).toBeUndefined();
+            // And it is drawn again when the new room offers it
+            looks.catalog.set(offered);
+            expect(seen[seen.length - 1]).toBe("drawn:http://pusher.test/resources/cleo.png");
+            stop();
         });
     });
 });

@@ -3,6 +3,7 @@ import type { ChatMessageContent } from "../../../Connection/ChatConnection";
 import {
     areAllPhotos,
     getCopyableText,
+    getForwardableWords,
     getMediaCaption,
     getSaveableFiles,
     previewLine,
@@ -205,5 +206,62 @@ describe("the line a chat list row and a notification show", () => {
             fileNames: ["a.jpg", "b.jpg"],
         });
         expect(previewLine("gallery", gallery, labels)).toBe("2 photos");
+    });
+});
+
+describe("a forwarded message", () => {
+    const forwarded = (note: string, words: string, extra: Partial<ChatMessageContent> = {}) =>
+        content({ body: "", forwarded: { note, words }, ...extra });
+
+    it("copies the note, then the forwarded words", () => {
+        expect(getCopyableText("text", forwarded("Draft a booking email", "Cheapest: Pegasus, 96 KD"))).toBe(
+            "Draft a booking email\n\nCheapest: Pegasus, 96 KD"
+        );
+        expect(getCopyableText("text", forwarded("", "Only the words"))).toBe("Only the words");
+    });
+
+    it("copies the words of a forwarded file, whose body holds only its name", () => {
+        const file = forwarded("See page 3", "Quarterly numbers", { filename: "q3.pdf", body: "q3.pdf" });
+        expect(getCopyableText("file", file)).toBe("See page 3\n\nQuarterly numbers");
+    });
+
+    it("has nothing to copy when it was forwarded with no words and no note", () => {
+        expect(getCopyableText("file", forwarded("", "", { filename: "q3.pdf", body: "q3.pdf" }))).toBeUndefined();
+    });
+
+    it("shows the note, else the forwarded words, as its line in a list of chats", () => {
+        const labels = {
+            photo: "Photo",
+            photos: (count: number) => `${count} photos`,
+            files: (count: number) => `${count} files`,
+            video: "Video",
+            voice: "Voice",
+            audio: "Audio",
+        };
+        expect(previewLine("text", forwarded("Look at this", "Words"), labels)).toBe("Look at this");
+        expect(previewLine("text", forwarded("", "Words"), labels)).toBe("Words");
+        expect(previewLine("image", forwarded("", "", { filename: "a.jpg", body: "a.jpg" }), labels)).toBe("Photo");
+        expect(previewLine("image", forwarded("My note", "", { filename: "a.jpg", body: "a.jpg" }), labels)).toBe(
+            "My note"
+        );
+    });
+});
+
+describe("the words of a message that may be forwarded", () => {
+    it("are the body as it was written: code and symbols are not read as markup", () => {
+        const body = "  Use <b>bold</b> and &copy; in `a < b && c`\n";
+        expect(getForwardableWords("text", content({ body }))).toBe("Use <b>bold</b> and &copy; in `a < b && c`");
+    });
+
+    it("are the plain words of a reply, not its HTML form", () => {
+        expect(getForwardableWords("text", content({ body: "<em>See</em> you", plainBody: "*See* you" }))).toBe(
+            "*See* you"
+        );
+    });
+
+    it("copy a forwarded note and words without reading either as markup a second time", () => {
+        expect(getCopyableText("text", content({ body: "", forwarded: { note: "a &lt; b", words: "<b>c</b>" } }))).toBe(
+            "a &lt; b\n\n<b>c</b>"
+        );
     });
 });

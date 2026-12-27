@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatFileKeeper, type FileJob } from '../services/ChatFileKeeper';
 import { ArtifactCallError } from '../server/AdminApiService';
+import { noteOwnUpload } from '../services/OurUploads';
 import type { ParsedFile } from '../services/FileParser';
 
 const call = { botId: 'bot1', person: { signedIn: true, identifier: 'uuid-alice', name: 'Alice' }, chat: { kind: 'dm' as const, ref: '!room' } };
@@ -56,6 +57,33 @@ describe('keeping the files people send (#1508)', () => {
         expect(parse).not.toHaveBeenCalled();
     });
 
+    it('tells Orbit a file is known to be theirs only for a proven nearby upload, or its own upload sent in a direct chat', async () => {
+        const nearby = { ...call, chat: { kind: 'nearby' as const, ref: 'bubble' } };
+        const own = 'https://cdn.test/2d7e3c80-5b4f-4ead-9c93-4a6b8f0e2c3d.png';
+        noteOwnUpload(own, 'bot1', 'uuid-alice');
+        const another = 'https://cdn.test/3e8f4d91-6c5a-4fbe-8da4-5b7c9a1f3d4e.png';
+        noteOwnUpload(another, 'bot2', 'uuid-alice');
+        noteOwnUpload(another, 'bot1', 'uuid-omar');
+        const upload = (url: string, uploadProven?: boolean) => ({ url, name: 'a.png', mimeType: 'image/png', ...(uploadProven ? { uploadProven } : {}) });
+        const cases: [Partial<FileJob>, boolean][] = [
+            [{ call: nearby, upload: upload('https://cdn.test/mine.png', true) }, true],
+            [{ call: nearby, upload: upload('https://cdn.test/shown.png') }, false],
+            [{ source: 'bot', upload: upload(own) }, true],
+            // A link the Brick only sent on may be somebody else's
+            [{ source: 'bot', upload: upload('https://cdn.test/sent-on.png') }, false],
+            [{ source: 'bot', call: nearby, upload: upload(own) }, false],
+            // Uploaded by another Brick, or for another person
+            [{ source: 'bot', upload: upload(another) }, false],
+            // What the person sent in a direct chat needs no saying
+            [{ upload: upload(own) }, false],
+        ];
+        for (const [extra, proven] of cases) {
+            admin.addBotFile.mockClear();
+            await keeper.keepAll(admin as never, [job({ kind: 'image', ...extra })]);
+            expect((admin.addBotFile.mock.calls[0][1] as { uploadProven?: boolean }).uploadProven).toBe(proven ? true : undefined);
+        }
+    });
+
     it("gives a message's files their ids in the order they were sent", async () => {
         const refs: string[] = [];
         await keeper.keepAll(admin as never, [job({ onRef: (ref) => refs.push(`a:${ref}`) }), job({ onRef: (ref) => refs.push(`b:${ref}`) })]);
@@ -65,7 +93,8 @@ describe('keeping the files people send (#1508)', () => {
     it('reads the whole file again afterwards when the reply read only part, up to "Text kept from a file"', async () => {
         await keeper.keepAll(admin as never, [job({ readAgain: { mimeType: 'application/pdf' }, maxTextChars: 5 })]);
         await keeper.idle();
-        expect(parse).toHaveBeenCalledWith(SIGNED, 'application/pdf', 5);
+        // Keeping a file for later is the background kind of read, held for this person of this bot
+        expect(parse).toHaveBeenCalledWith(SIGNED, 'application/pdf', 5, expect.objectContaining({ owner: 'bot1|uuid-alice', priority: 'background' }));
         // Orbit refuses text past the setting, so it is never sent past it
         expect(admin.keepBotFileText).toHaveBeenCalledWith(call, 'f1', { from: 0, text: 'the w', last: true });
     });
@@ -183,5 +212,70 @@ describe('keeping the files people send (#1508)', () => {
             await keeper.keepAll(admin as never, [job({ call: nearby, others: crowd })]);
             expect(added()[0].others).toEqual(crowd.slice(0, 200));
         });
+    });
+
+    it('asks again later when the file reader was busy, and never marks the file as unreadable for that', async () => {
+        const answers: ParsedFile[] = [
+            { type: 'document', text: "[Couldn't read this Word file: the file reader is busy just now]", summary: 'busy', mimeType: 'application/pdf', outcome: 'busy' },
+            { type: 'document', text: 'the whole book', summary: 'PDF', mimeType: 'application/pdf' },
+        ];
+        parse = vi.fn(async () => answers.shift()!);
+        keeper = new ChatFileKeeper(parse as never, 1, [20, 20]);
+        await keeper.keepAll(admin as never, [job({ readAgain: { mimeType: 'application/pdf' }, maxTextChars: 5 })]);
+        // idle() also waits for the ask-again timers, so no sleeping is needed here
+        await keeper.idle();
+        expect(parse).toHaveBeenCalledTimes(2);
+        expect(admin.keepBotFileText).not.toHaveBeenCalledWith(call, 'f1', { failed: true });
+        expect(admin.keepBotFileText).toHaveBeenCalledWith(call, 'f1', { from: 0, text: 'the w', last: true });
+    });
+
+    it('gives up quietly when the file reader stays busy: the file stays listed, no text is marked failed', async () => {
+        parse = vi.fn(async (): Promise<ParsedFile> => ({ type: 'document', text: "[Couldn't read]", summary: 'busy', mimeType: 'application/pdf', outcome: 'busy' }));
+        keeper = new ChatFileKeeper(parse as never, 1, [10]);
+        await keeper.keepAll(admin as never, [job({ readAgain: { mimeType: 'application/pdf' } })]);
+        await keeper.idle();
+        expect(parse).toHaveBeenCalledTimes(2);
+        expect(admin.keepBotFileText).not.toHaveBeenCalled();
+    });
+
+    it('drops a read that waits out its busy retry when Orbit says to forget the person, and leaves other people\'s retries waiting (CodeRabbit on #2207)', async () => {
+        const busy = (): ParsedFile => ({ type: 'document', text: "[Couldn't read]", summary: 'busy', mimeType: 'application/pdf', outcome: 'busy' });
+        parse = vi.fn(async () => busy());
+        keeper = new ChatFileKeeper(parse as never, 1, [60_000]);
+        const bob = { ...call, person: { signedIn: true, identifier: 'uuid-bob', name: 'Bob' } };
+        await keeper.keepAll(admin as never, [job({ readAgain: { mimeType: 'application/pdf' } }), job({ call: bob, personRef: 'uuid-bob', readAgain: { mimeType: 'application/pdf' } })]);
+        await vi.waitFor(() => expect(parse).toHaveBeenCalledTimes(2));
+        // both are waiting out their retry
+        expect((keeper as unknown as { retrying: number }).retrying).toBe(2);
+        keeper.forget('bot1', { everyone: false, userUuids: ['uuid-alice'] });
+        // Alice's wait is gone (counted down once), Bob's is still waiting
+        expect((keeper as unknown as { retrying: number }).retrying).toBe(1);
+        keeper.forget('bot1', { everyone: false, userUuids: ['uuid-bob'] });
+        expect((keeper as unknown as { retrying: number }).retrying).toBe(0);
+        // nothing is left for idle() to wait on
+        await keeper.idle();
+        expect(parse).toHaveBeenCalledTimes(2);
+        expect(admin.keepBotFileText).not.toHaveBeenCalled();
+    });
+
+    it("ends a read still going for a person Orbit says to forget (its reader is stopped), and keeps nothing of it", async () => {
+        let signal: AbortSignal | undefined;
+        let finish: (parsed: ParsedFile) => void = () => undefined;
+        parse = vi.fn(
+            (_url: string, _mime: string, _max: number, options?: { signal?: AbortSignal }) =>
+                new Promise<ParsedFile>((resolve) => {
+                    signal = options?.signal;
+                    finish = resolve;
+                })
+        );
+        keeper = new ChatFileKeeper(parse as never, 1);
+        await keeper.keepAll(admin as never, [job({ readAgain: { mimeType: 'application/pdf' } })]);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(signal?.aborted).toBe(false);
+        keeper.forget('bot1', { userUuids: ['uuid-alice'], everyone: false, rows: [] } as never);
+        expect(signal?.aborted).toBe(true);
+        finish({ type: 'document', text: 'late words', summary: 'x', mimeType: 'application/pdf' });
+        await keeper.idle();
+        expect(admin.keepBotFileText).not.toHaveBeenCalled();
     });
 });

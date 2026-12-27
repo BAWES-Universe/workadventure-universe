@@ -11,6 +11,7 @@ import { linkExternalAbort } from './abortUtils';
 import { resolveVisionSupport } from './visionModels';
 import { decryptApiKey } from '../encryption';
 import { fetchFor, providerErrorText, statusFromError } from './ownKeyHttp';
+import { refusalReason } from '../replyProblem';
 import * as Sentry from '@sentry/node';
 import { providerFailureLine } from '../../utils/sanitizedError';
 import { stepMessages, tooLongOf, type ReplySteps } from '../replySteps';
@@ -328,7 +329,7 @@ export class LMStudioProvider implements AIProvider {
                     latency,
                     error: !externallyCancelled,
                     errorStatus: statusFromError(error),
-                    ...(externallyCancelled ? {} : { ...tooLongOf(error?.message), errorText: providerErrorText(error) }),
+                    ...(externallyCancelled ? {} : { ...tooLongOf(error?.message), errorText: providerErrorText(error), refusal: refusalReason(error?.message) }),
                 },
             };
         } finally {

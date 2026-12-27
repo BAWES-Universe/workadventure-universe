@@ -11,12 +11,13 @@ import { ASK_IN_PRIVATE } from './PrivateAnswers';
 import { fileNote, type FileKind, type FileStore } from '../services/ChatFiles';
 import { isArtifactId } from './ArtifactReferences';
 import type { BotLimits } from './types';
+import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, REVIEW_TOOL_NAMES, START_REVIEW_TOOL, formatReviewResult, isReviewTool, reviewToolDefinitions, runReviewTool, type ReviewToolContext } from './FileReviewTools';
 
 export const FIND_FILES_TOOL = 'find_files';
 export const OPEN_FILE_TOOL = 'open_file';
 export const SEND_AGAIN_TOOL = 'send_again';
 
-export const FILE_TOOL_NAMES: readonly string[] = [FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL];
+export const FILE_TOOL_NAMES: readonly string[] = [FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, ...REVIEW_TOOL_NAMES];
 
 export function isFileTool(name: string): boolean {
     return FILE_TOOL_NAMES.includes(name);
@@ -27,9 +28,10 @@ const FIND_TYPES: readonly string[] = [...FILE_KINDS, 'artifact'];
 const SHORT_ID = /^f[1-9][0-9]{0,9}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-export function fileToolDefinitions(options: { artifacts: boolean }): Array<{ type: 'function'; function: { name: string; description: string; parameters: object } }> {
+export function fileToolDefinitions(options: { artifacts: boolean; /** The person's own direct chat: long reviews of one file (step 8). */ reviews?: boolean }): Array<{ type: 'function'; function: { name: string; description: string; parameters: object } }> {
     const types = options.artifacts ? FIND_TYPES : FILE_KINDS;
     return [
+        ...(options.reviews ? reviewToolDefinitions() : []),
         {
             type: 'function',
             function: {
@@ -102,7 +104,9 @@ export function fileToolDefinitions(options: { artifacts: boolean }): Array<{ ty
 
 /** Who is asking and where, and how this bot reads and sends files, for one turn. */
 export interface FileToolContext {
-    admin: Pick<AdminApiService, 'findBotFiles' | 'getBotFile' | 'readBotFile'>;
+    admin: Pick<AdminApiService, 'findBotFiles' | 'getBotFile' | 'readBotFile' | 'beginFileReview' | 'keepReviewItem' | 'endFileReview' | 'readFileReview'>;
+    /** Shows the person the card of a review that did not finish (see `FileReviewTools`). */
+    askNotFinished?: ReviewToolContext['askNotFinished'];
     /** Who and where; for a reply other people read (#1993), also that it is one and who else is there. */
     call: FileReachCall;
     /** Other people read this reply (#1993): only files all of them were there for are found, read or sent. */
@@ -173,6 +177,11 @@ export async function runFileTool(name: string, args: Record<string, unknown>, c
                 return await openFile(args, context);
             case SEND_AGAIN_TOOL:
                 return await sendAgain(args, context);
+            case START_REVIEW_TOOL:
+            case KEEP_NOTE_TOOL:
+            case FINISH_REVIEW_TOOL:
+            case READ_REVIEW_TOOL:
+                return await runReviewTool(name, args, { admin: context.admin, call: context.call, everyoneHere: context.everyoneHere, askNotFinished: context.askNotFinished });
             default:
                 return { error: `Unknown tool ${name}` };
         }
@@ -349,6 +358,6 @@ export function formatFileResult(name: string, result: Record<string, unknown>):
             return `${name}: ${noteOf(file)} is in this chat again. Say in one short line what you sent. Do NOT paste a link or the id.`;
         }
         default:
-            return `${name}: done`;
+            return isReviewTool(name) ? formatReviewResult(name, result) : `${name}: done`;
     }
 }

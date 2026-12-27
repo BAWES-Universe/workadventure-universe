@@ -27,7 +27,9 @@ for (const [network, prefix] of [
     blocked.addSubnet(network, prefix, 'ipv4');
 }
 for (const [network, prefix] of [
-    ['::', 128], ['::1', 128], ['64:ff9b::', 96], ['100::', 64], ['2001::', 23], ['2001:db8::', 32], ['2002::', 16],
+    // ::/96 also holds the old IPv4-compatible form ::a.b.c.d; ::ffff:0:0:0/96 is the IPv4-translated form ::ffff:0:a.b.c.d;
+    // 64:ff9b:1::/48 is the local NAT64 prefix (RFC 8215), next to the well-known 64:ff9b::/96
+    ['::', 96], ['::1', 128], ['::ffff:0:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 23], ['2001:db8::', 32], ['2002::', 16],
     ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
 ] as const) {
     blocked.addSubnet(network, prefix, 'ipv6');

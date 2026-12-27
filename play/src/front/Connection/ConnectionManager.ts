@@ -42,7 +42,9 @@ import { setCurrentLocale } from "../Utils/locales";
 import { raceTimeout } from "../Utils/PromiseUtils";
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { openChatRoom } from "../Chat/Utils";
+import { forgetSentRequestBlocks } from "../Chat/Services/UnsentRequestBlocks";
 import LL from "../../i18n/i18n-svelte";
+import { forgetNotSentMessages } from "../Chat/Connection/Matrix/notSentStorage";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
@@ -231,9 +233,12 @@ class ConnectionManager {
         analyticsClient.forgetPerson();
         // save the current token to use it in the redirect logout url
         const tokenTmp = localUserStore.getAuthToken();
+        // A message that was not sent does not stay on the device for the next person
+        forgetNotSentMessages();
         localUserStore.dropGuestTokenAside();
         // A chat a guest had with the Brick does not stay on the device for the next person
         localUserStore.dropGuestBrickChat();
+        forgetSentRequestBlocks(localUserStore.getLocalUser()?.uuid);
         // Read before the token goes: a guest whose token was refused is not an account that signs out.
         const wasSignedIn = localUserStore.isLogged();
         //remove token in localstorage
@@ -864,10 +869,14 @@ class ConnectionManager {
             throw new Error("playUri is undefined");
         }
 
+        // When the request goes: whether the guest token is still valid is judged at this one moment, for sending it and for renewing it
+        // when the answer comes back (a token valid at the moment it went is not dropped for being a millisecond late)
+        const sentAt = Date.now();
+
         // Right after a sign-in: the guest token this device kept aside goes along once, so Orbit can join the guest's
         // visits to the account. Only with an account's token. It goes once: it is removed when the pusher has signed the
         // person in, and stays if the request fails or is refused, so a retry still carries it (it expires on its own).
-        const guestToken = localUserStore.peekGuestTokenAside();
+        const guestToken = localUserStore.peekGuestTokenAside(sentAt);
         const sendGuestToken = guestToken !== null && localUserStore.storedTokenIsAccounts();
 
         // TODO: the call to "/me" could be completely removed and the request data could come from the FrontController
@@ -894,6 +903,10 @@ class ConnectionManager {
         const response = MeResponse.parse(data);
 
         if (response.status === "error") {
+            // Orbit asked for the same sign-in again, with the guest id that went along: it is kept aside for 30 more minutes from now, so
+            // a hand-over that takes longer than the first 30 still has it on the last try
+            if (response.type === "retry" && sendGuestToken)
+                localUserStore.renewGuestTokenAside(Date.now(), sentAt, guestToken);
             // A refusal the pusher sent after renewing the token carries it: keep it, the old one may no longer work.
             const renewedToken = (data as { authToken?: unknown } | null)?.authToken;
             if (typeof renewedToken === "string") {
