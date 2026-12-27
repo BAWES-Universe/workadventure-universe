@@ -552,9 +552,9 @@ export function refusesSoFar(words: string, ask: Pick<SpokenAskOf, 'sends' | 've
 
 /**
  * A question about the Brick's computer that is no card of Orbit's: the yes is handed back to the turn, which then does what a typed
- * yes or a tap would. `newJob`: the "Start a new job?" card. `retry`: trying a failed job again. `control`: "Cancel …?", "Stop …?".
+ * yes or a tap would. `newJob`: the "Start a new job?" card. `retry`: trying a failed job again (`details`: what that job was first told, when known here). `control`: "Cancel …?", "Stop …?".
  */
-export type ComputerYes = { kind: 'newJob'; title: string; running?: string } | { kind: 'retry'; id: string; title: string } | { kind: 'control'; loses?: true };
+export type ComputerYes = { kind: 'newJob'; title: string; running?: string } | { kind: 'retry'; id: string; title: string; details?: string } | { kind: 'control'; loses?: true };
 
 /** How a spoken line reached the bot: when it began, and what the worker heard of it being speech. */
 export interface Heard {

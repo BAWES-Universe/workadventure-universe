@@ -174,7 +174,7 @@ describe('the computer, asked about on a call', () => {
 
     it.each([
         ['a new job', { kind: 'newJob' as const, title: 'Find flights' }],
-        ['a retry', { kind: 'retry' as const, id: 'j1', title: 'Find flights' }],
+        ['a retry', { kind: 'retry' as const, id: 'j1', title: 'Find flights', details: 'Kuwait to Cairo' }],
         ['stopping a job', { kind: 'control' as const }],
     ])('takes a spoken yes for %s, also with someone else there', async (_what, then) => {
         expect(await ask(then).say('yes')).toEqual({ computer: then });
@@ -184,6 +184,7 @@ describe('the computer, asked about on a call', () => {
     it.each([
         ['cancelling a job that cannot be carried on', { kind: 'control' as const, loses: true as const }, 'Tap to confirm.'],
         ['a job that is to buy something', { kind: 'newJob' as const, title: 'Buy flowers' }, 'Tap to start.'],
+        ['a retry of a job whose first words are not known here', { kind: 'retry' as const, id: 'j1', title: 'Find flights' }, 'Tap to start.'],
     ])('does not take a spoken yes for %s', async (_what, then, line) => {
         const verdict = await ask(then).say('yes');
         expect(verdict).toMatchObject({ again: line });

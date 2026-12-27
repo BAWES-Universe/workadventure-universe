@@ -128,7 +128,7 @@ describe('the Brick’s own actions and its computer', () => {
 
     it('takes a spoken yes to start, retry or stop a job, and a tap only for what destroys or is told to pay or delete', () => {
         expect(computerTapKind({ kind: 'newJob', title: 'Find flights' })).toBeNull();
-        expect(computerTapKind({ kind: 'retry', id: 'j1', title: 'Find flights' })).toBeNull();
+        expect(computerTapKind({ kind: 'retry', id: 'j1', title: 'Find flights', details: '' })).toBeNull();
         expect(computerTapKind({ kind: 'control' })).toBeNull();
         expect(computerTapKind({ kind: 'control', loses: true })).toBe('confirm');
         expect(computerTapKind({ kind: 'newJob', title: 'Buy flowers' })).toBe('start');

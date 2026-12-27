@@ -16,6 +16,7 @@ import { rememberingAsks, sayingCallReplies } from '../../server/CallReplies';
 import { PRIVATE_WORDS_KEY, privateWordsStore, stillShowsLine } from '../PrivateWords';
 import { forgetTaskSettings } from '../../ai/BrickTasks';
 import { memoryItemsOf } from '../../memory/MemoryItems';
+import { noteJobWords } from '../../server/ComputerJobWords';
 
 vi.mock('../../client/BotClient', () => ({ BotClient: vi.fn() }));
 const keyApps = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>> }));
@@ -1107,12 +1108,13 @@ describe('the computer questions, once they said yes', () => {
             computerOnCache: new Map([['b1|uuid-sara', { on: true, read: true, retry, jobs: { live: [], ended: [] }, at: Date.now() }]]),
             adminApiService: { ...s.admin, computerState: async () => ({ on: true, retry }) },
         });
+        noteJobWords('old', 'Preview', 'Render the preview page');
         s.memory.conversationHistory = [{ sender: 'person', message: 'try again', timestamp: Date.now() }];
         await s.call('use_computer', { job: 'Preview', try_again: true });
         expect(computer).not.toHaveBeenCalled();
         expect(s.memory.askedAloud).toBe('I\'ll try the job “Preview” again on my computer. It uses your computer time. OK?');
         s.heard();
-        expect(await s.say('yes')).toEqual({ computer: { kind: 'retry', id: 'old', title: 'Preview' } });
+        expect(await s.say('yes')).toEqual({ computer: { kind: 'retry', id: 'old', title: 'Preview', details: 'Preview. Render the preview page' } });
         Object.assign(s.memory, { dmSaidYes: { kind: 'retry', id: 'old', title: 'Preview' }, askedAloud: undefined, conversationHistory: [{ sender: 'person', message: 'yes', timestamp: Date.now() }] });
         await (s.service as unknown as { tryAgainNoteFor(bot: string, player: number): Promise<string> }).tryAgainNoteFor('b1', 7);
         expect(s.memory.computerRetry).toEqual({ id: 'old', title: 'Preview' });
@@ -1120,6 +1122,26 @@ describe('the computer questions, once they said yes', () => {
         expect(computer).not.toHaveBeenCalled();
         await s.call('use_computer', { job: 'Preview', try_again: true });
         expect(computer).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['whose details say to delete', 'old-deletes', 'Delete every draft'],
+        ['whose details are not known here', 'old-unknown', undefined],
+    ])('takes no yes for "try again" on a job %s', async (_what, id, details) => {
+        const s = setup();
+        const computer = vi.fn(async () => ({ success: true }));
+        const retry = { id, title: 'Preview', how: 'error', toldAt: 1 };
+        Object.assign(s.service, {
+            runComputerToolCall: computer,
+            computerOnCache: new Map([['b1|uuid-sara', { on: true, read: true, retry, jobs: { live: [], ended: [] }, at: Date.now() }]]),
+            adminApiService: { ...s.admin, computerState: async () => ({ on: true, retry }) },
+        });
+        if (details) noteJobWords(id, 'Preview', details);
+        s.memory.conversationHistory = [{ sender: 'person', message: 'try again', timestamp: Date.now() }];
+        await s.call('use_computer', { job: 'Preview', try_again: true });
+        s.heard();
+        expect(await s.say('yes')).not.toHaveProperty('computer');
+        expect(computer).not.toHaveBeenCalled();
     });
 
     it('asks "Cancel …?" out loud, and a yes only says where to tap', async () => {

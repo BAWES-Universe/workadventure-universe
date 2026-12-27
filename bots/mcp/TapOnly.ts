@@ -17,6 +17,7 @@ import {
     knownPlain,
     namesAnOperation,
     namesMoney,
+    ordersIn,
     overwritesOrReachesOut,
     spendKind,
     spendsMoney,
@@ -53,14 +54,21 @@ const DELETING = set('DELETE DELETES REMOVE REMOVES TRASH PURGE WIPE ERASE DESTR
 /** Words that tell a computer job to pay, as people say them. Some say more than that ("in order"): a wrong hit costs one tap. */
 const JOB_PAYS = set(
     'PAY PAYS PAYING PAID PAYMENT PAYMENTS PREPAY REPAY BUY BUYS BUYING BOUGHT PURCHASE PURCHASES PURCHASING ORDER ORDERS ORDERING CHECKOUT ' +
-        'BOOK BOOKS BOOKING BOOKINGS RESERVE RESERVING RENT HIRE BID CHARGE CHARGES CHARGING SPEND SPENDING SUBSCRIBE SUBSCRIPTION UPGRADE ' +
-        'RENEW DONATE TIP TRANSFER DEPOSIT WIRE REFUND MONEY CARD CREDIT WALLET'
+        'REORDER REORDERS REORDERING PREORDER BOOK BOOKS BOOKING BOOKINGS RESERVE RESERVES RESERVING RESERVATION RESERVATIONS RENT HIRE BID ' +
+        'CHARGE CHARGES CHARGING SPEND SPENDING SUBSCRIBE SUBSCRIPTION UPGRADE RENEW DONATE DONATES DONATED DONATING DONATION DONATIONS ' +
+        'SETTLE SETTLES SETTLING TIP TRANSFER DEPOSIT WIRE REFUND MONEY CARD CREDIT WALLET'
 );
 const JOB_PAYS_PHRASE = / (?:TOP UP|CHECK OUT) /;
-const JOB_DELETES_PHRASE = / (?:GET RID|THROW(?: \S+)? (?:AWAY|OUT)|CLOSE(?: \S+)? ACCOUNT) /;
+/** An amount that is sent or given to someone ("send 50 KD"). */
+const UNIT = '(?:KD|KWD|USD|EUR|GBP|SAR|AED|QAR|BHD|OMR|EGP|INR|DOLLARS?|EUROS?|POUNDS?|DINARS?|RIYALS?|DIRHAMS?|FILS|BUCKS)';
+const JOB_SENDS_AMOUNT = new RegExp(` (?:SEND|SENDS|SENDING|GIVE|GIVES|GIVING|MOVE|PASS)(?: \\S+){0,3} (?:\\p{N}+ (?:\\p{N}+ )?${UNIT}|${UNIT} \\p{N}+|\\p{N}+${UNIT}) `, 'u');
+const ARABIC_SENDS_AMOUNT = / [وف]?(?:ارسل|رسل|ابعث|ابعت|دز|اعط|عط)\S*(?: \S+){0,3} (?:\p{N}+ )*(?:دينار|دنانير|دك|د ك|ريال|درهم|دولار|يورو|جنيه) /u;
+const JOB_DELETES_PHRASE = / (?:GET RID|THROW(?: \S+)? (?:AWAY|OUT)|CLEAN(?:S|ED|ING)?(?: \S+){0,3} (?:OUT|UP)|(?:CLOSE|CLOSES|CLOSING|SHUT DOWN)(?: \S+){0,4} ACCOUNTS?) /;
+const JOB_DELETES =
+    /^(?:DELETING|DELETED|DELETION|DELETIONS|REMOVING|REMOVED|REMOVAL|ERASES|ERASING|ERASED|ERASURE|WIPES|WIPING|WIPED|CLEARS|CLEARING|CLEARED|PURGES|PURGING|TRASHING|EMPTYING|DESTROYS|DESTROYING|DROPPING|UNINSTALL|UNINSTALLS|UNINSTALLING|DISCARD|DISCARDING|CANCEL|CANCELS|CANCELLING|CANCELING|CANCELLATION|UNSUBSCRIBE|UNSUBSCRIBING|DEACTIVATE|DEACTIVATING|TERMINATE|TERMINATING)$/;
 /** The same in Arabic, by stem: with what is joined in front ("and", "for the", "will") and behind ("it"). */
 const ARABIC_PAYS = /^[وف]?[لب]?(?:ال|ل)?[سح]?(?:[ايتن]?(?:دفع|شتر|شرا|شري|حجز|طلب|سدد|تبرع|جدد)|تحويل|[ايتن]?حول(?:ي|ه|ها|وا|لي|له)?$|فلوس|مبلغ)/;
-const ARABIC_DELETES = /^[وف]?[لب]?(?:ال|ل)?(?:[سح]?[ايتن]?(?:حذف|مسح|شيل|ازل|زيل|ازال|تخلص)|[سح]?(?:الغ|[ايتن]?لغ)(?:ي|ه|و|ا[ءئو]|$)|امح(?:ي|ه|ها)?$)/;
+const ARABIC_DELETES = /^[وف]?[لب]?(?:ال|ل)?(?:تنظيف|[سح]?[ايتن]?(?:حذف|مسح|شيل|ازل|زيل|ازال|تخلص|نظف|نضف)|[سح]?(?:الغ|[ايتن]?لغ)(?:ي|ه|و|ا[ءئو]|$)|امح(?:ي|ه|ها)?$)/;
 
 /**
  * Whether the words a job is given say to pay or to delete. A note wins over the job's own rules (it stops before it pays, and
@@ -73,18 +81,20 @@ export function jobWordsTap(words: unknown): 'pay' | 'delete' | null {
     const plain = words.normalize('NFKD').replace(/[\u0300-\u036f\u0640\u064b-\u065f]/g, '').replace(/\u0671/g, '\u0627');
     const tokens = plain.toUpperCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
     const said = ` ${tokens.join(' ')} `;
-    if (tokens.some((word) => JOB_PAYS.has(word) || ARABIC_PAYS.test(word)) || JOB_PAYS_PHRASE.test(said)) return 'pay';
+    if (tokens.some((word) => JOB_PAYS.has(word) || ARABIC_PAYS.test(word)) || [JOB_PAYS_PHRASE, JOB_SENDS_AMOUNT, ARABIC_SENDS_AMOUNT].some((phrase) => phrase.test(said))) return 'pay';
     // Calling something off can't be taken back either
-    const deletes = (word: string) => DELETING.has(word) || /^(?:DELETING|DELETED|REMOVING|DISCARD|CANCEL|CANCELS|CANCELLING|CANCELING|UNSUBSCRIBE|DEACTIVATE|TERMINATE)$/.test(word) || ARABIC_DELETES.test(word);
+    const deletes = (word: string) => DELETING.has(word) || JOB_DELETES.test(word) || ARABIC_DELETES.test(word);
     return tokens.some(deletes) || JOB_DELETES_PHRASE.test(said) ? 'delete' : null;
 }
 
 /**
  * The Brick's computer, asked about in a call. A spoken yes starts, retries and stops, as before. Tapped: a cancel of a job that
- * could have carried on (`loses`), and a job whose words say to pay or delete.
+ * could have carried on (`loses`), a job whose words say to pay or delete, and trying again a job whose first words are not
+ * known here (`details`): the code can't tell what it would do.
  */
 export function computerTapKind(then: ComputerYes): TapKind | null {
     if (then.kind === 'control') return then.loses ? 'confirm' : null;
+    if (then.kind === 'retry') return then.details === undefined || jobWordsTap(`${then.title}. ${then.details}`) ? 'start' : null;
     return jobWordsTap(then.title) ? 'start' : null;
 }
 
@@ -114,28 +124,93 @@ const MONEY_APPS = set('STRIPE PAYPAL SQUARE RAZORPAY ADYEN BREX RAMP WISE COINB
 
 const SEND_VERBS = set('SEND SENDS REPLY FORWARD POST PUBLISH SHARE SHARING INVITE COMMENT TWEET RETWEET REPOST REACT RSVP ANNOUNCE');
 const MAKE_VERBS = set('CREATE ADD NEW CREATION SCHEDULE INSERT QUICK UPLOAD');
-/** A change tells the guests of an event or a meeting. A change to anything else is not a send (knownPlain judges those). */
-const CHANGE_VERBS = set('UPDATE PATCH EDIT MOVE RESCHEDULE');
+/** A change tells the guests of an event or a meeting, or those who read a chat message. A change to anything else is not a send (knownPlain judges those). */
+const CHANGE_VERBS = set('UPDATE UPDATES PATCH EDIT EDITS MOVE RESCHEDULE');
 const GATHERINGS = set('EVENT EVENTS MEETING MEETINGS');
 /** What is sent, or made where others are told of it. Nothing that is money, or stands for it. */
 const SENT_THINGS = set(
     'EMAIL EMAILS MAIL MESSAGE MESSAGES MSG DM SMS TEXT CHAT REPLY THREAD POST TWEET COMMENT COMMENTS INVITE INVITES INVITATION INVITATIONS ' +
         'NOTIFICATION ANNOUNCEMENT DRAFT REACTION FILE FILES DOCUMENT DOC PHOTO IMAGE VIDEO AUDIO ATTACHMENT LINK LOCATION CONTACT STICKER POLL ' +
         'REPORT REMINDER EVENT EVENTS MEETING MEETINGS PAGE NOTE SHEET FOLDER ISSUE PULL REQUEST DISCUSSION GIST REVIEW CHANNEL USERS USER MEMBER ' +
-        'MEMBERS ASSIGNEES ATTENDEES PERMISSION'
+        'MEMBERS ASSIGNEES ATTENDEES PERMISSION CONTACTS BUTTONS'
 );
 /** Words that only say which one, or how. */
-const FILLERS = set('A AN THE TO IN ON OF WITH FOR FROM ALL MY AS AND OR BY DIRECT LINKED PARTICIPANT EPHEMERAL TEMPLATE MEDIA SCHEDULED PREFERENCE ID V2');
+const FILLERS = set('A AN THE TO IN ON OF WITH FOR FROM ALL MY AS AND OR BY DIRECT LINKED PARTICIPANT EPHEMERAL TEMPLATE MEDIA SCHEDULED PREFERENCE ID V2 INTERACTIVE');
+/** Apps where what is written is read by others at once: an edit or a status there is seen as a message is. */
+const CHATS = set('SLACK SLACKBOT DISCORD DISCORDBOT TELEGRAM WHATSAPP TEAMS MSTEAMS MICROSOFTTEAMS GOOGLECHAT');
+const WORK_ITEMS = set('TASK TASKS SUBTASK SUBTASKS ISSUE ISSUES TICKET TICKETS');
+const ASSIGNING = set('ASSIGN ASSIGNS REASSIGN UNASSIGN');
+const STATUS_WORDS = set('SET SETS UPDATE STATUS PRESENCE USER USERS PROFILE CUSTOM S');
+/** The inputs a status is set with. */
+const STATUS_INPUT = /^(status[a-z]*|presence|profile|user|userid)$/;
+
+/** Every input's name, lower case, letters and digits only, however deep. */
+function inputNames(value: unknown, found: Array<[string, unknown]> = [], depth = 0): Array<[string, unknown]> {
+    if (depth > 8 || !value || typeof value !== 'object') return found;
+    for (const [name, inner] of Object.entries(value)) {
+        if (!Array.isArray(value)) found.push([name.toLowerCase().replace(/[^a-z0-9]/g, ''), inner]);
+        inputNames(inner, found, depth + 1);
+    }
+    return found;
+}
+
+/** A ready-made App's name as a tool's name writes it, without it anywhere ("SLACK_…_SLACK_CHANNEL"), and the App itself. */
+function withoutAppAnywhere(name: string, app: string): { words: string[]; apps: string[] } {
+    let words = withoutApp(name, app);
+    const own = wordsOf(app);
+    const apps = own.length ? [own.join('')] : [];
+    // The maker's name in front of the App's says nothing ("MICROSOFT_TEAMS_SEND_MESSAGE")
+    if ((words[0] === 'MICROSOFT' || words[0] === 'GOOGLE') && APP_PREFIXES.has(words[1] ?? '')) words = words.slice(1);
+    const first = words[0] ?? '';
+    if (APP_PREFIXES.has(first)) {
+        apps.push(first);
+        words = words.slice(1);
+    }
+    // The name of more than one word, wherever it is written again
+    for (let at = words.length - own.length; own.length > 1 && at >= 0; at--) {
+        if (own.every((word, offset) => words[at + offset] === word)) words.splice(at, own.length);
+    }
+    return { words: words.filter((word) => !apps.includes(word)), apps };
+}
 
 /** Whether every word of the name is one of sending something: a word this doesn't know says it may be more than a send. */
-function plainSend(name: string, app: string): boolean {
-    let words = withoutApp(name, app);
-    const first = words[0] ?? '';
-    if (APP_PREFIXES.has(first)) words = words.slice(1).filter((word) => word !== first);
-    if (!words.every((word) => SEND_VERBS.has(word) || MAKE_VERBS.has(word) || CHANGE_VERBS.has(word) || SENT_THINGS.has(word) || FILLERS.has(word))) return false;
-    if (!words.some((word) => SENT_THINGS.has(word))) return false;
-    if (words.some((word) => SEND_VERBS.has(word) || MAKE_VERBS.has(word))) return true;
-    return words.some((word) => CHANGE_VERBS.has(word)) && words.some((word) => GATHERINGS.has(word));
+function plainSend(name: string, app: string, args: unknown): boolean {
+    const { words, apps } = withoutAppAnywhere(name, app);
+    const chat = apps.some((one) => CHATS.has(one));
+    const only = (...of: ReadonlyArray<ReadonlySet<string>>) => words.every((word) => of.some((list) => list.has(word)));
+    const has = (of: ReadonlySet<string>) => words.some((word) => of.has(word));
+    const inputs = inputNames(args);
+    // Giving a task or an issue to someone tells them
+    if (has(WORK_ITEMS) && only(ASSIGNING, MAKE_VERBS, CHANGE_VERBS, WORK_ITEMS, SENT_THINGS, FILLERS, set('ASSIGNEE'))) {
+        if (has(ASSIGNING) || inputs.some(([key]) => key.startsWith('assignee'))) return true;
+    }
+    // Their own status, which others in the chat see
+    if (chat && has(set('SET SETS UPDATE')) && only(STATUS_WORDS, FILLERS)) {
+        return has(set('STATUS PRESENCE')) || (inputs.some(([key]) => key.startsWith('status')) && inputs.every(([key]) => STATUS_INPUT.test(key)));
+    }
+    // One line of text that becomes an event, with whoever it names as guests
+    if (has(set('QUICK')) && has(set('ADD')) && only(set('QUICK ADD EVENT'), FILLERS)) return /CALENDAR/i.test(`${name} ${app}`);
+    const reaction = has(set('REACTION REACTIONS'));
+    if (!only(SEND_VERBS, MAKE_VERBS, CHANGE_VERBS, SENT_THINGS, FILLERS, set(reaction ? 'ITEM EMOJI' : ''))) return false;
+    if (!has(SENT_THINGS)) return false;
+    if (has(SEND_VERBS) || has(MAKE_VERBS)) return true;
+    return has(CHANGE_VERBS) && (has(GATHERINGS) || (chat && has(set('MESSAGE MESSAGES MSG'))));
+}
+
+/** Apps that keep records: a price or a total written in one is what is noted down, and no money moves. */
+const RECORD_APPS = set('AIRTABLE NOTION GOOGLESHEETS EXCEL MONDAY CLICKUP CODA SMARTSHEET HUBSPOT SALESFORCE PIPEDRIVE ZOHO');
+const RECORDS = set('RECORD RECORDS ROW ROWS PAGE PAGES DEAL DEALS LEAD LEADS CONTACT CONTACTS ENTRY ENTRIES');
+const KEEPING = set('CREATE ADD APPEND INSERT UPDATE UPSERT EDIT PATCH');
+/** The inputs that hold a record's own fields. */
+const RECORD_DATA = set('fields properties values cells record records rows');
+
+/** A record's inputs without the record's own fields, for the money checks: only for making or changing one in such an App. */
+function besideItsFields(name: string, args: unknown, title: string, app: string): unknown {
+    const words = [...wordsOf(name), ...wordsOf(title)];
+    const keeps = RECORD_APPS.has(wordsOf(app).join('')) || RECORD_APPS.has(wordsOf(name)[0] ?? '');
+    if (!keeps || !words.some((word) => KEEPING.has(word)) || !words.some((word) => RECORDS.has(word)) || spendKind(name, title) !== null) return args;
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
+    return Object.fromEntries(Object.entries(args).filter(([key]) => !RECORD_DATA.has(key.toLowerCase())));
 }
 
 /** The only words the name of a call that publishes a payment page may hold: others pay on it later, nothing is paid now. */
@@ -156,16 +231,21 @@ function oneCall(call: HeldCall): TapKind | null {
         return words.some((word) => word === 'CANCEL' || word === 'CANCELS') && !words.some((word) => DELETING.has(word)) ? 'confirm' : 'delete';
     }
     if (words.includes('FORGET')) return 'delete';
+    // A record's own fields are what is noted down, not money that moves
+    const spent = besideItsFields(name, args, title, app);
+    // An order to buy given inside the inputs ("submit" at a shop), whatever the call is named
+    const order = ordersIn(name, spent, app);
+    if (order === 'pay') return 'pay';
     // Reading is harmless, whatever it reads about ("list payments")
     if (!call.notReviewed && call.heading === 'looksUp' && knownLookUp(name, args, title)) return null;
     // Asking someone else for money, and publishing a page others pay on, are sending
     const asking = asksForMoney(name, args, title, app) || publishesPayPage(name, app);
-    if (!asking && (spendsMoney(name, args, title) || spendKind(name, title) !== null || namesMoney(args))) return 'pay';
-    if (call.notReviewed || overwritesOrReachesOut(name, args)) return 'confirm';
+    if (!asking && (spendsMoney(name, spent, title) || spendKind(name, title) !== null || namesMoney(spent))) return 'pay';
+    if (call.notReviewed || order || overwritesOrReachesOut(name, args)) return 'confirm';
     if (asking) return namesAnOperation(args) ? 'confirm' : null;
-    if (knownPlain(name, args, title)) return null;
+    if (knownPlain(name, spent, title)) return null;
     if (words.some((word) => MONEY_APPS.has(word))) return 'confirm';
-    return !namesAnOperation(args) && plainSend(name, app) ? null : 'confirm';
+    return !namesAnOperation(args) && plainSend(name, app, args) ? null : 'confirm';
 }
 
 const WORST_FIRST: readonly TapKind[] = ['pay', 'delete', 'start', 'confirm'];
@@ -179,6 +259,17 @@ export function tapKind(call: HeldCall): TapKind | null {
     }
     // A batch whose actions can't be read could hold anything
     return isBatchTool(call.name) ? 'confirm' : oneCall(call);
+}
+
+/**
+ * A step nobody is watching (a goal's, watch's or briefing's run) that would pay, delete, or use a tool its server flags as
+ * destructive: it asks on a card, whatever the setting says. A look-up that is known to be one is left alone.
+ */
+export function unwatchedTap(step: HeldCall): boolean {
+    if (step.destructive) return true;
+    if (step.heading === 'looksUp' && knownLookUp(step.name, step.args, step.title)) return false;
+    const kind = tapKind(step);
+    return kind === 'pay' || kind === 'delete';
 }
 
 /** The same for one of the Brick's own actions (OwnActionCard), from what its card holds. */

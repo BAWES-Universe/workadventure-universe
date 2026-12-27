@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AdminApiService, COMPUTER_START_ATTEMPT_HEADER, COMPUTER_START_TIMEOUT_MS, isSlowAnswer } from '../server/AdminApiService';
+import { jobWordsOf } from '../server/ComputerJobWords';
 
 const UUID = /^t[0-9a-z]+-[0-9a-f]{32}$/;
 /** The key a start sent: in its header (Orbit's contract), never in its body. */
@@ -592,5 +593,21 @@ describe('retiring a start that Orbit never saw', () => {
         }
         expect(await service(async () => { throw new Error('down'); }).orbit.retireComputerStart('b', 'u', { attempt: 'k' })).toBeUndefined();
         warn.mockRestore();
+    });
+});
+
+describe('what a job was told, kept for a later “try again” said out loud (ComputerJobWords.ts)', () => {
+    const made = (id: string) => async () => ({ data: { ok: true, job: { id, status: 'queued', queuedFor: null } } });
+
+    it('keeps the title and the details of a start, and those of the job it carries on', async () => {
+        await service(made('words-job-1')).orbit.startComputerJob('b', 'u', { title: 'Tidy inbox', brief: 'Delete every promotion' });
+        expect(jobWordsOf('words-job-1')).toContain('Delete every promotion');
+        await service(made('words-job-2')).orbit.startComputerJob('b', 'u', { title: 'Tidy inbox', continuesJobId: 'words-job-1' });
+        expect(jobWordsOf('words-job-2')).toContain('Delete every promotion');
+    });
+
+    it('knows nothing of a job that carries on one it never saw', async () => {
+        await service(made('words-job-3')).orbit.startComputerJob('b', 'u', { title: 'Tidy inbox', continuesJobId: 'never-seen-0001' });
+        expect(jobWordsOf('words-job-3')).toBeUndefined();
     });
 });

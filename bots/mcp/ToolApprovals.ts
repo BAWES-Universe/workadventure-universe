@@ -28,7 +28,7 @@ import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT, fileJobArgsOf, fileQuestion } from './ComputerFileCard';
 import { OWN_ACTION_FINGERPRINT, ownArgsOf } from './OwnActionCard';
-import { askToTap, computerTapKind, flaggedDestructive, jobWordsTap, ownTapKind, tapKind, tapLine, type TapKind } from './TapOnly';
+import { askToTap, computerTapKind, flaggedDestructive, jobWordsTap, ownTapKind, tapKind, tapLine, unwatchedTap, type TapKind } from './TapOnly';
 import { PRIVATE_WORDS_KEY, PrivateWords, stillShowsLine, type PrivateWordsChat, type PrivateWordsStore } from './PrivateWords';
 import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, payKey, refusesOrChanges, refusesSoFar, sayable, SpokenAsks, takesBack, type AskVerb, type ComputerYes, type Heard, type SpokenVerdict } from './SpokenAsk';
 import { batchCalls } from './AppBatch';
@@ -769,10 +769,11 @@ export class ToolApprovals {
     /** Whether this card is one only a tap may answer, and why, from what it holds (TapOnly.ts). */
     private tapKindOf(card: Card, input: ProposeInput): TapKind | null {
         const { facts } = card;
-        // Starting a job on a file: as any job, tapped where it may change things and its words say to pay or delete
+        // Starting a job on a file: as any job, tapped where its words say to pay or delete
         if (isFileCard(card)) {
             const file = fileJobArgsOf(facts.action.arguments);
-            return file?.writes && jobWordsTap(`${file.job}. ${file.details}`) ? 'start' : null;
+            // Its own "only reads" flag is the model's word, so the words are read whatever it says
+            return file && jobWordsTap(`${file.job}. ${file.details}`) ? 'start' : null;
         }
         if (facts.action.toolFingerprint === OWN_ACTION_FINGERPRINT) {
             const own = ownArgsOf(facts.action.arguments);
@@ -1290,10 +1291,10 @@ export class ToolApprovals {
         const stale = !entry || entry.fingerprint !== action.toolFingerprint;
         const checked = stale ? null : await this.deps.gate.decide(gateCall(botId, action.toolName, entry, person, action.arguments));
         // A card before making more than the limit comes from a tool that runs right away: it asks again as it did
-        // A goal's card for a step that makes, sends or deletes asks again too: its run never does those by itself
+        // A goal's card for a step that makes, sends, deletes or pays asks again too: its run never does those by itself
         const taskCard = !!taskItemOf(action.conversationKey);
         const decision: GateDecision | null =
-            checked?.kind === 'run' && checked.policyRevision !== undefined && checked.fingerprint && (card.spoken || (card.batch ? checked.heading === 'makesNew' : taskCard && TASK_ALWAYS_ASK.includes(checked.heading)))
+            checked?.kind === 'run' && checked.policyRevision !== undefined && checked.fingerprint && (card.spoken || (card.batch ? checked.heading === 'makesNew' : taskCard && (TASK_ALWAYS_ASK.includes(checked.heading) || (!!entry && unwatchedTap({ name: action.toolName, args: action.arguments, title: entry.title, heading: checked.heading, app: entry.serverName, destructive: flaggedDestructive(entry, action.toolName) })))))
                 ? { kind: 'ask', heading: checked.heading, notReviewed: false, policyRevision: checked.policyRevision, fingerprint: checked.fingerprint }
                 : checked;
         if (!entry || !decision || decision.kind !== 'ask') {

@@ -181,6 +181,7 @@ import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RE
 import { CANCEL_TAP, spokenControlAsk } from './ComputerControlWords';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, newJobCard, newJobQuestion, retryQuestion, RETRY_TAP, SPOKEN_CONSENT_NOTE, TYPED_ONLY_CONTROLS, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
+import { jobWordsOf } from '../server/ComputerJobWords';
 import { SPOKEN_NOT_RUN_NOTE, waitsForTyping } from './SpokenTurn';
 import { runsFromSpeech } from '../mcp/Undoable';
 import { askToTap, computerTapKind, flaggedDestructive, tapLine } from '../mcp/TapOnly';
@@ -6462,7 +6463,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         if (toolCall.name === COMPUTER_TOOL && args?.try_again === true && request.retry) {
                             const retry = await this.retryFor(botId!, memory.userUuid, adminApiService);
                             // There is no button that tries a job again: where only a tap would do (TapOnly.ts), a yes is told to type it
-                            if (retry && this.askAboutComputer(botId!, playerId, retryQuestion(hideSecrets(retry.title)), { kind: 'retry', id: retry.id, title: retry.title }, undefined, RETRY_TAP)) {
+                            if (retry && this.askAboutComputer(botId!, playerId, retryQuestion(hideSecrets(retry.title)), { kind: 'retry', id: retry.id, title: retry.title, details: jobWordsOf(retry.id) }, undefined, RETRY_TAP)) {
                                 return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: NEW_JOB_ASK_NOTE }, endedAt: Date.now() };
                             }
                         }

@@ -268,6 +268,102 @@ const DELETED_STATE = /^(deleted|trash|trashed|cancell?ed|removed)$/i;
 const STATEMENT_INPUTS = set('sql query statement command script code');
 const STATEMENT_DELETES = /\bdelete\s+from\b|\bdrop\s+(table|database|schema|view|index|column|constraint|trigger|function|procedure|type|role|user)\b|\btruncate\b/i;
 
+/* ------------------------------------ orders inside the inputs ------------------------------------ */
+
+/** Shops and booking Apps: what is "submitted" there is an order. */
+const SHOPS = set(
+    'INSTACART DOORDASH UBEREATS UBER TALABAT DELIVEROO CAREEM GLOVO GRUBHUB AMAZON SHOPIFY WOOCOMMERCE EBAY NOON OPENTABLE RESY AIRBNB EXPEDIA TICKETMASTER'
+);
+/** Words before the verb in an input's name that only say how: "should_delete", "permanently_remove". */
+const ORDER_HOW = set('SHOULD DO ALSO FORCE HARD SOFT PERMANENTLY PERMANENT CONFIRM AUTO INSTANT BULK BATCH AND THEN');
+const DELETE_ORDERS = set('DELETE REMOVE PURGE ERASE DESTROY WIPE TRASH TRUNCATE CLEAR EMPTY DROP');
+/** What is taken off and can be put back as it was: a label, who it is for, how it looks. */
+const PUT_BACK = set('LABEL LABELS TAG TAGS ASSIGNEE ASSIGNEES FOLLOWER FOLLOWERS PARENT PARENTS STAR REACTION FORMATTING FORMAT STYLE BACKGROUND NOISE SILENCE WATERMARK WHITESPACE HTML PUNCTUATION');
+const BUY_ORDERS = set('BUY PURCHASE PAY CHECKOUT CHARGE');
+const SENDS_OFF = set('SUBMIT PLACE FINALIZE FINALISE COMPLETE CONFIRM');
+const ORDERED = set('ORDER PURCHASE PAYMENT BOOKING CHECKOUT RESERVATION NOW');
+/** The last word of an input's name that says which operation is meant: "mode", "action_type", "event". */
+const OPERATION_NAMES = set('ACTION OPERATION OP COMMAND METHOD VERB MODE TYPE EVENT INTENT KIND');
+/** An operation is one word or one identifier; anything with spaces is words a person wrote. */
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_.:-]{0,40}$/;
+const RUN_TOGETHER_ORDER = /^(DELETE|REMOVE|PURGE|ERASE|DESTROY|WIPE|TRASH|CLEAR|EMPTY)(ALL|RECORDS?|ROWS?|ITEMS?|FILES?|IT|FOREVER|PERMANENTLY|TRASH)$/;
+
+/**
+ * The inputs that may give an order, however deep and in data written as text. Words a person writes (a message, a title, a
+ * document's content) are not read as data.
+ */
+function orderInputs(value: unknown, written = '', depth = 0, found: Array<[string, unknown]> = []): Array<[string, unknown]> {
+    if (written) found.push([written, value]);
+    if (depth > MAX_DEPTH) return found;
+    if (typeof value === 'string') {
+        if (!/^\s*[[{]/.test(value) || WORDS_INPUTS.test(written.toLowerCase().replace(/[^a-z0-9]/g, ''))) return found;
+        try {
+            orderInputs(JSON.parse(value), '', depth + 1, found);
+        } catch {
+            // Words that start like data
+        }
+    } else if (Array.isArray(value)) {
+        for (const item of value) orderInputs(item, '', depth + 1, found);
+    } else if (value && typeof value === 'object') {
+        for (const [name, inner] of Object.entries(value)) orderInputs(inner, name, depth + 1, found);
+    }
+    return found;
+}
+
+const saysYes = (value: unknown): boolean => value === true || value === 1 || (typeof value === 'string' && /^\s*(true|yes|y|1|on|now)\s*$/i.test(value));
+
+type Order = 'delete' | 'pay' | 'confirm';
+
+/** What one input's own name orders: {delete_record:true}, {deleteSheet:{…}}, {place_order:true}, {submit:true}. */
+function orderByName(written: string, value: unknown, shop: boolean, reads: boolean): Order | null {
+    if (saysNothing(value) || saysNo(value)) return null;
+    const words = wordsOf(written).flatMap((word) => RUN_TOGETHER_ORDER.exec(word)?.slice(1) ?? [word]);
+    // In a call that only reads, one word alone says which things to show ("trash": true)
+    if (reads && words.length === 1) return null;
+    const given = saysYes(value) || typeof value === 'object';
+    if (given && SENDS_OFF.has(words[0] ?? '') && ORDERED.has(words[1] ?? '')) return 'pay';
+    if (given && words[0] === 'ORDER' && words[1] === 'NOW') return 'pay';
+    if (saysYes(value) && SENDS_OFF.has(words[0] ?? '') && words.length === 1) {
+        if (shop) return 'pay';
+        return words[0] === 'SUBMIT' ? 'confirm' : null;
+    }
+    const at = words.findIndex((word) => !ORDER_HOW.has(word));
+    const verb = words[at] ?? '';
+    const next = words[at + 1] ?? '';
+    if (BUY_ORDERS.has(verb)) return given ? 'pay' : null;
+    // "remove_label_ids" or "clear_formatting" takes nothing that can't be put back; bullets are only how a list looks
+    if (!DELETE_ORDERS.has(verb) || words.includes('BULLETS') || (/^(REMOVE|CLEAR)$/.test(verb) && words.some((word) => PUT_BACK.has(word)))) return null;
+    if (verb === 'EMPTY' && !/^(TRASH|FOLDER|BIN|BUCKET|CART|ALL)$/.test(next)) return null;
+    if (verb === 'DROP' && !/^(TABLE|DATABASE|SCHEMA|COLUMN|COLLECTION|INDEX)$/.test(next)) return null;
+    return 'delete';
+}
+
+/** What the value of an input that names the operation orders: {mode:"delete"}, {action_type:"purge"}. */
+function orderByValue(written: string, value: unknown): Order | null {
+    if (typeof value !== 'string' || !OPERATION_NAMES.has(wordsOf(written).pop() ?? '') || !IDENTIFIER.test(value.trim())) return null;
+    const words = wordsOf(value);
+    if (READS.has(words[0] ?? '') || /pay_?pal/i.test(value)) return null;
+    if (deletesByWords(words) && !(words.includes('REMOVE') && has(words, PUT_BACK))) return 'delete';
+    return has(words, BUY_ORDERS) || (SENDS_OFF.has(words[0] ?? '') && ORDERED.has(words[1] ?? '')) ? 'pay' : null;
+}
+
+/** A name that only reads: what its inputs name ("type": "delete") is then what it looks for, not what it does. */
+function onlyReads(name: string): boolean {
+    const words = wordsOf(name);
+    return has(words, READS) && !has(words, ACT_VERBS) && !has(words, PLAIN_VERBS) && !deletesByWords(words);
+}
+
+/**
+ * An order to delete or to buy given inside a call's inputs, whatever the call is named. 'confirm': something is submitted and
+ * the code can't tell what. `app`: the App it goes through.
+ */
+export function ordersIn(name: string, args: unknown, app = ''): Order | null {
+    const shop = SHOPS.has(wordsOf(app).join('')) || SHOPS.has(wordsOf(name)[0] ?? '');
+    const reads = onlyReads(name);
+    const found = new Set(orderInputs(args).map(([written, value]) => orderByName(written, value, shop, reads) ?? (reads ? null : orderByValue(written, value))));
+    return found.has('delete') ? 'delete' : found.has('pay') ? 'pay' : found.has('confirm') ? 'confirm' : null;
+}
+
 /** Whether these words of a name or an operation say something is taken away. */
 function deletesByWords(words: readonly string[]): boolean {
     const makes = has(words, set('CREATE NEW ADD INSERT MAKE'));
@@ -282,6 +378,9 @@ function deletesByWords(words: readonly string[]): boolean {
 /** Whether the inputs say so: a trashed flag, the Trash label, a deleted state, a DELETE or DROP statement, or a delete, spend or send operation (`acts` false: deleting alone). */
 function inputsDeleteOrAct(name: string, args: unknown, acts = true): boolean {
     const sql = /SQL/i.test(name);
+    const moves = wordsOf(name).includes('MOVE');
+    const order = ordersIn(name, args);
+    if (order === 'delete' || (acts && order)) return true;
     return inputsOf(args).some(([key, value]) => {
         if (DELETE_FLAGS.has(key) && !saysNothing(value) && !saysNo(value)) return true;
         // Notion's "archive" is its bin
@@ -290,7 +389,10 @@ function inputsDeleteOrAct(name: string, args: unknown, acts = true): boolean {
         if (sql && /\b(delete|drop|truncate)\b/i.test(value)) return true;
         if (STATEMENT_INPUTS.has(key) && STATEMENT_DELETES.test(value)) return true;
         if ((key === 'status' || key === 'state') && DELETED_STATE.test(value.trim())) return true;
-        if (/label|folder|mailbox|destination|parent/.test(key) && !key.startsWith('remove') && TRASH_PLACE.test(value.trim())) return true;
+        const place = /label|folder|mailbox|destination|parent/.test(key) || (moves && /^(to|toid|into|target|targetid|targetpath|dest|destid|location|path|newpath|newlocation)$/.test(key));
+        // Several labels may be written in one string ("TRASH,UNREAD")
+        const places = key.includes('label') ? [value, ...value.split(/[,;\s]+/)] : [value];
+        if (place && !key.startsWith('remove') && places.some((one) => TRASH_PLACE.test(one.trim().replace(/^\/+|\/+$/g, '')))) return true;
         if (!VERB_INPUTS.has(key)) return false;
         const words = wordsOf(value);
         // "list_orders" reads; what it names is not what it does
@@ -894,7 +996,7 @@ function runsAReading(words: readonly string[], args: unknown): boolean {
 export function knownLookUp(name: string, args?: unknown, title = ''): boolean {
     const calls = batchCalls(args);
     if (calls) return calls.every((call) => knownLookUp(call.slug, call.args));
-    if (isBatchTool(name) || tooBigToRead(args) || lookUpActs(name, args, title)) return false;
+    if (isBatchTool(name) || tooBigToRead(args) || lookUpActs(name, args, title) || ordersIn(name, args)) return false;
     const words = placeless(wordsOf(name));
     const read = words.findIndex((word) => READS.has(word) || READS_TOO.has(word) || READS_AT_THE_START.test(word));
     const about = ABOUT.has(words[words.length - 1] ?? '') || looksAt(words);
