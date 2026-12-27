@@ -75,6 +75,8 @@ type Persisted = {
 class MapsManager {
     private loadedMaps: Map<string, GameMap>;
     private loadedMapsCommandsQueue: Map<string, EditMapCommandMessage[]>;
+    // The last command already in the file another writer built on, for a map merged with theirs.
+    private readonly builtOn = new Map<string, string>();
     // Loading may migrate the file. Remember both versions without keeping another copy of every map.
     private readonly persisted = new WeakMap<GameMap, Persisted>();
     private readonly checkedAt = new WeakMap<GameMap, number>();
@@ -286,10 +288,15 @@ class MapsManager {
             ...(source.earlier ?? []),
             ...(source.pending && source.attempted ? [source.attempted] : []),
         ];
-        const base = unconfirmed.reduce(
-            (known, attempt) => baseAfterWrite(known, JSON.parse(attempt) as WAMFileFormat, written),
-            JSON.parse(source.base) as WAMFileFormat
-        );
+        const durable = JSON.parse(source.base) as WAMFileFormat;
+        let seen = durable.lastCommandId;
+        const base = unconfirmed.reduce((known, attempt) => {
+            const sent = JSON.parse(attempt) as WAMFileFormat;
+            const next = baseAfterWrite(known, sent, written);
+            // Their file shows something of that write, so they had it in front of them.
+            if (!isDeepStrictEqual(next, known)) seen = sent.lastCommandId;
+            return next;
+        }, durable);
         const { merged, clashed, superseded } = mergeWam(base, ours, written);
         if (clashed) await this.keepCopy(key, "replaced", stored);
         // The old container writes without conditions, so its older file can look like deletions.
@@ -300,6 +307,7 @@ class MapsManager {
         this.persisted.set(next, { file: fingerprint(stored), loaded: fingerprint(theirs), base: theirs, version });
         this.checkedAt.set(next, Date.now());
         this.loadedMaps.set(key, next);
+        if (seen !== undefined) this.builtOn.set(key, seen);
         const message = "Map file changed by another writer. Merged it into the editor copy.";
         console.warn(`[${new Date().toISOString()}] ${message}`, key, { clashed });
         Sentry.captureMessage(message, { level: "warning", extra: { key, clashed } });
@@ -531,8 +539,8 @@ class MapsManager {
                 try {
                     await this.saveMapNow(key, true);
                 } catch (error) {
-                    // No retry can save it there: keep the edits beside the file.
-                    if (!(error instanceof UnsafeUpdateError)) throw error;
+                    // No retry can save it there, or the file is gone: keep the edits beside it.
+                    if (!(error instanceof UnsafeUpdateError || error instanceof FileNotFoundError)) throw error;
                     console.error(`Failed to flush ${key} on shutdown.`, error);
                     Sentry.captureException(error);
                     await this.keepUnsaved(key);
@@ -557,8 +565,10 @@ class MapsManager {
             if (commandIndex === -1) {
                 // Most of the time, the last command id of the map will not be part of the queue
                 // This is always true unless the last change was done less that 30 seconds ago.
-                // In this case, let's apply the whole queue.
-                return queue;
+                // In this case, let's apply the whole queue. After a merge with another writer's file, their
+                // readers must not have what that file was built on applied again: it would undo what they did.
+                const theirs = this.builtOn.get(mapKey);
+                return queue.slice(queue.findIndex((command) => command.id === theirs) + 1);
             }
             return queue.slice(commandIndex + 1);
         }
@@ -654,6 +664,7 @@ class MapsManager {
         console.info(`[${new Date().toISOString()}] UPLOAD/DELETE DETECTED. CLEAR CACHE FOR: ${key}`);
         this.loadedMaps.delete(key);
         this.loadedMapsCommandsQueue.delete(key);
+        this.builtOn.delete(key);
         this.clearSaveMapInterval(key);
     }
 

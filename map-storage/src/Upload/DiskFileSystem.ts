@@ -153,7 +153,7 @@ export class DiskFileSystem implements FileSystemInterface {
                 .catch((cleanupError) => console.error("Failed to clean up", temporary, cleanupError));
             const code = (error as NodeJS.ErrnoException).code;
             // A full disk met while writing the temporary file is thrown, never written in place.
-            if (!found || !["EACCES", "EPERM", "EBUSY"].includes(code ?? "")) throw error;
+            if (!found || !["EACCES", "EPERM", "EBUSY", "EROFS"].includes(code ?? "")) throw error;
             await write(target, "w");
         }
     }

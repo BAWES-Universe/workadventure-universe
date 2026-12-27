@@ -203,6 +203,35 @@ describe("a map file written by another writer", () => {
         expect([...copies.keys()]).toEqual([expect.stringMatching(/\.unsaved-[0-9a-f]{64}\.bak$/)]);
     });
 
+    it("ends the shutdown save, keeping a copy, when a room with an unconfirmed write is gone", async () => {
+        await place("first");
+        mapsManager.markPendingPatch(key, "unconfirmed");
+        stored = undefined;
+
+        await mapsManager.flushLoadedMaps();
+
+        expect(stored).toBeUndefined();
+        expect([...copies.keys()]).toEqual([expect.stringMatching(/\.unsaved-[0-9a-f]{64}\.bak$/)]);
+    });
+
+    it("does not send readers of the other writer's file what that file was built on", async () => {
+        const sent = async (id: string, x = 10) => {
+            await place(id, x);
+            mapsManager.addCommandToQueue(key, { id: "place-" + id, editMapMessage: undefined });
+        };
+        const after = (id: string) => mapsManager.getCommandsNewerThan(key, id).map((command) => command.id);
+        await sent("first");
+        await mapsManager.saveMapNow(key, true);
+        // They moved what we had saved: sending it again would put it back.
+        otherWriter({ ...(JSON.parse(stored ?? "{}") as object), entities: { first: chair(99) } });
+        await sent("later");
+        await mapsManager.flushLoadedMaps();
+
+        expect(saved().entities).toEqual({ first: chair(99), later: chair(10) });
+        expect(after("their-command")).toEqual(["place-later"]);
+        expect(after("place-first")).toEqual(["place-later"]);
+    });
+
     it("shows another writer's save to readers of a map that was not edited", async () => {
         await mapsManager.getOrLoadGameMap(key);
         otherWriter({ entities: { peer: chair(1) } });

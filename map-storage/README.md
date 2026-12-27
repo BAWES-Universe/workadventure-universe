@@ -127,6 +127,9 @@ The credentials must be able to write, read and delete any object in the map fol
 object, and taken to hold for every key. Without `s3:ListBucket` a missing file answers 403, which cannot be told from a
 refused one: map-storage then reports the refusal, and the game server keeps the areas of such a room closed.
 
+The store must honour `If-Match` and `If-None-Match`. One that only refuses a second create still takes new rooms, but
+refuses every change to a room that exists: without `If-Match` an older copy could silently be written over a newer one.
+
 ## Recovery copies
 
 When map-storage cannot save an edit over a room's file without losing something, it keeps a copy beside the file, named

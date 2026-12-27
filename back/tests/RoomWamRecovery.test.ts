@@ -763,7 +763,8 @@ describe("GameRoom after a map-storage restart", () => {
             >[0]);
 
         const replaced: WAMFileFormat = { ...wam, settings: { megaphone: { enabled: true, title: "peer" } } };
-        read.mockResolvedValue(replaced);
+        // A copy for each read, as from a real fetch: the room writes a settings edit into the one it holds.
+        read.mockImplementation(() => Promise.resolve(structuredClone(replaced)));
         notice();
         await vi.waitFor(() => expect(room.wamSettings).toEqual(replaced.settings));
 
@@ -795,7 +796,8 @@ describe("GameRoom after a map-storage restart", () => {
         );
         room.forwardEditMapCommandMessage(user, { id: "mine", editMapMessage: undefined });
         await vi.waitFor(() => expect(room.wamSettings?.megaphone?.title).toBe("mine"));
-        answer(replaced);
+        expect(replaced.settings?.megaphone?.title).toBe("peer");
+        answer(structuredClone(replaced));
         await new Promise<void>((resolve) => {
             setImmediate(resolve);
         });

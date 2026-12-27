@@ -10,20 +10,23 @@ import archiver from "archiver";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ListObjectsV2Command, S3, S3ServiceException } from "@aws-sdk/client-s3";
 
-const { getOrLoadGameMap, getGameMap, getUnsavedWam, clearAfterUpload, refresh } = vi.hoisted(() => {
-    process.env.API_URL = "localhost:50051";
-    process.env.PUSHER_URL = "http://localhost";
-    process.env.MAP_STORAGE_API_TOKEN = "test";
-    process.env.AUTHENTICATION_TOKEN = "test";
-    process.env.USE_DOMAIN_NAME_IN_PATH = "false";
-    return {
-        getOrLoadGameMap: vi.fn(),
-        getGameMap: vi.fn(),
-        getUnsavedWam: vi.fn(),
-        clearAfterUpload: vi.fn(),
-        refresh: vi.fn().mockResolvedValue(undefined),
-    };
-});
+const { getOrLoadGameMap, getGameMap, getUnsavedWam, clearAfterUpload, refresh, keepUnsaved, markPendingPatch } =
+    vi.hoisted(() => {
+        process.env.API_URL = "localhost:50051";
+        process.env.PUSHER_URL = "http://localhost";
+        process.env.MAP_STORAGE_API_TOKEN = "test";
+        process.env.AUTHENTICATION_TOKEN = "test";
+        process.env.USE_DOMAIN_NAME_IN_PATH = "false";
+        return {
+            getOrLoadGameMap: vi.fn(),
+            getGameMap: vi.fn(),
+            getUnsavedWam: vi.fn(),
+            clearAfterUpload: vi.fn(),
+            refresh: vi.fn().mockResolvedValue(undefined),
+            keepUnsaved: vi.fn(),
+            markPendingPatch: vi.fn(),
+        };
+    });
 vi.mock("../../Services/Authentication", () => ({
     passportAuthenticator: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
@@ -36,10 +39,10 @@ vi.mock("../../MapsManager", () => ({
         clearAfterUpload,
         getLoadedMaps: () => [],
         hasResidentMap: (key: string) => Promise.resolve(Boolean(getGameMap(key))),
-        markPendingPatch: vi.fn(),
+        markPendingPatch,
         reconcilePendingPatch: vi.fn(),
         distrustFile: vi.fn(),
-        keepUnsaved: vi.fn(),
+        keepUnsaved,
     },
 }));
 vi.mock("../../fileSystem", () => ({ fileSystem: {} }));
@@ -223,17 +226,22 @@ describe("WAM writes", () => {
             body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "./new.tmj" }]),
         });
         expect(response.status).toBe(200);
-        // Once before the write, and again for the update that failed.
-        expect(noteUnrepaired).toHaveBeenCalledTimes(2);
+        // Before the write, once it is written, and again for the update that failed.
+        expect(noteUnrepaired).toHaveBeenCalledTimes(3);
         expect(noteUnrepaired).toHaveBeenLastCalledWith(expect.any(String), `/${key}`);
     });
 
-    it("marks the map list before it writes a map switch", async () => {
+    it("marks the map list before it writes a map switch, and again once it is written", async () => {
         await disk.writeStringAsFile(key, JSON.stringify(blank));
         let before: string | undefined;
-        noteUnrepaired.mockImplementationOnce(async () => {
-            before = await disk.readFileAsString(key);
-        });
+        let after: string | undefined;
+        noteUnrepaired
+            .mockImplementationOnce(async () => {
+                before = await disk.readFileAsString(key);
+            })
+            .mockImplementationOnce(async () => {
+                after = await disk.readFileAsString(key);
+            });
         const response = await fetch(url, {
             method: "PATCH",
             headers: { "Content-Type": "application/json-patch+json" },
@@ -241,6 +249,8 @@ describe("WAM writes", () => {
         });
         expect(response.status).toBe(200);
         expect(before).toBe(JSON.stringify(blank));
+        // A reader of the list can have cleared the first mark while the file was still the old one.
+        expect(after).toContain("./new.tmj");
     });
 
     it("saves any other PATCH even when the map list cannot take it, and notes it", async () => {
@@ -340,6 +350,41 @@ describe("WAM writes", () => {
         } finally {
             quiet.mockRestore();
         }
+    });
+
+    const refusal = () => Object.assign(new Error("PreconditionFailed"), { $metadata: { httpStatusCode: 412 } });
+    const replacing = JSON.stringify({ ...blank, mapUrl: "./new.tmj" });
+
+    it("removes nothing when the store refuses a room the ZIP replaces", async () => {
+        await disk.writeStringAsFile(key, JSON.stringify(blank));
+        await disk.writeStringAsFile("rooms/a/old.tmj", "old map");
+        vi.spyOn(disk, "writeStringAsFile").mockRejectedValueOnce(refusal());
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+        expect((await upload("map.wam", replacing)).status).toBe(500);
+        quiet.mockRestore();
+
+        expect(await disk.readFileAsString("rooms/a/old.tmj")).toBe("old map");
+        expect(await disk.readFileAsString(key)).toBe(JSON.stringify(blank));
+    });
+
+    it.each(["another room is refused", "the removal fails"])("puts a replaced room back when %s", async (why) => {
+        const other = "rooms/a/two.wam";
+        await disk.writeStringAsFile(key, JSON.stringify(blank));
+        await disk.writeStringAsFile(other, JSON.stringify(blank));
+        if (why === "the removal fails") {
+            vi.spyOn(disk, "deleteFilesExceptWAM").mockRejectedValueOnce(new Error("store away"));
+        } else {
+            const write = disk.writeStringAsFile.bind(disk);
+            vi.spyOn(disk, "writeStringAsFile").mockImplementationOnce(write).mockRejectedValueOnce(refusal());
+        }
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+        expect((await upload("map.wam", replacing, ["two.wam", replacing])).status).toBe(500);
+        quiet.mockRestore();
+
+        expect(await disk.readFileAsString(key)).toBe(JSON.stringify(blank));
+        expect(await disk.readFileAsString(other)).toBe(JSON.stringify(blank));
     });
 
     it("lets no edit of a replaced room come between the removal and the write", async () => {
@@ -510,11 +555,17 @@ describe("WAM writes", () => {
     it.each(["map.wam", "map.tmj"])("leaves a room deleted during a ZIP upload deleted (%s)", async (name) => {
         await disk.writeStringAsFile(key, JSON.stringify(blank));
         const valid = vi.spyOn(MapValidator.prototype, "validateStringMap").mockResolvedValue({ ok: true } as never);
-        const clear = disk.deleteFilesExceptWAM.bind(disk);
-        vi.spyOn(disk, "deleteFilesExceptWAM").mockImplementationOnce(async (...args) => {
-            await clear(...args);
-            await rm(path.join(directory, key));
-        });
+        const remove = () => rm(path.join(directory, key));
+        if (name.endsWith(".wam")) {
+            // Deleted between the look at the folder and the room's write.
+            keepUnsaved.mockImplementationOnce(remove);
+        } else {
+            const clear = disk.deleteFilesExceptWAM.bind(disk);
+            vi.spyOn(disk, "deleteFilesExceptWAM").mockImplementationOnce(async (...args) => {
+                await clear(...args);
+                await remove();
+            });
+        }
 
         const content = name.endsWith(".wam") ? JSON.stringify(blank) : JSON.stringify({ layers: [], tilesets: [] });
         const response = await upload(name, content);
@@ -551,6 +602,41 @@ describe("WAM writes", () => {
             }
         }
     );
+
+    it("lets go of a room another map-storage removed, when its switch of map is refused", async () => {
+        await disk.writeStringAsFile(key, JSON.stringify(blank));
+        getGameMap.mockReturnValue({ getWam: () => blank });
+        vi.spyOn(disk, "writeStringAsFile").mockImplementationOnce(async () => {
+            await rm(path.join(directory, key));
+            throw Object.assign(new Error("PreconditionFailed"), { $metadata: { httpStatusCode: 412 } });
+        });
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+        const response = await fetch(url, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json-patch+json" },
+            body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "./other.tmj" }]),
+        });
+        quiet.mockRestore();
+
+        expect(response.status).toBe(500);
+        expect(keepUnsaved).toHaveBeenCalledWith(key);
+        expect(clearAfterUpload).toHaveBeenCalledWith(key);
+        expect(markPendingPatch).not.toHaveBeenCalled();
+    });
+
+    it("makes the room again from an uploaded map when the copy in memory is of a removed one", async () => {
+        const valid = vi.spyOn(MapValidator.prototype, "validateStringMap").mockResolvedValue({ ok: true } as never);
+        getGameMap.mockReturnValue({ getWam: () => blank });
+
+        expect((await upload("map.tmj", JSON.stringify({ layers: [], tilesets: [] }))).status).toBe(200);
+        valid.mockRestore();
+
+        expect(await disk.exist(key)).toBe(true);
+        expect(keepUnsaved).toHaveBeenCalledWith(key);
+        expect(clearAfterUpload).toHaveBeenCalledWith(key);
+        expect(refresh).toHaveBeenCalled();
+    });
 
     it("refuses to replace a loaded map even if its file is currently absent", async () => {
         getGameMap.mockReturnValueOnce({ getWam: () => blank });

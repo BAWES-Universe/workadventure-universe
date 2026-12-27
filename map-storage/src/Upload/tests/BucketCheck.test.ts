@@ -496,6 +496,31 @@ describe("the startup bucket check", () => {
         expect(puts).toHaveLength(before + 1);
     });
 
+    it("writes nothing to prove a file missing from a folder with a file it can read", async () => {
+        const files = await bucket("403 if missing");
+        await files.checkBucket();
+        objects.set("rooms/a/map.tmj", '"current"');
+        const before = puts.length;
+        await expect(served(files, "rooms/a/map.wam")).resolves.toEqual([]);
+        expect(puts).toHaveLength(before);
+    });
+
+    it("stops writing proofs for the public once a minute's share is used", async () => {
+        const files = await bucket("403 if missing");
+        await files.checkBucket();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const before = puts.length;
+        const answers: unknown[] = [];
+        for (let room = 0; room < 32; room++) {
+            // eslint-disable-next-line no-await-in-loop
+            answers.push((await served(files, `rooms/${room}/map.wam`))[0]);
+        }
+        expect(puts).toHaveLength(before + 30);
+        // Past the share, the refusal stands: it is not called missing.
+        const statuses = answers.slice(30).map((answer) => (answer as S3ServiceException).$metadata.httpStatusCode);
+        expect(statuses).toEqual([403, 403]);
+    });
+
     it.each([
         ["403 if missing", [["X-Absence-Inferred", "1"]]],
         ["none", []],

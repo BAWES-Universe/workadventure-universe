@@ -125,6 +125,9 @@ export class SocketManager {
     private resolvedRooms = new Map<string, GameRoom>();
     // List of rooms (or rooms in process of loading).
     private roomsPromises = new Map<string, PromiseLike<GameRoom>>();
+    // Who is still on their way into a room. They are not in it yet, but it must not be let go under them.
+    private arriving = new Map<GameRoom, number>();
+    private released = new WeakSet<GameRoom>();
 
     private spaces = new Map<string, Space>();
 
@@ -409,16 +412,33 @@ export class SocketManager {
         return roomPromise;
     }
 
+    /** Finds the room and brings someone into it, without it emptying and being dropped on the way. */
+    private async enterRoom<T>(
+        roomId: string,
+        enter: (room: GameRoom) => T | Promise<T>
+    ): Promise<{ room: GameRoom; result: T }> {
+        const room = await this.getOrCreateRoom(roomId);
+        // It may have been let go between being found and this line running.
+        if (this.released.has(room)) return this.enterRoom(roomId, enter);
+        this.arriving.set(room, (this.arriving.get(room) ?? 0) + 1);
+        try {
+            return { room, result: await enter(room) };
+        } finally {
+            const others = (this.arriving.get(room) ?? 1) - 1;
+            if (others > 0) this.arriving.set(room, others);
+            else this.arriving.delete(room);
+            this.cleanupRoomIfEmpty(room);
+        }
+    }
+
     private async joinRoom(
         socket: UserSocket,
         joinRoomMessage: JoinRoomMessage
     ): Promise<{ room: GameRoom; user: User }> {
         const roomId = joinRoomMessage.roomId;
 
-        const room = await socketManager.getOrCreateRoom(roomId);
-
         //join world
-        const user = await room.join(socket, joinRoomMessage);
+        const { room, result: user } = await this.enterRoom(roomId, (room) => room.join(socket, joinRoomMessage));
 
         clientEventsEmitter.clientJoinSubject.next({ clientUUid: user.uuid, roomId: roomId });
 
@@ -1056,12 +1076,7 @@ export class SocketManager {
     }
 
     async addRoomListener(call: RoomSocket, roomId: string) {
-        const room = await this.getOrCreateRoom(roomId);
-        if (!room) {
-            throw new Error("In addRoomListener, could not find room with id '" + roomId + "'");
-        }
-
-        room.addRoomListener(call);
+        await this.enterRoom(roomId, (room) => room.addRoomListener(call));
 
         /*const batchMessage = new BatchToPusherRoomMessage();
 
@@ -1078,12 +1093,7 @@ export class SocketManager {
     }
 
     async addVariableListener(call: VariableSocket) {
-        const room = await this.getOrCreateRoom(call.request.room);
-        if (!room) {
-            throw new Error("In addVariableListener, could not find room with id '" + call.request.room + "'");
-        }
-
-        room.addVariableListener(call);
+        await this.enterRoom(call.request.room, (room) => room.addVariableListener(call));
     }
 
     async removeVariableListener(call: VariableSocket) {
@@ -1098,9 +1108,7 @@ export class SocketManager {
     }
 
     public async handleJoinAdminRoom(admin: Admin, roomId: string): Promise<GameRoom> {
-        const room = await socketManager.getOrCreateRoom(roomId);
-
-        room.adminJoin(admin);
+        const { room } = await this.enterRoom(roomId, (room) => room.adminJoin(admin));
 
         return room;
     }
@@ -1111,14 +1119,13 @@ export class SocketManager {
     }
 
     private cleanupRoomIfEmpty(room: GameRoom): void {
-        if (room.isEmpty()) {
-            this.roomsPromises.delete(room.roomUrl);
-            const deleted = this.resolvedRooms.delete(room.roomUrl);
-            if (deleted) {
-                gaugeManager.decNbRoomGauge();
-            }
-            debug('Room is empty. Deleting room "%s"', room.roomUrl);
-        }
+        // A room already dropped must not take a newer one at the same address with it.
+        if (this.resolvedRooms.get(room.roomUrl) !== room || this.arriving.has(room) || !room.isEmpty()) return;
+        this.roomsPromises.delete(room.roomUrl);
+        this.resolvedRooms.delete(room.roomUrl);
+        this.released.add(room);
+        gaugeManager.decNbRoomGauge();
+        debug('Room is empty. Deleting room "%s"', room.roomUrl);
     }
 
     public async sendAdminMessage(roomId: string, recipientUuid: string, message: string, type: string): Promise<void> {
@@ -1578,12 +1585,7 @@ export class SocketManager {
     }
 
     async addEventListener(call: EventSocket) {
-        const room = await this.getOrCreateRoom(call.request.room);
-        if (!room) {
-            throw new Error("In addEventListener, could not find room with id '" + call.request.room + "'");
-        }
-
-        room.addEventListener(call);
+        await this.enterRoom(call.request.room, (room) => room.addEventListener(call));
     }
 
     async removeEventListener(call: EventSocket) {

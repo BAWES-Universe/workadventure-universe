@@ -32,7 +32,7 @@ import { overlayWam } from "../Services/WamMerge";
 import { _axios } from "../Services/axiosInstance";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
-import { isWriteConflict } from "./WriteConflict";
+import { isRefusedOutright, isWriteConflict } from "./WriteConflict";
 import { isRecoveryCopy, recoveryCopyNamedByContent } from "./RecoveryCopy";
 
 const limit = pLimit(10);
@@ -275,23 +275,7 @@ export class UploadController {
                         }
                     };
 
-                    // Delete all files in the given filesystem (disk or s3) with the exception of some .wam files
-                    try {
-                        await this.removeDirectory(
-                            virtualDirectory,
-                            storageDomain(req),
-                            filesPathsFromZip,
-                            findNewWams
-                        );
-                    } catch (error) {
-                        await releaseHeld();
-                        throw error;
-                    }
-
-                    const promises: Promise<void>[] = [];
                     const wamToPurge: string[] = [];
-                    const copiesLeftUnchanged: string[] = [];
-                    const copiesRenamed: string[] = [];
                     // The rooms written here are listed all together at the end: until then a stopping process
                     // notes them in the list.
                     let listed = () => {};
@@ -304,92 +288,137 @@ export class UploadController {
                             path.join(directory, entryPath),
                             () => untilListed
                         );
-                    // Iterate over the entries in the ZIP archive
-                    try {
+                    const urlOf = (entryPath: string) => `${req.protocol}://${req.hostname}${directory}/${entryPath}`;
+                    const suppliedWam = (entryPath: string) => {
+                        const content = wamContents.get(entryPath);
+                        if (content === undefined) throw new Error(`Validated WAM missing: ${entryPath}`);
+                        return content;
+                    };
+
+                    // Rooms that exist are replaced first, while the files they name are all still there: a store that
+                    // refuses one, because another map-storage changed the room meanwhile, leaves the folder as it was.
+                    const replacedRooms: { key: string; wamUrl: string; previous: string; content: string }[] = [];
+                    const replaceRooms = async () => {
                         for (const zipEntry of zipEntries) {
                             const key = mapPath(path.join(directory, zipEntry.path), req);
-                            if (path.extname(key) === ".wam") {
-                                const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
-                                writingRoom(zipEntry.path);
-                                // Retire the old editor copy before another edit or URL patch can use it.
-                                const locked = held.get(key);
-                                held.delete(key);
-                                const underLock =
-                                    locked ??
-                                    ((callback: () => Promise<void>) => editionLocks.waitForLock(key, callback));
-                                promises.push(
-                                    underLock(async () => {
-                                        const content = wamContents.get(zipEntry.path);
-                                        if (content === undefined)
-                                            throw new Error(`Validated WAM missing: ${zipEntry.path}`);
-                                        // Replaced on purpose, but a failed upload must not lose what was not saved. A
-                                        // room held since before the removal kept it then, and nothing has edited it since.
-                                        if (!locked) await mapsManager.keepUnsaved(key);
-                                        if (!newWams.has(key)) {
-                                            // Deleted since it was looked at: the deletion stands. Another map-storage
-                                            // can also delete or move it after this read, so the write names the version
-                                            // read here, and the store refuses it then.
-                                            const version: FileVersion = {};
-                                            await this.fileSystem
-                                                .readFileAsString(key, version)
-                                                .catch((error: unknown) => {
-                                                    if (!(error instanceof FileNotFoundError)) throw error;
-                                                    throw new Error(`${key} was removed during the upload`, {
-                                                        cause: error,
-                                                    });
-                                                });
-                                            await this.writeWamReplacement(
-                                                key,
-                                                content,
-                                                storageDomain(req),
-                                                () => this.announceReplacement(wamUrl, storageDomain(req), key),
-                                                version
-                                            );
-                                        } else {
-                                            const created = await this.createWam(key, content, () =>
-                                                this.announceReplacement(wamUrl, storageDomain(req), key)
-                                            );
-                                            if (!created)
-                                                throw new Error(`Another writer created ${key} during the upload`);
-                                        }
-                                        wamToPurge.push(wamUrl);
-                                    })
-                                );
-                            } else if (isRecoveryCopy(key)) {
-                                // A kept copy can be the only one of an edit: a ZIP can put a missing one back, never
-                                // change one.
-                                promises.push(
-                                    this.restoreRecoveryCopy(key, zipEntry).then((heldAs) => {
-                                        if (heldAs === undefined) copiesLeftUnchanged.push(zipEntry.path);
-                                        else if (heldAs !== key)
-                                            copiesRenamed.push(`${zipEntry.path} as ${path.basename(heldAs)}`);
-                                    })
-                                );
-                            } else {
-                                promises.push(this.fileSystem.writeFile(zipEntry, key));
-                                const wamPath = key.replace(/\.tmj$/, ".wam");
-                                // Never where the ZIP brings the room itself: a blank one, without its access rules,
-                                // could take its place if that write failed. And only where there was none: a room
-                                // deleted during the upload stays deleted.
-                                if (
-                                    path.extname(key) === ".tmj" &&
-                                    !wamFilesNames.includes(path.parse(zipEntry.path).name) &&
-                                    newWams.has(wamPath)
-                                ) {
-                                    const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
-                                    const domain = storageDomain(req);
-                                    writingRoom(zipEntry.path.replace(/\.tmj$/, ".wam"));
-                                    promises.push(
-                                        this.createWAMFileIfMissing(key, zipEntry, zipDirectory, () =>
-                                            this.announceReplacement(wamUrl.replace(".tmj", ".wam"), domain, wamPath)
-                                        )
+                            if (path.extname(key) !== ".wam" || newWams.has(key)) continue;
+                            const content = suppliedWam(zipEntry.path);
+                            const wamUrl = urlOf(zipEntry.path);
+                            writingRoom(zipEntry.path);
+                            // Deleted since it was looked at: the deletion stands. Another map-storage can also
+                            // delete or move it after this read, so the write names the version read here, and the
+                            // store refuses it then.
+                            const version: FileVersion = {};
+                            // eslint-disable-next-line no-await-in-loop
+                            const previous = await this.fileSystem
+                                .readFileAsString(key, version)
+                                .catch((error: unknown) => {
+                                    if (!(error instanceof FileNotFoundError)) throw error;
+                                    throw new Error(`${key} was removed during the upload`, { cause: error });
+                                });
+                            // eslint-disable-next-line no-await-in-loop
+                            await this.writeWamReplacement(
+                                key,
+                                content,
+                                storageDomain(req),
+                                () => this.announceReplacement(wamUrl, storageDomain(req), key),
+                                version
+                            );
+                            replacedRooms.push({ key, wamUrl, previous, content });
+                            wamToPurge.push(wamUrl);
+                        }
+                    };
+                    /** Puts back the rooms replaced by an upload that could not go on. */
+                    const restoreRooms = async () => {
+                        for (const { key, wamUrl, previous, content } of replacedRooms.reverse()) {
+                            const version: FileVersion = {};
+                            try {
+                                // Only over our own write: what someone else put there since stays.
+                                // eslint-disable-next-line no-await-in-loop
+                                if ((await this.fileSystem.readFileAsString(key, version)) !== content) continue;
+                                // eslint-disable-next-line no-await-in-loop
+                                await this.fileSystem.writeStringAsFile(key, previous, version);
+                                mapsManager.clearAfterUpload(key);
+                            } catch (error) {
+                                console.error(`[${new Date().toISOString()}] Could not put ${key} back`, error);
+                                Sentry.captureException(error);
+                            }
+                            this.announceReplacement(wamUrl, storageDomain(req), key);
+                        }
+                    };
+
+                    // Delete all files in the given filesystem (disk or s3) with the exception of some .wam files
+                    try {
+                        await this.removeDirectory(
+                            virtualDirectory,
+                            storageDomain(req),
+                            filesPathsFromZip,
+                            async () => {
+                                await findNewWams();
+                                await replaceRooms();
+                            }
+                        );
+                    } catch (error) {
+                        await restoreRooms();
+                        listed();
+                        await releaseHeld();
+                        throw error;
+                    }
+                    await releaseHeld();
+
+                    const promises: Promise<void>[] = [];
+                    const copiesLeftUnchanged: string[] = [];
+                    const copiesRenamed: string[] = [];
+                    // Iterate over the entries in the ZIP archive
+                    for (const zipEntry of zipEntries) {
+                        const key = mapPath(path.join(directory, zipEntry.path), req);
+                        if (path.extname(key) === ".wam") {
+                            // One that existed was replaced above.
+                            if (!newWams.has(key)) continue;
+                            const wamUrl = urlOf(zipEntry.path);
+                            writingRoom(zipEntry.path);
+                            promises.push(
+                                editionLocks.waitForLock(key, async () => {
+                                    // Replaced on purpose, but a failed upload must not lose what was not saved.
+                                    await mapsManager.keepUnsaved(key);
+                                    const created = await this.createWam(key, suppliedWam(zipEntry.path), () =>
+                                        this.announceReplacement(wamUrl, storageDomain(req), key)
                                     );
-                                }
+                                    if (!created) throw new Error(`Another writer created ${key} during the upload`);
+                                    wamToPurge.push(wamUrl);
+                                })
+                            );
+                        } else if (isRecoveryCopy(key)) {
+                            // A kept copy can be the only one of an edit: a ZIP can put a missing one back, never
+                            // change one.
+                            promises.push(
+                                this.restoreRecoveryCopy(key, zipEntry).then((heldAs) => {
+                                    if (heldAs === undefined) copiesLeftUnchanged.push(zipEntry.path);
+                                    else if (heldAs !== key)
+                                        copiesRenamed.push(`${zipEntry.path} as ${path.basename(heldAs)}`);
+                                })
+                            );
+                        } else {
+                            promises.push(this.fileSystem.writeFile(zipEntry, key));
+                            const wamPath = key.replace(/\.tmj$/, ".wam");
+                            // Never where the ZIP brings the room itself: a blank one, without its access rules,
+                            // could take its place if that write failed. And only where there was none: a room
+                            // deleted during the upload stays deleted.
+                            if (
+                                path.extname(key) === ".tmj" &&
+                                !wamFilesNames.includes(path.parse(zipEntry.path).name) &&
+                                newWams.has(wamPath)
+                            ) {
+                                const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
+                                const domain = storageDomain(req);
+                                writingRoom(zipEntry.path.replace(/\.tmj$/, ".wam"));
+                                promises.push(
+                                    this.createWAMFileIfMissing(key, zipEntry, zipDirectory, () =>
+                                        this.announceReplacement(wamUrl.replace(".tmj", ".wam"), domain, wamPath)
+                                    )
+                                );
                             }
                         }
-                    } finally {
-                        // Never left locked: each room written above has taken its hold out already.
-                        await releaseHeld();
                     }
 
                     const failed = (await Promise.allSettled(promises)).find(
@@ -836,15 +865,16 @@ export class UploadController {
             ]);
             clearTimeout(timer);
         };
-        const updateBriefly = () => briefly(update());
+        const mark = () =>
+            this.mapListService
+                .noteUnrepaired(domain, filePath)
+                .catch((error: unknown) => console.warn("Could not mark the map list around a PATCH", error));
+        // Marked again once the file holds the change: a reader of the list can have cleared the first mark after
+        // reading the room as it was.
+        const updateBriefly = () => briefly(Promise.all([mark(), update()]));
         // Before the write of a change answered without waiting for the list: a process killed in between leaves
         // the entry marked for the next one to repair.
-        const noteBriefly = () =>
-            briefly(
-                this.mapListService
-                    .noteUnrepaired(domain, filePath)
-                    .catch((error: unknown) => console.warn("Could not mark the map list before a PATCH", error))
-            );
+        const noteBriefly = () => briefly(mark());
         return { update, notifyLater, updateBriefly, noteBriefly };
     }
 
@@ -928,6 +958,18 @@ export class UploadController {
                             try {
                                 current = await this.fileSystem.readFileAsString(virtualPath);
                             } catch (readError) {
+                                if (isRefusedOutright(error) && readError instanceof FileNotFoundError) {
+                                    // Another map-storage removed the room, and nothing of ours can land there now:
+                                    // what was not saved is kept beside it, and the copy in memory goes.
+                                    await mapsManager.keepUnsaved(virtualPath);
+                                    mapsManager.clearAfterUpload(virtualPath);
+                                    this.announceReplacement(
+                                        this.getFullUrlFromRequest(req),
+                                        storageDomain(req),
+                                        virtualPath
+                                    );
+                                    throw error;
+                                }
                                 const resident = mapsManager.getGameMap(virtualPath) !== undefined;
                                 const wamUrl = this.getFullUrlFromRequest(req);
                                 const domain = storageDomain(req);
@@ -994,10 +1036,17 @@ export class UploadController {
             const tmjContent = JSON.parse(tmjString) as ITiledMap;
             const content = await this.getFreshWAMFileContent(`./${path.basename(tmjKey)}`, tmjContent);
             await editionLocks.waitForLock(wamPath, async () => {
-                if (!mapsManager.getGameMap(wamPath)) {
-                    // Another writer's file is as good: this only fills a gap.
-                    await this.createWam(wamPath, JSON.stringify(content, null, 4), announce);
+                const resident = mapsManager.getGameMap(wamPath) !== undefined;
+                if (resident) {
+                    if (await this.fileSystem.isFile(wamPath)) return;
+                    // Another map-storage removed the room this copy is of: what was not saved is kept beside it.
+                    await mapsManager.keepUnsaved(wamPath);
+                    mapsManager.clearAfterUpload(wamPath);
                 }
+                // Another writer's file is as good: this only fills a gap.
+                await this.createWam(wamPath, JSON.stringify(content, null, 4), announce);
+                // Whoever is in the room still has the removed one.
+                if (resident) announce();
             });
         }
     }

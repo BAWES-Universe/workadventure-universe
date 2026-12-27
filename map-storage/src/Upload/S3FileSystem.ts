@@ -35,6 +35,8 @@ function statusOf(error: unknown): number | undefined {
 
 const PROBE_RETRY_MS = 60_000;
 const ACCESS_PROOF_MS = 30_000;
+// Anyone can ask for a room that is not there, and proving that can take a write: no more than this many a minute.
+const PUBLIC_PROOFS_PER_MINUTE = 30;
 
 export class S3FileSystem implements FileSystemInterface {
     // What the bucket does, as found by checkBucket. Until then assume it honours conditional writes.
@@ -43,6 +45,7 @@ export class S3FileSystem implements FileSystemInterface {
     private missingIsForbidden = false;
     // Per folder: credentials can be limited to some of them, so access to one says nothing about another.
     private readonly refusalIsMissingUntil = new Map<string, number>();
+    private publicProofs = { from: 0, made: 0 };
     // Whether a whole check has seen the bucket refuse a second create. Unknown until then, and never assumed.
     // Whether a write naming the version it replaces was seen to be refused once that version is gone.
     private updatesOnce: boolean | undefined;
@@ -199,17 +202,23 @@ export class S3FileSystem implements FileSystemInterface {
      * Where a missing file answers 403, so does a refused one. Only believe "missing" once a listing answers without
      * the key, and while a file we have just written beside it can still be read back.
      */
-    private async confirmsMissing(error: unknown, key: string): Promise<boolean> {
+    private async confirmsMissing(error: unknown, key: string, forAnyone = false): Promise<boolean> {
         // A missing bucket or a failing gateway answers 404 too, and a HEAD says no more. Only a listing that answers,
         // without the key, shows the file is gone: its failure is thrown, as the store's.
         if (statusOf(error) === 404) return !(await this.isListed(key));
         if (statusOf(error) !== 403) return false;
-        if (this.createsOnce === undefined) await this.checkFor(key);
+        if (this.createsOnce === undefined) {
+            if (forAnyone && !this.mayWriteForAnyone()) return false;
+            await this.checkFor(key);
+        }
         if (!this.missingIsForbidden) return false;
         // One file can be refused while its folder is not: only a listing without the key shows it is not there.
         if (!(await this.isUnlisted(key))) return false;
         // Beside the file asked about: credentials can be limited to the map folders.
         const folder = key.slice(0, key.lastIndexOf("/") + 1);
+        // A file there that can be read is proof enough. Only an empty folder needs one written.
+        if (await this.readsBeside(folder, key)) return true;
+        if (forAnyone && !this.mayWriteForAnyone()) return false;
         const target = { Bucket: this.bucketName, Key: `${folder}.access-probe-${randomUUID()}` };
         try {
             await this.s3.send(new PutObjectCommand({ ...target, Body: "{}" }));
@@ -222,6 +231,25 @@ export class S3FileSystem implements FileSystemInterface {
             await this.s3.send(new DeleteObjectCommand(target)).catch((deleteError: unknown) => {
                 console.warn("Could not remove the access check's scratch key", target.Key, deleteError);
             });
+        }
+    }
+
+    private mayWriteForAnyone(): boolean {
+        if (Date.now() - this.publicProofs.from >= 60_000) this.publicProofs = { from: Date.now(), made: 0 };
+        return this.publicProofs.made++ < PUBLIC_PROOFS_PER_MINUTE;
+    }
+
+    private async readsBeside(folder: string, key: string): Promise<boolean> {
+        try {
+            const { Contents } = await this.s3.send(
+                new ListObjectsV2Command({ Bucket: this.bucketName, Prefix: folder, Delimiter: "/", MaxKeys: 5 })
+            );
+            const beside = Contents?.find((object) => object.Key && object.Key !== key)?.Key;
+            if (beside === undefined) return false;
+            await this.s3.send(new HeadObjectCommand({ Bucket: this.bucketName, Key: beside }));
+            return true;
+        } catch {
+            return false;
         }
     }
 
@@ -515,7 +543,7 @@ export class S3FileSystem implements FileSystemInterface {
         // Anyone can ask for a file that is not there: one proof of access serves its folder for a while.
         const folder = key.slice(0, key.lastIndexOf("/") + 1);
         if (Date.now() < (this.refusalIsMissingUntil.get(folder) ?? 0)) return this.isUnlisted(key);
-        const confirmed = await this.confirmsMissing(error, key).catch(() => false);
+        const confirmed = await this.confirmsMissing(error, key, true).catch(() => false);
         if (confirmed) {
             if (this.refusalIsMissingUntil.size >= 1000) this.refusalIsMissingUntil.clear();
             this.refusalIsMissingUntil.set(folder, Date.now() + ACCESS_PROOF_MS);
