@@ -46,6 +46,26 @@ describe("the warnings waiting on the card", () => {
         expect(messages()).toEqual(["camera off"]);
     });
 
+    it("says what is true now when its own id is used again: a call that was slow, then failed, then works", () => {
+        warningMessageStore.addWarningMessage("call trouble", { id: "relay", icon: "call" });
+        warningMessageStore.addWarningMessage("call trouble", { id: "relay", title: "Calls may fail", stays: true });
+        expect(get(warningMessageStore)).toHaveLength(1);
+        expect(get(warningMessageStore)[0].title).toBe("Calls may fail");
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS * 3);
+        expect(messages()).toEqual(["call trouble"]);
+
+        // Only slow again: no title, and it clears by itself as a routine one does
+        warningMessageStore.addWarningMessage("call trouble", { id: "relay", icon: "call" });
+        expect(get(warningMessageStore)).toHaveLength(1);
+        expect(get(warningMessageStore)[0].title).toBeUndefined();
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS);
+        expect(messages()).toEqual([]);
+
+        warningMessageStore.addWarningMessage("call trouble", { id: "relay", title: "Calls may fail", stays: true });
+        warningMessageStore.close("relay");
+        expect(messages()).toEqual([]);
+    });
+
     it("brings a warning said again back onto the card, once", () => {
         warningMessageStore.addWarningMessage("first", { stays: true });
         warningMessageStore.addWarningMessage("second", { stays: true });

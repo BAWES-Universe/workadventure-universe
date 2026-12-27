@@ -41,7 +41,7 @@
     // The list lies over what is under it; only the single card moves anything out of its way
     $: if (!open && height > 0) document.body.style.setProperty(HEIGHT_PROPERTY, `${height}px`);
     // Reading the list: nothing in it clears meanwhile
-    $: warningMessageStore.hold(open);
+    $: holdUnlessSeen(open);
     // On a desktop the chat floats over the start side of the game: how far in it reaches.
     $: chatEdge =
         $chatVisibilityStore && !$chatSheetLayoutStore && $chatFloatInsetStore > 0
@@ -50,6 +50,11 @@
 
     function closeList(..._changes: unknown[]) {
         open = false;
+    }
+
+    /** The countdown waits while the list is open, the game is in a tab nobody sees, or something lies over the card. */
+    function holdUnlessSeen(reading = open) {
+        warningMessageStore.hold(reading || document.visibilityState === "hidden" || isCovered());
     }
 
     function tapOutside(event: Event) {
@@ -71,8 +76,8 @@
     }
 
     onMount(() => {
-        const look = () => warningMessageStore.hold(open || isCovered());
-        const timer = setInterval(look, LOOK_EVERY_MS);
+        holdUnlessSeen();
+        const timer = setInterval(() => holdUnlessSeen(), LOOK_EVERY_MS);
         return () => {
             clearInterval(timer);
             warningMessageStore.hold(false);
@@ -83,6 +88,8 @@
 </script>
 
 <svelte:window on:pointerdown|capture={tapOutside} />
+<!-- A background tab's timers run late: the countdown is held as the tab goes, not at the next look -->
+<svelte:document on:visibilitychange={() => holdUnlessSeen()} />
 
 {#if all.length > 0}
     <div

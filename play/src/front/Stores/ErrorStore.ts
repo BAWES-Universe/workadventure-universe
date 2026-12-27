@@ -137,25 +137,28 @@ function createWarningMessageStore() {
                 const id = options?.id ?? uuid();
                 const title = options?.title;
                 // Two cards may share a line under different titles (two Apps to carry on with): both are kept
-                const same = messages.find(
-                    (other) => (other.message === message && other.title === title) || other.id === id
-                );
+                const same =
+                    messages.find((other) => other.id === id) ??
+                    messages.find((other) => other.message === message && other.title === title);
                 // Said again: the same warning comes back on the card, and a routine one gets its whole while again
                 if (same && same.id === timedId) {
                     clearTimeout(timer);
                     timedId = undefined;
                 }
-                const said = same
-                    ? { ...same, stays: same.stays || options?.stays, action: options?.action ?? same.action }
-                    : {
-                          message,
-                          title,
-                          icon: options?.icon,
-                          action: options?.action,
-                          closable: options?.closable ?? true,
-                          id,
-                          stays: options?.stays,
-                      };
+                // Under its own id, the same trouble has moved on (a call that was slow has failed): what is said now
+                // is what the card says, and how long it stays
+                const said =
+                    same && same.id !== options?.id
+                        ? { ...same, stays: same.stays || options?.stays, action: options?.action ?? same.action }
+                        : {
+                              message,
+                              title,
+                              icon: options?.icon,
+                              action: options?.action,
+                              closable: options?.closable ?? true,
+                              id,
+                              stays: options?.stays,
+                          };
                 const all = [...messages.filter((other) => other !== same), said];
                 // The card shows the last: those that stay go under the routine ones
                 return [...all.filter((other) => other.stays), ...all.filter((other) => !other.stays)];

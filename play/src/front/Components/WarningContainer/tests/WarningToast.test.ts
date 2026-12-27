@@ -170,6 +170,38 @@ describe("the warning card", () => {
         expect(part("warning-toast")?.getAttribute("style")).toContain("--chat-edge: 351px");
     });
 
+    it("keeps a routine warning while the tab is hidden, and gives it its whole while once the tab is back", () => {
+        vi.useFakeTimers();
+        let visibility: DocumentVisibilityState = "visible";
+        vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+        const turn = (to: DocumentVisibilityState) => {
+            visibility = to;
+            document.dispatchEvent(new Event("visibilitychange"));
+        };
+        warningMessageStore.addWarningMessage("no access");
+        mount();
+        document.elementFromPoint = () => part("warning-toast-message");
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS - 500);
+
+        turn("hidden");
+        // No look at the card has to come round first: a hidden tab's timers run late
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS * 3);
+        expect(get(warningMessageStore)).toHaveLength(1);
+        // One that arrives while nobody is there waits too
+        warningMessageStore.addWarningMessage("chats still loading");
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS * 3);
+        expect(get(warningMessageStore)).toHaveLength(2);
+
+        turn("visible");
+        // The newest is on the card for its whole while, then the one under it for its own
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS - 1);
+        expect(get(warningMessageStore)).toHaveLength(2);
+        vi.advanceTimersByTime(1);
+        expect(get(warningMessageStore)).toHaveLength(1);
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS);
+        expect(get(warningMessageStore)).toHaveLength(0);
+    });
+
     it("keeps a routine warning while something lies over it, and clears it once it can be seen", () => {
         vi.useFakeTimers();
         const sheet = document.createElement("div");
