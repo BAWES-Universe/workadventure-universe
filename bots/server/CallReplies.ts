@@ -64,7 +64,7 @@ export function rememberingAsks(cards: CardSurface, now: () => number = Date.now
  * the reply limits and what is remembered are those of direct messages: nothing here changes them, but the call ends when the
  * person reaches their reply limit. A typed message is answered in the chat only.
  */
-export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRoom' | 'hangUpCall'>, reply: Reply, askedSince?: (roomId: string, at: number) => string | undefined, asks?: CallAsks): Reply {
+export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRoom' | 'hangUpCall'> & Partial<Pick<BotManager, 'callerInCompany'>>, reply: Reply, askedSince?: (roomId: string, at: number) => string | undefined, asks?: CallAsks): Reply {
     return async (botId, person, text, attachments, hooks) => {
         const call = calls.callOf(botId, person.uuid);
         if (call && hooks.roomId) calls.noteCallRoom(botId, person.uuid, hooks.roomId);
@@ -82,6 +82,8 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
             const verdict = await asks.spokenAnswer(botId, hooks.roomId, person, spoken.words, {
                 startedAt: call.client.spokenStartInCall?.(call.spaceName, spoken.turnId),
                 ...call.client.spokenSpeechInCall?.(call.spaceName, spoken.turnId),
+                // Someone walked up to the caller and the call goes on: their yes to a friend must not send
+                ...(calls.callerInCompany?.(person.uuid) ? { company: true } : {}),
             });
             if (verdict === 'yes') return { text: '', media: [], answeredTogether: true };
             if (typeof verdict === 'object') {

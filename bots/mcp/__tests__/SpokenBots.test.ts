@@ -272,7 +272,7 @@ describe('on the card asked aloud', () => {
         const { service, sara, input } = approvals();
         const asked = await service.propose(input('GMAIL_CANCEL_SCHEDULED_SEND', { recipient_email: 'ali@x.co' }));
         const question = (asked as { line: string }).line;
-        expect(question).toContain('OK?');
+        expect(question).toContain('Tap to confirm.');
         service.questionHeard('b1', '!dm', sara, question);
         expect(await service.spokenAnswer('b1', '!dm', sara, 'send it', { startedAt: 10_000 })).not.toBe('yes');
     });

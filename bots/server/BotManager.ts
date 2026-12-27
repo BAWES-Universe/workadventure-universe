@@ -1280,6 +1280,11 @@ export class BotManager {
         }
     }
 
+    /** Whether any bot sees this account in a bubble with another person. A caller no bot can see counts as alone. */
+    callerInCompany(account: string): boolean {
+        return [...this.bots.values()].some((bot) => bot.client.seesInCompany(account));
+    }
+
     /** The live call this account has with this bot, if any. */
     callOf(botId: string, account: string): { client: BotClient; spaceName: string } | undefined {
         for (const [key, call] of this.calls) {

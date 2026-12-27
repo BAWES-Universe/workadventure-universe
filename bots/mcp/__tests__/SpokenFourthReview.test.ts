@@ -21,7 +21,8 @@ import { FakeOrbit } from './FakeOrbit';
 
 const ROOM = '!dm:matrix.test';
 const SARA = { uuid: 'uuid-sara', name: 'Sara', matrixUserId: '@sara:matrix.test', isGuest: false };
-const ENTRY: ToolServerEntry = { serverId: 's1', serverUrl: 'https://mcp.example', authType: 'none', fingerprint: 'fp-1', serverName: 'Bank', title: 'Create transfer' };
+// Asking someone else for money is sending, so a spoken yes still does it (TapOnly.ts)
+const ENTRY: ToolServerEntry = { serverId: 's1', serverUrl: 'https://mcp.example', authType: 'none', fingerprint: 'fp-1', serverName: 'Bank', title: 'Request money' };
 const ASK: Extract<GateDecision, { kind: 'ask' }> = { kind: 'ask', heading: 'deletesOrSends', notReviewed: false, policyRevision: 4, fingerprint: 'fp-1' };
 const ALI = { to: 'Ali', amount: 5, currency: 'KWD' };
 const JOB = { question: 'Start “Find flights” as a new job?', then: { kind: 'newJob' as const, title: 'Find flights' } };
@@ -63,7 +64,7 @@ function setup(shared: { orbit?: FakeOrbit; kept?: Kept } = {}) {
         now: () => clock.now,
     });
     const propose = (args: Record<string, unknown>, overrides: Partial<ProposeInput> = {}) =>
-        approvals.propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: 'BANK_CREATE_TRANSFER', toolTitle: 'Create transfer', entry: ENTRY, args, decision: ASK, cardOnly: true, spoken: true, askAloud: { arabic: false }, ...overrides });
+        approvals.propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: 'BANK_REQUEST_MONEY', toolTitle: 'Request money', entry: ENTRY, args, decision: ASK, cardOnly: true, spoken: true, askAloud: { arabic: false }, ...overrides });
     const heard = (question: string) => {
         approvals.questionHeard('b1', ROOM, SARA, question);
         clock.now += 1_000;

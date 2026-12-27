@@ -158,7 +158,7 @@ describe('an id is named from what the App answered', () => {
 });
 
 describe('on a card asked out loud', () => {
-    it('asks with the name from what a tool answered in this chat, and a yes runs that call', async () => {
+    it('asks with the name from what a tool answered in this chat, and a tap, never a yes, runs that call', async () => {
         const decision: Extract<GateDecision, { kind: 'ask' }> = { kind: 'ask', heading: 'deletesOrSends', notReviewed: false, policyRevision: 3, fingerprint: 'fp' };
         const entry: ToolServerEntry = { serverId: 'calendar', serverUrl: 'https://c.example/mcp', authType: 'none', serverName: 'Google Calendar', title: 'Delete event', fingerprint: 'fp' };
         const run = vi.fn(async () => Promise.resolve('Deleted'));
@@ -177,10 +177,12 @@ describe('on a card asked out loud', () => {
         expect(await approvals.propose(input)).toMatchObject({ line: 'I need your OK for this. Check the card and tap.' });
         approvals.noteResult('b1', '!dm', 'sara', entry, 'GOOGLECALENDAR_FIND_EVENT', {}, answer({ data: [DENTIST] }));
         const asked = await approvals.propose(input);
-        const question = `I'll delete "Dentist", Tue 29 Dec, 3 pm, from Google Calendar. OK?`;
+        const question = `I'll delete "Dentist", Tue 29 Dec, 3 pm, from Google Calendar. Tap to delete.`;
         expect(asked).toMatchObject({ line: question });
         approvals.questionHeard('b1', '!dm', sara, question);
-        expect(await approvals.spokenAnswer('b1', '!dm', sara, 'yep', { startedAt: 10_000 })).toBe('yes');
+        expect(await approvals.spokenAnswer('b1', '!dm', sara, 'yep', { startedAt: 10_000 })).toEqual({ again: 'Tap to delete.' });
+        expect(run).not.toHaveBeenCalled();
+        await approvals.handleTap('b1', '!dm', sara, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } } as never);
         await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
     });
 });

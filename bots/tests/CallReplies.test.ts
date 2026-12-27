@@ -413,3 +413,26 @@ describe('a question asked out loud before an action', () => {
         expect(t.reply).toHaveBeenCalledTimes(2);
     });
 });
+
+describe('a caller someone walked up to', () => {
+    const bot = (userIds: number[]) => {
+        const client = Object.create(BotClient.prototype) as BotClient;
+        Object.assign(client, { config: { roomUrl: 'room-company' }, players: new Map([[7, { userId: 7, uuid: 'uuid-1' }]]), bubbles: new Map([[1, userIds]]) });
+        return client;
+    };
+
+    it('is seen in company only when another person is in their bubble', () => {
+        expect(bot([7, 8]).seesInCompany('uuid-1')).toBe(true);
+        expect(bot([7]).seesInCompany('uuid-1')).toBe(false);
+        expect(bot([8, 9]).seesInCompany('uuid-1')).toBe(false);
+        expect(bot([7, 8]).seesInCompany('uuid-2')).toBe(false);
+    });
+
+    it.each([true, false])('tells the question asked aloud so (%s)', async (company) => {
+        const t = setup();
+        const asks = { spokenAnswer: vi.fn().mockResolvedValue('none'), spokenQuestion: vi.fn(), questionHeard: vi.fn() };
+        const run = sayingCallReplies({ ...t.calls, callerInCompany: () => company } as never, t.reply, undefined, asks as never);
+        await run('b1', person, 'yes', [], { spoken: { turnId: 't1', words: 'yes' }, roomId: '!a' });
+        expect(asks.spokenAnswer.mock.calls[0][4].company).toBe(company ? true : undefined);
+    });
+});

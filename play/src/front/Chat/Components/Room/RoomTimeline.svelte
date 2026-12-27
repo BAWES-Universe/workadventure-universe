@@ -652,7 +652,7 @@
     $: shownAskIndex = pinnedAsk(
         waitingAsks.map((entry) => entry.message.id),
         pagedToAskId,
-        waitingAsks.map((entry) => entry.ask.sayYes === true),
+        waitingAsks.map((entry) => entry.ask.sayYes === true || entry.ask.needsTap === true),
         waitingAsks.map((entry) => entry.ask.receivedAt)
     );
     $: shownAsk = waitingAsks[shownAskIndex];

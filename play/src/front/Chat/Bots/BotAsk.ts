@@ -93,10 +93,12 @@ export interface BotAsk {
     menu?: true;
     /** Its question is being asked out loud: a spoken yes answers it as a tap would, and the card says so. */
     sayYes?: boolean;
+    /** Asked about out loud, but only a tap does it: it pays or deletes, and a spoken yes never does. */
+    needsTap?: boolean;
     /** When this device got the words the card shows now. */
     receivedAt?: number;
     /**
-     * Beside `sayYes`, for a payment: who is paid and how much, for the slim bar's one line. `request`: the money is asked of
+     * Beside `sayYes` or `needsTap`, for a payment: who is paid and how much, for the slim bar's one line. `request`: the money is asked of
      * them, not sent.
      */
     pay?: { who?: string; amount: string; request?: true };
@@ -295,6 +297,7 @@ function parseAskField(field: unknown, receivedAt: number): BotAsk | undefined {
         notReviewed: o.notReviewed === true || undefined,
         unfolded: o.unfolded === true || undefined,
         sayYes: o.sayYes === true || undefined,
+        needsTap: (!isQuestion && o.needsTap === true) || undefined,
         pay: isQuestion ? undefined : parsePay(o.pay),
         checkAt: parseCheckAt(o.checkAt),
         app: isQuestion ? undefined : parseApp(o.app),
@@ -367,7 +370,8 @@ export function nextAskChange(asks: readonly BotAsk[], now: number): number | un
 
 /**
  * Which waiting card is on show: the one the person paged to while it still waits, otherwise the one on show because it was
- * asked aloud (`heldId`, see `askPin`), otherwise the newest one that says a yes answers it (`saysYes`, in the same order),
+ * asked aloud (`heldId`, see `askPin`), otherwise the newest one asked out loud (`saysYes`, in the same order: a yes answers
+ * it, or it says to tap),
  * since that is what was just asked, otherwise the oldest. Kept by the card, not its place in the line, so a card that ends
  * never leaves the next one that arrives in the wrong place.
  */
@@ -500,7 +504,7 @@ export function cardAccount(ask: BotAsk, botId: string | undefined, apps: MyApp[
 
 /** `oneAccount`: the card's account is the only one of its App (`knowsOneAccount`), so the small card leaves it out. */
 export function askGlance(ask: BotAsk, oneAccount = false): BotAskGlance {
-    const pay = ask.sayYes ? ask.pay : undefined;
+    const pay = ask.sayYes || ask.needsTap ? ask.pay : undefined;
     const plain = (text: string) =>
         text
             .replace(/\s+/g, " ")

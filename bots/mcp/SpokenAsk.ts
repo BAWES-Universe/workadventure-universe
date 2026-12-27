@@ -554,7 +554,7 @@ export function refusesSoFar(words: string, ask: Pick<SpokenAskOf, 'sends' | 've
  * A question about the Brick's computer that is no card of Orbit's: the yes is handed back to the turn, which then does what a typed
  * yes or a tap would. `newJob`: the "Start a new job?" card. `retry`: trying a failed job again. `control`: "Cancel …?", "Stop …?".
  */
-export type ComputerYes = { kind: 'newJob'; title: string } | { kind: 'retry'; id: string; title: string } | { kind: 'control' };
+export type ComputerYes = { kind: 'newJob'; title: string; running?: string } | { kind: 'retry'; id: string; title: string } | { kind: 'control' };
 
 /** How a spoken line reached the bot: when it began, and what the worker heard of it being speech. */
 export interface Heard {
@@ -566,6 +566,8 @@ export interface Heard {
     /** True where the worker reports `speech` at all: a line of its without the value is then not taken as heard. An older worker never does. */
     speechReported?: boolean;
     speech?: string;
+    /** The caller is seen in a conversation with someone else, so a yes may be theirs, or meant for them. */
+    company?: boolean;
 }
 
 export interface SpokenAskOf {
@@ -580,6 +582,10 @@ export interface SpokenAskOf {
     arabic?: boolean;
     /** Set for a question about the computer (no card of Orbit's). */
     then?: ComputerYes;
+    /** No spoken yes does this (TapOnly.ts): what a yes is told instead ("Tap to pay."). */
+    tap?: string;
+    /** Nothing about this card was asked out loud: only the tap line answers a yes, and `question` is never said for it. */
+    unsaid?: boolean;
 }
 
 interface Ask extends SpokenAskOf {
@@ -589,6 +595,8 @@ interface Ask extends SpokenAskOf {
     askedAgain: boolean;
     /** The person has said something since it was prepared: a later card's question replaces it. */
     passed: boolean;
+    /** A yes to it was already told to tap. */
+    told?: boolean;
 }
 
 export type SpokenVerdict =
@@ -598,9 +606,9 @@ export type SpokenVerdict =
     | { kind: 'no' }
     /** Nothing runs: the question is asked once more. */
     | { kind: 'again'; question: string }
-    /** Nothing runs and the ask is gone: whether a voice said the yes can't be told, so the card is for a tap. */
+    /** Nothing runs: only a tap does this, or whether a voice said the yes can't be told. */
     | { kind: 'tap'; line: string }
-    /** Nothing runs and the ask is gone: the line is answered as any other, and the card stays to tap. */
+    /** Nothing runs: the line is answered as any other, and the card stays to tap. */
     | { kind: 'dropped' }
     /** Nothing was asked. */
     | { kind: 'none' };
@@ -623,7 +631,7 @@ export class SpokenAsks {
      */
     prepare(key: string, ask: SpokenAskOf): boolean {
         const standing = this.asks.get(key);
-        if (standing && standing.cardId !== ask.cardId && standing.heardAt === undefined && !standing.passed) return false;
+        if (standing && !standing.unsaid && standing.cardId !== ask.cardId && standing.heardAt === undefined && !standing.passed) return false;
         this.asks.delete(key);
         this.asks.set(key, { ...ask, preparedAt: this.now(), askedAgain: false, passed: false });
         if (this.asks.size > MAX_ASKS) this.asks.delete(this.asks.keys().next().value as string);
@@ -636,7 +644,7 @@ export class SpokenAsks {
 
     /** Whether these words hold a question that is being asked (it is then said as it is, never asked of the model again). */
     holds(words: string): boolean {
-        return [...this.asks.values()].some((ask) => words.includes(ask.question));
+        return [...this.asks.values()].some((ask) => (!ask.unsaid && words.includes(ask.question)) || (!!ask.told && words === ask.tap));
     }
 
     /** The question was heard whole. `question`: what was said, so an older question's end never arms a newer card. */
@@ -664,10 +672,18 @@ export class SpokenAsks {
             this.asks.delete(key);
             return { kind: 'no' };
         }
+        // Paying and deleting are never done by voice (TapOnly.ts): a yes is told once to tap, and nothing else is read from it.
+        // A card's ask is kept so that a no or a wait, also half heard, still cancels it
+        if (ask.tap) {
+            if (ask.then) this.asks.delete(key);
+            if (answer !== 'yes' || ask.told) return { kind: 'dropped' };
+            ask.told = true;
+            return { kind: 'tap', line: ask.tap };
+        }
         // After the question by the earliest it can have begun, and soon enough by the latest
         const inTime = ask.heardAt !== undefined && heard.startedAt !== undefined && heard.startedAt >= ask.heardAt && (heard.latestAt ?? heard.startedAt) - ask.heardAt <= waitMs;
-        // Asking again would bring no better clip from the same game: the card is tapped
-        if (answer === 'yes' && heard.untimed) {
+        // Asking again would bring no better clip from the same game, or take the others away: the card is tapped
+        if (answer === 'yes' && (heard.untimed || heard.company)) {
             this.asks.delete(key);
             return ask.then && ask.then.kind !== 'newJob' ? { kind: 'dropped' } : { kind: 'tap', line: cannotSayLine(ask.arabic === true) };
         }

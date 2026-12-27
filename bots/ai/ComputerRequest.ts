@@ -475,6 +475,9 @@ export function newJobQuestion(title: string, runningLine?: string): { en: strin
     };
 }
 
+/** What ends it: no button tries a job again, and a spoken yes doesn't (mcp/TapOnly.ts). */
+export const RETRY_TAP = { en: 'Type “try again” in the chat to start it.', ar: 'اكتب «حاول مرة أخرى» في المحادثة للبدء.' };
+
 export function retryQuestion(title: string): { en: string; ar: string } {
     return {
         en: `I'll try the job “${title}” again on my computer. It uses your computer time. OK?`,

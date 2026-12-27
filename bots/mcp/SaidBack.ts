@@ -132,7 +132,7 @@ const STARTS_A_FORMULA = /(^|[,;\t\n[{:'])[ \t\r"]*[=+-]/;
  * A Google Sheets append that writes over what is there, or any Sheets call that writes a formula that reaches outside. Other
  * formulas are plain values: they can be seen and undone.
  */
-const overwritesOrReachesOut = (name: string, args: unknown): boolean =>
+export const overwritesOrReachesOut = (name: string, args: unknown): boolean =>
     /SHEET/i.test(name) &&
     ((/APPEND/i.test(name) && inputsOf(args).some(([key, value]) => key === 'insertdataoption' && typeof value === 'string' && /^\s*overwrite\s*$/i.test(value))) ||
         textsOf(args).some((text) => REACHES_OUT.test(text) && STARTS_A_FORMULA.test(text)));
@@ -297,6 +297,19 @@ function inputsDeleteOrAct(name: string, args: unknown, acts = true): boolean {
         return !READS.has(words[0] ?? '') && (deletesByWords(words) || (acts && (has(words, SPENDS) || words.some((word) => SPENDS_INSIDE.test(word)) || nameRule(value) !== null)));
     });
 }
+
+/* ------------------------------------ for TapOnly.ts ------------------------------------ */
+
+/** Inputs that hold an amount of money, beside MONEY_INPUTS. */
+const MONEY_NAMED = /amount|price|^(total|totalcost|grandtotal|cost|tip|fee|credits?|currencycode)$/;
+
+/** Whether any input, however deep, is named as money. */
+export const namesMoney = (args: unknown): boolean =>
+    inputsOf(args).some(([key, value]) => (MONEY_INPUTS.has(key) || MONEY_NAMED.test(key)) && !saysNothing(value) && !saysNo(value));
+
+/** Whether any input says what to run: an operation, an HTTP method, a command or a statement. The name alone then says too little. */
+export const namesAnOperation = (args: unknown): boolean =>
+    inputsOf(args).some(([key, value]) => (VERB_INPUTS.has(key) || STATEMENT_INPUTS.has(key) || HTTP_INPUTS.has(key)) && !saysNothing(value));
 
 /* ------------------------------------ look-ups ------------------------------------ */
 

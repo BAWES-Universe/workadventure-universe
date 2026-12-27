@@ -178,11 +178,12 @@ import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLink
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, findJob, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
-import { spokenControlAsk } from './ComputerControlWords';
-import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, newJobCard, newJobQuestion, retryQuestion, SPOKEN_CONSENT_NOTE, TYPED_ONLY_CONTROLS, type ComputerRequest } from './ComputerRequest';
+import { spokenControlAsk, spokenControlTap } from './ComputerControlWords';
+import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, newJobCard, newJobQuestion, retryQuestion, RETRY_TAP, SPOKEN_CONSENT_NOTE, TYPED_ONLY_CONTROLS, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { SPOKEN_NOT_RUN_NOTE, waitsForTyping } from './SpokenTurn';
 import { runsFromSpeech } from '../mcp/Undoable';
+import { askToTap, COMPUTER_TAP, flaggedDestructive, tapLine } from '../mcp/TapOnly';
 import { turnHeard, turnSaidAloud } from '../client/AloudTurn';
 import { cannotSayLine, isArabic, notRecordedLine, type AskVerb, type ComputerYes } from '../mcp/SpokenAsk';
 import { ownArgsOf, ownEntry, ownToolName, ownVerdict } from '../mcp/OwnActionCard';
@@ -1048,6 +1049,7 @@ export class AIService {
             // A voice bot speaking in a bubble: servers that were never checked are not used by voice
             voice: !!botClient?.isVoiceBot?.(),
             ...(spoken ? { spoken: true } : {}),
+            ...(flaggedDestructive(entry, toolName) ? { destructive: true } : {}),
             // A ready-made App's batch call is judged by each action inside it (game "Ask, Do, Ignore" for Bricks)
             ...(args !== undefined ? { args } : {}),
             ...(entry.readyMade && entry.serverName ? { appName: entry.serverName } : {}),
@@ -5335,7 +5337,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             const before = ask.line!.includes('\n') ? `${ask.line!.slice(0, ask.line!.lastIndexOf('\n')).replace(/\n/g, ' ')} ` : '';
             const facts = { kind: ask.kind, titles: ask.titles, unstarted: ask.unstarted, subset: !!ask.leftOut?.length };
             const words = { en: before + spokenControlAsk(facts, false), ar: before + spokenControlAsk(facts, true) };
-            const said = this.askAboutComputer(where.botId, where.playerId, words, { kind: 'control' }, ask.kind === 'stop' ? ['stop', 'cancel'] : ['cancel']);
+            const tap = { en: spokenControlTap(facts, false), ar: spokenControlTap(facts, true) };
+            const said = this.askAboutComputer(where.botId, where.playerId, words, { kind: 'control' }, ask.kind === 'stop' ? ['stop', 'cancel'] : ['cancel'], tap);
             // The written line says the same: it is not put under the spoken question too
             if (said) memory.askedAloudInstead = ask.line;
         }
@@ -5355,15 +5358,19 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     }
 
     /**
-     * Asks a question about the computer out loud, in a live call of the direct chat: the question is the whole reply, and a plain
-     * yes to it comes back to that turn (`saidYes`). Undefined when it isn't asked: the typed way stays.
+     * Asks a question about the computer out loud, in a live call of the direct chat: the question is the whole reply. Where only a
+     * tap does it (TapOnly.ts) it ends with that (`taps`, else the kind's own line); else a plain yes comes back to that turn
+     * (`saidYes`). Undefined when it isn't asked: the typed way stays.
      */
-    private askAboutComputer(botId: string, playerId: number | undefined, words: { en: string; ar: string }, then: ComputerYes, verbs?: AskVerb[]): string | undefined {
+    private askAboutComputer(botId: string, playerId: number | undefined, words: { en: string; ar: string }, then: ComputerYes, verbs?: AskVerb[], taps?: { en: string; ar: string }): string | undefined {
         const memory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         if (!memory || playerId === undefined || memory.dmInCall !== true || memory.askedAloud !== undefined || !memory.dmRoomId || !memory.userUuid) return undefined;
         const arabic = isArabic(this.conversationMemory?.lastPersonLine?.(botId, playerId)?.message ?? '');
-        const question = arabic ? words.ar : words.en;
-        if (!this.approvals?.askComputer?.(botId, memory.dmRoomId, { uuid: memory.userUuid }, { question, then, arabic, ...(verbs ? { verbs } : {}) })) return undefined;
+        const kind = COMPUTER_TAP[then.kind];
+        const tap = kind ? (taps ? (arabic ? taps.ar : taps.en) : tapLine(kind, arabic)) : undefined;
+        const asks = arabic ? words.ar : words.en;
+        const question = tap ? askToTap(asks, tap) : asks;
+        if (!this.approvals?.askComputer?.(botId, memory.dmRoomId, { uuid: memory.userUuid }, { question, then, arabic, ...(verbs ? { verbs } : {}), ...(tap ? { tap } : {}) })) return undefined;
         memory.askedAloud = question;
         return question;
     }
@@ -6418,8 +6425,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             memory.newJobAskedLine = asked.line ?? '';
                             if (asked.title) memory.pendingNewJob = { title: asked.title, ask: true, ...(asked.running ? { running: asked.running } : {}) };
                             // In a call the question is asked out loud, and a plain yes starts the job the card names
-                            const aloud = asked.title ? this.askAboutComputer(botId!, playerId, newJobQuestion(hideSecrets(asked.title), asked.line), { kind: 'newJob', title: asked.title }) : undefined;
-                            if (aloud && memory.pendingNewJob) memory.pendingNewJob.sayYes = true;
+                            const aloud = asked.title ? this.askAboutComputer(botId!, playerId, newJobQuestion(hideSecrets(asked.title), asked.line), { kind: 'newJob', title: asked.title, ...(asked.running ? { running: asked.running } : {}) }) : undefined;
+                            // The card says a yes starts it only where one does (TapOnly.ts)
+                            if (aloud && COMPUTER_TAP.newJob === null && memory.pendingNewJob) memory.pendingNewJob.sayYes = true;
                             if (asked.line && !aloud) memory.computerConfirmations?.say(asked.line);
                             const note = aloud ? NEW_JOB_ASK_NOTE : !asked.line ? NEW_JOB_CARD_NOTE : memory.computerConfirmations ? NEW_JOB_ASK_NOTE : newJobAskSaid(asked.line);
                             return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
@@ -6448,7 +6456,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         // "Try again" said in a call: asked out loud about the job Orbit names
                         if (toolCall.name === COMPUTER_TOOL && args?.try_again === true && request.retry) {
                             const retry = await this.retryFor(botId!, memory.userUuid, adminApiService);
-                            if (retry && this.askAboutComputer(botId!, playerId, retryQuestion(hideSecrets(retry.title)), { kind: 'retry', id: retry.id, title: retry.title })) {
+                            // There is no button that tries a job again, so what a yes is told is to type it
+                            if (retry && this.askAboutComputer(botId!, playerId, retryQuestion(hideSecrets(retry.title)), { kind: 'retry', id: retry.id, title: retry.title }, undefined, RETRY_TAP)) {
                                 return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: NEW_JOB_ASK_NOTE }, endedAt: Date.now() };
                             }
                         }
@@ -7652,7 +7661,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             // goes to them as it would from a direct call
             ownersCard: true,
             // Said out loud and not one that runs from speech: always asked, also where an "allow more" would have covered it
-            ...(this.saidOutLoud(botId, playerId, botClient) ? { spoken: true, ...(runsFromSpeech(decision) ? {} : { cardOnly: true }) } : { spoken: false }),
+            ...(this.saidOutLoud(botId, playerId, botClient) ? { spoken: true, ...(runsFromSpeech(decision) && !flaggedDestructive(entry, toolName) ? {} : { cardOnly: true }) } : { spoken: false }),
             // Asked by holding the button: how the card ends is for that person alone
             ...(held ? { alone: true } : {}),
             ...(askAloud ? { askAloud } : {}),

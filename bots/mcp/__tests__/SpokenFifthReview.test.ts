@@ -16,7 +16,8 @@ import { FakeOrbit } from './FakeOrbit';
 
 const ROOM = '!dm:matrix.test';
 const SARA = { uuid: 'uuid-sara', name: 'Sara', matrixUserId: '@sara:matrix.test', isGuest: false };
-const ENTRY: ToolServerEntry = { serverId: 's1', serverUrl: 'https://mcp.example', authType: 'none', fingerprint: 'fp-1', serverName: 'Bank', title: 'Create transfer' };
+// Asking someone else for money is sending, so a spoken yes still does it (TapOnly.ts)
+const ENTRY: ToolServerEntry = { serverId: 's1', serverUrl: 'https://mcp.example', authType: 'none', fingerprint: 'fp-1', serverName: 'Bank', title: 'Request money' };
 const ASK: Extract<GateDecision, { kind: 'ask' }> = { kind: 'ask', heading: 'deletesOrSends', notReviewed: false, policyRevision: 4, fingerprint: 'fp-1' };
 const ALI = { to: 'Ali', amount: 5, currency: 'KWD' };
 
@@ -59,7 +60,7 @@ function setup() {
     };
     /** Asks for the transfer out loud, and the question is heard. */
     const asked = async () => {
-        const proposed = await approvals.propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: 'BANK_CREATE_TRANSFER', toolTitle: 'Create transfer', entry: ENTRY, args: ALI, decision: ASK, cardOnly: true, spoken: true, askAloud: { arabic: false } });
+        const proposed = await approvals.propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: 'BANK_REQUEST_MONEY', toolTitle: 'Request money', entry: ENTRY, args: ALI, decision: ASK, cardOnly: true, spoken: true, askAloud: { arabic: false } });
         const question = (proposed as { line: string }).line;
         approvals.questionHeard('b1', ROOM, SARA, question);
         clock.now += 1_000;
@@ -122,66 +123,37 @@ describe('a card that ends while its edit is on the way', () => {
     });
 });
 
-describe('the "Start a new job?" card when its question is asked again', () => {
-    const QUESTION = 'Start “Find flights” as a new job?';
-    const OFFER = { title: 'Find flights', ask: true, sayYes: true };
-    const UNSAID = { msgtype: 'm.text', body: '* Find flights', 'm.relates_to': { rel_type: 'm.replace', event_id: '$job' } };
+// A computer job spends computer time, so no spoken yes starts one (TapOnly.COMPUTER_TAP): the card goes out again to be tapped
+describe('the "Start a new job?" card and a spoken answer', () => {
+    const QUESTION = 'Start “Find flights” as a new job? Tap to start.';
+    const AGAIN = { title: 'Find flights', ask: true };
 
-    it('goes out again after the words, saying a yes starts it, and the one before stops saying so', async () => {
+    function asked() {
         const s = setup();
         s.approvals.askComputer('b1', ROOM, SARA, { question: QUESTION, then: { kind: 'newJob', title: 'Find flights' } });
         s.approvals.questionHeard('b1', ROOM, SARA, QUESTION);
-        await s.approvals.jobCardSaysYes('b1', ROOM, SARA, 'Find flights', UNSAID, OFFER);
-        s.clock.now += 120_000;
-        expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, 'yes', { startedAt: s.clock.now })).toEqual({ again: QUESTION, newJob: OFFER });
-        expect(s.landed).toEqual([UNSAID]);
-        // The card sent with those words is the one a yes now answers
-        await s.approvals.jobCardSaysYes('b1', ROOM, SARA, 'Find flights', { ...UNSAID, body: '* second' }, OFFER);
-        expect(s.landed).toHaveLength(1);
-        s.approvals.questionHeard('b1', ROOM, SARA, QUESTION);
-        expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, 'yes', { startedAt: s.clock.now })).toEqual({ computer: { kind: 'newJob', title: 'Find flights' } });
-    });
-});
-
-describe('the "Start a new job?" card when their yes is left to a tap', () => {
-    const QUESTION = 'Start “Find flights” as a new job?';
-    const OFFER = { title: 'Find flights', ask: true, sayYes: true };
-    const AGAIN = { title: 'Find flights', ask: true, sayYes: undefined };
-    const UNSAID = { msgtype: 'm.text', body: '* Find flights', 'm.relates_to': { rel_type: 'm.replace', event_id: '$job' } };
-
-    async function offered() {
-        const s = setup();
-        s.approvals.askComputer('b1', ROOM, SARA, { question: QUESTION, then: { kind: 'newJob', title: 'Find flights' } });
-        s.approvals.questionHeard('b1', ROOM, SARA, QUESTION);
-        await s.approvals.jobCardSaysYes('b1', ROOM, SARA, 'Find flights', UNSAID, OFFER);
         s.clock.now += 1_000;
         return s;
     }
 
     it.each([
-        ['the worker had no view of the voice', { speechReported: true, speech: 'off' }],
-        ['when the words began is not known', { untimed: true }],
-    ])('goes out again without "say yes" after the line that says to tap: %s', async (_why, heard) => {
-        const s = await offered();
-        expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, 'yes', { startedAt: s.clock.now, ...heard })).toEqual({ again: cannotSayLine(false), newJob: AGAIN });
-        await settle();
-        expect(s.landed).toEqual([UNSAID]);
+        ['a yes', 'yes', {}],
+        ['a yes long after the question', 'yes', { startedAt: 500_000 }],
+        ['a yes with no voice heard', 'yes', { speechReported: true, speech: 'off' }],
+    ])('goes out again after the line that says to tap: %s', async (_what, words, heard) => {
+        const s = asked();
+        expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, words, { startedAt: s.clock.now, ...heard })).toEqual({ again: 'Tap to start.', newJob: AGAIN });
+        expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, 'yes', { startedAt: s.clock.now })).toBe('none');
+        expect(s.landed).toEqual([]);
     });
 
-    it('goes out again without "say yes" after the answer to a second unclear line', async () => {
-        const s = await offered();
-        expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, 'what was that', { startedAt: s.clock.now })).toEqual({ again: QUESTION, newJob: OFFER });
-        // The card sent with the question asked again is the one the next line is about
-        await s.approvals.jobCardSaysYes('b1', ROOM, SARA, 'Find flights', UNSAID, OFFER);
-        s.approvals.questionHeard('b1', ROOM, SARA, QUESTION);
-        s.clock.now += 1_000;
-        expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, 'hmm the weather', { startedAt: s.clock.now })).toEqual({ newJobAgain: AGAIN });
-        await settle();
-        expect(s.landed).toEqual([UNSAID, UNSAID]);
+    it('goes out again after the answer to anything else they say', async () => {
+        const s = asked();
+        expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, 'what was that', { startedAt: s.clock.now })).toEqual({ newJobAgain: AGAIN });
     });
 
     it('is not sent again after a no', async () => {
-        const s = await offered();
+        const s = asked();
         expect(await s.approvals.spokenAnswer('b1', ROOM, SARA, 'no', { startedAt: s.clock.now })).toBe('no');
     });
 });

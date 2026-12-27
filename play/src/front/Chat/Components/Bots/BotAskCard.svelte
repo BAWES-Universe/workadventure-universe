@@ -93,7 +93,11 @@
     $: if (ask !== seen) {
         if (
             docked &&
-            (!seen || seen.id !== ask.id || !seen.sayYes !== !ask.sayYes || answersOf(seen) !== answersOf(ask))
+            (!seen ||
+                seen.id !== ask.id ||
+                !seen.sayYes !== !ask.sayYes ||
+                !seen.needsTap !== !ask.needsTap ||
+                answersOf(seen) !== answersOf(ask))
         )
             deafUntil = Date.now() + CHANGED_WAIT_MS;
         seen = ask;
@@ -450,7 +454,7 @@
             >
             <!-- As wide as its words, at the card's start: a long title is then cut at its own end, whatever its language -->
             <b class="ask-title max-w-full self-start"><bdi class="block truncate">{shown.title}</bdi></b>
-            {#if shown.sayYes && shown.pay}
+            {#if (shown.sayYes || shown.needsTap) && shown.pay}
                 <!-- Who and how much: never cut -->
                 <span class="ask-key" data-testid="botAskPay">
                     {#if shown.pay.request}<span>{$LL.chat.botAsk.moneyRequest()}</span><span>·</span>{/if}

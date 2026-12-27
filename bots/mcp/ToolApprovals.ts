@@ -28,6 +28,7 @@ import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT, fileQuestion } from './ComputerFileCard';
 import { OWN_ACTION_FINGERPRINT, ownArgsOf } from './OwnActionCard';
+import { askToTap, COMPUTER_TAP, flaggedDestructive, ownTapKind, tapKind, tapLine, type TapKind } from './TapOnly';
 import { PRIVATE_WORDS_KEY, PrivateWords, stillShowsLine, type PrivateWordsChat, type PrivateWordsStore } from './PrivateWords';
 import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, payKey, refusesOrChanges, refusesSoFar, sayable, SpokenAsks, takesBack, type AskVerb, type ComputerYes, type Heard, type SpokenVerdict } from './SpokenAsk';
 import { batchCalls } from './AppBatch';
@@ -271,6 +272,12 @@ interface Card {
     lineTitle?: string;
 }
 
+/** The card as its question out loud leaves it: a spoken yes answers it, or only a tap does, with who and how much either way. */
+function withSpoken(facts: CardFacts, aloud: { kept: boolean; tap: boolean; pay?: AskField['pay'] }): CardFacts {
+    if (aloud.tap) return { ...facts, sayYes: false, needsTap: true, pay: aloud.pay };
+    return aloud.kept ? { ...facts, sayYes: true, needsTap: false, pay: aloud.pay } : facts;
+}
+
 /** Waits for `work`, but no longer than `ms`: it goes on by itself after that. */
 async function waitAtMost(work: Promise<unknown>, ms: number): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -287,6 +294,13 @@ const ASKED_ALOUD_RESULT = {
     message:
         'A card shows them what will happen, and they are asked out loud whether to go ahead: their yes, or a tap on the card, does it. ' +
         'Nothing was done yet. Write nothing more and do not call the tool again.',
+};
+/** The same where no spoken yes does it (TapOnly.ts). */
+const ASKED_TO_TAP_RESULT = {
+    status: 'waiting_for_ok',
+    message:
+        'A card shows them what will happen, and they are told out loud that it needs a tap. Only their tap on the card does it: ' +
+        'nothing they say does. Nothing was done yet. Write nothing more and do not call the tool again.',
 };
 
 const WAITING_RESULT = {
@@ -507,7 +521,7 @@ export class ToolApprovals {
                 if (input.askAloud) sameCard.arabic = input.askAloud.arabic;
                 // Asked out loud again, or for the first time: the card says a yes answers it
                 const again = task ? undefined : this.askAloud(sameCard, input);
-                if (again?.kept) sameCard.facts = { ...sameCard.facts, sayYes: true, pay: again.pay };
+                if (again) sameCard.facts = withSpoken(sameCard.facts, again);
                 // Asked for again by voice: what carries on from its tap is taken as said. Never the other way round: a
                 // typed turn that asks again may be the model repeating what was said, which cannot be told apart here
                 if (input.spoken) sameCard.spoken = true;
@@ -526,7 +540,7 @@ export class ToolApprovals {
                     await this.redraw(sameCard.facts.action.id, sameCard, undefined);
                 }
                 // Drawn again each time it is asked aloud: a game offers "say yes" only on a card written during the call it is in
-                if (again?.kept && sameCard.waiting && !sameCard.closing && !this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined);
+                if ((again?.kept || again?.tap) && sameCard.waiting && !sameCard.closing && !this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined);
                 if (again) return { kind: 'waiting', result: again.result, line: again.line, lineId: sameCard.facts.action.id };
                 return { kind: 'waiting', result: task ? ALREADY_ASKED_TASK_RESULT : nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
             }
@@ -605,7 +619,7 @@ export class ToolApprovals {
             }
             // Worked out before the card goes out, so the card can say that a yes answers it. It counts only once heard
             const aloud = task ? undefined : this.askAloud(card, input);
-            if (aloud?.kept) card.facts = { ...card.facts, sayYes: true, pay: aloud.pay };
+            if (aloud) card.facts = withSpoken(card.facts, aloud);
             try {
                 // Someone may have joined the room while Orbit saved the card: then it goes nowhere, and the saved step is closed below
                 if (task && person.matrixUserId && this.deps.roomStillTheirs && !this.deps.roomStillTheirs(botId, roomId, person.matrixUserId)) throw new Error('The chat is not only theirs any more');
@@ -616,7 +630,8 @@ export class ToolApprovals {
                 if (task) await this.cardShown(action.id);
             } catch (error) {
                 // No card, no OK: the saved action is closed so a tap can never find it
-                if (aloud?.kept) this.spokenAsks.drop(SpokenAsks.key(botId, roomId, person.uuid));
+                const key = SpokenAsks.key(botId, roomId, person.uuid);
+                if (aloud && this.spokenAsks.get(key)?.cardId === action.id) this.spokenAsks.drop(key);
                 console.warn(`[ToolApprovals] Could not show the card for ${toolName}:`, errorText(error));
                 const closed = await this.deps.orbit.cancel(botId, action.id, { actorKey: person.uuid, revision: action.revision }).then(
                     () => true,
@@ -723,22 +738,52 @@ export class ToolApprovals {
      * The words that ask the person about this card out loud, and what the model is told. A question only from the card's own
      * facts; one that can't be said so says to tap. Undefined when not asked aloud, or when another card's question is on its way.
      */
-    private askAloud(card: Card, input: ProposeInput): { result: Record<string, unknown>; line: string; kept: boolean; pay?: AskField['pay'] } | undefined {
+    private askAloud(card: Card, input: ProposeInput): { result: Record<string, unknown>; line: string; kept: boolean; tap: boolean; pay?: AskField['pay'] } | undefined {
         if (!input.askAloud) return undefined;
         const { facts } = card;
         const { arabic } = input.askAloud;
-        const question = this.questionFor(card, input, arabic);
-        if (!question) return { result: WAITING_RESULT, line: cannotSayLine(arabic), kept: false };
         const [first, second] = batchCalls(facts.action.arguments) ?? [];
-        const acting = first && !second ? first.slug : facts.action.toolName;
-        const sends = /send|reply|forward|share|publish|invite|post/i.test(`${acting} ${facts.title}`) && !takesBack(acting, facts.title);
         const own = facts.action.toolFingerprint === OWN_ACTION_FINGERPRINT ? ownArgsOf(facts.action.arguments) : null;
-        const verbs = askVerbs(facts.action.toolName, facts.title, own?.approve ?? '', ...(batchCalls(facts.action.arguments)?.map((call) => call.slug) ?? []));
-        const kept = this.spokenAsks.prepare(SpokenAsks.key(card.botId, card.roomId, card.person.uuid), { cardId: facts.action.id, revision: facts.action.revision, question, sends, verbs, arabic });
-        if (kept && card.unsavedSay) card.privateQuestion = question;
+        // Paying and deleting are never done by a spoken yes, whatever the question says (TapOnly.ts)
+        const kind = this.tapKindOf(card, input);
+        const tap = kind ? tapLine(kind, arabic) : undefined;
         const only = first && !second ? first : { slug: facts.action.toolName, args: facts.action.arguments };
         const pay = own ? undefined : payKey({ toolName: only.slug, title: facts.title, actsAs: facts.actsAs, lines: facts.lines, args: only.args });
-        return kept ? { result: ASKED_ALOUD_RESULT, line: question, kept, pay } : undefined;
+        const key = SpokenAsks.key(card.botId, card.roomId, card.person.uuid);
+        const ask = { cardId: facts.action.id, revision: facts.action.revision, arabic };
+        const composed = this.questionFor(card, input, arabic);
+        const question = composed && tap ? sayable(askToTap(composed, tap)) : composed;
+        if (!question) {
+            // A yes to "check the card and tap" is still told what the tap does
+            if (tap) this.spokenAsks.prepare(key, { ...ask, question: cannotSayLine(arabic), sends: false, tap, unsaid: true });
+            return { result: WAITING_RESULT, line: cannotSayLine(arabic), kept: false, tap: !!tap, pay };
+        }
+        const acting = first && !second ? first.slug : facts.action.toolName;
+        const sends = /send|reply|forward|share|publish|invite|post/i.test(`${acting} ${facts.title}`) && !takesBack(acting, facts.title);
+        const verbs = askVerbs(facts.action.toolName, facts.title, own?.approve ?? '', ...(batchCalls(facts.action.arguments)?.map((call) => call.slug) ?? []));
+        const kept = this.spokenAsks.prepare(key, { ...ask, question, sends, verbs, ...(tap ? { tap } : {}) });
+        if (kept && card.unsavedSay) card.privateQuestion = question;
+        return kept ? { result: tap ? ASKED_TO_TAP_RESULT : ASKED_ALOUD_RESULT, line: question, kept, tap: !!tap, pay } : undefined;
+    }
+
+    /** Whether this card is one only a tap may answer, and why, from what it holds (TapOnly.ts). */
+    private tapKindOf(card: Card, input: ProposeInput): TapKind | null {
+        const { facts } = card;
+        // A computer job spends the month's computer time
+        if (isFileCard(card)) return 'start';
+        if (facts.action.toolFingerprint === OWN_ACTION_FINGERPRINT) {
+            const own = ownArgsOf(facts.action.arguments);
+            return own ? ownTapKind(own) : 'confirm';
+        }
+        return tapKind({
+            name: facts.action.toolName,
+            args: facts.action.arguments,
+            title: facts.title,
+            heading: input.decision.heading,
+            ...(facts.actsAs ? { app: facts.actsAs } : {}),
+            destructive: flaggedDestructive(input.entry, facts.action.toolName),
+            notReviewed: input.decision.notReviewed || input.decision.coversWorkflows === true,
+        });
     }
 
     /** The card's question from its own facts, or null when it can't be said from them. */
@@ -776,10 +821,13 @@ export class ToolApprovals {
      * A question about the computer, said in the turn's own words: a plain yes to it is handed back to the turn. False when the
      * words can't be said as written, or another question is on its way.
      */
-    askComputer(botId: string, roomId: string, person: Asker, ask: { question: string; then: ComputerYes; arabic?: boolean; verbs?: AskVerb[] }): boolean {
+    askComputer(botId: string, roomId: string, person: Asker, ask: { question: string; then: ComputerYes; arabic?: boolean; verbs?: AskVerb[]; tap?: string }): boolean {
         if (!sayable(ask.question)) return false;
         const verbs: AskVerb[] = ask.then.kind === 'control' ? [] : ['start', 'run'];
-        const kept = this.spokenAsks.prepare(SpokenAsks.key(botId, roomId, person.uuid), { cardId: `computer:${randomKey()}`, revision: 0, sends: false, verbs, ...ask });
+        // What spends computer time or ends a job takes a tap (TapOnly.ts), whatever the caller passes
+        const kind = COMPUTER_TAP[ask.then.kind];
+        const tap = kind ? ask.tap ?? tapLine(kind, ask.arabic === true) : undefined;
+        const kept = this.spokenAsks.prepare(SpokenAsks.key(botId, roomId, person.uuid), { cardId: `computer:${randomKey()}`, revision: 0, sends: false, verbs, ...ask, tap });
         if (kept) void this.unsay(botId, roomId, person);
         return kept;
     }
@@ -865,7 +913,11 @@ export class ToolApprovals {
         }
         // Left to a tap: the game shows the new job card only while it is the newest message, so it goes out again, without "say
         // yes". It is the same offer, and starts under the same key as the first (ComputerRequest.newJobCard)
-        const toTap = offer && { ...offer, sayYes: undefined };
+        // Also for one that never said a yes starts it (TapOnly.ts): the card is made again from what was asked
+        const asksJob = asked.then?.kind === 'newJob' ? asked.then : undefined;
+        const toTap = offer
+            ? { ...offer, sayYes: undefined }
+            : asksJob && { title: hideSecrets(asksJob.title), ask: true, ...(asksJob.running ? { running: hideSecrets(asksJob.running) } : {}) };
         if (verdict.kind === 'tap') return { again: verdict.line, ...(toTap ? { newJob: toTap } : {}) };
         if (verdict.kind === 'dropped' && toTap) return { newJobAgain: toTap };
         if (verdict.kind === 'yes') {

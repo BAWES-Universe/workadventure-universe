@@ -58,7 +58,11 @@ function setup() {
         await new Promise((resolve) => setTimeout(resolve, 0));
         return verdict;
     };
-    return { approvals, orbit, sent, outcomes, run, clock, propose, heard, say };
+    const tap = async (id = 'act_1') => {
+        await approvals.handleTap('b1', ROOM, SARA, { ask: id, revision: 1, tap: { action: 'decide', option: 'approve' } as never });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    return { approvals, orbit, sent, outcomes, run, clock, propose, heard, say, tap };
 }
 
 beforeEach(() => {
@@ -660,15 +664,16 @@ describe('a yes that says the question’s own verb', () => {
         expect(parseSpokenAnswer(words)).not.toBe('yes');
     });
 
-    it('runs the action on "yes, delete it" to a question about deleting, and keeps the card open meanwhile', async () => {
+    it('says to tap on "yes, delete it" to a question about deleting, and keeps the card open', async () => {
         const s = setup();
         await s.propose({ toolName: 'GMAIL_DELETE_DRAFT', toolTitle: 'Delete draft', args: { subject: 'Lunch' } });
-        const question = "I'll delete the draft in Gmail. The subject is “Lunch”. OK?";
+        const question = "I'll delete the draft in Gmail. The subject is “Lunch”. Tap to delete.";
         s.heard(question);
         await s.approvals.onPersonMessage('b1', ROOM, SARA, 'yes, delete it');
         expect(s.orbit.actions.get('act_1')!.status).toBe('waiting');
-        expect(await s.say('yes, delete it')).toBe('yes');
-        expect(s.run).toHaveBeenCalledTimes(1);
+        expect(await s.say('yes, delete it')).toEqual({ again: 'Tap to delete.' });
+        expect(s.orbit.actions.get('act_1')!.status).toBe('waiting');
+        expect(s.run).not.toHaveBeenCalled();
     });
 });
 
@@ -853,20 +858,12 @@ describe('no or wait after the yes, or heard only in part', () => {
         expect(s.run).not.toHaveBeenCalled();
     });
 
-    it('takes back a computer yes too, until their next yes', async () => {
+    it('takes no spoken yes to stopping a job: it says to tap, once', async () => {
         const s = setup();
-        const ask = () => {
-            s.approvals.askComputer('b1', ROOM, SARA, { question: 'Stop the job?', then: { kind: 'control' }, verbs: ['stop', 'cancel'] });
-            s.heard('Stop the job?');
-        };
-        ask();
-        expect(await s.say('yes, stop it')).toEqual({ computer: { kind: 'control' } });
-        expect(s.approvals.calledOff('b1', ROOM, SARA)).toBe(false);
-        await s.approvals.onPersonMessage('b1', ROOM, SARA, 'wait');
-        expect(s.approvals.calledOff('b1', ROOM, SARA)).toBe(true);
-        ask();
-        expect(await s.say('yes')).toEqual({ computer: { kind: 'control' } });
-        expect(s.approvals.calledOff('b1', ROOM, SARA)).toBe(false);
+        s.approvals.askComputer('b1', ROOM, SARA, { question: 'Stop the job? Tap to confirm.', then: { kind: 'control' }, verbs: ['stop', 'cancel'] });
+        s.heard('Stop the job? Tap to confirm.');
+        expect(await s.say('yes, stop it')).toEqual({ again: 'Tap to confirm.' });
+        expect(await s.say('yes')).toBe('none');
     });
 });
 
@@ -895,12 +892,15 @@ describe('a payment or a computer job on a spoken yes', () => {
 
     it('asks with the recipient and amount of the held call, and pays that call once on one yes', async () => {
         const s = await paying();
-        expect(s.question).toBe("5 KWD to Omar, with Bank. OK?");
-        expect((s.sent[0].content[ASK_KEY] as AskField).pay).toEqual({ who: 'Omar', amount: '5 KWD' });
+        expect(s.question).toBe("5 KWD to Omar, with Bank. Tap to pay.");
+        expect(s.sent[0].content[ASK_KEY] as AskField).toMatchObject({ needsTap: true, pay: { who: 'Omar', amount: '5 KWD' } });
+        expect((s.sent[0].content[ASK_KEY] as AskField).sayYes).toBeUndefined();
         s.heard(s.question);
-        expect(await s.say('yes, send it')).toBe('yes');
-        expect(await s.say('yes')).toBe('none');
+        expect(await s.say('yes, send it')).toEqual({ again: 'Tap to pay.' });
+        expect(await s.say('yes')).toBe('dropped');
         await s.approvals.onPersonMessage('b1', ROOM, SARA, 'yes');
+        expect(s.run).not.toHaveBeenCalled();
+        await s.tap();
         expect(s.run).toHaveBeenCalledTimes(1);
         expect((s.run.mock.calls[0] as unknown[])[3]).toEqual({ to: 'Omar', amount: 5, currency: 'KWD' });
     });
@@ -910,20 +910,20 @@ describe('a payment or a computer job on a spoken yes', () => {
         s.heard(s.question);
         expect(await s.say('make it 50')).toBe('no');
         const again = (await s.propose({ ...PAY, args: { ...s.args, amount: 50 } })) as { line: string };
-        expect(again.line).toBe("50 KWD to Omar, with Bank. OK?");
-        expect(await s.say('yes')).not.toBe('yes');
-        expect(s.run).not.toHaveBeenCalled();
+        expect(again.line).toBe("50 KWD to Omar, with Bank. Tap to pay.");
         s.heard(again.line);
-        expect(await s.say('yes')).toBe('yes');
+        expect(await s.say('yes')).toEqual({ again: 'Tap to pay.' });
+        expect(s.run).not.toHaveBeenCalled();
+        await s.tap('act_2');
         expect(s.run).toHaveBeenCalledTimes(1);
         expect((s.run.mock.calls[0] as unknown[])[3]).toEqual({ to: 'Omar', amount: 50, currency: 'KWD' });
     });
 
-    it('starts the job that was asked about, once: the words of the yes name nothing', async () => {
+    it('starts no job on a spoken yes: it says to tap, and the card goes out again', async () => {
         const s = setup();
         s.approvals.askComputer('b1', ROOM, SARA, { question: 'Start a new job, “Book the hotel”?', then: { kind: 'newJob', title: 'Book the hotel' }, verbs: ['start', 'run'] });
         s.heard('Start a new job, “Book the hotel”?');
-        expect(await s.say('yes, start it')).toEqual({ computer: { kind: 'newJob', title: 'Book the hotel' } });
+        expect(await s.say('yes, start it')).toEqual({ again: 'Tap to start.', newJob: { title: 'Book the hotel', ask: true } });
         expect(await s.say('yes, start it')).toBe('none');
     });
 

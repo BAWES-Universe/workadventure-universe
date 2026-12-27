@@ -629,3 +629,22 @@ describe("whether the card's account is the person's only one of its App", () =>
         expect(askGlance(card({ lines: [{ label: "To", text: "Noor" }] }), true).essential).toBe(true);
     });
 });
+
+describe("a card asked about out loud that only a tap does (paying, deleting)", () => {
+    const pay = { who: "Ali", amount: "500 KWD" };
+    const read = () => readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, needsTap: true, pay }), 50_000)!;
+
+    it("reads that it needs a tap, with who and how much, and never that a yes answers it", () => {
+        expect(read().needsTap).toBe(true);
+        expect(read().sayYes).toBeUndefined();
+        expect(read().pay).toEqual(pay);
+        // Nothing to take off a card that never said a yes answers it, in a call or out of one
+        expect(offeredByVoice(read(), undefined).needsTap).toBe(true);
+        expect(offeredByVoice(read(), undefined).pay).toEqual(pay);
+    });
+
+    it("says who and how much on the phone's small card", () => {
+        expect(askGlance(read()).pay).toEqual(pay);
+        expect(askGlance(read()).essential).toBe(true);
+    });
+});

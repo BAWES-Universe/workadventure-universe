@@ -3001,6 +3001,14 @@ export class BotClient {
         return undefined;
     }
 
+    /** Whether this bot sees the person with this uuid in a bubble with another person: false also when it cannot see them. */
+    seesInCompany(uuid: string): boolean {
+        const bots = BotClient.botUserIdsByRoom.get(this.config.roomUrl);
+        return [...this.players.values()].some(
+            (player) => player.uuid === uuid && this.getBubbleUserIds(player.userId)?.some((id) => id !== player.userId && !bots?.has(id)) === true
+        );
+    }
+
     /**
      * Where this bot sees the player with this uuid, or undefined when that player is not in the bot's room (or the
      * bot has no position for them yet). Bots are never returned.

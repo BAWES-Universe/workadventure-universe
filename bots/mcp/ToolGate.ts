@@ -76,6 +76,8 @@ export interface GateCall {
      * Undoable.ts allows. Any other asks first, and a server never checked is not used.
      */
     spoken?: boolean;
+    /** The server flags the tool as destructive: asked for aloud it never runs by itself (TapOnly.ts). */
+    destructive?: boolean;
     /**
      * What the call is asked with. A ready-made App's batch call is judged by each action inside it (game "Ask, Do, Ignore" for
      * Bricks): without them it is only offered, never judged as itself.
@@ -130,7 +132,7 @@ const uncheckedLine = (call: GateCall) => `${nameOf(call)} can't be used by voic
  * working link.
  */
 function heldForATap(call: GateCall, decision: GateDecision): GateDecision {
-    if (decision.kind !== 'run' || !decision.heading || runsFromSpeech(decision)) return decision;
+    if (decision.kind !== 'run' || !decision.heading || (runsFromSpeech(decision) && !call.destructive)) return decision;
     if (call.toolName.trim().toUpperCase() === 'COMPOSIO_MANAGE_CONNECTIONS' && !replacesConnection(call)) return decision;
     // With nothing to hold a card to, it is not run at all
     if (decision.policyRevision === undefined || !decision.fingerprint) return refusal('voice_unchecked', uncheckedLine(call));

@@ -56,7 +56,9 @@ export interface AskField {
     unfolded?: boolean;
     /** Its question is being asked out loud: a spoken yes answers it as a tap would, and the card says so. */
     sayYes?: boolean;
-    /** Beside `sayYes`, for a payment: who is paid and how much, for the one line of a phone's slim bar. `request`: it asks them for it. */
+    /** Asked about out loud, and only a tap does it: paying and deleting are never done by a spoken yes (TapOnly.ts). */
+    needsTap?: boolean;
+    /** Beside `sayYes` or `needsTap`, for a payment: who is paid and how much, for the one line of a phone's slim bar. `request`: it asks them for it. */
     pay?: { who?: string; amount: string; request?: true };
     checkAt?: { label: string; url: string };
     /** Its lines are for this card alone: they are copied nowhere else (a memory being forgotten). */
@@ -269,6 +271,8 @@ export interface CardFacts {
     unfolded?: boolean;
     /** See AskField.sayYes. */
     sayYes?: boolean;
+    /** See AskField.needsTap. */
+    needsTap?: boolean;
     /** See AskField.pay. */
     pay?: AskField['pay'];
     /** What the card holds in words kept nowhere (a memory being forgotten): once it no longer waits, these lines are drawn instead. */
@@ -311,7 +315,9 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
         ...(everyTime ? { everyTime: true } : {}),
         ...(facts.notReviewed ? { notReviewed: true } : {}),
         ...(facts.unfolded ? { unfolded: true } : {}),
-        ...(facts.sayYes && !answer ? { sayYes: true, ...(facts.pay ? { pay: facts.pay } : {}) } : {}),
+        ...(facts.sayYes && !answer ? { sayYes: true } : {}),
+        ...(facts.needsTap && !answer ? { needsTap: true } : {}),
+        ...((facts.sayYes || facts.needsTap) && !answer && facts.pay ? { pay: facts.pay } : {}),
         ...(facts.checkAt ? { checkAt: facts.checkAt } : {}),
         ...(facts.app ? { app: { botId: facts.app.botId, serverId: facts.app.serverId, name: clip(facts.app.name, 120) } } : {}),
         ...(facts.grant ? { grant: facts.grant } : {}),
