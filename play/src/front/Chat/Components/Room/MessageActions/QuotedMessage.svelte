@@ -56,7 +56,7 @@
     {/if}
     <span class="text">
         <span class="who">{name}</span>
-        <span class="what">{description}</span>
+        <span class="what"><bdi>{description}</bdi></span>
     </span>
 </div>
 

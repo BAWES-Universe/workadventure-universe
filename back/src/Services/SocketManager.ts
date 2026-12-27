@@ -734,7 +734,7 @@ export class SocketManager {
             const error = asError(e);
             console.error("An error happened while answering a query:", e);
             Sentry.captureException(`An error happened while answering a query: ${error.message}`, {
-                extra: { queryMessage, userId: user.id, userUuid: user.uuid, roomId: gameRoom.roomUrl },
+                extra: { queryKind: queryMessage.query?.$case, userId: user.id, roomId: gameRoom.roomUrl },
             });
             answerMessage.answer = {
                 $case: "error",
@@ -1107,9 +1107,7 @@ export class SocketManager {
                     "'. Maybe the user left the room a few milliseconds ago and there was a race condition?"
             );
             Sentry.captureException(
-                "In sendAdminMessage, could not find user with id '" +
-                    recipientUuid +
-                    "'. Maybe the user left the room a few milliseconds ago and there was a race condition?"
+                "In sendAdminMessage, could not find the user. Maybe the user left the room a few milliseconds ago and there was a race condition?"
             );
             return;
         }
@@ -1149,9 +1147,7 @@ export class SocketManager {
                     "'. Maybe the user left the room a few milliseconds ago and there was a race condition?"
             );
             Sentry.captureException(
-                "In banUser, could not find user with id '" +
-                    recipientUuid +
-                    "'. Maybe the user left the room a few milliseconds ago and there was a race condition?"
+                "In banUser, could not find the user. Maybe the user left the room a few milliseconds ago and there was a race condition?"
             );
             return;
         }
