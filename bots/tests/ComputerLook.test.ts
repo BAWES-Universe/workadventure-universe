@@ -409,6 +409,45 @@ describe('the mark on a reply that looked', () => {
     });
 });
 
+describe('the mark of a computer job’s report', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+
+    it('stays in the history, and what is made while it is in view is marked from then and leaves a day later', () => {
+        vi.useFakeTimers();
+        try {
+            const memory = new ConversationMemory();
+            memory.setHistoryWindow('b', 8);
+            const say = (sender: 'person' | 'bot', text: string) => memory.addMessage('b', 1, text, sender, 'matrix-dm', false);
+            const lines = () => memory.getMemory('b', 1)!.conversationHistory;
+            memory.addOwnPost('b', 1, 'Visa form is done. I made letter.pdf.', 'matrix-dm', Date.now(), '$told', true);
+            expect(memory.holdsComputerWords('b', 1)).toBe(true);
+            expect(memory.computerMarkInView('b', 1)?.report).toBe(true);
+            vi.advanceTimersByTime(2 * DAY);
+            say('person', 'and?');
+            say('bot', 'the letter is in your files');
+            expect(lines()[2]).toMatchObject({ fromComputer: Date.now(), fromReport: true });
+            vi.advanceTimersByTime(DAY + 1000);
+            say('person', 'thanks');
+            expect(lines().map((line) => line.message)).toEqual(['Visa form is done. I made letter.pdf.', 'and?', 'thanks']);
+            expect(memory.holdsComputerWords('b', 1)).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('gives way to the mark of a look, and is not on other things the Brick posts on its own', () => {
+        const memory = new ConversationMemory();
+        memory.setHistoryWindow('b', 8);
+        memory.addOwnPost('b', 1, 'Time to call Sam.', 'matrix-dm', Date.now(), '$reminder');
+        expect(memory.holdsComputerWords('b', 1)).toBe(false);
+        memory.addOwnPost('b', 1, 'Visa form is done. I made letter.pdf.', 'matrix-dm', Date.now(), '$told', true);
+        memory.getMemory('b', 1)!.computerRead = Date.now();
+        memory.addMessage('b', 1, 'I looked', 'bot', 'matrix-dm', false);
+        expect(memory.getMemory('b', 1)!.conversationHistory[2].fromReport).toBeUndefined();
+        expect(memory.computerMarkInView('b', 1)?.report).toBe(false);
+    });
+});
+
 describe('what a later reply may keep, pass on or make', () => {
     const history = [{ sender: 'person' as const, message: 'remind me to pick up the car at 5' }];
 

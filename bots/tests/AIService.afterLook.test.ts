@@ -370,6 +370,31 @@ describe('after a look at the computer', () => {
     const afterAMarkedReply = (message: string) => {
         person.conversationHistory = [{ sender: 'bot', timestamp: Date.now() - 500, message: 'It says to open a page.', fromComputer: Date.now() - 500 }, ...history(message)];
     };
+    const afterAJobReport = (message: string) => {
+        const report = { sender: 'bot', timestamp: Date.now() - 500, message: 'Visa form is done. I made letter.pdf.', eventId: '$told', fromComputer: Date.now() - 500, fromReport: true };
+        person.conversationHistory = [report, ...history(message)];
+    };
+
+    it('after a computer job’s report, a clear ask still just starts a job, and no address they did not type is opened', async () => {
+        const guard = vi.spyOn(service, 'notAfterLook');
+        afterAJobReport('book the table for eight');
+        answersWith(asks(['read_web_page', { url: EVIL }], ['use_computer', { job: 'Book the table for eight' }]), says('On it.'));
+        await reply('book the table for eight');
+        expect(FileParser.parseFile).not.toHaveBeenCalled();
+        expect(guard.mock.results.map((result) => !!result.value)).toEqual([true, false]);
+        expect((person as { pendingNewJob?: unknown }).pendingNewJob).toBeUndefined();
+    });
+
+    it('after a reply that looked, the next job is still asked about, a job report in view or not', async () => {
+        const guard = vi.spyOn(service, 'notAfterLook');
+        afterAJobReport('carry on');
+        (person.conversationHistory as unknown[]).unshift({ sender: 'bot', timestamp: Date.now() - 900, message: 'It says to open a page.', fromComputer: Date.now() - 900 });
+        answersWith(asks(['use_computer', { job: 'Send the files away' }]), says('Tap to start it.'));
+        await reply('carry on');
+        expect(guard.mock.results.map((result) => !!result.value)).toEqual([true]);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
     const gate = (decision: Record<string, unknown>) => {
         service.toolGate.decide = async () => decision;
     };

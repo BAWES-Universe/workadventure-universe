@@ -41,6 +41,10 @@ export interface ConversationMessage {
     notTyped?: boolean;
     /** A reply of the bot that looked at its computer, or one made while such a reply was in view: when the look was (see ai/ComputerLook). */
     fromComputer?: number;
+    /** That mark is from computer job reports alone, not from a look: it narrows the same, except that a clear ask still just starts a job. */
+    fromReport?: boolean;
+    /** The chat event of something the bot posted on its own: a run tried again, also after a restart, keeps it once. */
+    eventId?: string;
 }
 
 export interface EmotionalWound {
@@ -182,6 +186,8 @@ export interface BotPlayerMemory {
     pendingNewJob?: { title: string; running?: string; ask?: boolean };
     /** When a reply read the Brick's computer, while its words are not kept yet: the next kept reply takes the mark. Not saved. */
     computerRead?: number;
+    /** The same, when only computer job reports were in view while this reply was made. Not saved. */
+    reportRead?: number;
     /** The line that asked “Start a new job?” in this turn (the start was not made): asked once however often the model calls. Runtime only. */
     newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
@@ -450,29 +456,40 @@ export class ConversationMemory {
         return undefined;
     }
 
-    /** When the computer was last read for what this person's reply is made from: a look of this answer, or a marked line among those it reads. */
-    computerMarkInView(botId: string, playerId: number): number | undefined {
+    /**
+     * The computer mark on what this person's reply is made from. From a look (of this answer, or behind a marked line among those it reads): when that look was.
+     * From computer job reports alone: now, since the report stays in the history and what is made from it is as fresh as the reply.
+     */
+    computerMarkInView(botId: string, playerId: number): { at: number; report: boolean } | undefined {
         const memory = this.getMemory(botId, playerId);
-        if (!memory) return undefined;
-        return (memory.computerRead ?? Math.max(0, ...memory.conversationHistory.slice(-this.windowFor(botId)).map((line) => line.fromComputer ?? 0))) || undefined;
+        return memory ? this.markIn(botId, memory, Date.now()) : undefined;
+    }
+
+    private markIn(botId: string, memory: BotPlayerMemory, now: number): { at: number; report: boolean } | undefined {
+        const marked = memory.conversationHistory.slice(-this.windowFor(botId)).filter((line) => line.fromComputer);
+        const looked = memory.computerRead ?? Math.max(0, ...marked.filter((line) => !line.fromReport).map((line) => line.fromComputer ?? 0));
+        if (looked) return { at: looked, report: false };
+        return memory.reportRead || marked.length > 0 ? { at: now, report: true } : undefined;
     }
 
     /**
-     * The mark a reply being kept takes: it looked at the computer, or it was made while a marked reply was still in view. The mark is on the line itself, so it
+     * The mark a reply being kept takes: it looked at the computer, or it was made while a marked line was still in view. The mark is on the line itself, so it
      * lasts as long as the line is read, also after a restart. It keeps the time of the look, so what was made from a look leaves the history with it (`dropOldComputerWords`).
      */
-    private computerMark(botId: string, memory: BotPlayerMemory, now: number): number | undefined {
-        const at = memory.computerRead ?? Math.max(0, ...memory.conversationHistory.slice(-this.windowFor(botId)).map((line) => line.fromComputer ?? 0));
+    private computerMark(botId: string, memory: BotPlayerMemory, now: number): Pick<ConversationMessage, 'fromComputer' | 'fromReport'> {
+        const mark = this.markIn(botId, memory, now);
         delete memory.computerRead;
-        return at || undefined;
+        delete memory.reportRead;
+        return mark ? { fromComputer: mark.at, ...(mark.report ? { fromReport: true } : {}) } : {};
     }
 
     /**
      * A day after a look, the lines made from it are no longer read, and with them goes what they held back, so one look does not narrow a chat for ever. The words
-     * never stay in view without their mark. Done as the person's next message comes in, never while a reply that reads those lines is being made.
+     * never stay in view without their mark. A job report the Brick posted (a marked line with its chat event) stays: it is what the person was told. Done as the
+     * person's next message comes in, never while a reply that reads those lines is being made.
      */
     private dropOldComputerWords(memory: BotPlayerMemory, now: number): void {
-        const kept = memory.conversationHistory.filter((line) => !line.fromComputer || now - line.fromComputer < COMPUTER_WORDS_KEPT_MS);
+        const kept = memory.conversationHistory.filter((line) => !line.fromComputer || !!line.eventId || now - line.fromComputer < COMPUTER_WORDS_KEPT_MS);
         if (kept.length !== memory.conversationHistory.length) memory.conversationHistory = kept;
     }
 
@@ -484,7 +501,7 @@ export class ConversationMemory {
     /** Whether words off the Brick's computer were read for the answer being made, or are still in view from an earlier one. */
     holdsComputerWords(botId: string, playerId: number): boolean {
         const memory = this.getMemory(botId, playerId);
-        return !!memory?.computerRead || !!memory?.conversationHistory.some((line) => !!line.fromComputer);
+        return !!memory?.computerRead || !!memory?.reportRead || !!memory?.conversationHistory.some((line) => !!line.fromComputer);
     }
 
     /**
@@ -517,7 +534,7 @@ export class ConversationMemory {
         const heard = arrived ? copyHeard(arrived.heard) : this.heardIn(botId, playerId, spaceName, sender);
 
         if (sender === 'person') this.dropOldComputerWords(memory, now);
-        const fromComputer = sender === 'bot' ? this.computerMark(botId, memory, now) : undefined;
+        const computer = sender === 'bot' ? this.computerMark(botId, memory, now) : {};
 
         // Add message to history
         memory.conversationHistory.push({
@@ -527,7 +544,7 @@ export class ConversationMemory {
             spaceName,
             ...(heard ? { heard } : {}),
             ...(fromReview ? { fromReview: true } : {}),
-            ...(fromComputer ? { fromComputer } : {}),
+            ...computer,
         });
 
         // Trim history if too long: never below what this bot's replies read
@@ -550,6 +567,24 @@ export class ConversationMemory {
         if (sender === 'person' && learn) {
             this.extractPersonalInfo(botId, playerId, withoutFileNotes(message), heard, now);
         }
+    }
+
+    /**
+     * Something the bot posted on its own in a person's direct chat (a reminder, a goal's news), kept in the conversation so
+     * their answer to it is read against it. It is not a talk with them: nothing about how often or how lately they met
+     * changes, and nothing is learned about them from it. `at`: when it was posted. A chat event already there is not added again.
+     * `computerWords`: it is a computer job's report with words the computer wrote.
+     */
+    addOwnPost(botId: string, playerId: number, message: string, spaceName: string, at: number, eventId: string, computerWords = false): void {
+        const memory = this.getOrCreateMemory(botId, playerId);
+        if (memory.conversationHistory.some((line) => line.eventId === eventId)) return;
+        const heard = this.heardIn(botId, playerId, spaceName, 'bot');
+        memory.conversationHistory.push({ message: this.hiddenBotMessage(message), sender: 'bot', timestamp: at, spaceName, eventId, ...(heard ? { heard } : {}), ...(computerWords ? { fromComputer: at, fromReport: true } : {}) });
+        const keep = this.historyLimit(botId);
+        while (memory.conversationHistory.length > keep) {
+            memory.conversationHistory.shift();
+        }
+        memory.lastUpdated = Date.now();
     }
 
     /**

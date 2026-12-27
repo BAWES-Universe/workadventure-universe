@@ -401,7 +401,7 @@ export class MatrixChatRoom
         const unsent = this.matrixRoom
             .getPendingEvents()
             .filter((ev: MatrixEvent) => ev.status === EventStatus.NOT_SENT)
-            .filter((ev) => !this.outbox?.dropIfNotMine(ev));
+            .filter((ev) => !this.outbox?.dropStray(ev));
         unsent.forEach((event) => {
             const deleted = event.isRedaction() ? event.getAssociatedId() : undefined;
             if (deleted !== undefined) {

@@ -92,7 +92,7 @@ export function readsData(name: string, servers: Map<string, ToolServerEntry>): 
 }
 
 /** This reply has read the computer (`read`), or an earlier one that did is still in view (`before`): what may then run is narrower (see ComputerLook). */
-export interface LookGuard { read: boolean; before: boolean; /** What this reply's tools were given and gave back, the look aside: a file a tool made here may be sent. */ shown?: Array<{ gave: unknown; got: string }>; unspoken?: boolean }
+export interface LookGuard { read: boolean; before: boolean; /** What `before` rests on is computer job reports alone, no look: a clear ask still just starts a job. */ reports?: boolean; /** What this reply's tools were given and gave back, the look aside: a file a tool made here may be sent. */ shown?: Array<{ gave: unknown; got: string }>; unspoken?: boolean }
 
 /**
  * A web lookup of the Brick's own: its page reader, or a research App that Orbit marks as one (Instant's `research` kind). A tool server the owner
@@ -2934,7 +2934,7 @@ export class AIService {
                         // The Apps a review said the computer could do better for the rest: a use_computer that names one is Orbit's to weigh
                         const reviewedApps = new Set<string>();
                         // What may run once the computer has been looked at: in this reply, or in an earlier one still in view
-                        const look: LookGuard = { read: false, before: this.lookedBefore(botId, playerId), unspoken: turn?.unspoken };
+                        const look: LookGuard = { read: false, before: this.lookedBefore(botId, playerId), reports: this.onlyReportsBefore(botId, playerId), unspoken: turn?.unspoken };
                         // Notes to the Universe team in this reply: the steps it ran (what they were and how they ended, never what they gave back),
                         // and the chat's message it answers, which with what a note is about is the note's reference (sent again, the same note)
                         const reportTurn: ReportTurn = newReportTurn(channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.dmEventId : undefined);
@@ -6212,7 +6212,14 @@ ${toolsOffClosing()}`;
     private lookedBefore(botId: string | undefined, playerId: number | undefined): boolean {
         if (!botId || playerId === undefined) return false;
         const memory = this.conversationMemory?.getMemory(botId, playerId);
-        return !!memory?.computerRead || (this.recentHistoryOf(memory, botId) ?? []).some((line) => !!line.fromComputer);
+        return !!memory?.computerRead || !!memory?.reportRead || (this.recentHistoryOf(memory, botId) ?? []).some((line) => !!line.fromComputer);
+    }
+
+    /** Whether none of that comes from a look: only computer job reports the Brick posted, or replies made while just those were in view. */
+    private onlyReportsBefore(botId: string | undefined, playerId: number | undefined): boolean {
+        if (!botId || playerId === undefined) return false;
+        const memory = this.conversationMemory?.getMemory(botId, playerId);
+        return !memory?.computerRead && (this.recentHistoryOf(memory, botId) ?? []).every((line) => !line.fromComputer || !!line.fromReport);
     }
 
     /** Whether a call names a web address (with `recipients`, also an e-mail address or a recipient) the person did not type in a message still in view. */
@@ -6265,6 +6272,8 @@ ${toolsOffClosing()}`;
             if (reaches && this.namesUntyped(args(), botId, playerId, true)) return AFTER_LOOK_ADDRESS_NOTE;
             return AFTER_LOOK_KEEPS_WORDS.includes(name) && !inTheirWords(args(), history) ? AFTER_LOOK_WORDS_NOTE : undefined;
         }
+        // A job's own report is no reason to ask before the next job: a clear ask just starts
+        if (name === COMPUTER_TOOL && later && look.reports) return undefined;
         if (name === COMPUTER_TOOL && memory) {
             // "Try again": their own words asking for it are checked where it is run (`blockedComputerCall`), and only what `inOwnWordsAfterLook` keeps goes. A new-job card would
             // lose which job they meant and start it afresh

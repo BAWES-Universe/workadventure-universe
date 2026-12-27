@@ -1031,6 +1031,12 @@ export class PersistentMemory extends ConversationMemory {
         this.scheduleDebouncedSave(botId, playerId);
     }
 
+    /** Keeps what the bot posted on its own, and saves the history with it (debounced). */
+    override addOwnPost(botId: string, playerId: number, message: string, spaceName: string, at: number, eventId: string, computerWords = false): void {
+        super.addOwnPost(botId, playerId, message, spaceName, at, eventId, computerWords);
+        this.scheduleDebouncedSave(botId, playerId);
+    }
+
     /**
      * Append a vision-description note to the last person message AND persist
      * the annotated history (debounced), so the description survives restarts.
@@ -1499,6 +1505,7 @@ export class PersistentMemory extends ConversationMemory {
             filesMade: undefined,
             // What this turn read of the computer, and the yes or "Not now" it answers, never go to another chat
             computerRead: undefined,
+            reportRead: undefined,
             lookClosed: undefined,
             lookAllowed: undefined,
             lookDeclined: undefined,
