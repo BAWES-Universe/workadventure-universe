@@ -1971,6 +1971,7 @@ export class BotManager {
     /** Waiting and in-flight saves of memory, within what is left of the container's stop time. */
     async saveMemoryBeforeStopping(): Promise<void> {
         if (!(this.conversationMemory instanceof PersistentMemory)) return;
+        this.conversationMemory.sendAtOnce();
         let limit: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<boolean>((resolve) => {
             limit = setTimeout(() => resolve(false), SHUTDOWN_SAVE_GRACE_MS);

@@ -122,6 +122,23 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['my door code is 4711', 'and here is the plan']);
     });
 
+    it('counts the conversation a late line began, for someone already known too', async () => {
+        annaSpeaks();
+        memory.startConversation(BOT, NUMBER);
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+
+        annasTurn(() => {
+            const theirs = ConversationMemory.ofTurn(BOT, NUMBER)!;
+            theirs.startConversation(BOT, NUMBER);
+            theirs.addMessage(BOT, NUMBER, 'and here is the plan', 'person', 'bubble');
+            // One conversation, however many lines it has
+            theirs.addMessage(BOT, NUMBER, 'and one more', 'person', 'bubble');
+        });
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        expect(memory.getMemory(BOT, NUMBER + 1)?.relationship).toMatchObject({ totalConversations: 2, totalMessages: 3 });
+    });
+
     it('keeps the lines of both chats when two tabs of one person end one after the other', async () => {
         memory.setUserUuid(BOT, NUMBER, 'anna', true);
         memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
