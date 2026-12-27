@@ -179,12 +179,11 @@ describe("the reply limit card (approved 27 Dec)", () => {
         expect(byId("botReplyLimitGoOn")).toBeNull();
     });
 
-    it("takes up the task that stopped last after moving the Brick", async () => {
+    it("moves the Brick only: it starts none of the goals or tasks that wait", async () => {
         game.getBrickItems.mockResolvedValue({
             items: [
                 { id: "older", heldSince: "2026-12-27T08:00:00.000Z" },
                 { id: "newer", heldSince: "2026-12-27T09:00:00.000Z" },
-                { id: "running", heldSince: null },
             ],
         });
         game.getMyAiKeys.mockResolvedValue([{ id: "key-1", name: "OpenAI" }]);
@@ -193,22 +192,9 @@ describe("the reply limit card (approved 27 Dec)", () => {
         await press("botReplyLimitOpenKeys");
         await comeBack();
         await press("botReplyLimitGoOn");
-        expect(game.tapBrickItem).toHaveBeenCalledExactlyOnceWith("b-1", "newer", "run", expect.any(String));
+        expect(game.updateBot).toHaveBeenCalledOnce();
+        expect(game.tapBrickItem).not.toHaveBeenCalled();
         expect(byId("botReplyLimitGoOn")).toBeNull();
-    });
-
-    it("says the Brick moved once it is saved, even if the stopped task can't be taken up", async () => {
-        game.getBrickItems.mockResolvedValue({ items: [{ id: "i-1", heldSince: "2026-12-27T09:00:00.000Z" }] });
-        game.tapBrickItem.mockRejectedValueOnce(new Error("no_room"));
-        game.getMyAiKeys.mockResolvedValue([{ id: "key-1", name: "OpenAI" }]);
-        await show(limit({ who: "maker" }));
-        await press("botReplyLimitKey");
-        await press("botReplyLimitOpenKeys");
-        await comeBack();
-        await press("botReplyLimitGoOn");
-        expect(text()).toContain("This uses your OpenAI account");
-        expect(text()).not.toContain("Couldn't do that right now");
-        expect(byId("botReplyLimitNotNow")).toBeNull();
     });
 
     it("saves a Brick with no room on its owner's route, without the bot server", async () => {

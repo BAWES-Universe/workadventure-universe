@@ -16,6 +16,7 @@
      * answers again in their own clock, and the way out that fits them. Only they see it; no AI wrote it.
      * A signed-in person out of Universe AI replies (approved 27 Dec 2026) asks for more first. The Brick's maker can also
      * use their own AI account: fixed steps, then a real test of the key, and the Brick moves to it only when they say so.
+     * This card names no goal or task, so it starts none: a waiting one is taken up from its own card or page.
      */
     export let replyLimit: BotReplyLimit;
 
@@ -155,19 +156,6 @@
     });
     onDestroy(unsubscribeOrbit);
 
-    /** The goal or task of this Brick that stopped last and still waits, when there is one. */
-    async function stoppedItem(botId: string): Promise<string | undefined> {
-        // A Brick that keeps no goals or tasks has nothing to take up: moving it to the key is all there is to do
-        const answer = (await botApiService.getBrickItems(botId).catch(() => undefined)) as
-            | { items?: Array<{ id?: unknown; heldSince?: unknown }> }
-            | undefined;
-        const waiting = (answer?.items ?? []).filter(
-            (item) => typeof item.id === "string" && typeof item.heldSince === "string"
-        );
-        waiting.sort((a, b) => Date.parse(b.heldSince as string) - Date.parse(a.heldSince as string));
-        return waiting[0]?.id as string | undefined;
-    }
-
     /**
      * Puts the Brick on the key. A Brick with no room is saved on its owner's own route; one that stands in a room is not
      * found there and is saved through the bot server, which also updates it where it stands.
@@ -191,11 +179,7 @@
         try {
             const botId = replyLimit.botId;
             await moveToKey(botId, id);
-            // Saved: the Brick is on their key from here, so the card says so whatever happens next
             switchedToOwnKey.add(key, account);
-            const stopped = await stoppedItem(botId);
-            // Takes up the run that was put off, with its work kept. If it can't be, it waits on its own card
-            if (stopped) await botApiService.tapBrickItem(botId, stopped, "run", crypto.randomUUID()).catch(() => {});
         } catch {
             switchFailed = true;
         } finally {
