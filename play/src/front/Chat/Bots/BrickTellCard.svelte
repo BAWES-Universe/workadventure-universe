@@ -8,6 +8,9 @@
 
     $: words = $LL.chat.brick.told;
 
+    // "Write back" is one quiet button the width of the message above it (the approved drawing)
+    $: answering = card.buttons.some((button) => replyRequestId(button.href));
+
     let writingTo: string | undefined;
     let note = "";
     let state: "writing" | "sending" | "sent" | "failed" | "tooMany" = "writing";
@@ -34,7 +37,7 @@
     }
 </script>
 
-<div class="brick-tell-card" class:with-words={card.title || card.line} data-testid="brickTellCard">
+<div class="brick-tell-card" class:with-words={card.title || card.line} class:answering data-testid="brickTellCard">
     {#if card.title}
         <span class="brick-tell-title">{card.title}</span>
     {/if}
@@ -56,9 +59,7 @@
             {:else if !writingTo}
                 <button
                     type="button"
-                    class="brick-tell-button"
-                    class:u-cta={index === 0}
-                    class:second={index > 0}
+                    class="brick-tell-button second reply"
                     on:click|stopPropagation={() => write(requestId)}>{button.label}</button
                 >
             {/if}
@@ -152,6 +153,12 @@
     button.brick-tell-button:disabled {
         opacity: 0.5;
     }
+    .brick-tell-card.answering {
+        width: 300px;
+    }
+    .brick-tell-button.reply {
+        flex: 1;
+    }
     .brick-tell-write {
         display: flex;
         flex-direction: column;
@@ -164,6 +171,7 @@
         border: 1px solid rgba(255, 255, 255, 0.2);
         background: rgba(0, 0, 0, 0.25);
         color: white;
+        font-family: inherit;
         /* 16px keeps a phone from zooming into the box */
         font-size: 16px;
         padding: 8px;
