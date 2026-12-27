@@ -491,7 +491,7 @@ class MapsManager {
                 return;
             }
             previous.loaded = undefined;
-            const unsure = { pending: previous.pending, attempted: previous.attempted };
+            const unsure = { pending: previous.pending, attempted: previous.attempted, earlier: previous.earlier };
             // A late one can still land under this write. A few are enough: each is read back before the next.
             if (previous.pending && previous.attempted && previous.attempted !== content)
                 previous.earlier = [...(previous.earlier ?? []), previous.attempted].slice(-3);
