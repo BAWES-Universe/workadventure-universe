@@ -3,6 +3,7 @@ import type { ExpressionSource } from "../Administration/AnalyticsClient";
 import { customEmojiName } from "../../common/CustomEmoji";
 import { analyticsClient } from "../Administration/AnalyticsClient";
 import { localUserStore } from "../Connection/LocalUserStore";
+import { customEmojiFor } from "../Components/EmojiPicker/customEmoji";
 import type { Emoji } from "./Utils/emojiSchema";
 import type { QuickPhrase } from "./Utils/quickPhraseSchema";
 import { QUICK_PHRASE_KEYS, QUICK_PHRASE_MAX_LENGTH } from "./Utils/quickPhraseSchema";
@@ -85,7 +86,8 @@ export const isEmoteIndex = (value: number): value is EmoteIndex => {
 
 export const displayEmote = (emoteIndex: EmoteIndex, source: ExpressionSource) => {
     const emoji: Emoji | null | undefined = get(emoteDataStore).get(emoteIndex);
-    if (emoji) {
+    // A favourite of another universe's own emoji, or one since removed, is not sent: nobody here would see it
+    if (emoji && (!customEmojiName(emoji.emoji) || customEmojiFor(emoji.emoji))) {
         // A universe's own emoji is its people's words: only that one was used is counted
         analyticsClient.launchEmote(customEmojiName(emoji.emoji) ? { emoji: "custom", name: "custom" } : emoji, source);
         emoteStore.set(emoji);

@@ -35,7 +35,7 @@ describe("EmojiService", () => {
         expect(post).toHaveBeenCalledWith(
             "http://orbit.test/api/emojis/list",
             { roomUrl: ROOM, person: PERSON },
-            { headers: { Authorization: "secret" } }
+            { headers: { Authorization: "secret" }, timeout: 10_000 }
         );
     });
 

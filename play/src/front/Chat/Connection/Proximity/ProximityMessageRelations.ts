@@ -38,6 +38,7 @@ export function isUsableReaction(reaction: string | undefined | null): reaction 
 export class ProximityChatMessageReaction implements ChatMessageReaction {
     readonly users = new MapStore<string, ChatUser>();
     readonly reacted: Writable<boolean> = writable(false);
+    readonly universeEmoji = true;
 
     constructor(public readonly key: string, private readonly toggleMine: (key: string) => void) {}
 

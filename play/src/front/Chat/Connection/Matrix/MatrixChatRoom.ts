@@ -74,13 +74,13 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
-import { emoticonContent, universeEmojisIn } from "./MatrixEmoticons";
+import { emojiOriginsIn, emoticonContent, universeEmojisIn } from "./MatrixEmoticons";
 import { NotSentOutbox } from "./NotSentOutbox";
 import { NotSentRows } from "./NotSentRows";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { readMediaGroup, SEND_GROUP_KEY, SEND_TOTAL_KEY } from "./MatrixMediaGroup";
 import { MediaGroupAssembler } from "./MatrixMediaGroupAssembler";
-import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
+import { MatrixChatMessageReaction, reactionEmojiOf } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
 import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
@@ -788,7 +788,7 @@ export class MatrixChatRoom
                 existingMessageWithReactions.followReactions();
                 const existingMessageReaction = existingMessageWithReactions.reactions.get(reactionKey);
                 if (existingMessageReaction) {
-                    existingMessageReaction.addUser(event.getSender(), event.getId());
+                    existingMessageReaction.addUser(event.getSender(), event.getId(), reactionEmojiOf(event));
                     return;
                 }
                 existingMessageWithReactions.reactions.set(
@@ -1140,6 +1140,11 @@ export class MatrixChatRoom
 
     /** The last message still waiting for its emojis' pictures, or nothing. */
     private emojiSend: Promise<void> | undefined;
+
+    /** Settles once the words waiting on their emojis' pictures are handed on to be sent; nothing when none wait. */
+    wordsOnTheWay(): Promise<void> | undefined {
+        return this.emojiSend;
+    }
 
     /** The account this chat is open for: a card acts only for the account it was drawn for. */
     accountId(): string | null {
@@ -1538,8 +1543,14 @@ export class MatrixChatRoom
      * first. It is never a reply and never an edit. Rejects when something did not go.
      */
     async sendForwardOrThrow(material: ForwardMaterial, noteText: string): Promise<void> {
-        if (wordsTooLong(material, noteText)) throw new Error("These words and the note are too long to forward");
         const note = cleanNote(noteText);
+        // The words keep the emojis of the message they come from; the note is written here, so its names are this universe's
+        const wordsEmojis = material.emojisFromHere ? emojiOriginsIn(material.words) : material.emojis;
+        const noteEmojis = emojiOriginsIn(note);
+        const emojis = { ...(wordsEmojis ? { wordsEmojis } : {}), ...(noteEmojis ? { noteEmojis } : {}) };
+        if (wordsTooLong(material, noteText, emojis)) {
+            throw new Error("These words and the note are too long to forward");
+        }
         const { roomId } = this.matrixRoom;
         // A forward that did not go through is carried on when it is tried again, and it is the same forward: what is already in the chat is not sent a second time (the chat server
         // takes an event sent twice under one id as one, and a several-file send carries on from the file where it stopped, with the same send group, so a Brick still hears of one send).
@@ -1550,9 +1561,9 @@ export class MatrixChatRoom
         if (!progress) {
             const contents: Record<string, unknown>[] = [];
             if (material.files.length === 0) {
-                contents.push(forwardTextContent(material, note));
+                contents.push(forwardTextContent(material, note, emojis));
             } else {
-                const field = forwardedField(note, material.words);
+                const field = forwardedField(note, material.words, emojis);
                 for (const [index, copy] of material.files.entries()) {
                     // Read and uploaded one after the other, before anything is sent
                     // eslint-disable-next-line no-await-in-loop

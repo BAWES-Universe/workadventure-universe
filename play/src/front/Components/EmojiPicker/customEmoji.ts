@@ -2,6 +2,7 @@
 // draws a custom emoji takes its picture from this list, never from what a message says.
 import { derived, get, writable } from "svelte/store";
 import { customEmojiName } from "../../../common/CustomEmoji";
+import type { EmojiOrigin } from "../../../common/CustomEmoji";
 import type { Emoji } from "./emojiData";
 
 export interface CustomEmoji {
@@ -112,6 +113,12 @@ export function customEmojiFor(value: string): CustomEmoji | undefined {
         refreshUniverseEmojis().catch((error) => console.warn(error));
     }
     return found;
+}
+
+/** Whether what was sent is an emoji this universe has now. */
+export function emojiIsFromHere(origin: EmojiOrigin | undefined, universe: UniverseEmojis | undefined): boolean {
+    if (!origin?.universeId || origin.universeId !== universe?.universeId) return false;
+    return universe.emojis.some((emoji) => emoji.id === origin.id);
 }
 
 /** A custom emoji as the panel lists it: typed and sent as ":name:", drawn from its picture. */

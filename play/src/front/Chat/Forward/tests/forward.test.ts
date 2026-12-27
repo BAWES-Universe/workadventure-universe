@@ -274,3 +274,25 @@ describe("forwarding to several chats", () => {
         expect(outcome.failed).toEqual(["6", "7"]);
     });
 });
+
+describe("the emojis a forward's words name", () => {
+    it("keeps the ones the message said, so another universe does not draw its own", () => {
+        const karak = { mxc: "mxc://chat.test/karak", id: "k1", universeId: "u2" };
+        const material = forwardMaterialOf(message("text"), content({ body: ":karak:", emoticons: { karak } }));
+        expect(material?.emojis).toEqual({ karak: { id: "k1", universeId: "u2" } });
+        expect(material?.emojisFromHere).toBeUndefined();
+    });
+
+    it("says words from nearby mean the emojis of the universe they were said in", () => {
+        const material = forwardMaterialOf(message("proximity"), content({ body: ":karak:", universeEmoji: true }));
+        expect(material?.emojisFromHere).toBe(true);
+    });
+
+    it("reads them back off a forward, and drops what is not an emoji", () => {
+        const origin = { id: "k1", universeId: "u2" };
+        const read = readForwarded({
+            "universe.forwarded": { v: 1, note: "", words: ":karak:", wordsEmojis: { karak: origin, bad: 4 } },
+        });
+        expect(read).toEqual({ note: "", words: ":karak:", wordsEmojis: { karak: origin } });
+    });
+});

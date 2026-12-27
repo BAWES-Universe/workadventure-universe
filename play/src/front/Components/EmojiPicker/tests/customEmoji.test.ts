@@ -2,6 +2,7 @@ import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+    emojiIsFromHere,
     addUniverseEmoji,
     customEmojiFor,
     enterRoomForEmojis,
@@ -10,6 +11,8 @@ import {
 } from "../customEmoji";
 import { drawCustomEmojis } from "../customEmojiHtml";
 import EmojiWords from "../EmojiWords.svelte";
+import Reaction from "../../../Chat/Components/Room/Reaction.svelte";
+import { ProximityChatMessageReaction } from "../../../Chat/Connection/Proximity/ProximityMessageRelations";
 import type { ChatMessageContent } from "../../../Chat/Connection/ChatConnection";
 import {
     emoticonContent,
@@ -136,5 +139,46 @@ describe("a universe's own emojis", () => {
     it("take no picture from anywhere but the chat's server", () => {
         const formatted_body = '<img data-mx-emoticon src="http://evil.test/x.png" alt=":karak:">';
         expect(readEmoticons({ formatted_body })).toBeUndefined();
+    });
+});
+
+describe("an emoji a reaction or a forward names", () => {
+    const universe = {
+        universeId: "u1",
+        universeName: "Here",
+        canAdd: false,
+        emojis: [{ id: "k1", name: "karak", url: "blob:k", animated: false, addedByName: null, canRemove: false }],
+    };
+
+    it("is drawn here only when it is this universe's and still here", () => {
+        expect(emojiIsFromHere({ id: "k1", universeId: "u1" }, universe)).toBe(true);
+        expect(emojiIsFromHere({ id: "k1", universeId: "u2" }, universe)).toBe(false);
+        // Removed, then another added under the same name
+        expect(emojiIsFromHere({ id: "old", universeId: "u1" }, universe)).toBe(false);
+        expect(emojiIsFromHere(undefined, universe)).toBe(false);
+    });
+});
+
+describe("a reaction chip with a universe's own emoji", () => {
+    const karak = { id: "k1", name: "karak", url: "blob:k", animated: false, addedByName: null, canRemove: false };
+
+    function chip(reaction: ProximityChatMessageReaction) {
+        reaction.users.set("someone", { chatId: "someone" } as never);
+        const target = document.createElement("div");
+        const drawn = new Reaction({ target, props: { reaction } });
+        const picture = target.querySelector("img")?.getAttribute("src");
+        const text = target.querySelector(".emoji")?.textContent;
+        drawn.$destroy();
+        return { picture, text };
+    }
+
+    it("is drawn nearby, and reads as its name when the person meant another universe's", () => {
+        universeEmojis.set({ universeId: "u1", universeName: "Here", canAdd: false, emojis: [karak] });
+        expect(chip(new ProximityChatMessageReaction(":karak:", () => {})).picture).toBe("blob:k");
+
+        const elsewhere = new ProximityChatMessageReaction(":karak:", () => {});
+        Object.assign(elsewhere, { universeEmoji: false });
+        expect(chip(elsewhere)).toEqual({ picture: undefined, text: ":karak:" });
+        universeEmojis.set(undefined);
     });
 });

@@ -10,6 +10,7 @@ vi.mock("../MatrixChatUser", () => ({
 }));
 
 import { MatrixChatMessage } from "../MatrixChatMessage";
+import { universeEmojis } from "../../../../Components/EmojiPicker/customEmoji";
 
 const ME = "@me:matrix.test";
 
@@ -94,6 +95,20 @@ describe("MatrixChatMessage reactions", () => {
     afterEach(() => {
         vi.useRealTimers();
         vi.restoreAllMocks();
+    });
+
+    it("says which universe's emoji a custom reaction means", async () => {
+        const karak = { id: "k1", name: "karak", url: "blob:k", animated: false, addedByName: null, canRemove: false };
+        universeEmojis.set({ universeId: "u1", universeName: "Here", canAdd: false, emojis: [karak] });
+        const server = fakeRoom();
+        const send = vi.spyOn(server.room.client, "sendEvent");
+        const message = new MatrixChatMessage(fakeEvent(), server.room);
+        const done = message.toggleReaction(":karak:");
+        expect(send.mock.calls[0][2]).toMatchObject({ "com.bawes.emojis": { karak: { id: "k1", universeId: "u1" } } });
+        await server.answer();
+        await vi.advanceTimersByTimeAsync(1000);
+        await done;
+        universeEmojis.set(undefined);
     });
 
     it("sends a single click at once", async () => {

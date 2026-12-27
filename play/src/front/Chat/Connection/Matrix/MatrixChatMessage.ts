@@ -44,10 +44,16 @@ import type {
 } from "../ChatConnection";
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
-import { emoticonContent, emoticonsAsNames, readEmoticons, universeEmojisIn } from "./MatrixEmoticons";
+import {
+    emoticonContent,
+    emoticonsAsNames,
+    reactionEmojiContent,
+    readEmoticons,
+    universeEmojisIn,
+} from "./MatrixEmoticons";
 import type { MessageEmoticon } from "./MatrixEmoticons";
 import { chatUserFactory } from "./MatrixChatUser";
-import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
+import { MatrixChatMessageReaction, reactionEmojiOf } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
 import { holdMatrixMedia } from "./MatrixMedia";
@@ -946,7 +952,7 @@ export class MatrixChatMessage implements ChatMessage {
                 // Everyone who reacted with this emoji, not only the last one: else my own reaction can look missing.
                 const reaction = this.reactions.get(reactionKey);
                 if (reaction) {
-                    reaction.addUser(event.getSender(), event.getId());
+                    reaction.addUser(event.getSender(), event.getId(), reactionEmojiOf(event));
                     return;
                 }
                 this.reactions.set(
@@ -1304,6 +1310,7 @@ export class MatrixChatMessage implements ChatMessage {
                         // eslint-disable-next-line no-await-in-loop
                         const { event_id } = await this.room.client.sendEvent(this.room.roomId, EventType.Reaction, {
                             "m.relates_to": { key, rel_type: RelationType.Annotation, event_id: this.id },
+                            ...reactionEmojiContent(key),
                         });
                         // eslint-disable-next-line require-atomic-updates
                         mine.eventId = event_id;

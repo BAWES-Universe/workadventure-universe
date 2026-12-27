@@ -2,6 +2,8 @@
     import { createEventDispatcher } from "svelte";
     import type { ChatMessageReaction } from "../../Connection/ChatConnection";
     import LL from "../../../../i18n/i18n-svelte";
+    import { customEmojiName } from "../../../../common/CustomEmoji";
+    import { emojiIsFromHere, universeEmojis } from "../../../Components/EmojiPicker/customEmoji";
     import EmojiGlyph from "../../../Components/EmojiPicker/EmojiGlyph.svelte";
     import { LONG_PRESS_MS } from "./MessageActions/messageGestures";
 
@@ -11,6 +13,12 @@
 
     // The message swaps in a fresh reaction object when the reactions change: follow the current one.
     $: ({ reacted, key, users } = reaction);
+
+    // One chip for a name: its picture only when everyone on it meant this universe's emoji
+    $: elsewhere =
+        !reaction.universeEmoji &&
+        customEmojiName(key) !== undefined &&
+        Array.from($users.values()).some((user) => !emojiIsFromHere(user.emoji, $universeEmojis));
 
     $: names = Array.from($users.values())
         .map((user) => user.username)
@@ -63,7 +71,7 @@
         aria-pressed={$reacted}
         data-testid={`${key}_reactionButton`}
     >
-        <span class="emoji"><EmojiGlyph value={key} /></span>
+        <span class="emoji"><EmojiGlyph value={key} asName={elsewhere} /></span>
         <span class="count">{$users.size}</span>
     </button>
 {/if}

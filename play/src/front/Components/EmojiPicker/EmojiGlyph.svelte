@@ -4,9 +4,11 @@
 
     /** An emoji as kept or sent: the character itself, or ":name:" for one of the universe's own. */
     export let value: string;
+    /** One of another universe: read as its name, never drawn with this universe's of that name. */
+    export let asName = false;
 
     $: name = customEmojiName(value);
-    $: custom = name ? $universeEmojisByName.get(name) : undefined;
+    $: custom = name && !asName ? $universeEmojisByName.get(name) : undefined;
 </script>
 
 {#if custom}<img src={custom.url} alt={value} />{:else if name}<span class="unknown">{value}</span>{:else}{value}{/if}

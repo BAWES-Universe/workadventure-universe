@@ -41,8 +41,9 @@ export function forwardMaterialOf(message: ChatMessage, content: ChatMessageCont
     }
     const files = getSaveableFiles(message.type, content);
     if (files.length > MAX_FORWARD_FILES) return undefined;
+    const emojis = emojisOf(content);
     if (message.type === "text" || message.type === "proximity") {
-        return words === "" ? undefined : { kind: "text", words, files: [] };
+        return words === "" ? undefined : { kind: "text", words, files: [], ...emojis };
     }
     if (files.length === 0) return undefined;
     if (message.type === "audio" && content.isVoice === true) {
@@ -51,12 +52,23 @@ export function forwardMaterialOf(message: ChatMessage, content: ChatMessageCont
             words,
             files,
             voice: { duration: content.voiceDuration ?? 0, waveform: content.voiceWaveform },
+            ...emojis,
         };
     }
-    if (message.type === "video") return { kind: "video", words, files };
-    if (message.type === "audio") return { kind: "audio", words, files };
+    if (message.type === "video") return { kind: "video", words, files, ...emojis };
+    if (message.type === "audio") return { kind: "audio", words, files, ...emojis };
     const allPhotos = files.every((file) => isImageUrl(file.url));
-    return { kind: message.type === "image" || allPhotos ? "photos" : "files", words, files };
+    return { kind: message.type === "image" || allPhotos ? "photos" : "files", words, files, ...emojis };
+}
+
+/** What the names in a message's words mean: as it said, so that another universe does not draw its own of them. */
+function emojisOf(content: ChatMessageContent): Pick<ForwardMaterial, "emojis" | "emojisFromHere"> {
+    if (content.forwarded) return content.forwarded.wordsEmojis ? { emojis: content.forwarded.wordsEmojis } : {};
+    if (content.universeEmoji) return { emojisFromHere: true };
+    const carried = Object.entries(content.emoticons ?? {}).flatMap(([name, { id, universeId }]) =>
+        id && universeId ? [[name, { id, universeId }] as const] : []
+    );
+    return carried.length > 0 ? { emojis: Object.fromEntries(carried) } : {};
 }
 
 /** The chats that took the forward, and the ones that did not (`partial`: the ones among those that have some of it). */

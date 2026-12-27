@@ -22,6 +22,8 @@
     import LazyEmote, { warmEmojiPicker } from "../../EmoteMenu/LazyEmote.svelte";
     import type { PickedEmoji } from "../../EmojiPicker/emojiData";
     import EmojiGlyph from "../../EmojiPicker/EmojiGlyph.svelte";
+    import { universeEmojisByName } from "../../EmojiPicker/customEmoji";
+    import { customEmojiName } from "../../../../common/CustomEmoji";
     import { availabilityStatusStore, requestedStatusStore } from "../../../Stores/MediaStore";
     import { inputFormFocusStore } from "../../../Stores/UserInputStore";
     import { popupJustClosed } from "../../../Phaser/Game/Say/SayManager";
@@ -237,8 +239,14 @@
         }
     }
 
+    // A favourite of another universe's own emoji, or one since removed: it cannot be sent here, only swapped
+    function isMissing(emoji: string, known: ReadonlyMap<string, unknown>): boolean {
+        const name = customEmojiName(emoji);
+        return name !== undefined && !known.has(name);
+    }
+
     function playEmote(index: number, emoji: string) {
-        if (!isEmoteIndex(index)) return;
+        if (!isEmoteIndex(index) || isMissing(emoji, $universeEmojisByName)) return;
         displayEmote(index, "express_tray");
         vibrate();
         close({ kind: "emote", emoji });
@@ -543,8 +551,9 @@
         {#each emotes as [index, emote], i (index)}
             <button
                 type="button"
-                class="emote-button group relative m-0 flex aspect-square items-center justify-center rounded-xl p-0"
+                class="emote-button group relative m-0 flex aspect-square items-center justify-center rounded-xl p-0 disabled:opacity-40"
                 class:is-picking={pickingSlot === index}
+                disabled={!editing && isMissing(emote.emoji, $universeEmojisByName)}
                 style="--i: {i}"
                 aria-label={editing
                     ? $LL.say.express.changeEmote({ emoji: emote.name })

@@ -3,10 +3,19 @@ import { MapStore } from "@workadventure/store-utils";
 import type { Writable } from "svelte/store";
 import { get, writable } from "svelte/store";
 import type { ChatMessageReaction, ChatUser } from "../ChatConnection";
+import { customEmojiName } from "../../../../common/CustomEmoji";
+import type { EmojiOrigin } from "../../../../common/CustomEmoji";
 import { chatUserFactory } from "./MatrixChatUser";
+import { readEmojiOrigin } from "./MatrixEmoticons";
 
 type EventId = string;
-type ChatUserWithEventId = ChatUser & { eventId: EventId };
+type ChatUserWithEventId = ChatUser & { eventId: EventId; emoji?: EmojiOrigin };
+
+/** Which emoji a reaction with a universe's own one meant, as the reaction says. */
+export function reactionEmojiOf(event: MatrixEvent): EmojiOrigin | undefined {
+    const name = customEmojiName(event.getRelation()?.key ?? "");
+    return name ? readEmojiOrigin(event.getContent(), name) : undefined;
+}
 
 export class MatrixChatMessageReaction implements ChatMessageReaction {
     key: string;
@@ -31,10 +40,10 @@ export class MatrixChatMessageReaction implements ChatMessageReaction {
         this.messageId = targetEventId;
         this.users = new MapStore<string, ChatUserWithEventId>();
         this.reacted = writable(false);
-        this.addUser(event.getSender(), event.getId());
+        this.addUser(event.getSender(), event.getId(), reactionEmojiOf(event));
     }
 
-    public addUser(userId: string | undefined, userReactionEventId: string | undefined) {
+    public addUser(userId: string | undefined, userReactionEventId: string | undefined, emoji?: EmojiOrigin) {
         if (userId === undefined || userReactionEventId === undefined) {
             return;
         }
@@ -46,6 +55,7 @@ export class MatrixChatMessageReaction implements ChatMessageReaction {
             this.users.set(user.userId, {
                 ...chatUserFactory(user, this.matrixRoom.client),
                 eventId: userReactionEventId,
+                emoji,
             });
             this.reacted.set(this.users.get(this.matrixRoom.myUserId) !== undefined);
         }

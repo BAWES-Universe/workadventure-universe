@@ -693,6 +693,28 @@
                 const moment = partner ? replyMoment(partner, get(destination.room.name)) : undefined;
                 if (moment) askForNotifications(moment);
             }
+            // The first use of a universe's emoji uploads its picture first: the words stay in the box until they are in
+            // the chat, so that they are still there if the page is closed meanwhile
+            const waiting = destination.room instanceof MatrixChatRoom ? destination.room.wordsOnTheWay() : undefined;
+            if (waiting) {
+                isUploading = true;
+                // Saved as this chat's draft too, so that they come back after a reload
+                if (keepsDraft && !hasSpaceDrafts) {
+                    draftMessageService.saveDraft({
+                        id: draftId,
+                        roomId: destination.room.id,
+                        userId: localUserStore.getChatId(),
+                        message: submittedDraft,
+                        replyingToMessageId: null,
+                    });
+                }
+                await waiting.finally(() => (isUploading = false));
+                // Anything typed meanwhile stays; what went leaves the box
+                if (message.startsWith(submittedDraft)) message = message.slice(submittedDraft.length);
+                composerDraftStore.clearIfUnchanged(draftRoomId, submittedDraft);
+                forgetSentDraft(submittedDraft);
+                return;
+            }
             clearComposerIfUnchanged(submittedDraft);
         }
     }

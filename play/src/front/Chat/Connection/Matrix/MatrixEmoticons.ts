@@ -8,17 +8,16 @@ import {
     universeEmojisByName,
 } from "../../../Components/EmojiPicker/customEmoji";
 import type { CustomEmoji } from "../../../Components/EmojiPicker/customEmoji";
-import { findEmojiNames } from "../../../../common/CustomEmoji";
+import { findEmojiNames, MAX_EMOJIS_PER_MESSAGE } from "../../../../common/CustomEmoji";
+import type { EmojiOrigin } from "../../../../common/CustomEmoji";
 
 /** Which emoji of which universe each name in the message is, so that one removed later shows as its name there. */
 export const UNIVERSE_EMOJIS_KEY = "com.bawes.emojis";
 
 /** One custom emoji of a received message. */
-export interface MessageEmoticon {
+export interface MessageEmoticon extends EmojiOrigin {
     /** The picture on the chat's server. */
     mxc: string;
-    id?: string;
-    universeId?: string;
     /** The downloaded picture, once there is one. */
     url?: string;
 }
@@ -32,6 +31,27 @@ export function universeEmojisIn(words: string): CustomEmoji[] {
         if (emoji) found.set(name, emoji);
     }
     return [...found.values()];
+}
+
+/** Which of this universe's emojis the words name, by name. Undefined when they name none. */
+export function emojiOriginsIn(words: string): Record<string, EmojiOrigin> | undefined {
+    const universeId = get(universeEmojis)?.universeId;
+    const named = universeEmojisIn(words).slice(0, MAX_EMOJIS_PER_MESSAGE);
+    if (named.length === 0) return undefined;
+    return Object.fromEntries(named.map(({ name, id }) => [name, { id, universeId }]));
+}
+
+/** What a reaction with one of the universe's own emojis says beside its name. */
+export function reactionEmojiContent(key: string): Record<string, unknown> {
+    const origins = emojiOriginsIn(key);
+    return origins ? { [UNIVERSE_EMOJIS_KEY]: origins } : {};
+}
+
+const EMOTICON_NAME = /^:?([a-z0-9_]{2,32}):?$/;
+
+/** The name an emoji picture gives in its words. Another app may give it without its colons. */
+function emoticonName(picture: Element): string | undefined {
+    return EMOTICON_NAME.exec(picture.getAttribute("alt") ?? "")?.[1];
 }
 
 function stored(key: string): string | null {
@@ -115,29 +135,44 @@ export async function emoticonContent(
 export function readEmoticons(content: Record<string, unknown>): Record<string, MessageEmoticon> | undefined {
     const formatted = content.formatted_body;
     if (typeof formatted !== "string" || !formatted.includes("data-mx-emoticon")) return undefined;
-    const known = content[UNIVERSE_EMOJIS_KEY] as Record<string, { id?: unknown; universeId?: unknown }> | undefined;
+    const known = content[UNIVERSE_EMOJIS_KEY];
     const template = document.createElement("template");
     template.innerHTML = formatted;
-    const found: Record<string, MessageEmoticon> = {};
+    const found = new Map<string, MessageEmoticon>();
     for (const picture of template.content.querySelectorAll("img[data-mx-emoticon]")) {
         const mxc = picture.getAttribute("src") ?? "";
-        const name = /^:?([a-z0-9_]{2,32}):?$/.exec(picture.getAttribute("alt") ?? "")?.[1];
+        const name = emoticonName(picture);
         if (!name || !mxc.startsWith("mxc://")) continue;
-        const { id, universeId } = (Object.prototype.hasOwnProperty.call(known ?? {}, name) && known?.[name]) || {};
-        found[name] = {
-            mxc,
-            ...(typeof id === "string" ? { id } : {}),
-            ...(typeof universeId === "string" ? { universeId } : {}),
-        };
+        // Each is downloaded: a message names only so many, and any after that read as their names
+        if (!found.has(name) && found.size >= MAX_EMOJIS_PER_MESSAGE) continue;
+        found.set(name, { mxc, ...originOf(known, name) });
     }
-    return Object.keys(found).length > 0 ? found : undefined;
+    return found.size > 0 ? Object.fromEntries(found) : undefined;
+}
+
+function originOf(known: unknown, name: string): EmojiOrigin {
+    if (!known || typeof known !== "object" || !Object.prototype.hasOwnProperty.call(known, name)) return {};
+    const { id, universeId } = ((known as Record<string, unknown>)[name] ?? {}) as Record<string, unknown>;
+    return {
+        ...(typeof id === "string" ? { id } : {}),
+        ...(typeof universeId === "string" ? { universeId } : {}),
+    };
 }
 
 /** Formatted words with each emoji picture back as its name, for where the formatted words are the words shown. */
 export function emoticonsAsNames(formatted: string): string {
-    return formatted.replace(/<img\b[^>]*\bdata-mx-emoticon\b[^>]*>/gi, (picture) => {
-        // Another app may give the name without its colons
-        const name = /\balt=":?([a-z0-9_]{2,32}):?"/.exec(picture)?.[1];
-        return name ? `:${name}:` : "";
-    });
+    if (!/data-mx-emoticon/i.test(formatted)) return formatted;
+    // Parsed, never matched with a pattern: these words are whatever their sender wrote
+    const template = document.createElement("template");
+    template.innerHTML = formatted;
+    for (const picture of template.content.querySelectorAll("img[data-mx-emoticon]")) {
+        const name = emoticonName(picture);
+        picture.replaceWith(name ? `:${name}:` : "");
+    }
+    return template.innerHTML;
+}
+
+/** The origin a reaction's or a forward's content gives for a name. */
+export function readEmojiOrigin(content: Record<string, unknown>, name: string): EmojiOrigin {
+    return originOf(content[UNIVERSE_EMOJIS_KEY], name);
 }

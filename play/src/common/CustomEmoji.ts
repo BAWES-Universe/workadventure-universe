@@ -9,6 +9,15 @@ export function customEmojiName(value: string): string | undefined {
     return CUSTOM_EMOJI.exec(value)?.[1];
 }
 
+/** Which emoji of which universe a name stands for, so that another universe does not draw its own of that name. */
+export interface EmojiOrigin {
+    id?: string;
+    universeId?: string;
+}
+
+/** The most emojis of one message, or of one part of a forward, that are told apart. The rest read as their names. */
+export const MAX_EMOJIS_PER_MESSAGE = 50;
+
 /** The largest picture sent to be made into an emoji; Orbit resizes it. */
 export const MAX_EMOJI_UPLOAD_BYTES = 5 * 1024 * 1024;
 

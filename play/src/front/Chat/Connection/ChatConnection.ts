@@ -8,6 +8,7 @@ import type { BrickReport } from "../Bricks/BrickReport";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
+import type { EmojiOrigin } from "../../../common/CustomEmoji";
 import type { BotReplyLimit } from "../Bots/BotReplyLimit";
 import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
@@ -336,7 +337,10 @@ export interface SharedFileInfo {
 
 export interface ChatMessageReaction {
     key: string;
-    users: MapStore<string, ChatUser>;
+    /** `emoji`: which one of a universe's own emojis this person reacted with, when the key names one. */
+    users: MapStore<string, ChatUser & { emoji?: EmojiOrigin }>;
+    /** Nearby: a name in the key means the emoji of the universe the person is in. */
+    universeEmoji?: boolean;
     react: () => void;
     reacted: Readable<boolean>;
 }
@@ -380,7 +384,12 @@ export type ChatMessageContent = {
      * Set on a message its sender forwarded from another chat: drawn with a "Forwarded" label, the forwarded words in a
      * darker block and the sender's own note under it. For such a message `body` holds no words (the note is here).
      */
-    forwarded?: { note: string; words: string };
+    forwarded?: {
+        note: string;
+        words: string;
+        wordsEmojis?: Record<string, EmojiOrigin>;
+        noteEmojis?: Record<string, EmojiOrigin>;
+    };
     /**
      * The plain words of a text that is shown from its HTML form (a reply, whose `body` is the HTML): what Forward sends on, so
      * the plain copy another app shows holds no tags.

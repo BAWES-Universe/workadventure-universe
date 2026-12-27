@@ -39,6 +39,8 @@ const NONE: UniverseEmojis = { universeId: "", universeName: "", emojis: [], can
 
 const OrbitError = z.object({ error: z.string() });
 
+/** A call with no answer by now is given up, so nothing waits on it for good. */
+const ORBIT_TIMEOUT_MS = 10_000;
 /** How long a room's names are trusted before an emote with one is checked again. */
 const NAMES_KEPT_MS = 30_000;
 /** A name not in the list asks again (it may have just been added), but not more often than this. */
@@ -63,7 +65,7 @@ export class EmojiService {
             const response = await this.http.post(
                 `${this.baseUrl}/api/emojis/list`,
                 { roomUrl, person },
-                { headers: { Authorization: `${this.token}` } }
+                { headers: { Authorization: `${this.token}` }, timeout: ORBIT_TIMEOUT_MS }
             );
             return UniverseEmojis.parse(response.data);
         } catch (error) {
@@ -82,6 +84,7 @@ export class EmojiService {
         try {
             await this.http.post(`${this.baseUrl}/api/emojis`, form, {
                 headers: { Authorization: `${this.token}` },
+                timeout: ORBIT_TIMEOUT_MS,
             });
         } catch (error) {
             throw this.refusal(error);
@@ -96,6 +99,7 @@ export class EmojiService {
         const response = await this.http.get<ArrayBuffer>(emoji.url, {
             responseType: "arraybuffer",
             maxContentLength: 6 * 1024 * 1024,
+            timeout: ORBIT_TIMEOUT_MS,
         });
         return Buffer.from(response.data);
     }
