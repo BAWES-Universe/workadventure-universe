@@ -408,13 +408,13 @@ export function readsForPeople(text: string): boolean {
     return !looksLikeData(text) && !/[{}`]|<\/?[a-z][^<>]*>|[a-z0-9]_[a-z0-9]/i.test(words);
 }
 
-/** The tool's texts that read for people, each on one line. */
-function readableLines(result: unknown): string[] {
+/** The tool's texts, each on one line. */
+function textLines(result: unknown): string[] {
     const items = Array.isArray(result) ? result : [result];
     return items.flatMap((item) => {
         const text = typeof item === 'string' ? item : isPlain(item) && item.type === 'text' && typeof item.text === 'string' ? item.text : undefined;
         const line = text?.replace(/\s+/g, ' ').trim();
-        return line && readsForPeople(line) ? [line] : [];
+        return line ? [line] : [];
     });
 }
 
@@ -424,16 +424,27 @@ function readableLines(result: unknown): string[] {
  * back, see `resultText`).
  */
 export function resultLine(result: unknown): string | undefined {
-    return readableLines(result).find((line) => line.length <= DONE_LINE_MAX);
+    // The length first: `readsForPeople` is slow on a very long text, and the bot does nothing else meanwhile
+    return textLines(result).find((line) => line.length <= DONE_LINE_MAX && readsForPeople(line));
 }
 
 /**
  * A look-up's answer for a card in a bubble, the one place the asker reads it (there the bot says only the title): the
- * first text that reads for people, cut when it is long.
+ * first text whose shown part reads for people, cut when it is long. What is cut away is not checked: nobody sees it, and
+ * `readsForPeople` is slow on a very long text.
  */
 export function answerLine(result: unknown): string | undefined {
-    const line = readableLines(result)[0];
-    return line === undefined ? undefined : clip(line, ANSWER_LINE_MAX);
+    for (const line of textLines(result)) {
+        let checked = line;
+        if (line.length > ANSWER_LINE_MAX) {
+            const shown = line.slice(0, ANSWER_LINE_MAX - 1);
+            // Without the word the cut goes through: half a file name would read as a name from code
+            const whole = /\S/.test(line.charAt(ANSWER_LINE_MAX - 1)) ? shown.replace(/\S+$/, '') : shown;
+            checked = whole.trim() ? whole : shown;
+        }
+        if (readsForPeople(checked)) return clip(line, ANSWER_LINE_MAX);
+    }
+    return undefined;
 }
 
 /* --------------------------------------- taps --------------------------------------- */
