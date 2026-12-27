@@ -47,3 +47,42 @@ for (const [name, make] of Object.entries(behaviors)) {
         });
     });
 }
+
+for (const [name, make] of Object.entries(behaviors)) {
+    describe(`${name}: a reply finished after the connection's end`, () => {
+        it('records the reply and its feeling in the memory the turn began with', async () => {
+            const behavior = make() as any;
+            behavior.setBot({
+                getBotId: () => 'bot-1',
+                getState: () => ({ getPosition: () => ({ x: 0, y: 0 }) }),
+                getPlayerInfo: () => ({ name: 'Sam' }),
+                getBubbleUserIds: () => undefined,
+                getFullConfig: () => ({ botId: 'bot-1', name: 'Brick', aiProviderRef: 'provider' }),
+                sendStreamMessage: vi.fn(),
+                startTyping: vi.fn(),
+                stopTyping: vi.fn(),
+            });
+            const memory = new ConversationMemory();
+            behavior.setConversationMemory(memory);
+            behavior.setServices(
+                {
+                    generateBotResponseStream: async function* () {
+                        behavior.leaveMemory([1]);
+                        yield { content: 'Nice to meet you.' };
+                        yield { done: true };
+                    },
+                } as never,
+                {} as never
+            );
+            const added = vi.spyOn(memory, 'addMessage');
+            const felt = vi.spyOn(memory, 'updateEmotionsFromAI');
+
+            await behavior.turnOf(1)(() => behavior.generateAIResponseStream('space', 1, 'hello', 'bot-1'));
+
+            expect(added).toHaveBeenCalledWith('bot-1', 1, 'Nice to meet you.', 'bot', 'space');
+            expect(felt).toHaveBeenCalled();
+            expect(behavior.conversationMemory).not.toBe(memory);
+            expect(behavior.conversationMemory.getMemory('bot-1', 1)).toBeFalsy();
+        });
+    });
+}

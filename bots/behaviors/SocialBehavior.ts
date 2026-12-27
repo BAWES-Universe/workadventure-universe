@@ -529,7 +529,7 @@ export class SocialBehavior extends BaseBehavior {
                 }
                 this.bot?.sendStreamMessage(spaceName, responseId, '', true, greeting);
                 // Record bot's message in memory
-                this.conversationMemory?.addMessage(botId, playerId, greeting, 'bot', spaceName);
+                this.memoryFor(botId, playerId)?.addMessage(botId, playerId, greeting, 'bot', spaceName);
             } catch (error) {
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                     console.warn(`[SocialBehavior] Error sending greeting (attempt ${attempt + 1}), will retry:`, error);
@@ -1042,12 +1042,12 @@ export class SocialBehavior extends BaseBehavior {
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && processedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[SocialBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1109,7 +1109,7 @@ export class SocialBehavior extends BaseBehavior {
 
                         // Store in memory
                         if (this.conversationMemory) {
-                            this.conversationMemory.addMessage(botId, playerId, processedMessage, 'bot', spaceName);
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, processedMessage, 'bot', spaceName);
                         }
                         // Store in conversation storage
                         if (this.conversationStorage) {
@@ -1273,7 +1273,7 @@ export class SocialBehavior extends BaseBehavior {
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions);
+                        this.memoryFor(botId, followerPlayer.userId)?.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions);
                     }
                     
                     // Clean with ResponseProcessor if available
@@ -1292,7 +1292,7 @@ export class SocialBehavior extends BaseBehavior {
                         // Send message to space - all followers in the space will receive it
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                         // Store in memory for the first follower (representative of the group)
-                        this.conversationMemory?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName);
+                        this.memoryFor(botId, followerPlayer.userId)?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName);
                     } else {
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, '');
                     }
@@ -1442,7 +1442,7 @@ export class SocialBehavior extends BaseBehavior {
 
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions);
+                        this.memoryFor(botId, followerPlayer.userId)?.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions);
                     }
 
                     // Clean with ResponseProcessor if available
@@ -1461,7 +1461,7 @@ export class SocialBehavior extends BaseBehavior {
                         // Send message to space - all followers in the space will receive it
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                         // Store in memory for the first follower (representative of the group)
-                        this.conversationMemory?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName);
+                        this.memoryFor(botId, followerPlayer.userId)?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName);
                     } else {
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, '');
                     }
@@ -1579,12 +1579,12 @@ export class SocialBehavior extends BaseBehavior {
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[SocialBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1607,7 +1607,7 @@ export class SocialBehavior extends BaseBehavior {
                     if (cleanedMessage.trim()) {
                         if (this.bot && this.currentSpaceName === spaceName && this.activeConversations.has(playerId)) {
                             this.bot?.sendStreamMessage(spaceName, goodbyeResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
-                            this.conversationMemory?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
                         }
                     } else {
                         this.bot?.sendStreamMessage(spaceName, goodbyeResponseId, '', true, '');
@@ -1723,12 +1723,12 @@ export class SocialBehavior extends BaseBehavior {
 
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[SocialBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1753,7 +1753,7 @@ export class SocialBehavior extends BaseBehavior {
                         if (this.bot && this.currentSpaceName === spaceName && this.activeConversations.has(playerId)) {
                             this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                             // Record bot's message in memory
-                            this.conversationMemory?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
                         }
                     } else {
                         this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, '');
@@ -1913,12 +1913,12 @@ export class SocialBehavior extends BaseBehavior {
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[SocialBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1943,7 +1943,7 @@ export class SocialBehavior extends BaseBehavior {
                         if (this.bot && this.currentSpaceName === spaceName && this.activeConversations.has(playerId)) {
                             this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                             // Record bot's message in memory
-                            this.conversationMemory?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
                         }
                     } else {
                         this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, '');
