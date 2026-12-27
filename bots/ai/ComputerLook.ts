@@ -493,7 +493,7 @@ export function formatComputerLook(result: Loose, now: number = Date.now()): str
         const added = record(inventory.added);
         const tools = Object.entries(record(inventory.tools)).map(([name, version]) => `${one(name, 30)}: ${quoted(version, 80)}`);
         lines.push(
-            `On it${when(inventory.takenAt, now) && result.now !== true ? ` (as of ${when(inventory.takenAt, now)})` : ''}: ${quoted(inventory.os, 80)}; home folder ${
+            `On it${when(inventory.takenAt, now) && result.inventoryNow !== true ? ` (as of ${when(inventory.takenAt, now)})` : ''}: ${quoted(inventory.os, 80)}; home folder ${
                 Number(inventory.homeFiles) || 0
             } files, ${sizeWords(inventory.homeBytes)}${inventory.homeCounted === false ? ' or more' : ''}.`,
         );
@@ -507,7 +507,7 @@ export function formatComputerLook(result: Loose, now: number = Date.now()): str
         const programs = list(inventory.programs)
             .filter((program) => one(program.name, 40))
             .map((program) => quoted(program.name, 40));
-        if (programs.length) lines.push(`Programs running${result.now === true ? ' now' : ' when it was last looked at'}: ${programs.join(', ')}.`);
+        if (programs.length) lines.push(`Programs running${result.inventoryNow === true ? ' now' : ' when it was last looked at'}: ${programs.join(', ')}.`);
     }
     const jobs = list(result.jobs);
     if ('jobs' in result) {

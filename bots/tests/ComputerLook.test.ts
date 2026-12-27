@@ -117,6 +117,16 @@ describe('look_at_computer', () => {
         expect(said).toMatch(/A file's name proves nothing/);
     });
 
+    it('calls the programs running now only when they were read just now, and dates a list kept from a job', () => {
+        const inventory = { takenAt: ago(90), os: 'Linux', programs: [{ name: 'chromium' }], added: {} };
+        const kept = formatComputerLook(look({ now: true, notNow: null, inventoryNow: false, inventory }), NOW);
+        expect(kept).toContain('Programs running when it was last looked at: "chromium".');
+        expect(kept).toContain('(as of ');
+        const read = formatComputerLook(look({ now: true, notNow: null, inventoryNow: true, inventory }), NOW);
+        expect(read).toContain('Programs running now: "chromium".');
+        expect(read).not.toContain('(as of ');
+    });
+
     it("gives a file's words as data between markers the file cannot close", () => {
         const said = formatComputerLook(
             look({
