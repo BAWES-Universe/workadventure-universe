@@ -40,6 +40,7 @@ describe("a person's usage as Orbit sends it (#1999)", () => {
             storageBytes: null,
             storagePaidByUniverse: false,
             extraUntil: null,
+            bills: [],
         });
     });
 

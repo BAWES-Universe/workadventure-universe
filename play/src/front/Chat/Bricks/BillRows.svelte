@@ -12,29 +12,35 @@
      */
     export let bills: Bill[];
 
-    let asked = new Set<string>();
+    /** When each bill's button was tapped, for this visit to the page */
+    let asked: Record<string, Date> = {};
+    const busy = new Set<string>();
     let asking: string | undefined;
     let failed: string | undefined;
 
     const keyOf = (bill: Bill): string => bill.grantKey ?? bill.lotId ?? "";
 
     async function ask(bill: Bill): Promise<void> {
-        if (asking !== undefined) return;
         const key = keyOf(bill);
+        if (busy.size > 0) return;
+        busy.add(key);
         asking = key;
         failed = undefined;
-        try {
-            await botApiService.requestAssistanceAboutBill(
-                bill.grantKey ? { grantKey: bill.grantKey } : { lotId: bill.lotId ?? "" }
-            );
-            asked = new Set(asked).add(key);
-        } catch (error) {
-            console.error(error);
-            failed = key;
-        } finally {
-            asking = undefined;
-        }
+        await botApiService
+            .requestAssistanceAboutBill(bill.grantKey ? { grantKey: bill.grantKey } : { lotId: bill.lotId ?? "" })
+            .then(() => {
+                asked = { ...asked, [key]: new Date() };
+            })
+            .catch((error) => {
+                console.error(error);
+                failed = key;
+            });
+        busy.delete(key);
+        asking = undefined;
     }
+
+    const clock = (at: Date, language: string): string =>
+        at.toLocaleTimeString(language, { hour: "numeric", minute: "2-digit" });
 </script>
 
 {#each bills as bill (keyOf(bill))}
@@ -46,10 +52,12 @@
         <div class="ask">
             <PageButton
                 testId="usageBillAsk"
-                disabled={asking !== undefined || asked.has(keyOf(bill))}
+                disabled={asking !== undefined || keyOf(bill) in asked}
                 on:click={() => ask(bill)}
             >
-                {asked.has(keyOf(bill)) ? $LL.chat.usedUp.asked() : $LL.chat.usedUp.requestAssistance()}
+                {keyOf(bill) in asked
+                    ? $LL.chat.usedUp.askedToday({ time: clock(asked[keyOf(bill)], $locale) })
+                    : $LL.chat.usedUp.requestAssistance()}
             </PageButton>
         </div>
         {#if failed === keyOf(bill)}
