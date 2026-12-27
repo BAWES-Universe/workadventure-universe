@@ -4,7 +4,7 @@
  * holds, or its person is forgotten: stopped in between, the server after it reads the entry again. A Forget that comes
  * after the read finds it in that server's memory like any other copy.
  */
-import { randomUUID } from 'crypto';
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomUUID } from 'crypto';
 import type { BotPlayerMemory } from './ConversationMemory';
 import { playerIdOf } from '../utils/playerId';
 
@@ -67,6 +67,15 @@ function lasting(memory: BotPlayerMemory): BotPlayerMemory {
     };
 }
 
+/** How a sealed entry starts. */
+const SEALED = 'v1:';
+
+/** One key to seal with, one to tell where each sealing starts: both made from the token for this only. */
+function sealKeys(secret: string): { sealing: Buffer; placing: Buffer } {
+    const both = Buffer.from(hkdfSync('sha256', secret, 'held-saves', 'seal:v1', 64));
+    return { sealing: both.subarray(0, 32), placing: both.subarray(32) };
+}
+
 export class HeldSaves {
     /**
      * Each server writes at places of its own: two that stop close together can each hold what the other does not, and
@@ -78,10 +87,15 @@ export class HeldSaves {
     /** What the store is known to have written: an entry of it gone since was fetched by a newer server. */
     private written = new Map<string, string>();
 
+    /** Entries no key here opens, said once each: they stay in the store until they expire. */
+    private readonly closed = new Set<string>();
+
     /** `redis` answers the client while it is connected and null while it is not. */
     constructor(
         private readonly redis: () => HeldSavesRedis | null,
-        private readonly deadlineMs = 3000
+        private readonly deadlineMs = 3000,
+        /** What is left is sealed with a key made from it: the store is shared, and it holds what people said and who they are. */
+        private readonly secret = process.env.BOT_SERVICE_TOKEN
     ) {}
 
     async keep(saves: HeldSave[]): Promise<void> {
@@ -95,7 +109,7 @@ export class HeldSaves {
             now.add(field);
             const kept = lasting(save.memory);
             const memory = { ...kept, personalInfo: { ...kept.personalInfo, facts: [...kept.personalInfo.facts] } };
-            const raw = JSON.stringify({ ...save, memory });
+            const raw = this.seal(field, JSON.stringify({ ...save, memory }));
             // What the next server has already taken is its own to send: written again unchanged, it would only lie here.
             // A newer copy than the one it took is written, or it would be lost with this process
             if (!(field in there) && this.written.get(field) === raw) continue;
@@ -120,8 +134,15 @@ export class HeldSaves {
         const unreadable: HeldClaim[] = [];
         const tooOld = Date.now() - KEPT_SECONDS * 1000;
         for (const [field, raw] of entries) {
+            const text = this.open(field, raw);
+            if (text === null) {
+                // Another server's key may open it, and a newer copy may take its place: neither is this one's to drop
+                if (!this.closed.has(field)) console.warn('[HeldSaves] One entry kept by the last bot server cannot be opened with this server\'s token');
+                this.closed.add(field);
+                continue;
+            }
             try {
-                const save = JSON.parse(raw) as HeldSave;
+                const save = JSON.parse(text) as HeldSave;
                 const facts = save.memory.personalInfo.facts as unknown as [string, string][];
                 save.memory.personalInfo.facts = new Map(facts);
                 // Dropped as an unreadable one is: only while it is still as it was read
@@ -140,6 +161,33 @@ export class HeldSaves {
     async drop(claims: HeldClaim[]): Promise<void> {
         if (claims.length === 0) return;
         await this.within(this.client().eval(DELETE_IF_UNCHANGED, { keys: [KEY], arguments: claims.flatMap((claim) => [claim.field, claim.raw ?? '']) }));
+    }
+
+    /**
+     * The same text at the same place seals the same way, so an entry is still compared as it was written. The place is
+     * sealed with it: an entry moved under another does not open. Without a token nothing is saved to Orbit either.
+     */
+    private seal(field: string, text: string): string {
+        if (!this.secret) return text;
+        const { sealing, placing } = sealKeys(this.secret);
+        const iv = createHmac('sha256', placing).update(`${field}\n${text}`).digest().subarray(0, 12);
+        const cipher = createCipheriv('aes-256-gcm', sealing, iv).setAAD(Buffer.from(field));
+        const sealed = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
+        return SEALED + Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64');
+    }
+
+    /** Null for what this token did not seal. */
+    private open(field: string, value: string): string | null {
+        if (!this.secret) return value.startsWith(SEALED) ? null : value;
+        if (!value.startsWith(SEALED)) return null;
+        const bytes = Buffer.from(value.slice(SEALED.length), 'base64');
+        try {
+            const opener = createDecipheriv('aes-256-gcm', sealKeys(this.secret).sealing, bytes.subarray(0, 12), { authTagLength: 16 });
+            opener.setAAD(Buffer.from(field)).setAuthTag(bytes.subarray(12, 28));
+            return Buffer.concat([opener.update(bytes.subarray(28)), opener.final()]).toString('utf8');
+        } catch {
+            return null;
+        }
     }
 
     private client(): HeldSavesRedis {

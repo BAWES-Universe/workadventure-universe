@@ -347,7 +347,7 @@ export class MemoryStorage {
      * them too, in the step the answer is taken, as it may not have heard as far as that server had: those above the number
      * `appliesAbove` then gives, and none when it gives none. One heard here already would take what was said since.
      */
-    async forgetsSince(botId: string, heard: number, appliesAbove: () => number | undefined): Promise<{ numbered: boolean; notice: MemoryForgetNotice | null } | null> {
+    async forgetsSince(botId: string, heard: number, appliesAbove: () => number | undefined): Promise<{ numbered: boolean; notice: MemoryForgetNotice | null; heard?: number } | null> {
         // No Orbit to ask: nothing is saved there either, and the copy is used as before
         if (!this.isConfigured() || !this.botServiceToken) return { numbered: false, notice: null };
         try {
@@ -362,7 +362,7 @@ export class MemoryStorage {
             const notice = parseForgetNotice(response.data.forget);
             const above = numbered ? appliesAbove() : undefined;
             if (above !== undefined) this.applyForgetNotice(botId, forgetsAbove(notice, above), response.data.forgetsHeard);
-            return { numbered, notice };
+            return { numbered, notice, ...(numbered ? { heard: response.data.forgetsHeard as number } : {}) };
         } catch (error) {
             // Orbit has no such Brick any more: its copies go the way they did before the numbers, and are not asked about for a week
             if (axios.isAxiosError(error) && error.response?.status === 404 && error.response.data?.error === 'Brick not found') return { numbered: false, notice: null };

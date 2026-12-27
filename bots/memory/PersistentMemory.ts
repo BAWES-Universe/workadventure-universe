@@ -1345,7 +1345,12 @@ export class PersistentMemory extends ConversationMemory {
     private heldStore: HeldSaves | null = null;
     /** Claims that are no longer owed and still have to be taken out of the store. */
     private toDrop: HeldClaim[] = [];
-    private dropping: Promise<boolean> = Promise.resolve(true);
+    private dropping: Promise<boolean> | null = null;
+    /**
+     * How far Orbit's Forgets had been looked through for a copy taken from the store with nothing else of the person held:
+     * said again when it is left for the next server, while this one has not heard from Orbit itself.
+     */
+    private readonly checkedTo = new Map<string, number>();
 
     /** `forgotten`: whatever lies there goes, also a newer copy the server before this one wrote as it stopped. */
     private noLongerHeld(key: string, forgotten = false, claims = this.claims.get(key)): void {
@@ -1357,22 +1362,31 @@ export class PersistentMemory extends ConversationMemory {
         void this.dropHeld();
     }
 
-    /** True once nothing that should be gone is left in the store. What could not be taken out is tried again. */
+    /**
+     * True once nothing that should be gone is left in the store. What could not be taken out is tried again later.
+     * One try at a time, shared by all who ask: what is added while it runs goes with its next turn, and a try the store does
+     * not answer is not made once more for each of them, as stopping waits for this.
+     */
     private dropHeld(): Promise<boolean> {
-        this.dropping = this.dropping.then(async () => {
-            if (!this.heldStore || this.toDrop.length === 0) return true;
+        this.dropping ??= Promise.resolve().then(() => this.dropGone());
+        return this.dropping;
+    }
+
+    private async dropGone(): Promise<boolean> {
+        while (this.heldStore && this.toDrop.length > 0) {
             const claims = [...this.toDrop];
             try {
                 await this.heldStore.drop(claims);
             } catch (error) {
                 console.warn(`[PersistentMemory] Could not clear the memory the last bot server left: ${error instanceof Error ? error.message : 'unknown error'}`);
                 this.armReadAgain();
+                this.dropping = null;
                 return false;
             }
             this.toDrop = this.toDrop.filter((claim) => !claims.includes(claim));
-            return this.toDrop.length === 0;
-        });
-        return this.dropping;
+        }
+        this.dropping = null;
+        return true;
     }
     /** The people Orbit has a memory of, as far as this server knows. */
     private readonly inOrbit = new Set<string>();
@@ -1860,13 +1874,20 @@ export class PersistentMemory extends ConversationMemory {
             if (all.length === 0) continue;
             const freshest = all.reduce((a, b) => (b.lastUpdated > a.lastUpdated ? b : a));
             const memory = { ...this.withEveryLine(botId, userUuid, freshest), userUuid };
+            // A file waits in the chat it was asked for in, and one copy is left for all of them: it carries the files of all
+            const files = all.reduce(
+                (held, other) => (other === freshest ? held : PersistentMemory.mergePending(held, other.pendingMedia ?? [], memory.maxPendingMedia || 5)),
+                (freshest.pendingMedia ?? []).map((item) => ({ ...item }))
+            );
+            if (files.length > 0) memory.pendingMedia = files;
+            const heard = this.forgetsHeard.of(botId) ?? this.checkedTo.get(key);
             saves.push({
                 botId,
                 userUuid,
                 late: this.unread.has(botId) && !this.readOnce.has(botId),
                 known: this.inOrbit.has(key) || this.heldOfKnown.has(key),
                 ...(this.behind.has(key) ? { behind: true } : {}),
-                ...(this.forgetsHeard.of(botId) === undefined ? {} : { heard: this.forgetsHeard.of(botId) }),
+                ...(heard === undefined ? {} : { heard }),
                 memory,
             });
         }
@@ -1919,9 +1940,9 @@ export class PersistentMemory extends ConversationMemory {
             const { botId, userUuid, late, known, behind, memory, claim } = save;
             const key = savedKey(botId, userUuid);
             // Orbit could not be asked: it stays in the store for the next look, and is used by no one till then
-            const gone = forgotten.get(save);
-            if (gone === undefined) continue;
-            if (gone || heardMeanwhile.some((one) => one.botId === botId && PersistentMemory.forgetsCopy(one.notice, save))) {
+            const answer = forgotten.get(save);
+            if (answer === undefined) continue;
+            if (answer.gone || heardMeanwhile.some((one) => one.botId === botId && PersistentMemory.forgetsCopy(one.notice, save))) {
                 // Only as it was read: written again since, it is looked at again
                 this.toDrop.push(claim);
                 continue;
@@ -1931,6 +1952,8 @@ export class PersistentMemory extends ConversationMemory {
             this.dropRecordedForgets(botId, memory, userUuid);
             // Met here already, or this bot read before: what was left joins what is held, and neither takes the other's place
             const here = this.loadedMemoriesByUuid.has(key) || this.activeOf(botId, userUuid).length > 0;
+            // What was said here before this look was not looked through: only a copy that stands alone takes the mark
+            if (answer.heard !== undefined && (!here || this.checkedTo.has(key))) this.checkedTo.set(key, Math.min(answer.heard, this.checkedTo.get(key) ?? answer.heard));
             if (behind || here || this.readOnce.has(botId)) this.behind.add(key);
             if (here) this.takeLate(botId, memory, userUuid, false);
             else {
@@ -1963,11 +1986,11 @@ export class PersistentMemory extends ConversationMemory {
 
     /**
      * Whether each copy left by a stopped server was forgotten after that server last heard: another one may have reported
-     * the Forget since. Left out when Orbit could not be asked. An Orbit that does not number Forgets says nothing, and the
-     * copy is used as before.
+     * the Forget since. Left out when Orbit could not be asked. From an Orbit that does not number them, any Forget it names
+     * the person in may be a later one. With each, how far it has now been looked through.
      */
-    private async forgottenSinceKept<T extends HeldSave>(saves: T[]): Promise<Map<T, boolean>> {
-        const result = new Map<T, boolean>();
+    private async forgottenSinceKept<T extends HeldSave>(saves: T[]): Promise<Map<T, { gone: boolean; heard?: number }>> {
+        const result = new Map<T, { gone: boolean; heard?: number }>();
         const byBot = new Map<string, T[]>();
         for (const save of saves) byBot.set(save.botId, [...(byBot.get(save.botId) ?? []), save]);
         await Promise.all(
@@ -1979,7 +2002,7 @@ export class PersistentMemory extends ConversationMemory {
                 // Heard here now as far as those servers had: told later, a Forget they had dropped would take what was said to them since
                 const answer = await this.memoryStorage.forgetsSince(botId, from, () => this.forgetsHeard.of(botId) ?? (this.holdsNothingOf(botId) ? 0 : undefined));
                 if (!answer) return;
-                for (const save of theirs) result.set(save, answer.numbered && !!answer.notice && PersistentMemory.forgetsCopy(answer.notice, save));
+                for (const save of theirs) result.set(save, { gone: !!answer.notice && PersistentMemory.forgetsCopy(answer.notice, save), heard: answer.heard ?? save.heard });
             })
         );
         return result;

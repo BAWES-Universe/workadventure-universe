@@ -150,6 +150,8 @@ export interface VisitSince {
 const SHUTDOWN_SAVE_GRACE_MS = 5000;
 /** How long shutdown waits for any other step. All of them together stay well within the container's 30 s. */
 const SHUTDOWN_STEP_MS = 3000;
+/** For leaving what Orbit has not taken in the shared store: one try to clear it, then the write. */
+const SHUTDOWN_HANDOVER_MS = 6000;
 
 /** What a visit sync answers: the Brick now on the map, or why none was put there. */
 export interface VisitSyncAnswer {
@@ -1983,7 +1985,7 @@ export class BotManager {
         clearTimeout(limit);
         if (!saved) console.warn('[BotManager] Some memory was still being saved at shutdown');
         try {
-            await this.conversationMemory.keepForNextServer(this.heldSaves);
+            await noLongerThan(SHUTDOWN_HANDOVER_MS, 'memory to be left in the shared store', this.conversationMemory.keepForNextServer(this.heldSaves));
         } catch (error) {
             console.error(`[BotManager] Memory Orbit has not taken is lost with this process: ${error instanceof Error ? error.message : 'unknown error'}`);
         }

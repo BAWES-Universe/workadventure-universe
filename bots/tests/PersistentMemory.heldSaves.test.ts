@@ -933,4 +933,97 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect(hash.size).toBe(0);
         expect(report).toHaveBeenCalledTimes(1);
     });
+
+    it('tries a store that does not answer once for everyone forgotten together, and still leaves what it has', async () => {
+        const { hash, client, saves } = store();
+        const first = server({ away: true });
+        for (const [number, who] of [[NUMBER, 'anna'], [NUMBER + 1, 'ben'], [NUMBER + 2, 'cara']] as const) {
+            first.setUserUuid(BOT, number, who, true);
+            first.addMessage(BOT, number, 'hello', 'person', 'bubble');
+        }
+        await vi.advanceTimersByTimeAsync(40_000);
+        await stop(first, saves);
+        const next = server({ away: true });
+        await next.takeFromLastServer(new HeldSaves(() => client));
+        const hung = vi.fn(() => new Promise<number>(() => undefined));
+        client.eval = hung;
+        next.forget(BOT, { everyone: true, userUuids: [] });
+        next.setUserUuid(BOT, NUMBER, 'dana', true);
+        next.addMessage(BOT, NUMBER, 'me too', 'person', 'bubble');
+        const leaving = next.keepForNextServer(new HeldSaves(() => client));
+        // One try is waited for, not one for each of them: the write comes after that
+        await vi.advanceTimersByTimeAsync(3_100);
+        expect([...hash.values()].map((raw) => (JSON.parse(raw) as { userUuid: string }).userUuid)).toContain('dana');
+        // And one more once it is written
+        await vi.advanceTimersByTimeAsync(3_100);
+        await leaving;
+        expect(hung).toHaveBeenCalledTimes(2);
+    });
+
+    it('leaves the files waiting in every chat of a person, each once', async () => {
+        const { hash, saves } = store();
+        const file = (url: string) => ({ url, mediaType: 'file' as const, mimeType: 'application/pdf', createdAt: 1, retryCount: 0 });
+        const first = server({ away: true });
+        for (const [number, line] of [[NUMBER, 'send me a'], [NUMBER + 1, 'send me b']] as const) {
+            first.setUserUuid(BOT, number, 'anna', true);
+            first.addMessage(BOT, number, line, 'person', 'bubble');
+        }
+        await vi.advanceTimersByTimeAsync(40_000);
+        first.getMemory(BOT, NUMBER)!.pendingMedia = [file('https://files.example/a.pdf'), file('https://files.example/both.pdf')];
+        first.getMemory(BOT, NUMBER + 1)!.pendingMedia = [file('https://files.example/b.pdf'), file('https://files.example/both.pdf')];
+        await first.keepForNextServer(saves);
+        const left = (JSON.parse([...hash.values()][0]) as { memory: BotPlayerMemory }).memory.pendingMedia;
+        expect(left.map((one) => one.url).sort()).toEqual(['https://files.example/a.pdf', 'https://files.example/b.pdf', 'https://files.example/both.pdf']);
+        expect(first.getMemory(BOT, NUMBER)!.pendingMedia).toHaveLength(2);
+    });
+
+    it('does not take in a copy that an Orbit without numbers says was forgotten', async () => {
+        const { hash, client, saves } = store();
+        const first = server({ away: true });
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        const next = server({ away: false, holds: () => [] });
+        vi.spyOn(next.getMemoryStorage(), 'forgetsSince').mockResolvedValue({ numbered: false, notice: { everyone: false, userUuids: ['anna'] } });
+        await next.takeFromLastServer(new HeldSaves(() => client));
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(taken).toEqual([]);
+        expect(hash.size).toBe(0);
+    });
+
+    it('says again how far a copy was looked through when it leaves it for a further server', async () => {
+        const { hash, client, saves } = store();
+        const first = server({ away: true });
+        await annaSays(first, 'I like green tea');
+        await stop(first, saves);
+        const next = server({ away: true });
+        vi.spyOn(next.getMemoryStorage(), 'forgetsSince').mockResolvedValue({ numbered: true, notice: null, heard: 42 });
+        await next.takeFromLastServer(new HeldSaves(() => client));
+        hash.clear();
+        await next.keepForNextServer(new HeldSaves(() => client));
+        expect((JSON.parse([...hash.values()][0]) as { heard?: number }).heard).toBe(42);
+    });
+
+    it('seals what it leaves in the shared store: only a server with the same token reads it', async () => {
+        const { hash, client } = store();
+        const sealing = (token: string) => new HeldSaves(() => client, 3000, token);
+        const first = server({ away: true });
+        first.setUserUuid(BOT, NUMBER, 'anna@example.com', true);
+        first.addMessage(BOT, NUMBER, 'my door code is 4711', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(40_000);
+        await stop(first, sealing('the token'));
+        const [[field, stored]] = [...hash];
+        expect(stored.startsWith('v1:')).toBe(true);
+        for (const secret of ['anna@example.com', '4711', 'door code']) expect(`${field} ${Buffer.from(stored.slice(3), 'base64').toString('latin1')} ${stored}`).not.toContain(secret);
+
+        expect(await sealing('another token').take()).toEqual([]);
+        expect(await new HeldSaves(() => client, 3000, '').take()).toEqual([]);
+        expect(hash.get(field)).toBe(stored);
+        // Moved under another entry's place, it does not open there
+        hash.set(`${field}-elsewhere`, stored);
+        const [held, ...more] = await sealing('the token').take();
+        expect(more).toEqual([]);
+        expect(held.claim).toEqual({ field, raw: stored });
+        expect(held.userUuid).toBe('anna@example.com');
+        expect(held.memory.conversationHistory.map((line) => line.message)).toEqual(['my door code is 4711']);
+    });
 });
