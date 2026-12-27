@@ -905,14 +905,18 @@ export class AIService {
         spaceName?: string;
         abortSignal?: AbortSignal;
         toolTimeoutSeconds?: number | null;
+        /** Set after a look at the computer: each App is narrowed as a single call is, and what is refused for having no card says this. */
+        afterLook?: string;
     }): Promise<unknown> {
         const { botId, toolName, entry, playerId, botClient, spaceName } = input;
         const person = this.gatePerson(botId, playerId, botClient, spaceName);
         const apps = appsOf(entry);
         const policies = await Promise.all(apps.map((app) => this.toolGate.appPolicy(botId, app.serverId)));
         const requests = lookupRequests(toolName, input.args, apps, policies);
+        const narrowed = (verdict: GateDecision, args: unknown): GateDecision =>
+            input.afterLook === undefined ? verdict : askAfterLook(verdict, this.namesUntyped(args, botId, playerId, false)) ?? { kind: 'refuse', why: 'off', line: input.afterLook };
         const decided = await Promise.all(
-            requests.map(async ({ app, args }) => ({ app, args, verdict: await this.toolGate.decide(this.gateCallFor(botId, toolName, app, person, botClient, args)) }))
+            requests.map(async ({ app, args }) => ({ app, args, verdict: narrowed(await this.toolGate.decide(this.gateCallFor(botId, toolName, app, person, botClient, args)), args) }))
         );
         const refused = decided.find(({ verdict }) => verdict.kind === 'refuse');
         const usable = decided.filter(({ verdict }) => verdict.kind !== 'refuse');
@@ -926,7 +930,7 @@ export class AIService {
         for (const { app, args, verdict } of usable) {
             if (verdict.kind !== 'ask') continue;
             // eslint-disable-next-line no-await-in-loop
-            const asked = await this.askForOk(botId, toolName, app, args, verdict, playerId, botClient, spaceName);
+            const asked = await this.askForOk(botId, toolName, app, args, verdict, playerId, botClient, spaceName, undefined, input.afterLook !== undefined);
             if (asked.kind === 'result') {
                 card = asked.result;
                 break;
@@ -2671,13 +2675,13 @@ export class AIService {
                                     if (lastEntry) {
                                         lastEntry[1].arguments += toolCall.arguments;
                                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                                            console.log(`[AIService] Appended args to tool call ${lastEntry[0]}: "${lastEntry[1].arguments.substring(0, 100)}"`);
+                                            console.log(`[AIService] Appended args to tool call ${lastEntry[0]}: ${lastEntry[1].arguments.length} characters so far`);
                                         }
                                     }
                                 } else {
                                     // No existing tool call to append to - log warning
                                     if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                                        console.warn(`[AIService] Tool call chunk without ID and no existing tool call to append to: args="${toolCall.arguments.substring(0, 50)}"`);
+                                        console.warn(`[AIService] Tool call chunk without ID and no existing tool call to append to: ${toolCall.arguments.length} characters of arguments`);
                                     }
                                 }
                             } else {
@@ -6887,7 +6891,7 @@ ${toolsOffClosing()}`;
                             break;
                         }
                         if (shareable && botId && !forOthers && shareable.otherApps?.length && isJoinedLookup(toolCall.name)) {
-                            result = await this.runJoinedLookup({ botId, callId: toolCall.id, toolName: toolCall.name, entry: shareable, args: parsedArgs, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds });
+                            result = await this.runJoinedLookup({ botId, callId: toolCall.id, toolName: toolCall.name, entry: shareable, args: parsedArgs, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, ...(look.read || look.before ? { afterLook: look.read ? AFTER_LOOK_NOTE : AFTER_LOOK_LATER_NOTE } : {}) });
                             break;
                         }
                         // A link tool of several ready-made Apps goes through the App that allows it, as it was offered

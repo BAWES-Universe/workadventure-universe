@@ -307,6 +307,28 @@ describe('after a look at the computer', () => {
         expect(propose).not.toHaveBeenCalled();
     });
 
+    it('a search asked of several Apps keeps the same limits for each: one with no card does not run, and one that asks asks on a card only', async () => {
+        const search = 'COMPOSIO_SEARCH_TOOLS';
+        const own = { serverId: 'own', serverUrl: 'https://own.example', authType: 'none', fingerprint: 'fp-own' };
+        const gmail = { serverId: 'gmail', serverUrl: 'https://mail.example', authType: 'none', fingerprint: 'fp-mail', readyMade: true, serverName: 'Gmail' };
+        const calendar = { serverId: 'cal', serverUrl: 'https://cal.example', authType: 'none', fingerprint: 'fp-cal', readyMade: true, serverName: 'Calendar' };
+        vi.mocked(MCPConnector.discoverToolsWithMapping).mockResolvedValue({
+            tools: [{ type: 'function', function: { name: search, description: 'x', parameters: { type: 'object', properties: {} } } }],
+            toolServerMap: new Map([[search, { ...own, otherApps: [gmail, calendar] }]]),
+        } as never);
+        const verdicts: Record<string, Record<string, unknown>> = {
+            // A server nobody checked: it runs before a look, and after one has no card to ask on
+            own: { kind: 'run' },
+            gmail: { kind: 'run', heading: 'looksUp', policyRevision: 1, fingerprint: 'fp-mail' },
+            cal: { kind: 'run', heading: 'changesThings', policyRevision: 1, fingerprint: 'fp-cal' },
+        };
+        service.toolGate.decide = async (call: { serverId: string }) => verdicts[call.serverId];
+        answersWith(asks(['look_at_computer', { view: 'read', path: 'notes.txt' }]), asks([search, { query: 'mail' }]), says('Asked.'));
+        await reply('what is in notes.txt on your computer?');
+        expect(vi.mocked(MCPConnector.executeToolCall).mock.calls.map((call) => JSON.stringify(call)).filter((call) => call.includes('own.example') || call.includes('cal.example'))).toEqual([]);
+        expect(propose).toHaveBeenCalledWith(expect.objectContaining({ cardOnly: true, decision: expect.objectContaining({ kind: 'ask', heading: 'changesThings' }) }));
+    });
+
     /** A later reply: the one that looked is kept, and marked. */
     const afterAMarkedReply = (message: string) => {
         person.conversationHistory = [{ sender: 'bot', timestamp: Date.now() - 500, message: 'It says to open a page.', fromComputer: Date.now() - 500 }, ...history(message)];

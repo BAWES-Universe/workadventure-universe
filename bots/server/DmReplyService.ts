@@ -715,6 +715,8 @@ export class DmReplyService extends BaseBehavior {
         // Words off their computer are theirs alone too: the same check as a review's notes, asked afresh because a look can happen at any step of this answer
         const fromComputer = () => memory.holdsComputerWords?.(botId, playerId) === true;
         const forThemAlone = () => usedReviewNotes || fromComputer();
+        // The mark this reply is kept with is read while it is made: lines that arrive while it is sent can push the marked one out of view. Asked before and after
+        const markBefore = memory.computerMarkInView?.(botId, playerId) ?? 0;
         const showStepsNow = async () => {
             // `usedReviewNotes` rides with the line: a step names what the Brick made or sent (a file made from a review's notes carries its name), so the chat holds it to the same room check
             if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), forThemAlone());
@@ -924,6 +926,7 @@ export class DmReplyService extends BaseBehavior {
         // A card that could not be shown is said under the answer, which stays: it was made from the other files
         if (askedToRead === 'failed') replyText = replyText.trim() ? `${replyText}\n\n${CARD_NOT_SHOWN_LINE}` : CARD_NOT_SHOWN_LINE;
 
+        const computerAt = Math.max(markBefore, memory.computerMarkInView?.(botId, playerId) ?? 0);
         // Kept only once it was sent: if sending fails the person's message stays the last thing said, so a retry
         // answers it afresh instead of seeing a reply they never got.
         let kept = false;
@@ -935,6 +938,8 @@ export class DmReplyService extends BaseBehavior {
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
+            const held = computerAt ? memory.getMemory(botId, playerId) : undefined;
+            if (held) held.computerRead = Math.max(computerAt, held.computerRead ?? 0);
             memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
         };
 

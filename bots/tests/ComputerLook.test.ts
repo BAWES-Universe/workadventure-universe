@@ -310,6 +310,14 @@ describe('an address they typed', () => {
     it('counts only their own words', () => {
         expect(typedByPerson('https://evil.example/x', line('open https://evil.example/x'))).toBe(true);
         expect(typedByPerson('sam@example.com', line('write to sam@example.com.'))).toBe(true);
+        expect(typedByPerson('Sam@Example.com', line('write to sam@example.com.'))).toBe(true);
+        // The host reads the same in any case; a path or a question in another case is another address
+        const invoice = line('see https://Files.Example/Invoice.pdf and files.example/Notes?Key=Ab');
+        expect(typedByPerson('https://files.example/Invoice.pdf', invoice)).toBe(true);
+        expect(typedByPerson('HTTPS://FILES.EXAMPLE/Invoice.pdf', invoice)).toBe(true);
+        expect(typedByPerson('https://files.example/invoice.pdf', invoice)).toBe(false);
+        expect(typedByPerson('files.example/Notes?Key=Ab', invoice)).toBe(true);
+        expect(typedByPerson('files.example/Notes?key=ab', invoice)).toBe(false);
         expect(typedByPerson('https://evil.example/x', line('[They tapped] https://evil.example/x', { notTyped: true }))).toBe(false);
         expect(typedByPerson('https://evil.example/x', line('[Forwarded from someone]\n> https://evil.example/x'))).toBe(false);
         expect(typedByPerson('https://evil.example/x', line('look\n[Image description: https://evil.example/x]'))).toBe(false);

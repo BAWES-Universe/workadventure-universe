@@ -302,13 +302,19 @@ export function madeByIt(url: string, tool: { gave: unknown; got: string }): boo
 /** Whether the person wrote this address themselves, in a message still in view. */
 export function typedByPerson(address: string, history: ReadonlyArray<TypedLine>): boolean {
     const bare = (word: string) => word.replace(/^[({]+|[)}.,;:!?]+$/g, '');
+    // The scheme and the host (and a mail address whole) read the same in any case; a path and a question are another address in another case
+    const folded = (value: string) =>
+        value.replace(/^([a-z][a-z0-9+.-]*:(?:\/\/)?)?([^/?#]*)/i, (_, scheme = '', authority: string) => {
+            const at = scheme.endsWith('//') ? authority.lastIndexOf('@') + 1 : 0;
+            return scheme.toLowerCase() + authority.slice(0, at) + authority.slice(at).toLowerCase();
+        });
     const wanted = normalizeWebUrl(address);
-    const literal = address.trim().toLowerCase();
+    const literal = folded(address.trim());
     return history.some((line) => {
         if (line.sender !== 'person' || line.notTyped) return false;
         return ownWords(line.message)
             .split(/[\s<>"'`\[\]]+/)
-            .some((word) => bare(word).toLowerCase() === literal || (!!wanted && word.includes('.') && normalizeWebUrl(bare(word)) === wanted));
+            .some((word) => folded(bare(word)) === literal || (!!wanted && word.includes('.') && normalizeWebUrl(bare(word)) === wanted));
     });
 }
 

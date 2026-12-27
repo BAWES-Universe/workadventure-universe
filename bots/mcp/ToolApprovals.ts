@@ -901,7 +901,7 @@ export class ToolApprovals {
     private async sendCard(card: Card, ask: AskField, edit: boolean): Promise<string> {
         // A card that names the person's own file, job or brief goes into a direct chat only while it is still only theirs and the Brick's, asked again right
         // before EVERY send of it (the first, a change, how it ended, and the new notice after a failed change): someone who joined meanwhile reads none of it
-        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) {
+        if (!card.nearby && (isFileCard(card) || isReadCard(card)) && !this.fileRoomIsTheirs(card)) {
             throw new Error('The chat is not only theirs any more: a card that names their file is not sent');
         }
         if (card.nearby) {
@@ -988,9 +988,10 @@ export class ToolApprovals {
 
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
         if (isReadCard(card) && outcome.state === 'done') return this.afterRead(card, true);
-        // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
-        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
-        if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
+        // The follow-up reply is told the card's title, which names the file: for a file card or a read card it goes only while the chat is still only theirs
+        const namesFiles = isFileCard(card) || isReadCard(card);
+        if (!card.nearby && namesFiles && !this.fileRoomIsTheirs(card)) return;
+        if (!card.nearby) return void (await this.deps.followUp?.(namesFiles ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
         else if (outcome.state === 'failed') await this.endLine(card, 'notDone');

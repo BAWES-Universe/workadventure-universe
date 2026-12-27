@@ -450,6 +450,13 @@ export class ConversationMemory {
         return undefined;
     }
 
+    /** When the computer was last read for what this person's reply is made from: a look of this answer, or a marked line among those it reads. */
+    computerMarkInView(botId: string, playerId: number): number | undefined {
+        const memory = this.getMemory(botId, playerId);
+        if (!memory) return undefined;
+        return (memory.computerRead ?? Math.max(0, ...memory.conversationHistory.slice(-this.windowFor(botId)).map((line) => line.fromComputer ?? 0))) || undefined;
+    }
+
     /**
      * The mark a reply being kept takes: it looked at the computer, or it was made while a marked reply was still in view. The mark is on the line itself, so it
      * lasts as long as the line is read, also after a restart. It stops being passed on a day after the look, so one look does not narrow a chat for ever.

@@ -87,9 +87,12 @@ export function readClosedEntry(botId: string): ToolServerEntry {
     return { botId, serverId: FILE_JOB_SERVER, serverUrl: '', authType: 'none', title: 'Read files on the computer', fingerprint: READ_CLOSED_FINGERPRINT };
 }
 
+/** A path off the computer as one quoted string that loses nothing: what the Brick reads back must be the very path they said yes to. Nothing in it can close the quotes or start a line. */
+const exactPath = (path: string): string => JSON.stringify(path).replace(/[\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 /** The line from the system the reply after a tap is made from. Names off the computer are quoted as names. */
 export function readClosedNote(files: ReadonlyArray<ClosedFile>, yes: boolean): string {
-    const named = files.map((file) => `"${plainName(file.path).replace(/"/g, "'")}"`).join(', ');
+    const named = files.map((file) => exactPath(file.path)).join(', ');
     if (!yes) {
         return (
             `[They tapped "Not now" on your card about reading ${named}. Do not read those files.] ` +
@@ -99,7 +102,7 @@ export function readClosedNote(files: ReadonlyArray<ClosedFile>, yes: boolean): 
     }
     return (
         `[They tapped yes on your card: for this one answer you may read ${named}.] ` +
-        'Read what you need of them now with look_at_computer (view "read", the path as named here) and answer what they asked before the card, briefly. Lines with passwords or keys stay hidden: never guess them. ' +
+        'Read what you need of them now with look_at_computer (view "read", the path exactly as the quoted string here gives it) and answer what they asked before the card, briefly. Lines with passwords or keys stay hidden: never guess them. ' +
         'If the computer is asleep or did not answer, say so in your own words: you could not read it, and they can ask again while it is working. ' +
         'If a file changed since they said yes, it stays closed and you are asking them again on a new card: say so.'
     );
