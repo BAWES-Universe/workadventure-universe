@@ -888,6 +888,13 @@
         duplicateFailed = false;
     }
 
+    // Download from the More menu: the file at once, or its choices in the Download menu that takes More's place.
+    function downloadFromMore() {
+        moreButton?.focus();
+        moreOpen = false;
+        toggleDownload();
+    }
+
     // Make a copy: the person's own artifact from the version on show, opened beside this one so it is in front of them.
     async function makeCopy() {
         if (!opened?.you.copy || duplicating) return;
@@ -1466,7 +1473,8 @@
                     on:click={toggleShare}><IconShare font-size="22" /></button
                 >
             {/if}
-            {#if kind === "markdown"}
+            <!-- Signed in, Download sits in More, so the header keeps room for the name -->
+            {#if kind === "markdown" && !opened.you.copy}
                 <button
                     type="button"
                     class="open-here-action"
@@ -1498,7 +1506,7 @@
                 <button
                     type="button"
                     class="open-here-action"
-                    class:picked={moreOpen}
+                    class:picked={moreOpen || (downloadOpen && opened.you.copy)}
                     title={$LL.chat.artifacts.more()}
                     aria-label={$LL.chat.artifacts.more()}
                     aria-expanded={moreOpen}
@@ -1896,7 +1904,7 @@
         <div class="menu download-menu" bind:this={moreMenu} data-testid="artifactMoreMenu">
             <button
                 type="button"
-                class="menu-row"
+                class="menu-row more-row"
                 disabled={duplicating}
                 data-testid="artifactMakeCopy"
                 on:click={makeCopy}
@@ -1911,6 +1919,21 @@
                 <p class="menu-note" role="alert" data-testid="artifactCopyMadeFailed">
                     {$LL.chat.artifacts.makeCopyFailed()}
                 </p>
+            {/if}
+            {#if kind === "markdown"}
+                <button
+                    type="button"
+                    class="menu-row more-row"
+                    disabled={!textReady || downloading}
+                    data-testid="artifactDownload"
+                    on:click={downloadFromMore}
+                >
+                    <IconDownload font-size="20" />
+                    <span class="menu-text">
+                        <b>{$LL.chat.artifacts.download()}</b>
+                        <small>{fileNameOf(title ?? "", "md", isLatest ? undefined : opened.version.number)}</small>
+                    </span>
+                </button>
             {/if}
         </div>
     {/if}
@@ -2766,6 +2789,13 @@
         font: inherit;
         text-align: start;
         cursor: pointer;
+    }
+    .more-row {
+        align-items: center;
+    }
+    .more-row:disabled {
+        opacity: 0.4;
+        cursor: default;
     }
     .menu-row:hover {
         background: rgba(255, 255, 255, 0.08);

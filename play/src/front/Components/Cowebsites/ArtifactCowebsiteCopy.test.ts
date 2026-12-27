@@ -44,7 +44,7 @@ import { loadLocale } from "../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../i18n/i18n-svelte";
 import ArtifactCowebsiteComponent from "./ArtifactCowebsiteComponent.svelte";
 
-function opened(copy: boolean) {
+function opened(copy: boolean, owner = false) {
     return {
         artifact: {
             id: "d1",
@@ -65,7 +65,7 @@ function opened(copy: boolean) {
             createdAt: "2026-11-11T10:00:00.000Z",
             url: null,
         },
-        you: { owner: false, change: false, manage: false, copy },
+        you: { owner, change: false, manage: false, copy },
     };
 }
 
@@ -77,8 +77,8 @@ const settle = async () => {
     await tick();
 };
 
-const open = async (copy: boolean) => {
-    api.fetchArtifact.mockResolvedValue(opened(copy));
+const open = async (copy: boolean, owner = false) => {
+    api.fetchArtifact.mockResolvedValue(opened(copy, owner));
     api.fetchArtifactCode.mockResolvedValue({ version: { number: 2 }, content: "# Quests" });
     const cowebsite = {
         artifactId: "d1",
@@ -152,6 +152,25 @@ describe("Make a copy in the artifact window's More list", () => {
         expect(byId(target, "artifactCopyMadeFailed")?.textContent).toContain("Could not make a copy");
         expect(byId(target, "artifactMakeCopy")?.hasAttribute("disabled")).toBe(false);
         expect(openArtifactFromCard).not.toHaveBeenCalled();
+        view.$destroy();
+    });
+
+    it("keeps Download in the header for a guest, and in More for a signed-in person", async () => {
+        const guest = await open(false);
+        expect(byId(guest.target, "artifactDownload")).not.toBeNull();
+        guest.view.$destroy();
+        document.body.innerHTML = "";
+
+        const { target, view } = await open(true, true);
+        expect(byId(target, "artifactDownload")).toBeNull();
+        byId(target, "artifactMore")?.click();
+        await settle();
+        expect(byId(target, "artifactDownload")?.textContent).toContain("Quests board.md");
+        // The owner can also send it on, so the choices take the More list's place
+        byId(target, "artifactDownload")?.click();
+        await settle();
+        expect(byId(target, "artifactMoreMenu")).toBeNull();
+        expect(byId(target, "artifactDownloadMenu")).not.toBeNull();
         view.$destroy();
     });
 });
