@@ -60,6 +60,8 @@ Earlier versions sent such a player's email itself. To move records keyed on it,
 SERVER=https://tools.example.com EMAIL=sam@example.com node -e 'const c=require("node:crypto");const key=process.env.SECRET_KEY||process.env.BOT_SERVICE_TOKEN;if(!key)throw new Error("Set SECRET_KEY or BOT_SERVICE_TOKEN as the deployment has it");const saved="unverified-"+c.createHash("sha256").update(process.env.EMAIL).digest("hex").slice(0,32);console.log("player-"+c.createHmac("sha256",key).update(`tool-player-id\n${new URL(process.env.SERVER).origin}\n${saved}`).digest("hex").slice(0,32))'
 ```
 
+Where an App was used for a guest on somebody else's word, the earlier id was `guest:` followed by the address. Move those separately: run the same command with `EMAIL=guest:sam@example.com`, which gives another id than the address alone.
+
 During initial tool discovery (before any player conversation), the bot sends `player_id: null`. Your `initialize` handler should accept `null` — it means "this is a discovery check, not a player session."
 
 If your server returns an `Mcp-Session-Id` header in the initialize response, the bot includes it in all subsequent requests via the `Mcp-Session-Id` header — allowing your server to maintain session state across multiple tool calls.

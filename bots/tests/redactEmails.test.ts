@@ -14,6 +14,27 @@ describe("what the bot server writes down", () => {
         expect(String(withoutEmails(new Error("no account for sam@example.com")))).not.toContain("sam@");
     });
 
+    it("takes out an address whose first part is in quotes, however the quotes are written", () => {
+        expect(withoutEmails('GET http://maps.example/"sam"@example.com/a.tmj')).toBe("GET http://maps.example/[email]/a.tmj");
+        expect(withoutEmails('to "sam smith"@example.com now')).toBe("to [email] now");
+        expect(withoutEmails(JSON.stringify({ to: '"sam"@example.com' }))).not.toContain("sam");
+        expect(String(withoutEmails({ to: '"sam"@example.com' }))).not.toContain("sam");
+        for (const left of ['"name": "pkg"', 'say "hi" @sam:matrix.example.org', 'install "pkg"@1.2.3']) expect(withoutEmails(left)).toBe(left);
+    });
+
+    it("keeps the errors an AggregateError holds, with the addresses taken out of them", () => {
+        for (const message of ["no account for sam@example.com", "all of them failed"]) {
+            // ES2021, which the bot server runs but does not type
+            const Aggregate = (globalThis as unknown as { AggregateError: new (errors: Error[], message: string) => Error & { errors: Error[] } }).AggregateError;
+            const both = new Aggregate([new Error("connection refused"), new Error("unknown user sam@example.com")], message);
+            const printed = inspect(withoutEmails(both));
+            expect(printed).toContain("connection refused");
+            expect(printed).toContain("unknown user [email]");
+            expect(printed).not.toContain("sam@");
+            expect(both.errors[1].message).toBe("unknown user sam@example.com");
+        }
+    });
+
     it("takes out an address with an encoded domain, or one encoded more than once", () => {
         for (const written of [
             "sam%40%65xample.com",

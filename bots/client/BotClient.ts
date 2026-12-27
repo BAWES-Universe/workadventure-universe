@@ -272,16 +272,17 @@ export class BotClient {
 
     /**
      * The number this connection knows a person by: their player number, or one of their own for a caller from another
-     * room. The connection holds it until it ends (leaveMemory).
+     * room. The connection holds it until they leave the world (letNumberGo) or it ends (leaveMemory). `hold` is false for
+     * word of someone going, which holds nothing anew.
      */
-    private personNumber(spaceUserId: string | undefined): number {
+    private personNumber(spaceUserId: string | undefined, hold = true): number {
         let id = BotClient.playerIdOf(spaceUserId);
         if (!id || id === this.userId) return id;
         if (this.config.callOnly && spaceUserId!.slice(0, spaceUserId!.lastIndexOf('_')) !== this.config.roomUrl) {
             id = this.callerNumbers.get(spaceUserId!) ?? ++BotClient.lastCallerNumber;
             this.callerNumbers.set(spaceUserId!, id);
         }
-        if (this.ended) return id;
+        if (this.ended || !hold) return id;
         const key = `${this.config.botId}_${id}`;
         BotClient.numberHolders.set(key, (BotClient.numberHolders.get(key) ?? new Set()).add(this));
         this.heldNumbers.add(id);
@@ -472,18 +473,27 @@ export class BotClient {
      */
     private leaveMemory(): void {
         this.ended = true;
-        const free = [...this.heldNumbers].filter((id) => {
-            const key = `${this.config.botId}_${id}`;
-            const holders = BotClient.numberHolders.get(key);
-            holders?.delete(this);
-            if (holders?.size) return false;
-            BotClient.numberHolders.delete(key);
-            return true;
-        });
+        const free = [...this.heldNumbers].filter((id) => this.unhold(id));
         this.heldNumbers.clear();
         this.callerNumbers.clear();
         for (const behavior of [this.behavior, ...this.pastBehaviors.map((past) => past.deref())]) behavior?.leaveMemory?.(free);
         this.pastBehaviors = [];
+    }
+
+    /** This connection's hold on a number ends. True when no other connection of the bot holds it. */
+    private unhold(id: number): boolean {
+        const key = `${this.config.botId}_${id}`;
+        const holders = BotClient.numberHolders.get(key);
+        holders?.delete(this);
+        if (holders?.size) return false;
+        BotClient.numberHolders.delete(key);
+        return true;
+    }
+
+    /** Someone has left the world: nothing is kept for their number, which may be given to someone else. */
+    private letNumberGo(id: number): void {
+        if (!this.heldNumbers.delete(id) || !this.unhold(id)) return;
+        for (const behavior of [this.behavior, ...this.pastBehaviors.map((past) => past.deref())]) behavior?.releaseNumbers?.([id]);
     }
 
     /**
@@ -4123,7 +4133,7 @@ export class BotClient {
             case 'removeSpaceUserMessage': {
                 // Asked once, before anything here can end the connection (a caller leaving does): after that the same
                 // person would be given another number
-                const goneId = this.personNumber(message.removeSpaceUserMessage.spaceUserId);
+                const goneId = this.personNumber(message.removeSpaceUserMessage.spaceUserId, false);
                 this.audience.left(message.removeSpaceUserMessage.spaceName, message.removeSpaceUserMessage.spaceUserId);
                 // Gone from the world: their number may be given to someone else
                 if (message.removeSpaceUserMessage.spaceName === WORLD_SPACE) this.chatIds.delete(goneId);
@@ -4149,6 +4159,8 @@ export class BotClient {
                     this.attention.personLeft(message.removeSpaceUserMessage.spaceName, leftPlayerId);
                     this.behavior.onSpaceUserLeft(message.removeSpaceUserMessage.spaceName, leftPlayerId);
                 }
+                // After everything that still speaks of them by it
+                if (message.removeSpaceUserMessage.spaceName === WORLD_SPACE) this.letNumberGo(goneId);
                 break;
             }
 
