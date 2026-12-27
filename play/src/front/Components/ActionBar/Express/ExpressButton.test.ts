@@ -213,6 +213,8 @@ describe("ExpressButton", () => {
         target.querySelector<HTMLButtonElement>('[data-testid="express-emote-2"]')?.click();
         await settle();
         expect(get(emoteStore)?.emoji).toBe("❤️");
+        // One rising emote for one play
+        expect(target.querySelectorAll(".express-burst")).toHaveLength(1);
         universeEmojis.set(undefined);
     });
 

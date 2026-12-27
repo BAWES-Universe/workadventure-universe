@@ -104,6 +104,12 @@ export function refreshStaleUniverseEmojis(): void {
     if (Date.now() - askedAt > STALE_MS) refreshUniverseEmojis().catch((error) => console.warn(error));
 }
 
+/** For what must not act on an old list: settles once the list is current, or undefined when it already is. */
+export function awaitedUniverseEmojis(): Promise<void> | undefined {
+    if (asking) return asking;
+    return roomUrl && Date.now() - askedAt > STALE_MS ? refreshUniverseEmojis() : undefined;
+}
+
 /** The emoji ":name:" stands for here, or undefined. */
 export function customEmojiFor(value: string): CustomEmoji | undefined {
     const name = customEmojiName(value);

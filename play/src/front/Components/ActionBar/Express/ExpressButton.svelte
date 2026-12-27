@@ -115,11 +115,11 @@
     }
 
     // Emotes played with the number keys (or elsewhere) get the same feedback as a tap in the tray.
-    // The tray's own plays already burst through onTrayClose.
+    // Every emote bursts from here, once it is really sent: a universe's own may wait for its list first.
     const mountedAt = Date.now();
     const unsubscribeEmotePlayed = emotePlayedStore.subscribe((played) => {
         // Skip the value already in the store when the button mounts: only react to new plays.
-        if (!played || played.at < mountedAt || played.source === "express_tray" || !visible) return;
+        if (!played || played.at < mountedAt || !visible) return;
         burst(played.emoji);
     });
     onDestroy(unsubscribeEmotePlayed);
@@ -128,7 +128,7 @@
         expressTrayStore.close();
         const sent = event.detail.sent;
         if (sent) {
-            burst(sent.kind === "emote" ? sent.emoji : sent.kind === "say" ? "💬" : "💭");
+            if (sent.kind !== "emote") burst(sent.kind === "say" ? "💬" : "💭");
         } else {
             button?.focus({ preventScroll: true });
         }

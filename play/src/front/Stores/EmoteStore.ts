@@ -4,9 +4,9 @@ import { customEmojiName } from "../../common/CustomEmoji";
 import { analyticsClient } from "../Administration/AnalyticsClient";
 import { localUserStore } from "../Connection/LocalUserStore";
 import {
+    awaitedUniverseEmojis,
     customEmojiFor,
     favouriteIsHere,
-    refreshStaleUniverseEmojis,
     universeEmojis,
 } from "../Components/EmojiPicker/customEmoji";
 import type { Emoji } from "./Utils/emojiSchema";
@@ -94,18 +94,33 @@ export const isEmoteIndex = (value: number): value is EmoteIndex => {
     return value >= 1 && value <= 6;
 };
 
+/** A favourite that waited longer than this for the list is dropped: it would play long after it was pressed. */
+const LATE_EMOTE_MS = 3_000;
+let presses = 0;
+
 export const displayEmote = (emoteIndex: EmoteIndex, source: ExpressionSource) => {
     const emoji: Emoji | null | undefined = get(emoteDataStore).get(emoteIndex);
     if (!emoji) return;
-    // Someone may have removed or replaced a universe's own emoji since the list was read: an old list is asked again
-    if (customEmojiName(emoji.emoji)) refreshStaleUniverseEmojis();
-    // A favourite of another universe's own emoji, or one since removed, is not sent: it is not the one chosen
-    if (favouriteIsHere(emoji, get(universeEmojis))) {
+    const press = ++presses;
+    const custom = customEmojiName(emoji.emoji) !== undefined;
+    const send = () => {
+        // A favourite of another universe's own emoji, or one since removed, is not sent: it is not the one chosen
+        if (!favouriteIsHere(emoji, get(universeEmojis))) return;
         // A universe's own emoji is its people's words: only that one was used is counted
-        analyticsClient.launchEmote(customEmojiName(emoji.emoji) ? { emoji: "custom", name: "custom" } : emoji, source);
+        analyticsClient.launchEmote(custom ? { emoji: "custom", name: "custom" } : emoji, source);
         emoteStore.set(emoji);
         emotePlayedStore.set({ emoji: emoji.emoji, source, at: Date.now() });
+    };
+    // Someone may have removed or replaced a universe's own emoji since an old list was read: it is asked for first
+    const list = custom ? awaitedUniverseEmojis() : undefined;
+    if (!list) {
+        send();
+        return;
     }
+    const pressedAt = Date.now();
+    list.then(() => {
+        if (press === presses && Date.now() - pressedAt < LATE_EMOTE_MS) send();
+    }).catch((error) => console.warn(error));
 };
 
 const defaultQuickPhrases = (): QuickPhrase[] => QUICK_PHRASE_KEYS.map((key) => ({ key }));

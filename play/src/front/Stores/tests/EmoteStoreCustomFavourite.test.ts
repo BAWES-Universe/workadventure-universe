@@ -15,13 +15,18 @@ vi.mock("../../Connection/LocalUserStore", () => ({
 }));
 
 import { enterRoomForEmojis, universeEmojis } from "../../Components/EmojiPicker/customEmoji";
-import { displayEmote, emoteDataStore, emoteStore } from "../EmoteStore";
+import { displayEmote, emoteDataStore, emoteMenuSubCurrentEmojiSelectedStore, emoteStore } from "../EmoteStore";
 import { isEmoji } from "../Utils/emojiSchema";
 
 function universe(universeId: string, id: string) {
     const karak = { id, name: "karak", url: `blob:${id}`, animated: false, addedByName: null, canRemove: false };
     return { universeId, universeName: universeId, canAdd: false, emojis: [karak] };
 }
+
+const pause = () =>
+    new Promise<void>((resolve) => {
+        setTimeout(resolve, 10);
+    });
 
 /** What the keyboard shortcut of the first slot sends. */
 function press(): string | undefined {
@@ -63,17 +68,60 @@ describe("a favourite that is a universe's own emoji", () => {
         expect(press()).toBeUndefined();
     });
 
-    it("asks for an old list again when its shortcut is pressed, and then stops sending a replaced one", async () => {
-        const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify(universe("u1", "k2")))));
+    it("waits for a current list before an old one lets it through", async () => {
+        const realNow = Date.now.bind(Date);
+        let minutes = 0;
+        const now = vi.spyOn(Date, "now").mockImplementation(() => realNow() + minutes * 60_000);
+        let id = "k1";
+        // While held, the list's answer waits until it is let go
+        let held = false;
+        let release = () => {};
+        const fetch = vi.fn(async () => {
+            const body = JSON.stringify(universe("u1", id));
+            if (held) {
+                await new Promise<void>((resolve) => {
+                    release = resolve;
+                });
+            }
+            return new Response(body);
+        });
         vi.stubGlobal("fetch", fetch);
         enterRoomForEmojis("http://play.test/_/global/a", { address: "http://play.test/", token: () => null });
-        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-        universeEmojis.set(universe("u1", "k1"));
+        await vi.waitFor(() => expect(get(universeEmojis)?.emojis[0].id).toBe("k1"));
         emoteDataStore.pushNewEmoji({ emoji: ":karak:", name: "karak" });
-        const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5 * 60_000);
-        press();
-        await vi.waitFor(() => expect(get(universeEmojis)?.emojis[0].id).toBe("k2"));
+
+        // Nothing changed: it goes once the list has answered
+        minutes = 1;
         expect(press()).toBeUndefined();
+        await vi.waitFor(() => expect(get(emoteStore)?.emoji).toBe(":karak:"));
+
+        // Another emoji picked since, on a second slot, is the one that stands
+        emoteMenuSubCurrentEmojiSelectedStore.select(2);
+        emoteDataStore.pushNewEmoji({ emoji: "👍", name: "thumbs up" });
+        emoteMenuSubCurrentEmojiSelectedStore.select(1);
+        minutes = 2;
+        expect(press()).toBeUndefined();
+        displayEmote(2, "keyboard");
+        await pause();
+        expect(get(emoteStore)?.emoji).toBe("👍");
+
+        // An answer that comes too late is not played after all that time
+        held = true;
+        minutes = 3;
+        expect(press()).toBeUndefined();
+        minutes = 4;
+        release();
+        await pause();
+        expect(get(emoteStore)).toBeNull();
+
+        // Removed and added again by someone else: the first press does not send it
+        held = false;
+        id = "k2";
+        minutes = 5;
+        expect(press()).toBeUndefined();
+        await vi.waitFor(() => expect(get(universeEmojis)?.emojis[0].id).toBe("k2"));
+        await pause();
+        expect(get(emoteStore)).toBeNull();
         now.mockRestore();
         vi.unstubAllGlobals();
     });
