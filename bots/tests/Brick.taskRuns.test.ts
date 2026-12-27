@@ -605,7 +605,8 @@ describe('what waits for usage is said once', () => {
         send(again.say);
         await again.runner.tick();
         expect([...chat.keys()]).toEqual(['brick-held:d-1']);
-        expect(again.api.keepHeldTold.mock.calls).toEqual([['item-10', 'wait-2', '$card-1']]);
+        // Each confirm names the message it is for
+        expect(again.api.keepHeldTold.mock.calls).toEqual([['item-10', 'wait-2', '$card-1', 'd-1']]);
     });
 
     it('keeps waits named for different messages apart', async () => {
