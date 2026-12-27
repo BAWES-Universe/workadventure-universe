@@ -17,11 +17,23 @@
     import { analyticsClient } from "../../Administration/AnalyticsClient";
     import { guestBrickEntries } from "../Bricks/GuestBrickStore";
     import GuestBrickSignIn from "../Bricks/GuestBrickSignIn.svelte";
+    import { hostMeetApi, MEET_NOW_AVAILABLE } from "../../Meet/hostMeetApi";
+    import { hostMeetStore, meetLink } from "../../Meet/hostMeetStore";
     import ChatHeader from "./ChatHeader.svelte";
     import ChatHeaderNewMenu from "./Header/ChatHeaderNewMenu.svelte";
     import { focusChatSearchRequest, getNewChatOptions } from "./Header/ChatHeaderNewMenu";
     import { isChatSearchOpen } from "./Header/ChatSearchOpen";
-    import { IconCheck, IconCopy, IconLink, IconSearch, IconShare, IconUserPlus, IconX } from "@wa-icons";
+    import {
+        IconCheck,
+        IconCopy,
+        IconDoor,
+        IconLink,
+        IconPhone,
+        IconSearch,
+        IconShare,
+        IconUserPlus,
+        IconX,
+    } from "@wa-icons";
 
     /**
      * The footer of the Chats and People lists, pinned to the bottom of the chat panel: "Invite someone to join", a
@@ -33,6 +45,8 @@
      * point) and Share and Copy link at the bottom, where the button was. On a phone's chat sheet the sheet borrows the
      * height the panel needs (ChatSidebar.svelte) and gives it back on close. Same link rules as the menu's invite page.
      * The panel is positioned against the list column that holds this footer, which must be `relative`.
+     * Someone signed in, on a server with a media server, first picks what the link is for: into this room (all of the
+     * above) or "Meet now", a private call with no map (front/Meet).
      */
     const COPIED_FOR_MS = 3000;
 
@@ -177,13 +191,90 @@
         close(false);
     }
     // Shown without "https://": the panel is narrow and the part that tells rooms apart comes after it.
-    $: linkShown = link.replace(/^https?:\/\//, "");
+    $: linkShown = (choice === "meet" ? meet?.link ?? "" : link).replace(/^https?:\/\//, "");
 
     // A map script asked for the invite menu: open the panel.
     $: if ($inviteCardRequestStore) {
         inviteCardRequestStore.set(false);
         // Not while the search field has the footer: the panel would be hidden and pop up after Cancel.
         if (!open && !searchOpen) toggle().catch((e) => console.error(e));
+    }
+
+    // "Meet now": a private call the link's holder asks to join. The call is made when the choice is picked, so the
+    // link can be copied or shared inside the tap (browsers allow it nowhere else).
+    let choice: "room" | "meet" = "room";
+    let meet: { code: string; link: string; created: boolean } | undefined;
+    let meetFailed = false;
+    let meetAsked = false;
+    // The browser would not copy: the link was selected to copy by hand, so it may well be on its way to someone
+    let meetByHand = false;
+    $: canMeet = MEET_NOW_AVAILABLE && $userIsConnected;
+
+    function chooseMeet() {
+        choice = "meet";
+        if (meet || meetAsked) return;
+        meetAsked = true;
+        meetFailed = false;
+        hostMeetApi
+            .create()
+            .then((call) => {
+                meet = { code: call.code, link: meetLink(call.code), created: call.created };
+                // The panel was closed while the server answered: nobody has seen this link
+                if (!open) discardMeet();
+            })
+            .catch((error) => {
+                console.warn("Could not make a call link", error);
+                meetFailed = true;
+            })
+            .finally(() => (meetAsked = false));
+    }
+
+    /** A link made here that never left the panel stops at once. */
+    function discardMeet() {
+        const unused = meet;
+        meet = undefined;
+        choice = "room";
+        meetFailed = false;
+        if (unused?.created) {
+            hostMeetApi.end(unused.code).catch((error) => console.warn("Could not cancel the call link", error));
+        }
+    }
+    $: if (!open && (meet || choice === "meet")) {
+        if (meetByHand) openCall();
+        else discardMeet();
+    }
+
+    /** The link is on its way to someone: the call screen opens, where they are let in. */
+    function openCall() {
+        if (!meet) return;
+        const { code, link: callLink } = meet;
+        meet = undefined;
+        meetByHand = false;
+        choice = "room";
+        close(false);
+        hostMeetStore.set({ code, link: callLink });
+    }
+
+    function copyMeet() {
+        if (!meet) return;
+        const callLink = meet.link;
+        navigator.clipboard
+            .writeText(callLink)
+            .then(openCall)
+            .catch((error) => {
+                console.error("Could not copy the call link", error);
+                meetByHand = true;
+                const selection = window.getSelection();
+                if (selection && linkText) selection.selectAllChildren(linkText);
+            });
+    }
+
+    function shareMeet() {
+        if (!meet) return;
+        navigator.share({ url: meet.link }).then(openCall, (error: unknown) => {
+            if (error instanceof DOMException && error.name === "AbortError") return;
+            copyMeet();
+        });
     }
 
     function copy() {
@@ -224,6 +315,10 @@
     }
 
     onDestroy(() => {
+        if (meet) {
+            if (meetByHand) openCall();
+            else discardMeet();
+        }
         if (copiedTimer) clearTimeout(copiedTimer);
         // The Chats and People tabs each hold a footer: leaving one with the panel open gives the sheet its height back.
         chatResizeObserver?.disconnect();
@@ -354,9 +449,44 @@
                 </button>
             </div>
 
-            <p class="m-0 -mt-2.5 text-xs leading-[18px] text-white/60">
-                {roomName ? $LL.chat.inviteFooter.hintRoom({ room: roomName }) : $LL.chat.inviteFooter.hint()}
-            </p>
+            {#if canMeet}
+                <div class="flex flex-col gap-2" role="radiogroup" aria-labelledby="chatInviteTitle">
+                    <button
+                        type="button"
+                        role="radio"
+                        aria-checked={choice === "room"}
+                        class="invite-choice flex min-h-14 items-center gap-3 rounded-2xl px-3.5 py-2 text-start"
+                        data-testid="chatInviteRoom"
+                        on:click={() => (choice = "room")}
+                    >
+                        <IconDoor font-size="20" class="shrink-0" aria-hidden="true" />
+                        <span class="flex min-w-0 flex-1 flex-col">
+                            <span class="text-sm font-bold text-white">{$LL.meet.intoRoom()}</span>
+                            <span class="text-xs leading-[18px] text-white/60">{$LL.meet.intoRoomHint()}</span>
+                        </span>
+                        {#if choice === "room"}<IconCheck font-size="18" class="shrink-0" aria-hidden="true" />{/if}
+                    </button>
+                    <button
+                        type="button"
+                        role="radio"
+                        aria-checked={choice === "meet"}
+                        class="invite-choice flex min-h-14 items-center gap-3 rounded-2xl px-3.5 py-2 text-start"
+                        data-testid="chatInviteMeet"
+                        on:click={chooseMeet}
+                    >
+                        <IconPhone font-size="20" class="shrink-0" aria-hidden="true" />
+                        <span class="flex min-w-0 flex-1 flex-col">
+                            <span class="text-sm font-bold text-white">{$LL.meet.meetNow()}</span>
+                            <span class="text-xs leading-[18px] text-white/60">{$LL.meet.meetNowHint()}</span>
+                        </span>
+                        {#if choice === "meet"}<IconCheck font-size="18" class="shrink-0" aria-hidden="true" />{/if}
+                    </button>
+                </div>
+            {:else}
+                <p class="m-0 -mt-2.5 text-xs leading-[18px] text-white/60">
+                    {roomName ? $LL.chat.inviteFooter.hintRoom({ room: roomName }) : $LL.chat.inviteFooter.hint()}
+                </p>
+            {/if}
 
             <div
                 class="invite-link flex h-11 min-w-0 items-center gap-2.5 rounded-full px-3.5 text-[13px] text-white/80"
@@ -366,14 +496,45 @@
                     bind:this={linkText}
                     class="min-w-0 flex-1 truncate"
                     dir="ltr"
-                    title={link}
+                    title={choice === "meet" ? meet?.link : link}
                     aria-label={$LL.chat.inviteFooter.linkLabel()}
                     data-testid="chatInviteLink"
-                    data-link={link}>{linkShown}</span
+                    data-link={choice === "meet" ? meet?.link : link}
+                    >{choice === "meet" && !meet ? $LL.meet.making() : linkShown}</span
                 >
             </div>
 
-            <div class="invite-group rounded-2xl">
+            {#if choice === "meet"}
+                <p class="m-0 text-xs leading-[18px] text-white/60" data-testid="chatInviteMeetExplain">
+                    {meetFailed ? $LL.meet.makeFailed() : $LL.meet.meetExplain()}
+                </p>
+                <div class="flex gap-2">
+                    <button
+                        type="button"
+                        class="u-glass-btn flex-1 gap-2 px-4 text-sm font-bold"
+                        disabled={!meet}
+                        data-testid="chatInviteMeetCopy"
+                        on:click={copyMeet}
+                    >
+                        <IconCopy font-size="18" />
+                        {$LL.chat.inviteFooter.copyLink()}
+                    </button>
+                    {#if canShare}
+                        <button
+                            type="button"
+                            class="invite-copy m-0 flex h-11 flex-1 items-center justify-center gap-2 rounded-full px-4 text-sm font-bold text-white"
+                            disabled={!meet}
+                            data-testid="chatInviteMeetShare"
+                            on:click={shareMeet}
+                        >
+                            <IconShare font-size="18" />
+                            {$LL.chat.inviteFooter.share()}
+                        </button>
+                    {/if}
+                </div>
+            {/if}
+
+            <div class="invite-group rounded-2xl" class:hidden={choice === "meet"}>
                 <label class="invite-option flex min-h-14 cursor-pointer items-center gap-3 px-3.5 py-1.5">
                     <span class="flex min-w-0 flex-1 flex-col">
                         <span class="text-sm font-bold text-white">{$LL.chat.inviteFooter.nextToMe()}</span>
@@ -403,7 +564,7 @@
                 {/if}
             </div>
 
-            <div class="flex gap-2">
+            <div class="flex gap-2" class:hidden={choice === "meet"}>
                 {#if canShare}
                     <button
                         type="button"
@@ -571,6 +732,22 @@
     .invite-link {
         background: rgb(0 0 0 / 0.25);
         border: 1px solid rgb(255 255 255 / 0.08);
+    }
+
+    .invite-choice {
+        margin: 0;
+        color: #fff;
+        background: rgb(255 255 255 / 0.04);
+        border: 1px solid rgb(255 255 255 / 0.1);
+        cursor: pointer;
+    }
+    .invite-choice[aria-checked="true"] {
+        background: rgb(134 41 252 / 0.16);
+        border-color: rgb(167 139 250 / 0.75);
+    }
+    .invite-choice:focus-visible {
+        outline: 2px solid #fff;
+        outline-offset: 2px;
     }
 
     .invite-group {

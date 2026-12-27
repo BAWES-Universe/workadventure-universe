@@ -69,6 +69,16 @@ Environment variables for the Play service (frontend and pusher).
 | `JITSI_URL` | No | URL of the Jitsi Meet server for video conferencing |
 | `JITSI_PRIVATE_MODE` | No | If true, Jitsi rooms are private and require authentication. Defaults to false |
 | `MAX_USERNAME_LENGTH` | No | Maximum allowed length for usernames. Defaults to 32 (full names from sign-in fit) |
+| `LIVEKIT_HOST` | No | The LiveKit server, as given to the back. With the API key and secret, signed-in people get 'Meet now': a private call link anyone can ask to join. Browsers connect to the same host |
+| `LIVEKIT_API_KEY` | No | The LiveKit API key |
+| `LIVEKIT_API_SECRET` | No | The LiveKit API secret |
+| `MEET_LINK_LIFETIME_MINUTES` | No | The longest a 'Meet now' link works, in minutes. Defaults to 1440 (24 hours, the longest a Google Meet call lasts) |
+| `MEET_MAX_PEOPLE` | No | The most people in a 'Meet now' call, and the most waiting to be let in. Defaults to 100 (the size of a free Google Meet call) |
+| `MEET_MAX_DECLINES` | No | How many times a host can answer 'Not now' before the same browser cannot ask to join again. Defaults to 2 (as Google Meet does) |
+| `MEET_MAX_WAITING_PER_IP` | No | The most people from one IP address who may wait to be let in to a 'Meet now' call. Defaults to 10 (the per-address connection limit in nginx's limit_conn example) |
+| `MEET_KNOCKS_PER_MINUTE_PER_IP` | No | How many times a minute one IP address may ask to join 'Meet now' calls. Defaults to 60 (1 a second, the per-address rate in nginx's limit_req example) |
+| `MEET_KNOCKS_PER_MINUTE_PER_LINK` | No | How many times a minute one 'Meet now' link may be asked to join, by everyone together. Defaults to 600 (10 a second, the per-server rate in nginx's limit_req example) |
+| `MEET_HOST_AWAY_MINUTES` | No | How long a 'Meet now' link keeps working once its host is neither in the call nor on its screen, in minutes. Defaults to 10 |
 | `MAX_PER_GROUP` | No | Maximum number of users in a bubble/group. Defaults to 4 |
 | `MAX_DISPLAYED_VIDEOS` | No | An approximation of the maximum number of videos displayed at once. If there are more videos to display, the user will have to scroll. The number of videos can sometimes be slightly greater (MAX_DISPLAYED_VIDEOS + number of videos to display % number of videos per row). This is useful to avoid overloading the Livekit server when a lot of people are in the same room. |
 | `NODE_ENV` | No | Node.js environment: 'development', 'production', or 'test' |

@@ -82,6 +82,13 @@ services:
           - "livekit.workadventure.localhost"
           - "egress.workadventure.localhost"
 
+  play:
+    environment:
+      # "Meet now": calls joined from a private link
+      LIVEKIT_HOST: "$LIVEKIT_HOST"
+      LIVEKIT_API_KEY: "$LIVEKIT_API_KEY"
+      LIVEKIT_API_SECRET: "$LIVEKIT_API_SECRET"
+
   back:
     environment:
       LIVEKIT_HOST: "$LIVEKIT_HOST"

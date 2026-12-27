@@ -29,6 +29,7 @@ import { WebviewOnOldIOS } from "./Errors/WebviewOnOldIOS";
 
 import { createSilentStore } from "./SilentStore";
 import { privacyShutdownStore } from "./PrivacyShutdownStore";
+import { inPrivateCallStore } from "./PrivateCallStore";
 import { inExternalServiceStore, myCameraStore, myMicrophoneStore, proximityMeetingStore } from "./MyMediaStore";
 import { userMovingStore } from "./GameStore";
 import { hideHelpCameraSettings } from "./HelpSettingsStore";
@@ -425,6 +426,7 @@ export const availabilityStatusStore = derived(
         inLivekitStore,
         isListenerStore,
         audienceCanTalkStore,
+        inPrivateCallStore,
     ],
     ([
         $inJitsiStore,
@@ -437,7 +439,11 @@ export const availabilityStatusStore = derived(
         $inLivekitStore,
         $isListenerStore,
         $audienceCanTalkStore,
+        $inPrivateCallStore,
     ]) => {
+        // A private call from a link: "in a meeting" to the map, which keeps them out of bubbles
+        if ($inPrivateCallStore) return AvailabilityStatus.JITSI;
+
         // Important: Statuses that should not switch to BUSY
         // must be checked BEFORE privacyShutdownStore to prevent switching to BUSY when privacy is enabled.
         if ($inJitsiStore) return AvailabilityStatus.JITSI;
@@ -507,6 +513,7 @@ export const mediaStreamConstraintsStore = derived(
         inLivekitStore,
         streamingMegaphoneStore,
         displayedMegaphoneScreenStore,
+        inPrivateCallStore,
     ],
     (
         [
@@ -529,6 +536,7 @@ export const mediaStreamConstraintsStore = derived(
             $inLivekitStore,
             $streamingMegaphoneStore,
             $displayedMegaphoneScreenStore,
+            $inPrivateCallStore,
         ],
         set
     ) => {
@@ -563,7 +571,8 @@ export const mediaStreamConstraintsStore = derived(
             audioReleased = true;
         }
 
-        if ($inExternalServiceStore === true) {
+        // In a private call from a link: the game's camera and microphone stay off, so nobody on the map gets them
+        if ($inExternalServiceStore === true || $inPrivateCallStore) {
             currentVideoConstraint = false;
             currentAudioConstraint = false;
             audioReleased = true;

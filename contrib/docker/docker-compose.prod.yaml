@@ -37,6 +37,17 @@ services:
       - ENABLE_MAP_EDITOR
       - MAP_EDITOR_ALLOWED_USERS
       - MAP_EDITOR_ALLOW_ALL_USERS
+      # "Meet now": calls joined from a private link, on the same LiveKit server as the back
+      - LIVEKIT_HOST
+      - LIVEKIT_API_KEY
+      - LIVEKIT_API_SECRET
+      - MEET_LINK_LIFETIME_MINUTES
+      - MEET_MAX_PEOPLE
+      - MEET_MAX_DECLINES
+      - MEET_HOST_AWAY_MINUTES
+      - MEET_MAX_WAITING_PER_IP
+      - MEET_KNOCKS_PER_MINUTE_PER_IP
+      - MEET_KNOCKS_PER_MINUTE_PER_LINK
       - PUSHER_URL=https://${DOMAIN}/
       - WS_URL
       - ICON_URL=/icon

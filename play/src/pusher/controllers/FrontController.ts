@@ -28,6 +28,7 @@ const debug = Debug("pusher:requests");
 export class FrontController extends BaseHttpController {
     private indexFile: string;
     private redirectToAdminFile: string;
+    private meetFile: string;
     private script: Promise<string> | undefined;
 
     constructor(protected app: Application) {
@@ -54,6 +55,9 @@ export class FrontController extends BaseHttpController {
         } else {
             throw new Error("Could not find redirectToAdmin.html file");
         }
+
+        const meetPath = fs.existsSync("dist/public/meet.html") ? "dist/public/meet.html" : "meet.html";
+        this.meetFile = fs.readFileSync(meetPath, "utf8");
 
         this.indexFile = fs.readFileSync(indexPath, "utf8");
         this.redirectToAdminFile = fs.readFileSync(redirectToAdminPath, "utf8");
@@ -148,6 +152,21 @@ export class FrontController extends BaseHttpController {
         this.app.get("/", (req: Request, res: Response) => {
             debug(`FrontController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
             return this.displayFront(req, res, this.getFullUrl(req));
+        });
+
+        // The page of someone who got a "Meet now" link: a call and nothing else, no game and no sign-in
+        this.app.get("/meet/{*splat}", async (req: Request, res: Response) => {
+            // Never the URL: it holds the link's code
+            debug(`FrontController => [${req.method}] /meet/… — IP: ${req.ip} — Time: ${Date.now()}`);
+            const html = Mustache.render(this.meetFile, { script: await this.getScript() });
+            res.set({
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+                "X-Frame-Options": "DENY",
+                "X-Robots-Tag": "noindex, nofollow",
+            })
+                .type("html")
+                .send(html);
         });
 
         this.app.get("/index.html", (req: Request, res: Response) => {

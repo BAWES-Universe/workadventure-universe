@@ -294,6 +294,51 @@ export const EnvironmentVariables = z.object({
     MAX_USERNAME_LENGTH: PositiveIntAsString.optional()
         .transform((val) => toNumber(val, 32))
         .describe("Maximum allowed length for usernames. Defaults to 32 (full names from sign-in fit)"),
+    // "Meet now": a call someone joins from a private link, with no account (see services/Meet)
+    LIVEKIT_HOST: z
+        .string()
+        .optional()
+        .transform(emptyStringToUndefined)
+        .describe(
+            "The LiveKit server, as given to the back. With the API key and secret, signed-in people get 'Meet now': a private call link anyone can ask to join. Browsers connect to the same host"
+        ),
+    LIVEKIT_API_KEY: z.string().optional().transform(emptyStringToUndefined).describe("The LiveKit API key"),
+    LIVEKIT_API_SECRET: z.string().optional().transform(emptyStringToUndefined).describe("The LiveKit API secret"),
+    MEET_LINK_LIFETIME_MINUTES: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 1440))
+        .describe(
+            "The longest a 'Meet now' link works, in minutes. Defaults to 1440 (24 hours, the longest a Google Meet call lasts)"
+        ),
+    MEET_MAX_PEOPLE: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 100))
+        .describe(
+            "The most people in a 'Meet now' call, and the most waiting to be let in. Defaults to 100 (the size of a free Google Meet call)"
+        ),
+    MEET_MAX_DECLINES: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 2))
+        .describe(
+            "How many times a host can answer 'Not now' before the same browser cannot ask to join again. Defaults to 2 (as Google Meet does)"
+        ),
+    MEET_MAX_WAITING_PER_IP: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 10))
+        .describe(
+            "The most people from one IP address who may wait to be let in to a 'Meet now' call. Defaults to 10 (the per-address connection limit in nginx's limit_conn example)"
+        ),
+    MEET_KNOCKS_PER_MINUTE_PER_IP: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 60))
+        .describe(
+            "How many times a minute one IP address may ask to join 'Meet now' calls. Defaults to 60 (1 a second, the per-address rate in nginx's limit_req example)"
+        ),
+    MEET_KNOCKS_PER_MINUTE_PER_LINK: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 600))
+        .describe(
+            "How many times a minute one 'Meet now' link may be asked to join, by everyone together. Defaults to 600 (10 a second, the per-server rate in nginx's limit_req example)"
+        ),
+    MEET_HOST_AWAY_MINUTES: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 10))
+        .describe(
+            "How long a 'Meet now' link keeps working once its host is neither in the call nor on its screen, in minutes. Defaults to 10"
+        ),
     MAX_PER_GROUP: PositiveIntAsString.optional()
         .transform((val) => toNumber(val, 4))
         .describe("Maximum number of users in a bubble/group. Defaults to 4"),

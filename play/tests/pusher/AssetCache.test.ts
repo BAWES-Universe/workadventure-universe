@@ -61,6 +61,7 @@ describe("pusher cache policy", () => {
             const controller = name + "Controller";
             vi.doMock("../../src/pusher/controllers/" + controller, () => ({ [controller]: vi.fn() }));
         }
+        vi.doMock("../../src/pusher/services/Meet/startMeetNow", () => ({ startMeetNow: vi.fn() }));
         for (const service of [
             "AdminApi",
             "GlobalErrorHandler",
