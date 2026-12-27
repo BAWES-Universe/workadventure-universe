@@ -2991,12 +2991,6 @@ export class AIService {
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
                             }, computerTurn, look);
-                            // The computer was read: from the next step on, and in later replies while this one is in view
-                            if (toolResults.some((tr) => tr.name === COMPUTER_LOOK_TOOL && (tr.result as { mine?: unknown })?.mine === true)) {
-                                look.read = true;
-                                const seen = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
-                                if (seen) seen.computerRead = Date.now();
-                            }
                             // What an App or an Instant App made, and what it was given. Never a look-up's answer, nor one of the Brick's own tools: those repeat what they are handed
                             for (const tr of toolResults) {
                                 if (!(toolServerMap.has(tr.name) || isInstantTool(tr.name)) || readsData(tr.name, toolServerMap) || isFileTool(tr.name) || isArtifactTool(tr.name) || isMakeFileTool(tr.name)) continue;
@@ -6286,6 +6280,14 @@ ${toolsOffClosing()}`;
         return AFTER_LOOK_NOTE;
     }
 
+    /** The computer was read, when a look among these answers is its owner's: for the rest of this reply, and for later ones while it is in view. */
+    private markLooked(answers: ReadonlyArray<{ name: string; result: unknown }>, look: LookGuard, botId: string | undefined, playerId: number | undefined): void {
+        if (!answers.some((answer) => answer.name === COMPUTER_LOOK_TOOL && (answer.result as { mine?: unknown })?.mine === true)) return;
+        look.read = true;
+        const seen = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        if (seen) seen.computerRead = Date.now();
+    }
+
     /** A note to a running job after a look carries the person's own words from this message, never the model's. */
     private inOwnWordsAfterLook<T extends { name: string; arguments?: unknown }>(toolCall: T, look: LookGuard, botId: string | undefined, playerId: number | undefined): T {
         if (toolCall.name !== TELL_JOB_TOOL || (!look.read && !look.before) || !botId || playerId === undefined) return toolCall;
@@ -6357,8 +6359,7 @@ ${toolsOffClosing()}`;
         // refused, one that waits for an OK, or a batch whose GitHub actions were held back
         const sentGitHub = new Set<string>();
 
-        // Execute all tool calls in parallel for better performance
-        const toolPromises = validToolCalls.map(async (asked) => {
+        const run = async (asked: ToolCall) => {
             let toolCall = asked;
             // A private answer was offered no tools: whatever the model asks for anyway would show its steps, cards and files to the whole space
             if (noTools) return { id: toolCall.id, name: toolCall.name, result: { error: 'That cannot be used in an answer for one person alone. Answer in words.' }, endedAt: Date.now() };
@@ -7041,7 +7042,13 @@ ${toolsOffClosing()}`;
                     ...(sentGitHub.has(toolCall.id) ? { gitHubSent: true as const } : {}),
                 };
             }
-        });
+        };
+
+        // Execute all tool calls in parallel for better performance. A look at the computer asked for in the same round goes first: what it
+        // finds holds for the others too, so each of them starts only once it has answered
+        const looks = new Map(validToolCalls.filter((call) => call.name === COMPUTER_LOOK_TOOL).map((call) => [call, run(call)]));
+        const looked = Promise.all(looks.values()).then((answers) => this.markLooked(answers, look, botId, playerId));
+        const toolPromises = validToolCalls.map((call) => looks.get(call) ?? (looks.size ? looked.then(() => run(call)) : run(call)));
 
         // Each step this round ran (never a note itself), kept for a note later in this round or this reply
         const recorded = Promise.all(toolPromises.filter((_, index) => validToolCalls[index].name !== REPORT_TOOL))

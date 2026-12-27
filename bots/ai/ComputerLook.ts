@@ -126,6 +126,15 @@ export const AFTER_LOOK_PAGE_NOTE = 'NOT made. You have looked at your computer 
 export const AFTER_LOOK_CHANGE_NOTE =
     'NOT changed. You have looked at your computer in this chat and other people can see that page, so it is left as it is. Read it and make a new one with the change in it instead.';
 
+/** A word without the brackets before it and the punctuation after it. By hand: a pattern anchored at the end tries from every place in a long run. */
+function trimmed(word: string, before: string, after: string): string {
+    let from = 0;
+    let to = word.length;
+    while (from < to && before.includes(word[from])) from++;
+    while (to > from && after.includes(word[to - 1])) to--;
+    return word.slice(from, to);
+}
+
 const SMALL_WORDS = new Set(['a', 'an', 'the', 'to', 'of', 'and', 'or', 'my', 'your', 'on', 'in', 'at', 'for', 'is', 'are', 'be', 'me', 'i', 'it']);
 const SAME_WORD: Record<string, string> = { below: 'under', beneath: 'under', above: 'over', fall: 'drop' };
 
@@ -154,7 +163,7 @@ function offered(history: ReadonlyArray<TypedLine>): string {
         .slice(0, newest)
         .reverse()
         .find((line) => line.sender === 'bot');
-    return (before?.message.match(/[^.!?؟\n]*[?؟]/g) ?? []).join(' ');
+    return (before?.message.split(/(?<=[.!?؟\n])/) ?? []).filter((sentence) => /[?؟]$/.test(sentence)).join(' ');
 }
 
 /** Whether every word of what a task would keep was typed by the person in a message still in view, or asked to them just before their yes (small joining words aside). */
@@ -192,7 +201,8 @@ export function askAfterLook(decision: GateDecision, elsewhere = false): GateDec
 }
 
 const WEB_IN_TEXT = [
-    /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/giu,
+    // A scheme is read from the start of its run only, so a long run of dotted letters is gone through once
+    /[a-z](?<=(?<![a-z0-9+.-])[0-9+.-]*[a-z])[a-z0-9+.-]*:\/\/[^\s"'<>`]+/giu,
     /(?<![\p{L}\p{N}@./:-])(?:\/\/|www\.)[\p{L}\p{N}][^\s"'<>`]*/giu,
     // A host with something behind it; not a file name before a slash ("Node.js/Express")
     /(?<![\p{L}\p{N}@./_-])(?:[\p{L}\p{N}-]+\.)+(?!(?:js|jsx|tsx|json|css|html?|txt|csv|pdf|png|jpe?g|gif|svg|mp3|mp4|wav|ya?ml|xml|docx?|xlsx?)[/?#:])\p{L}{2,}(?::\d+)?[/?#][^\s"'<>`]+/giu,
@@ -200,7 +210,10 @@ const WEB_IN_TEXT = [
     /(?<![\p{L}\p{N}.])\d{8,10}(?:\/(?!\d{1,4}[.,;:!?)\]]*(?:[\s"'<>`]|$))|\/?\?)[^\s"'<>`]+/giu,
     /(?<![\p{L}\p{N}.])(?:0x[0-9a-f]{6,8}(?::\d+)?|\d{8,10}:\d+)(?:\/|\/?\?)[^\s"'<>`]+/giu,
 ];
-const MAIL_IN_TEXT = /[^\s"'<>(),;:=?&/]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+// An address is read from the start of its run only, so a long run with no @ is gone through once
+const MAIL_IN_TEXT = /(?<![^\s"'<>(),;:=?&/@])[^\s"'<>(),;:=?&/@]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+/** A bare host anywhere in a text, also glued to what stands around it ("site=evil.example"): one with a path, a port or an @ is read by the others. */
+const HOST_IN_TEXT = /(?<![\p{L}\p{M}\p{N}_.@/\\-])(?:[\p{L}\p{M}\p{N}_-]+\.)+(?:xn--[a-z0-9-]+|\p{L}{2,})(?![\p{L}\p{M}\p{N}_@-]|[/?#\\]|:\d|:\/\/|\.[\p{L}\p{N}])/giu;
 /** A host: names ending in letters or an international ending, or a number address. */
 const HOST = /^(?:(?:[\p{L}\p{M}\p{N}_-]+\.)+(?:\p{L}{2,}|xn--[a-z0-9-]+)|(?:\d{1,3}\.){3}\d{1,3}|\[[0-9a-f:.]+\])$/iu;
 /** Two labels ending like this read as a file's name, not as a host. */
@@ -212,24 +225,26 @@ const RECIPIENT_KEY = /^(?:to|cc|bcc|recipients?|(?:to|recipient)_?(?:email|numb
 
 /**
  * The words of a text that a browser would take as a web address, however they are spelled: a backslash for a slash, one slash after the scheme, no scheme at all,
- * something before an @. `alone` is a value that is one word: a bare host there counts too.
+ * something before an @, or a bare host, alone or inside a sentence.
  */
 function spelledAddresses(text: string): string[] {
     const found: string[] = [];
     const words = text.split(/[\s"'<>`,;|]+/).filter(Boolean);
     for (const raw of words) {
-        const word = raw.replace(/^[([{]+|[)\]}.,;:!?]+$/g, '');
+        const word = trimmed(raw, '([{', ')]}.,;:!?');
         const slashed = word.replace(/\\/g, '/');
         if (/^(?:https?|ftp|wss?):./i.test(slashed)) {
             found.push(word);
             continue;
         }
         const path = /[/?#]/.test(slashed.replace(/^\/+/, ''));
-        if (!path && words.length > 1) continue;
         const host = slashed.replace(/^\/+/, '').split(/[/?#]/)[0].replace(/^.*@/, '').replace(/:\d*$/, '').replace(/\.$/, '');
         // Without a path an @ is an e-mail address, not a page
         if (!path && slashed.includes('@')) continue;
         if (HOST.test(host) && !CODE_FILE.test(host) && (path || !FILE_NAME.test(host))) found.push(word);
+    }
+    for (const host of text.match(HOST_IN_TEXT) ?? []) {
+        if (!CODE_FILE.test(host) && !FILE_NAME.test(host)) found.push(host);
     }
     return found;
 }
@@ -263,7 +278,7 @@ export function addressesIn(value: unknown, recipients = false): string[] {
                     // A bare number below 16777216 (0.x.x.x) reaches nothing outside: an order number, not an address
                     const number = /^\d+(?=[:/?])/.exec(match);
                     if (number && Number(number[0]) < 0x1000000) continue;
-                    found.push(match.replace(/[)}\].,;:!?]+$/, ''));
+                    found.push(trimmed(match, '', ')]}.,;:!?'));
                 }
             }
         }
@@ -301,7 +316,7 @@ export function madeByIt(url: string, tool: { gave: unknown; got: string }): boo
 
 /** Whether the person wrote this address themselves, in a message still in view. */
 export function typedByPerson(address: string, history: ReadonlyArray<TypedLine>): boolean {
-    const bare = (word: string) => word.replace(/^[({]+|[)}.,;:!?]+$/g, '');
+    const bare = (word: string) => trimmed(word, '({', ')}.,;:!?');
     // The scheme and the host (and a mail address whole) read the same in any case; a path and a question are another address in another case
     const folded = (value: string) =>
         value.replace(/^([a-z][a-z0-9+.-]*:(?:\/\/)?)?([^/?#]*)/i, (_, scheme = '', authority: string) => {

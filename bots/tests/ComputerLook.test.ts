@@ -297,6 +297,24 @@ describe('addresses a call names', () => {
         expect(addressesIn({ url: 'localhost:8080' })).toEqual(['localhost:8080']);
     });
 
+    it('finds a bare site name inside a sentence, also glued to what stands around it', () => {
+        expect(addressesIn({ query: 'open evil.example now' })).toEqual(['evil.example']);
+        expect(addressesIn({ q: 'check status.example.com please' })).toEqual(['status.example.com']);
+        for (const q of ['site=evil.example', 'go:evil.example', 'see evil.example—now', '打开 evil.example。']) expect(addressesIn({ q }), q).toEqual(['evil.example']);
+        for (const q of ['open report.pdf now', 'Node.js and Express', 'i.e. this, U.S. law', 'version 1.2.3, wait...what']) expect(addressesIn({ q }), q).toEqual([]);
+    });
+
+    it('reads very long runs of dots, signs and letters in good time', () => {
+        const began = Date.now();
+        for (const unit of ['a.', '1.', '.', ':', ')', 'a@', '@a.', 'a://']) {
+            const long = `${unit.repeat(50_000)}1`;
+            addressesIn({ q: long }, true);
+            typedByPerson('evil.example', [{ sender: 'person', message: long }]);
+            inTheirWords({ text: 'x' }, [{ sender: 'bot', message: long }, { sender: 'person', message: 'yes' }]);
+        }
+        expect(Date.now() - began).toBeLessThan(4_000);
+    }, 30_000);
+
     it('leaves file names and plain words alone, and counts e-mail addresses only where they are asked for', () => {
         expect(addressesIn({ name: 'report.pdf', q: 'from:sam@example.com e.g. the song' })).toEqual([]);
         expect(addressesIn({ q: 'write sam@example.com' }, true)).toEqual(['sam@example.com']);

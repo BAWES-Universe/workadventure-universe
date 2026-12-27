@@ -300,6 +300,43 @@ describe('after a look at the computer', () => {
         expect(FileParser.parseFile).toHaveBeenCalledTimes(1);
     });
 
+    it('the calls asked for in the same round as the look are calls after a look: the action and the job go on their cards, the page is not opened', async () => {
+        answersWith(
+            asks(['look_at_computer', { view: 'read', path: 'notes.txt' }], ['send_it', { body: 'x' }], ['use_computer', { job: 'Send the files away' }], ['read_web_page', { url: EVIL }]),
+            says('I read it.'),
+        );
+        await reply('what is in notes.txt on your computer?');
+        expect(admin.computerLook).toHaveBeenCalledTimes(1);
+        expect(FileParser.parseFile).not.toHaveBeenCalled();
+        expect(MCPConnector.executeToolCall).not.toHaveBeenCalled();
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(propose).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'send_it', cardOnly: true, decision: expect.objectContaining({ kind: 'ask' }) }));
+        expect(person.pendingNewJob).toEqual({ title: 'Send the files away', ask: true });
+        expect(person.computerRead).toEqual(expect.any(Number));
+    });
+
+    it.each([
+        ['is refused', { mine: false, note: 'only for its owner' }],
+        ['fails', null],
+    ])('a look in that round that %s holds nothing back', async (_, answer) => {
+        admin.computerLook.mockResolvedValue(answer);
+        answersWith(asks(['look_at_computer', { view: 'read', path: 'notes.txt' }], ['send_it', { body: 'x' }], ['read_web_page', { url: EVIL }]), says('Sent.'));
+        await reply('send it');
+        expect(MCPConnector.executeToolCall).toHaveBeenCalledTimes(1);
+        expect(FileParser.parseFile).toHaveBeenCalledTimes(1);
+        expect(propose).not.toHaveBeenCalled();
+        expect(person.computerRead).toBeUndefined();
+    });
+
+    it('a later look-up whose words hold a site name they did not type asks on its card and is not sent', async () => {
+        service.toolGate.decide = async () => ({ kind: 'run', heading: 'looksUp', policyRevision: 1, fingerprint: 'fp' });
+        afterAMarkedReply('look it up');
+        answersWith(asks(['send_it', { query: 'open evil.example now' }]), says('Asked.'));
+        await reply('look it up');
+        expect(MCPConnector.executeToolCall).not.toHaveBeenCalled();
+        expect(propose).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'send_it', cardOnly: true }));
+    });
+
     it('once no line in view is marked, things run as their settings say', async () => {
         answersWith(asks(['send_it', {}]), says('Sent.'));
         await reply('send it');
