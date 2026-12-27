@@ -9,7 +9,7 @@ function deps(owner: string | undefined, user: string | undefined = ALICE) {
             method === "get"
                 ? owner
                     ? { status: 200, data: { media_info: { user_id: owner } } }
-                    : { status: 404, data: {} }
+                    : { status: 404, data: { errcode: "M_NOT_FOUND" } }
                 : { status: 200, data: {} }
         )
     );
@@ -58,5 +58,29 @@ describe("removeOwnChatFile", () => {
             Promise.resolve({ status: method === "get" ? 200 : 500, data: { media_info: { user_id: ALICE } } })
         );
         await expect(removeOwnChatFile(made, "token", file)).rejects.toThrow("answered 500");
+    });
+
+    it.each(["get", "delete"])("does not take another 404 to mean the file is gone (%s)", async (failing) => {
+        const made = deps(ALICE);
+        made.call.mockImplementation((method) =>
+            Promise.resolve(
+                method === failing
+                    ? { status: 404, data: { errcode: "M_UNRECOGNIZED" } }
+                    : { status: 200, data: { media_info: { user_id: ALICE } } }
+            )
+        );
+        await expect(removeOwnChatFile(made, "token", file)).rejects.toThrow("answered 404");
+    });
+
+    it("is done when the file went between the lookup and the removal", async () => {
+        const made = deps(ALICE);
+        made.call.mockImplementation((method) =>
+            Promise.resolve(
+                method === "get"
+                    ? { status: 200, data: { media_info: { user_id: ALICE } } }
+                    : { status: 404, data: { errcode: "M_NOT_FOUND" } }
+            )
+        );
+        await expect(removeOwnChatFile(made, "token", file)).resolves.toBe("removed");
     });
 });

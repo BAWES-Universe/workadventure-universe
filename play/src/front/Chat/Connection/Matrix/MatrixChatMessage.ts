@@ -1000,17 +1000,23 @@ export class MatrixChatMessage implements ChatMessage {
 
     /** "Delete for everyone" on a voice message with a key (game #2044): its file goes too, and then the message. */
     removeWithFile() {
+        // Copied now: deleting the message empties it, and the file's address is still needed after that
+        const content = { ...this.event.getOriginalContent() };
+        let takenBack = false;
+        // What people see must not wait for the file: the message goes after the first try, however that ended
+        const takeBack = () => {
+            if (takenBack) return;
+            takenBack = true;
+            this.remove();
+        };
         // Loaded when tapped: it needs the page's own address and sign-in, which reading a message does not
         import("../../Bricks/Apps/KeyNoteFile")
-            .then(({ removeSentFile }) =>
-                removeSentFile(this.event.getOriginalContent(), this.room.client.getAccessToken())
-            )
-            // The message is taken back either way: what people see must not wait for the file
+            .then(({ removeSentFile }) => removeSentFile(content, () => this.room.client.getAccessToken(), takeBack))
             .catch((error) => {
                 console.error(error);
                 Sentry.captureException(error);
-            })
-            .finally(() => this.remove());
+                takeBack();
+            });
     }
 
     remove() {

@@ -13,6 +13,11 @@ export interface ChatFileRemovalDeps {
 
 export type ChatFileRemoved = "removed" | "not-signed-in" | "not-theirs";
 
+/** The chat server's own word that it has no such file. Any other 404 (a path it does not serve, a proxy's) says nothing. */
+function isGone(answer: { status: number; data: unknown }): boolean {
+    return answer.status === 404 && (answer.data as { errcode?: unknown } | null)?.errcode === "M_NOT_FOUND";
+}
+
 export async function removeOwnChatFile(
     deps: ChatFileRemovalDeps,
     accessToken: string,
@@ -25,12 +30,12 @@ export async function removeOwnChatFile(
     if (!match || match[1] !== deps.domain) return "not-theirs";
     const path = `_synapse/admin/v1/media/${encodeURIComponent(match[1])}/${match[2]}`;
     const found = await deps.call("get", path);
-    if (found.status === 404) return "removed";
+    if (isGone(found)) return "removed";
     if (found.status !== 200) throw new Error(`Looking up a chat file answered ${found.status}`);
     const owner = (found.data as { media_info?: { user_id?: unknown } } | null)?.media_info?.user_id;
     if (owner !== userId) return "not-theirs";
     const answer = await deps.call("delete", path);
-    if (answer.status !== 200 && answer.status !== 404) {
+    if (answer.status !== 200 && !isGone(answer)) {
         throw new Error(`Removing a chat file answered ${answer.status}`);
     }
     return "removed";
