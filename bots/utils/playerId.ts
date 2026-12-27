@@ -24,7 +24,8 @@ let processKey: string | undefined;
  */
 export function toolPlayerIdOf(id: string, serverUrl: string): string {
     const saved = playerIdOf(id);
-    if (!saved.startsWith("unverified-")) return saved;
+    // A guest an App is used for on somebody else's word comes as "guest:<id>", and that id can be one made from an email too
+    if (!/^(guest:)?unverified-/.test(saved)) return saved;
     const secret = process.env.SECRET_KEY || process.env.BOT_SERVICE_TOKEN || (processKey ??= randomBytes(32).toString("hex"));
     let server = serverUrl;
     try {

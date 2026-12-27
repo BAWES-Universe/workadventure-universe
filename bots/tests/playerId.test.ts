@@ -36,6 +36,14 @@ describe("the id a tool server is given", () => {
         expect(toolPlayerIdOf("sam@example.com", "https://tools.example/mcp")).not.toBe(here);
     });
 
+    it("is sealed for a guest an App is used for too, whose id Orbit made from the address", () => {
+        vi.stubEnv("SECRET_KEY", "one-secret");
+        const id = `guest:${playerIdOf("sam@example.com")}`;
+        expect(toolPlayerIdOf(id, "https://tools.example/mcp")).toMatch(/^player-[0-9a-f]{32}$/);
+        expect(toolPlayerIdOf(id, "https://elsewhere.example/mcp")).not.toBe(toolPlayerIdOf(id, "https://tools.example/mcp"));
+        expect(toolPlayerIdOf("guest:wa-uuid-1", "https://tools.example/mcp")).toBe("guest:wa-uuid-1");
+    });
+
     it("still cannot be made from the address where no secret is set", () => {
         vi.stubEnv("SECRET_KEY", "");
         vi.stubEnv("BOT_SERVICE_TOKEN", "");
