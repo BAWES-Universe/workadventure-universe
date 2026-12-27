@@ -2,6 +2,7 @@
     import type { ChatMessageContent } from "../../Chat/Connection/ChatConnection";
     import { findEmojiNames } from "../../../common/CustomEmoji";
     import { universeEmojis } from "./customEmoji";
+    import { emojiCards } from "./emojiCard";
     import { emojiPictureFor } from "./customEmojiHtml";
 
     /** Plain words of a message that are not drawn as formatted text: the words under a picture or a file. */
@@ -24,6 +25,8 @@
 
 <!-- One line on purpose: a line break here would be a space in the words -->
 {#each parts as part, index (index)}{#if part.url}<img
+            use:emojiCards={content}
+            class="custom-emoji"
             src={part.url}
             alt={part.text}
             title={part.text}
@@ -36,5 +39,6 @@
         height: 1.6em;
         object-fit: contain;
         vertical-align: -0.4em;
+        cursor: pointer;
     }
 </style>

@@ -19,6 +19,8 @@ export interface UniverseEmojis {
     universeName: string;
     emojis: CustomEmoji[];
     canAdd: boolean;
+    /** The universes this person is a member of. */
+    memberOf?: { id: string; name: string }[];
 }
 
 /** Why an emoji could not be added, as the server says it: name_taken, bad_name, full, too_big, not_a_picture... */

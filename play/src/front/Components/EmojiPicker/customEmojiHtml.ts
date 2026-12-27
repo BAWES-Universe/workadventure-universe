@@ -26,6 +26,17 @@ export function emojiPictureFor(message: ChatMessageContent, universe: UniverseE
     };
 }
 
+/** Which universe's emoji a message meant by a name; undefined when it did not say. */
+export function emojiUniverseFor(
+    message: ChatMessageContent,
+    universe: UniverseEmojis | undefined,
+    name: string
+): string | undefined {
+    const carried = message.emoticons?.[name];
+    if (carried) return carried.universeId;
+    return message.universeEmoji ? universe?.universeId : undefined;
+}
+
 /** `pictureFor` gives the address to draw a name with, or undefined to leave the words as they are. */
 export function drawCustomEmojis(html: string, pictureFor: (name: string) => string | undefined): string {
     if (!/:[a-z0-9_]{2,32}:/.test(html)) return html;
@@ -49,6 +60,9 @@ export function drawCustomEmojis(html: string, pictureFor: (name: string) => str
             picture.setAttribute("src", pictureFor(name) ?? "");
             picture.setAttribute("alt", typed);
             picture.setAttribute("title", typed);
+            // It opens the emoji's card
+            picture.setAttribute("tabindex", "0");
+            picture.setAttribute("role", "button");
             pieces.push(words.slice(kept, start), picture);
             kept = end;
         }

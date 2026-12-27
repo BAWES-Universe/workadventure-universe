@@ -11,6 +11,7 @@
     import { brickImageLink, sanitizeBrickHTML } from "../../../Bots/BrickText";
     import { universeEmojis } from "../../../../Components/EmojiPicker/customEmoji";
     import { drawCustomEmojis, emojiPictureFor } from "../../../../Components/EmojiPicker/customEmojiHtml";
+    import { emojiCards } from "../../../../Components/EmojiPicker/emojiCard";
     import { sanitizeHTML } from "./WA-HTML-Sanitizer";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
     export let content: Readable<ChatMessageContent>;
@@ -151,6 +152,7 @@
     style="padding-top: 7px;"
     lang=""
     bind:this={bubble}
+    use:emojiCards={$content}
 >
     <!-- One box around the text, so its first and last block can drop the browser's outer margins. -->
     <div class="message-body" dir={textDirection}>{@html shown}</div>
@@ -193,6 +195,7 @@
             margin: 0;
             object-fit: contain;
             vertical-align: -0.4em;
+            cursor: pointer;
         }
         /* Links are white. */
         .message-bubble a,

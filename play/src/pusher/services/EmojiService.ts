@@ -31,6 +31,8 @@ const UniverseEmojis = z.object({
     universeName: z.string(),
     emojis: z.array(UniverseEmoji),
     canAdd: z.boolean(),
+    // The universes the person is a member of, so that an emoji's card may name one. Absent from an older Orbit
+    memberOf: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
 });
 export type UniverseEmojis = z.infer<typeof UniverseEmojis>;
 
