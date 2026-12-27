@@ -13,6 +13,8 @@ export interface ComposerDraft {
     replyingToMessageId: string | null;
     /** The proximity space generation the draft was written in; undefined for other rooms. */
     spaceGeneration?: number;
+    /** The message box that saved it as it was left. */
+    savedBy?: string;
 }
 
 function isBlank(message: string): boolean {
@@ -22,9 +24,12 @@ function isBlank(message: string): boolean {
 export class ComposerDraftStore {
     private readonly drafts = new Map<string, ComposerDraft>();
 
-    /** Keeps the draft of a conversation; an empty draft removes it. */
+    /**
+     * Keeps the draft of a conversation; an empty draft removes it. One a message box saved as it was left (`savedBy`) is
+     * kept even when empty: a send still going up may have to give its reply back to it.
+     */
     save(roomId: string, draft: ComposerDraft): void {
-        if (isBlank(draft.message) && draft.replyingToMessageId === null) {
+        if (isBlank(draft.message) && draft.replyingToMessageId === null && draft.savedBy === undefined) {
             this.drafts.delete(roomId);
             return;
         }
@@ -43,6 +48,14 @@ export class ComposerDraftStore {
             return undefined;
         }
         return { ...draft };
+    }
+
+    /** Adds a reply to the draft only while it is still the one `savedBy` wrote and has none. */
+    addReplyIfSavedBy(roomId: string, savedBy: string, replyingToMessageId: string): void {
+        const draft = this.drafts.get(roomId);
+        if (draft?.savedBy === savedBy && draft.replyingToMessageId === null) {
+            this.drafts.set(roomId, { ...draft, replyingToMessageId });
+        }
     }
 
     /**

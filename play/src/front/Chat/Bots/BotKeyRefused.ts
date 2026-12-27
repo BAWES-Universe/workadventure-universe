@@ -8,6 +8,7 @@ import { botIdFromChatId } from "./BotChatStatus";
  */
 export type KeyRefusedReason =
     | "key_turned_down"
+    | "request_blocked"
     | "out_of_credit"
     | "model_not_found"
     | "model_refused"
@@ -17,6 +18,7 @@ export type KeyRefusedReason =
 
 const REASONS: KeyRefusedReason[] = [
     "key_turned_down",
+    "request_blocked",
     "out_of_credit",
     "model_not_found",
     "model_refused",
