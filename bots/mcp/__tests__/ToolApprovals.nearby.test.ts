@@ -402,7 +402,7 @@ describe('the line that says how it ended', () => {
         await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
         expect(s.written.at(-1)!.prompt).toContain('Say that you tried and it did not work.');
-        expect(s.lines.at(-1)).toBe("Khalid, the email didn't work.");
+        expect(s.lines.at(-1)).toBe("Khalid, Send email didn't work.");
     });
 
     it('still says it was not done after a no', async () => {
