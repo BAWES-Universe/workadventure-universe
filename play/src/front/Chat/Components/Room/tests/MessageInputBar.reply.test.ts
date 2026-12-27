@@ -1410,6 +1410,8 @@ describe("words waiting on an emoji's picture, when the chat is opened again", (
         const again = await openBox(room);
         expect(field(again.target).innerHTML).toBe("tea :karak:");
         expect(send(again.target)?.disabled).toBe(true);
+        // Send turns while they wait
+        expect(send(again.target)?.getAttribute("aria-busy")).toBe("true");
 
         upload.resolve();
         await settle();

@@ -106,7 +106,7 @@
     import TypingUsers from "./TypingUsers.svelte";
     import VoiceNoteComposer from "./VoiceNote/VoiceNoteComposer.svelte";
     import type { DirectPartner } from "./DirectChat/DirectPartnerStore";
-    import { IconGif, IconMoodSmile, IconPaperclip, IconSend, IconX } from "@wa-icons";
+    import { IconGif, IconLoader, IconMoodSmile, IconPaperclip, IconSend, IconX } from "@wa-icons";
 
     // Frontend pre-check constants (server enforces the real limits)
     const UPLOAD_MAX_FILESIZE = 10485760; // 10 MB — matches UPLOAD_MAX_FILESIZE env var
@@ -172,6 +172,8 @@
     let fileAttachementEnabled = false;
     let voiceUploadEnabled = false;
     let isUploading = false;
+    // Words waiting on their emojis' pictures: Send turns while they do
+    let wordsWaiting = false;
     let uploadError: string | null = null;
     // The files an upload failed for, each with why, so the line can be rebuilt when one of them is removed.
     let failedFiles: Map<string, UploadFailure> = new Map();
@@ -731,7 +733,11 @@
      */
     async function holdUntilSent({ words, sent }: WordsOnTheWay) {
         isUploading = true;
-        await sent.finally(() => (isUploading = false));
+        wordsWaiting = true;
+        await sent.finally(() => {
+            isUploading = false;
+            wordsWaiting = false;
+        });
         const rest = (held: string) => (held.startsWith(words) ? held.slice(words.length) : held);
         message = rest(message);
         composerDraftStore.clearIfUnchanged(draftRoomId, words);
@@ -1720,9 +1726,11 @@
             data-testid="sendMessageButton"
             class="send-button disabled:opacity-30 disabled:!cursor-none text-white py-0 px-3 m-0 h-full rounded-none"
             disabled={isUploading}
+            aria-busy={wordsWaiting}
+            class:!opacity-100={wordsWaiting}
             on:click={() => sendMessage(message).catch((error) => console.error(error))}
         >
-            <IconSend />
+            {#if wordsWaiting}<IconLoader class="animate-spin" />{:else}<IconSend />{/if}
         </button>
     {/if}
 </div>
