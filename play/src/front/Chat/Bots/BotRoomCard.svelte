@@ -55,8 +55,11 @@
     {/if}
     {#if people > 0 && !here}
         <div class="bot-room-card-where" data-testid="botRoomCardPeople">
-            {$LL.chat.botStatus.peopleInRoom({ count: people })}
-            {#if $quiet}<span data-testid="botRoomCardQuiet">· {$LL.chat.botStatus.quietRoom()}</span>{/if}
+            <!-- One run of text: the line above's wide gap between places never splits it -->
+            <span>
+                {$LL.chat.botStatus.peopleInRoom({ count: people })}
+                {#if $quiet}<span data-testid="botRoomCardQuiet">· {$LL.chat.botStatus.quietRoom()}</span>{/if}
+            </span>
         </div>
     {/if}
     <div class="bot-room-card-actions">
@@ -133,7 +136,8 @@
         align-items: center;
         justify-content: center;
         gap: 5px;
-        height: 32px;
+        width: 100%;
+        height: 38px;
         margin: 0;
         padding: 0 14px;
         border-radius: 9999px;
