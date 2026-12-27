@@ -316,7 +316,8 @@ type Order = 'delete' | 'pay' | 'confirm';
 
 /** What one input's own name orders: {delete_record:true}, {deleteSheet:{…}}, {place_order:true}, {submit:true}. */
 function orderByName(written: string, value: unknown, shop: boolean, reads: boolean): Order | null {
-    if (saysNothing(value) || saysNo(value)) return null;
+    // A name with a space in it is a label a person gave (a column called "Remove by"), not an input that orders anything
+    if (saysNothing(value) || saysNo(value) || /\S\s+\S/.test(written)) return null;
     const words = wordsOf(written).flatMap((word) => RUN_TOGETHER_ORDER.exec(word)?.slice(1) ?? [word]);
     // In a call that only reads, one word alone says which things to show ("trash": true)
     if (reads && words.length === 1) return null;

@@ -141,5 +141,13 @@ describe('a cancel in an unattended step', () => {
         const step = { args: {}, title: 'Shop', app: 'Shopify', destructive: false };
         expect(unwatchedTap({ ...step, name: 'SHOPIFY_CANCEL_ORDER', heading: 'changes' })).toBe(true);
         expect(unwatchedTap({ ...step, name: 'SHOPIFY_LIST_CANCELLED_ORDERS', heading: 'looksUp' })).toBe(false);
+        const batch = { tools: [{ tool_slug: 'STRIPE_CANCEL_SUBSCRIPTION', arguments: { subscription: 'sub_1' } }] };
+        expect(unwatchedTap({ ...step, name: 'COMPOSIO_MULTI_EXECUTE_TOOL', args: batch, heading: 'changes' })).toBe(true);
+    });
+
+    it('takes a column a person named for data, not for an order', () => {
+        const args = { fields: { 'Remove by': 'Friday', 'Trash day': 'Monday', 'Purchase Date': { date: '2027-01-03' } } };
+        expect(tapKind({ name: 'AIRTABLE_UPDATE_RECORD', args, title: 'Airtable', app: 'Airtable' })).toBe(null);
+        expect(tapKind({ name: 'AIRTABLE_UPDATE_RECORD', args: { delete_record: true }, title: 'Airtable', app: 'Airtable' })).toBe('delete');
     });
 });
