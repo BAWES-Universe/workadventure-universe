@@ -52,7 +52,13 @@ Before any method call, the bot sends a standard MCP `initialize` request:
 
 **`player_id`** — stable id of the player the bot is talking to. Your server can use this to key per-player conversation state, user context, or rate limits. Servers that don't need it can ignore it.
 
-It is never an email address. For a player whose sign-in gives only an email, the bot sends `unverified-` followed by the first 32 hex characters of the SHA-256 of that address. Earlier versions sent such a player's email itself: a server that keyed records on it can move them to the new key by computing the same value.
+It is never an email address. For a player whose sign-in gives only an email, the bot sends `player-` followed by 32 hex characters made with a secret of the deployment. Having the address does not let you work it out, and each server origin gets its own, so two servers can't tell it is the same person. It changes if the deployment's `SECRET_KEY` changes or your server moves to another origin.
+
+Earlier versions sent such a player's email itself. To move records keyed on it, ask whoever runs the deployment for the new ids of the addresses you hold. They can work one out with:
+
+```sh
+SERVER=https://tools.example.com EMAIL=sam@example.com node -e 'const c=require("node:crypto");const saved="unverified-"+c.createHash("sha256").update(process.env.EMAIL).digest("hex").slice(0,32);console.log("player-"+c.createHmac("sha256",process.env.SECRET_KEY).update(`tool-player-id\n${new URL(process.env.SERVER).origin}\n${saved}`).digest("hex").slice(0,32))'
+```
 
 During initial tool discovery (before any player conversation), the bot sends `player_id: null`. Your `initialize` handler should accept `null` — it means "this is a discovery check, not a player session."
 
