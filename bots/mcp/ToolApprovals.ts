@@ -89,6 +89,8 @@ export interface Outcome {
     title: string;
     /** done: it ran and answered. unknown: it may have run. failed: it did not work. */
     state: 'done' | 'unknown' | 'failed';
+    /** Of a failed one: it is proven that nothing ran. Without it, part of it may have (see MCPConnector). */
+    notSent?: true;
     result?: string;
     /** The title names the person's file (a file card): the reply written about it goes only while the chat is still only theirs, checked right before it is sent. */
     namesFile?: boolean;
@@ -823,7 +825,9 @@ export class ToolApprovals {
                 recorded = done !== null;
                 const shown = await this.redraw(id, card, done ?? action, { ...picked, ...answer });
                 if (shown) for (const task of afterCard.splice(0)) await task().catch(() => undefined);
-                if (followUp) await this.afterRun(card, { botId, roomId, person, title, state: followUp, ...(result ? { result } : {}) });
+                // The connector's own lines also say nothing ran, though an expired sign-in is recorded as failed
+                const notSent = followUp === 'failed' && (outcome === 'notSent' || isOwnErrorLine(result ?? ''));
+                if (followUp) await this.afterRun(card, { botId, roomId, person, title, state: followUp, ...(notSent ? { notSent: true as const } : {}), ...(result ? { result } : {}) });
             };
 
             // The checks that count are the ones right before the call: the tool, the person and the settings as they are now
@@ -881,7 +885,7 @@ export class ToolApprovals {
                 const claimed = attempt as { attemptId: string; action: SavedAction } | null;
                 const done = claimed ? await this.deps.orbit.finish(botId, id, { attemptId: claimed.attemptId, outcome: 'notSent' }).catch(() => null) : null;
                 await this.redraw(id, card, done ?? claimed?.action, { ...picked, result: "I couldn't start this, so nothing was done. Ask me again." }).catch(() => undefined);
-                await this.afterRun(card, { botId, roomId, person, title, state: 'failed', result: "It couldn't be started, so nothing was done." });
+                await this.afterRun(card, { botId, roomId, person, title, state: 'failed', notSent: true, result: "It couldn't be started, so nothing was done." });
                 return;
             }
             // It may have started: never send it again, and tell the person to check. Orbit is told it is not known how it ended

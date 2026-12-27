@@ -501,6 +501,19 @@ describe('Create (approve)', () => {
         expect(field(s.sent.at(-1)!.content).answer?.result).toBe('Sign-in expired. Nothing ran');
     });
 
+    it.each([
+        ["an App's error", { error: 'Tool error: 2 of 5 sent', outcome: 'failed' }, undefined],
+        ['a call that was never sent', { error: "Couldn't reach it. Nothing ran", outcome: 'not_sent' }, true],
+        ['an expired sign-in', { error: 'Sign-in expired. Nothing ran', outcome: 'failed' }, true],
+    ])('tells the follow-up whether nothing ran, after %s', async (_what, runResult, notSent) => {
+        s = setup({ runResult });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.outcomes[0].state).toBe('failed');
+        expect(s.outcomes[0].notSent).toBe(notSent);
+    });
+
     it('keeps an error written for the model off the card, and still tells the bot', async () => {
         const raw = 'Tool error: {"code":"not_found","hint":"call list_teams first"}';
         s = setup({ runResult: { error: raw, outcome: 'failed' } });
