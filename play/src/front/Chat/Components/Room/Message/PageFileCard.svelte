@@ -29,7 +29,7 @@
      * around (pageRuns.ts), one whose sender you blocked, one whose nearby file is not on our uploader, and one over a
      * phone's limit (pageSlots.ts). A page well out of view is let go, and starts again when it is back.
      *
-     * A Brick's page in a direct chat is shown like an artifact instead: a small card that opens it in the window,
+     * A Brick's page, in any chat, is shown like an artifact instead: a small card that opens it in the window,
      * running. Nothing of a Brick's runs or asks an outside site for anything before that tap.
      */
 
@@ -46,7 +46,7 @@
     const sender = getContext<MessageSenderInfo | undefined>(MESSAGE_SENDER_CONTEXT);
     const theirs = sender && !sender.isMine ? sender : undefined;
     const from = theirs ? theirs.uuid ?? theirs.chatId : undefined;
-    const brickPage = theirs?.brickDirect === true;
+    const brickPage = theirs?.brick === true || theirs?.brickDirect === true;
     const blocked = theirs ? senderBlocked(theirs.chatId, theirs.uuid) : readable(false);
 
     let size: number | undefined;
@@ -133,7 +133,18 @@
         if (reading === address) return;
         reading = address;
         try {
-            const blob = await (await fetch(address)).blob();
+            // Nearby chat's files are on a server: one that is not ours, or a big one, is left there until the tap.
+            if (theirs?.nearby && !(await isOurFile(address))) return;
+            const stop = new AbortController();
+            const response = await fetch(address, { signal: stop.signal });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const announced = Number(response.headers.get("content-length") ?? Number.NaN);
+            if (announced > PAGE_AUTO_BYTES) {
+                size = announced;
+                stop.abort();
+                return;
+            }
+            const blob = await response.blob();
             size = blob.size;
             if (blob.size > PAGE_AUTO_BYTES) return;
             const bytes = new Uint8Array(await blob.arrayBuffer());

@@ -9,6 +9,8 @@ export interface MessageSenderInfo {
     sentAt?: Date;
     /** A Brick's message in a direct chat: nothing in it asks an outside site for anything on its own (reply cards, F9). */
     brickDirect?: boolean;
+    /** A Brick sent it, in any chat: its web page file is a card that opens on a tap, never run by itself. */
+    brick?: boolean;
     /** Who sent it, to know whether you blocked them. */
     chatId?: string;
     uuid?: string;

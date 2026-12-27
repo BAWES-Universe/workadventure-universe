@@ -236,6 +236,38 @@ describe("when a web page file in the chat waits instead", () => {
         expect(frames()).toBe(0);
     });
 
+    it("shows the same card for a Brick's page in a group or nearby, and runs nothing", async () => {
+        answer("<title>Quiz night</title><p>hi</p>");
+        mount({ uuid: "bot-scout", messageId: "$group", brick: true });
+        await vi.waitFor(() => expect(find("brickPageOpen")?.textContent).toContain("Quiz night"));
+        expect(frames()).toBe(0);
+    });
+
+    it("does not fetch a Brick's nearby file that is not on our uploader before the tap", async () => {
+        answer("<title>Away</title>");
+        mount({ uuid: "bot-scout", messageId: "$away", brick: true, nearby: true });
+        await tick();
+        await tick();
+        expect(global.fetch).not.toHaveBeenCalled();
+        find("brickPageOpen")?.click();
+        expect(actions.openChatFileInViewer).toHaveBeenCalled();
+    });
+
+    it("leaves a big nearby Brick file on the server, saying its size", async () => {
+        const blob = answer("<title>Big</title>", 24 * 1048576, 24 * 1048576);
+        cards.push(
+            new PageFileCard({
+                target,
+                context: new Map([
+                    [MESSAGE_SENDER_CONTEXT, { name: "Scout", isMine: false, brick: true, nearby: true }],
+                ]),
+                props: { url: "https://uploader.test/upload-file/big.html", name: "big.html" },
+            })
+        );
+        await vi.waitFor(() => expect(find("brickPageOpen")?.textContent).toContain("24"));
+        expect(blob).not.toHaveBeenCalled();
+    });
+
     it("keeps a held-back Brick's page open as one window when the file is downloaded meanwhile", async () => {
         answer("<title>Tour</title><p>big</p>");
         const card: PageFileCard = new PageFileCard({
