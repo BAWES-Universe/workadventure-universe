@@ -32,6 +32,14 @@ export interface PersistentMemoryConfig {
     forgetQueue?: ForgetQueueStore;
 }
 
+/** Which line a file's name belongs to, among lines of one moment: goes along with every copy made here, and is never saved. */
+const LINE_ID = Symbol('line');
+declare module './ConversationMemory' {
+    interface ConversationMessage {
+        [LINE_ID]?: symbol;
+    }
+}
+
 /**
  * Orbit saves a person under an id that is never their email (#505), while this server may know them by it. Everything
  * that matches a saved record or a Forget to a person compares the saved ids.
@@ -1150,6 +1158,7 @@ export class PersistentMemory extends ConversationMemory {
         const owner = past ? past.holder.owner : memory && this.personOf(`${botId}_${playerId}`, memory);
         // Two lines can share a moment: which of them this one is, so that a copy's own takes the name
         const nth = line && memory ? Math.max(0, PersistentMemory.saidAt(memory, line).indexOf(line)) : 0;
+        if (line) line[LINE_ID] ??= Symbol();
         return (note, named) => {
             const before = line?.message ?? '';
             nameLine(note, named);
@@ -1168,9 +1177,10 @@ export class PersistentMemory extends ConversationMemory {
         const holds = (copy: BotPlayerMemory) => {
             const same = PersistentMemory.saidAt(copy, line);
             if (same.includes(line)) return line.message.includes(named);
-            // One line only: the one that reads as this one did, in its own place before any other
-            const inOrder = [...same.slice(nth, nth + 1), ...same];
-            const its = inOrder.find((other) => other.message === line.message) ?? inOrder.find((other) => other.message === before) ?? inOrder.find((other) => other.message.includes(note));
+            // One line only: a copy of this very line, or where the copy came from Orbit, which knows no such ids, the one
+            // that reads as this one did, in its own place before any other
+            const inOrder = [...same.slice(nth, nth + 1), ...same].filter((other) => other[LINE_ID] === undefined);
+            const its = same.find((other) => other[LINE_ID] === line[LINE_ID]) ?? inOrder.find((other) => other.message === line.message) ?? inOrder.find((other) => other.message === before) ?? inOrder.find((other) => other.message.includes(note));
             if (!its) return false;
             PersistentMemory.nameNote(its, note, named);
             return its.message.includes(named);
@@ -1180,6 +1190,8 @@ export class PersistentMemory extends ConversationMemory {
         const active = [...this.getAllMemories()].filter(([name, copy]) => name.startsWith(`${botId}_`) && samePerson(this.personOf(name, copy), owner)).map(([, copy]) => copy);
         const holding = active.filter(holds);
         for (const copy of holding) this.scheduleDebouncedSave(botId, copy.playerId);
+        // Only what is kept holds it: a chat they still have open saves it with its own lines
+        if (holding.length === 0 && inSnapshot && active.length > 0) this.scheduleDebouncedSave(botId, active[0].playerId);
         // Nobody of theirs is on a number: what is kept of them is all there is to save
         if (active.length === 0 && inSnapshot) void this.send(botId, owner, { ...this.cloneMemory(snapshot), userUuid: owner }, 'periodic').catch(() => undefined);
     }
@@ -1731,9 +1743,12 @@ export class PersistentMemory extends ConversationMemory {
             a.sender === b.sender &&
             (a.message === b.message || withNote(a.message, b.message) || withNote(b.message, a.message));
         const merged = [...current];
+        // Each line stands for one of the other's: the same words twice in one moment are two lines
+        const paired = new Set<number>();
         let changed = false;
         for (const message of other) {
-            const index = merged.findIndex((kept) => sameMessage(kept, message));
+            const index = merged.findIndex((kept, at) => !paired.has(at) && sameMessage(kept, message));
+            paired.add(index === -1 ? merged.length : index);
             if (index === -1) {
                 merged.push({ ...message });
                 changed = true;
