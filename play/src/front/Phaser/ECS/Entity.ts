@@ -139,6 +139,10 @@ export class Entity extends Phaser.GameObjects.Image implements ActivatableInter
     }
 
     public destroy(): void {
+        if (this.updatePropertyActivableTimeOut) {
+            clearTimeout(this.updatePropertyActivableTimeOut);
+            this.updatePropertyActivableTimeOut = undefined;
+        }
         this.outlineColorStoreUnsubscribe();
         super.destroy();
     }
@@ -258,6 +262,11 @@ export class Entity extends Phaser.GameObjects.Image implements ActivatableInter
         // Update activatable status
         if (this.updatePropertyActivableTimeOut) clearTimeout(this.updatePropertyActivableTimeOut);
         this.updatePropertyActivableTimeOut = setTimeout(() => {
+            this.updatePropertyActivableTimeOut = undefined;
+            // The entity may have been destroyed (scene cleared) before the timer fired
+            if (!this.scene) {
+                return;
+            }
             this.activatable = this.hasAnyPropertiesSet();
             if (this.activatable) {
                 this.setInteractive({ pixelPerfect: true, cursor: "pointer" });

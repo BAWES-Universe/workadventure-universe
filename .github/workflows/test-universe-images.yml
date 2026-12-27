@@ -101,14 +101,17 @@ jobs:
           if [ "${{ github.event_name }}" == "workflow_dispatch" ] && [ -n "${{ github.event.inputs.docker_tag }}" ]; then
             echo "tag=${{ github.event.inputs.docker_tag }}" >> $GITHUB_OUTPUT
           elif [ "${{ github.event_name }}" == "workflow_run" ]; then
-            # Use the branch name from the triggering workflow (universe branch)
+            # Test the image built from the exact commit that triggered this run. The build workflow tags
+            # every image <branch>-<7 character sha> and never moves that tag; the bare branch tag moves with
+            # the next push, so a late run could test a different release than the one it is gating.
             BRANCH_NAME="${{ github.event.workflow_run.head_branch }}"
             if [ -z "$BRANCH_NAME" ]; then
               # Fallback to 'universe' if branch name not available
               BRANCH_NAME="universe"
             fi
+            HEAD_SHA="${{ github.event.workflow_run.head_sha }}"
             # Same sanitising as docker/metadata-action's branch tag: feature/x is tagged feature-x.
-            echo "tag=${BRANCH_NAME//\//-}" >> $GITHUB_OUTPUT
+            echo "tag=${BRANCH_NAME//\//-}-${HEAD_SHA:0:7}" >> $GITHUB_OUTPUT
           else
             echo "tag=latest" >> $GITHUB_OUTPUT
           fi
@@ -170,6 +173,9 @@ jobs:
         env:
           DOCKER_TAG: ${{ steps.docker-tag.outputs.tag }}
           NO_FLAKY: false
+          # These are the production images: built with the legacy browser plugin, which polyfills
+          # structuredClone (see tests/tests/browser_not_supported.spec.ts).
+          UNIVERSE_LEGACY_BROWSER_BUILD: true
 
       - name: Display docker compose logs on failure
         if: failure()
@@ -190,6 +196,7 @@ jobs:
       - name: Side-load docker compose logs in playwright report
         if: failure()
         run: |
+          mkdir -p ../../tests/playwright-report
           GITHUB_REPOSITORY_OWNER="$IMAGE_OWNER" docker compose -f docker-compose.prod.yaml -f docker-compose.universe.yaml -f tests/docker-compose.test.yaml logs > ../../tests/playwright-report/docker-compose.log
         env:
           DOCKER_TAG: ${{ steps.docker-tag.outputs.tag }}
