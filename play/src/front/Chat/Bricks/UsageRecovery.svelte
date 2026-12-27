@@ -67,8 +67,9 @@
 </script>
 
 <div class="recovery" data-testid="usageRecovery">
-    {#if title}<p class="title">{title}</p>{/if}
-    {#if body}<p>{body}</p>{/if}
+    <!-- The Brick's words read their own way in a right-to-left app -->
+    {#if title}<p class="title" dir="auto">{title}</p>{/if}
+    {#if body}<p dir="auto">{body}</p>{/if}
     <div class="actions">
         {#if state !== "sent"}
             <button class="u-cta" type="button" disabled={state === "pending"} on:click|stopPropagation={ask}
