@@ -15,6 +15,7 @@ function receipt(claims: Record<string, unknown> = {}, secret = SECRET): string 
             kid: "r1",
             sub: "alice@example.com",
             fid: "a.png",
+            loc: "https://cdn.test/a.png",
             exp: NOW + 1000,
             ...claims,
         })
@@ -51,6 +52,20 @@ describe("the upload receipts of a nearby chat message", () => {
         expect(out.provenFileIds).toEqual(["a.png", "b.pdf"]);
         expect(out.uploadReceipts).toEqual([]);
         expect(out.url).toBe("https://cdn.test/a.png");
+    });
+
+    it("prove a file only where the uploader put it", () => {
+        const elsewhere = message([receipt()]);
+        if (elsewhere.$case !== "spaceMessage") throw new Error("not a message");
+        for (const url of ["https://other.test/a.png", "https://cdn.test/theirs/a.png"]) {
+            elsewhere.spaceMessage.url = url;
+            expect(proven(elsewhere).provenFileIds).toEqual([]);
+        }
+        // Signed again, the link differs only in what follows the path
+        elsewhere.spaceMessage.url = "https://cdn.test/a.png?signature=new";
+        expect(proven(elsewhere).provenFileIds).toEqual(["a.png"]);
+        elsewhere.spaceMessage.galleryUrls = ["https://other.test/a.png"];
+        expect(proven(elsewhere).provenFileIds).toEqual([]);
     });
 
     it("prove nothing when they are somebody else's, run out, forged or not from the uploader", () => {

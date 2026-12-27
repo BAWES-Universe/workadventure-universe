@@ -8,11 +8,22 @@ const MAX_RECEIPTS = 10;
 /** The longest receipt the uploader hands out (uploader/src/Service/UploadReceipt.ts). */
 const MAX_RECEIPT_CHARS = 4096;
 
+/** A link without what may change between two signings of it: where the file is. Null for what is no link. */
+function placeOf(link: string): { place: string; file: string } | null {
+    try {
+        const { origin, pathname } = new URL(link);
+        return { place: `${origin}${pathname}`, file: decodeURIComponent(pathname.split("/").pop() ?? "") };
+    } catch {
+        return null;
+    }
+}
+
 /**
- * The uploader's id of the file a receipt names, or null unless the uploader signed it, for this sender's upload, and it has
- * not run out. The format and key are the uploader's (uploader/src/Service/UploadReceipt.ts).
+ * The uploader's id of the file a receipt names, and where the uploader said it can be read, or null unless the uploader
+ * signed it, for this sender's upload, and it has not run out. The format and key are the uploader's
+ * (uploader/src/Service/UploadReceipt.ts).
  */
-function fileOf(receipt: string, sender: string, secret: string, now: number): string | null {
+function fileOf(receipt: string, sender: string, secret: string, now: number): { fid: string; loc: unknown } | null {
     if (receipt.length > MAX_RECEIPT_CHARS) return null;
     const [body, mac, more] = receipt.split(".");
     if (!body || !mac || more !== undefined) return null;
@@ -27,15 +38,18 @@ function fileOf(receipt: string, sender: string, secret: string, now: number): s
         return null;
     }
     if (typeof claims !== "object" || claims === null) return null;
-    const { iss, v, kid, sub, fid, exp } = claims as Record<string, unknown>;
+    const { iss, v, kid, sub, fid, exp, loc } = claims as Record<string, unknown>;
     if (iss !== "uploader" || v !== 1 || kid !== "r1" || sub !== sender) return null;
-    return typeof exp === "number" && exp >= now && typeof fid === "string" && fid !== "" ? fid : null;
+    return typeof exp === "number" && exp >= now && typeof fid === "string" && fid !== "" ? { fid, loc } : null;
 }
 
 /**
  * A nearby chat message's upload receipts stop here: a receipt names its uploader (for an account that can be their email),
  * which nobody else in the chat may learn. What goes on is only which files the receipts show the sender uploaded, so a bot
  * server knows whose a file is. Whatever the client put there itself is replaced.
+ *
+ * A receipt is for the file where the uploader put it: an id that a link of this message ends in somewhere else is not
+ * proven, or a sender's own receipt would mark another file as theirs.
  *
  * `sender` is the identifier in the sender's game token, the one the uploader wrote on the receipt.
  */
@@ -47,13 +61,20 @@ export function withProvenUploads<E extends SpaceEventOneof>(
 ): E {
     if (event.$case !== "spaceMessage") return event;
     const receipts = (event.spaceMessage.uploadReceipts ?? []).slice(0, MAX_RECEIPTS);
-    const proven = sender && secret ? receipts.map((receipt) => fileOf(receipt, sender, secret, now)) : [];
+    const files = sender && secret ? receipts.map((receipt) => fileOf(receipt, sender, secret, now)) : [];
+    const { url, galleryUrls } = event.spaceMessage;
+    const links = [url, ...(galleryUrls ?? [])].map((link) => (link ? placeOf(link) : null));
+    const proven = files.flatMap((file) => {
+        if (!file) return [];
+        const where = typeof file.loc === "string" ? placeOf(file.loc)?.place : undefined;
+        return links.every((link) => link?.file !== file.fid || link.place === where) ? [file.fid] : [];
+    });
     return {
         ...event,
         spaceMessage: {
             ...event.spaceMessage,
             uploadReceipts: [],
-            provenFileIds: [...new Set(proven.filter((id): id is string => id !== null))],
+            provenFileIds: [...new Set(proven)],
         },
     };
 }
