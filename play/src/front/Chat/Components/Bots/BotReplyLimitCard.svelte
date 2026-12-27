@@ -49,14 +49,31 @@
     /** An ask still open from before (the card drawn again): Orbit knows of it, though not here when it was made. */
     let askedEarlier = false;
     async function readAsked() {
+        const key = askKey;
+        // What this card showed as asked before Orbit was read: only that is taken back, never an ask made meanwhile
+        const before = $askedForMoreReplies.get(key);
         try {
-            const usage = (await botApiService.getMyUsage()) as { chat?: { asked?: unknown } } | null;
-            askedEarlier = usage?.chat?.asked === true;
+            const usage = (await botApiService.getMyUsage()) as {
+                chat?: { asked?: unknown; canAskForMore?: unknown };
+            } | null;
+            const chat = usage?.chat;
+            if (chat?.asked === true) askedEarlier = true;
+            else if (chat?.canAskForMore === true) {
+                // Still used up and nothing waits: the ask was answered, so they can ask again
+                askedEarlier = false;
+                if (before && $askedForMoreReplies.get(key) === before) askedForMoreReplies.remove(key);
+            }
         } catch {
             // Unknown: the button stays, and asking again finds the open ask
         }
     }
-    if (replyLimit.limit === "universe-ai" && replyLimit.who !== "guest") void readAsked();
+    const canBeAsked = replyLimit.limit === "universe-ai" && replyLimit.who !== "guest";
+    if (canBeAsked) void readAsked();
+
+    function onFocus() {
+        void testKey();
+        if (canBeAsked && ($askedForMoreReplies.has(askKey) || askedEarlier)) void readAsked();
+    }
 
     async function askForMore() {
         if (busy.has("more") || askedAt || askedEarlier) return;
@@ -206,7 +223,7 @@
             : undefined;
 </script>
 
-<svelte:window on:focus={() => void testKey()} />
+<svelte:window on:focus={onFocus} />
 
 <div class="reply-limit mx-3 mb-3 flex flex-col" data-testid="botReplyLimitCard">
     {#if switched !== undefined || view === "works"}

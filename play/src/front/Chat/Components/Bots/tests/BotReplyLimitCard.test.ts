@@ -128,6 +128,29 @@ describe("the reply limit card (approved 27 Dec)", () => {
         expect(game.askForMoreUsage).not.toHaveBeenCalled();
     });
 
+    it("lets them ask again once the ask was answered and they are still out", async () => {
+        const one = limit();
+        await show(one);
+        await press("usedUpAsk");
+        expect(byId("usedUpAsk")?.disabled).toBe(true);
+        game.getMyUsage.mockResolvedValue({ chat: { canAskForMore: true, asked: false } });
+        await comeBack();
+        expect(byId("usedUpAsk")?.textContent?.trim()).toBe("Ask for more");
+        expect(byId("usedUpAsk")?.disabled).toBe(false);
+        // Drawn again in the same window, it is still not shown as asked
+        shown?.$destroy();
+        await show(one);
+        expect(byId("usedUpAsk")?.disabled).toBe(false);
+    });
+
+    it("keeps saying asked when the replies are back, so nothing is asked that can't be", async () => {
+        await show(limit());
+        await press("usedUpAsk");
+        game.getMyUsage.mockResolvedValue({ chat: {} });
+        await comeBack();
+        expect(byId("usedUpAsk")?.disabled).toBe(true);
+    });
+
     it("names no time for someone with no replies at all", async () => {
         await show(limit({ noTime: true }));
         expect(text()).toContain("Need more? Just ask.");
