@@ -29,8 +29,10 @@ export interface BotHeld {
     kind: HeldKind;
     resumesAt: string;
     words: string;
-    /** The words of the others that began to wait with it, in one card */
-    more?: string[];
+    /** Which task it is, so the card can ask whether it waits for its owner's word */
+    itemId?: string;
+    /** The others that began to wait with it, in one card */
+    more?: { words: string; itemId?: string }[];
     /** How far the goal got, as its Brick wrote it */
     status?: string;
     /** Left out when the figures could not be read: the card then says only that it waits */
@@ -45,6 +47,27 @@ const WORDS_MAX = 4000;
 const STATUS_MAX = 300;
 /** A card lists at most this many tasks: a bound for what a message may hold, not a product limit. */
 const MORE_MAX = 50;
+
+const isId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 200;
+
+/** A task that waits for its owner's word: the account of theirs the Brick is on, by name, and what "Go on" sends back. */
+export interface WaitsForWord {
+    account: string;
+    key: string;
+}
+
+/** From Orbit's list of a Brick's goals and tasks: those that wait for their owner's word, by task. */
+export function readWaitsForWord(value: unknown): Record<string, WaitsForWord> {
+    const items = (value as { items?: unknown } | null)?.items;
+    const found: Record<string, WaitsForWord> = {};
+    for (const item of Array.isArray(items) ? items : []) {
+        const { id, goOn } = (item ?? {}) as { id?: unknown; goOn?: { account?: unknown; key?: unknown } };
+        if (isId(id) && typeof goOn?.account === "string" && isId(goOn.key)) {
+            found[id] = { account: goOn.account.slice(0, NAME_MAX), key: goOn.key };
+        }
+    }
+    return found;
+}
 
 const figure = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
 
@@ -70,10 +93,8 @@ export function readBotHeld(
     }
     const value = content[BOT_HELD_KEY];
     if (!botId || content.msgtype !== "m.text" || !value || typeof value !== "object") return undefined;
-    const { v, kind, resumesAt, words, more, status, reason, used, share, held, chatLeft } = value as Record<
-        string,
-        unknown
-    >;
+    const { v, kind, resumesAt, words, itemId, more, moreIds, status, reason, used, share, held, chatLeft } =
+        value as Record<string, unknown>;
     if (v !== 1 || !KINDS.includes(kind as HeldKind)) return undefined;
     if (typeof resumesAt !== "string" || Number.isNaN(Date.parse(resumesAt)) || typeof words !== "string")
         return undefined;
@@ -91,13 +112,18 @@ export function readBotHeld(
         kind: kind as HeldKind,
         resumesAt,
         words: words.slice(0, WORDS_MAX),
+        ...(isId(itemId) ? { itemId } : {}),
         ...(typeof status === "string" && status.trim() ? { status: status.trim().slice(0, STATUS_MAX) } : {}),
         ...(Array.isArray(more) && more.length > 0
             ? {
                   more: more
-                      .filter((one): one is string => typeof one === "string")
-                      .slice(0, MORE_MAX)
-                      .map((one) => one.slice(0, WORDS_MAX)),
+                      .flatMap((one: unknown, at) => {
+                          const id: unknown = Array.isArray(moreIds) ? moreIds[at] : undefined;
+                          return typeof one === "string"
+                              ? [{ words: one.slice(0, WORDS_MAX), ...(isId(id) ? { itemId: id } : {}) }]
+                              : [];
+                      })
+                      .slice(0, MORE_MAX),
               }
             : {}),
         ...(figures ? { figures } : {}),

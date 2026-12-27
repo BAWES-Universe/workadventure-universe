@@ -170,7 +170,9 @@ export function heldFieldOf(notices: HeldNotice | HeldNotice[]): Record<string, 
         kind: first.kind,
         resumesAt: latestOf(all),
         words: clean(first),
-        ...(all.length > 1 ? { more: all.slice(1).map(clean) } : {}),
+        // Which tasks these are, so the card can ask Orbit whether one waits for its owner's word and take that word for it
+        itemId: first.itemId,
+        ...(all.length > 1 ? { more: all.slice(1).map(clean), moreIds: all.slice(1).map((one) => one.itemId) } : {}),
         // How far one goal got is said of that goal only, so a card of several has none
         ...(all.length === 1 && first.status ? { status: hideSecrets(first.status.trim()).slice(0, HELD_STATUS_MAX) } : {}),
         ...figures,

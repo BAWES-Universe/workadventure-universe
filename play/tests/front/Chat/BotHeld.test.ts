@@ -4,7 +4,12 @@ import { readable } from "svelte/store";
 
 const open = vi.hoisted(() => ({ page: vi.fn(), mind: vi.fn(), usage: vi.fn() }));
 vi.mock("../../../src/front/Chat/Bricks/OpenUsage", () => ({ openUsagePage: open.usage }));
-const api = vi.hoisted(() => ({ getMyUsage: vi.fn(), askForMoreUsage: vi.fn() }));
+const api = vi.hoisted(() => ({
+    getMyUsage: vi.fn(),
+    askForMoreUsage: vi.fn(),
+    getBrickItems: vi.fn(),
+    tapBrickItem: vi.fn(),
+}));
 vi.mock("../../../src/front/Chat/Bricks/Templates/OpenBrick", () => ({
     openBrickMind: open.mind,
     openBrickPage: open.page,
@@ -50,6 +55,8 @@ describe("the card for a check that waits for usage", () => {
         vi.clearAllMocks();
         api.getMyUsage.mockResolvedValue({ chat: { asked: false } });
         api.askForMoreUsage.mockResolvedValue({ asked: true, askedAt: new Date().toISOString() });
+        api.getBrickItems.mockResolvedValue({ items: [] });
+        api.tapBrickItem.mockResolvedValue({});
         // Only the game's own Matrix server holds Bricks
         vi.stubGlobal("window", Object.assign(window, { env: { MATRIX_DOMAIN: "matrix.example" } }));
         target = document.createElement("div");
@@ -206,6 +213,48 @@ describe("the card for a check that waits for usage", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    const waits = (...ids: string[]) => ({
+        items: ids.map((id) => ({ id, goOn: { account: "OpenAI", key: "key-1" } })),
+    });
+
+    it("waits for their word on their own account, and offers Go on even after its time", async () => {
+        api.getBrickItems.mockResolvedValue(waits("i1"));
+        show({ itemId: "i1", status: "Found two hotels", resumesAt: new Date(Date.now() - 1000).toISOString() });
+        await vi.waitFor(() => expect(byId("botHeldGoOn")).not.toBeNull());
+        const said = target.textContent?.replace(/\s+/g, " ");
+        expect(said).toContain("cardWaitingForYou");
+        expect(said).toContain("Found two hotels. ");
+        expect(said).toContain('cardOnYourAccount{"account":"OpenAI"}');
+        expect(said).not.toContain("waited");
+        expect(byId("usedUpAsk")).toBeNull();
+        byId("botHeldGoOn")?.click();
+        byId("botHeldGoOn")?.click();
+        await vi.waitFor(() => expect(byId("botHeldGoOn")?.textContent).toContain("runStarted"));
+        expect(api.tapBrickItem).toHaveBeenCalledTimes(1);
+        expect(api.tapBrickItem).toHaveBeenCalledWith("b1", "i1", "run", expect.any(String), "key-1");
+    });
+
+    it("gives each of two waiting tasks its own Go on, and only to one that waits for their word", async () => {
+        api.getBrickItems.mockResolvedValue(waits("i2"));
+        show({ itemId: "i1", more: ["Watch the flight"], moreIds: ["i2"] });
+        await vi.waitFor(() => expect(byId("botHeldGoOn")).not.toBeNull());
+        expect(target.querySelectorAll('[data-testid="botHeldGoOn"]')).toHaveLength(1);
+        byId("botHeldGoOn")?.click();
+        expect(api.tapBrickItem).toHaveBeenCalledWith("b1", "i2", "run", expect.any(String), "key-1");
+    });
+
+    it("names the account the Brick moved to when the tap came too late for the one shown", async () => {
+        api.getBrickItems.mockResolvedValue(waits("i1"));
+        show({ itemId: "i1" });
+        await vi.waitFor(() => expect(byId("botHeldGoOn")).not.toBeNull());
+        api.getBrickItems.mockResolvedValue({ items: [{ id: "i1", goOn: { account: "Claude", key: "key-2" } }] });
+        api.tapBrickItem.mockRejectedValueOnce(Object.assign(new Error("moved"), { code: "account_changed" }));
+        byId("botHeldGoOn")?.click();
+        await vi.waitFor(() => expect(target.textContent).toContain('cardOnYourAccount{"account":"Claude"}'));
+        expect(target.textContent).not.toContain("tapFailed");
+        expect((byId("botHeldGoOn") as HTMLButtonElement).disabled).toBe(false);
     });
 
     it("shows nothing of the task once the notice is deleted", () => {
