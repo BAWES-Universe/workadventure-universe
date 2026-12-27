@@ -54,6 +54,8 @@ export interface McpServerConfig {
     headers?: Record<string, string>; // Extra headers
     /** The header an API key is sent under, as Orbit holds it; when Orbit says nothing, the app's usual one */
     keyHeader?: string | null;
+    /** Orbit's name for the key or sign-in it handed over, said back with what a call with it met */
+    credential?: string | null;
     enabled: boolean;
     /** An old server whose tools were never checked: it keeps working in text as it did (#738). */
     notCheckedYet?: boolean;
@@ -143,6 +145,8 @@ export interface ToolServerEntry {
     authConfig?: string;
     headers?: Record<string, string>;
     keyHeader?: string | null;
+    /** Orbit's name for the key or sign-in above */
+    credential?: string | null;
     /** The tool server's own readable name for the tool, when it gave one (shown in the steps line). */
     title?: string;
     /** The server's name in Orbit, for a card that says whose account a tool uses (#1656). */
@@ -1030,6 +1034,7 @@ export class MCPConnector {
                 authConfig: server.authConfig,
                 headers: server.headers,
                 ...(server.keyHeader ? { keyHeader: server.keyHeader } : {}),
+                ...(server.credential ? { credential: server.credential } : {}),
                 serverName: server.name,
                 ...(server.connectionId ? { connectionId: server.connectionId } : {}),
                 ...(server.readyMade === true && server.orbitUrl ? { readyMade: true, orbitUrl: server.orbitUrl } : {}),
@@ -1127,7 +1132,7 @@ export class MCPConnector {
                 // It answers: any mark it had is gone, and Orbit is told
                 const told =
                     MCPConnector.health.ok(botId, server.id, credentials) || server.signInLostAt || server.noAnswerAt
-                        ? reportToolState(orbit, botId, server.id, 'ok', new Date().toISOString())
+                        ? reportToolState(orbit, botId, server.id, 'ok', new Date().toISOString(), undefined, { credential: server.credential })
                         : undefined;
 
                 // Cache the result
@@ -1225,7 +1230,7 @@ export class MCPConnector {
         // In the background: the reply does not wait for Orbit. A report that fails is sent again at the next failure.
         // Acknowledged for this observation only: a report that finishes after the state moved on says nothing of the new one
         const observation = this.health.observation(botId, server.id);
-        const sent = reportToolState(orbit, botId, server.id, state, seenAt ?? since ?? new Date().toISOString(), status, { onCall: this.health.onCall(botId, server.id) }).then((told) => {
+        const sent = reportToolState(orbit, botId, server.id, state, seenAt ?? since ?? new Date().toISOString(), status, { onCall: this.health.onCall(botId, server.id), credential: server.credential }).then((told) => {
             if (told) this.health.reported(botId, server.id, observation);
         });
         this.health.track(botId, server.id, sent);
@@ -1233,7 +1238,7 @@ export class MCPConnector {
 
     /** A call came back refused while a reply was running (the sign-in ran out since the list was read): same as at the list. */
     static noteRefused(
-        entry: Pick<ToolServerEntry, 'botId' | 'serverId' | 'serverName' | 'authType' | 'authConfig' | 'headers' | 'keyHeader' | 'connectionId' | 'readyMade'>,
+        entry: Pick<ToolServerEntry, 'botId' | 'serverId' | 'serverName' | 'authType' | 'authConfig' | 'headers' | 'keyHeader' | 'credential' | 'connectionId' | 'readyMade'>,
         orbit: { adminApiUrl: string; adminApiToken: string },
         status: number,
         calledAt = new Date().toISOString()
@@ -1244,7 +1249,7 @@ export class MCPConnector {
         if (this.health.isStale(entry.botId, entry.serverId, credentialsKey(entry))) return;
         this.markFailed(
             entry.botId,
-            { id: entry.serverId, name: entry.serverName ?? 'This tool', authType: entry.authType, authConfig: entry.authConfig, headers: entry.headers, keyHeader: entry.keyHeader, connectionId: entry.connectionId, readyMade: entry.readyMade },
+            { id: entry.serverId, name: entry.serverName ?? 'This tool', authType: entry.authType, authConfig: entry.authConfig, headers: entry.headers, keyHeader: entry.keyHeader, credential: entry.credential, connectionId: entry.connectionId, readyMade: entry.readyMade },
             'expired',
             orbit,
             status,
@@ -1263,7 +1268,7 @@ export class MCPConnector {
      * Told once an hour for each server and set of credentials.
      */
     static noteWorked(
-        entry: Pick<ToolServerEntry, 'botId' | 'serverId' | 'serverName' | 'serverUrl' | 'authType' | 'authConfig' | 'headers' | 'keyHeader' | 'connectionId' | 'readyMade'>,
+        entry: Pick<ToolServerEntry, 'botId' | 'serverId' | 'serverName' | 'serverUrl' | 'authType' | 'authConfig' | 'headers' | 'keyHeader' | 'credential' | 'connectionId' | 'readyMade'>,
         orbit: { adminApiUrl: string; adminApiToken: string },
         calledAt = new Date().toISOString()
     ): void {
@@ -1283,7 +1288,7 @@ export class MCPConnector {
         // A refusal met after this call, or another key, is newer than what it showed
         const outdated = () => this.health.isStale(botId, serverId, credentials) || this.health.failedSince(botId, serverId, Date.parse(calledAt));
         const send = (attempt: number): Promise<void> =>
-            reportToolState(orbit, botId, serverId, 'ok', calledAt, undefined, { used: true }).then((told) => {
+            reportToolState(orbit, botId, serverId, 'ok', calledAt, undefined, { used: true, credential: entry.credential }).then((told) => {
                 if (told) {
                     // A mark taken back from Orbit while the report was on its way ends with it
                     if (attempt > 0 && !outdated()) {
@@ -1357,7 +1362,7 @@ export class MCPConnector {
         const told = this.health.heldByCall(botId, server)
             ? undefined
             : this.health.ok(botId, server.id, credentials) || server.signInLostAt || server.noAnswerAt
-              ? reportToolState(orbit, botId, server.id, 'ok', new Date().toISOString())
+              ? reportToolState(orbit, botId, server.id, 'ok', new Date().toISOString(), undefined, { credential: server.credential })
               : undefined;
         const raw = read.tools;
         const { tools, titles } = this.toDefinitions(raw);

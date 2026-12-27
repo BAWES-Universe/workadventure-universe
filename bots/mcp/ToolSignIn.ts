@@ -112,6 +112,8 @@ export interface SeenServer {
     headers?: Record<string, string>;
     /** The header an API key is sent under (Orbit says which) */
     keyHeader?: string | null;
+    /** Orbit's name for that key or sign-in, said back with each report */
+    credential?: string | null;
     /** Set when the server is an App's connection (#2001) */
     connectionId?: string | null;
     readyMade?: boolean;
@@ -384,8 +386,8 @@ export async function reportToolState(
     state: ToolIssueState | 'ok',
     at: string,
     status?: number,
-    /** `onCall`: a real call was refused. `used`: a real call worked. */
-    call: { onCall?: boolean; used?: boolean } = {}
+    /** `onCall`: a real call was refused. `used`: a real call worked. `credential`: Orbit's name for the key or sign-in used. */
+    call: { onCall?: boolean; used?: boolean; credential?: string | null } = {}
 ): Promise<boolean> {
     try {
         await axios.put(
@@ -398,6 +400,7 @@ export async function reportToolState(
                 ...(status !== undefined && state === 'expired' ? { status } : {}),
                 ...(call.onCall && state === 'expired' ? { onCall: true } : {}),
                 ...(call.used && state === 'ok' ? { used: true } : {}),
+                ...(call.credential ? { credential: call.credential } : {}),
             },
             {
                 headers: { Authorization: `Bearer ${orbit.adminApiToken}`, 'Content-Type': 'application/json' },

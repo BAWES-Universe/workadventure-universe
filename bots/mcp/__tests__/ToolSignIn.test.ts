@@ -344,6 +344,12 @@ describe('reportToolState', () => {
         expect(http.put.mock.calls.at(-1)![1]).toEqual({ state: 'ok', at: '2026-11-05T10:00:00.000Z', ageMs: expect.any(Number) });
     });
 
+    it('says back which key or sign-in it was handed', async () => {
+        http.put.mockResolvedValue({ data: {} });
+        await reportToolState(orbit, 'b', 's', 'ok', '2026-11-05T10:00:00.000Z', undefined, { used: true, credential: 'abc' });
+        expect(http.put.mock.calls.at(-1)![1]).toEqual({ state: 'ok', at: '2026-11-05T10:00:00.000Z', ageMs: expect.any(Number), used: true, credential: 'abc' });
+    });
+
     it('does not throw when Orbit cannot be reached', async () => {
         http.put.mockRejectedValue(new Error('down'));
         expect(await reportToolState(orbit, 'b', 's', 'expired', '2026-11-05T10:00:00.000Z')).toBe(false);
