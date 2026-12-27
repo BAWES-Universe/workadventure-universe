@@ -339,6 +339,48 @@ describe('a long message', () => {
         expect(said(outcome).more).toBe(true);
     });
 
+    const shipment = (index: number) => ({ ...thing(`shp_${30000 + index}`, 'seen'), name: 'Shipment', detail: `Box ${index}.` });
+    const toldOf = (rows: ReturnType<typeof shipment>[]): Checkpoint => ({ lastCompleteAt: null, told: rows.map(({ source, ref, state }) => ({ source, ref, state, toldState: state, toldAt: '2026-12-06T08:00:00.000Z' })) });
+    const reading = (rows: ReturnType<typeof shipment>[]) => ({ shipments: rows.map((row) => ({ id: row.ref })) });
+
+    it('reaches a new thing listed after a hundred that were already told', async () => {
+        const rows = Array.from({ length: 101 }, (_one, index) => shipment(index));
+        const finish = tell('One more arrived.', rows);
+        const result = said((await ends(reading(rows), [finish, finish], { kind: 'watch', checkpoint: toldOf(rows.slice(0, 100)), history: spoken })).outcome);
+        expect(result.records?.raised).toEqual([thing('shp_30100', 'seen')]);
+        expect(result.message).toContain('Box 100.');
+        expect(result).not.toHaveProperty('more');
+    });
+
+    it('does not end a watch on a list longer than it looks at, when nothing it looked at is new', async () => {
+        const old = shipment(0);
+        const rows = [...Array.from({ length: 5000 }, () => old), shipment(1)];
+        const finish = tell('One more arrived.', rows);
+        const { outcome } = await ends(reading(rows), [finish, finish], { kind: 'watch', checkpoint: toldOf([old]), history: spoken });
+        expect(outcome).toEqual({ kind: 'result', result: { kind: 'cannot', reason: INCOMPLETE } });
+    });
+
+    it('reaches a new thing listed after more told ones than Orbit hands back', async () => {
+        const rows = Array.from({ length: 601 }, (_one, index) => shipment(index));
+        const finish = tell('One more arrived.', rows);
+        const result = said((await ends(reading(rows), [finish, finish], { kind: 'watch', checkpoint: toldOf(rows.slice(0, 600)), history: spoken })).outcome);
+        expect(result.records?.raised).toEqual([thing('shp_30600', 'seen')]);
+    });
+
+    it.each([
+        ['a new thing is listed as already told, past what one report keeps', 101, (rows: ReturnType<typeof shipment>[]) => ({ ...tell('One more arrived.', []), held: rows })],
+        ['the id of the new thing was not read', 100, (rows: ReturnType<typeof shipment>[]) => tell('One more arrived.', rows)],
+    ])('keeps a watch on when it could match nothing to say: %s', async (_name, readRows, finishing) => {
+        const rows = Array.from({ length: 101 }, (_one, index) => shipment(index));
+        const over = { kind: 'watch' as const, checkpoint: toldOf(rows.slice(0, 100)) };
+        const finish = finishing(rows);
+        const first = said((await ends(reading(rows.slice(0, readRows)), [finish, finish], over)).outcome);
+        expect(first.message).toBe('I could not match every item to its original reference.');
+        expect(first.more).toBe(true);
+        const next = (await ends(reading(rows.slice(0, readRows)), [finish, finish], { ...over, history: spoken })).outcome;
+        expect(next).toEqual({ kind: 'result', result: { kind: 'cannot', reason: INCOMPLETE } });
+    });
+
     it('says nothing is left over for a message that went out whole', async () => {
         const { outcome } = await ends(page, [tell('Your shipment arrived.', [fresh])]);
         expect(said(outcome)).not.toHaveProperty('more');
