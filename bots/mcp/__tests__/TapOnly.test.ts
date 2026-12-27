@@ -1,6 +1,6 @@
 /** What a spoken yes may never approve (TapOnly.ts, the rule of 27 Dec 2026): how each held action is told apart. */
 import { describe, expect, it } from 'vitest';
-import { computerTapKind, flaggedDestructive, jobWordsTap, ownTapKind, tapKind, type HeldCall } from '../TapOnly';
+import { computerTapKind, flaggedDestructive, jobWordsTap, ownTapKind, tapKind, type HeldCall, unwatchedTap } from '../TapOnly';
 
 const call = (name: string, args: Record<string, unknown> = {}, extra: Partial<HeldCall> = {}): HeldCall => ({ name, args, heading: 'deletesOrSends', ...extra });
 
@@ -133,5 +133,13 @@ describe('the Brick’s own actions and its computer', () => {
         expect(computerTapKind({ kind: 'control', loses: true })).toBe('confirm');
         expect(computerTapKind({ kind: 'newJob', title: 'Buy flowers' })).toBe('start');
         expect(computerTapKind({ kind: 'retry', id: 'j1', title: 'Delete old emails' })).toBe('start');
+    });
+});
+
+describe('a cancel in an unattended step', () => {
+    it('asks on a card, and a look-up about cancellations does not', () => {
+        const step = { args: {}, title: 'Shop', app: 'Shopify', destructive: false };
+        expect(unwatchedTap({ ...step, name: 'SHOPIFY_CANCEL_ORDER', heading: 'changes' })).toBe(true);
+        expect(unwatchedTap({ ...step, name: 'SHOPIFY_LIST_CANCELLED_ORDERS', heading: 'looksUp' })).toBe(false);
     });
 });

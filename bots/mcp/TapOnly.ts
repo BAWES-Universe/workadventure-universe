@@ -269,7 +269,8 @@ export function unwatchedTap(step: HeldCall): boolean {
     if (step.destructive) return true;
     if (step.heading === 'looksUp' && knownLookUp(step.name, step.args, step.title)) return false;
     const kind = tapKind(step);
-    return kind === 'pay' || kind === 'delete';
+    // A cancel ends something for good (an order, a booking, a subscription) though no word of it says delete
+    return kind === 'pay' || kind === 'delete' || (step.heading !== 'looksUp' && /cancel/i.test(step.name));
 }
 
 /** The same for one of the Brick's own actions (OwnActionCard), from what its card holds. */
