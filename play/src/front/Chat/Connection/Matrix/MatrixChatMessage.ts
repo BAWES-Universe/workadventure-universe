@@ -29,6 +29,7 @@ import {
 } from "../../Bricks/Brick";
 import { readKeyNote } from "../../Bricks/Apps/KeyNote";
 import { readBrickReports, type BrickReport } from "../../Bricks/BrickReport";
+import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
@@ -239,6 +240,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
     keyNoteId: string | undefined;
+    brickWork: BrickWorkNote | undefined;
     /** A Brick's suggestion of a Brick for a job that keeps coming back (#1996). */
     brickOffer: BrickOffer | undefined;
     /** A Brick's offer to connect an App (#2001): "Connect your calendar?". */
@@ -293,6 +295,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
         this.keyNoteId = cards.keyNoteId;
+        this.brickWork = cards.brickWork;
         this.brickOffer = cards.brickOffer;
         this.appOffer = cards.appOffer;
         this.newJobOffer = cards.newJobOffer;
@@ -634,6 +637,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
             keyNoteId: readKeyNote(sender, content),
+            brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
             newJobOffer: readNewJobOffer(sender, content),
@@ -684,6 +688,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickMade: this.brickMade,
             brickReports: this.brickReports,
             keyNoteId: this.keyNoteId,
+            brickWork: this.brickWork,
             brickOffer: this.brickOffer,
             appOffer: this.appOffer,
             newJobOffer: this.newJobOffer,
