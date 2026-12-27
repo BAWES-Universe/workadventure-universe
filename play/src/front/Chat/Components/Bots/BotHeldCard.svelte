@@ -51,6 +51,8 @@
     let failed = false;
     let askedAt: string | undefined = undefined;
     let askedEarlier = false;
+    // On their own AI account it waits for their word, so no time is promised
+    let ownAccount = false;
     // An ask still open from before (another device, a reload): said, not asked again. One answered while they are still out can
     // be asked again, so it is read again when they come back to the window
     function readAsked() {
@@ -59,6 +61,8 @@
         botApiService
             .getMyUsage()
             .then((usage) => {
+                const own = (usage as { goals?: { ownKeyBricks?: { id?: unknown }[] } } | null)?.goals?.ownKeyBricks;
+                ownAccount = own?.some((brick) => brick.id === held.botId) === true;
                 const chat = (usage as { chat?: { asked?: unknown; canAskForMore?: unknown } } | null)?.chat;
                 if (chat?.asked === true) askedEarlier = true;
                 else if (chat?.asked === false && chat.canAskForMore === true) {
@@ -114,7 +118,7 @@
             <p class="line" dir="auto">
                 {text.cardWaiting({ why: why(held.figures, text) })}
                 {#if held.status}<bdi>{sentence(held.status)}</bdi>{/if}
-                {text.cardNext({ when: replyLimitTime(held.resumesAt, $locale) })}
+                {#if !ownAccount}{text.cardNext({ when: replyLimitTime(held.resumesAt, $locale) })}{/if}
             </p>
             {#if canAsk}
                 <UsedUpButtons

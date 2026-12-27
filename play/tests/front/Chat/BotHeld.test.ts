@@ -136,6 +136,13 @@ describe("the card for a check that waits for usage", () => {
         expect(byId("usedUpAsk")?.textContent).not.toContain("asked");
     });
 
+    it("promises no time for a Brick on the person's own account", async () => {
+        api.getMyUsage.mockResolvedValue({ goals: { ownKeyBricks: [{ id: "b1", name: "Email Brick" }] } });
+        show();
+        await vi.waitFor(() => expect(target.textContent).not.toContain("cardNext"));
+        expect(target.textContent).toContain("cardWaiting");
+    });
+
     it("offers your own AI account as the second way", () => {
         show();
         expect(byId("botHeldKey")?.textContent).toContain("ownAccount");
