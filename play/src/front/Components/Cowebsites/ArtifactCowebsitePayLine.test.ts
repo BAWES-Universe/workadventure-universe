@@ -515,11 +515,12 @@ describe("the line under a paying page in the artifact window (the approved mock
         await say(window, "https://other.example");
         expect(find("artifactLeft")).toBeNull();
 
-        await say(frame.contentWindow, "https://other.example");
+        // Whatever the address carried beside the site itself is left behind
+        await say(frame.contentWindow, "https://name:secret@other.example/path?typed=words#more");
         expect(find("artifactFrame")).toBeNull();
         expect(find("artifactLeftSite")?.textContent?.trim()).toBe("other.example");
         expect(find("artifactLeftOpen")?.getAttribute("href")).toBe("https://other.example/");
-        expect(find("artifactLeftOpen")?.textContent?.trim()).toBe("Open other.example");
+        expect(find("artifactLeftOpen")?.textContent?.trim()).toBe("Open other.example's homepage");
         expect(find("artifactLeftOpen")?.getAttribute("rel")).toBe("noopener noreferrer");
 
         const before = openings();

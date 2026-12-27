@@ -589,7 +589,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Die hoort niet bij de pagina van {owner}. Typ daar geen wachtwoord als je die website niet kent.",
         leftNotPart: "Die hoort niet bij deze pagina. Typ daar geen wachtwoord als je die website niet kent.",
         leftBack: "Terug naar de pagina",
-        leftOpen: "{site} openen",
+        leftOpen: "Startpagina van {site} openen",
         payChecking: "Je betaling wordt gecontroleerd…",
         payCheckingSub: "We vragen het rechtstreeks aan de betaaldienst.",
         payTakingLonger: "Dit duurt langer dan normaal…",

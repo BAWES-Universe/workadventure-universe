@@ -820,7 +820,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         leftNotPartOf: "{owner}님의 페이지에 속한 사이트가 아닙니다. 모르는 사이트라면 비밀번호를 입력하지 마세요.",
         leftNotPart: "이 페이지에 속한 사이트가 아닙니다. 모르는 사이트라면 비밀번호를 입력하지 마세요.",
         leftBack: "페이지로 돌아가기",
-        leftOpen: "{site} 열기",
+        leftOpen: "{site} 홈페이지 열기",
         payChecking: "결제를 확인하는 중…",
         payCheckingSub: "결제 서비스에 직접 문의하고 있습니다.",
         payTakingLonger: "평소보다 오래 걸리고 있습니다…",
