@@ -670,6 +670,8 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                     title: argString(args.title) || null,
                     baseVersion: argVersion(args.baseVersion),
                     ...(dropMedia ? { dropMedia } : {}),
+                    // Orbit judges this again as it writes, so sharing that changes in between is refused
+                    ...(context.onlyTheirOwn ? { onlyTheirOwn: true as const } : {}),
                 }, context.saveTimeoutMs, media.uploads);
                 // Another bot's artifact is never written into: Orbit answers with a copy of this bot's own, with a new id (Orbit #800)
                 // Ids are compared without regard to case: a link pasted with a capital letter in it is the same artifact

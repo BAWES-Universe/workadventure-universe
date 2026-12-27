@@ -479,6 +479,8 @@ describe('after a look at the computer', () => {
                 chat: { kind: 'dm', ref: '!dm' },
                 onlyTheirOwn: true,
             } as never);
+            // What lands is judged by Orbit too, as it writes
+            for (const call of orbit.changeArtifact.mock.calls) expect(call[2]).toMatchObject({ onlyTheirOwn: true });
             return orbit.changeArtifact.mock.calls.length;
         };
         expect(await change({ openScope: 'me' })).toBe(1);
