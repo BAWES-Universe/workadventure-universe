@@ -6,7 +6,13 @@
     import { artifactBadge } from "../../../../Artifacts/artifactBadge";
     import ChatCardButton from "../../../../Artifacts/ChatCardButton.svelte";
     import { bytesMatchKind, formatFileSize } from "../../../../FileViewer/fileKinds";
-    import { PAGE_AUTO_BYTES, PAGE_SANDBOX, pageFrameDocument, titleOfPage } from "../../../../FileViewer/htmlPage";
+    import {
+        PAGE_AUTO_BYTES,
+        PAGE_SANDBOX,
+        PAGE_USED,
+        pageFrameDocument,
+        titleOfPage,
+    } from "../../../../FileViewer/htmlPage";
     import { MB, fileLimits } from "../../../../FileViewer/FileLimits";
     import {
         openChatFileInNewTab,
@@ -16,10 +22,18 @@
     import { keepTyping } from "../../../../FileViewer/keepTyping";
     import { isOurFile } from "../../../../FileViewer/ownFiles";
     import { holdPage, isPageHeld, releasePage, runningPage, settlePage } from "../../../../FileViewer/pageRuns";
-    import { onPageSlotFree, takePageSlot } from "../../../../FileViewer/pageSlots";
+    import {
+        closePage,
+        onPageSlotFree,
+        pagesLimited,
+        pageToAskAbout,
+        takePageSlot,
+        type PageSlot,
+    } from "../../../../FileViewer/pageSlots";
     import { decodeText } from "../../../../FileViewer/textFiles";
     import { senderBlocked } from "../../../Services/ChatBlockSync";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
+    import ClosePageDialog from "./ClosePageDialog.svelte";
     import ViewableFileCard from "./ViewableFileCard.svelte";
     import { IconCode, IconDownload, IconFileTypeHtml, IconMaximize, IconPlayerStop } from "@wa-icons";
 
@@ -27,7 +41,8 @@
      * A web page file in the chat. A small one runs by itself, in the same locked box as the window's (htmlPage.ts). A
      * big one says its size and waits for a tap. So does one that was stopped or that the game did not close normally
      * around (pageRuns.ts), one whose sender you blocked, one whose nearby file is not on our uploader, and one over a
-     * phone's limit (pageSlots.ts). A page well out of view is let go, and starts again when it is back.
+     * phone's limit (pageSlots.ts). A page well out of view is let go, and starts again when it is back; on a phone or
+     * tablet, one the person has used stays, and is closed for another only if they say so.
      *
      * A Brick's page, in any chat, is shown like an artifact instead: a small card that opens it in the window,
      * running. Nothing of a Brick's runs or asks an outside site for anything before that tap.
@@ -70,8 +85,14 @@
     /** The page is in its frame: it is not read again, whatever changes. */
     let running = false;
     let done: (() => void) | undefined;
-    /** What a Brick's page calls itself. */
+    /** What the page calls itself. */
     let pageTitle: string | undefined;
+
+    let frame: HTMLIFrameElement | undefined;
+    /** When the person last did something in the running page. */
+    let usedAt: number | undefined;
+    /** The page they are asked about closing, to run this one. */
+    let asking: PageSlot | undefined;
 
     // Before `held`: a block sets `pause`, and what reads it has to run after.
     $: onBlock($blocked);
@@ -93,8 +114,10 @@
 
     const keyOf = () => sender?.messageId ?? `${name}|${size}`;
 
-    const slot = {
+    const slot: PageSlot = {
         inView: () => inView,
+        usedAt: () => usedAt,
+        name: () => pageTitle ?? name,
         evict: () => {
             tapped = false;
             unload();
@@ -114,6 +137,7 @@
         wasBlocked = isBlocked;
         if (isBlocked) {
             pause = "blocked";
+            asking = undefined;
             tapped = false;
             unload();
         } else if (pause === "blocked") {
@@ -215,13 +239,20 @@
                     return;
                 }
             }
-            const page = pageFrameDocument(decodeText(new Uint8Array(bytes), bytes.byteLength).text);
+            const { text } = decodeText(new Uint8Array(bytes), bytes.byteLength);
+            const page = pageFrameDocument(text);
+            pageTitle = titleOfPage(text);
             release = takePageSlot(slot, tapped);
             if (!release) {
                 // eslint-disable-next-line require-atomic-updates
                 pause = "crowded";
                 // eslint-disable-next-line require-atomic-updates
                 reading = undefined;
+                // A tap on Run finds no place only when every page running has been used.
+                if (tapped) {
+                    asking = pageToAskAbout();
+                    tapped = false;
+                }
                 return;
             }
             // Noted before the frame draws, so a page that freezes the game is known at the next start.
@@ -255,12 +286,26 @@
         if (url) read(url, true).catch((error) => console.error(error));
     }
 
+    function closeAndRun(): void {
+        if (asking) closePage(asking);
+        asking = undefined;
+        pause = undefined;
+        tapped = true;
+        reading = undefined;
+        if (url) read(url, true).catch((error) => console.error(error));
+    }
+
+    function onPageMessage(event: MessageEvent): void {
+        if (event.data === PAGE_USED && frame && event.source === frame.contentWindow) usedAt = Date.now();
+    }
+
     /** The frame goes, and with it everything the page was doing. */
     function unload(): void {
         abort?.abort();
         done?.();
         done = undefined;
         srcdoc = undefined;
+        usedAt = undefined;
         running = false;
         reading = undefined;
         release?.();
@@ -295,6 +340,8 @@
                 }
             } else if (near)
                 leaving = setTimeout(() => {
+                    // On a phone, closing a page the person used is theirs to say.
+                    if (usedAt !== undefined && pagesLimited()) return;
                     near = false;
                     unload();
                 }, LINGER_MS);
@@ -341,6 +388,12 @@
     });
 </script>
 
+<svelte:window on:message={onPageMessage} />
+
+{#if asking}
+    <ClosePageDialog name={asking.name()} on:keep={() => (asking = undefined)} on:run={closeAndRun} />
+{/if}
+
 {#if plain && url}
     <ViewableFileCard {url} {name} />
 {:else if brickPage}
@@ -361,6 +414,7 @@
         <div class="preview" class:running={srcdoc !== undefined}>
             {#if srcdoc}
                 <iframe
+                    bind:this={frame}
                     title={name}
                     {srcdoc}
                     sandbox={PAGE_SANDBOX}
@@ -389,6 +443,8 @@
                 </button>
                 {#if busy}
                     <p>{$LL.chat.loader()}</p>
+                {:else if pause === "crowded"}
+                    <p data-testid="pageCardCrowded">{$LL.chat.fileViewer.pagesFull()}</p>
                 {:else if !held}
                     <p>{notHere ? $LL.chat.fileViewer.notDownloaded() : $LL.chat.fileViewer.largeFile()}</p>
                 {/if}

@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keepTyping } from "../../../src/front/FileViewer/keepTyping";
 import { isPageHeld, releasePage, settlePage } from "../../../src/front/FileViewer/pageRuns";
-import { onPageSlotFree, takePageSlot, type PageSlot } from "../../../src/front/FileViewer/pageSlots";
+import {
+    closePage,
+    onPageSlotFree,
+    pageToAskAbout,
+    takePageSlot,
+    type PageSlot,
+} from "../../../src/front/FileViewer/pageSlots";
 
 describe("a game that froze and was started again at once", () => {
     beforeEach(() => {
@@ -95,7 +101,12 @@ describe("the places for running pages on a touch screen", () => {
         vi.stubGlobal("matchMedia", () => ({ matches: true }));
         const releases = new Map<PageSlot, () => void>();
         const page = (inView: boolean): PageSlot => {
-            const slot: PageSlot = { inView: () => inView, evict: () => releases.get(slot)?.() };
+            const slot: PageSlot = {
+                inView: () => inView,
+                usedAt: () => undefined,
+                name: () => "page",
+                evict: () => releases.get(slot)?.(),
+            };
             return slot;
         };
         const take = (slot: PageSlot) => {
@@ -120,5 +131,79 @@ describe("the places for running pages on a touch screen", () => {
         expect(freed).toHaveBeenCalledTimes(1);
         releases.get(second)?.();
         stop();
+    });
+
+    /** A page on screen or not, used at a time or never, that says when it was closed. */
+    function running(inView: boolean, used?: number) {
+        let release: (() => void) | undefined;
+        const page = {
+            usedAt: used,
+            closed: vi.fn(),
+            slot: undefined as unknown as PageSlot,
+            run: (tapped: boolean) => (release = takePageSlot(page.slot, tapped)) !== undefined,
+            stop: () => release?.(),
+        };
+        page.slot = {
+            inView: () => inView,
+            usedAt: () => page.usedAt,
+            name: () => "page",
+            evict: () => {
+                page.closed();
+                release?.();
+            },
+        };
+        return page;
+    }
+
+    it("closes a page never touched for a tapped third, never one that was used", () => {
+        vi.stubGlobal("matchMedia", () => ({ matches: true }));
+        const used = running(false, 5);
+        const untouched = running(true);
+        const third = running(true);
+        used.run(false);
+        untouched.run(false);
+
+        // By itself it takes no place: the one out of view was used
+        expect(third.run(false)).toBe(false);
+        expect(pageToAskAbout()).toBeUndefined();
+        expect(third.run(true)).toBe(true);
+        expect(untouched.closed).toHaveBeenCalledTimes(1);
+        expect(used.closed).not.toHaveBeenCalled();
+        used.stop();
+        third.stop();
+    });
+
+    it("asks when both were used, about the one used longest ago", () => {
+        vi.stubGlobal("matchMedia", () => ({ matches: true }));
+        const later = running(false, 20);
+        const earlier = running(false, 10);
+        const third = running(true);
+        later.run(false);
+        earlier.run(false);
+
+        expect(third.run(true)).toBe(false);
+        expect(later.closed).not.toHaveBeenCalled();
+        expect(earlier.closed).not.toHaveBeenCalled();
+        expect(pageToAskAbout()).toBe(earlier.slot);
+
+        closePage(earlier.slot);
+        expect(earlier.closed).toHaveBeenCalledTimes(1);
+        expect(third.run(true)).toBe(true);
+        // One that stopped while the question was up is left alone
+        closePage(earlier.slot);
+        expect(earlier.closed).toHaveBeenCalledTimes(1);
+        later.stop();
+        third.stop();
+    });
+
+    it("never asks on a computer", () => {
+        vi.stubGlobal("matchMedia", () => ({ matches: false }));
+        const pages = [running(true, 1), running(true, 2), running(true)];
+        for (const page of pages) expect(page.run(false)).toBe(true);
+        expect(pageToAskAbout()).toBeUndefined();
+        for (const page of pages) {
+            expect(page.closed).not.toHaveBeenCalled();
+            page.stop();
+        }
     });
 });
