@@ -243,3 +243,8 @@ export { default as IconCalendarRepeat } from "~icons/tabler/calendar-repeat";
 export { default as IconRadar } from "~icons/tabler/radar";
 export { default as IconPencilOff } from "~icons/tabler/pencil-off";
 export { default as IconFileOff } from "~icons/tabler/file-off";
+export { default as IconApple } from "~icons/tabler/apple";
+export { default as IconBallFootball } from "~icons/tabler/ball-football";
+export { default as IconBulb } from "~icons/tabler/bulb";
+export { default as IconCat } from "~icons/tabler/cat";
+export { default as IconPlane } from "~icons/tabler/plane";
