@@ -2,9 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { readable } from "svelte/store";
 
-const open = vi.hoisted(() => ({ usage: vi.fn(), mind: vi.fn() }));
+const open = vi.hoisted(() => ({ page: vi.fn(), mind: vi.fn(), usage: vi.fn() }));
 vi.mock("../../../src/front/Chat/Bricks/OpenUsage", () => ({ openUsagePage: open.usage }));
-vi.mock("../../../src/front/Chat/Bricks/Templates/OpenBrick", () => ({ openBrickMind: open.mind }));
+const api = vi.hoisted(() => ({ getMyUsage: vi.fn(), askForMoreUsage: vi.fn() }));
+vi.mock("../../../src/front/Chat/Bricks/Templates/OpenBrick", () => ({
+    openBrickMind: open.mind,
+    openBrickPage: open.page,
+}));
+vi.mock("../../../src/front/external-modules/bots/services/BotApiService", () => ({ botApiService: api }));
 vi.mock("../../../src/i18n/i18n-svelte", () => {
     // Each words key says its own name and figures, so what the card asks for is what is read here
     const words = (path: string): unknown =>
@@ -43,6 +48,8 @@ describe("the card for a check that waits for usage", () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        api.getMyUsage.mockResolvedValue({ chat: { asked: false } });
+        api.askForMoreUsage.mockResolvedValue({ asked: true, askedAt: new Date().toISOString() });
         // Only the game's own Matrix server holds Bricks
         vi.stubGlobal("window", Object.assign(window, { env: { MATRIX_DOMAIN: "matrix.example" } }));
         target = document.createElement("div");
@@ -75,18 +82,50 @@ describe("the card for a check that waits for usage", () => {
         expect(readBotHeld(SENDER, content({ share: undefined }), "B")?.figures).toBeUndefined();
     });
 
-    it("says what waits, why and what chat still has, with the task only when asked", async () => {
+    it("names the task, says why it waits and when it goes on", () => {
+        show({ status: "Found two of three hotels" });
+        expect(byId("botHeldTask")?.textContent).toContain("Check my inbox");
+        const said = target.textContent?.replace(/\s+/g, " ");
+        expect(said).toContain("cardWaiting");
+        expect(said).toContain("cardWhyShare");
+        expect(said).toContain("Found two of three hotels. ");
+        expect(said?.indexOf("Found two")).toBeLessThan(said?.indexOf("cardNext") ?? 0);
+    });
+
+    it("opens the task's Brick from its name", () => {
         show();
-        expect(target.textContent).toContain('cardTitle{"brick":"Email Brick"}');
-        expect(target.textContent).toContain('cardWhyShare{"used":18,"share":18}');
-        expect(byId("botHeldChat")?.textContent).toContain('cardChat{"count":26}');
-        expect(target.textContent).toContain("cardNext");
-        // The start of the task shows at once, held to two lines; "See the task" shows all of it
-        expect(byId("botHeldTask")?.textContent).toBe("“Check my inbox”");
-        expect(byId("botHeldTask")?.classList.contains("short")).toBe(true);
-        byId("botHeldSee")?.click();
+        byId("botHeldTask")?.click();
+        expect(open.page).toHaveBeenCalledWith("b1", { backToChat: true });
+    });
+
+    it("asks for more AI replies once, and then says when you asked", async () => {
+        show();
         await tick();
-        expect(byId("botHeldTask")?.classList.contains("short")).toBe(false);
+        byId("usedUpAsk")?.click();
+        await vi.waitFor(() => expect(byId("usedUpAsk")?.textContent).toContain("askedToday"));
+        expect(api.askForMoreUsage).toHaveBeenCalledWith("replies");
+        expect(byId("usedUpAsk")?.hasAttribute("disabled")).toBe(true);
+    });
+
+    it("says an ask that is already open, and can try again after one that failed", async () => {
+        api.getMyUsage.mockResolvedValue({ chat: { asked: true } });
+        show();
+        await vi.waitFor(() => expect(byId("usedUpAsk")?.hasAttribute("disabled")).toBe(true));
+        card?.$destroy();
+        target.textContent = "";
+        api.getMyUsage.mockResolvedValue({ chat: { asked: false } });
+        api.askForMoreUsage.mockRejectedValueOnce(new Error("down"));
+        show();
+        byId("usedUpAsk")?.click();
+        await vi.waitFor(() => expect(target.textContent).toContain("askFailed"));
+        expect(byId("usedUpAsk")?.hasAttribute("disabled")).toBe(false);
+    });
+
+    it("offers your own AI account as the second way", () => {
+        show();
+        expect(byId("botHeldKey")?.textContent).toContain("ownAccount");
+        byId("botHeldKey")?.click();
+        expect(open.mind).toHaveBeenCalledWith("b1", "pick-model");
     });
 
     it("says it looks once a day until the month ends when Universe AI's monthly total is reached", () => {
@@ -110,43 +149,27 @@ describe("the card for a check that waits for usage", () => {
         expect(target.textContent).not.toContain("cardNext");
     });
 
-    it("lists the tasks that began to wait together in one card", () => {
+    it("lists the tasks that began to wait together, with no one task's status", () => {
         show({ more: ["Watch the flight", 7] });
-        expect(target.textContent).toContain('cardTitleMany{"brick":"Email Brick"}');
-        expect([...target.querySelectorAll('[data-testid="botHeldTask"]')].map((one) => one.textContent)).toEqual([
-            "“Check my inbox”",
-            "“Watch the flight”",
-        ]);
-        expect(byId("botHeldSee")?.textContent).toContain("seeTasks");
+        expect(
+            [...target.querySelectorAll('[data-testid="botHeldTask"]')].map((one) => one.textContent?.trim())
+        ).toEqual(["Check my inbox", "Watch the flight"]);
     });
 
-    it("says the runs a day are used up with their count", () => {
+    it("offers no ask when it is the runs a day that are used up", () => {
         show({ reason: "day_full", used: 24, share: 24 });
-        expect(target.textContent).toContain('cardWhyDaily{"used":24,"max":24}');
+        expect(target.textContent).toContain("cardWhyDaily");
+        expect(byId("usedUpAsk")).toBeNull();
+        expect(byId("botHeldKey")).not.toBeNull();
     });
 
-    it("opens the Brick's AI and the Usage page from its buttons", () => {
-        show();
-        byId("botHeldKey")?.click();
-        expect(open.mind).toHaveBeenCalledWith("b1", "pick-model");
-        byId("botHeldUsage")?.click();
-        expect(open.usage).toHaveBeenCalled();
-    });
-
-    it("promises no chat when the replies are used up", () => {
-        show({ reason: "window_full", chatLeft: 0 });
-        expect(target.textContent).toContain("cardWhyUsed");
-        expect(byId("botHeldChat")).toBeNull();
-    });
-
-    it("says only what was so once its time has passed, with no figures and no ways out", () => {
+    it("says only what was so once its time has passed, with no ways out", () => {
         show({ resumesAt: new Date(Date.now() - 1000).toISOString() });
         expect(target.textContent).toContain('waited{"brick":"Email Brick"}');
         expect(target.textContent).not.toContain("cardWhyShare");
-        expect(byId("botHeldTask")).toBeNull();
-        expect(byId("botHeldChat")).toBeNull();
+        expect(byId("usedUpAsk")).toBeNull();
         expect(byId("botHeldKey")).toBeNull();
-        expect(byId("botHeldSee")).not.toBeNull();
+        expect(byId("botHeldTask")).not.toBeNull();
     });
 
     it("turns over by itself when its time comes while the chat is open", async () => {
@@ -167,6 +190,6 @@ describe("the card for a check that waits for usage", () => {
         if (!held) throw new Error("not read");
         card = new BotHeldCard({ target, props: { held, deleted: readable(true) } });
         expect(byId("botHeldDeleted")).not.toBeNull();
-        expect(byId("botHeldSee")).toBeNull();
+        expect(byId("botHeldTask")).toBeNull();
     });
 });

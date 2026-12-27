@@ -116,6 +116,8 @@ export interface HeldNotice {
     waitId: string;
     /** The figures the card shows; an Orbit from before sends none. */
     facts?: HeldFacts;
+    /** A goal's own line on how far it got, as its Brick wrote it. */
+    status?: string;
     /** The person has no Universe AI usage at all: there is no time it carries on, so none is said. */
     noUsage?: true;
     /** The time the last notice named has passed and it still waits: said once more (`message`), then only the card changes (`card`). */
@@ -154,6 +156,7 @@ function monthEndDay(iso: string, arabic: boolean): string {
 }
 /** The task's own words ride along for "See the task", up to this many characters. */
 const HELD_WORDS_MAX = 4000;
+const HELD_STATUS_MAX = 300;
 
 /** The card of one wait, or of several that began together: the latest time of them, and each one's own words. */
 export function heldFieldOf(notices: HeldNotice | HeldNotice[]): Record<string, unknown> {
@@ -168,6 +171,8 @@ export function heldFieldOf(notices: HeldNotice | HeldNotice[]): Record<string, 
         resumesAt: latestOf(all),
         words: clean(first),
         ...(all.length > 1 ? { more: all.slice(1).map(clean) } : {}),
+        // How far one goal got is said of that goal only, so a card of several has none
+        ...(all.length === 1 && first.status ? { status: hideSecrets(first.status.trim()).slice(0, HELD_STATUS_MAX) } : {}),
         ...figures,
     };
 }
@@ -315,6 +320,7 @@ export function heldNoticeOf(raw: unknown): HeldNotice | null {
         ...(heldFactsOf(one.facts) ? { facts: heldFactsOf(one.facts) } : {}),
         ...(one.noUsage === true ? { noUsage: true as const } : {}),
         ...(one.slow === true ? { slow: true as const } : {}),
+        ...(text(one.status) ? { status: one.status } : {}),
         ...(one.again === 'message' ? { again: 'message' as const } : {}),
         ...(one.again === 'card' && text(one.eventId) ? { again: 'card' as const, eventId: one.eventId } : {}),
         ...(text(one.delivery) ? { delivery: one.delivery } : {}),

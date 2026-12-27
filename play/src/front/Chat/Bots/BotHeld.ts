@@ -31,6 +31,8 @@ export interface BotHeld {
     words: string;
     /** The words of the others that began to wait with it, in one card */
     more?: string[];
+    /** How far the goal got, as its Brick wrote it */
+    status?: string;
     /** Left out when the figures could not be read: the card then says only that it waits */
     figures?: HeldFigures;
     /** It looks once a day until `resumesAt`, rather than waiting */
@@ -40,6 +42,7 @@ export interface BotHeld {
 const KINDS: HeldKind[] = ["reminder", "schedule", "watch", "goal"];
 const NAME_MAX = 120;
 const WORDS_MAX = 4000;
+const STATUS_MAX = 300;
 /** A card lists at most this many tasks: a bound for what a message may hold, not a product limit. */
 const MORE_MAX = 50;
 
@@ -67,7 +70,10 @@ export function readBotHeld(
     }
     const value = content[BOT_HELD_KEY];
     if (!botId || content.msgtype !== "m.text" || !value || typeof value !== "object") return undefined;
-    const { v, kind, resumesAt, words, more, reason, used, share, held, chatLeft } = value as Record<string, unknown>;
+    const { v, kind, resumesAt, words, more, status, reason, used, share, held, chatLeft } = value as Record<
+        string,
+        unknown
+    >;
     if (v !== 1 || !KINDS.includes(kind as HeldKind)) return undefined;
     if (typeof resumesAt !== "string" || Number.isNaN(Date.parse(resumesAt)) || typeof words !== "string")
         return undefined;
@@ -85,6 +91,7 @@ export function readBotHeld(
         kind: kind as HeldKind,
         resumesAt,
         words: words.slice(0, WORDS_MAX),
+        ...(typeof status === "string" && status.trim() ? { status: status.trim().slice(0, STATUS_MAX) } : {}),
         ...(Array.isArray(more) && more.length > 0
             ? {
                   more: more
