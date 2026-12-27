@@ -27,7 +27,8 @@
         | { kind: "person"; person: BrickPerson }
         | { kind: "remove"; person: BrickPerson }
         | { kind: "universe"; universeId: string; name: string }
-        | { kind: "leave" };
+        | { kind: "leave" }
+        | { kind: "myKey"; keyId: string | null };
 
     let view: BrickPeople | undefined;
     let failed = false;
@@ -192,7 +193,7 @@
                         keyLent={view.keyLent}
                         {busy}
                         canAddKey={canOpenOrbit()}
-                        onPick={(keyId) => change(() => botApiService.setMyBrickKey(brickId, keyId))}
+                        onPick={(keyId) => open({ kind: "myKey", keyId })}
                         onAddKey={() => openOrbitPage("/admin/you/ai-keys")}
                     />
                 {/if}
@@ -266,6 +267,26 @@
                         onNo={() => open(undefined)}
                     >
                         <p>{t.stopLine()}</p>
+                    </ConfirmCard>
+                {:else if ask?.kind === "myKey" && view.myKey}
+                    {@const keyId = ask.keyId}
+                    {@const key = view.myKey.options.find((option) => option.id === keyId)}
+                    <!-- Whose key pays changes only on a yes, as when it is asked for by talking -->
+                    <ConfirmCard
+                        eyebrow={brickName}
+                        title={keyId === null
+                            ? t.stopKeyAsk({ brick: brickName })
+                            : t.useKeyAsk({ name: key?.name ?? "", brick: brickName })}
+                        yes={keyId === null ? t.stopKeyYes() : t.useKeyYes()}
+                        no={keyId === null ? t.keep() : t.notNow()}
+                        {busy}
+                        testId="brickMyKeyAsk"
+                        onYes={() => change(() => botApiService.setMyBrickKey(brickId, keyId))}
+                        onNo={() => open(undefined)}
+                    >
+                        {#if keyId !== null}
+                            <p>{t.yourKeyLine({ brick: brickName })}</p>
+                        {/if}
                     </ConfirmCard>
                 {:else if ask?.kind === "leave"}
                     {#if holder && !keeper && others.length === 0}

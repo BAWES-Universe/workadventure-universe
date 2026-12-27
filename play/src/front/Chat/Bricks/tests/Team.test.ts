@@ -103,6 +103,8 @@ describe("a Brick a team shares: its people", () => {
     });
 
     beforeEach(() => {
+        // One test reads the page in Arabic
+        setLocale("en-US");
         vi.clearAllMocks();
         api.reload.mockResolvedValue(undefined);
         api.getBrickCandidates.mockResolvedValue({
@@ -235,12 +237,42 @@ describe("a Brick a team shares: its people", () => {
         rows()[0].click();
         await settle();
         expect(api.setMyBrickKey).not.toHaveBeenCalled();
+        // A tap asks first; Not now sends nothing and leaves the choice as it was
+        rows()[1].click();
+        await settle();
+        expect(target.textContent).toContain("Use your key My DeepSeek with");
+        await click("brickMyKeyAskNo");
+        expect(api.setMyBrickKey).not.toHaveBeenCalled();
+        expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false"]);
         api.setMyBrickKey.mockResolvedValue(mine("k-deep"));
         rows()[1].click();
         await settle();
+        expect(api.setMyBrickKey).not.toHaveBeenCalled();
+        await click("brickMyKeyAskYes");
+        expect(api.setMyBrickKey).toHaveBeenCalledTimes(1);
         expect(api.setMyBrickKey).toHaveBeenCalledWith(BRICK, "k-deep");
         expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["false", "true"]);
         expect(byId("brickMyKeyAdd")).toBeUndefined();
+        // Going back to As usual asks too
+        api.setMyBrickKey.mockResolvedValue(mine(null));
+        rows()[0].click();
+        await settle();
+        expect(target.textContent).toContain("Stop using your own key with");
+        await click("brickMyKeyAskYes");
+        expect(api.setMyBrickKey).toHaveBeenLastCalledWith(BRICK, null);
+        expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    });
+
+    it("asks in Arabic before a key is used", async () => {
+        loadLocale("ar-SA");
+        setLocale("ar-SA");
+        const people = [person("Sara", { holder: true, part: "runs" }), person("Omar", { you: true })];
+        const keys = [{ id: "k-deep", name: "My DeepSeek" }];
+        await open(view("uses", people, { myKey: { chosen: null, gone: false, options: keys } }));
+        all("brickMyKeyRow")[1].click();
+        await settle();
+        expect(target.textContent).toContain("هل تستخدم مفتاحك My DeepSeek مع");
+        expect(byId("brickMyKeyAskYes")?.textContent).toContain("نعم، استخدمه");
     });
 
     it.each(["unknown_key", "fixed_provider"])(
@@ -255,6 +287,7 @@ describe("a Brick a team shares: its people", () => {
             api.setMyBrickKey.mockRejectedValue(Object.assign(new Error("refused"), { code }));
             all("brickMyKeyRow")[1].click();
             await settle();
+            await click("brickMyKeyAskYes");
             expect(target.textContent).toContain("This changed since you looked");
             expect(all("brickMyKeyRow")).toHaveLength(1);
             expect(all("brickMyKeyRow")[0].getAttribute("aria-checked")).toBe("true");
