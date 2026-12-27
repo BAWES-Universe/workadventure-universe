@@ -115,15 +115,33 @@ async function requireBotManager(
  * improvement runs). No person's session is enough: the caller must also present BOT_SERVICE_TOKEN.
  */
 function requireServiceOperator(req: BotAPIRequest, res: Response, next: NextFunction): void {
-    const expected = process.env.BOT_SERVICE_TOKEN;
-    const presented = req.headers['x-bot-service-token'];
-    const a = Buffer.from(typeof presented === 'string' ? presented : '');
-    const b = Buffer.from(expected || '');
-    if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
+    if (!presentsToken(req, process.env.BOT_SERVICE_TOKEN)) {
         res.status(403).json({ error: 'Operator access only' });
         return;
     }
     next();
+}
+
+/**
+ * The test and movement tools also take BOT_TEST_TOKEN, which opens nothing else here or in another service: it is
+ * the one to give an AI assistant or a script. A value under 32 characters is too easy to guess and is ignored.
+ */
+function requireTestOperator(req: BotAPIRequest, res: Response, next: NextFunction): void {
+    const testToken = process.env.BOT_TEST_TOKEN ?? '';
+    const usable = testToken.length >= 32 ? testToken : undefined;
+    if (!presentsToken(req, usable) && !presentsToken(req, process.env.BOT_SERVICE_TOKEN)) {
+        res.status(403).json({ error: 'Operator access only' });
+        return;
+    }
+    next();
+}
+
+/** True when the request carries this token; never for a token that is not set */
+function presentsToken(req: BotAPIRequest, expected: string | undefined): boolean {
+    const presented = req.headers['x-bot-service-token'];
+    const a = Buffer.from(typeof presented === 'string' ? presented : '');
+    const b = Buffer.from(expected || '');
+    return !!expected && a.length === b.length && timingSafeEqual(a, b);
 }
 
 /**
@@ -469,7 +487,7 @@ export class BotAPI {
         });
 
         // Debug endpoint to check environment variables
-        this.app.get('/api/debug/env', (req, res) => {
+        this.app.get('/api/debug/env', requireOperator, (req, res) => {
             res.json({
                 ENABLE_MOVEMENT_LOGGING: process.env.ENABLE_MOVEMENT_LOGGING,
                 NODE_ENV: process.env.NODE_ENV,
@@ -2166,11 +2184,12 @@ export class BotAPI {
 
         // ========================================
         // ON-DEMAND TEST API (DEVELOPMENT ONLY)
-        // These endpoints allow the AI assistant to run tests directly
+        // These endpoints allow the AI assistant to run tests directly. They run chats that cost money, so they ask for the
+        // operator's token in every mode, not only in production
         // ========================================
 
         // Run specific test cases on demand
-        this.app.post('/api/test/run', async (req: BotAPIRequest, res: Response) => {
+        this.app.post('/api/test/run', requireTestOperator, async (req: BotAPIRequest, res: Response) => {
             // Block in production
             if (process.env.NODE_ENV === 'production') {
                 res.status(403).json({ error: 'Test endpoints disabled in production' });
@@ -2226,7 +2245,7 @@ export class BotAPI {
         });
 
         // Simulate a full conversation (multi-turn)
-        this.app.post('/api/test/conversation', async (req: BotAPIRequest, res: Response) => {
+        this.app.post('/api/test/conversation', requireTestOperator, async (req: BotAPIRequest, res: Response) => {
             // Block in production
             if (process.env.NODE_ENV === 'production') {
                 res.status(403).json({ error: 'Test endpoints disabled in production' });
@@ -2310,7 +2329,7 @@ export class BotAPI {
         });
 
         // Get test runner status and capabilities
-        this.app.get('/api/test/status', async (req: BotAPIRequest, res: Response) => {
+        this.app.get('/api/test/status', requireTestOperator, async (req: BotAPIRequest, res: Response) => {
             // Block in production
             if (process.env.NODE_ENV === 'production') {
                 res.status(403).json({ error: 'Test endpoints disabled in production' });
@@ -2349,11 +2368,11 @@ export class BotAPI {
             console.log('[BotAPI] Registering movement endpoints in start() (dev mode)');
             
             // Register movement endpoints - simple, no conditions
-            this.app.get('/dev/movement/test', (req: Request, res: Response) => {
+            this.app.get('/dev/movement/test', requireTestOperator, (req: Request, res: Response) => {
                 res.json({ status: 'ok', message: 'Movement API is accessible', timestamp: new Date().toISOString() });
             });
             
-            this.app.get('/dev/movement/logs', (req: Request, res: Response) => {
+            this.app.get('/dev/movement/logs', requireTestOperator, (req: Request, res: Response) => {
                 try {
                     const botId = req.query.botId as string | undefined;
                     const count = parseInt(req.query.count as string || '100', 10);
@@ -2370,7 +2389,7 @@ export class BotAPI {
                 }
             });
             
-            this.app.get('/dev/movement/analyze/:botId', (req: Request, res: Response) => {
+            this.app.get('/dev/movement/analyze/:botId', requireTestOperator, (req: Request, res: Response) => {
                 try {
                     const { botId } = req.params;
                     const timeWindow = parseInt(req.query.timeWindow as string || '10000', 10);
@@ -2382,7 +2401,7 @@ export class BotAPI {
                 }
             });
             
-            this.app.get('/dev/movement/summary', (req: Request, res: Response) => {
+            this.app.get('/dev/movement/summary', requireTestOperator, (req: Request, res: Response) => {
                 try {
                     const summary = movementLogger.getSummary();
                     res.json(summary);
