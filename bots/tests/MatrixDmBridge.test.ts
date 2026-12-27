@@ -2,11 +2,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import { MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
+import { KEY_FORM_ASK_EVENT, MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
 import { createMatrixAppServiceRouter, type MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { botIdFromMatrixId, botMatrixId, readMatrixConfig } from '../matrix/MatrixConfig';
 import { PaidFenceError } from '../matrix/MatrixEventInbox';
-import { KEY_REDACTED_FIELD, keyInChatReply } from '../matrix/KeyInChat';
+import { KEY_REDACTED_FIELD, keyInChatReply, whichAppReply } from '../matrix/KeyInChat';
 import { JOB_STATUS_WORDS, jobLine, withJobLines } from '../ai/JobStatusLine';
 import { BOT_STATUS_KEY, REPLY_LIMIT_KEY, availabilityOf, detectLanguage, replyLimitContent, statusNoteContent } from '../matrix/BotStatusNotes';
 
@@ -323,6 +323,20 @@ describe('MatrixDmBridge', () => {
         await bridge.onEvent(kept);
         expect(deps.reply).not.toHaveBeenCalled();
         expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ body: keyInChatReply('en') }));
+    });
+
+    it('"Safe form" tapped: the Brick asks which App the key is for, once, in their language, with no model turn', async () => {
+        await bridge.onEvent(invite());
+        const tap = { ...message(''), event_id: '$safe-form', type: KEY_FORM_ASK_EVENT, content: { language: 'fr-FR' } } as MatrixEvent;
+        client.sendMessage.mockClear();
+        await bridge.onEvent(tap);
+        await bridge.onEvent(tap);
+        expect(client.sendMessage).toHaveBeenCalledTimes(1);
+        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ body: whichAppReply('fr-FR') }));
+        // Another bot's event of the same kind is nothing
+        await bridge.onEvent({ ...tap, event_id: '$safe-form-2', sender: BOT_USER });
+        expect(client.sendMessage).toHaveBeenCalledTimes(1);
+        expect(deps.reply).not.toHaveBeenCalled();
     });
 
     // CodeRabbit on 27ab3385 (outside the diff): the router hands the bridge the event as it came; only the stored copy has its keys taken out

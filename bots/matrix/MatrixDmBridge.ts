@@ -20,7 +20,7 @@ import {
     type BotNoteState,
     type NoteLanguage,
 } from './BotStatusNotes';
-import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply } from './KeyInChat';
+import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply, whichAppReply } from './KeyInChat';
 import { FORWARDED_KEY, forwardedForKeeping, forwardedHeard, forwardedOf, forwardedText, tidyForwardedName } from './Forwarded';
 import { PaidFenceError, type ClosedWhy } from './MatrixEventInbox';
 import { sendGroupOf } from './SendGroup';
@@ -133,6 +133,8 @@ export const APP_OFFER_KEY = 'universe.app_offer';
  * Brick carries on with what they asked, and then says what it may do with it. No message of the person's goes with it.
  */
 export const APP_CONNECTED_EVENT = 'universe.app_connected';
+/** "Safe form" tapped on the key warning in the person's own Brick's chat (game #2044): no words of theirs, only their language. */
+export const KEY_FORM_ASK_EVENT = 'universe.key_form_ask';
 /** On the synthesized message that carries a Brick on after an App was connected: `{ app, name }` (never sent by a person). */
 export const APP_CONNECTED_KEY = 'universe.app_connected';
 
@@ -873,6 +875,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         if (event.type === APP_CONNECTED_EVENT) {
             await this.onAppConnected(event, hooks);
+            return;
+        }
+        if (event.type === KEY_FORM_ASK_EVENT) {
+            await this.onKeyFormAsk(event, hooks);
         }
     }
 
@@ -948,6 +954,25 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (error instanceof PaidFenceError || (tracked && !paid)) throw error;
                 console.warn(`[MatrixDmBridge] Could not carry on after an App was connected in ${event.room_id}:`, error?.message ?? error);
             }
+        });
+    }
+
+    /**
+     * The person tapped "Safe form" and the game could not know the App: the Brick asks which one, and their answer is an ordinary message that the form
+     * is made from. The same checks as a card's tap; no model call, so nothing is paid for.
+     */
+    private async onKeyFormAsk(event: MatrixEvent, hooks?: EventHooks): Promise<void> {
+        if (botIdFromMatrixId(this.config.domain, event.sender)) return;
+        await this.handledOnce(event.event_id, hooks, async () => {
+            const botId = await this.botForRoom(event.room_id);
+            if (!botId) return;
+            const members = this.roomMembers.get(event.room_id);
+            if (members && (members.size !== 2 || !members.has(event.sender))) return;
+            if (!mayChat(await this.access(botId, event.sender))) return;
+            const config = await this.deps.getBotConfig(botId).catch(() => null);
+            if (!config || config.enabled === false) return;
+            // Through `say`, like every send: nothing goes out once a purge of this Brick has begun
+            await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), event.room_id, { msgtype: 'm.text', body: whichAppReply(event.content?.language) }));
         });
     }
 

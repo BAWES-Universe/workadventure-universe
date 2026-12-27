@@ -7,7 +7,7 @@ import {
     holdsAKey,
     holdsAKeyAnywhere,
     keyInChatReply,
-    keyNearbyReply,
+    whichAppReply,
     keyRemovedMark,
     markedLanguage,
     withoutKeys,
@@ -104,20 +104,25 @@ describe('keyInChatReply', () => {
         }
     });
 
-    it('says what the Brick did not keep, that the message is still in the chat, and to delete it and change the key, in every language', () => {
-        const english = keyInChatReply('en');
-        expect(english).toMatch(/didn't read it or keep it/);
-        expect(english).toMatch(/still in this chat/);
-        expect(english).toMatch(/delete it and change that key/);
-        // It no longer says the key "isn't saved" as if nothing of it remained
-        expect(english).not.toMatch(/isn't saved/);
-        const seen = new Set<string>([english]);
+    it('says it did not use the key and to change it, in every language, and promises nothing a spoken key makes untrue', () => {
+        expect(keyInChatReply('en')).toBe(
+            "That looks like a key, so I didn't use it. Please change that key, because anyone who saw or heard it could use it. Keys don't go in chat."
+        );
+        const seen = new Set<string>([keyInChatReply('en')]);
         for (const language of ['ar', 'ca', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pt', 'zh'] as const) {
             const words = keyInChatReply(language);
-            // Its own words, longer than the old notice, which only said it was not read or saved
             expect(seen.has(words)).toBe(false);
             seen.add(words);
-            expect(words.length).toBeGreaterThan(80);
+        }
+    });
+});
+
+describe('whichAppReply', () => {
+    it("asks in the game's language, and in English for one it does not know", () => {
+        expect(whichAppReply('fr-FR')).toBe('Pour quelle app est cette clé ?');
+        expect(whichAppReply('ar-SA')).toMatch(/المفتاح/);
+        for (const unknown of ['dsb-DE', 'constructor', '', undefined, 7]) {
+            expect(whichAppReply(unknown)).toBe('Which app is this key for?');
         }
     });
 });
@@ -132,20 +137,6 @@ describe('the mark kept for a voice note', () => {
         expect(keyRemovedMark('en')).toBe(KEY_REMOVED);
         expect(markedLanguage(KEY_REMOVED)).toBeUndefined();
         expect(markedLanguage('see you (ja)')).toBeUndefined();
-    });
-});
-
-describe('keyNearbyReply', () => {
-    it('keeps what is true outside a direct chat, in every language: no deleting, and no form to ask for', () => {
-        expect(keyNearbyReply('en')).toBe(
-            "That looks like a key, so I didn't read it or keep it. Please change that key, because anyone who saw or heard it could use it. Keys don't go in chat."
-        );
-        for (const language of ['en', 'ar', 'ca', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pt', 'zh'] as const) {
-            const words = keyNearbyReply(language);
-            // It opens as the direct chat's words do, and is shorter than them
-            expect(keyInChatReply(language).startsWith(words.slice(0, 12))).toBe(true);
-            expect(words.length).toBeLessThan(keyInChatReply(language).length);
-        }
     });
 });
 

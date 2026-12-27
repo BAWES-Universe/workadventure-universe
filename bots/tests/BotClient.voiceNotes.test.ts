@@ -9,7 +9,7 @@ const hearing = vi.hoisted(() => ({ hear: vi.fn(), canHear: vi.fn(), limits: { m
 vi.mock('../voice/NoteHearingWiring', () => ({ sharedNoteHearing: () => hearing }));
 
 import { BotClient } from '../client/BotClient';
-import { keyNearbyReply } from '../matrix/KeyInChat';
+import { keyInChatReply } from '../matrix/KeyInChat';
 import { SocialBehavior, type SocialBehaviorConfig } from '../behaviors/SocialBehavior';
 import type { BotAccessGate } from '../server/BotAccessGate';
 
@@ -277,7 +277,7 @@ describe('BotClient: a key said to a Brick nearby', () => {
         expect(t.storage.addMessage).not.toHaveBeenCalled();
         expect(t.ai.generateBotResponseStream).not.toHaveBeenCalled();
         expect(t.said).toHaveBeenCalledTimes(1);
-        expect(t.said).toHaveBeenCalledWith(SPACE, keyNearbyReply('en'));
+        expect(t.said).toHaveBeenCalledWith(SPACE, keyInChatReply('en'));
     };
 
     it('typed: not read or kept, and the Brick says where keys go', async () => {
@@ -319,7 +319,7 @@ describe('BotClient: a key said to a Brick nearby', () => {
         const aloud = vi.spyOn(t.bot, 'sayToBubble').mockReturnValue(true);
         const refusedKey = (t.bot as unknown as { refusedKey(space: string, player: number, words: string): boolean }).refusedKey.bind(t.bot);
         expect(refusedKey(CALL_SPACE, KHALID, KEY)).toBe(true);
-        expect(aloud).toHaveBeenCalledWith(CALL_SPACE, keyNearbyReply('en'));
+        expect(aloud).toHaveBeenCalledWith(CALL_SPACE, keyInChatReply('en'));
         expect(t.said).not.toHaveBeenCalled();
     });
 

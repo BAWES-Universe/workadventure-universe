@@ -16,7 +16,7 @@ vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 import { BotAPI } from '../server/BotAPI';
 import { GUEST_REPLY_CEILING_MS, CARRIED_BYTES_MAX, CARRIED_LINES_MAX, CARRIED_LINE_CHARS, GuestBrickService, guestTurn, readCarriedLines, readHistory, readMark, NEEDS_ACCOUNT_MARK } from '../server/GuestBrickService';
 import { GUEST_CHAT_KEY, MatrixDmBridge } from '../matrix/MatrixDmBridge';
-import { keyNearbyReply, keyRemovedMark } from '../matrix/KeyInChat';
+import { keyInChatReply, keyRemovedMark } from '../matrix/KeyInChat';
 import type { GuestBrickAllowance, GuestBrickSetup } from '../server/AdminApiService';
 
 const GUEST = '5d0a1c3e-1111-4222-8333-944455556666';
@@ -608,7 +608,7 @@ describe('A key sent to the Brick for guests', () => {
 
     it('is answered with where keys go: nothing is counted and no model is asked', async () => {
         const { service, admin, generate } = makeService();
-        expect(await service.reply(ask({ message: `my key is ${KEY}` }))).toEqual({ kind: 'reply', text: keyNearbyReply('en'), needsAccount: false });
+        expect(await service.reply(ask({ message: `my key is ${KEY}` }))).toEqual({ kind: 'reply', text: keyInChatReply('en'), needsAccount: false });
         expect(admin.claimGuestBrickReply).not.toHaveBeenCalled();
         expect(generate).not.toHaveBeenCalled();
     });
@@ -640,11 +640,11 @@ describe('A key sent to the Brick for guests', () => {
         };
         const service = new GuestBrickService(admin as never, providers as never, undefined, media as never);
         const answer = await service.reply(ask({ message: '', note: 'receipt' }));
-        expect(answer).toMatchObject({ kind: 'reply', text: keyNearbyReply('en'), needsAccount: false });
+        expect(answer).toMatchObject({ kind: 'reply', text: keyInChatReply('en'), needsAccount: false });
         expect(answer).not.toHaveProperty('heard');
         expect(answer).toHaveProperty('delivery', expect.stringMatching(/^t-1\./));
         expect(generate).not.toHaveBeenCalled();
-        expect(notes.answered).toHaveBeenCalledWith('t-1', 1, keyNearbyReply('en'));
+        expect(notes.answered).toHaveBeenCalledWith('t-1', 1, keyInChatReply('en'));
         expect(admin.finishGuestBrickReply).toHaveBeenCalledWith(TURN, { failed: true });
     });
 
@@ -664,7 +664,7 @@ describe('A key sent to the Brick for guests', () => {
             secret: 'secret',
         };
         const service = new GuestBrickService(admin as never, providers as never, undefined, media as never);
-        expect(await service.reply(ask({ message: '', note: 'receipt' }))).toMatchObject({ kind: 'reply', text: keyNearbyReply('ja') });
+        expect(await service.reply(ask({ message: '', note: 'receipt' }))).toMatchObject({ kind: 'reply', text: keyInChatReply('ja') });
         expect(generate).not.toHaveBeenCalled();
     });
 
