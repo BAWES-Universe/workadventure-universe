@@ -408,7 +408,7 @@ describe('the line that says how it ended', () => {
     });
 
     it.each([
-        ['an App\'s own reason, which never goes on a card', { error: 'Tool error: no such address', outcome: 'failed' }, 'It did not work.'],
+        ['an App\'s own reason, which follows our words', { error: 'Tool error: no such address', outcome: 'failed' }, 'It did not work. Tool error: no such address'],
         ['a reason written for the model', { error: 'Tool error: {"code":"bad_to"}', outcome: 'failed' }, 'It did not work.'],
         ['a line that is not the App\'s', { error: 'That App is off. Carry on without it.', outcome: 'not_sent' }, 'It did not work, so nothing was done.'],
         ["the connector's own line", { error: "Couldn't reach it. Nothing ran", outcome: 'not_sent' }, "Couldn't reach it. Nothing ran"],

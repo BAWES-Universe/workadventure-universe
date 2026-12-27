@@ -132,7 +132,7 @@ interface Setup {
     find: ReturnType<typeof vi.fn>;
 }
 
-function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision; hold?: { call: number; until: Promise<void> } } = {}): Setup {
+function setup(options: { runResult?: unknown; followUp?: () => Promise<boolean>; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision; hold?: { call: number; until: Promise<void> } } = {}): Setup {
     const orbit = new FakeOrbit();
     const sent: Setup['sent'] = [];
     const said: string[] = [];
@@ -157,7 +157,10 @@ function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: Tool
         },
         gate: { decide } as never,
         tools: { find, run },
-        followUp: async (outcome) => void outcomes.push(outcome),
+        followUp: async (outcome) => {
+            outcomes.push(outcome);
+            return options.followUp?.();
+        },
         now: () => 1_000,
     });
     return { approvals, orbit, sent, said, outcomes, run, decide, find };
@@ -173,6 +176,29 @@ let s: Setup;
 beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     s = setup();
+});
+
+describe("an App's line on a direct chat's card", () => {
+    const answer = [{ type: 'text', text: 'Your next meeting is at 3 PM.' }];
+    const failed = { error: 'Tool error: no such team', outcome: 'failed' };
+    const fails = async () => false;
+    const throws = async () => {
+        throw new Error('provider down');
+    };
+
+    it.each([
+        ['the Brick said it', answer, async () => true, undefined],
+        ['the Brick could not say it', answer, fails, 'Your next meeting is at 3 PM.'],
+        ['saying it threw', answer, throws, 'Your next meeting is at 3 PM.'],
+        ['a failure the Brick could not explain', failed, fails, 'It did not work. Tool error: no such team'],
+        ['data, which is never a line', [{ type: 'text', text: '{"a":1}' }], fails, undefined],
+    ])('is there only when nobody else says it: %s', async (_what, runResult, followUp, shown) => {
+        s = setup({ runResult, followUp });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe(shown);
+    });
 });
 
 describe('a card that also asks about changing a GitHub workflow (consensus 9 Dec 2026)', () => {

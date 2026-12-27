@@ -124,7 +124,8 @@ export interface ApprovalDeps {
     /** The Brick's name, when this person is known to get the answer by asking it in their own chat (a card in a bubble says so). */
     ownChat?: (botId: string, personUuid: string) => Promise<string | undefined>;
     /** The bot tells the person how an approved action ended. Never throws. */
-    followUp?: (outcome: Outcome) => Promise<void>;
+    /** False when the bot had something to say in a direct chat and nothing got there. */
+    followUp?: (outcome: Outcome) => Promise<boolean | void>;
     /**
      * GitHub said no to an approved call (permission card, 7 Dec 2026): the owner's card, where the card that asked was: to them alone in
      * the bubble, or a notice in their direct chat while it is still only theirs. Never throws.
@@ -809,7 +810,7 @@ export class ToolApprovals {
             }
             const action = claim.action;
             attempt = { attemptId: claim.attemptId, action };
-            const finish = async (outcome: Parameters<OrbitActions['finish']>[2]['outcome'], answer: AskAnswer, followUp?: Outcome['state'], result?: string) => {
+            const finish = async (outcome: Parameters<OrbitActions['finish']>[2]['outcome'], answer: AskAnswer, followUp?: Outcome['state'], result?: string, spare?: string) => {
                 const done = await this.deps.orbit.finish(botId, id, { attemptId: claim.attemptId, outcome }).catch((error) => {
                     console.warn(`[ToolApprovals] Could not tell Orbit how ${id} ended:`, errorText(error));
                     return null;
@@ -819,7 +820,9 @@ export class ToolApprovals {
                 if (shown) for (const task of afterCard.splice(0)) await task().catch(() => undefined);
                 // The connector's own lines also say nothing ran, though an expired sign-in is recorded as failed
                 const notSent = followUp === 'failed' && (outcome === 'notSent' || isOwnErrorLine(result ?? ''));
-                if (followUp) await this.afterRun(card, { botId, roomId, person, title, state: followUp, ...(notSent ? { notSent: true as const } : {}), ...(result ? { result } : {}) });
+                const told = followUp ? await this.afterRun(card, { botId, roomId, person, title, state: followUp, ...(notSent ? { notSent: true as const } : {}), ...(result ? { result } : {}) }) : true;
+                // A direct chat's card holds no App's words because the Brick says them. When that didn't get there, the card gets the App's line
+                if (!told && spare && !isFileCard(card)) await this.redraw(id, card, done ?? action, { ...picked, ...answer, result: [answer.result, spare].filter(Boolean).join(' ') });
             };
 
             // The checks that count are the ones right before the call: the tool, the person and the settings as they are now
@@ -864,13 +867,16 @@ export class ToolApprovals {
                 // The bot is told whatever came back (as data) and says it in its own words. A file card's line is Universe's own.
                 // In a bubble, where the bot says only the title, the asker's card holds a look-up's answer, else that it worked
                 const line = isFileCard(card) ? resultLine(result) : card.nearby ? await this.nearbyLine(card, action, entry, result) : undefined;
-                return void (await finish('succeeded', line ? { result: line } : {}, 'done', resultText(result, isMailTool(action.toolName, entry.serverName))));
+                return void (await finish('succeeded', line ? { result: line } : {}, 'done', resultText(result, isMailTool(action.toolName, entry.serverName)), card.nearby ? undefined : answerLine(result)));
             }
             if (outcome === 'uncertain') return void (await finish('uncertain', { unknown: true }, 'unknown'));
             const otherwise = outcome === 'notSent' ? NOT_SENT_LINE : FAILED_LINE;
             const why = errorLine(result, otherwise);
-            // The bot is told why as it came; the card says what happened in Universe's words
-            return void (await finish(outcome, { result: failureLine(card, why, otherwise) }, 'failed', why));
+            // The bot is told why as it came. The App's own reason: not Universe's "nothing was sent" lines, which are written for the bot
+            const reason = outcome === 'failed' && why !== otherwise && !isOwnErrorLine(why) ? answerLine(why) : undefined;
+            // Near others nobody says why, so the asker's card does; in a direct chat the Brick does
+            const said = failureLine(card, why, otherwise);
+            return void (await finish(outcome, { result: card.nearby && reason ? `${said} ${reason}` : said }, 'failed', why, card.nearby ? undefined : reason));
         } catch (error) {
             console.warn(`[ToolApprovals] Running ${id} stopped:`, errorText(error));
             if (!started) {
@@ -991,13 +997,15 @@ export class ToolApprovals {
         return this.deps.roomIsOnlyTheirs?.(botId, roomId, person.uuid) === true;
     }
 
-    private async afterRun(card: Card, outcome: Outcome): Promise<void> {
+    /** Says how a run ended. False when the bot was to say it in the direct chat and nothing got there. */
+    private async afterRun(card: Card, outcome: Outcome): Promise<boolean> {
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
-        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
-        if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
+        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return true;
+        if (!card.nearby) return (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => false)) !== false;
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
         else if (outcome.state === 'failed') await this.endLine(card, 'failed');
+        return true;
     }
 
     /** The line that says the bot asks was said: what comes after it may be said now. */
@@ -1265,7 +1273,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 const FAILED_LINE = 'It did not work.';
 const NOT_SENT_LINE = 'It did not work, so nothing was done.';
 
-/** What a finished card says about a failure: Universe's own words only. A file card's reasons are all Universe's, and so are the connector's. */
+/** What a finished card says about a failure, in Universe's own words. A file card's reasons are all Universe's, and so are the connector's. */
 function failureLine(card: Card, why: string, otherwise: string): string {
     return (isFileCard(card) || isOwnErrorLine(why)) && readsForPeople(why) ? why : otherwise;
 }

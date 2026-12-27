@@ -233,7 +233,7 @@ const approvals = new ToolApprovals({
         if (!config?.name || config.enabled === false || !brick || brick.deleted) return undefined;
         return brick.ownerUuid === personUuid || brick.ownerId === personUuid ? config.name : undefined;
     },
-    followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
+    followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(false),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
         if (nearby) return nearbyAsks.gitHub(botId, roomId, person, card);
