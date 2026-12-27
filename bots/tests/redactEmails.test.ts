@@ -14,6 +14,27 @@ describe("what the bot server writes down", () => {
         expect(String(withoutEmails(new Error("no account for sam@example.com")))).not.toContain("sam@");
     });
 
+    it("takes out an address with an encoded domain, or one encoded more than once", () => {
+        for (const written of [
+            "sam%40%65xample.com",
+            "sam%2540example.com",
+            "sam%252540example%252Ecom",
+            "sam%40example%2Ecom",
+            "sam%40%65%78%61%6D%70%6C%65.%63%6F%6D",
+            "sam@%D9%85%D8%AB%D8%A7%D9%84.%D9%85%D8%B5%D8%B1",
+        ])
+            expect(withoutEmails(`GET /u?e=${written}&x=1`), written).toBe("GET /u?e=[email]&x=1");
+        for (const left of ["@sam:matrix.example.org", "pkg@1.2.3", "pkg%401.2.3", "50%2540 off", "a@%2E%2E%2E%2E"])
+            expect(withoutEmails(left)).toBe(left);
+    });
+
+    it("reads a long line of encoded pieces once through", () => {
+        const long = ["a@" + "%2E".repeat(20_000), "a@" + "%2525".repeat(20_000), "a@" + "b%2E".repeat(20_000)];
+        const started = Date.now();
+        for (const line of long) withoutEmails(line);
+        expect(Date.now() - started).toBeLessThan(2_000);
+    });
+
     it("writes out no more of an object than console would, address or not", () => {
         const error = { to: "sam@example.com", config: { request: { auth: { key: "DEEPSECRET" } } } };
         const printed = String(withoutEmails(error));
