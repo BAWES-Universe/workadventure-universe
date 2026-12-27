@@ -151,3 +151,16 @@ describe('a cancel in an unattended step', () => {
         expect(tapKind({ name: 'AIRTABLE_UPDATE_RECORD', args: { delete_record: true }, title: 'Airtable', app: 'Airtable' })).toBe('delete');
     });
 });
+
+describe('a cancel or removal that can be had back follows the App’s setting in an unattended step', () => {
+    const step = { args: {}, destructive: false, heading: 'changes' as const };
+    it('asks for a booking, an order or a subscription', () => {
+        expect(unwatchedTap({ ...step, name: 'CALENDLY_CANCEL_EVENT', title: 'Calendly', app: 'Calendly' })).toBe(true);
+        expect(unwatchedTap({ ...step, name: 'STRIPE_CANCEL_SUBSCRIPTION', title: 'Stripe', app: 'Stripe' })).toBe(true);
+    });
+    it('leaves a calendar event and a scheduled message alone', () => {
+        expect(unwatchedTap({ ...step, name: 'GOOGLECALENDAR_DELETE_EVENT', title: 'Google Calendar', app: 'Google Calendar', destructive: true })).toBe(false);
+        expect(unwatchedTap({ ...step, name: 'SLACK_CANCEL_SCHEDULED_MESSAGE', title: 'Slack', app: 'Slack' })).toBe(false);
+        expect(unwatchedTap({ ...step, name: 'GOOGLECALENDAR_DELETE_CALENDAR', title: 'Google Calendar', app: 'Google Calendar' })).toBe(true);
+    });
+});

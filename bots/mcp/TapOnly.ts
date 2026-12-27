@@ -266,14 +266,38 @@ export function tapKind(call: HeldCall): TapKind | null {
  * destructive: it asks on a card, whatever the setting says. A look-up that is known to be one is left alone.
  */
 export function unwatchedTap(step: HeldCall): boolean {
+    // A ready-made App's action is named inside its batch call, not by the call
+    const calls = batchCalls(step.args);
+    const names = calls?.map((one) => one.slug) ?? [step.name];
+    // A calendar's events are moved and removed as the App's own setting says
+    if (names.every((name) => isCalendarEvent(name, step.app))) return false;
     if (step.destructive) return true;
     if (step.heading === 'looksUp' && knownLookUp(step.name, step.args, step.title)) return false;
     const kind = tapKind(step);
     if (kind === 'pay' || kind === 'delete') return true;
-    // A cancel ends something for good (an order, a booking, a subscription) though no word of it says delete. A ready-made
-    // App's action is named inside its batch call, not by the call
-    const names = batchCalls(step.args)?.map((one) => one.slug) ?? [step.name];
-    return step.heading !== 'looksUp' && names.some((name) => wordsOf(name).some((word) => word === 'CANCEL' || word === 'CANCELS'));
+    return step.heading !== 'looksUp' && names.some((name) => cancelsForGood(name, step.app));
+}
+
+/** An event in a calendar: it can be brought back. A whole calendar is not one. */
+function isCalendarEvent(name: string, app = ''): boolean {
+    const words = wordsOf(name);
+    return /calendar/i.test(`${app} ${name}`) && words.some((word) => word === 'EVENT' || word === 'EVENTS');
+}
+
+/** What a cancel ends that costs money or can't be had back. */
+const BOUGHT_OR_BOOKED = set(
+    'ORDER ORDERS BOOKING BOOKINGS RESERVATION RESERVATIONS APPOINTMENT APPOINTMENTS SUBSCRIPTION SUBSCRIPTIONS MEMBERSHIP PLAN PAYMENT ' +
+        'PAYMENTS PAYOUT TRANSFER INVOICE FLIGHT HOTEL RIDE TRIP SHIPMENT FULFILLMENT'
+);
+/** Apps where what is cancelled is a meeting someone booked. */
+const BOOKING_APPS = set('CALENDLY CAL CALCOM');
+
+/** A cancel of an order, a booking, a subscription or the like, though no word of it says delete. */
+function cancelsForGood(name: string, app = ''): boolean {
+    const words = wordsOf(name);
+    if (!words.some((word) => word === 'CANCEL' || word === 'CANCELS')) return false;
+    const where = wordsOf(app).join('');
+    return words.some((word) => BOUGHT_OR_BOOKED.has(word)) || MONEY_APPS.has(where) || MONEY_APPS.has(words[0] ?? '') || BOOKING_APPS.has(where) || BOOKING_APPS.has(words[0] ?? '');
 }
 
 /** The same for one of the Brick's own actions (OwnActionCard), from what its card holds. */
