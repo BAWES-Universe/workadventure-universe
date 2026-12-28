@@ -136,6 +136,31 @@ describe('a key refused on a real call', () => {
         expect((await discover()).tools).toEqual([]);
     });
 
+    it('gets one real try after a restart once it is old, so a call that worked and was never heard of is not lost', async () => {
+        servers = [{ ...base, authConfig: 'key-1', signInLostAt: new Date(Date.now() - 31 * 60_000).toISOString(), signInLostOnCall: true }];
+        const { tools, issues } = await discover();
+        expect(tools).toHaveLength(1);
+        expect(issues).toEqual([]);
+        callRefused = false;
+        const { entry } = await callOnce();
+        MCPConnector.noteWorked(entry, orbit);
+        await flush();
+        expect(reports).toContainEqual(expect.objectContaining({ state: 'ok', used: true }));
+        expect(servers[0].signInLostAt).toBeUndefined();
+    });
+
+    it('holds again when that try is refused, a respawn included', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        servers = [{ ...base, authConfig: 'key-1', signInLostAt: new Date(Date.now() - 31 * 60_000).toISOString(), signInLostOnCall: true }];
+        const { entry } = await callOnce();
+        MCPConnector.noteRefused(entry, orbit, 401);
+        await flush();
+        vi.setSystemTime(Date.now() + 31 * 60_000);
+        expect((await discover()).tools).toEqual([]);
+        MCPConnector.clearCache('bot-1');
+        expect((await discover()).tools).toEqual([]);
+    });
+
     it('is over with a new key', async () => {
         await refuse();
         servers = servers.map((server) => ({ ...server, authConfig: 'key-2' }));
@@ -174,6 +199,28 @@ describe('a call that works', () => {
     });
 });
 
+describe('an extra header sent in the key’s place', () => {
+    const override = () => (servers = [{ ...base, serverUrl: 'https://tools.example/mcp', authConfig: 'key-1', headers: { 'x-api-key': 'mine' } }]);
+
+    it('shows nothing about the saved key when a call works', async () => {
+        override();
+        callRefused = false;
+        const { entry } = await callOnce();
+        MCPConnector.noteWorked(entry, orbit);
+        await flush();
+        expect(reports).toEqual([]);
+    });
+
+    it('still ends the mark a call with that header met', async () => {
+        override();
+        const { entry } = await callOnce();
+        MCPConnector.noteRefused(entry, orbit, 401);
+        MCPConnector.noteWorked(entry, orbit);
+        await flush();
+        expect(reports.map((report) => report.state)).toEqual(['expired', 'ok']);
+    });
+});
+
 describe('a report that did not arrive', () => {
     const lost = () => http.put.mockRejectedValueOnce(new Error('ECONNRESET'));
 
@@ -183,6 +230,18 @@ describe('a report that did not arrive', () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
         lost();
         MCPConnector.noteWorked(entry, orbit);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(reports).toEqual([expect.objectContaining({ state: 'ok', used: true })]);
+    });
+
+    it('is still sent after the Brick respawns', async () => {
+        callRefused = false;
+        const { entry } = await callOnce();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        lost();
+        MCPConnector.noteWorked(entry, orbit);
+        await vi.advanceTimersByTimeAsync(0);
+        MCPConnector.clearCache('bot-1');
         await vi.advanceTimersByTimeAsync(5_000);
         expect(reports).toEqual([expect.objectContaining({ state: 'ok', used: true })]);
     });

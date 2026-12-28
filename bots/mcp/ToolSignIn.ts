@@ -137,6 +137,8 @@ export class ToolHealth {
      * marks, as the server may answer (and lose its mark here) while Orbit still has its own.
      */
     private readonly replaced = new Map<string, string>();
+    /** The refusals this process met on a call itself, by bot, server and credentials. Kept when a bot is forgotten on a respawn. */
+    private readonly met = new Set<string>();
     private generations = 0;
     /** Reports to Orbit that are still on their way, by bot and server */
     private readonly pending = new Map<string, Promise<unknown>>();
@@ -216,11 +218,16 @@ export class ToolHealth {
      * some apps show their list to anyone. It ends with a new key or sign-in, or when Orbit clears its mark (a Test that
      * got the key accepted, a Reconnect). Ready-made Apps are reached through Orbit, which holds their sign-in, and a
      * signed-in App's token is renewed by Orbit, so both are tried again by their list as before.
+     *
+     * A refusal only Orbit remembers, older than the recheck wait, no longer holds: a restart may have lost the report of
+     * a call that worked since, and only a call can show that. Refused again, it holds.
      */
     heldByCall(botId: string, server: SeenServer): boolean {
         const entry = this.entries.get(this.key(botId, server.id));
         if (!entry?.fromCall || entry.state !== 'expired' || server.readyMade === true || server.authType === 'oauth') return false;
         if (entry.credentials !== credentialsKey(server)) return false;
+        const old = this.now() - entry.sinceMs >= this.settings().recheckMs;
+        if (old && entry.failedMs === undefined && !this.met.has(`${this.key(botId, server.id)}:${entry.credentials}`)) return false;
         return !(entry.reported && !server.signInLostAt);
     }
 
@@ -233,6 +240,7 @@ export class ToolHealth {
     fail(botId: string, server: SeenServer, state: ToolIssueState, fromCall = false): boolean {
         const key = this.key(botId, server.id);
         this.newest.set(key, credentialsKey(server));
+        if (fromCall && state === 'expired') this.met.add(`${key}:${credentialsKey(server)}`);
         const entry = this.entries.get(key);
         const now = this.now();
         if (entry && entry.state === state) {
@@ -368,6 +376,7 @@ export class ToolHealth {
         if (!botId) {
             this.entries.clear();
             this.replaced.clear();
+            this.met.clear();
             return;
         }
         for (const key of [...this.entries.keys()]) if (key.startsWith(`${botId}:`)) this.entries.delete(key);

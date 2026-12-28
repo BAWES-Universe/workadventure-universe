@@ -46,7 +46,7 @@ export interface ToolServerIdentity {
     /** The decrypted credential. Only ever hashed into the fingerprint, never sent anywhere. */
     authConfig?: string;
     headers?: Record<string, string>;
-    /** The header an API key was set to go under. Unset follows the address, which is part of the fingerprint already. */
+    /** The header an API key was set to go under. Unset follows the address. */
     keyHeader?: string | null;
 }
 
@@ -112,11 +112,11 @@ export function defaultKeyHeader(serverUrl: string): string {
     return 'X-API-Key';
 }
 
-/** The header name as far as it changes what a key is: none when it is the one the address gets anyway, which Orbit also names. */
-function chosenKeyHeader(server: ToolServerIdentity): string | null {
-    if (server.authType !== 'api-key' || !server.keyHeader) return null;
-    const name = server.keyHeader.toLowerCase();
-    return name === defaultKeyHeader(server.serverUrl).toLowerCase() ? null : name;
+/** The header a key is sent under, as far as it changes what was approved: none for X-API-Key, which every key went under before. */
+function presentedKeyHeader(server: ToolServerIdentity): string | null {
+    if (server.authType !== 'api-key') return null;
+    const name = (server.keyHeader || defaultKeyHeader(server.serverUrl)).toLowerCase();
+    return name === 'x-api-key' ? null : name;
 }
 
 /**
@@ -128,7 +128,7 @@ export function fingerprintTool(tool: RawTool, server: ToolServerIdentity): stri
     // puts every confirmed tool back to "not confirmed yet". Without it the service token is the key, as before.
     const secret = process.env.TOOL_FINGERPRINT_KEY || process.env.BOT_SERVICE_TOKEN || 'universe-tool-fingerprint';
     const account = server.authType === 'bearer' || server.authType === 'api-key' ? (server.authConfig ?? null) : null;
-    const keyHeader = chosenKeyHeader(server);
+    const keyHeader = presentedKeyHeader(server);
     return createHmac('sha256', secret)
         .update(
             stableJson({
@@ -141,7 +141,7 @@ export function fingerprintTool(tool: RawTool, server: ToolServerIdentity): stri
                     outputSchema: tool.outputSchema ?? null,
                     annotations: tool.annotations ?? null,
                 },
-                // Only a header other than the address's own is added, so a tool confirmed before there was a choice stays confirmed
+                // Only a header other than X-API-Key is added, so a tool confirmed with the key sent that way stays confirmed
                 server: {
                     url: server.serverUrl,
                     authType: server.authType,

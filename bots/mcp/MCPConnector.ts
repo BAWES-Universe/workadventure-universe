@@ -257,6 +257,13 @@ export function unsendableHeader(headers: Record<string, string>): string | null
     return null;
 }
 
+/** Whether an extra header goes where the saved key or sign-in would, so that one is not what is sent. */
+function keyOverridden(server: { serverUrl: string; authType: string; headers?: Record<string, string>; keyHeader?: string | null }): boolean {
+    if (server.authType === 'none') return false;
+    const own = server.authType === 'api-key' ? (server.keyHeader || defaultKeyHeader(server.serverUrl)).toLowerCase() : 'authorization';
+    return Object.keys(server.headers ?? {}).some((name) => name.toLowerCase() === own);
+}
+
 /**
  * Build proper auth headers based on server config.
  */
@@ -1281,6 +1288,9 @@ export class MCPConnector {
         const key = `${botId}:${serverId}:${credentials}:${entry.serverUrl}`;
         const marked = this.health.ok(botId, serverId, credentials);
         const now = Date.now();
+        // An extra header went in the key's place, so the saved key was not sent and nothing is shown about it. A mark met
+        // with that same header is still ended
+        if (!marked && keyOverridden(entry)) return;
         if (!marked && now - (workedToldAt.get(key) ?? 0) < WORKED_TOLD_EVERY_MS) return;
         workedToldAt.set(key, now);
         const id = `${botId}:${serverId}`;
@@ -1544,7 +1554,9 @@ export class MCPConnector {
         // What was seen of the bot's tool servers goes too: Orbit's marks bring back whatever still holds (#1819)
         this.health.forgetBot(botId);
         workedToldAt.clear();
-        stopWorkedRetries(botId ? `${botId}:` : '');
+        // One bot's respawn keeps its reports that are waiting to be sent again: a report about a key or sign-in since
+        // replaced, or older than a new refusal, is dropped or turned away anyway
+        if (!botId) stopWorkedRetries();
         if (botId) {
             const prefix = `${botId}:`;
             for (const key of toolListCache.keys()) {
