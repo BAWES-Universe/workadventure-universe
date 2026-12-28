@@ -982,9 +982,6 @@ const mapEditor: BaseTranslation = {
                 say: {
                     title: "Personality",
                     none: "None yet",
-                    answers: "Answers",
-                    short: "Short",
-                    asNeeded: "As long as needed",
                 },
                 voice: {
                     title: "Voice",
