@@ -101,7 +101,7 @@
         brickAppCard,
         brickNewJobCard,
         computerTimeCard,
-        renewalDay,
+        reminderDay,
         BRICK_COMPUTER_TIME_CARD,
         COMPUTER_TIME_ASK,
         COMPUTER_TIME_WAIT,
@@ -747,7 +747,7 @@
             ? appCardKey(newestLive.id)
             : newestLive?.newJobOffer
             ? newJobCardKey(newestLive.id)
-            : newestLive?.computerTime
+            : newestLive?.computerTime && Date.parse(newestLive.computerTime.renewsAt) > Date.now()
             ? computerTimeCardKey(newestLive.id)
             : undefined;
     // A Brick's suggestion (#1996) is a card only while it is the newest message: once the person wrote on, tapped
@@ -811,7 +811,7 @@
         const words =
             choice === COMPUTER_TIME_ASK
                 ? $LL.chat.brick.computerTime.ask()
-                : $LL.chat.brick.computerTime.wait({ date: renewalDay(offer.renewsAt, $locale) });
+                : $LL.chat.brick.computerTime.wait({ date: reminderDay(offer.renewsAt, $locale) });
         const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         await matrixRoom.sendComputerTimeChoice(words, { ...offer, choice, timeZone });
         closeBrickCard(tappedKey);

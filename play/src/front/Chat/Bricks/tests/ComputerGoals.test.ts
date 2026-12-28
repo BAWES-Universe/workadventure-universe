@@ -11,7 +11,7 @@ import { i18nObject } from "../../../../i18n/i18n-util";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import LL, { setLocale } from "../../../../i18n/i18n-svelte";
 import { readComputerTimeOut, COMPUTER_TIME_OUT_KEY } from "../Brick";
-import { BRICK_COMPUTER_TIME_CARD, computerTimeCard, renewalDay } from "../BrickHello";
+import { BRICK_COMPUTER_TIME_CARD, computerTimeCard, reminderDay } from "../BrickHello";
 import { parseDidPage, sayRun } from "../BrickDid";
 import { brickGoalsList, parseGoalItems } from "../BrickGoals";
 
@@ -55,8 +55,11 @@ describe("computer time used up, goals that may use the computer", () => {
         expect(JSON.stringify(computerTimeCard(offer, i18nObject("ar-SA"), "ar-SA"))).toContain("اطلب المزيد");
     });
 
-    it("says the renewal day as the day the month turns over, wherever the person is", () => {
-        expect(renewalDay(RENEWS, "en-US")).toBe("1 Dec");
+    it("says the morning the reminder is set for, on the person's own clock", () => {
+        // Midnight UTC on 1 December: still the morning of the 1st in Kuwait, already past 9:00 in Sydney
+        expect(reminderDay("2026-12-01T00:00:00Z", "en-US", "Asia/Kuwait")).toBe("1 Dec");
+        expect(reminderDay("2026-12-01T00:00:00Z", "en-US", "Australia/Sydney")).toBe("2 Dec");
+        expect(reminderDay("2026-12-01T00:00:00Z", "en-US", "America/New_York")).toBe("1 Dec");
     });
 
     it("says a run waited while the person had control", () => {

@@ -642,7 +642,9 @@ export class DmReplyService extends BaseBehavior {
         }
         // A tap on the used-up computer time card: the reminder is set (or the ask is acknowledged: the game sent it to Orbit before this message) with fixed words,
         // so no model is asked and nothing is counted
-        if (config.brick && hooks.computerTime && attachments.length === 0) {
+        // A wait tapped (or read) after that morning has gone has nothing to be reminded of: it is answered like any other message
+        const late = hooks.computerTime?.choice === 'wait' && Date.parse(reminderAt(hooks.computerTime.renewsAt, hooks.computerTime.timeZone ?? 'UTC')) <= Date.now();
+        if (config.brick && hooks.computerTime && !late && attachments.length === 0) {
             const choice = hooks.computerTime;
             memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
             let said = false;

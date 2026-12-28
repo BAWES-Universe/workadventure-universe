@@ -65,6 +65,8 @@ export class ModelTaskRunner implements BrickTaskModel {
         const computer = run.computer === 'allowed' ? this.deps.computer : undefined;
         // One job per run (Orbit keeps one too): asked again, the model is told what it was told
         let computerAnswer: string | null = null;
+        // Work still to be done on the computer: what was looked at is not all of it yet
+        let computerPending = false;
         let askedShorter = false;
         // `last`: no round comes after this one, so a finish is judged as it is and nothing more is asked of it
         const runTool = async (name: string, args: Record<string, unknown>, last = false): Promise<string> => {
@@ -99,7 +101,7 @@ export class ModelTaskRunner implements BrickTaskModel {
                 // A call with no title or brief started nothing: it is answered, not kept, so it can be made again
                 const incomplete = computerAnswer === null ? computerAskProblem(args) : null;
                 if (incomplete) return incomplete;
-                computerAnswer ??= await useComputer(computer, run, args, permit, this.deps.now ?? (() => new Date()), aside);
+                computerAnswer ??= await useComputer(computer, run, args, permit, this.deps.now ?? (() => new Date()), aside, () => (computerPending = true));
                 return reads.add(computerAnswer);
             }
             if (apps?.has(name)) {
@@ -136,7 +138,7 @@ export class ModelTaskRunner implements BrickTaskModel {
                 // A briefing is always delivered, so it keeps its own message.
                 const held = result as TaskResult;
                 if (apps?.waiting() && held.kind !== 'cannot' && run.kind !== 'schedule') return { kind: 'result', result: { kind: 'nothing_new', progress: held.progress } };
-                return { kind: 'result', result: decideCheck(run, held, reads, finish, apps?.waiting() ?? false) };
+                return { kind: 'result', result: decideCheck(run, held, reads, finish, computerPending || (apps?.waiting() ?? false)) };
             }
             case 'not_permitted':
                 return { kind: 'stopped' };

@@ -150,12 +150,23 @@ export const BRICK_COMPUTER_TIME_CARD = "brick.computer_time";
 export const COMPUTER_TIME_ASK = "ask";
 export const COMPUTER_TIME_WAIT = "wait";
 
-/** The day computer time renews, as people say it: "1 Dec". The month turns over at the start of the day in UTC. */
-export function renewalDay(renewsAt: string, locale?: string): string {
-    return new Date(renewsAt).toLocaleDateString(locale?.toLowerCase().startsWith("en") ? "en-GB" : locale, {
+/**
+ * The morning the reminder is set for, as people say it ("1 Dec"): the first 9:00 on their clock at or after the renewal, which
+ * is the day after when it renews later than that where they are. The bot server sets it the same way.
+ */
+export function reminderDay(renewsAt: string, locale?: string, timeZone?: string): string {
+    const renews = new Date(renewsAt);
+    const clock = new Intl.DateTimeFormat("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone,
+    }).format(renews);
+    const day = clock > "09:00" ? new Date(renews.getTime() + 24 * 60 * 60 * 1000) : renews;
+    return day.toLocaleDateString(locale?.toLowerCase().startsWith("en") ? "en-GB" : locale, {
         day: "numeric",
         month: "short",
-        timeZone: "UTC",
+        timeZone,
     });
 }
 
@@ -169,7 +180,7 @@ export function computerTimeCard(offer: ComputerTimeOut, ll: TranslationFunction
         { id: COMPUTER_TIME_ASK, label: text.ask(), line: offer.resumes ? text.askResumes() : text.askLine() },
         {
             id: COMPUTER_TIME_WAIT,
-            label: text.wait({ date: renewalDay(offer.renewsAt, locale) }),
+            label: text.wait({ date: reminderDay(offer.renewsAt, locale) }),
             line: offer.resumes ? text.waitResumes() : text.waitLine(),
         },
     ]);

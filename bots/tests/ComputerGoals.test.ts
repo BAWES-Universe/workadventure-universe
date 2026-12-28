@@ -43,6 +43,20 @@ describe('a check using the computer', () => {
         expect(one.start).toHaveBeenCalledWith(expect.anything(), { title: 'Check prices', brief: 'KWI to IST on 12 Dec', writes: false });
     });
 
+    it('stops waiting for a start that outlasts the check, and counts what it left to do', async () => {
+        vi.useFakeTimers();
+        try {
+            const slow: TaskComputer = { ...computer([]), start: () => new Promise(() => undefined) };
+            const pending = vi.fn();
+            const said = useComputer(slow, run({ leaseUntil: '2026-11-15T06:07:00Z' }), ask, async () => true, () => NOW, undefined, pending);
+            await vi.advanceTimersByTimeAsync(6 * 60_000);
+            expect(await said).toContain('may or may not have started');
+            expect(pending).toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('ends quietly when the job waits for them, is in line, or outlasts the check: the job speaks for itself', async () => {
         const waiting = await useComputer(computer([{ status: 'waiting', over: false, endedBy: null, answer: null }]), run(), ask, async () => true, () => NOW);
         const queued = await useComputer(computer([], { ok: true, job: { id: 'job-1', status: 'queued', queuedFor: 'allowance' } }), run(), ask, async () => true, () => NOW);
