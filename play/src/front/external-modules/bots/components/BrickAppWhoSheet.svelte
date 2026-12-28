@@ -1,10 +1,10 @@
 <script lang="ts">
     // "Who can use it" for an App of the Brick itself (page-who.jpg): the people who manage the Brick, as new and changed
-    // actions start, or everyone there. Choosing everyone confirms the list as it was when the sheet opened; nothing else does.
+    // actions start, or everyone there. Each choice acts on the list as it was when the sheet opened.
     import LL from "../../../../i18n/i18n-svelte";
     import AppSheet from "../../../Chat/Bricks/Apps/AppSheet.svelte";
     import { refusalWords } from "../../../Chat/Bricks/Apps/AppWords";
-    import { confirmAllTools } from "../stores/BotToolsStore";
+    import { closeToManagers, confirmAllTools } from "../stores/BotToolsStore";
     import { openRows, type ServerTools } from "../toolsModel";
     import { IconCheck } from "@wa-icons";
 
@@ -21,7 +21,9 @@
     $: words = $LL.chat.brick.apps.control;
     // What the person is looking at: a list that moved since is not opened (Orbit says so)
     const seen = data.policyRevision;
+    // Neither is ticked while only some of it is open
     $: managersOnly = data.tools.every((tool) => tool.state !== "confirmed");
+    $: everyoneOn = data.tools.every((tool) => tool.state === "confirmed");
     $: rows = openRows(data);
     $: hint =
         rows.join() === "looksUp,makesNew"
@@ -39,14 +41,21 @@
         if (!saving) onClose();
     }
 
-    async function everyone() {
+    let chosen: "managers" | "everyone" = "everyone";
+
+    async function choose(who: "managers" | "everyone") {
         if (saving) return;
+        // Chosen as it is already: nothing to change
+        if (who === "managers" ? managersOnly : everyoneOn) return onClose();
         saving = true;
+        chosen = who;
         failed = "";
-        await confirmAllTools(botId, serverId, false, seen)
+        const done =
+            who === "managers" ? closeToManagers(botId, serverId, seen) : confirmAllTools(botId, serverId, false, seen);
+        await done
             .then(onOpened)
             .catch((error) => {
-                console.warn("Could not open the App to everyone there", error);
+                console.warn("Could not change who can use the App", error);
                 failed = refusalWords(error, $LL.chat.brick.apps.mapBot.failed());
             })
             .finally(() => (saving = false));
@@ -62,27 +71,33 @@
 >
     <span class="wh-head">{place ? words.whoSheetHead({ app: appName, place }) : appName}</span>
     <div class="wh-card">
-        {#if managersOnly}
-            <button type="button" class="wh-opt" aria-pressed="true" data-testid="app-who-managers" on:click={close}>
-                <span class="wh-tx">
-                    <b>{words.managersOnly({ brick: botName })}</b>
-                    <span>{words.newStart()}</span>
-                </span>
-                <span class="wh-tick"><IconCheck font-size="18" /></span>
-            </button>
-        {/if}
         <button
             type="button"
             class="wh-opt"
-            aria-pressed="false"
+            aria-pressed={managersOnly}
+            disabled={saving}
+            data-testid="app-who-managers"
+            on:click={() => choose("managers")}
+        >
+            <span class="wh-tx">
+                <b>{words.managersOnly({ brick: botName })}</b>
+                <span>{saving && chosen === "managers" ? $LL.chat.messageActions.saving() : words.newStart()}</span>
+            </span>
+            {#if managersOnly}<span class="wh-tick"><IconCheck font-size="18" /></span>{/if}
+        </button>
+        <button
+            type="button"
+            class="wh-opt"
+            aria-pressed={everyoneOn}
             disabled={saving}
             data-testid="app-who-everyone"
-            on:click={everyone}
+            on:click={() => choose("everyone")}
         >
             <span class="wh-tx">
                 <b>{words.everyoneThere()}</b>
-                <span>{saving ? $LL.chat.messageActions.saving() : hint}</span>
+                <span>{saving && chosen === "everyone" ? $LL.chat.messageActions.saving() : hint}</span>
             </span>
+            {#if everyoneOn}<span class="wh-tick"><IconCheck font-size="18" /></span>{/if}
         </button>
     </div>
     {#if failed}<p role="alert" class="wh-bad">{failed}</p>{/if}

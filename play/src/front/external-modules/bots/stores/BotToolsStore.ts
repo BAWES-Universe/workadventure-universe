@@ -118,6 +118,19 @@ export async function confirmAllTools(
     }
 }
 
+/** Keep an App to the people who manage the Brick again, on the list as the person saw it */
+export async function closeToManagers(botId: string, serverId: string, seenRevision: number): Promise<void> {
+    current = botId;
+    try {
+        take(botId, await botApiService.closeMcpTools(botId, serverId, seenRevision));
+    } catch (error) {
+        await loadServerTools(botId, serverId).catch((loadError) =>
+            console.error("[BotToolsStore] Failed to read the tools again:", loadError)
+        );
+        throw error;
+    }
+}
+
 /** Change one heading's choice in what is held, leaving every other heading and the revision as they are */
 function withSetting(botId: string, serverId: string, heading: Heading, value: Setting): void {
     const held = forBot(botId);

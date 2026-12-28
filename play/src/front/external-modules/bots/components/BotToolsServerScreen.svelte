@@ -82,7 +82,7 @@
 
     /** The sheet "who can use it", opened from the row */
     let changing = false;
-    /** The same for an App of the Brick itself, while some of it waits to be confirmed */
+    /** The same for an App of the Brick itself: opened to everyone there, or kept to the people who manage it */
     let opening = false;
     // A sign-in that is one person's works for them alone, confirmed or not: nothing to open here
     $: only = server?.onlyFor;
@@ -91,8 +91,9 @@
         !share &&
         !only &&
         !!data &&
+        data.kind !== "appActions" &&
         data.state !== "notCheckedYet" &&
-        data.tools.some((tool) => tool.state !== "confirmed");
+        data.tools.length > 0;
 
     /** Words for who can use an App of the Brick itself, which was never given an audience */
     function whoIs(list: ServerTools): { title: string; hint: string } {

@@ -3520,6 +3520,15 @@ export class BotApiService {
     }
 
     /** Confirm all of a server's tools, as the list looked when the person saw it (Orbit refuses if it moved since) */
+    /** "People who manage {brick}": the App's actions wait again, so people there no longer use it */
+    async closeMcpTools(botId: string, serverId: string, policyRevision: number): Promise<ServerTools> {
+        const response = await this.fetch(
+            `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/tools/confirm`,
+            { method: "POST", body: JSON.stringify({ policyRevision, managersOnly: true }) }
+        );
+        return readServerTools(await response.json());
+    }
+
     async confirmMcpTools(
         botId: string,
         serverId: string,

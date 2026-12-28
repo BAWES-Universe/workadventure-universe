@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     getMcpServerTools: vi.fn(),
     moveMcpTool: vi.fn(),
     confirmMcpTools: vi.fn(),
+    closeMcpTools: vi.fn(),
     saveMcpServerSettings: vi.fn(),
     getBotToolSettings: vi.fn(),
     saveBotToolSettings: vi.fn(),
@@ -363,6 +364,20 @@ describe("the bot page's Tools screens (game #1655)", () => {
         expect(mocks.confirmMcpTools).toHaveBeenCalledWith("b1", "s1", 4);
         expect(document.querySelector('[data-testid="app-who-sheet"]')).toBeNull();
         expect(byTestId("app-who")?.textContent).toContain("Everyone there");
+
+        // It can be taken back
+        mocks.closeMcpTools.mockResolvedValue(
+            answer({
+                policyRevision: 6,
+                state: "notConfirmedYet",
+                tools: answer().tools.map((t) => ({ ...t, state: "notConfirmedYet" })),
+            })
+        );
+        await click(byTestId("bot-tools-share-change"));
+        expect(document.querySelector('[data-testid="app-who-everyone"]')?.getAttribute("aria-pressed")).toBe("true");
+        await click(document.querySelector('[data-testid="app-who-managers"]'));
+        expect(mocks.closeMcpTools).toHaveBeenCalledWith("b1", "s1", 5);
+        expect(byTestId("app-who")?.textContent).toContain("People who manage Linear SH");
     });
 
     it("says who alone can use an App signed in as one person, and offers no opening", async () => {
