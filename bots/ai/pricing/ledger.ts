@@ -76,11 +76,11 @@ export function hasFigure(metadata: CallMetadata | undefined): boolean {
  * unknown and a model on someone's own computer stays a real zero. Where the provider had already said what the input was
  * (and how much of it came from the cache), that is used in place of the length. Pictures are not in a figure worked out here.
  */
-export function estimateStoppedCall(config: PricedConfig, sent: readonly string[], received: string, at: Date, soFar?: CallMetadata): { cost: CallCost; usage: CallUsage } {
+export function estimateStoppedCall(config: PricedConfig, sent: readonly string[], received: string, at: Date, soFar?: CallMetadata): { cost: CallCost; usage: CallUsage; counted: true } {
     const input = usageFromMetadata(soFar) ?? { ...emptyUsage(), inputTokens: sent.reduce((sum, text) => sum + tokensIn(text), 0) };
     const usage = { ...input, outputTokens: tokensIn(received) };
     const cost = priceCall({ config, usage, at });
-    return { cost: cost.basis === 'priced' || cost.basis === 'override' ? { ...cost, basis: 'estimated' } : cost, usage };
+    return { cost: cost.basis === 'priced' || cost.basis === 'override' ? { ...cost, basis: 'estimated' } : cost, usage, counted: true };
 }
 
 /** What a reply cost in all: the figures Orbit keeps on a usage row. */
@@ -91,6 +91,8 @@ export interface TurnCost {
     source: string | null;
     version: string | null;
     usage: CallUsage;
+    /** Set when some of the tokens were counted from text (a stopped call), whatever the cost's basis is. */
+    counted?: boolean;
 }
 
 /** How a call to the provider ended: a reply whose last call failed left the person without a full answer (#1498). */
@@ -104,12 +106,13 @@ export interface CallOutcome {
 }
 
 export class UsageLedger {
-    private readonly calls: Array<{ cost: CallCost; usage: CallUsage }> = [];
+    private readonly calls: Array<{ cost: CallCost; usage: CallUsage; counted?: boolean }> = [];
     private last: CallOutcome | null = null;
     private answerKept = false;
-    private callLeftOut = false;
+    /** The tokens of cut-off calls that nobody could price: in the reply's counts, not in its cost. */
+    private readonly leftOut: CallUsage[] = [];
 
-    add(entry: { cost: CallCost; usage: CallUsage }): void {
+    add(entry: { cost: CallCost; usage: CallUsage; counted?: boolean }): void {
         this.calls.push(entry);
     }
 
@@ -119,9 +122,9 @@ export class UsageLedger {
         this.answerKept = false;
     }
 
-    /** A cut-off call that nobody could price is not in the total, which makes the total an estimate. */
-    leftOneOut(): void {
-        this.callLeftOut = true;
+    /** A cut-off call that nobody could price is not in the cost, which makes the cost an estimate. Its tokens still count. */
+    leftOneOut(usage: CallUsage): void {
+        this.leftOut.push(usage);
     }
 
     /** The latest call was only finishing an answer the person already has, and failed: the answer stands. */
@@ -143,7 +146,7 @@ export class UsageLedger {
     summary(): TurnCost | null {
         if (this.calls.length === 0) return null;
         const usage = emptyUsage();
-        for (const { usage: used } of this.calls) {
+        for (const used of [...this.calls.map((call) => call.usage), ...this.leftOut]) {
             usage.inputTokens += used.inputTokens;
             usage.cachedTokens += used.cachedTokens;
             usage.cacheWriteTokens += used.cacheWriteTokens;
@@ -151,12 +154,13 @@ export class UsageLedger {
             usage.reasoningTokens += used.reasoningTokens;
         }
         const costs = this.calls.map((call) => call.cost);
+        const counted = this.leftOut.length > 0 || this.calls.some((call) => call.counted) ? { counted: true } : {};
         // One call nobody can price makes the reply's cost unknown: a total that leaves a call out would be a guess
         if (costs.some((cost) => cost.basis === 'unknown')) {
-            return { basis: 'unknown', micros: null, source: firstOf(costs, 'source'), version: joined(costs), usage };
+            return { basis: 'unknown', micros: null, source: firstOf(costs, 'source'), version: joined(costs), usage, ...counted };
         }
         // One estimated call, or one left out, makes the whole total an estimate
-        const basis: CostBasis = this.callLeftOut || costs.some((cost) => cost.basis === 'estimated')
+        const basis: CostBasis = this.leftOut.length > 0 || costs.some((cost) => cost.basis === 'estimated')
             ? 'estimated'
             : costs.every((cost) => cost.basis === costs[0].basis) ? costs[0].basis : 'priced';
         return {
@@ -165,6 +169,7 @@ export class UsageLedger {
             source: firstOf(costs, 'source'),
             version: joined(costs),
             usage,
+            ...counted,
         };
     }
 }

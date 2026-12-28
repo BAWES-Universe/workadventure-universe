@@ -50,11 +50,11 @@ const done = (extra: object = {}) => ({
 const cancelled = { content: "", done: true, metadata: { tokensUsed: 0, latency: 1, error: false, cancelled: true } };
 const callsTool = { content: "", done: false, toolCalls: [{ id: "c1", name: "lookup", arguments: "{}" }] };
 
-function adminApiMock(settings: object = { costPerToken: 0.000002 }) {
+function adminApiMock(settings: object = { costPerToken: 0.000002 }, type = "openai") {
     return {
         adminApiToken: "service-token",
         getAIProviderCredentials: vi.fn().mockResolvedValue({
-            providerId: "test-provider", name: "TestBot", type: "openai", enabled: true, endpoint: "https://api.example.test/v1",
+            providerId: "test-provider", name: "TestBot", type, enabled: true, endpoint: "https://api.example.test/v1",
             apiKeyEncrypted: "x", model: "unlisted-model", temperature: 0.7, maxTokens: 512, supportsStreaming: true,
             settings,
         }),
@@ -66,9 +66,9 @@ function adminApiMock(settings: object = { costPerToken: 0.000002 }) {
     } as any;
 }
 
-async function reply(stop?: { controller: AbortController; after: string }, settings?: object) {
+async function reply(stop?: { controller: AbortController; after: string }, settings?: object, type?: string) {
     const { AIService } = await import("../ai/AIService");
-    const adminApi = adminApiMock(settings);
+    const adminApi = adminApiMock(settings, type);
     const memory: any = { getMemory: vi.fn(() => null), getPendingMediaNotice: vi.fn(() => "") };
     const service = new AIService(memory, adminApi, "http://admin.local");
     const stream = service.generateBotResponseStream("bot-1", 42, "hi", "You are a bot.", "test-provider", "space-1", "", undefined, undefined, stop?.controller.signal);
@@ -206,6 +206,26 @@ describe("AIService: a stopped or failed reply", () => {
         expect(rows).toHaveLength(1);
         // The known part, shown as an estimate because a call is missing from it
         expect(rows[0].price).toMatchObject({ costBasis: "estimated", costMicros: 1000 });
+        // The cut-off call's tokens are still counted
+        expect(rows[0].price.inputTokens).toBeGreaterThan(1000);
+        expect(rows[0].price.outputTokens).toBe(100 + countTokens("Here is what I found"));
+        expect(rows[0].tokensUsed).toBe(rows[0].price.inputTokens + rows[0].price.outputTokens);
+    });
+
+    it.each([
+        ["a model on someone's own computer", "lmstudio", "own_computer", 0],
+        ["a model with no known price", "openai", "unknown", null],
+    ])("counts the tokens of a stopped reply on %s, and leaves its cost as it is", async (_name, type, costBasis, costMicros) => {
+        hoisted.generateStream.mockImplementation(async function* () {
+            yield { content: "A long answer that the person stops", done: false };
+            yield cancelled;
+        });
+        const rows = await reply({ controller: new AbortController(), after: "stops" }, {}, type);
+
+        expect(rows[0].price).toMatchObject({ costBasis, costMicros });
+        expect(rows[0].completionTokens).toBe(countTokens("A long answer that the person stops"));
+        expect(rows[0].promptTokens).toBeGreaterThan(0);
+        expect(rows[0].tokensUsed).toBe(rows[0].promptTokens + rows[0].completionTokens);
     });
 
     it("prices the input the provider had already reported, cache reads apart, and counts the estimate's tokens", async () => {

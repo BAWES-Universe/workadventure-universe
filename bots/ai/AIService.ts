@@ -4156,8 +4156,8 @@ ${toolsOffClosing()}`;
                 console.log(`[AIService] trackUsage called: botId=${botId}, providerId=${providerId}, tokensUsed=${metadata.tokensUsed}, cost=${cost.micros} micro-dollars (${cost.basis})`);
             }
 
-            // A stopped call has no token counts of its own, so an estimated row's counts take the estimate: a cost never stands beside no tokens
-            const estimate = cost.basis === 'estimated' ? cost.usage : null;
+            // A stopped call has no token counts of its own, so the row takes the ledger's, whether or not its cost could be worked out
+            const estimate = cost.counted ? cost.usage : null;
             const promptTokens = Math.max(metadata.promptTokens || 0, estimate ? estimate.inputTokens + estimate.cachedTokens + estimate.cacheWriteTokens : 0);
             const completionTokens = Math.max(metadata.completionTokens || 0, estimate ? estimate.outputTokens + estimate.reasoningTokens : 0);
 
@@ -4246,7 +4246,7 @@ ${toolsOffClosing()}`;
                 const estimate = estimateStoppedCall(config, sentTexts, received + (soFar.pendingText ?? ''), sentAt, soFar);
                 // An estimate nobody can price must not take away the figure the reply's finished calls already have
                 if (estimate.cost.basis !== 'unknown' || !ledger.summary()) ledger.add(estimate);
-                else ledger.leftOneOut();
+                else ledger.leftOneOut(estimate.usage);
             }
         }
     }
