@@ -1669,6 +1669,11 @@ export class AdminApiService {
 
     async reportWork(body: object): Promise<import('./ReportDelivery').ReportWork> {
         const response = await this.brickCall<import('./ReportDelivery').ReportWork>('post', 'api/bricks/reports/work', body);
+        const { action } = body as { action?: unknown };
+        // An acknowledgement counts only when Orbit says so: a 200 from something in between (a page, say) must not clear the records
+        if ((action === 'event' || action === 'notice') && (response.data as { ok?: unknown } | undefined)?.ok !== true) {
+            throw new Error('Orbit did not acknowledge');
+        }
         return response.data;
     }
 

@@ -97,8 +97,10 @@
                 <section class="rs-receipt" data-testid="privateReceipt">
                     <strong>{$LL.chat.brick.report.receipt()} · <bdi>{receipt.reference}</bdi></strong>
                     <div>
-                        {$LL.chat.brick.report.progress[receipt.status]()} ·
-                        {$LL.chat.brick.report.frequency[receipt.frequency]()}
+                        {$LL.chat.brick.report.progress[receipt.status]()}
+                        {#if receipt.frequency === "recurring"}
+                            · {$LL.chat.brick.report.frequency.recurring()}
+                        {/if}
                     </div>
                     <button type="button" on:click={() => readReportStatus(report.id, report.key)}>
                         {$LL.chat.brick.report.update()}
@@ -183,8 +185,9 @@
     }
     .rs-receipt button {
         color: inherit;
+        font: inherit;
         text-decoration: underline;
-        padding-block: 6px;
+        padding: 6px 0;
     }
     .rs-scrim {
         position: fixed;
@@ -246,6 +249,11 @@
         letter-spacing: 0.14em;
         text-transform: uppercase;
         color: rgba(244, 242, 250, 0.64);
+    }
+    /* Arabic has no capitals: these would only shout the Latin name inside a question, and spread the letters apart */
+    :global([dir="rtl"]) .rs-fields dt {
+        letter-spacing: normal;
+        text-transform: none;
     }
     .rs-fields dd {
         margin: 2px 0 0;

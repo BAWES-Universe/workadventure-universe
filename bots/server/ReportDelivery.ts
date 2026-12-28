@@ -15,9 +15,23 @@ interface Diagnostic {
     release?: string;
 }
 
+interface FixNotice {
+    key: string;
+    botId: string;
+    address: string;
+    release: string;
+    idea?: boolean;
+    /** The problem's name from Orbit's own fixed list, never words of a report or a chat. */
+    title?: { en: string; ar: string };
+    /** The language the reader used when they last looked at their report; absent when Orbit does not know it. */
+    lang?: 'en' | 'ar';
+    /** A suggestion that is live: what its sender hears, to whoever asked to. */
+    suggestion?: { title: string; now: string; link: string };
+}
+
 export interface ReportWork {
     diagnostic?: Diagnostic;
-    notice?: { key: string; botId: string; address: string; release: string; idea?: boolean; suggestion?: { title: string; now: string; link: string } };
+    notice?: FixNotice;
 }
 
 /** On the one message a sender hears when their suggestion is live. */
@@ -29,6 +43,26 @@ export function suggestionLiveText({ title, now }: { title: string; now: string 
     const what = now.trim().replace(/[.!؟\s]+$/, '');
     if (what) return arabic ? `يمكنك الآن ${what}. ساعد اقتراحك. شكرًا لك.` : `You can now ${what}. Your suggestion helped. Thank you.`;
     return arabic ? `أصبح اقتراحك «${title}» متاحًا الآن. شكرًا لك.` : `Your suggestion “${title}” is now live. Thank you.`;
+}
+
+/** A name fit to stand inside a sentence: one short line. */
+const isTitle = (title: unknown): title is string => typeof title === 'string' && /^[^\p{Cc}\u2028\u2029]{1,150}$/u.test(title);
+
+/** What the chat says once the fix is live: in the reader's language alone, or in both when it is not known. */
+export function fixNoticeWords({ release, idea, title, lang }: Pick<FixNotice, 'release' | 'idea' | 'title' | 'lang'>): string {
+    const named = !idea && title && isTitle(title.en) && isTitle(title.ar) ? title : undefined;
+    let en = `A problem you reported is fixed in ${release}.`;
+    let ar = `تم إصلاح مشكلة أبلغت عنها في الإصدار ${release}.`;
+    if (idea) {
+        en = `Your suggestion is now available in ${release}.`;
+        ar = `أصبح اقتراحك متاحًا في الإصدار ${release}.`;
+    } else if (named) {
+        en = `We fixed “${named.en}”. The fix is live in ${release}.`;
+        ar = `أصلحنا مشكلة «${named.ar}». الإصلاح متاح الآن في الإصدار ${release}.`;
+    }
+    if (lang === 'ar') return ar;
+    if (lang === 'en') return en;
+    return `${en}\n${ar}`;
 }
 
 /** Reconstruct the final payload at the transport boundary. Neither the SDK's global scope nor
@@ -86,15 +120,21 @@ const SAID_KEEP_SECONDS = 30 * 24 * 60 * 60;
 export function saidNotices(redis: () => Pick<EvidenceRedis, 'hGetAll' | 'hSet' | 'expire'> | null = () => null): SaidNotices {
     // This server's own memory too, for while the shared store is away
     const here = new Set<string>();
+    const remember = (key: string) => {
+        here.add(key);
+        if (here.size > REMEMBERED_REPORTS) here.delete(here.values().next().value as string);
+    };
     return {
         async has(key) {
             if (here.has(key)) return true;
             const stored = await redis()?.hGetAll(SAID_PREFIX + key).catch(() => undefined);
-            return stored?.at !== undefined;
+            if (stored?.at === undefined) return false;
+            // Said by another server: kept here too, in case the shared store is away when Orbit offers it again
+            remember(key);
+            return true;
         },
         async add(key) {
-            here.add(key);
-            if (here.size > REMEMBERED_REPORTS) here.delete(here.values().next().value as string);
+            remember(key);
             const client = redis();
             if (!client) return;
             try {
@@ -151,11 +191,7 @@ export async function deliverReports(
     if (event?.event_id) await deliverDiagnostic({ ...event, event_id: event.event_id }, work, send);
     if (notice && VERSION.test(notice.release) && /^[0-9a-f]{64}$/.test(notice.key)) {
         const suggestion = notice.suggestion;
-        const words = suggestion
-            ? suggestionLiveText(suggestion)
-            : notice.idea
-            ? 'An idea you sent is now in ' + notice.release + '.\nفكرة أرسلتها أصبحت متاحة في الإصدار ' + notice.release + '.'
-            : 'A problem you reported is fixed in ' + notice.release + '.\nتم إصلاح مشكلة أبلغت عنها في الإصدار ' + notice.release + '.';
+        const words = suggestion ? suggestionLiveText(suggestion) : fixNoticeWords(notice);
         let done = await said.has(notice.key).catch(() => false);
         // What the game draws "Try it" and "What I helped with" under
         const content = suggestion ? { [BRICK_HELPED_KEY]: { title: suggestion.title, link: suggestion.link } } : undefined;

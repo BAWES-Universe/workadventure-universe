@@ -150,7 +150,7 @@ describe("the line under the answer and what was sent", () => {
         game.status.mockResolvedValue({ state: "taken_back", words: "" });
         part = new BrickReportLine({ target, props: { reports: [fresh], messageAt: NOW } });
         await settle();
-        expect(game.status).toHaveBeenCalledWith("note-other-device", "key-1234567890abcdef");
+        expect(game.status).toHaveBeenCalledWith("note-other-device", "key-1234567890abcdef", "en-US");
         expect(byId("brickReportTakenBack")?.textContent).toBe("Taken back");
         part.$destroy();
         part = new BrickReportLine({ target, props: { reports: [fresh], messageAt: NOW } });
@@ -188,11 +188,12 @@ describe("the line under the answer and what was sent", () => {
         await settle();
         expect(text()).toContain("RC-1234ABCD");
         expect(text()).toContain("Computer returned an earlier job");
+        expect(text()).toContain("In progress · Reported more than once");
         expect(text()).not.toContain(report.key);
         game.status.mockResolvedValueOnce({ state: "taken_back", words: "" });
         byId("privateReceipt")?.querySelector("button")?.click();
         await settle();
-        expect(game.status).toHaveBeenLastCalledWith(report.id, report.key);
+        expect(game.status).toHaveBeenLastCalledWith(report.id, report.key, "en-US");
         expect(byId("privateReceipt")).toBeNull();
     });
 
@@ -204,7 +205,9 @@ describe("the line under the answer and what was sent", () => {
         });
         part = new BrickReportSheet({ target, props: { isOpen: true, report, messageAt: NOW }, intro: false });
         await settle();
-        expect(text()).toContain("Closed: works as meant");
+        expect(text()).toContain("Closed · Working as intended");
+        // Reported once: the line says where it stands and nothing more
+        expect(text()).not.toContain("Closed · Working as intended ·");
     });
 
     it("shows the note as kept, what is never sent, and the person's words as they would go, not sent yet", async () => {
@@ -212,15 +215,15 @@ describe("the line under the answer and what was sent", () => {
         await settle();
         expect(byId("brickReportKind")?.textContent?.trim()).toBe("Problem · Pages");
         expect(byId("brickReportTitle")?.textContent).toBe("Failed: read_page");
-        expect(byId("brickReportRetried")?.textContent).toBe("Yes, before sending");
-        expect(text()).toContain("Your words, not sent yet Links on my listings page do nothing when tapped.");
-        expect(text()).toContain("This is exactly what would go with the note. Nothing else you wrote is sent.");
+        expect(byId("brickReportRetried")?.textContent).toBe("Yes, before sending the report.");
+        expect(text()).toContain("Your text hasn’t been sent yet Links on my listings page do nothing when tapped.");
+        expect(text()).toContain("Only the text shown here will be added to the report.");
         expect(text()).toContain(
-            "Sent: the kind of problem, which parts of Universe were involved, what was being done, what went wrong, whether it was tried again, and for an App its connection number. Not sent: your name, your messages, links or files; your words go only if you press Send. The Universe team sees how many Bricks hit this, never whose."
+            "The report includes the problem type, the affected feature, what the Brick was doing, what went wrong and whether it tried again. It also says which Universe version this was and whether the Brick used its owner’s AI key. For an App, Universe may use the connection number to identify the App. Your name, chat messages, links and files aren’t included automatically. We send the text you add only when you choose Send my words."
         );
         expect(game.addWords).not.toHaveBeenCalled();
         // What became of it is read from Orbit when it opens
-        expect(game.status).toHaveBeenCalledWith("note-1", "key-1234567890abcdef");
+        expect(game.status).toHaveBeenCalledWith("note-1", "key-1234567890abcdef", "en-US");
     });
 
     it('a check that repeated an alert reads "Problem · Checks and goals" with the title "Repeated an alert", and says what is and is not sent (mock "tell once", frame 6)', async () => {
@@ -239,7 +242,7 @@ describe("the line under the answer and what was sent", () => {
         expect(byId("brickReportKind")?.textContent?.trim()).toBe("Problem · Checks and goals");
         expect(byId("brickReportTitle")?.textContent).toBe("Repeated an alert");
         expect(text()).toContain(
-            "Sent: the kind of problem, which parts of Universe were involved, what was being done, what went wrong, whether it was tried again, and for an App its connection number. Not sent: your name, your messages, links or files;"
+            "For an App, Universe may use the connection number to identify the App. Your name, chat messages, links and files aren’t included automatically."
         );
     });
 
@@ -268,10 +271,12 @@ describe("the line under the answer and what was sent", () => {
         await settle();
         byId("brickReportSendWords")?.click();
         await settle();
-        expect(byId("brickReportWordsProblem")?.textContent?.trim()).toBe("Your words didn’t go. Try again.");
+        expect(byId("brickReportWordsProblem")?.textContent?.trim()).toBe("We couldn’t send your text. Try again.");
         byId("brickReportSendWords")?.click();
         await settle();
-        expect(byId("brickReportWordsProblem")?.textContent?.trim()).toBe("Words can only be added within 24 hours.");
+        expect(byId("brickReportWordsProblem")?.textContent?.trim()).toBe(
+            "You can add text within 24 hours of sending the report."
+        );
         expect(byId("brickReportSendWords")).toBeNull();
     });
 
@@ -335,6 +340,22 @@ describe("the line under the answer and what was sent", () => {
         expect(get(privateReceipts).get("note-r")).toEqual(receipt);
     });
 
+    it("a read that answers after the note was taken back does not put its receipt back", async () => {
+        const receipt = { reference: "RC-1234ABCD", status: "new", frequency: "recorded" };
+        let finish: (value: { state: string; words: string; receipt?: object }) => void = () => {};
+        game.status.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finish = resolve;
+                })
+        );
+        const slow = readReportStatus("note-late", "key");
+        takenBackReports.set(new Set(["note-late"]));
+        finish({ state: "live", words: "", receipt });
+        await slow;
+        expect(get(privateReceipts).has("note-late")).toBe(false);
+    });
+
     it("a note with no words and not tried again shows neither", async () => {
         part = new BrickReportSheet({
             target,
@@ -393,10 +414,12 @@ describe("the line under the answer and what was sent", () => {
         await settle();
         byId("brickReportTakeBack")?.click();
         await settle();
-        expect(byId("brickReportProblem")?.textContent?.trim()).toBe("That didn’t work. Try again.");
+        expect(byId("brickReportProblem")?.textContent?.trim()).toBe("We couldn’t take back the report. Try again.");
         byId("brickReportTakeBack")?.click();
         await settle();
-        expect(byId("brickReportProblem")?.textContent?.trim()).toBe("It can only be taken back within 24 hours.");
+        expect(byId("brickReportProblem")?.textContent?.trim()).toBe(
+            "You can take back the report within 24 hours of sending it. Deleting the chat won’t withdraw it."
+        );
         expect(byId("brickReportTakeBack")).toBeNull();
         expect(game.closeModal).not.toHaveBeenCalled();
     });
