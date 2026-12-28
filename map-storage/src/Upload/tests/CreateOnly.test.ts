@@ -59,7 +59,7 @@ import { S3FileSystem } from "../S3FileSystem";
 
 const key = "rooms/a/map.wam";
 const blank = { version: "2.0.0", mapUrl: "./map.tmj", areas: [], entities: {}, entityCollections: [] };
-let server: Server;
+let server: Server | undefined;
 async function listen(app: express.Express) {
     server = app.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -68,8 +68,10 @@ async function listen(app: express.Express) {
     return `http://127.0.0.1:${address.port}`;
 }
 afterEach(() => {
-    server.close();
-    server.closeAllConnections();
+    // Some cases start none.
+    server?.close();
+    server?.closeAllConnections();
+    server = undefined;
 });
 
 describe("WAM writes", () => {

@@ -40,6 +40,7 @@ import { WebHookService } from "../../Services/WebHookService";
 import { UploadController } from "../UploadController";
 import { DiskFileSystem } from "../DiskFileSystem";
 import { isRecoveryCopy } from "../RecoveryCopy";
+import { FileNotFoundError } from "../FileNotFoundError";
 import type { FileSystemInterface } from "../FileSystemInterface";
 import { S3FileSystem } from "../S3FileSystem";
 
@@ -758,6 +759,53 @@ describe("folder changes and unsaved edits", () => {
             ])
         ).toBe(200);
         expect(await copies()).toEqual([kept]);
+    });
+
+    it.each(["cannot be read back", "is gone"])(
+        "keeps the earlier room when a write refused on a second send %s",
+        async (after) => {
+            const saved = blank.replace("map.tmj", "saved.tmj");
+            await disk.writeStringAsFile(key, saved);
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const read = disk.readFileAsString.bind(disk);
+            let refused = false;
+            vi.spyOn(disk, "readFileAsString").mockImplementation((file, ...rest) => {
+                if (!refused || file !== key) return read(file, ...rest);
+                return Promise.reject(after === "is gone" ? new FileNotFoundError("gone") : new Error("unreachable"));
+            });
+            const write = disk.writeStringAsFile.bind(disk);
+            vi.spyOn(disk, "writeStringAsFile").mockImplementationOnce(async (file, content) => {
+                await write(file, content);
+                refused = true;
+                // The client sent it again after the reply was lost, and the store refused the second send.
+                throw Object.assign(new Error("refused"), { $metadata: { httpStatusCode: 412, attempts: 2 } });
+            });
+            const chunks: Buffer[] = [];
+            const archive = archiver("zip");
+            archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+            archive.append(blank, { name: "map.wam" });
+            await archive.finalize();
+            const body = new FormData();
+            body.append("directory", "/rooms/a");
+            body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+
+            expect((await fetch(url + "/upload", { method: "POST", body })).status).toBe(500);
+
+            const [kept, ...others] = (await disk.listFiles("rooms/a")).filter(isRecoveryCopy);
+            expect(others).toEqual([]);
+            expect(await read("rooms/a/" + kept)).toBe(saved);
+        }
+    );
+
+    it("gives each replacement its own copy, so one giving up takes nothing from the other", async () => {
+        const first = await mapsManager.keepWhileReplacing(key, "what both replace");
+        await mapsManager.keepWhileReplacing(key, "what both replace");
+
+        await first();
+
+        const [kept, ...others] = (await disk.listFiles("rooms/a")).filter(isRecoveryCopy);
+        expect(others).toEqual([]);
+        expect(await disk.readFileAsString("rooms/a/" + kept)).toBe("what both replace");
     });
 
     it("deletes a single file that is not a room's", async () => {

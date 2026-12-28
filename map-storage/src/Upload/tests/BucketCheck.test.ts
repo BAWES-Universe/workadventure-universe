@@ -402,6 +402,7 @@ describe("the startup bucket check", () => {
         await files.checkBucket();
         objects.set("rooms/a/map.wam", '"current"');
         refuseReading("rooms/a/map.wam");
+        objects.set("rooms/a/map.tmj", '"current"');
 
         await expect(files.isFile("rooms/a/map.wam")).rejects.toMatchObject({ name: "Forbidden" });
         await expect(files.readFileAsString("rooms/a/map.wam")).rejects.toMatchObject({ name: "Forbidden" });
@@ -454,6 +455,7 @@ describe("the startup bucket check", () => {
     it.each(["none", "403 if missing"] as const)("serves an absent room file as not found (%s)", async (flaw) => {
         const files = await bucket(flaw);
         await files.checkBucket();
+        objects.set("rooms/a/map.tmj", '"current"');
         await expect(served(files, "rooms/a/map.wam")).resolves.toEqual([]);
     });
 
@@ -487,15 +489,6 @@ describe("the startup bucket check", () => {
         expect(error).toMatchObject({ name: "NotFound" });
     });
 
-    it("writes one access proof for a burst of requests for missing files in a folder", async () => {
-        const files = await bucket("403 if missing");
-        await files.checkBucket();
-        const before = puts.length;
-        await expect(served(files, "rooms/a/map.wam")).resolves.toEqual([]);
-        await expect(served(files, "rooms/a/map.wam")).resolves.toEqual([]);
-        expect(puts).toHaveLength(before + 1);
-    });
-
     it("writes nothing to prove a file missing from a folder with a file it can read", async () => {
         const files = await bucket("403 if missing");
         await files.checkBucket();
@@ -505,22 +498,21 @@ describe("the startup bucket check", () => {
         expect(puts).toHaveLength(before);
     });
 
-    it("stops writing proofs for the public once a minute's share is used", async () => {
+    it("never writes for a request anyone can send: in an empty folder the refusal stands", async () => {
         const files = await bucket("403 if missing");
         await files.checkBucket();
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         const before = puts.length;
-        const answers: unknown[] = [];
-        for (let room = 0; room < 32; room++) {
-            // eslint-disable-next-line no-await-in-loop
-            answers.push((await served(files, `rooms/${room}/map.wam`))[0]);
-        }
-        expect(puts).toHaveLength(before + 30);
-        // Past the share, the refusal stands: it is not called missing.
-        const statuses = answers.slice(30).map((answer) => (answer as S3ServiceException).$metadata.httpStatusCode);
-        expect(statuses).toEqual([403, 403]);
-        // Nothing is listed under the name, so a caller with another name for the file may try that.
-        expect(answers[31]).toMatchObject({ unlisted: true });
+        const [refusal] = await served(files, "rooms/a/map.wam");
+        expect(refusal).toMatchObject({ $metadata: { httpStatusCode: 403 }, unlisted: true });
+        expect(puts).toHaveLength(before);
+    });
+
+    it("does not check the bucket for a request anyone can send", async () => {
+        const files = await bucket("403 if missing");
+        objects.set("rooms/a/map.tmj", '"current"');
+        await expect(served(files, "rooms/a/map.wam")).resolves.toEqual([]);
+        expect(puts).toHaveLength(0);
     });
 
     it.each([
@@ -530,6 +522,7 @@ describe("the startup bucket check", () => {
         const files = await bucket(flaw);
         await files.checkBucket();
         const set = vi.fn();
+        objects.set("rooms/a/map.tmj", '"current"');
         await served(files, "rooms/a/map.wam", set);
         // The proof is reused for the second answer, which says the same.
         await served(files, "rooms/a/map.wam", set);
@@ -539,6 +532,7 @@ describe("the startup bucket check", () => {
     it("does not let the access proof of one folder answer for another", async () => {
         const files = await bucket("403 if missing");
         await files.checkBucket();
+        objects.set("rooms/a/map.tmj", '"current"');
         await expect(served(files, "rooms/a/map.wam")).resolves.toEqual([]);
         // These credentials are refused in the second folder, for reading and for writing.
         s3.middlewareStack.add(

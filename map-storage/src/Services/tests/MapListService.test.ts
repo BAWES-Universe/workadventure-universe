@@ -459,12 +459,44 @@ describe("a map list left out of date by a shutdown", () => {
 
         expect(answered?.unrepaired).toHaveLength(250);
         expect(storage.writeStringAsFile).not.toHaveBeenCalled();
-        // The reads still running give their place back.
+        // The waits still running end.
         await vi.advanceTimersByTimeAsync(MapListService.repairReadMs);
         vi.clearAllTimers();
         vi.useRealTimers();
         // eslint-disable-next-line require-atomic-updates
         MapListService.repairReadMs = readMs;
+    });
+
+    it("starts no more reads while those it gave up waiting for are unanswered", async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const unrepaired = Array.from({ length: 250 }, (_, i) => `room${i}.wam`);
+        const cache = JSON.stringify({ version: `${WAMVersionHash}-unrepaired`, maps: {}, unrepaired });
+        let reading = 0;
+        const storage = {
+            readFileAsString: (path: string) => {
+                if (!path.endsWith(".wam")) return Promise.resolve(cache);
+                reading++;
+                return new Promise<string>(() => {
+                    // A store that never answers for these rooms.
+                });
+            },
+            writeStringAsFile: vi.fn(),
+        };
+        const service = new MapListService(storage as unknown as FileSystemInterface, new WebHookService(undefined));
+
+        const first = service.readCacheFile("host");
+        await vi.advanceTimersByTimeAsync(MapListService.repairBudgetMs);
+        await first;
+        const atOnce = reading;
+        const second = service.readCacheFile("host");
+        await vi.advanceTimersByTimeAsync(MapListService.repairBudgetMs);
+        await second;
+
+        expect(atOnce).toBeLessThan(250);
+        expect(reading).toBe(atOnce);
+        vi.clearAllTimers();
+        vi.useRealTimers();
     });
 
     it("notes a queued repair before it reads the room, and gives up on a read that never ends", async () => {

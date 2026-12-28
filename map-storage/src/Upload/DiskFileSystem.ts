@@ -120,6 +120,16 @@ export class DiskFileSystem implements FileSystemInterface {
         );
     }
 
+    private isReadable(fullPath: string): Promise<boolean> {
+        return fs.promises.access(fullPath, fs.constants.R_OK).then(
+            () => true,
+            (error: NodeJS.ErrnoException) => {
+                if (error.code !== "EACCES") throw error;
+                return false;
+            }
+        );
+    }
+
     /** A name no listing shows (see getAllFilesWithin). */
     private temporaryPath(directory: string): string {
         return path.join(directory, `.wam-create-${randomUUID()}.tmp`);
@@ -154,6 +164,8 @@ export class DiskFileSystem implements FileSystemInterface {
         );
         // A link whose target is missing: a plain write creates the target and keeps the link.
         if (!found && (await this.isLink(fullPath))) return write(fullPath, "w");
+        // The access list is read from the file itself: one that may only be written is written in place.
+        if (found && !(await this.isReadable(target))) return write(target, "w");
         const temporary = this.temporaryPath(path.dirname(target));
         try {
             // Nobody else reads it while it is written: the file it replaces may be private.

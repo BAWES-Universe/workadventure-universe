@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -361,20 +361,17 @@ class MapsManager {
      * Before a file is replaced on request: keeps what it holds, in case it cannot be put back. The function returned
      * takes that copy away again, unless it was there before.
      */
-    public async keepWhileReplacing(
-        key: string,
-        content: string,
-        stays: (copy: string) => boolean = () => false
-    ): Promise<() => Promise<void>> {
-        const copy = copyPath(key, "replaced", content);
-        if (await fileSystem.writeStringAsFileIfAbsent(copy, content)) {
-            return stays(copy) ? () => Promise.resolve() : () => fileSystem.deleteFiles(copy);
-        }
-        // Something already under that name is a kept copy only if it holds this content.
-        if ((await fileSystem.readFileAsString(copy, undefined, true)) !== content) {
+    public async keepWhileReplacing(key: string, content: string): Promise<() => Promise<void>> {
+        // A name of this upload's own: another upload replacing the same content keeps, and removes, its own copy.
+        const copy = copyPath(key, "replaced", content + randomUUID());
+        // A create sent twice can be told the file exists: it is then ours.
+        if (
+            !(await fileSystem.writeStringAsFileIfAbsent(copy, content)) &&
+            (await fileSystem.readFileAsString(copy, undefined, true)) !== content
+        ) {
             throw new Error(`Another file is under the recovery copy's name: ${copy}`);
         }
-        return () => Promise.resolve();
+        return () => fileSystem.deleteFiles(copy);
     }
 
     /** Before a file is replaced on request: keeps the edits this copy has not saved. Under the edition lock. */

@@ -204,6 +204,18 @@ describe("a disk write that stops partway", () => {
         await expect(disk.writeStringAsFileIfAbsent("linked.wam", "other")).resolves.toBe(false);
     });
 
+    it("writes a file that may only be written in place, as its access cannot be copied", async () => {
+        const file = path.join(directory, "room/map.wam");
+        const { ino } = await fs.stat(file);
+        // Root may read anything, so the refusal is made here.
+        vi.spyOn(fs.promises, "access").mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EACCES" }));
+
+        await disk.writeStringAsFile("room/map.wam", "later");
+
+        expect(await fs.readFile(file, "utf-8")).toBe("later");
+        expect((await fs.stat(file)).ino).toBe(ino);
+    });
+
     it("creates through as long a chain of links as a plain write follows", async () => {
         let target = path.join(directory, "room/end.wam");
         for (let i = 0; i < 12; i++) {

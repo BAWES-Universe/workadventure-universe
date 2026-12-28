@@ -1,5 +1,4 @@
 import { once } from "node:events";
-import { setTimeout as delay } from "node:timers/promises";
 import type { Server } from "node:http";
 import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -35,7 +34,7 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
     let unreadable: boolean;
 
     beforeEach(async () => {
-        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
         stored = initial;
         unreadable = false;
         refresh.mockReset().mockResolvedValue(undefined);
@@ -150,7 +149,8 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         expect(refresh).not.toHaveBeenCalled();
         queueRemovalRepairs.mockClear();
         stored = late;
-        await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+        await vi.advanceTimersByTimeAsync(20);
+        expect(refresh).toHaveBeenCalledOnce();
         expect(queueRemovalRepairs).toHaveBeenCalledWith(expect.any(String), [key]);
     });
 
@@ -165,7 +165,8 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         expect(response.status).toBe(500);
         // Landed, then edited: the text is neither the old one nor the one written.
         stored = JSON.stringify({ ...JSON.parse(initial), mapUrl: "new.tmj", metadata: { name: "Edited" } });
-        await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+        await vi.advanceTimersByTimeAsync(50);
+        expect(refresh).toHaveBeenCalledOnce();
     });
 
     it("watches a switch whose read-back failed too, and forgets the watch once it has looked", async () => {
@@ -183,8 +184,9 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         expect(refresh).toHaveBeenCalledOnce();
         unreadable = false;
         stored = JSON.stringify({ ...JSON.parse(initial), mapUrl: "new.tmj" });
-        await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
-        await delay(150);
+        await vi.advanceTimersByTimeAsync(50);
+        expect(refresh).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(150);
         expect(refresh).toHaveBeenCalledTimes(2);
     });
 
@@ -199,7 +201,7 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         vi.mocked(fileSystem.writeStringAsFile).mockRejectedValueOnce(new Error("reply lost"));
         expect((await patch()).status).toBe(500);
         expect((await patch()).status).toBe(200);
-        await delay(150);
+        await vi.advanceTimersByTimeAsync(150);
         expect(refresh).toHaveBeenCalledOnce();
     });
 
@@ -209,6 +211,22 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         stored = initial.slice(0, 10);
         await vi.advanceTimersByTimeAsync(60_000);
         expect(JSON.parse(stored)).toMatchObject({ mapUrl: "old.tmj", entities: { chair: { x: 1 } } });
+    });
+
+    it("writes an open map again when a switch stops half way and is reported as failed", async () => {
+        await mapsManager.getOrLoadGameMap(key);
+        vi.mocked(fileSystem.writeStringAsFile).mockImplementationOnce((...[, content]) => {
+            stored = content.slice(0, 10);
+            return Promise.reject(new Error("disk full"));
+        });
+        const response = await fetch(url, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json-patch+json" },
+            body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "new.tmj" }]),
+        });
+        expect(response.status).toBe(500);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(JSON.parse(stored)).toMatchObject({ mapUrl: "old.tmj" });
     });
 
     async function replace() {
@@ -247,9 +265,11 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         await replace();
         stored = initial;
         expect(refresh).toHaveBeenCalledOnce();
-        await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+        await vi.advanceTimersByTimeAsync(20);
+        expect(refresh).toHaveBeenCalledTimes(2);
         stored = initial.replace("old.tmj", "new.tmj");
-        await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(3));
+        await vi.advanceTimersByTimeAsync(200);
+        expect(refresh).toHaveBeenCalledTimes(3);
     });
 
     it("keeps a later edit that the late write replaces, although nothing changed in the editor since", async () => {

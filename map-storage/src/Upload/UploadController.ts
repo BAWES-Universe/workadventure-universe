@@ -33,7 +33,7 @@ import { overlayWam } from "../Services/WamMerge";
 import { _axios } from "../Services/axiosInstance";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
-import { isRefusedOutright, isWriteConflict } from "./WriteConflict";
+import { isRefusedOutright } from "./WriteConflict";
 import { isRecoveryCopy, recoveryCopyNamedByContent } from "./RecoveryCopy";
 
 const limit = pLimit(10);
@@ -349,8 +349,6 @@ export class UploadController {
                             console.warn(`[${new Date().toISOString()}] Could not remove a copy of ${room.key}`, error);
                         });
                     const replacedRooms: Replaced[] = [];
-                    // A copy the ZIP itself brings is kept, whatever made it.
-                    const brought = new Set(zipEntries.map((entry) => mapPath(path.join(directory, entry.path), req)));
                     const replaceRooms = async () => {
                         for (const zipEntry of zipEntries) {
                             const key = mapPath(path.join(directory, zipEntry.path), req);
@@ -378,7 +376,7 @@ export class UploadController {
                             // Kept in the store until the upload can no longer be undone: putting it back can fail,
                             // and the server can stop. Where it cannot be kept, the room is not replaced.
                             // eslint-disable-next-line no-await-in-loop
-                            const drop = await mapsManager.keepWhileReplacing(key, before, (copy) => brought.has(copy));
+                            const drop = await mapsManager.keepWhileReplacing(key, before);
                             const room = { key, wamUrl, previous: before, content, unsure: false, dropCopy: drop };
                             replacedRooms.push(room);
                             // eslint-disable-next-line no-await-in-loop
@@ -389,8 +387,9 @@ export class UploadController {
                                 () => this.announceReplacement(wamUrl, storageDomain(req), key),
                                 version
                             ).catch(async (error: unknown) => {
-                                // A refused write is never in the file; any other failed one can still land.
-                                if (isWriteConflict(error)) {
+                                // A write refused at once is never in the file; any other failed one can have landed
+                                // or still land.
+                                if (isRefusedOutright(error)) {
                                     replacedRooms.pop();
                                     await dropCopy(room);
                                 } else room.unsure = true;
@@ -904,9 +903,9 @@ export class UploadController {
         try {
             await this.fileSystem.writeStringAsFile(key, content, version);
         } catch (writeError) {
-            // The store said no to a conditional write, so nothing can land later. Reading the file back still tells
-            // a write of ours that landed and was refused when the client sent it again.
-            const refused = version !== undefined && isWriteConflict(writeError);
+            // The store said no to a conditional write at once, so nothing can land later. A refusal of a second send
+            // can be about our own first one, which reading the file back tells.
+            const refused = version !== undefined && isRefusedOutright(writeError);
             // S3 can commit an overwrite before losing its response. Block the resident editor until
             // the exact attempted bytes can be confirmed, just as for an uncertain PATCH.
             const resident = mapsManager.getGameMap(key);
@@ -1094,10 +1093,11 @@ export class UploadController {
                                 throw error;
                             }
                             if (current !== patchedContentString) {
-                                // Still the old bytes, but the request can land later. Not on a partly written file:
-                                // there the next save repairs it.
+                                // The next save reads the file first. It writes an open map over a partly written
+                                // file, and merges with a write that lands after all.
+                                mapsManager.distrustFile(virtualPath);
+                                // Still the old bytes, but the request can land later.
                                 if (current === stored) {
-                                    mapsManager.distrustFile(virtualPath);
                                     this.queueMapListCheck(storageDomain(req), virtualPath);
                                     const wamUrl = this.getFullUrlFromRequest(req);
                                     const domain = storageDomain(req);

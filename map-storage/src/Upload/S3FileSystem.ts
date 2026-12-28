@@ -35,8 +35,6 @@ function statusOf(error: unknown): number | undefined {
 
 const PROBE_RETRY_MS = 60_000;
 const ACCESS_PROOF_MS = 30_000;
-// Anyone can ask for a room that is not there, and proving that can take a write: no more than this many a minute.
-const PUBLIC_PROOFS_PER_MINUTE = 30;
 
 export class S3FileSystem implements FileSystemInterface {
     // What the bucket does, as found by checkBucket. Until then assume it honours conditional writes.
@@ -45,7 +43,6 @@ export class S3FileSystem implements FileSystemInterface {
     private missingIsForbidden = false;
     // Per folder: credentials can be limited to some of them, so access to one says nothing about another.
     private readonly refusalIsMissingUntil = new Map<string, number>();
-    private publicProofs = { from: 0, made: 0 };
     // Whether a whole check has seen the bucket refuse a second create. Unknown until then, and never assumed.
     // Whether a write naming the version it replaces was seen to be refused once that version is gone.
     private updatesOnce: boolean | undefined;
@@ -207,18 +204,18 @@ export class S3FileSystem implements FileSystemInterface {
         // without the key, shows the file is gone: its failure is thrown, as the store's.
         if (statusOf(error) === 404) return !(await this.isListed(key));
         if (statusOf(error) !== 403) return false;
-        if (this.createsOnce === undefined) {
-            if (forAnyone && !this.mayWriteForAnyone()) return false;
-            await this.checkFor(key);
-        }
-        if (!this.missingIsForbidden) return false;
+        // A request anyone can send never makes us write: neither the bucket check nor the access check below.
+        if (this.createsOnce === undefined && !forAnyone) await this.checkFor(key);
+        // Not checked yet, so how the bucket answers for a missing key is unknown: the listing decides.
+        if (!this.missingIsForbidden && !(forAnyone && this.createsOnce === undefined)) return false;
         // One file can be refused while its folder is not: only a listing without the key shows it is not there.
         if (!(await this.isUnlisted(key))) return false;
         // Beside the file asked about: credentials can be limited to the map folders.
         const folder = key.slice(0, key.lastIndexOf("/") + 1);
-        // A file there that can be read is proof enough. Only an empty folder needs one written.
+        // A file there that can be read is proof enough. Only an empty folder needs one written, and for anyone's
+        // request the refusal stands instead.
         if (await this.readsBeside(folder, key)) return true;
-        if (forAnyone && !this.mayWriteForAnyone()) return false;
+        if (forAnyone) return false;
         const target = { Bucket: this.bucketName, Key: `${folder}.access-probe-${randomUUID()}` };
         try {
             await this.s3.send(new PutObjectCommand({ ...target, Body: "{}" }));
@@ -232,11 +229,6 @@ export class S3FileSystem implements FileSystemInterface {
                 console.warn("Could not remove the access check's scratch key", target.Key, deleteError);
             });
         }
-    }
-
-    private mayWriteForAnyone(): boolean {
-        if (Date.now() - this.publicProofs.from >= 60_000) this.publicProofs = { from: Date.now(), made: 0 };
-        return this.publicProofs.made++ < PUBLIC_PROOFS_PER_MINUTE;
     }
 
     private async readsBeside(folder: string, key: string): Promise<boolean> {
