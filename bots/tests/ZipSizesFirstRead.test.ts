@@ -69,10 +69,23 @@ describe("a ZIP is read under Orbit's sizes from the first message", () => {
         expect(await read(behavior)).toContain('[1] minutes.txt — not read');
     }, 30_000);
 
+    it('does not open a ZIP while Orbit has never answered and cannot be asked', async () => {
+        const behavior = reader();
+        getBotAiCredentials.mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce(answer(small));
+        const unread = await read(behavior);
+        expect(unread).toContain('(Summary: ZIP file not read: it could not be read just now)');
+        expect(unread).not.toContain('first ');
+        expect(unread).not.toContain('BEGIN DOCUMENT CONTENT');
+        expect(await read(behavior)).toContain('[1] minutes.txt — not read');
+    }, 30_000);
+
     it("uses this server's own for an older Orbit, and the last sizes when Orbit cannot be asked", async () => {
         const behavior = reader();
         getBotAiCredentials.mockResolvedValueOnce(answer(undefined));
         expect(await read(behavior)).not.toContain('not read');
+        // An Orbit so old that it has no such route answers "not found"
+        getBotAiCredentials.mockResolvedValueOnce(null);
+        expect(await read(reader())).not.toContain('not read');
 
         getBotAiCredentials.mockResolvedValueOnce(answer(small)).mockRejectedValueOnce(new Error('down'));
         await read(behavior);

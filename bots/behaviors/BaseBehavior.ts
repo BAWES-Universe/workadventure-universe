@@ -2779,7 +2779,10 @@ export abstract class BaseBehavior {
                 fileMime = (await FileParser.sniffContentType(fileUrl)) || mimeType || 'application/octet-stream';
             }
             // The ZIP sizes come with the bot's credentials, which its reply asks for only after the files are read: asked for first
-            if (isZipType(fileMime)) await this.aiService?.loadZipSizeLimits?.(botId ?? this.bot?.getBotId());
+            if (isZipType(fileMime) && (await this.aiService?.loadZipSizeLimits?.(botId ?? this.bot?.getBotId())) === false) {
+                // Not opened under sizes that may not be Orbit's; only the model is told
+                return { url: fileUrl, mimeType: fileMime, type: 'document' as const, summary: 'ZIP file not read: it could not be read just now', outcome: 'cancelled' as const };
+            }
             // A reply someone is waiting for: it goes before the files being kept for later, and each bot holds only so many reads at once
             return FileParser.parseFile(fileUrl, fileMime, readChars, { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive' });
         }));

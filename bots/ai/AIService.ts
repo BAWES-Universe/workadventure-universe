@@ -1125,7 +1125,10 @@ export class AIService {
                     });
                 }
                 // The ZIP sizes are Orbit's for all bots: an answer without them (or without any limits) puts this server's own back
-                if (current && 'config' in resolved) setZipSizeLimits(resolved.config.limits ?? {});
+                if (current && 'config' in resolved) {
+                    setZipSizeLimits(resolved.config.limits ?? {});
+                    this.zipSizesKnown = true;
+                }
                 if (current && !resolved.resting && resolved.config.limits) {
                     this.botLimits.set(botId, resolved.config.limits);
                     if (this.botLimits.get(botId)?.files === true) this.orbitKeepsFiles = true;
@@ -1180,18 +1183,25 @@ export class AIService {
         return route;
     }
 
+    /** Whether Orbit has told this server its ZIP sizes, or that it has none, since it started. */
+    private zipSizesKnown = false;
+
     /**
      * Orbit's ZIP sizes, asked for before a ZIP is read: a bot's first message is read before anything else has brought them.
-     * An older Orbit (no limits) leaves this server's own; when Orbit cannot be asked, the last sizes stand.
+     * An older Orbit (no limits) leaves this server's own; when Orbit cannot be asked, the last sizes stand. False when there
+     * are none to go by (Orbit has not answered since start): the ZIP is not to be opened.
      */
-    async loadZipSizeLimits(botId?: string): Promise<void> {
-        if (!botId) return;
+    async loadZipSizeLimits(botId?: string): Promise<boolean> {
+        if (!botId) return true;
         try {
             const answer = await this.adminApiService?.getBotAiCredentials(botId);
-            if (answer && answer.source !== 'resting') setZipSizeLimits(readBotLimits('limits' in answer ? answer.limits : undefined));
+            if (answer?.source === 'resting') return this.zipSizesKnown;
+            if (answer) setZipSizeLimits(readBotLimits('limits' in answer ? answer.limits : undefined));
+            this.zipSizesKnown = true;
         } catch (error) {
             console.warn(`[AIService] Bot ${botId}: could not ask Orbit for the ZIP sizes:`, error instanceof Error ? error.message : error);
         }
+        return this.zipSizesKnown;
     }
 
     /** A bot's limits as Orbit last served them, the recommended ones until it has (Orbit #666). */
