@@ -217,7 +217,8 @@ export function copyArtifact(
     chat: ArtifactChat | undefined
 ): Promise<OpenedArtifact["artifact"]> {
     // A window closed and opened again while its copy is being made joins that request, so it is not made twice
-    const key = `${id}:${version}`;
+    // The chat is part of what Orbit checks access with, so a request from another chat is a request of its own
+    const key = JSON.stringify([id, version, chat?.kind, chat?.ref]);
     let request = copying.get(key);
     if (!request) {
         request = post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/copy`, { chat, version })
