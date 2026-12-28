@@ -22,13 +22,27 @@ describe("the report of one of our own failures", () => {
         expect(() => reportFailure("back/Test", "Down")).not.toThrow();
     });
 
+    /** All that a report with these tags leaves with, when it was handed in with nothing else worth keeping. */
+    const rebuilt = (area = "unknown") => ({
+        level: "error",
+        fingerprint: ["our-failure", area, "unknown", "unknown"],
+        tags: { area, step: "unknown", code: "unknown", report: "allowlisted" },
+        extra: { heldSinceLast: 0 },
+        contexts: {},
+        exception: {
+            values: [
+                {
+                    type: "OurFailure",
+                    value: `${area}: unknown (unknown)`,
+                    mechanism: { type: "generic", handled: true },
+                },
+            ],
+        },
+    });
+
     it("drops what Sentry collected around such a report and leaves other events alone", () => {
         const report = { tags: { report: "allowlisted" }, breadcrumbs: [1], request: {}, user: {}, extra: { x: 1 } };
-        expect(keepAllowlisted(report)).toEqual({
-            tags: { report: "allowlisted" },
-            extra: { heldSinceLast: 0 },
-            contexts: {},
-        });
+        expect(keepAllowlisted(report)).toEqual(rebuilt());
         expect(keepAllowlisted({ breadcrumbs: [1] })).toEqual({ breadcrumbs: [1] });
     });
 
@@ -38,11 +52,7 @@ describe("the report of one of our own failures", () => {
             transaction: "GET /user/sara@example.com",
             server_name: "host",
         };
-        expect(keepAllowlisted(event)).toEqual({
-            tags: { report: "allowlisted", area: "a" },
-            extra: { heldSinceLast: 0 },
-            contexts: {},
-        });
+        expect(keepAllowlisted(event)).toEqual(rebuilt("a"));
     });
 
     it("takes no frame from a message, even one changed after the stack was read, and no key as a code", () => {
