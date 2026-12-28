@@ -232,6 +232,26 @@ describe('what a tool does, apart from its wording', () => {
         expect(does({}, { ...SERVER, serverUrl: 'https://elsewhere.example/mcp' })).not.toBe(before);
     });
 
+    it('differs in its first part alone for another key, header or way of signing in, never for a renewed OAuth token', () => {
+        const [signIn, action] = does().split('.');
+        for (const server of [{ ...SERVER, authConfig: 'key-omar' }, { ...SERVER, headers: { 'x-team': 'b' } }, { ...SERVER, authType: 'api-key' }]) {
+            const [otherSignIn, sameAction] = does({}, server).split('.');
+            expect(otherSignIn).not.toBe(signIn);
+            expect(sameAction).toBe(action);
+        }
+        const oauth = { ...SERVER, authType: 'oauth' };
+        expect(does({}, { ...oauth, authConfig: 'token-1' })).toBe(does({}, { ...oauth, authConfig: 'token-2' }));
+        expect(does()).not.toContain('key-sara');
+    });
+
+    it('saves the list again while Orbit still owes someone a card', async () => {
+        const raw = [tool('a', { annotations: { readOnlyHint: true } })];
+        const [entry] = await buildCatalog(raw, SERVER);
+        http.put.mockResolvedValue({ data: {} });
+        http.get.mockResolvedValue({ data: { takesDoes: true, reopenOwed: true, tools: [{ ...entry, does: true }] } });
+        expect(await syncCatalog({ orbit: ORBIT, botId: 'bot1', serverId: 'owed', server: SERVER, raw })).toMatchObject({ result: 'saved' });
+    });
+
     it('goes to Orbit only when Orbit takes it, and a row without it is saved again', async () => {
         const raw = [tool('a', { annotations: { readOnlyHint: true } })];
         const [entry] = await buildCatalog(raw, SERVER);

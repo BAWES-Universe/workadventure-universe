@@ -16,7 +16,7 @@
  *
  * Nothing in a tool's name, description or labels is trusted as an instruction. The words go to the small model as data.
  */
-import { createHash, createHmac } from 'crypto';
+import { createHmac } from 'crypto';
 import axios from 'axios';
 import { jsonrepair } from 'jsonrepair';
 
@@ -104,16 +104,20 @@ export function stableJson(value: unknown): string {
     return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(object[key])}`).join(',')}}`;
 }
 
+// TOOL_FINGERPRINT_KEY, when set, is a key of its own that is never rotated with the service token: changing the key
+// puts every confirmed tool back to "not confirmed yet". Without it the service token is the key, as before.
+const fingerprintSecret = () => process.env.TOOL_FINGERPRINT_KEY || process.env.BOT_SERVICE_TOKEN || 'universe-tool-fingerprint';
+
+/** The key or token itself, where that is what says whose account it is. */
+const accountOf = (server: ToolServerIdentity) => (server.authType === 'bearer' || server.authType === 'api-key' ? (server.authConfig ?? null) : null);
+
 /**
  * What one tool is, as a fingerprint. Keyed, so the account part (a key or token) can't be guessed back from it. An OAuth
  * connection's token renews on its own, so it is not part of it: the server's address and the way it signs in are.
  */
 export function fingerprintTool(tool: RawTool, server: ToolServerIdentity): string {
-    // TOOL_FINGERPRINT_KEY, when set, is a key of its own that is never rotated with the service token: changing the key
-    // puts every confirmed tool back to "not confirmed yet". Without it the service token is the key, as before.
-    const secret = process.env.TOOL_FINGERPRINT_KEY || process.env.BOT_SERVICE_TOKEN || 'universe-tool-fingerprint';
-    const account = server.authType === 'bearer' || server.authType === 'api-key' ? (server.authConfig ?? null) : null;
-    return createHmac('sha256', secret)
+    const account = accountOf(server);
+    return createHmac('sha256', fingerprintSecret())
         .update(
             stableJson({
                 v: 1,
@@ -154,12 +158,16 @@ function unworded(schema: unknown): unknown {
     );
 }
 
-/** What a tool does, apart from its wording: its name, its inputs, its labels and the server's address. */
+/**
+ * What a tool does, apart from its wording, as "<sign-in>.<action>": the way of signing in, the key and the headers, then the
+ * tool's name, inputs and labels and the server's address. Orbit reads the first part to say that the key is another one. Keyed like
+ * the fingerprint, and like it without an OAuth token, which renews on its own.
+ */
 export function doesOf(tool: RawTool, server: ToolServerIdentity): string {
     const { title: _title, ...labels } = tool.annotations ?? {};
-    return createHash('sha256')
-        .update(stableJson({ v: 1, name: tool.name, inputs: unworded(tool.inputSchema ?? null), labels, url: server.serverUrl }))
-        .digest('hex');
+    const keyed = (value: unknown) => createHmac('sha256', fingerprintSecret()).update(stableJson(value)).digest('hex');
+    const signIn = keyed({ v: 1, authType: server.authType, account: accountOf(server), headers: server.headers ?? null }).slice(0, 32);
+    return `${signIn}.${keyed({ v: 1, name: tool.name, inputs: unworded(tool.inputSchema ?? null), labels, url: server.serverUrl })}`;
 }
 
 const INPUT_WORDS_MAX = 120;
@@ -414,6 +422,8 @@ export interface SavedList {
     takesDoes?: boolean;
     truncated: boolean;
     totalSeen: number | null;
+    /** Orbit still owes someone the card about closed actions: the list is saved again so it can be made. */
+    reopenOwed?: boolean;
     /** A ready-made App's grant whose rows are the App's own actions (Orbit #1042): Orbit keeps those, and a read list is never saved over them. */
     appActions?: boolean;
 }
@@ -443,6 +453,7 @@ export async function readSavedCatalog(orbit: OrbitConnection, botId: string, se
         ),
         knowsCut,
         ...(takesDoes ? { takesDoes } : {}),
+        ...(response.data?.reopenOwed === true ? { reopenOwed: true } : {}),
         truncated: knowsCut && response.data.truncated === true,
         totalSeen: knowsCut && Number.isInteger(response.data?.totalSeen) ? response.data.totalSeen : null,
         ...(response.data?.kind === 'appActions' ? { appActions: true } : {}),
@@ -519,7 +530,7 @@ export function syncCatalog(args: {
         try {
             const catalog = await buildCatalog(args.raw, args.server, { known: known.tools, ask: args.ask });
             // The same tools are not enough: Orbit also has to say what this read says about the list being cut
-            if (sameCatalog(catalog, known.tools) && (!known.knowsCut || sameCut(known, cut))) return { result: 'unchanged', tools: catalog.length };
+            if (!known.reopenOwed && sameCatalog(catalog, known.tools) && (!known.knowsCut || sameCut(known, cut))) return { result: 'unchanged', tools: catalog.length };
             return {
                 result: 'saved',
                 saved: await saveCatalog(args.orbit, args.botId, args.serverId, catalog, { cut, knowsCut: known.knowsCut, takesDoes: known.takesDoes }),

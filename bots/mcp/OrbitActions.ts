@@ -219,6 +219,11 @@ export class OrbitActions {
         return data;
     }
 
+    /** The card about closed actions reached the chat: Orbit no longer owes it. */
+    async reopenShown(botId: string, id: string): Promise<void> {
+        await this.post(botId, `actions/${encodeURIComponent(id)}/shown`, {}, 'to record that the card was shown');
+    }
+
     /** The asker sent a replacement instruction: their waiting cards in this conversation close. */
     async supersede(botId: string, input: { requesterKey: string; conversationKey: string }): Promise<string[]> {
         const { data } = await this.post<{ closed: string[] }>(botId, 'actions/supersede', input, 'to close the waiting cards');

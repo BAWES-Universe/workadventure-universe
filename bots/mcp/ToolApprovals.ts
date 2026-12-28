@@ -654,6 +654,8 @@ export class ToolApprovals {
             }
             card.shownAt = this.now();
             this.keep(action.id, card);
+            // Not recorded: Orbit asks for the card again at a later read
+            await this.deps.orbit.reopenShown(botId, action.id);
         } catch (error) {
             // The actions stay closed and wait on the App's page
             console.warn(`[ToolApprovals] Could not ask about an App's changed actions on ${serverId}:`, errorText(error));

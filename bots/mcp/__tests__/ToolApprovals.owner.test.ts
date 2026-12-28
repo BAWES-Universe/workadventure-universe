@@ -380,20 +380,30 @@ describe('an App that changed actions visitors used', () => {
         actions: [{ id: 't1', fingerprint: 'f2', heading: 'changesThings' as const, title: 'Publish a song', line: 'Now also asks for: Your page link' }],
     };
 
+    const orbitWith = (more: Record<string, unknown> = {}) => Object.assign(new FakeOrbit(), { reopenShown: vi.fn(async () => undefined), ...more });
+
+    it('leaves the card owed when the chat does not take it', async () => {
+        const orbit = orbitWith();
+        await setup(ALLOWED, { orbit, failSends: 1 }).approvals.askToReopen('b1', 'grant-1', REOPEN);
+        expect(orbit.cancelled).toEqual(['act_1']);
+        expect(orbit.reopenShown).not.toHaveBeenCalled();
+    });
+
     it('asks who opened them, in their own chat, with what is different', async () => {
-        const s = setup();
+        const orbit = orbitWith();
+        const s = setup(ALLOWED, { orbit });
         await s.approvals.askToReopen('b1', 'grant-1', REOPEN);
         expect(s.sent[0].room).toBe(OWNER_ROOM);
         const card = field(s.sent[0].content);
         expect(card.title).toBe('Dune Music changed an action');
         expect(card.lines).toEqual([{ text: 'People in Café Lobby can\'t use it until you open it again' }, { label: 'Publish a song', text: 'Now also asks for: Your page link' }]);
         expect(card.options.map((option) => option.label)).toEqual(['Open it again', 'Not now']);
+        expect(orbit.reopenShown).toHaveBeenCalledWith('b1', 'act_1');
         expect(s.orbit.created[0]).toMatchObject({ toolName: 'universe.reopen', conversationKey: 'reopen:grant-1', requesterKey: OWNER.uuid, arguments: { actions: REOPEN.actions } });
     });
 
     it('opens what the card showed on their tap, also after a restart, and runs no tool', async () => {
-        const orbit = new FakeOrbit() as FakeOrbit & { reopen: (bot: string, id: string) => Promise<{ opened: number; stayed: number }> };
-        orbit.reopen = vi.fn(async () => ({ opened: 1, stayed: 0 }));
+        const orbit = orbitWith({ reopen: vi.fn(async () => ({ opened: 1, stayed: 0 })) }) as ReturnType<typeof orbitWith> & { reopen: (bot: string, id: string) => Promise<{ opened: number; stayed: number }> };
         await setup(ALLOWED, { orbit }).approvals.askToReopen('b1', 'grant-1', REOPEN);
         // Orbit keeps no asker on such a card
         orbit.actions.set('act_1', { ...orbit.actions.get('act_1')!, asked: undefined });

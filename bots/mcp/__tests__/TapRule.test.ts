@@ -14,18 +14,72 @@ import { parseServerPolicy, type ServerPolicy } from '../ToolPolicy';
 const SETTINGS = { looksUp: 'rightAway', makesNew: 'rightAway', changesThings: 'rightAway', deletesOrSends: 'rightAway' } as const;
 
 const served = (tools: object[], extra: object = {}): ServerPolicy =>
-    parseServerPolicy('s1', { kind: 'tools', state: 'confirmed', policyRevision: 3, settings: SETTINGS, tools: tools.map((tool) => ({ fingerprint: 'fp', state: 'confirmed', ...tool })), ...extra })!;
+    parseServerPolicy('s1', {
+        kind: 'tools',
+        state: 'confirmed',
+        policyRevision: 3,
+        settings: SETTINGS,
+        tools: tools.map((tool) => ({ fingerprint: 'fp', state: 'confirmed', ...tool })),
+        ...extra,
+    })!;
 
-const call = (toolName: string, extra: Partial<GateCall> = {}): GateCall => ({ botId: 'b1', toolName, serverId: 's1', fingerprint: 'fp', person: { signedIn: true, identifier: 'sara' }, voice: false, ...extra });
+const call = (toolName: string, extra: Partial<GateCall> = {}): GateCall => ({
+    botId: 'b1',
+    toolName,
+    serverId: 's1',
+    fingerprint: 'fp',
+    person: { signedIn: true, identifier: 'sara' },
+    voice: false,
+    ...extra,
+});
 
-const gate = (policy: ServerPolicy) => new ToolGate({ read: vi.fn(async () => policy) } as never, { check: vi.fn(async () => ({ allowed: true, kind: 'allowed' })) } as never, { canManageBotTools: vi.fn(async () => true) }, () => 1_000);
+const gate = (policy: ServerPolicy) =>
+    new ToolGate(
+        { read: vi.fn(async () => policy) } as never,
+        { check: vi.fn(async () => ({ allowed: true, kind: 'allowed' })) } as never,
+        { canManageBotTools: vi.fn(async () => true) },
+        () => 1_000
+    );
 
 describe('the name rule for an action Orbit sent no row for', () => {
-    it.each(['GMAIL_DELETE_MESSAGE', 'deleteProject', 'STRIPE_CREATE_CHARGE', 'CREATE_ORDER', 'BUY_DOMAIN', 'DRIVE_EMPTY_TRASH', 'drop_table', 'truncate_table', 'send_money', 'top_up_wallet', 'topUp', 'checkOut', 'check_out', 'complete_checkout_session', 'trade', 'swap', 'add_credits', 'renew_domain', 'COINBASE_WALLET_MCP_SWAP'])('%s is a tap', (name) => {
+    it.each([
+        'GMAIL_DELETE_MESSAGE',
+        'deleteProject',
+        'STRIPE_CREATE_CHARGE',
+        'CREATE_ORDER',
+        'BUY_DOMAIN',
+        'DRIVE_EMPTY_TRASH',
+        'drop_table',
+        'truncate_table',
+        'send_money',
+        'top_up_wallet',
+        'topUp',
+        'checkOut',
+        'check_out',
+        'complete_checkout_session',
+        'trade',
+        'swap',
+        'add_credits',
+        'renew_domain',
+        'COINBASE_WALLET_MCP_SWAP',
+    ])('%s is a tap', (name) => {
         expect(paysOrDeletesByName(name)).toBe(true);
     });
 
-    it.each(['SEND_EMAIL', 'GET_PAYMENT', 'TRASH_MESSAGE', 'DELETE_LABEL', 'UPDATE_ORDER', 'CREATE_PAYMENT_LINK', 'REMOVE_MEMBER', 'remove_background', 'CREATE_PLAN', 'SUBSCRIBE_WEBHOOK', 'CASHFREE_PAYMENTS_MCP_GET_ORDER', 'git_checkout_branch'])('%s is not', (name) => {
+    it.each([
+        'SEND_EMAIL',
+        'GET_PAYMENT',
+        'TRASH_MESSAGE',
+        'DELETE_LABEL',
+        'UPDATE_ORDER',
+        'CREATE_PAYMENT_LINK',
+        'REMOVE_MEMBER',
+        'remove_background',
+        'CREATE_PLAN',
+        'SUBSCRIBE_WEBHOOK',
+        'CASHFREE_PAYMENTS_MCP_GET_ORDER',
+        'git_checkout_branch',
+    ])('%s is not', (name) => {
         expect(paysOrDeletesByName(name)).toBe(false);
     });
 });
@@ -46,7 +100,9 @@ describe('a call that pays or deletes for good', () => {
     });
 
     it('asks a manager on a card for one nobody confirmed, and on a server nobody checked', async () => {
-        const unconfirmed = served([{ name: 'delete_file', suggestedHeading: 'deletesOrSends', heading: null, setting: 'asksFirst', tap: true, state: 'notConfirmedYet' }], { state: 'notConfirmedYet' });
+        const unconfirmed = served([{ name: 'delete_file', suggestedHeading: 'deletesOrSends', heading: null, setting: 'asksFirst', tap: true, state: 'notConfirmedYet' }], {
+            state: 'notConfirmedYet',
+        });
         expect(await gate(unconfirmed).decide(call('delete_file'))).toMatchObject({ kind: 'ask', tap: true, notReviewed: true });
         const unchecked = served([], { state: 'notCheckedYet' });
         expect(await gate(unchecked).decide(call('delete_file'))).toMatchObject({ kind: 'ask', tap: true, heading: 'deletesOrSends' });
@@ -62,6 +118,41 @@ describe('a call that pays or deletes for good', () => {
     it('reads an older Orbit’s answer as before', () => {
         const policy = served([{ name: 'delete_file', heading: 'deletesOrSends', setting: null }]);
         expect(policy.tools.get('delete_file')).not.toHaveProperty('tap');
+    });
+});
+
+describe('names that say what is done before "MCP", and what "remove from" can put back', () => {
+    it.each([
+        'delete_mcp_server',
+        'remove_mcp_server',
+        'buy_mcp_credits',
+        'remove_rows_from_table',
+        'removeObjectFromBucket',
+        'remove_message_from_channel',
+        'REMOVE_FILE_FROM_FOLDER',
+        'remove_documents_from_collection',
+        'remove_entries_from_database',
+        'DEEL_CREATE_ON_DEMAND_PAYROLL',
+        'run_payroll',
+        'submit_payroll',
+    ])('%s is a tap', (name) => {
+        expect(paysOrDeletesByName(name)).toBe(true);
+    });
+
+    it.each([
+        'remove_user_from_team',
+        'remove_task_from_list',
+        'remove_page_from_collection',
+        'REMOVE_ITEM_FROM_CART',
+        'remove_reaction_from_message',
+        'remove_tags_from_contact',
+        'create_mcp_server',
+        'list_payroll_runs',
+        'GET_PAYROLL',
+        'import_payroll',
+        'COINBASE_WALLET_MCP_GET_BALANCE',
+    ])('%s is not', (name) => {
+        expect(paysOrDeletesByName(name)).toBe(false);
     });
 });
 
