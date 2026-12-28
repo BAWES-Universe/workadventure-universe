@@ -10,6 +10,7 @@
     import { createPersonColourOf } from "../../Stores/ChatUserWokaStore";
     import WokaFromUserId from "../../../Components/Woka/WokaFromUserId.svelte";
     import RowPreview from "../RowPreview.svelte";
+    import { unwrapLinks } from "../../LinkPreview/ChatLinks";
     import TopRowAvatar from "./TopRowAvatar.svelte";
     import type { TopRowArea } from "./TopRowSummary";
     import { formatPeopleNames, formatTypingLine, resolveTopRowState } from "./TopRowSummary";
@@ -75,7 +76,7 @@
 
     function toPlainText(body: string): string {
         try {
-            const doc = new DOMParser().parseFromString(body, "text/html");
+            const doc = new DOMParser().parseFromString(unwrapLinks(body, true), "text/html");
             return (doc.body.textContent ?? "").replace(/\s+/g, " ").trim();
         } catch {
             return "";
