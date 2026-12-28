@@ -9,7 +9,16 @@ import { botApiService } from "../../external-modules/bots/services/BotApiServic
 export const takenBackReports = writable<ReadonlySet<string>>(new Set());
 export const sentReportWords = writable<ReadonlyMap<string, string>>(new Map());
 
-const markTakenBack = (id: string) => takenBackReports.update((now) => new Set([...now, id]));
+type Receipt = NonNullable<NonNullable<Awaited<ReturnType<typeof botApiService.brickReportStatus>>>["receipt"]>;
+export const privateReceipts = writable<ReadonlyMap<string, Receipt>>(new Map());
+const markTakenBack = (id: string) => {
+    takenBackReports.update((now) => new Set([...now, id]));
+    privateReceipts.update((now) => {
+        const next = new Map(now);
+        next.delete(id);
+        return next;
+    });
+};
 const markWords = (id: string, words: string) => sentReportWords.update((now) => new Map([...now, [id, words]]));
 
 /** Takes a note back. "taken", "too_late" or "failed", as Orbit said. */
@@ -31,11 +40,30 @@ export async function sendReportWords(
     return answer.outcome;
 }
 
+/** For each note, how many status reads were asked and the newest one Orbit answered: a slower earlier read can't put back what it saw. */
+const readsAsked = new Map<string, number>();
+const readAnswered = new Map<string, number>();
+
 /** Reads what became of a note from Orbit, so this device shows what another did. Nothing changes when Orbit can't say (false). */
 export async function readReportStatus(id: string, key: string): Promise<boolean> {
+    const read = (readsAsked.get(id) ?? 0) + 1;
+    readsAsked.set(id, read);
     const status = await botApiService.brickReportStatus(id, key);
     if (status?.state === "taken_back") markTakenBack(id);
-    else if (status?.state === "live" && status.words) markWords(id, status.words);
+    else if (status?.state === "live") {
+        if (status.words) markWords(id, status.words);
+    }
+    // An answer from Orbit replaces what was held, with nothing when it gives no receipt. A read a later one already answered changes nothing
+    if (status && read > (readAnswered.get(id) ?? 0)) {
+        readAnswered.set(id, read);
+        const receipt = status.state === "live" ? status.receipt : undefined;
+        privateReceipts.update((now) => {
+            const next = new Map(now);
+            if (receipt) next.set(id, receipt);
+            else next.delete(id);
+            return next;
+        });
+    }
     return status !== null && status !== undefined;
 }
 

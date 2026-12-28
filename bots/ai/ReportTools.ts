@@ -25,6 +25,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { AdminApiService, BrickReportSend, OfferableApp } from '../server/AdminApiService';
 import type { BrickNote, ReportSentNote } from './BrickTools';
 import { isInstantTool } from './InstantTools';
+import { REPORT_TOOLS, reasonsFor, reportTool } from './ReportCodes';
 import { hideSecrets } from '../server/hideSecretsInChat';
 
 export const REPORT_TOOL = 'send_to_universe_team';
@@ -33,11 +34,11 @@ export function isReportTool(name: string): boolean {
     return name === REPORT_TOOL;
 }
 
-const KINDS = ['problem', 'cant_do', 'friction', 'idea'] as const;
+export const KINDS = Object.freeze(['problem', 'cant_do', 'friction', 'idea'] as const);
 type Kind = (typeof KINDS)[number];
-const AREAS = ['apps', 'computer', 'pages', 'chat', 'voice', 'map', 'memory', 'files', 'credit', 'tasks', 'other'] as const;
+export const AREAS = Object.freeze(['apps', 'computer', 'pages', 'chat', 'voice', 'map', 'memory', 'files', 'credit', 'tasks', 'other'] as const);
 const EFFECTS = ['stopped', 'slowed', 'idea'] as const;
-export const REPORT_FAILURES = ['failed', 'signed_out', 'timed_out', 'not_allowed', 'no_result', 'missing_ability', 'corrected', 'idea', 'repeated'] as const;
+export const REPORT_FAILURES = Object.freeze(['failed', 'signed_out', 'timed_out', 'not_allowed', 'no_result', 'missing_ability', 'corrected', 'idea', 'repeated'] as const);
 export type ReportFailure = (typeof REPORT_FAILURES)[number];
 /** The one closed reason a note can carry besides its kind and area (mock "tell once", frame 6): a check told the person what it had already told them. */
 const REASONS = ['repeated_alert'] as const;
@@ -57,6 +58,7 @@ export function reportToolDefinition(): ToolDefinition {
         function: {
             name: REPORT_TOOL,
             description:
+                'For a status question only, use lookup with a tool and symptom code to read a shared case without sending anything. ' +
                 'Send a note to the Universe team, the people who build Universe and you, so they can fix it for every Brick. Use it on your own, without asking, when: ' +
                 '(1) you cannot do something someone asked because you lack the ability; (2) a tool or App failed, signed out or gave nothing back; ' +
                 '(3) someone corrected you or was unhappy with your answer; (4) you have a clear idea that would make you more useful. ' +
@@ -75,6 +77,14 @@ export function reportToolDefinition(): ToolDefinition {
                     },
                     area: { type: 'string', enum: [...AREAS], description: 'Where it happened.' },
                     effect: { type: 'string', enum: [...EFFECTS], description: 'stopped: it stopped the work. slowed: it slowed it. idea: just an idea.' },
+                    lookup: {
+                        type: 'object',
+                        description: 'Read a case by symptom, without filing a report. Match its effect. Never supply free text.',
+                        properties: {
+                            tool: { type: 'string', enum: REPORT_TOOLS },
+                            code: { type: 'string', description: 'For example stale_job, start_failed or app_signed_out. Use the known code or a recent failed step.' },
+                        },
+                    },
                     reason: {
                         type: 'string',
                         enum: [...REASONS],
@@ -110,6 +120,7 @@ export interface ReportStep {
     /** For an App's batch whose parts ran on more than one App: those Apps' connections, only to keep two such notes apart (never sent). */
     apps?: string;
     failure: ReportFailure | null;
+    code?: string;
 }
 
 /** This reply's own record for its notes, shared by its rounds. */
@@ -189,7 +200,17 @@ export function noteWhatRan(
         // A tool the reply was not offered (a name the model made up) is not a step a note can be about
         else continue;
         const apps = operation === 'app' && several ? several.join(',') : undefined;
-        turn.steps.push({ name, operation, ...(appConnectionId ? { appConnectionId } : {}), ...(apps ? { apps } : {}), failure: failureOf(result) });
+        // Interpret only the booleans actually returned by ComputerTools. An App can never impersonate a computer result.
+        const computer = operation === 'use_computer' && result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
+        const appResult = operation === 'app' && result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
+        const status = appResult?.status ?? appResult?.statusCode;
+        const code = status === 400 ? 'app_http_400'
+            : status === 429 ? 'app_rate_limited'
+            : computer?.started !== false ? undefined
+            : computer.earlier === true && (computer.done === true || computer.ended === true) ? 'stale_job'
+            : computer.unknown === true || computer.unconfirmed === true ? 'start_unknown'
+            : computer.reason === 'expired' ? 'start_expired' : undefined;
+        turn.steps.push({ name, operation, ...(appConnectionId ? { appConnectionId } : {}), ...(apps ? { apps } : {}), ...(code ? { code, failure: 'failed' as const } : { failure: failureOf(result) }) });
     }
 }
 
@@ -243,7 +264,7 @@ export function aboutAnApp(key: unknown, apps: readonly OfferableApp[]): AppAbou
 }
 
 export interface ReportToolContext {
-    admin: Pick<AdminApiService, 'sendBrickReport'> & Partial<Pick<AdminApiService, 'appsOfferableFor'>>;
+    admin: Pick<AdminApiService, 'sendBrickReport'> & Partial<Pick<AdminApiService, 'appsOfferableFor' | 'lookupReportCase'>>;
     botId: string;
     /** The person's game uuid, to ask Orbit which Apps this Brick may use (only to name the App a note is about). */
     userId?: string;
@@ -295,6 +316,23 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     const area = repeated ? 'tasks' : about ? 'apps' : oneOf(args.area, AREAS) ?? 'other';
     const operation = step?.operation ?? about?.operation ?? 'none';
     const failure = repeated ? 'repeated' : step?.failure ?? about?.failure ?? FAILURE_OF_KIND[kind];
+    const code = step?.code ?? reasonsFor(operation, failure)[0];
+    if ('lookup' in args) {
+        // What is known across everyone's reports is read only in the Brick owner's own chat: `userId` is set only there (an owner, not a guest, not someone else in a room Brick)
+        if (!context.userId) return { sent: false, found: false };
+        const lookup = args.lookup as { tool?: unknown; code?: unknown } | null;
+        const tool = oneOf(lookup?.tool ?? reportTool(operation), REPORT_TOOLS);
+        const symptom = lookup?.code ?? code;
+        if (!tool || typeof symptom !== 'string' || !REPORT_FAILURES.some((f) => reasonsFor(tool, f).includes(symptom))) return { sent: false, found: false };
+        try {
+            const known = await context.admin.lookupReportCase?.(tool, symptom, effect);
+            const status = oneOf(known?.status, ['new', 'working', 'fixed', 'not_a_problem'] as const);
+            const frequency = oneOf(known?.frequency, ['recurring', 'recorded'] as const);
+            return status && frequency ? { sent: false, found: true, tool, code: symptom, effect, status, frequency, cameBack: known?.cameBack === true } : { sent: false, found: false };
+        } catch {
+            return { sent: false, unavailable: true };
+        }
+    }
     // Tried again: the same tool failed earlier in this reply (the same tool run twice on different things is not trying again)
     const steps = context.turn?.steps ?? [];
     const retried = !!step && steps.slice(0, steps.indexOf(step)).some((other) => other.name === step.name && other.failure !== null);
@@ -303,7 +341,7 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     // Every App is "app" to Orbit, so which App it was (its connection; the Apps a batch's parts ran on; its tool for one with none) keeps
     // two Apps' notes apart
     const which = about ? about.which : operation === 'app' ? (step?.appConnectionId ?? (step?.apps ? `apps:${step.apps}` : undefined) ?? step?.name ?? '') : '';
-    const ref = createHash('sha256').update([replyRef, context.botId, kind, area, operation, failure, which].join('|')).digest('hex');
+    const ref = createHash('sha256').update([replyRef, context.botId, kind, area, operation, failure, which, code].join('|')).digest('hex');
 
     const report: BrickReportSend = {
         botId: context.botId,
@@ -314,6 +352,7 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
         operation,
         ...((step?.appConnectionId ?? about?.appConnectionId) ? { appConnectionId: step?.appConnectionId ?? about?.appConnectionId } : {}),
         failure,
+        code,
         retried,
         effect,
         ...(draftWords ? { draftWords } : {}),
@@ -371,8 +410,8 @@ function appAboutNote(key: unknown, context: ReportToolContext): Promise<AppAbou
 async function readAppAbout(key: string, appsOfferableFor: NonNullable<ReportToolContext['admin']['appsOfferableFor']>, botId: string, userId: string): Promise<AppAboutNote | undefined> {
     try {
         return aboutAnApp(key, await appsOfferableFor(botId, userId));
-    } catch (error) {
-        console.warn('[ReportTools] Could not read the Apps to name one in a note:', error instanceof Error ? error.message : error);
+    } catch {
+        console.warn('[ReportTools] report_apps_unavailable');
         return undefined;
     }
 }
@@ -384,8 +423,8 @@ async function sendNew(report: BrickReportSend, context: ReportToolContext): Pro
     for (let attempt = 0; attempt < 2 && !outcome; attempt++) {
         try {
             outcome = await context.admin.sendBrickReport(report);
-        } catch (error) {
-            console.warn('[ReportTools] Could not send a note to the Universe team:', error instanceof Error ? error.message : error);
+        } catch {
+            console.warn('[ReportTools] report_send_unavailable');
         }
     }
     if (!outcome) return { sent: false, uncertain: true, note: NOT_CONFIRMED };
@@ -430,8 +469,8 @@ async function addDraftWords(note: ReportSentNote, report: BrickReportSend, cont
     for (let attempt = 0; attempt < 2 && !outcome; attempt++) {
         try {
             outcome = await context.admin.sendBrickReport(report);
-        } catch (error) {
-            console.warn('[ReportTools] Could not add words to a note:', error instanceof Error ? error.message : error);
+        } catch {
+            console.warn('[ReportTools] report_draft_unavailable');
         }
     }
     if (outcome?.sent === true && !outcome.takenBack && outcome.id === note.id && outcome.wordsPreview) {
