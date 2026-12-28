@@ -5,6 +5,7 @@
     import {
         ArtifactRequestError,
         artifactLink,
+        copyArtifact,
         fetchArtifact,
         fetchArtifactCode,
         fetchArtifactVersions,
@@ -28,7 +29,8 @@
     import { pagePayments } from "../../Artifacts/PagePayments";
     import { describePayLine, type PayAction } from "../../Artifacts/payLineView";
     import { nearbyPeopleNames } from "../../Artifacts/nearbyPeople";
-    import type { ArtifactKind } from "../../Artifacts/artifactCard";
+    import type { ArtifactCard, ArtifactKind } from "../../Artifacts/artifactCard";
+    import { artifactKindOf } from "../../Artifacts/artifactCard";
     import { changesSince, publishStateOf, publishWhen } from "../../Artifacts/publishState";
     import { mayOfferSendTo } from "../../Artifacts/sendTo";
     import { openSendTo } from "../../Artifacts/sendToStore";
@@ -55,6 +57,7 @@
         IconCheck,
         IconCode,
         IconCopy,
+        IconDots,
         IconDownload,
         IconEye,
         IconEyeOff,
@@ -118,10 +121,17 @@
     let downloadOpen = false;
     let downloadButton: HTMLButtonElement | undefined;
     let downloadMenu: HTMLElement | undefined;
+    /** The More list is open (Make a copy). */
+    let moreOpen = false;
+    let moreButton: HTMLButtonElement | undefined;
+    let moreMenu: HTMLElement | undefined;
+    /** A copy is being made; a second tap waits for it. */
+    let duplicating = false;
+    let duplicateFailed = false;
     /** A file is being made; a second tap waits for it. */
     let downloading = false;
     /** The short line under the document after a download: the file's name, or that it could not be made. */
-    let downloadNote: { kind: "saved" | "failed"; name: string } | undefined;
+    let downloadNote: { kind: "saved" | "failed" | "copyFailed"; name: string } | undefined;
     let downloadNoteTimer: ReturnType<typeof setTimeout> | undefined;
     /** How long the line stays. */
     const DOWNLOAD_NOTE_MS = 3000;
@@ -684,6 +694,7 @@
         menuOpen = false;
         shareOpen = false;
         downloadOpen = false;
+        moreOpen = false;
         sheetOpen = false;
         confirm = undefined;
         previewing = undefined;
@@ -861,7 +872,7 @@
     // A tap anywhere else puts the list away. A tap inside the app does not reach the game, so it leaves the list open.
     function onPointerDown(event: PointerEvent) {
         // A question waiting for a yes is answered with its own buttons, or by a tap on the dimmed page behind it
-        if ((!menuOpen && !shareOpen && !downloadOpen && !sheetOpen) || confirm) return;
+        if ((!menuOpen && !shareOpen && !downloadOpen && !moreOpen && !sheetOpen) || confirm) return;
         const target = event.target;
         if (
             target instanceof Node &&
@@ -869,13 +880,16 @@
                 downloadMenu?.contains(target) ||
                 versionsButton?.contains(target) ||
                 shareButton?.contains(target) ||
-                downloadButton?.contains(target))
+                downloadButton?.contains(target) ||
+                moreMenu?.contains(target) ||
+                moreButton?.contains(target))
         ) {
             return;
         }
         menuOpen = false;
         shareOpen = false;
         downloadOpen = false;
+        moreOpen = false;
         sheetOpen = false;
     }
 
@@ -888,9 +902,78 @@
         }
         downloadOpen = !downloadOpen;
         if (!downloadOpen) return;
+        moreOpen = false;
         menuOpen = false;
         shareOpen = false;
         sheetOpen = false;
+    }
+
+    function toggleMore() {
+        moreOpen = !moreOpen;
+        if (!moreOpen) return;
+        menuOpen = false;
+        shareOpen = false;
+        downloadOpen = false;
+        sheetOpen = false;
+        confirm = undefined;
+        duplicateFailed = false;
+    }
+
+    // Download from the More menu: the file at once, or its choices in the Download menu that takes More's place.
+    function downloadFromMore() {
+        moreButton?.focus();
+        moreOpen = false;
+        toggleDownload();
+    }
+
+    // A copy that was ready after the person had gone on to another panel: kept to be opened when they choose
+    let madeCopy: ArtifactCard | undefined;
+
+    async function openCopy(card: ArtifactCard) {
+        // (Loaded here: the window's own module imports this component)
+        const { openArtifactFromCard } = await import("../../Artifacts/openArtifact");
+        if (destroyed) return;
+        openArtifactFromCard(card, undefined);
+    }
+
+    function openMadeCopy() {
+        const card = madeCopy;
+        madeCopy = undefined;
+        if (!card) return;
+        openCopy(card).catch((error) => console.warn("Could not open the copy", error));
+    }
+
+    // Make a copy: the person's own artifact from the version on show, opened beside this one so it is in front of them.
+    async function makeCopy() {
+        if (!opened?.you.copy || duplicating) return;
+        const number = opened.version.number;
+        duplicating = true;
+        duplicateFailed = false;
+        madeCopy = undefined;
+        try {
+            const copy = await copyArtifact(id, number, actualCowebsite.chat);
+            if (destroyed) return;
+            moreOpen = false;
+            const card: ArtifactCard = {
+                id: copy.id,
+                title: copy.title,
+                version: copy.version,
+                kind: artifactKindOf(copy.kind),
+                maker: copy.makerName,
+            };
+            // Opening it would take the screen from whatever they went on to
+            if (visible) await openCopy(card);
+            else madeCopy = card;
+        } catch (error) {
+            console.warn("Could not copy an artifact", error);
+            if (destroyed) return;
+            duplicateFailed = true;
+            // Said at the foot of the window when the More list was put away while the copy was being made
+            if (!moreOpen) showDownloadNote("copyFailed");
+        } finally {
+            // eslint-disable-next-line require-atomic-updates -- The button stays disabled through the request.
+            duplicating = false;
+        }
     }
 
     /**
@@ -902,6 +985,7 @@
         const source = text.content;
         const name = fileNameOf(title ?? "", "md", isLatest ? undefined : opened.version.number);
         downloadOpen = false;
+        moreOpen = false;
         openSendTo({
             fileName: name,
             makeFile: () => Promise.resolve(new File([markdownFile(source)], name, { type: "text/markdown" })),
@@ -923,7 +1007,7 @@
         });
     }
 
-    function showDownloadNote(kind: "saved" | "failed", name = "") {
+    function showDownloadNote(kind: "saved" | "failed" | "copyFailed", name = "") {
         downloadNote = { kind, name };
         if (downloadNoteTimer) clearTimeout(downloadNoteTimer);
         downloadNoteTimer = setTimeout(() => (downloadNote = undefined), DOWNLOAD_NOTE_MS);
@@ -940,6 +1024,7 @@
             isLatest ? undefined : opened.version.number
         );
         downloadOpen = false;
+        moreOpen = false;
         downloading = true;
         // The flag is let go here, not inside the async part, so nothing reads it before a wait and writes it after
         void makeFile(what, source, tables, name).finally(() => {
@@ -975,6 +1060,7 @@
         sheetOpen = false;
         confirm = undefined;
         downloadOpen = false;
+        moreOpen = false;
         roomAsked = false;
         menuRoom = undefined;
         void loadVersions();
@@ -1000,6 +1086,7 @@
         sheetOpen = false;
         confirm = undefined;
         downloadOpen = false;
+        moreOpen = false;
         roomAsked = false;
         menuRoom = undefined;
         shareFailed = false;
@@ -1122,6 +1209,7 @@
         shareOpen = false;
         menuOpen = false;
         downloadOpen = false;
+        moreOpen = false;
         publishFailed = false;
         unpublishFailed = false;
         roomAsked = false;
@@ -1435,7 +1523,8 @@
                     on:click={toggleShare}><IconShare font-size="22" /></button
                 >
             {/if}
-            {#if kind === "markdown"}
+            <!-- Signed in, Download sits in More, so the header keeps room for the name -->
+            {#if kind === "markdown" && !opened.you.copy}
                 <button
                     type="button"
                     class="open-here-action"
@@ -1462,6 +1551,19 @@
                 >
                     {#if codeOn}<IconEye font-size="22" />{:else}<IconCode font-size="22" />{/if}
                 </button>
+            {/if}
+            {#if opened.you.copy}
+                <button
+                    type="button"
+                    class="open-here-action"
+                    class:picked={moreOpen || (downloadOpen && opened.you.copy)}
+                    title={$LL.chat.artifacts.more()}
+                    aria-label={$LL.chat.artifacts.more()}
+                    aria-expanded={moreOpen}
+                    data-testid="artifactMore"
+                    bind:this={moreButton}
+                    on:click={toggleMore}><IconDots font-size="22" /></button
+                >
             {/if}
         {/if}
     </OpenHereRow>
@@ -1857,16 +1959,64 @@
         </div>
     {/if}
 
+    {#if moreOpen && phase === "ready" && opened?.you.copy && !previewing}
+        <div class="menu download-menu" bind:this={moreMenu} data-testid="artifactMoreMenu">
+            <button
+                type="button"
+                class="menu-row more-row"
+                disabled={duplicating}
+                data-testid="artifactMakeCopy"
+                on:click={makeCopy}
+            >
+                {#if duplicating}<IconLoader font-size="20" class="spin" />{:else}<IconCopy font-size="20" />{/if}
+                <span class="menu-text">
+                    <b>{$LL.chat.artifacts.makeCopy()}</b>
+                    <small>{$LL.chat.artifacts.makeCopyHelp()}</small>
+                </span>
+            </button>
+            {#if duplicateFailed}
+                <p class="menu-note" role="alert" data-testid="artifactCopyMadeFailed">
+                    {$LL.chat.artifacts.makeCopyFailed()}
+                </p>
+            {/if}
+            {#if kind === "markdown"}
+                <button
+                    type="button"
+                    class="menu-row more-row"
+                    disabled={!textReady || downloading}
+                    data-testid="artifactDownload"
+                    on:click={downloadFromMore}
+                >
+                    <IconDownload font-size="20" />
+                    <span class="menu-text">
+                        <b>{$LL.chat.artifacts.download()}</b>
+                        <small>{fileNameOf(title ?? "", "md", isLatest ? undefined : opened.version.number)}</small>
+                    </span>
+                </button>
+            {/if}
+        </div>
+    {/if}
+
     {#if downloadNote}
         <div
             class="download-note"
-            class:failed={downloadNote.kind === "failed"}
-            role={downloadNote.kind === "failed" ? "alert" : "status"}
+            class:failed={downloadNote.kind !== "saved"}
+            role={downloadNote.kind === "saved" ? "status" : "alert"}
             data-testid="artifactDownloadNote"
         >
-            {downloadNote.kind === "failed"
-                ? $LL.chat.artifacts.downloadFailed()
-                : $LL.chat.artifacts.downloadSaved({ name: downloadNote.name })}
+            {#if downloadNote.kind === "copyFailed"}
+                {$LL.chat.artifacts.makeCopyFailed()}
+            {:else if downloadNote.kind === "failed"}
+                {$LL.chat.artifacts.downloadFailed()}
+            {:else}
+                {$LL.chat.artifacts.downloadSaved({ name: downloadNote.name })}
+            {/if}
+        </div>
+    {:else if madeCopy}
+        <div class="download-note made-copy" role="status" data-testid="artifactCopyReady">
+            <span>{$LL.chat.artifacts.makeCopyHelp()}</span>
+            <button type="button" data-testid="artifactOpenCopy" on:click={openMadeCopy}>{$LL.cowebsite.open()}</button>
+            <button type="button" aria-label={$LL.cowebsite.close()} on:click={() => (madeCopy = undefined)}>×</button>
         </div>
     {/if}
 
@@ -2691,6 +2841,29 @@
         overflow-wrap: anywhere;
         pointer-events: none;
     }
+    /* It stays until answered, so it takes a row of its own under the page and covers none of it */
+    .download-note.made-copy {
+        position: static;
+        display: flex;
+        flex: none;
+        align-items: center;
+        gap: 8px;
+        margin-block: 8px max(8px, env(safe-area-inset-bottom));
+        padding-block: 4px;
+        pointer-events: auto;
+    }
+    .made-copy button {
+        min-width: 32px;
+        min-height: 32px;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        color: #c4b5fd;
+        font-family: inherit;
+        font-size: inherit;
+        font-weight: 600;
+        cursor: pointer;
+    }
     .download-note.failed {
         border-color: rgba(248, 113, 113, 0.6);
         background: rgba(74, 31, 38, 0.97);
@@ -2708,6 +2881,13 @@
         font: inherit;
         text-align: start;
         cursor: pointer;
+    }
+    .more-row {
+        align-items: center;
+    }
+    .more-row:disabled {
+        opacity: 0.4;
+        cursor: default;
     }
     .menu-row:hover {
         background: rgba(255, 255, 255, 0.08);

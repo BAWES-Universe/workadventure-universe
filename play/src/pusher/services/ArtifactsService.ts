@@ -363,6 +363,20 @@ export class ArtifactsService {
     }
 
     /**
+     * Make a copy (game #1422): the person's own artifact from the version named, the latest when none is. Orbit decides
+     * whether they may open the original; the copy is in no chat.
+     */
+    copy(id: string, version: number | undefined, viewer: ArtifactViewer, measure = false): Promise<SharedArtifact> {
+        return this.call(
+            `/api/artifacts/${encodeURIComponent(id)}/copy`,
+            { viewer, version },
+            Shared,
+            "post",
+            measuredHeaders(measure)
+        );
+    }
+
+    /**
      * The payment side of a page (game #2044). With nothing asked: whether the page takes payments. `start` makes a checkout
      * for the owner's amount (the viewer sends no amount; the window's own `intentId` makes a start sent again find the
      * order it made); `order` asks where an order stands; `check` (with `intentId`) asks about the order that wish made;
