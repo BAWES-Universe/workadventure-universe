@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc",
     "dev": "npx tsx watch --clear-screen=false server/index.ts",
-    "start": "ts-node --transpile-only server/index.ts",
+    "start": "exec ts-node --transpile-only server/index.ts",
     "test": "vitest run",
     "push-sentry-sourcemaps": "tsc && sentry-cli releases new ${RELEASE_VERSION:-$SENTRY_RELEASE} && sentry-cli releases files ${RELEASE_VERSION:-$SENTRY_RELEASE} upload-sourcemaps dist && sentry-cli releases finalize ${RELEASE_VERSION:-$SENTRY_RELEASE}"
   },
@@ -20,6 +20,7 @@
     "css-select": "^5.2.2",
     "easystarjs": "^0.4.4",
     "express": "^4.18.2",
+    "gpt-tokenizer": "^4.1.2",
     "jsonrepair": "^3.15.0",
     "jsonwebtoken": "^9.0.2",
     "linkedom": "^0.18.13",

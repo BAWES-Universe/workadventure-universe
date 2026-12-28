@@ -15,7 +15,7 @@ import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCred
 import { KEY_NOT_LENT_LINE, reachFor } from '../server/AdminApiService';
 import { BotAccessGate } from '../server/BotAccessGate';
 import { BotClient } from '../client/BotClient';
-import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall } from './types';
+import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall, UsageSoFar } from './types';
 import { BOT_LIMIT_DEFAULTS, readBotLimits } from './types';
 import type { AIProvider } from './AIProvider';
 import { decryptApiKey } from './encryption';
@@ -136,7 +136,7 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 // PostHog LLM Analytics — captures $ai_trace + $ai_generation events alongside Sentry
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
-import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
+import { UsageLedger, priceMetadata, estimateStoppedCall, hasFigure, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
@@ -177,6 +177,7 @@ import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
+import { noteOwnUpload } from '../services/OurUploads';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
@@ -506,11 +507,17 @@ export class AIService {
     private ownerNotes?: (botId: string, note: OwnerNote) => Promise<void>;
     /** The replies only one person saw, where other people were (#1993). */
     private readonly privateAnswers = new PrivateAnswers();
-    /** Sorts a ready-made App's actions that nothing else could, a batch at a time (Orbit #1042). */
-    private readonly appActionSorter = new AppActionSorter(() => {
-        const serviceToken = process.env.BOT_SERVICE_TOKEN;
-        return this.adminApiUrl && serviceToken ? { adminApiUrl: this.adminApiUrl, serviceToken } : null;
-    });
+    /**
+     * Sorts a ready-made App's actions that nothing else could, a batch at a time (Orbit #1042). The list is Universe's, so it is
+     * always sorted on Universe AI's own Default, asked for by that name alone: never by a Brick, so never on a person's own key.
+     */
+    private readonly appActionSorter = new AppActionSorter(
+        () => {
+            const serviceToken = process.env.BOT_SERVICE_TOKEN;
+            return this.adminApiUrl && serviceToken ? { adminApiUrl: this.adminApiUrl, serviceToken } : null;
+        },
+        (system, user) => this.quickGenerate(UNIVERSE_AI_REF, system, user, undefined, TOOL_SUGGEST_TIMEOUT_MS)
+    );
 
     constructor(
         conversationMemory: ConversationMemory,
@@ -789,7 +796,7 @@ export class AIService {
                 // and returning CDN URLs so the AI can use send_image/send_audio/etc.
                 const narrowed = shared ? narrowToReturns(rawResult, shared.returns) : rawResult;
                 if (Array.isArray(narrowed)) {
-                    const processed = await this.processMcpResourceContent(narrowed);
+                    const processed = await this.processMcpResourceContent(narrowed, use?.botId && playerUuid ? { botId: use.botId, person: playerUuid } : undefined);
                     return processed.content;
                 }
                 return narrowed;
@@ -1378,13 +1385,13 @@ export class AIService {
 
     /**
      * A look Universe AI's vision took at an image, reported as the person's Universe AI use (G7): priced from what the provider said, on the
-     * provider that looked, and marked so Orbit never counts it as a reply. A look that was stopped (the reply was cut short) is not reported,
-     * as a stopped reply is not. Never throws and never holds up the reply.
+     * provider that looked, and marked so Orbit never counts it as a reply. A look that was stopped before it answered has no figure and is
+     * not reported; one that answered was paid for, so it is, even when the reply was then cut short. Never throws and never holds up the reply.
      */
     private trackImageRead(readFor: ImageReadFor, call: DescribeCall, abortSignal?: AbortSignal): void {
         try {
-            if (abortSignal?.aborted) return;
             const { response, config, sentAt } = call;
+            if (abortSignal?.aborted && (!response || response.error === true)) return;
             const failed = !response || response.error === true;
             const ledger = new UsageLedger();
             ledger.add(priceMetadata(config, response ? { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error } : { error: true }, sentAt));
@@ -1971,6 +1978,8 @@ export class AIService {
         // What each call to the provider cost, priced as it finishes; the reply's cost is their sum (#1173). Two answers
         // to one message add to the same one.
         const ledger = options?.usage?.ledger ?? new UsageLedger();
+        // The reply ended by breaking, not by finishing or being stopped
+        let replyThrew = false;
         // Whether the reply's usage has been recorded, so a failure after that is not recorded with the same cost again
         let usageRecorded = false;
         // The confirmations of the computer jobs an EARLIER answer named are dropped when a new answer is begun (a newer message, or this one asked again): only the answer that is delivered
@@ -3804,6 +3813,9 @@ ${toolsOffClosing()}`;
                 // $ai_generation for non-tool-call flow captured in finally block
                 // (must be there because the for-await loop may throw after the last chunk)
                 
+            } catch (broke) {
+                replyThrew = true;
+                throw broke;
             } finally {
                 // Capture $ai_generation (per-call) in finally block — the for-await
                 // loop may throw after the last chunk, so code after the loop never
@@ -4002,6 +4014,9 @@ ${toolsOffClosing()}`;
                 usageRecorded = true;
                 // With an earlier answer to the same message, its figures are added: one message, one row (#1993)
                 const before = options?.usage?.held;
+                // Count nothing when the fault is ours: a reply that broke, or that a failed call left unanswered, is not one of the
+                // person's replies. One they stopped themselves is, whatever the stop did to the call.
+                const ourFault = abortSignal?.aborted !== true && (replyThrew || ledger.leftUnanswered());
                 const figures = {
                     providerId: usageProviderId,
                     latency,
@@ -4010,9 +4025,9 @@ ${toolsOffClosing()}`;
                     completionTokens: completionTokens + (before?.completionTokens ?? 0),
                     cacheReadTokens: cacheLedger.read + (before?.cacheReadTokens ?? 0),
                     cacheWriteTokens: cacheLedger.write + (before?.cacheWriteTokens ?? 0),
-                    error,
+                    error: error || ourFault,
                 };
-                if (options?.usage?.hold) {
+                if (options?.usage?.hold && !replyThrew) {
                     // A second answer follows: it records both
                     options.usage.held = figures;
                 } else {
@@ -4023,7 +4038,7 @@ ${toolsOffClosing()}`;
                         completionTokens: figures.completionTokens,
                         ...(figures.cacheReadTokens || figures.cacheWriteTokens ? { cacheReadTokens: figures.cacheReadTokens, cacheWriteTokens: figures.cacheWriteTokens } : {}),
                         latency,
-                        error,
+                        error: figures.error,
                     }, ledger.summary(), this.usageTalker(botId, playerId, channel, greeting)).catch(err => {
                         // Always log errors, even without debug mode
                         console.error('[AIService] Failed to track usage:', err);
@@ -4156,13 +4171,18 @@ ${toolsOffClosing()}`;
                 console.log(`[AIService] trackUsage called: botId=${botId}, providerId=${providerId}, tokensUsed=${metadata.tokensUsed}, cost=${cost.micros} micro-dollars (${cost.basis})`);
             }
 
+            // A stopped call has no token counts of its own, so the row takes the ledger's, whether or not its cost could be worked out
+            const estimate = cost.counted ? cost.usage : null;
+            const promptTokens = Math.max(metadata.promptTokens || 0, estimate ? estimate.inputTokens + estimate.cachedTokens + estimate.cacheWriteTokens : 0);
+            const completionTokens = Math.max(metadata.completionTokens || 0, estimate ? estimate.outputTokens + estimate.reasoningTokens : 0);
+
             // Track via Admin API
             await this.adminApiService.trackAIUsage({
                 botId,
                 providerId,
-                tokensUsed: metadata.tokensUsed || 0,
-                promptTokens: metadata.promptTokens || 0,
-                completionTokens: metadata.completionTokens || 0,
+                tokensUsed: Math.max(metadata.tokensUsed || 0, estimate ? promptTokens + completionTokens : 0),
+                promptTokens,
+                completionTokens,
                 ...(metadata.cacheReadTokens ? { cacheReadTokens: metadata.cacheReadTokens } : {}),
                 ...(metadata.cacheWriteTokens ? { cacheWriteTokens: metadata.cacheWriteTokens } : {}),
                 apiCalls: 1,
@@ -4196,7 +4216,8 @@ ${toolsOffClosing()}`;
     /**
      * One call to a provider, priced as it finishes and added to the reply's ledger (#1173). Passes every chunk through
      * unchanged. The time the call was sent picks DeepSeek's peak or off-peak price; the call's own context picks a
-     * long-context tier. A call that is stopped before it finishes adds nothing, as it recorded no tokens before either.
+     * long-context tier. A call that is stopped before the provider said what it used is added as an estimate from the
+     * text, marked as one: it was paid for all the same.
      */
     private async *meteredStream(
         ledger: UsageLedger,
@@ -4210,10 +4231,20 @@ ${toolsOffClosing()}`;
         steps?: ReplySteps
     ): AsyncGenerator<AIStreamChunk> {
         const sentAt = new Date();
+        // A call already stopped before it could be sent cost nothing
+        const sent = !signal?.aborted;
+        let added = false;
+        let received = '';
+        const soFar: UsageSoFar = {};
+        // Only a call that can be stopped needs telling what it has used before it ends
+        const watched: AIProviderConfig = signal ? { ...config, onUsageSoFar: (now) => Object.assign(soFar, now) } : config;
         try {
-            for await (const chunk of this.providerRegistry.generateStream(providerId, systemPrompt, userMessage, config, tools, signal, images, steps)) {
-                // A call that was stopped before it said what it used has no figure to add; the calls that finished keep theirs
-                if (chunk.done && !chunk.metadata?.cancelled) {
+            for await (const chunk of this.providerRegistry.generateStream(providerId, systemPrompt, userMessage, watched, tools, signal, images, steps)) {
+                received += chunk.content ?? '';
+                for (const call of chunk.toolCalls ?? []) received += (call.name ?? '') + (call.arguments ?? '');
+                // A call that was stopped before it said what it used has no figure here: it is estimated below
+                if (chunk.done && !chunk.metadata?.cancelled && !(signal?.aborted && !hasFigure(chunk.metadata))) {
+                    added = true;
                     ledger.add(priceMetadata(config, chunk.metadata, sentAt));
                     const meta = chunk.metadata;
                     ledger.noteOutcome(meta?.error ? { failed: true, status: meta.errorStatus, errorText: meta.errorText, refusal: meta.refusal } : { failed: false });
@@ -4223,6 +4254,15 @@ ${toolsOffClosing()}`;
         } catch (error) {
             if (!signal?.aborted) ledger.noteOutcome({ failed: true, errorText: providerErrorText(error), refusal: refusalReason(error instanceof Error ? error.message : undefined) });
             throw error;
+        } finally {
+            // Also reached when the reader of this stream walks away from it, which is how most stops arrive
+            if (sent && !added && signal?.aborted) {
+                const sentTexts = [systemPrompt, userMessage, tools ? JSON.stringify(tools) : '', steps ? JSON.stringify(steps) : ''];
+                const estimate = estimateStoppedCall(config, sentTexts, received + (soFar.pendingText ?? ''), sentAt, soFar);
+                // An estimate nobody can price must not take away the figure the reply's finished calls already have
+                if (estimate.cost.basis !== 'unknown' || !ledger.summary()) ledger.add(estimate);
+                else ledger.leftOneOut(estimate.usage);
+            }
         }
     }
 
@@ -4260,6 +4300,9 @@ ${toolsOffClosing()}`;
                 `apologize, or add a closing line — just continue the response from the last sentence.`;
 
             let stillTruncated = false;
+            // The person already has words of this answer: a call that fails while finishing it takes nothing away from them
+            // (An emotion block alone is not words, whole or cut off: the chat strips it.)
+            const answered = !!parseEmotionsFromResponse(content).cleanedResponse.split(/\[EMOTION_UPDATE/i)[0].trim();
             try {
                 for await (const chunk of this.meteredStream(
                     ledger,
@@ -4282,9 +4325,11 @@ ${toolsOffClosing()}`;
                     tokenSink.cached = addCachedTokens(tokenSink.cached, chunk.metadata?.cachedPromptTokens);
                     if (chunk.done) {
                         stillTruncated = !!chunk.metadata?.truncated;
+                        if (answered && chunk.metadata?.error) ledger.keepAnswer();
                     }
                 }
             } catch (continuationError) {
+                if (answered) ledger.keepAnswer();
                 // Continuation is best-effort: a provider failure mid-continuation
                 // must NOT propagate to the outer turn handler — that would yield
                 // an error done chunk after real content was already streamed,
@@ -4667,9 +4712,9 @@ ${toolsOffClosing()}`;
                 for (const [key, value] of mcpResult.toolServerMap) {
                     if (!instantNames.has(key)) toolServerMap.set(key, value);
                 }
-                // A ready-made App came along: its actions that are still waiting to be sorted are sorted now, on this Brick's own provider
-                // as its own tools are, without making the reply wait
-                if ([...mcpResult.toolServerMap.values()].some((entry) => appsOf(entry).some((app) => app.readyMade))) void this.appActionSorter.maybeSort(this.toolSuggesterFor(providerId, botId));
+                // A ready-made App came along: its actions that are still waiting to be sorted are sorted now, on Universe AI (never this
+                // Brick's provider or key: the list is everyone's), without making the reply wait
+                if ([...mcpResult.toolServerMap.values()].some((entry) => appsOf(entry).some((app) => app.readyMade))) void this.appActionSorter.maybeSort();
 
                 // Tools this person can't use are not offered to the model (#1656). The call is checked again when it is made.
                 const offered = new Set<string>();
@@ -5737,7 +5782,12 @@ ${toolsOffClosing()}`;
         // Marked as a replay: the same file asked for again is not a new one, so it never makes up for a file that was cut off earlier in the turn
         if (earlier) return { ...(await earlier), replayed: true };
         const making = runMakeFile(args, {
-            upload: async (file) => (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null,
+            upload: async (file) => {
+                const location = (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null;
+                // A direct chat's file is this Brick's own upload for this person (a bubble's needs no saying)
+                if (location && !botClient && memory?.userUuid) noteOwnUpload(location, botId, memory.userUuid);
+                return location;
+            },
             send: async (file, url) => {
                 if (this.someoneCameSince(botClient, spaceName, playerId, present)) return SOMEONE_CAME;
                 return this.sendMadeFile(file, url, {
@@ -8261,7 +8311,9 @@ ${toolsOffClosing()}`;
      *          interceptor.
      */
     private async processMcpResourceContent(
-        content: any[]
+        content: any[],
+        /** The Brick and the person the call runs for, when both are known: each upload is noted as theirs. */
+        owner?: { botId: string; person: string }
     ): Promise<{ content: any[]; mediaUrls: string[] }> {
         const uploaderUrl = process.env.UPLOADER_URL;
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
@@ -8338,6 +8390,8 @@ ${toolsOffClosing()}`;
                     processed.push(item);
                     continue;
                 }
+
+                if (owner) noteOwnUpload(cdnUrl, owner.botId, owner.person);
 
                 // Deduplicate: if multiple content items resolved to the same CDN
                 // URL, only emit one text reference so the AI isn't flooded with
