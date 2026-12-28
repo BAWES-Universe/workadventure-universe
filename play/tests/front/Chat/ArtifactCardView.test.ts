@@ -55,6 +55,11 @@ vi.mock("../../../src/front/WebRtc/BlackListManager", async () => {
     };
 });
 
+const account = vi.hoisted(() => ({ token: "amal" }));
+vi.mock("../../../src/front/Connection/LocalUserStore", () => ({
+    localUserStore: { getAuthToken: () => account.token },
+}));
+
 import ArtifactCardView from "../../../src/front/Artifacts/ArtifactCardView.svelte";
 import {
     forgetVersionPictures,
@@ -87,6 +92,7 @@ describe("an artifact card in the chat", () => {
         api.fetchArtifactPicture.mockResolvedValue({ createdAt: new Date().toISOString(), picture: null });
         forgetVersionPictures();
         coWebsites.empty();
+        account.token = "amal";
         target = document.createElement("div");
         document.body.appendChild(target);
     });
@@ -237,6 +243,46 @@ describe("an artifact card in the chat", () => {
             await tick();
             expect(image()?.getAttribute("src")).toBe(PICTURE);
             expect(target.textContent).toContain("chat.artifacts.cardUpdatedNow(");
+        });
+
+        it("never shows one artifact's picture on another at the same version", async () => {
+            mountCard(2, page(2));
+            show(true);
+            await vi.waitFor(() => expect(image()?.getAttribute("src")).toBe(PICTURE));
+
+            // The message was edited to another artifact while this card stayed up
+            api.fetchArtifactPicture.mockReturnValue(
+                new Promise(() => {
+                    // Never answers
+                })
+            );
+            (component as unknown as { $set(props: Record<string, unknown>): void }).$set({
+                card: { ...card(2), id: "7c9e6679-7425-40de-944b-e07fc1f90ae7", kind: "page" },
+            });
+            await tick();
+            expect(image()).toBeNull();
+            expect(target.textContent).toContain("chat.artifacts.cardVersion(");
+        });
+
+        it("asks again for whoever signed in since, and never hands them the last account's answer", async () => {
+            api.fetchArtifactPicture.mockRejectedValueOnce(new api.ArtifactRequestError(404, "not_found"));
+            expect(await versionPicture(ID, 2, undefined)).toBeUndefined();
+            expect(await versionPicture(ID, 2, undefined)).toBeUndefined();
+            expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(1);
+
+            account.token = "sara";
+            expect((await versionPicture(ID, 2, undefined))?.picture).toBe(PICTURE);
+            expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(2);
+        });
+
+        it("does not ask a second time under another account", async () => {
+            vi.useFakeTimers();
+            api.fetchArtifactPicture.mockRejectedValueOnce(new Error("offline"));
+            const answer = versionPicture(ID, 2, undefined);
+            account.token = "sara";
+            await vi.advanceTimersByTimeAsync(PICTURE_RETRY_MS);
+            expect(await answer).toBeUndefined();
+            expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(1);
         });
 
         it("asks once more when the question did not get through", async () => {

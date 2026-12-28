@@ -1,3 +1,4 @@
+import { localUserStore } from "../Connection/LocalUserStore";
 import {
     ArtifactRequestError,
     fetchArtifactPicture,
@@ -13,7 +14,7 @@ export const PICTURES_KEPT = 500;
 /** A question that did not get through is asked once more after this, for a card that stays on screen. */
 export const PICTURE_RETRY_MS = 3000;
 
-/** One question per version and chat, however often its card scrolls by. */
+/** One question per signed-in person, version and chat, however often its card scrolls by. */
 const kept = new Map<string, { at: number; answer: Promise<ArtifactVersionPicture | undefined> }>();
 
 /**
@@ -25,7 +26,9 @@ export function versionPicture(
     version: number,
     chat: ArtifactChat | undefined
 ): Promise<ArtifactVersionPicture | undefined> {
-    const key = `${id}|${version}|${chat?.kind ?? ""}|${chat?.ref ?? ""}`;
+    // Another tab can sign in as someone else: what one account was answered is never shown to the next
+    const identity = localUserStore.getAuthToken() ?? "";
+    const key = `${identity}|${id}|${version}|${chat?.kind ?? ""}|${chat?.ref ?? ""}`;
     const known = kept.get(key);
     if (known && Date.now() - known.at < PICTURE_KEPT_MS) return known.answer;
     const ask = () => fetchArtifactPicture(id, version, chat);
@@ -36,6 +39,11 @@ export function versionPicture(
         await new Promise<void>((done) => {
             setTimeout(done, PICTURE_RETRY_MS);
         });
+        // Signed in as someone else while waiting: the second question would be theirs
+        if ((localUserStore.getAuthToken() ?? "") !== identity) {
+            kept.delete(key);
+            return undefined;
+        }
         return ask().catch((again: unknown) => {
             if (!refused(again)) kept.delete(key);
             return undefined;

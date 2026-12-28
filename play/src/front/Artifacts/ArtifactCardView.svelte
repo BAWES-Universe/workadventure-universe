@@ -54,7 +54,7 @@
 
     /* Its picture and date are asked only while the card is on screen or near it. */
     let near = false;
-    let answer: { version: number; date: string | undefined; picture: string | undefined } | undefined;
+    let answer: { id: string; version: number; date: string | undefined; picture: string | undefined } | undefined;
     /** A picture that would not load, so it is not tried again. */
     let broken: string | undefined;
     let observer: IntersectionObserver | undefined;
@@ -82,7 +82,7 @@
         // The card has moved on to another version since: an answer that comes late says nothing about that one
         if (turn !== asked) return;
         const picture = found?.picture && /^https?:\/\//i.test(found.picture) ? found.picture : undefined;
-        answer = { version, date: found?.createdAt, picture };
+        answer = { id, version, date: found?.createdAt, picture };
     }
 
     $: linkMaker = shownCard.maker ?? makerName;
@@ -96,7 +96,7 @@
     $: kindName = artifactKindName(kind, $LL);
     $: KindIcon =
         kind === "markdown" ? IconFileText : kind === "svg" ? IconPhoto : kind === "app" ? IconApps : IconWorld;
-    $: current = answer?.version === shownCard.version ? answer : undefined;
+    $: current = answer?.id === card.id && answer.version === shownCard.version ? answer : undefined;
     $: updatedAt = current?.date;
     $: picture = pictured && current?.picture !== broken ? current?.picture : undefined;
     /* The picture's place is held from the start, so the chat doesn't jump when it arrives. */

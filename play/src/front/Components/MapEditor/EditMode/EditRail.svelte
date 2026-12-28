@@ -114,8 +114,15 @@
 
 <style>
     .em-rail {
+        --rail-top: calc(var(--tiles-clear, 0px) + 64px);
         position: absolute;
-        top: calc(var(--tiles-clear, 0px) + 64px);
+        top: var(--rail-top);
+        /* On a short screen, or under a tall warning, it scrolls: Delete is never off the bottom */
+        box-sizing: border-box;
+        max-height: calc(100% - var(--rail-top) - 12px - env(safe-area-inset-bottom, 0px));
+        overflow: hidden auto;
+        overscroll-behavior: contain;
+        scrollbar-width: none;
         right: 14px;
         width: 62px;
         border-radius: 31px;
@@ -124,13 +131,13 @@
         z-index: 3;
     }
     :global(.em-phone) .em-rail {
-        top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 78px);
+        --rail-top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 78px);
         right: 10px;
     }
     /* A warning card spans a phone's width (not one held sideways): the rail starts under it, as the panel does. */
     @media (min-height: 501px), (max-width: 559px) {
         :global(body:has(.warning-toast-editing)) :global(.em-phone) .em-rail {
-            top: calc(
+            --rail-top: calc(
                 max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 84px + var(--warning-card-height, 68px)
             );
         }
