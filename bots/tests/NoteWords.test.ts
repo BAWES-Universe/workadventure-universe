@@ -49,6 +49,9 @@ describe('the languages a person writes to a bot in', () => {
         // Turkish: "o" is also a Portuguese word
         for (const text of ['O bizimle geliyor', 'o ne, o kim', 'hola', 'Põhjus', '¿Dónde?']) expect(inferLanguage(text)).toBeUndefined();
         expect(inferLanguage('where is it')).toBe('en');
+        // The middle dot sits among the kana, and is no sign of Japanese on its own
+        expect(inferLanguage('where・is the meeting')).toBe('en');
+        expect(inferLanguage('コーヒー')).toBe('ja');
         expect(inferLanguage('¿Dónde está el restaurante?')).toBe('es');
         expect(inferLanguage('onde você está')).toBe('pt');
     });

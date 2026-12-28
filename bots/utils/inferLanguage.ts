@@ -32,7 +32,8 @@ export function inferLanguage(text: string): NoteLanguage | undefined {
     const sample = (text || '').slice(0, 500);
     // An Arabic letter, never a mark, a number or a formatting character that only sits in the same range
     if (/(?=\p{Script=Arabic})\p{L}/u.test(sample)) return PERSIAN_URDU_LETTERS.test(sample) ? undefined : 'ar';
-    if (/[぀-ヿ]/.test(sample)) return 'ja';
+    // A kana letter, never the punctuation in the same range (the middle dot turns up in English text)
+    if (/(?=[\p{Script=Hiragana}\p{Script=Katakana}])\p{L}/u.test(sample)) return 'ja';
     if (/[가-힯ᄀ-ᇿ]/.test(sample)) return 'ko';
     if (/[一-鿿]/.test(sample)) return 'zh';
 

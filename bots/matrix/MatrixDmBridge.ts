@@ -4299,7 +4299,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (there === null) continue;
                 if (!there) {
                     if (this.saysNothing(botId)) continue;
-                    const sent = await this.say(botId, () => this.client.sendMessage(botUserId, roomId, { ...answersNotice(card), [NOTICE_TXN_KEY]: txnId }, txnId));
+                    // Someone may have joined while the room was read: asked again as the send starts. A card held back here is dropped by the next look
+                    const sent = await this.say(botId, async () =>
+                        this.stillTheirs(roomId, botUserId, matrixUserId) ? this.client.sendMessage(botUserId, roomId, { ...answersNotice(card), [NOTICE_TXN_KEY]: txnId }, txnId) : undefined
+                    );
                     if (!sent) continue;
                 }
                 await this.answersCardSettled(txnId);

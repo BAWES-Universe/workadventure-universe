@@ -51,7 +51,7 @@ const same = (a: AnswerSetting, b: AnswerSetting): boolean => JSON.stringify(a) 
 export async function runAnswerTool(
     args: Record<string, unknown>,
     context: { admin: Pick<AdminApiService, 'changeAnswerLength'>; botId: string; userId: string; notes: { kind: string }[] }
-): Promise<Record<string, unknown> & { saved?: AnswerSetting }> {
+): Promise<Record<string, unknown> & { saved?: AnswerSetting; card?: AnswersNote }> {
     const length = args.length;
     if (length !== 'match' && length !== 'short' && length !== 'full') return { error: 'length must be "match", "short" or "full".' };
     // The subject is shown on a card and saved: a key pasted into it is hidden first
@@ -59,10 +59,15 @@ export async function runAnswerTool(
     try {
         const { before, after, change } = await context.admin.changeAnswerLength(context.botId, context.userId, { length, ...(topic ? { topic } : {}) });
         if (same(before, after)) return { ok: true, note: 'It was already set that way. Say so in one short sentence.' };
-        context.notes.push({ kind: 'answers', length, ...(topic ? { topic } : {}), before, after, ...(change ? { change } : {}) } as AnswersNote);
-        return { ok: true, saved: after, note: 'Saved, and it holds from your next answer. Confirm it now in one short sentence in their language; a card under your words says what changed and offers Undo.' };
+        const card: AnswersNote = { kind: 'answers', length, ...(topic ? { topic } : {}), before, after, ...(change ? { change } : {}) };
+        context.notes.push(card);
+        // This call's own card is handed back: two saves can run side by side, so "the last note" may be the other one's
+        return { ok: true, saved: after, card, note: 'Saved, and it holds from your next answer. Confirm it now in one short sentence in their language; a card under your words says what changed and offers Undo.' };
     } catch (error) {
         console.warn('[AnswerTools] Could not save how much to say:', error instanceof Error ? error.message : error);
-        return { error: 'It could not be saved just now. Say so in one plain sentence.' };
+        // Only Orbit's own "no" (a 4xx) says nothing was written. A lost or unreadable answer may come after the save
+        const status = (error as { response?: { status?: number } }).response?.status;
+        if (status !== undefined && status >= 400 && status < 500) return { error: 'It could not be saved just now. Say so in one plain sentence.' };
+        return { error: 'No answer came back, so it may or may not have been saved. Say in one plain sentence that you could not confirm it.' };
     }
 }

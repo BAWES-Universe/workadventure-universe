@@ -26,7 +26,10 @@ describe('saying how much to say, in chat', () => {
         expect(await runAnswerTool({ length: 'tiny' }, context(bad))).toHaveProperty('error');
         expect(bad).not.toHaveBeenCalled();
         vi.spyOn(console, 'warn').mockImplementation(() => {});
-        expect(await runAnswerTool({ length: 'short' }, context(vi.fn().mockRejectedValue(new Error('down'))))).toHaveProperty('error');
+        // Orbit's own "no" is a failure; a lost answer may have come after the save, and is not called one
+        const refused = Object.assign(new Error('forbidden'), { response: { status: 403 } });
+        expect(await runAnswerTool({ length: 'short' }, context(vi.fn().mockRejectedValue(refused)))).toEqual({ error: expect.stringContaining('could not be saved') });
+        expect(await runAnswerTool({ length: 'short' }, context(vi.fn().mockRejectedValue(new Error('down'))))).toEqual({ error: expect.stringContaining('may or may not') });
         expect(notes).toEqual([]);
     });
 
@@ -119,5 +122,38 @@ describe('a reply after how much to say was saved', () => {
         });
         await service.brickSaved('b1');
         expect(held.behaviorConfig).toEqual({ greetingMessage: 'Hi', answerLength: 'short', answerTopics: after.topics });
+    });
+
+    it('applies only the later of two reads, and reads again before the next answer when one fails or another server saved', async () => {
+        const service = Object.create(DmReplyService.prototype) as DmReplyService;
+        const held = { botId: 'b1', behaviorConfig: { answerLength: 'match' } };
+        const waiting: ((value: unknown) => void)[] = [];
+        const getBotConfiguration = vi.fn(() => new Promise((resolve) => waiting.push(resolve)));
+        Object.assign(service, {
+            configCache: new Map(),
+            missingCache: new Map(),
+            botManager: { getBot: () => ({ getFullConfig: () => held }), getAdminApiService: () => ({ getBotConfiguration }) },
+        });
+        const first = service.brickSaved('b1');
+        const second = service.brickSaved('b1');
+        waiting[1]({ behaviorConfig: { answerLength: 'full' } });
+        waiting[0]({ behaviorConfig: { answerLength: 'short' } });
+        await Promise.all([first, second]);
+        expect(held.behaviorConfig.answerLength).toBe('full');
+
+        const failed = service.brickSaved('b1');
+        waiting[2](null);
+        await failed;
+        const next = service.getBotConfig('b1');
+        waiting[3]({ behaviorConfig: { answerLength: 'short' } });
+        expect((await next)?.behaviorConfig?.answerLength).toBe('short');
+
+        // Told by another server: read again before the next answer
+        expect(service.forgetBrickOf('b1', 'o1')).toBe(true);
+        const after = service.getBotConfig('b1');
+        waiting[4]({ behaviorConfig: { answerLength: 'match' } });
+        expect((await after)?.behaviorConfig?.answerLength).toBe('match');
+        await service.getBotConfig('b1');
+        expect(getBotConfiguration).toHaveBeenCalledTimes(5);
     });
 });

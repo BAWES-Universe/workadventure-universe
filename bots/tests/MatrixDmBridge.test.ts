@@ -5671,6 +5671,24 @@ describe('how much a Brick says: the card and its Undo', () => {
         expect(stored.size).toBe(0);
     });
 
+    it('sends no owed card when someone joins while the room is searched for it', async () => {
+        const stored = new Map([['txn-1', JSON.stringify({ botId: BOT, roomId: ROOM, matrixUserId: ALICE, card, at: Date.now() - OWED_ANSWERS_AFTER_MS - 1000 })]]);
+        deps.rooms = {
+            ...deps.rooms,
+            owedAnswerCards: vi.fn(async () => [...stored].map(([txnId, value]) => ({ txnId, value }))),
+            clearOwedAnswerCard: vi.fn(async (txnId: string) => void stored.delete(txnId)),
+        };
+        client.getRecentMessages = vi.fn(async () => {
+            await bridge.onEvent(invite({ state_key: '@mallory:matrix.test', sender: '@mallory:matrix.test', event_id: '$j' }, { membership: 'join' }));
+            return [];
+        });
+        await bridge.checkWaiting();
+        expect(sentContents().filter((content: any) => content?.['universe.answers'])).toEqual([]);
+        // The next look drops it: the chat is no longer the person's and the Brick's alone
+        await bridge.checkWaiting();
+        expect(stored.size).toBe(0);
+    });
+
     it('sends no card into a chat someone else joined while the Brick wrote: it names what the Brick was asked about', async () => {
         deps.reply.mockImplementation(async () => {
             await bridge.onEvent(invite({ state_key: '@mallory:matrix.test', sender: '@mallory:matrix.test', event_id: '$j' }, { membership: 'join' }));

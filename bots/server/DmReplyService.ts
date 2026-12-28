@@ -321,14 +321,34 @@ export class DmReplyService extends BaseBehavior {
      */
     async brickSaved(botId: string, tellEverywhere?: (botId: string, ownerId: string) => unknown): Promise<void> {
         // Kept apart from the settings: a save drops those, and its Undo may follow with no read in between
-        const ownerId = this.configCache.get(botId)?.config.brick?.ownerId ?? this.brickOwners?.get(botId);
+        const held = this.botManager?.getBot(botId)?.getFullConfig();
+        const ownerId = this.configCache.get(botId)?.config.brick?.ownerId ?? this.brickOwners?.get(botId) ?? held?.brick?.ownerId;
         this.forgetConfig(botId);
         if (ownerId) tellEverywhere?.(botId, ownerId);
         // A spawned Brick answers from the settings it runs on, which the forgetting above does not reach
-        const held = this.botManager?.getBot(botId)?.getFullConfig();
         if (!held) return;
+        this.markAnswersStale(botId);
+        const read = await this.rereadAnswers(botId);
+        // A spawned Brick's owner may be known only once it is read: the other servers are told then
+        if (!ownerId && read?.brick?.ownerId) tellEverywhere?.(botId, read.brick.ownerId);
+    }
+
+    /** A spawned Brick's answer settings changed: what it runs on is behind until a read that started after this one succeeds. */
+    private markAnswersStale(botId: string): void {
+        (this.answerSaves ??= new Map()).set(botId, (this.answerSaves.get(botId) ?? 0) + 1);
+        (this.staleAnswers ??= new Set()).add(botId);
+    }
+
+    /** Reads how much a spawned Brick says into what it runs on. A read overtaken by a later save is not applied; a failed one is tried again before its next answer. */
+    private async rereadAnswers(botId: string): Promise<BotConfiguration | null> {
+        const save = this.answerSaves?.get(botId);
         const read = await this.botManager.getAdminApiService().getBotConfiguration(botId, CONFIG_TIMEOUT_MS, { bricks: true }).catch(() => null);
-        if (read) held.behaviorConfig = { ...held.behaviorConfig, answerLength: read.behaviorConfig?.answerLength, answerTopics: read.behaviorConfig?.answerTopics };
+        const held = this.botManager.getBot(botId)?.getFullConfig();
+        if (read && held && this.answerSaves?.get(botId) === save) {
+            held.behaviorConfig = { ...held.behaviorConfig, answerLength: read.behaviorConfig?.answerLength, answerTopics: read.behaviorConfig?.answerTopics };
+            this.staleAnswers?.delete(botId);
+        }
+        return read;
     }
 
     /**
@@ -336,6 +356,14 @@ export class DmReplyService extends BaseBehavior {
      * nobody else can make it ask Orbit for bots. One it does not hold is read fresh anyway when it is next needed.
      */
     forgetBrickOf(botId: string, ownerId: string): boolean {
+        const held = this.botManager?.getBot(botId)?.getFullConfig();
+        if (held) {
+            // An owner this server has been told of must match. Where it has not, the change costs one read of the Brick's own settings
+            const owner = held.brick?.ownerId ?? this.brickOwners?.get(botId);
+            if (owner && owner !== ownerId) return false;
+            this.markAnswersStale(botId);
+            return true;
+        }
         const cached = this.configCache.get(botId);
         if (!cached) {
             // Nothing held: a read that is out now may still bring back the settings from before this change, and is not kept (this
@@ -354,6 +382,9 @@ export class DmReplyService extends BaseBehavior {
     private loadedBots = new Set<string>();
     private configCache = new Map<string, { config: BotConfiguration; at: number }>();
     private brickOwners?: Map<string, string>;
+    /** Spawned Bricks whose answer settings were saved and not yet read back, and how many such saves each has had. */
+    private staleAnswers?: Set<string>;
+    private answerSaves?: Map<string, number>;
     // Kept apart, so lookups of ids that are not bots cannot push real bots out of the cache above
     private missingCache = new Map<string, number>();
     /** When each chat (bot and person) last got a room card. */
@@ -472,7 +503,10 @@ export class DmReplyService extends BaseBehavior {
      */
     async getBotConfig(botId: string, fresh = false): Promise<BotConfiguration | null> {
         const live = this.botManager.getBot(botId)?.getFullConfig();
-        if (live) return live;
+        if (live) {
+            if (this.staleAnswers?.has(botId)) await this.rereadAnswers(botId);
+            return live;
+        }
         if (!fresh) {
             const cached = this.configCache.get(botId);
             if (cached && Date.now() - cached.at < CONFIG_CACHE_MS) return cached.config;

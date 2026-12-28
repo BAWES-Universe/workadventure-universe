@@ -139,7 +139,7 @@ import { priceCall } from './pricing/costing';
 import { UsageLedger, priceMetadata, estimateStoppedCall, hasFigure, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import { answerRule, answerSettingOf } from './answerLength';
-import { ANSWER_LENGTH_TOOL, answerToolDefinition, isAnswerTool, runAnswerTool, type AnswersNote } from './AnswerTools';
+import { ANSWER_LENGTH_TOOL, answerToolDefinition, isAnswerTool, runAnswerTool } from './AnswerTools';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
 import { KeyFailureRuns } from './keyFailureRuns';
@@ -5668,12 +5668,11 @@ ${toolsOffClosing()}`;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
         const notes = (memory.pendingBricks ??= []) as { kind: string }[];
-        const { saved, ...result } = await runAnswerTool(args, { admin, botId: where.botId, userId: memory.userUuid, notes });
-        if (saved) {
+        const { saved, card, ...result } = await runAnswerTool(args, { admin, botId: where.botId, userId: memory.userUuid, notes });
+        if (saved && card) {
             this.noteAnswerLength(where.botId, { answerLength: saved.length, answerTopics: saved.topics });
             // Saved: from here on its card is owed, whether or not this reply gets as far as sending it
-            const note = notes[notes.length - 1] as AnswersNote;
-            if (memory.answersSaved) note.txnId = await memory.answersSaved(note).catch(() => undefined);
+            if (memory.answersSaved) card.txnId = await memory.answersSaved(card).catch(() => undefined);
         }
         return result;
     }
