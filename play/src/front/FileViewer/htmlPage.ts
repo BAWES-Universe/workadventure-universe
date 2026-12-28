@@ -99,12 +99,13 @@ if (Element.prototype.scrollIntoViewIfNeeded) Element.prototype.scrollIntoViewIf
 })();`;
 
 /**
- * Runs inside the page, before its own scripts: says that the person did something in it, so the chat does not close it
- * without asking. A finger that scrolls past ends in `pointercancel`, which does not count.
+ * Runs inside the page, before its own scripts: says that the person did something in it, or that it plays sound or
+ * video, so the chat does not close it without asking. A finger that scrolls past ends in `pointercancel`, which does
+ * not count. A clock or an animation running by itself does not count either, or nearly every page would.
  */
 const USED_SCRIPT = `(function () {
 var up = parent, last = 0;
-["pointerup", "keydown", "input", "change"].forEach(function (type) {
+["pointerup", "keydown", "input", "change", "playing"].forEach(function (type) {
 addEventListener(type, function (event) {
 if (!event.isTrusted || Date.now() - last < 1000) return;
 last = Date.now();

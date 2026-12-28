@@ -5,6 +5,7 @@ import {
     closePage,
     onPageSlotFree,
     pageToAskAbout,
+    pageToClose,
     takePageSlot,
     type PageSlot,
 } from "../../../src/front/FileViewer/pageSlots";
@@ -194,6 +195,25 @@ describe("the places for running pages on a touch screen", () => {
         expect(earlier.closed).toHaveBeenCalledTimes(1);
         later.stop();
         third.stop();
+    });
+
+    it("names the page that a tap would close, or ask about", () => {
+        vi.stubGlobal("matchMedia", () => ({ matches: true }));
+        const first = running(true);
+        const second = running(true);
+        const third = running(true);
+        first.run(false);
+        // A place is free: nothing closes
+        expect(pageToClose(third.slot)).toBeUndefined();
+        second.run(false);
+        first.usedAt = 5;
+        expect(pageToClose(third.slot)).toBe(second.slot);
+        second.usedAt = 3;
+        expect(pageToClose(third.slot)).toBe(second.slot);
+        second.usedAt = 9;
+        expect(pageToClose(third.slot)).toBe(first.slot);
+        first.stop();
+        second.stop();
     });
 
     it("never asks on a computer", () => {
