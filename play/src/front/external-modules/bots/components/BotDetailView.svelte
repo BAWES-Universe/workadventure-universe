@@ -175,11 +175,21 @@
     async function readAnswers() {
         const id = currentBot?.id;
         if (!brick || !id || !botApiService.isInitialized()) return;
+        // While a save is queued or on its way, what the page shows may match what was saved and still be a newer choice
+        // waiting its turn: the read waits until the queue is done
+        if (brickFlushes > 0) {
+            readAgain = true;
+            return;
+        }
         const read = ++answersRead;
         try {
             const fresh = await botApiService.getBot(id);
             // A later read, a choice made here or another Brick's page has taken its place
             if (read !== answersRead || !currentBot || currentBot.id !== id || !brickSaved) return;
+            if (brickFlushes > 0) {
+                readAgain = true;
+                return;
+            }
             if (currentBot.behaviorConfig?.answerLength !== brickSaved.behavior.answerLength) return;
             const answerLength = fresh.behaviorConfig?.answerLength;
             currentBot = { ...currentBot, behaviorConfig: { ...currentBot.behaviorConfig, answerLength } };
@@ -191,6 +201,9 @@
 
     /** Only the newest read of how much the Brick says is applied: whatever is newer than one still out moves this on */
     let answersRead = 0;
+    /** Field saves asked for and not finished, and whether a read of how much it says is waiting for them */
+    let brickFlushes = 0;
+    let readAgain = false;
 
     function handleTextureKeydown(e: KeyboardEvent) {
         if (e.key === "Escape") {
@@ -423,7 +436,8 @@
         const botId = currentBot.id;
         // One save at a time: each one works out what changed when its turn comes, after the one before it has landed, so
         // a late answer never undoes what the person did while it was on its way
-        brickQueue = brickQueue.then(async () => {
+        brickFlushes++;
+        const flushed = brickQueue.then(async () => {
             if (!currentBot || currentBot.id !== botId) return;
             // Taken template parts this page has not read yet: saving the line or the Personality now would put the old
             // text back over them, so it waits until they are read
@@ -452,6 +466,11 @@
                 delete rest.chatInstructions;
                 currentBot = brickPutBack(currentBot, brickSaved, rest, now);
             }
+        });
+        brickQueue = flushed.finally(() => {
+            if (--brickFlushes > 0 || !readAgain) return;
+            readAgain = false;
+            if (openGroup === "say") void readAnswers();
         });
     }
     /** The Brick's field saves, in the order they were asked for */

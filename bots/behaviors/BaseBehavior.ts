@@ -238,7 +238,8 @@ export abstract class BaseBehavior {
 
     /** The languages a person in this bubble writes to the bot in: what their voice notes are expected in. */
     typedLanguagesOf(playerId: number): string[] {
-        return typedLanguages(this.conversationMemory?.getMemory?.(this.config.botId, playerId)?.conversationHistory ?? []);
+        const botId = this.bot?.getBotId?.();
+        return typedLanguages((botId && this.conversationMemory?.getMemory?.(botId, playerId)?.conversationHistory) || []);
     }
 
     /**

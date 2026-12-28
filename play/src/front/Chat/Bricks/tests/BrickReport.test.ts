@@ -24,6 +24,7 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
     },
 }));
 
+import { writable } from "svelte/store";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import {
@@ -190,6 +191,21 @@ describe("the line under the answer and what was sent", () => {
         expect(byId("brickReportNumber")).toBeNull();
         expect(byId("brickReportLine")).toBeNull();
         expect(game.status).not.toHaveBeenCalled();
+    });
+
+    it("drops the warning while the message is deleted, and shows it again if deleting fails", async () => {
+        const deleted = writable(false);
+        part = new BrickReportLine({
+            target,
+            props: { reports: [], messageAt: NOW, unconfirmed: true, deleted },
+        });
+        await settle();
+        deleted.set(true);
+        await settle();
+        expect(text()).toBe("");
+        deleted.set(false);
+        await settle();
+        expect(text()).toBe("I couldn't confirm the report went through");
     });
 
     it("asks Orbit again the next time the line is drawn when it could not answer", async () => {

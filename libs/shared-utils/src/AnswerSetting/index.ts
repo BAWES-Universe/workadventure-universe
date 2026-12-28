@@ -27,6 +27,8 @@ export interface AnswersCard {
     /** The setting before the change and after it: "Undo" puts `before` back while `after` still holds. */
     before: AnswerSetting;
     after: AnswerSetting;
+    /** Orbit's name for this change, sent back by "Undo": an older card with the same words is not this change. */
+    change?: string;
     /** `set`: in force. `undone`: taken back. `changed`: changed again since, so "Undo" left it alone. */
     state: "set" | "undone" | "changed";
 }
@@ -80,6 +82,9 @@ export function parseAnswersCard(value: unknown): AnswersCard | undefined {
         ...(topic ? { topic } : {}),
         before,
         after,
+        ...(typeof field.change === "string" && field.change && field.change.length <= 64
+            ? { change: field.change }
+            : {}),
         state: field.state as AnswersCard["state"],
     };
 }

@@ -30,7 +30,8 @@ const TELLTALE_LETTERS: Array<[RegExp, keyof typeof COMMON_WORDS]> = [
 /** Recognition hints must not turn an unknown message into evidence of English. */
 export function inferLanguage(text: string): NoteLanguage | undefined {
     const sample = (text || '').slice(0, 500);
-    if (/[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/.test(sample)) return PERSIAN_URDU_LETTERS.test(sample) ? undefined : 'ar';
+    // An Arabic letter, never a mark, a number or a formatting character that only sits in the same range
+    if (/(?=\p{Script=Arabic})\p{L}/u.test(sample)) return PERSIAN_URDU_LETTERS.test(sample) ? undefined : 'ar';
     if (/[぀-ヿ]/.test(sample)) return 'ja';
     if (/[가-힯ᄀ-ᇿ]/.test(sample)) return 'ko';
     if (/[一-鿿]/.test(sample)) return 'zh';

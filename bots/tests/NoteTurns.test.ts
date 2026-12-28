@@ -420,6 +420,11 @@ describe("a guest's note to the Brick for guests", () => {
         expect(hearer.hear).not.toHaveBeenCalled();
     });
 
+    it('says a note heard too poorly to act on was unclear, not just failed', async () => {
+        hearer.hear.mockResolvedValueOnce({ text: 'bore da', seconds: 3, uploadMs: 1, waitMs: 1, confidence: 0.2, tokens: 2, language: 'cy' } as never);
+        expect(await turns({ unclearBelow: 0.5, log: () => {} }).guestNote(NOTE)).toEqual({ kind: 'refused', why: 'unclear' });
+    });
+
     it('hears nothing with an Orbit that does not have every part, and the mic shows only when Universe AI hears', async () => {
         orbit.voiceNoteCapabilities.mockResolvedValue(null);
         expect(await turns().guestNote(NOTE)).toEqual({ kind: 'refused', why: 'failed' });

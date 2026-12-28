@@ -74,6 +74,30 @@ describe("the card of a change to how much a Brick says", () => {
         expect(button?.disabled).toBe(false);
     });
 
+    it("an earlier tap that fails late says nothing about the one now being waited for", async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const failures: Array<(error: Error) => void> = [];
+        const undo = vi.fn(
+            () =>
+                new Promise<void>((_resolve, reject) => {
+                    failures.push(reject);
+                })
+        );
+        component = new BotAnswersCard({ target, props: { answers: writable<AnswersCard | undefined>(card), undo } });
+        const button = target.querySelector<HTMLButtonElement>('[data-testid="botAnswersUndo"]');
+        button?.click();
+        // Nothing back in time: the card offers it again, and it is tapped again
+        await vi.advanceTimersByTimeAsync(8000);
+        button?.click();
+        await tick();
+        failures[0](new Error("offline"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(button?.disabled).toBe(true);
+        expect(target.querySelector('[data-testid="botAnswersFailed"]')).toBeNull();
+        vi.useRealTimers();
+    });
+
     it("names a choice for everything, and one that was changed again since has no button", async () => {
         const answers = writable<AnswersCard | undefined>({ ...card, topic: undefined, length: "match" });
         component = new BotAnswersCard({ target, props: { answers, undo: () => Promise.resolve() } });

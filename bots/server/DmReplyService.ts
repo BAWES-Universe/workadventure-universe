@@ -93,6 +93,7 @@ export const brickMadeText = (name: string, id?: string, made = true): string =>
         : `You already have ${name}, so I didn't make another. ${open}, or find it in Chats any time.`;
 };
 export const ANSWERS_SAVED_TEXT = 'Done. I saved that.';
+export const REPORT_UNCONFIRMED_TEXT = "I couldn't confirm the report went through.";
 export const ANSWERS_SAVED_UNFINISHED_TEXT = "I saved that, but I couldn't finish my answer. Ask me again if you need more.";
 export const BRICK_NOT_MADE_TEXT = "I couldn't make it just now. Ask me again in a moment.";
 /** A direct message after this long counts as a new conversation, like walking up to the bot again. */
@@ -316,7 +317,8 @@ export class DmReplyService extends BaseBehavior {
      * told with its owner as a change on its page is, on every other bot server.
      */
     brickSaved(botId: string, tellEverywhere?: (botId: string, ownerId: string) => unknown): void {
-        const ownerId = this.configCache.get(botId)?.config.brick?.ownerId;
+        // Kept apart from the settings: a save drops those, and its Undo may follow with no read in between
+        const ownerId = this.configCache.get(botId)?.config.brick?.ownerId ?? this.brickOwners?.get(botId);
         this.forgetConfig(botId);
         if (ownerId) tellEverywhere?.(botId, ownerId);
     }
@@ -343,6 +345,7 @@ export class DmReplyService extends BaseBehavior {
     private nextPlayerId = -1;
     private loadedBots = new Set<string>();
     private configCache = new Map<string, { config: BotConfiguration; at: number }>();
+    private brickOwners?: Map<string, string>;
     // Kept apart, so lookups of ids that are not bots cannot push real bots out of the cache above
     private missingCache = new Map<string, number>();
     /** When each chat (bot and person) last got a room card. */
@@ -491,6 +494,7 @@ export class DmReplyService extends BaseBehavior {
         if (config) this.rememberToolCallsSetting(botId, config.behaviorConfig?.showToolCalls !== false);
         this.configCache.delete(botId);
         this.missingCache.delete(botId);
+        if (config?.brick?.ownerId) (this.brickOwners ??= new Map()).set(botId, config.brick.ownerId);
         if (config) {
             this.configCache.set(botId, { config, at: Date.now() });
             if (this.configCache.size > MAX_CACHED_CONFIGS) this.configCache.delete(this.configCache.keys().next().value!);
@@ -1036,6 +1040,11 @@ export class DmReplyService extends BaseBehavior {
         // A note sent to the Universe team with no words around it: the fixed line, so the chat still shows what was sent and Take it back under it
         const reports = bricks.filter((note): note is ReportSentNote => note.kind === 'report');
         if (!replyText.trim() && reports.length > 0) replyText = reportSentText(reports);
+        // A send nobody could confirm, with no words around it: the warning is the words (so it is not shown twice under them)
+        if (!replyText.trim() && bricks.some((note) => note.kind === 'report_unconfirmed')) {
+            replyText = REPORT_UNCONFIRMED_TEXT;
+            bricks = bricks.filter((note) => note.kind !== 'report_unconfirmed');
+        }
         // A reply that names a computer job but has no words of its own (the model made only a card or a file) says so in one fixed sentence: the job is confirmed to Orbit only once the person
         // received an event that tells them of it, so there is always one
         // Every job this reply names has its fixed status line APPENDED to the reply's own words, built from what Orbit really said of it (started, waiting and not started yet, still going, done,

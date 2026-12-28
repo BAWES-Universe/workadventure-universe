@@ -15,6 +15,8 @@
     let sending = false;
     let failed = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    /** Which tap is the one being waited for: an earlier one that fails late says nothing about it */
+    let attempt = 0;
 
     $: card = $answers;
     $: how = card
@@ -34,9 +36,11 @@
         sending = true;
         failed = false;
         // The card changes once the Brick has taken it back; if it never does, say so and let them tap again
+        const mine = ++attempt;
         retry = setTimeout(notTaken, 8000);
         undo().catch((error) => {
             console.warn("Could not undo how much the Brick says", error);
+            if (mine !== attempt) return;
             clearTimeout(retry);
             notTaken();
         });

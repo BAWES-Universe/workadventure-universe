@@ -762,7 +762,8 @@ export class MatrixChatRoom
                 .find((member) => member.id === senderID)
                 ?.stoppedTyping();
         // How much a Brick says was just changed in this chat: its page, if it is open, reads it again
-        if (isFresh && readBotAnswers(senderID, event?.getContent())) brickAnswersChanged.update((count) => count + 1);
+        // Also one that arrives late: an open page still shows what was there before it
+        if (readBotAnswers(senderID, event?.getContent())) brickAnswersChanged.update((count) => count + 1);
         if (senderID && get(botsChatIds).includes(senderID)) return;
         if (isFresh && senderID !== this.matrixRoom.client.getSafeUserId() && !get(this.areNotificationsMuted)) {
             // A bot's steps line ("Using Generate music…") is not a message to be told about, nor one to open the chat

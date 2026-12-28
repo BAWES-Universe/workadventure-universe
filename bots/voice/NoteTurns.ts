@@ -38,7 +38,7 @@ export type GuestNoteTurn =
     /** Answered before: the kept answer, sent again without running anything. */
     | { kind: 'answered'; turnId: string; transcript: string; answer: string }
     /** Not heard, and nothing is pending: "This note is over N minutes", or "Couldn't listen to this note". */
-    | { kind: 'refused'; why: 'too-long' | 'busy' | 'failed'; longestSeconds?: number }
+    | { kind: 'refused'; why: 'too-long' | 'busy' | 'failed' | 'unclear'; longestSeconds?: number }
     /** Its answer is no longer kept: "This answer is no longer available. Send it again." */
     | { kind: 'expired' }
     /** It may have been heard or answered by a server that is gone: never run again on its own. "Couldn't finish this one." */
@@ -398,7 +398,7 @@ export class NoteTurns {
             if (turn.state === 'reserved' || turn.state === 'hearing') {
                 const started = this.now();
                 const heard = await this.hearStage(turn.id, measured, { started, downloadMs: 0 });
-                if ('reason' in heard) return { kind: 'refused', why: heard.reason === 'busy' ? 'busy' : 'failed' };
+                if ('reason' in heard) return { kind: 'refused', why: heard.reason === 'busy' || heard.reason === 'unclear' ? heard.reason : 'failed' };
             } else if (turn.state === 'answering') {
                 return { kind: 'refused', why: 'busy' };
             } else if (turn.state === 'answered' || turn.state === 'delivered') {

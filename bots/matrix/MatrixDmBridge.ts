@@ -238,7 +238,7 @@ function answersNotice(card: AnswersCard): { msgtype: 'm.notice'; body: string; 
 
 export interface MatrixDmBridgeDeps {
     /** "Undo" on the card of a change to how much the Brick says (Orbit saves it): `changed` when it was changed again since. */
-    undoAnswers?(botId: string, userUuid: string, from: AnswerSetting, to: AnswerSetting): Promise<'undone' | 'changed'>;
+    undoAnswers?(botId: string, userUuid: string, from: AnswerSetting, to: AnswerSetting, change?: string): Promise<'undone' | 'changed'>;
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
     getBotConfig(botId: string, fresh?: boolean): Promise<BotConfiguration | null>;
     checkAccess(botId: string, chatId: string): Promise<DmAccessResult>;
@@ -1017,18 +1017,22 @@ export class MatrixDmBridge implements MatrixEventHandler {
         await this.handledOnce(event.event_id, hooks, async () => {
             const botId = await this.botForRoom(event.room_id);
             if (!botId) return;
-            const members = this.roomMembers.get(event.room_id);
-            if (members && (members.size !== 2 || !members.has(event.sender))) return;
             const access = await this.access(botId, event.sender);
             if (!mayChat(access)) return;
             const botUserId = this.botUserId(botId);
             try {
+                // Who is in the room is read first when it is not known (after a restart), so the card can be edited afterwards
+                if (!this.roomMembers.has(event.room_id)) this.roomMembers.set(event.room_id, await this.readMembers(botUserId, event.room_id));
+                if (!this.stillTheirs(event.room_id, botUserId, event.sender)) return;
                 const sent = await this.client.getEvent(botUserId, event.room_id, tap.cardEventId);
                 if (!sent || sent.sender !== botUserId) return;
                 const card = parseAnswersCard(sent.content?.[ANSWERS_FIELD]);
                 if (!card || card.state !== 'set') return;
-                const state = await undo(botId, access.user!.uuid, card.after, card.before);
+                const state = await undo(botId, access.user!.uuid, card.after, card.before, card.change);
                 const content = answersNotice({ ...card, state });
+                // The edit carries what the Brick was asked about, like the card: only into a chat that is still theirs and the Brick's alone, asked right before it goes.
+                // What was taken back stays taken back
+                if (!this.stillTheirs(event.room_id, botUserId, event.sender)) return;
                 await this.say(botId, () =>
                     this.client.sendMessage(botUserId, event.room_id, {
                         msgtype: 'm.notice',
@@ -3255,7 +3259,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             for (const note of reply.text ? reply.bricks ?? [] : []) {
                 // It carries what the Brick was asked about, so it goes only into a chat that is still the person's and the Brick's alone
                 if (note.kind !== 'answers' || !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) continue;
-                const content = answersNotice({ v: ANSWERS_VERSION, length: note.length, ...(note.topic ? { topic: note.topic } : {}), before: note.before, after: note.after, state: 'set' });
+                const content = answersNotice({ v: ANSWERS_VERSION, length: note.length, ...(note.topic ? { topic: note.topic } : {}), before: note.before, after: note.after, ...(note.change ? { change: note.change } : {}), state: 'set' });
                 const txnId = randomUUID();
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)

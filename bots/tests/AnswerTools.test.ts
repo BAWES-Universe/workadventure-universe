@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ANSWER_LENGTH_TOOL, answerToolDefinition, runAnswerTool } from '../ai/AnswerTools';
 import { parseAnswersCard, parseAnswersUndo, answersUndoContent } from '../../libs/shared-utils/src/AnswerSetting';
-import { ANSWERS_SAVED_TEXT, ANSWERS_SAVED_UNFINISHED_TEXT, DmReplyService } from '../server/DmReplyService';
+import { ANSWERS_SAVED_TEXT, ANSWERS_SAVED_UNFINISHED_TEXT, DmReplyService, REPORT_UNCONFIRMED_TEXT } from '../server/DmReplyService';
 import { ConversationMemory } from '../memory/ConversationMemory';
 
 const before = { length: 'match' as const, topics: [] };
@@ -43,12 +43,12 @@ describe('saying how much to say, in chat', () => {
 
 const note = { kind: 'answers' as const, length: 'full' as const, topic: 'travel', before, after };
 
-/** A reply where the model saves how much to say and then says `words`, or fails after saving. */
-function replies(words: string, fails = false) {
+/** A reply where the model saves how much to say (or `pending`) and then says `words`, or fails after saving. */
+function replies(words: string, fails = false, pending: { kind: string } = note) {
     const service = Object.create(DmReplyService.prototype) as DmReplyService;
     const memory = new ConversationMemory();
     const generate = vi.fn(async function* () {
-        (memory.getMemory('b1', service.playerIdFor('@sara:x'))!.pendingBricks ??= []).push({ ...note });
+        (memory.getMemory('b1', service.playerIdFor('@sara:x'))!.pendingBricks ??= []).push({ ...pending } as never);
         if (fails) throw new Error('provider down');
         yield { content: words, done: false };
         yield { content: '', done: true, metadata: {} };
@@ -79,6 +79,12 @@ describe('a reply after how much to say was saved', () => {
         const reply = await replies('', true);
         expect(reply).toMatchObject({ text: ANSWERS_SAVED_UNFINISHED_TEXT, bricks: [note] });
         expect(reply?.failed).toBeUndefined();
+    });
+
+    it('says a report could not be confirmed when the model says nothing else, once', async () => {
+        const reply = await replies('', false, { kind: 'report_unconfirmed' });
+        expect(reply?.text).toBe(REPORT_UNCONFIRMED_TEXT);
+        expect(reply?.bricks ?? []).toEqual([]);
     });
 
     it('has the bot read its settings again, everywhere, once they are saved from chat', () => {

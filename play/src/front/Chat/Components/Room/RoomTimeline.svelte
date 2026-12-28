@@ -1861,6 +1861,7 @@
                                 <BrickReportLine
                                     reports={entry.message.brickReports}
                                     unconfirmed={entry.message.brickReportUnconfirmed}
+                                    deleted={entry.message.isDeleted}
                                     messageAt={entry.message.date?.getTime() ?? null}
                                 />
                             {/if}

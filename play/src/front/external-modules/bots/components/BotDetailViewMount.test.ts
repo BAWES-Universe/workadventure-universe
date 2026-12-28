@@ -349,6 +349,36 @@ describe("how much a Brick says, read again while it changes", () => {
         await page.close();
     });
 
+    it("waits with a read until the choices queued here are saved", async () => {
+        const page = await openPersonality();
+        page.answers[0](saying("match"));
+        await settle();
+        const saves: Array<(saved: boolean) => void> = [];
+        page.save.mockImplementation(
+            () =>
+                new Promise<boolean>((resolve) => {
+                    saves.push(resolve);
+                })
+        );
+        page.choice("short")?.click();
+        await settle();
+        page.choice("full")?.click();
+        await settle();
+        brickAnswersChanged.update((n) => n + 1);
+        await settle();
+        expect(page.answers).toHaveLength(1);
+        saves[0](true);
+        await settle();
+        expect(page.chosen()).toBe("full");
+        saves[1](true);
+        await settle();
+        expect(page.answers).toHaveLength(2);
+        page.answers[1](saying("full"));
+        await settle();
+        expect(page.chosen()).toBe("full");
+        await page.close();
+    });
+
     it("keeps a choice made and saved here when a read from before it answers", async () => {
         const page = await openPersonality();
         page.choice("short")?.click();
@@ -360,7 +390,7 @@ describe("how much a Brick says, read again while it changes", () => {
         await page.close();
     });
 
-    it("keeps a saved choice when a read sent while it was being saved answers with what was there before", async () => {
+    it("keeps a saved choice: nothing is read while it is being saved, and an older read answering late is left", async () => {
         const page = await openPersonality();
         let saved: (value: boolean) => void = () => {};
         page.save.mockImplementationOnce(
@@ -373,9 +403,13 @@ describe("how much a Brick says, read again while it changes", () => {
         await settle();
         brickAnswersChanged.update((n) => n + 1);
         await settle();
+        expect(page.answers).toHaveLength(1);
         saved(true);
         await settle();
-        page.answers[1](saying("match"));
+        expect(page.answers).toHaveLength(2);
+        page.answers[1](saying("short"));
+        await settle();
+        page.answers[0](saying("match"));
         await settle();
         expect(page.chosen()).toBe("short");
         await page.close();

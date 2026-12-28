@@ -16,6 +16,7 @@ export interface AnswersNote {
     topic?: string;
     before: AnswerSetting;
     after: AnswerSetting;
+    change?: string;
 }
 
 export function answerToolDefinition(): { type: 'function'; function: { name: string; description: string; parameters: object } } {
@@ -54,9 +55,9 @@ export async function runAnswerTool(
     // The subject is shown on a card and saved: a key pasted into it is hidden first
     const topic = answerTopic(typeof args.topic === 'string' ? hideSecrets(args.topic) : undefined);
     try {
-        const { before, after } = await context.admin.changeAnswerLength(context.botId, context.userId, { length, ...(topic ? { topic } : {}) });
+        const { before, after, change } = await context.admin.changeAnswerLength(context.botId, context.userId, { length, ...(topic ? { topic } : {}) });
         if (same(before, after)) return { ok: true, note: 'It was already set that way. Say so in one short sentence.' };
-        context.notes.push({ kind: 'answers', length, ...(topic ? { topic } : {}), before, after } as AnswersNote);
+        context.notes.push({ kind: 'answers', length, ...(topic ? { topic } : {}), before, after, ...(change ? { change } : {}) } as AnswersNote);
         return { ok: true, saved: after, note: 'Saved, and it holds from your next answer. Confirm it now in one short sentence in their language; a card under your words says what changed and offers Undo.' };
     } catch (error) {
         console.warn('[AnswerTools] Could not save how much to say:', error instanceof Error ? error.message : error);

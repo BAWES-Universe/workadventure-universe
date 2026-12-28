@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { readable, type Readable } from "svelte/store";
     import { openModal } from "svelte-modals";
     import LL from "../../../i18n/i18n-svelte";
     import { canTakeBack, reportNumber, type BrickReport } from "./BrickReport";
@@ -18,6 +19,8 @@
     export let messageAt: number | null;
     /** The Brick tried to send a note and never heard back. */
     export let unconfirmed = false;
+    /** Whether the message is deleted: the warning about its words goes with them, and comes back if deleting fails. */
+    export let deleted: Readable<boolean> = readable(false);
 
     let numbers: Record<string, string> = {};
 
@@ -57,7 +60,7 @@
             </div>
         {/if}
     {/each}
-    {#if unconfirmed}
+    {#if unconfirmed && !$deleted}
         <div class="brl-row" data-testid="brickReportUnconfirmed">
             <IconAlertTriangle font-size="14" aria-hidden="true" />
             <span>{$LL.chat.brick.report.unconfirmed()}</span>

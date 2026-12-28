@@ -5637,10 +5637,27 @@ describe('how much a Brick says: the card and its Undo', () => {
     it('puts back what was there when the owner taps Undo, and says so on the card', async () => {
         client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
         await bridge.onEvent(tap());
-        expect(deps.undoAnswers).toHaveBeenCalledWith(BOT, 'uuid-alice', after, before);
+        expect(deps.undoAnswers).toHaveBeenCalledWith(BOT, 'uuid-alice', after, before, undefined);
         const edit = sentContents().find((content: any) => content?.['m.new_content']);
         expect(edit['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card' });
         expect(edit['m.new_content']).toEqual({ msgtype: 'm.notice', body: 'Travel answers: detailed (undone)', 'universe.answers': { ...card, state: 'undone' } });
+    });
+
+    it('names the change the card is of, so a later one with the same choices is left alone', async () => {
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': { ...card, change: 'change-1' } } }));
+        await bridge.onEvent(tap());
+        expect(deps.undoAnswers).toHaveBeenCalledWith(BOT, 'uuid-alice', after, before, 'change-1');
+    });
+
+    it('writes nothing into a chat someone else joined while the Undo was saved', async () => {
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
+        deps.undoAnswers.mockImplementation(async () => {
+            await bridge.onEvent(invite({ state_key: '@mallory:matrix.test', sender: '@mallory:matrix.test', event_id: '$j' }, { membership: 'join' }));
+            return 'undone';
+        });
+        await bridge.onEvent(tap());
+        expect(deps.undoAnswers).toHaveBeenCalled();
+        expect(sentContents().filter((content: any) => content?.['m.new_content'])).toEqual([]);
     });
 
     it("takes a card only from the bot itself, and does nothing when the save doesn't answer", async () => {
