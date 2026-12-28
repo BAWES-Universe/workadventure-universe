@@ -1,8 +1,10 @@
+import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import express from "express";
 import { expect, it, vi } from "vitest";
 import type { FileSystemInterface } from "../../Upload/FileSystemInterface";
 import { serveWam } from "../FileFetcher";
+import { isWamRetryFromBack } from "../WamRetryToken";
 
 vi.hoisted(() => {
     process.env.API_URL = "localhost:50051";
@@ -10,6 +12,7 @@ vi.hoisted(() => {
     process.env.MAP_STORAGE_API_TOKEN = "test";
     process.env.USE_DOMAIN_NAME_IN_PATH = "true";
     process.env.PATH_PREFIX = "/map-storage";
+    process.env.SECRET_KEY = "";
 });
 
 it("reads the file the editor loads first: the one under the forwarded host without its port", async () => {
@@ -62,13 +65,15 @@ it("serves the room when two proxies each added a forwarded host", async () => {
 async function request(
     path: string,
     editorCopy: (key: string) => object | undefined,
-    confirmWithStore?: (key: string) => Promise<void>
+    confirmWithStore?: (key: string) => Promise<void>,
+    mayConfirm?: (value: unknown) => boolean
 ) {
     const app = express();
     const serveStaticFile = vi.fn((_key: string, res: express.Response) => {
         res.send({});
     });
-    app.get(/.*\.wam$/, serveWam({ serveStaticFile } as unknown as FileSystemInterface, editorCopy, confirmWithStore));
+    const fileSystem = { serveStaticFile } as unknown as FileSystemInterface;
+    app.get(/.*\.wam$/, serveWam(fileSystem, editorCopy, confirmWithStore, mayConfirm));
     const server = app.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
@@ -100,6 +105,31 @@ it("checks the copy in memory against the file before answering a recovery check
     expect(confirm).not.toHaveBeenCalled();
     expect((await request("/a/map.wam?_wamRetry=1", () => copy, confirm)).body).toContain("new.tmj");
     expect(confirm).toHaveBeenCalledWith("127.0.0.1/a/map.wam");
+});
+
+it("starts no comparison for a request that did not come from back", async () => {
+    const confirm = vi.fn(() => Promise.resolve());
+    const signed = (value: unknown) => isWamRetryFromBack(value, "shared", 1_000);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const signature = createHmac("sha256", "shared").update("wam-confirm:2000.nonce").digest("base64url");
+
+    const unsigned = ["1", "2000.nonce." + signature.replace(/.$/, "!"), "900.nonce." + signature];
+    const answers = await Promise.all(
+        unsigned.map((value) => request(`/a/map.wam?_wamRetry=${value}`, () => ({ mapUrl: "a.tmj" }), confirm, signed))
+    );
+    expect(answers.map(({ status }) => status)).toEqual([200, 200, 200]);
+    expect(confirm).not.toHaveBeenCalled();
+    await request(`/a/map.wam?_wamRetry=2000.nonce.${signature}`, () => ({ mapUrl: "a.tmj" }), confirm, signed);
+    expect(confirm).toHaveBeenCalledOnce();
+});
+
+it("takes a signed value only until it expires, and any value where there is no shared secret", () => {
+    const signature = createHmac("sha256", "shared").update("wam-confirm:2000.nonce").digest("base64url");
+    expect(isWamRetryFromBack(`2000.nonce.${signature}`, "shared", 1_999)).toBe(true);
+    expect(isWamRetryFromBack(`2000.nonce.${signature}`, "shared", 2_000)).toBe(false);
+    expect(isWamRetryFromBack(`2000.nonce.${signature}`, "other", 1_000)).toBe(false);
+    expect(isWamRetryFromBack(["a", "b"], "shared", 1_000)).toBe(false);
+    expect(isWamRetryFromBack("1", "", 1_000)).toBe(true);
 });
 
 it("does not answer a recovery check with a copy it could not confirm", async () => {

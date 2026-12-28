@@ -4,6 +4,7 @@ import { mapPath, mapPathUsingDomain, storageDomain } from "../Services/PathMapp
 import type { FileSystemInterface } from "../Upload/FileSystemInterface";
 import { isRecoveryCopy } from "../Upload/RecoveryCopy";
 import { CACHE_CONTROL } from "../Enum/EnvironmentVariable";
+import { isWamRetryFromBack } from "./WamRetryToken";
 
 const staticFileExtensions = ["png", "css", "js", "jpg", "jpeg", "ico", "svg", "html", "htm", "jpeg"];
 
@@ -46,7 +47,8 @@ function editorKey(req: Request): string {
 export function serveWam(
     fileSystem: FileSystemInterface,
     editorCopy: (key: string) => object | undefined,
-    confirmWithStore: (key: string) => Promise<void> = () => Promise.resolve()
+    confirmWithStore: (key: string) => Promise<void> = () => Promise.resolve(),
+    mayConfirm: (value: unknown) => boolean = isWamRetryFromBack
 ): (req: Request, res: Response, next: NextFunction) => void {
     return (req, res, next) => {
         // The same key as the file, the map list and uploads: the forwarded host first.
@@ -81,7 +83,7 @@ export function serveWam(
             }
         };
 
-        if (req.query._wamRetry === undefined) return serve();
+        if (req.query._wamRetry === undefined || !mayConfirm(req.query._wamRetry)) return serve();
         // Back's last check before it applies a recovered room's rules: the copy in memory must not be older than
         // the file another map-storage may just have saved.
         confirmWithStore(editorKey(req)).then(serve).catch(next);

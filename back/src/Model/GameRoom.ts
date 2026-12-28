@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "crypto";
+import { createHash } from "crypto";
 import path from "path";
 import { isDeepStrictEqual } from "util";
 import { Metadata } from "@grpc/grpc-js";
@@ -70,6 +70,7 @@ import {
 import { ModeratorTagFinder } from "../Services/ModeratorTagFinder";
 import { VariableError } from "../Services/VariableError";
 import { VariablesManager } from "../Services/VariablesManager";
+import { wamRetryToken } from "../Services/WamRetryToken";
 import { AreaOccupancy } from "./AreaOccupancy";
 import { ObjectSounds, sharedSoundOf } from "./ObjectSounds";
 import type { BrothersFinder } from "./BrothersFinder";
@@ -402,7 +403,7 @@ export class GameRoom implements BrothersFinder {
     // A fresh address each time: no cache answers it, and map-storage compares its copy with the file first.
     private fetchConfirmedWam(wamUrl: string): Promise<WAMFileFormat> {
         const url = new URL(wamUrl);
-        url.searchParams.append("_wamRetry", randomUUID());
+        url.searchParams.append("_wamRetry", wamRetryToken());
         return mapFetcher.fetchWamFile(url.href, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
     }
 
