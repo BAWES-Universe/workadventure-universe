@@ -49,6 +49,11 @@
         deleteSend: words.deleteSend(),
     };
 
+    // While it saves the sheet stays: closing it would look like backing out of a choice that is already on its way
+    function close() {
+        if (!saving) onClose();
+    }
+
     function toggle(id: string) {
         if (!chosen.delete(id)) chosen.add(id);
         chosen = chosen;
@@ -85,7 +90,7 @@
 
 <AppSheet
     title={words.title({ brick: botName, app: appName })}
-    {onClose}
+    onClose={close}
     closeLabel={form.close()}
     testId="map-share-sheet"
     stickyButtons
@@ -167,9 +172,13 @@
     {#if failed}<p role="alert" class="bad">{failed}</p>{/if}
 
     <svelte:fragment slot="buttons">
-        <PageButton tall on:click={onClose}>{form.cancel()}</PageButton>
+        <PageButton tall disabled={saving} testId="map-share-cancel" on:click={close}>{form.cancel()}</PageButton>
         <PageButton tall go testId="map-share-save" disabled={saving || !ready} on:click={save}
-            >{share ? $LL.chat.brick.apps.mapBot.save() : words.let({ brick: botName })}</PageButton
+            >{saving
+                ? $LL.chat.messageActions.saving()
+                : share
+                ? $LL.chat.brick.apps.mapBot.save()
+                : words.let({ brick: botName })}</PageButton
         >
     </svelte:fragment>
 </AppSheet>

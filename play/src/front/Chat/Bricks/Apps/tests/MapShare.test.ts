@@ -186,6 +186,29 @@ describe("Apps a map Brick owner lets it use", () => {
         await vi.waitFor(() => expect(ownChat).toHaveBeenCalledWith("map"));
     });
 
+    it("cannot be backed out of while it saves: Cancel, Close, Escape and the dimmed page wait for the answer", async () => {
+        let refuse: (error: Error) => void = () => undefined;
+        game.setSharedApp.mockImplementationOnce(
+            () =>
+                new Promise<string>((_, reject) => {
+                    refuse = reject;
+                })
+        );
+        await click(byId("map-your-app-add"));
+        await click(byId("map-share-save"));
+        expect(words(byId("map-share-save"))).toBe("Saving…");
+        expect((byId("map-share-cancel") as HTMLButtonElement).disabled).toBe(true);
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+        await click(byId("map-share-sheet")?.closest(".sh-scrim") ?? null);
+        await click(document.querySelector<HTMLElement>(`[data-testid="map-share-sheet"] [aria-label="Close"]`));
+        expect(byId("map-share-sheet")).not.toBeNull();
+        refuse(new Error("no"));
+        await settle();
+        expect(words(byId("map-share-sheet"))).toContain("Could not save this change. Try again.");
+        await click(byId("map-share-cancel"));
+        expect(byId("map-share-sheet")).toBeNull();
+    });
+
     it("says so and stays open when Orbit refuses", async () => {
         game.setSharedApp.mockRejectedValueOnce(new Error("no"));
         await click(byId("map-your-app-add"));
