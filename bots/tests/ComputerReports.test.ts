@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ComputerReports, FILE_TRIES, computerReportOf, missedText, moneyText, reportText, receiptOf, workedLine, type AttachedFile, type ComputerReport, type ComputerReportsApi, type ComputerSpeaker, type ComputerSpoke, type FilesAnswer, type UndeliverableWhy } from '../server/ComputerReports';
+import { ComputerReports, FILE_TRIES, computerReportOf, missedText, moneyText, TIME_WARNING_TEXT, reportText, receiptOf, workedLine, type AttachedFile, type ComputerReport, type ComputerReportsApi, type ComputerSpeaker, type ComputerSpoke, type FilesAnswer, type UndeliverableWhy } from '../server/ComputerReports';
 import axios from 'axios';
 import { AdminApiService } from '../server/AdminApiService';
 
@@ -31,6 +31,10 @@ const base: ComputerReport = {
     through: null,
     pausedWhy: null,
     heldScreen: false,
+    timeWarning: false,
+    renewsAt: null,
+    goalStop: null,
+    answer: null,
 };
 const report = (over: Partial<ComputerReport>): ComputerReport => ({ ...base, ...over });
 
@@ -749,7 +753,7 @@ describe('the late follow-up: an App step the provider confirmed after all', () 
         expect(got.map((one) => [one.jobId, one.kind])).toEqual([['job-1', 'late']]);
         // Asking with accepts=late is what lets Orbit offer it: an older game never asks and never meets the kind
         expect(calls[0].slice(0, 2)).toEqual(['get', 'api/computer/jobs/reports']);
-        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line' });
+        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line,time_warning' });
         expect(await admin.keepComputerReportTold(got[0])).toBe(true);
         expect(calls[1]).toEqual(['post', 'api/computer/jobs/reports', { jobId: 'job-1', kind: 'late', seq: 1, outcome: 'delivered', through: T1 }]);
         expect(await admin.keepComputerReportUndeliverable(got[0], 'origin_gone')).toBe(true);
@@ -1149,3 +1153,32 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
     });
 });
 
+describe('the once-a-month computer time line', () => {
+    const sent = async (over: Partial<ComputerReport>, answer: ComputerSpoke = { ok: true, eventId: '$e' }) => {
+        const { runner, api, speaker } = round([report(over)], [answer]);
+        await runner.tick();
+        return { kept: vi.mocked(api.keepTold).mock.calls[0]?.[0].warned, again: vi.mocked(speaker.say).mock.calls[0]?.[4]?.again };
+    };
+
+    it('is confirmed as said only when the message that carries it is the one in the chat', async () => {
+        expect(await sent({ timeWarning: true })).toEqual({ kept: true, again: true });
+        expect(await sent({})).toEqual({ kept: undefined, again: undefined });
+        const earlier = (words: string | null): ComputerSpoke => ({ ok: true, eventId: '$e', earlier: { words, sameThings: false } });
+        // Another bot server posted it first, without the line: the chat keeps those words
+        expect((await sent({ timeWarning: true }, earlier('Your chart is ready.'))).kept).toBeUndefined();
+        expect((await sent({ timeWarning: true }, earlier(null))).kept).toBeUndefined();
+        expect((await sent({ timeWarning: true }, earlier(`Done. ${TIME_WARNING_TEXT}`))).kept).toBe(true);
+    });
+
+    it('tells Orbit so in the confirmation, and leaves the others as they were', async () => {
+        const admin = new AdminApiService() as unknown as { brickCall: (...args: unknown[]) => Promise<unknown>; keepComputerReportTold(r: unknown): Promise<boolean> };
+        const call = vi.fn(async () => ({}));
+        admin.brickCall = call;
+        await admin.keepComputerReportTold({ jobId: 'job-1', kind: 'done', seq: null, warned: true });
+        await admin.keepComputerReportTold({ jobId: 'job-2', kind: 'done', seq: null });
+        expect(call.mock.calls.map((one) => (one as unknown[])[2])).toEqual([
+            { jobId: 'job-1', kind: 'done', warned: true },
+            { jobId: 'job-2', kind: 'done' },
+        ]);
+    });
+});

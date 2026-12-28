@@ -5,6 +5,7 @@
  * job is confirmed only after Matrix returned that event's id. The tests read the strings from here (`jobLine`, `withJobLines`), never as literals, so a change of wording is a change of this file.
  */
 import { CONTROL_WORDS } from './ComputerControlWords';
+import { renewalDay } from './ComputerTimeCard';
 
 /**
  * Which job a reply names to the person and what became of it: started now, waiting its turn (`queuedFor` is Orbit's reason: `allowance`, `turn`, `busy`, `pool`), found again (`recovered`: Orbit
@@ -15,6 +16,8 @@ export interface JobNote {
     title?: string;
     earlier?: boolean;
     queuedFor?: string | null;
+    /** In line for the person's month: when it renews. */
+    renewsAt?: string;
     /** "Try again" (piece 8): Orbit carried the job on in its old conversation. Said with the approved resume words (the steering mock's "Resumed" lines), never a new sentence. */
     continued?: boolean;
 }
@@ -88,6 +91,12 @@ export const JOB_STATUS_PLACEMENT = { afterWords: '\n\n', betweenJobs: '\n' } as
 /** A job's title as it is quoted in a line: in curly quotes, with no quote of any kind inside it. */
 export const quotedTitle = (title: string): string => `\u201c${title.replace(/[\u201c\u201d"]/g, "'")}\u201d`;
 
+/** In line for the month, when we know the day it renews: the day, and the two ways on (the card under the reply offers both). */
+const allowanceUntil = (day: string): Line => ({
+    titled: (title) => `${title} is waiting and hasn't started yet: this month's computer time is used up. It starts by itself on ${day}, or sooner once more is added. I can ask the Universe team for more now.`,
+    plain: `Your job is waiting and hasn't started yet: this month's computer time is used up. It starts by itself on ${day}, or sooner once more is added. I can ask the Universe team for more now.`,
+});
+
 /** The fixed line of one job, from the state Orbit really gave for it. */
 export function jobLine(note: JobNote): string {
     const pick = (line: Line): string => (note.title ? line.titled(quotedTitle(note.title)) : line.plain);
@@ -101,7 +110,7 @@ export function jobLine(note: JobNote): string {
         case 'ended':
             return pick(note.earlier ? JOB_STATUS_WORDS.ended.earlier : JOB_STATUS_WORDS.ended.now);
         case 'queued':
-            return pick(note.queuedFor === 'paused' ? JOB_STATUS_WORDS.queued.paused : note.queuedFor === 'allowance' ? JOB_STATUS_WORDS.queued.allowance : note.queuedFor === 'turn' ? JOB_STATUS_WORDS.queued.turn : JOB_STATUS_WORDS.queued.other);
+            return pick(note.queuedFor === 'paused' ? JOB_STATUS_WORDS.queued.paused : note.queuedFor === 'allowance' ? (note.renewsAt ? allowanceUntil(renewalDay(note.renewsAt)) : JOB_STATUS_WORDS.queued.allowance) : note.queuedFor === 'turn' ? JOB_STATUS_WORDS.queued.turn : JOB_STATUS_WORDS.queued.other);
         case 'recovered':
             return pick(note.earlier ? JOB_STATUS_WORDS.recovered.earlier : JOB_STATUS_WORDS.recovered.now);
         default:
