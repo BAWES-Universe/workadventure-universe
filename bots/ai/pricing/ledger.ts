@@ -3,6 +3,7 @@
  * tool, a continuation after a cut-off); each is priced as it finishes, at its own time and with its own context size,
  * and the ledger adds them up.
  */
+import { countTokens } from 'gpt-tokenizer';
 import { priceCall, type PricedConfig } from './costing';
 import { emptyUsage, type CallCost, type CallUsage, type CostBasis } from './types';
 
@@ -55,6 +56,33 @@ export function priceMetadata(config: PricedConfig, metadata: CallMetadata | und
     return { cost: { basis: 'unknown', micros: null, source: null, version: null, reason: 'the provider did not say what the call used' }, usage };
 }
 
+/**
+ * Tokens in a text, counted with OpenAI's published o200k_base tokenizer: each provider's own differs, but this counts Arabic
+ * and other scripts far closer than a fixed number of characters to a token. Only for a call whose provider never said what
+ * it used. A special token somebody typed is counted like any other text, never refused.
+ */
+function tokensIn(text: string): number {
+    return countTokens(text, { disallowedSpecial: new Set<string>() });
+}
+
+/** Whether a finished call said anything about what it used: a split of tokens, or its own figure for the cost. */
+export function hasFigure(metadata: CallMetadata | undefined): boolean {
+    return usageFromMetadata(metadata) !== null || typeof metadata?.costUsd === 'number';
+}
+
+/**
+ * A call that was stopped before the provider said what it used (the person stopped the reply). It was still paid for, so it
+ * is priced from the text of what was sent and of what had come back, and marked `estimated`. A price nobody knows stays
+ * unknown and a model on someone's own computer stays a real zero. Where the provider had already said what the input was
+ * (and how much of it came from the cache), that is used in place of the length. Pictures are not in a figure worked out here.
+ */
+export function estimateStoppedCall(config: PricedConfig, sent: readonly string[], received: string, at: Date, soFar?: CallMetadata): { cost: CallCost; usage: CallUsage } {
+    const input = usageFromMetadata(soFar) ?? { ...emptyUsage(), inputTokens: sent.reduce((sum, text) => sum + tokensIn(text), 0) };
+    const usage = { ...input, outputTokens: tokensIn(received) };
+    const cost = priceCall({ config, usage, at });
+    return { cost: cost.basis === 'priced' || cost.basis === 'override' ? { ...cost, basis: 'estimated' } : cost, usage };
+}
+
 /** What a reply cost in all: the figures Orbit keeps on a usage row. */
 export interface TurnCost {
     basis: CostBasis;
@@ -78,6 +106,8 @@ export interface CallOutcome {
 export class UsageLedger {
     private readonly calls: Array<{ cost: CallCost; usage: CallUsage }> = [];
     private last: CallOutcome | null = null;
+    private answerKept = false;
+    private callLeftOut = false;
 
     add(entry: { cost: CallCost; usage: CallUsage }): void {
         this.calls.push(entry);
@@ -86,6 +116,22 @@ export class UsageLedger {
     /** Every call of the reply passes through the ledger, so it also keeps how the latest one ended. */
     noteOutcome(outcome: CallOutcome): void {
         this.last = outcome;
+        this.answerKept = false;
+    }
+
+    /** A cut-off call that nobody could price is not in the total, which makes the total an estimate. */
+    leftOneOut(): void {
+        this.callLeftOut = true;
+    }
+
+    /** The latest call was only finishing an answer the person already has, and failed: the answer stands. */
+    keepAnswer(): void {
+        this.answerKept = true;
+    }
+
+    /** Whether the latest call failed and left the person without an answer. */
+    leftUnanswered(): boolean {
+        return this.last?.failed === true && !this.answerKept;
     }
 
     /** Null when no call has ended yet. */
@@ -109,7 +155,10 @@ export class UsageLedger {
         if (costs.some((cost) => cost.basis === 'unknown')) {
             return { basis: 'unknown', micros: null, source: firstOf(costs, 'source'), version: joined(costs), usage };
         }
-        const basis: CostBasis = costs.every((cost) => cost.basis === costs[0].basis) ? costs[0].basis : 'priced';
+        // One estimated call, or one left out, makes the whole total an estimate
+        const basis: CostBasis = this.callLeftOut || costs.some((cost) => cost.basis === 'estimated')
+            ? 'estimated'
+            : costs.every((cost) => cost.basis === costs[0].basis) ? costs[0].basis : 'priced';
         return {
             basis,
             micros: costs.reduce((sum, cost) => sum + (cost.micros ?? 0), 0),
