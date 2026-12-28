@@ -1,6 +1,8 @@
 import merge from "ts-deepmerge";
 import en_US from "../en-US";
 import audio from "./audio";
+import broadcast from "./broadcast";
+import install from "./install";
 import camera from "./camera";
 import chat from "./chat";
 import companion from "./companion";
@@ -29,6 +31,16 @@ import locate from "./locate";
 
 const ar_SA = merge(en_US, {
     area,
+    broadcast,
+    install,
+    titleBar: {
+        hereLabel: "{people} هنا. افتح قائمة الأشخاص.",
+        hereWithBotsLabel: "{people} و{bots} هنا. افتح قائمة الأشخاص.",
+        roomLabel: "{room}. فتح Orbit.",
+        inConversation: "في محادثة",
+        lookingAround: "ينظر حوله",
+        fullScreen: "ملء الشاشة",
+    },
     audio,
     camera,
     chat,

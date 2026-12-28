@@ -20,6 +20,9 @@ const menu: DeepPartial<Translation["menu"]> = {
     visitCard: {
         close: "إغلاق", // Close
         sendMessage: "إرسال رسالة",
+        passport: "جواز السفر",
+        links: "الروابط",
+        visits: "{count} {{زيارات|زيارة|زيارتان|زيارات|زيارةً|زيارة}}",
     },
     profile: {
         login: "تسجيل الدخول", // Login
@@ -110,6 +113,7 @@ const menu: DeepPartial<Translation["menu"]> = {
         share: "مشاركة", // Share
         walkAutomaticallyToPosition: "اذهب تلقائيًا إلى موقعي", // Walk automatically to my position
         selectEntryPoint: "اختر نقطة الدخول", // Select entry point
+        selectEntryPointSelect: "اختر نقطة الدخول التي سيصل المستخدمون عبرها",
     },
     globalMessage: {
         text: "نص", // Text
@@ -191,6 +195,7 @@ const menu: DeepPartial<Translation["menu"]> = {
         emote6: "تعبير 6",
         openSayPopup: "فتح نافذة قل",
         openThinkPopup: "فتح نافذة فكر",
+        walkMyDesk: "المشي إلى مكتبي",
     },
 };
 

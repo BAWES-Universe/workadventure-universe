@@ -19,6 +19,17 @@ const warning: DeepPartial<Translation["warning"]> = {
     reconnectingDetails: "نعيدك إلى الداخل",
     offlineTitle: "أنت غير متصل بالإنترنت",
     offlineDetails: "سنعيد الاتصال فور عودتك إلى الإنترنت",
+    newVersion: {
+        title: "وصل تحديث جديد لـ Universe",
+        countdown: "سيتم التحديث خلال {seconds} ث لتحميل أحدث إصدار",
+        manual: "حدّث الصفحة لتحميل أحدث إصدار",
+        refreshNow: "تحديث الآن",
+    },
+    membersOnly: {
+        back: "العودة إلى {room}",
+        backToLastRoom: "العودة إلى الغرفة السابقة",
+        startRoom: "الذهاب إلى غرفة البداية",
+    },
     backIn: "عدت إلى الداخل",
     reload: "إعادة التحميل", // "Reload"
     waitingConnectionTitle: "انتظار الاتصال", // "Waiting for connection"
@@ -30,6 +41,10 @@ const warning: DeepPartial<Translation["warning"]> = {
         title: "تم حظر النوافذ المنبثقة", // "Popup blocked"
         content: "يرجى السماح بالنوافذ المنبثقة لهذا الموقع في إعدادات متصفحك.", // "Please allow popups for this site in your browser settings."
         done: "حسناً", // "Ok"
+    },
+    backgroundProcessing: {
+        failedToApply: "تعذر تطبيق تأثيرات الخلفية",
+        notSupportedOnThisBrowser: "لا يمكن تشغيل تأثيرات الخلفية على هذا الجهاز",
     },
     browserNotSupported: {
         title: "😢 المتصفح غير مدعوم",

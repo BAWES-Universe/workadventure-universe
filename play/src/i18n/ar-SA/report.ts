@@ -23,6 +23,46 @@ const report: DeepPartial<Translation["report"]> = {
         report: "الإبلاغ", // Report
         noSelect: "خطأ: لم يتم اختيار أي إجراء.", // ERROR: No action selected.
     },
+    popup: {
+        close: "إغلاق",
+        thisWorld: "هذا العالم",
+        block: {
+            title: "حظر",
+            content: "لن ترى {userName} ولن تسمعه، ولن يستطيع مراسلتك. ينطبق عليك وحدك، ويمكنك التراجع.",
+            block: "حظر {userName}",
+            unblock: "إلغاء حظر {userName}",
+        },
+        report: {
+            title: "إبلاغ مشرفي {worldName}",
+            content: "يرون ما تكتبه واسمك والغرفة التي أنت فيها.",
+            placeholder: "ماذا حدث؟",
+            send: "إرسال البلاغ",
+            sent: "أُرسل البلاغ إلى مشرفي {worldName}",
+        },
+    },
+    ban: {
+        titleGeneric: "لا يمكنك دخول هذا العالم الآن",
+        title: "لا يمكنك دخول {worldName} الآن",
+        until: "حظرك أحد مشرفي {worldName} حتى {date} (الأيام المتبقية: {days}).",
+        forever: "حظرك أحد مشرفي {worldName}.",
+        elsewhere: "ما زال بإمكانك الذهاب إلى أي مكان آخر في Universe.",
+        reason: "السبب",
+        appeal: {
+            title: "اطلب من المشرفين إعادة النظر",
+            content: "يمكنك إرسال رسالة واحدة بشأن هذا الحظر.",
+            placeholder: "لماذا ينبغي أن يسمحوا لك بالعودة؟",
+            send: "إرسال الالتماس",
+            sent: "أُرسل الالتماس. يقرر مشرفو {worldName}، وسترى ردهم هنا.",
+            error: "تعذر إرسال التماسك. حاول مرة أخرى.",
+        },
+        lifted: {
+            title: "رُفع الحظر عنك",
+            content: "يمكنك دخول {worldName} مرة أخرى.",
+            enter: "دخول {worldName}",
+        },
+        kept: "أبقى المشرفون على الحظر.",
+        goElsewhere: "اذهب إلى مكان آخر",
+    },
 };
 
 export default report;

@@ -11,7 +11,16 @@ const camera: DeepPartial<Translation["camera"]> = {
     enable: {
         title: "يرجى تشغيل الكاميرا والميكروفون.", // Please turn on your camera and microphone.
         start: "لنبدأ!", // Let's start!
+        eyebrow: "قبل الانضمام",
+        subtitle: "اختر أجهزتك، ثم تحقق من صورتك وصوتك.",
+        on: "تشغيل",
+        off: "متوقف",
+        meterHint: "قل شيئًا: ينبغي أن تتحرك الأشرطة.",
+        testSound: "تشغيل صوت تجريبي",
+        cameraOff: "الكاميرا متوقفة",
+        microphoneOff: "الميكروفون متوقف. لا يسمعك أحد حتى تشغله.",
         howToAllow: "كيفية السماح", // How to allow
+        back: "العودة إلى غرفتك",
         blockedHintIosApp: "أغلق Universe من مبدّل التطبيقات، ثم افتحه مجدداً واضغط «حاول مرة أخرى».", // Close Universe from the app switcher, open it again, then tap Try again.
         blockedHintIosBrowser:
             "اضغط aA في شريط العنوان › إعدادات الموقع، واسمح بالكاميرا والميكروفون، ثم اضغط «حاول مرة أخرى».", // Tap aA in the address bar › Website Settings, allow Camera and Microphone, then tap Try again.
@@ -57,6 +66,30 @@ const camera: DeepPartial<Translation["camera"]> = {
         continue: "استمرار", // Continue
         solutionVpnNotAskAgain: "فهمت. لا تحذرني مرة أخرى 🫡",
     },
+    newDevice: {
+        detected: "تم اكتشاف جهاز جديد",
+        newAudioDevices: "أجهزة صوت جديدة",
+        newDevices: "أجهزة جديدة",
+        useIt: "هل تريد استخدامه؟",
+        added: "أضاف {name} أجهزة جديدة (العدد: {count})",
+        count: "الأجهزة الجديدة: {count}",
+        useOne: "{parts}. هل تريد استخدام أحدها؟",
+        list: "{items} و{last}",
+        microphone: "الميكروفون",
+        toTalk: "للتحدث",
+        speaker: "السماعة",
+        toListen: "للاستماع",
+        camera: "الكاميرا",
+        toBeSeen: "لكي تظهر",
+        switch: "تبديل",
+        chooseDevice: "اختر جهازًا",
+        notNow: "ليس الآن",
+        dontAskDevice: "لا تسأل عن هذا الجهاز",
+        dontAskAbout: "لا تسأل عن {name} مرة أخرى",
+        dontAskThese: "لا تسأل عن هذه الأجهزة مرة أخرى",
+        close: "إغلاق",
+        newTag: "جديد",
+    },
     my: {
         silentZone: "منطقة صامتة", // Silent zone
         nameTag: "أنت", // You
@@ -71,10 +104,36 @@ const camera: DeepPartial<Translation["camera"]> = {
         senPrivateMessage: "إرسال رسالة خاصة (قريبًا)", // Send private message (coming soon)
         kickoffUser: "طرد المستخدم", // Kick off user
         muteAudioUser: "كتم صوت المستخدم", // Mute user's audio
+        askToMuteAudioUser: "طلب كتم الصوت",
         muteAudioEveryBody: "كتم الصوت للجميع", // Mute audio for everybody
         muteVideoUser: "كتم فيديو المستخدم", // Mute user's video
+        askToMuteVideoUser: "طلب إيقاف الفيديو",
         muteVideoEveryBody: "كتم الفيديو للجميع", // Mute video for everybody
         blockOrReportUser: "حظر أو الإبلاغ عن المستخدم", // Block or report user
+    },
+    backgroundEffects: {
+        imageTitle: "صور الخلفية",
+        videoTitle: "مقاطع الخلفية",
+        blurTitle: "تمويه الخلفية",
+        resetTitle: "إيقاف تأثيرات الخلفية",
+        title: "تأثيرات الخلفية",
+        close: "إغلاق",
+        blurAmount: "مقدار التمويه",
+        devicesTab: "الأجهزة",
+        backgroundTab: "الخلفية",
+        blurSection: "التمويه",
+        imagesSection: "الصور",
+        noEffect: "بلا",
+        blurLight: "خفيف",
+        blurMedium: "متوسط",
+        blurStrong: "قوي",
+        onlyYou: "أنت وحدك ترى هذا",
+        startingBlur: "جارٍ بدء التمويه…",
+        startingImage: "جارٍ بدء الخلفية…",
+        cameraOff: "الكاميرا متوقفة. اختر تأثيرًا الآن وسيكون جاهزًا عند تشغيلها.",
+        unsupportedTitle: "لا يمكن تشغيل التأثيرات على هذا الجهاز",
+        unsupportedBody:
+            "يفتقر هذا الهاتف أو المتصفح إلى دعم الرسوميات الذي تحتاجه. تعمل الكاميرا بشكل طبيعي من دونها.",
     },
 };
 
