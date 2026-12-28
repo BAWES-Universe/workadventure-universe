@@ -36,7 +36,7 @@ export interface MemoryTurn {
 const turns = new AsyncLocalStorage<MemoryTurn>();
 
 /** How many things they do not like are kept. */
-const MAX_DISLIKES = 10;
+export const MAX_DISLIKES = 10;
 import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, type MemoryView } from './Heard';
 
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
@@ -152,6 +152,22 @@ export interface PendingMedia {
     audience?: number;
 }
 
+export interface AiFeeling {
+    personSentiment: number; // -100 to 100
+    isInsult: boolean;
+    insultSeverity: number; // 1-10 or 0
+    context: string; // sarcastic, joking, sincere, frustrated, angry, neutral
+}
+
+/** One change of feelings, with what it was felt against: kept as data, so it can be felt again from another starting point. */
+export interface FeltChange {
+    ai?: AiFeeling;
+    botEmotion?: Partial<EmotionalState['botEmotion']>;
+    personEmotion?: Partial<EmotionalState['personEmotion']>;
+    messages: number;
+    wounds: EmotionalWound[];
+}
+
 export interface BotPlayerMemory {
     // UUID matching fields (for persistence across sessions)
     userUuid: string; // REQUIRED - WorkAdventure UUID
@@ -178,6 +194,8 @@ export interface BotPlayerMemory {
     // Metadata
     lastUpdated: number;
     createdAt: number;
+    /** What changed the feelings while what was saved could not be read: felt again on top of it once it is (PersistentMemory). */
+    feltUnread?: FeltChange[];
     
     // Pending media delivery (items that were uploaded but couldn't be sent)
     pendingMedia: PendingMedia[];
@@ -979,6 +997,16 @@ export class ConversationMemory {
         return 0;
     }
 
+    /** A point among the Forgets, to ask later whether one of a person came after it (forgottenAfter). */
+    forgetMark(): number {
+        return this.forgetsSoFar();
+    }
+
+    /** Whether this person, or everyone, has been forgotten since forgetMark() answered `mark`. Only a memory kept with Orbit has Forgets. */
+    forgottenAfter(_botId: string, _userUuid: string, _mark: number): boolean {
+        return false;
+    }
+
     /** Whose this number is, as far as is known. */
     protected ownerOf(key: string): string | undefined {
         return this.memories.get(key)?.userUuid;
@@ -1050,6 +1078,14 @@ export class ConversationMemory {
         };
     }
 
+    /** What a number with no memory begins with. */
+    protected startingMemory(_key: string, playerId: number): BotPlayerMemory {
+        return this.blankMemory(playerId);
+    }
+
+    /** A memory is about to be dropped to make room: the last chance to keep what it holds. */
+    protected beforeMakingRoom(_key: string, _memory: BotPlayerMemory): void {}
+
     protected getOrCreateMemory(botId: string, playerId: number): BotPlayerMemory {
         const key = `${botId}_${playerId}`;
         const past = this.pastTurn(key);
@@ -1057,7 +1093,7 @@ export class ConversationMemory {
         if (past) return this.heldOf(past) ?? this.beginHeld(past);
 
         if (!this.memories.has(key)) {
-            this.memories.set(key, this.blankMemory(playerId));
+            this.memories.set(key, this.startingMemory(key, playerId));
 
             // Cleanup old memories if we exceed limit
             if (this.memories.size > this.maxMemories) {
@@ -1075,6 +1111,7 @@ export class ConversationMemory {
      */
     setBotEmotion(botId: string, playerId: number, emotion: Partial<EmotionalState['botEmotion']>): void {
         const memory = this.getOrCreateMemory(botId, playerId);
+        this.noteFelt(botId, memory, { botEmotion: emotion });
         memory.emotions.botEmotion = {
             ...memory.emotions.botEmotion,
             ...emotion,
@@ -1106,6 +1143,8 @@ export class ConversationMemory {
             emotions.wounds = [];
         }
 
+        this.noteFelt(botId, memory, { ai: aiEmotions });
+
         // Get wound modifier (makes emotions "sticky" after negative experiences)
         const woundMod = this.getWoundModifier(memory);
 
@@ -1114,6 +1153,48 @@ export class ConversationMemory {
             this.createEmotionalWoundFromAI(memory, aiEmotions.insultSeverity, aiEmotions.context);
         }
 
+        const sentiment = aiEmotions.personSentiment;
+        this.feel(memory, aiEmotions, woundMod);
+
+        emotions.lastEmotionUpdate = now;
+        memory.lastUpdated = now;
+
+        if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
+            console.log(`[ConversationMemory] AI emotions updated for ${botId}_${playerId}:`, {
+                sentiment,
+                isInsult: aiEmotions.isInsult,
+                context: aiEmotions.context,
+                botEmotion: emotions.botEmotion,
+                personEmotion: emotions.personEmotion,
+            });
+        }
+    }
+
+    /** A change of feelings is about to be made to this memory (PersistentMemory keeps those made while unread). */
+    protected noteFelt(_botId: string, _memory: BotPlayerMemory, _change: Pick<FeltChange, 'ai' | 'botEmotion' | 'personEmotion'>): void {}
+
+    /** Feels these changes again, in order, from the feelings and the history of another copy of the same person. */
+    protected feelAgain(from: BotPlayerMemory, changes: FeltChange[]): EmotionalState {
+        const emotions: EmotionalState = {
+            ...from.emotions,
+            botEmotion: { ...from.emotions.botEmotion },
+            personEmotion: { ...from.emotions.personEmotion },
+        };
+        // Once: a wound heals a little each time it is weighed, and keeps what it healed for the next change
+        const theirs = from.emotions.wounds.map((wound) => ({ ...wound }));
+        for (const change of changes) {
+            emotions.wounds = [...theirs, ...change.wounds.map((wound) => ({ ...wound }))];
+            const then = { ...from, emotions, relationship: { ...from.relationship, totalMessages: from.relationship.totalMessages + change.messages } };
+            if (change.ai) this.feel(then, change.ai, this.getWoundModifier(then));
+            if (change.botEmotion) emotions.botEmotion = { ...emotions.botEmotion, ...change.botEmotion };
+            if (change.personEmotion) emotions.personEmotion = { ...emotions.personEmotion, ...change.personEmotion };
+        }
+        return emotions;
+    }
+
+    /** What one answer of the AI does to the numbers. */
+    private feel(memory: BotPlayerMemory, aiEmotions: AiFeeling, woundMod: { positiveReduction: number; negativeBoost: number; trustPenalty: number }): void {
+        const emotions = memory.emotions;
         // Update person emotions based on AI-detected sentiment
         const sentiment = aiEmotions.personSentiment;
         
@@ -1185,19 +1266,6 @@ export class ConversationMemory {
         } else if (aiEmotions.isInsult || sentiment < -50) {
             // Severe negativity decreases familiarity
             emotions.botEmotion.familiarity = Math.max(0, emotions.botEmotion.familiarity - 2);
-        }
-
-        emotions.lastEmotionUpdate = now;
-        memory.lastUpdated = now;
-
-        if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-            console.log(`[ConversationMemory] AI emotions updated for ${botId}_${playerId}:`, {
-                sentiment,
-                isInsult: aiEmotions.isInsult,
-                context: aiEmotions.context,
-                botEmotion: emotions.botEmotion,
-                personEmotion: emotions.personEmotion,
-            });
         }
     }
 
@@ -1670,6 +1738,7 @@ export class ConversationMemory {
         // Remove oldest 10%
         const toRemove = Math.ceil(this.memories.size * 0.1);
         for (let i = 0; i < toRemove; i++) {
+            this.beforeMakingRoom(sorted[i][0], sorted[i][1]);
             this.memories.delete(sorted[i][0]);
         }
     }

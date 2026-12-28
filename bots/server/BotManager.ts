@@ -10,6 +10,8 @@ import { MapDataService } from './MapDataService';
 import type { BotConfiguration } from './AdminApiService';
 import { ConversationMemory } from '../memory/ConversationMemory';
 import { PersistentMemory } from '../memory/PersistentMemory';
+import type { MemoryForgetHandler } from '../memory/ForgetNotice';
+import { HeldSaves, type HeldSavesRedis } from '../memory/HeldSaves';
 import { RedisForgetQueue } from '../memory/ForgetQueue';
 import { MemoryStorage } from '../memory/MemoryStorage';
 import { ResponseProcessor } from '../ai/ResponseProcessor';
@@ -146,8 +148,10 @@ export interface VisitSince {
 
 /** How long shutdown waits for memory to reach Orbit: saves usually take well under a second. */
 const SHUTDOWN_SAVE_GRACE_MS = 5000;
-/** How long shutdown waits for any other step. All of them together stay well within the container's 30 s. */
+/** How long shutdown waits for any other step. All the limits of a stop add up to 29 s: a container given 30 s only just fits them. */
 const SHUTDOWN_STEP_MS = 3000;
+/** For leaving what Orbit has not taken in the shared store: one try to clear it, then the write. */
+const SHUTDOWN_HANDOVER_MS = 6000;
 
 /** What a visit sync answers: the Brick now on the map, or why none was put there. */
 export interface VisitSyncAnswer {
@@ -238,10 +242,14 @@ export class BotManager {
             this.conversationMemory = persistentMemory;
             // Orbit tells the bot server who a manager asked a private bot to forget (#435)
             // Files still being kept for them are dropped too (#1508); Orbit already removed what it had
-            this.adminApiService.setForgetHandler?.((botId, notice) => {
+            // A memory save and read bring the same notice as the check does, each Forget once: all go to the same place
+            const forgetPeople: MemoryForgetHandler = (botId, notice) => {
                 chatFileKeeper.forget(botId, notice);
                 persistentMemory.forget(botId, notice);
-            });
+            };
+            this.adminApiService.setForgetHandler?.(forgetPeople);
+            persistentMemory.getMemoryStorage?.()?.setForgetHandler?.(forgetPeople);
+            this.adminApiService.setForgetsHeard?.(persistentMemory.forgetsHeard);
             // Things a person forgot one at a time, in their list in Orbit or in the chat (#2003)
             this.adminApiService.setItemForgetHandler?.((botId, items) => persistentMemory.forgetItems(botId, items));
             
@@ -354,6 +362,7 @@ export class BotManager {
                     () => this.botRegistry.forgetQueueClient(),
                     () => this.botRegistry.forgetQueueInUse()
                 ));
+        await this.takeUnsentMemory();
         
         // Register this server with capacity
         const capacity = parseInt(process.env.BOT_SERVER_CAPACITY || '100', 10);
@@ -1952,6 +1961,18 @@ export class BotManager {
         }
     }
 
+    /** Where memory Orbit has not taken waits between two bot servers. */
+    private readonly heldSaves = new HeldSaves(() => this.botRegistry.forgetQueueClient() as unknown as HeldSavesRedis | null);
+
+    private async takeUnsentMemory(): Promise<void> {
+        if (!(this.conversationMemory instanceof PersistentMemory)) return;
+        try {
+            await this.conversationMemory.takeFromLastServer(this.heldSaves);
+        } catch (error) {
+            console.warn(`[BotManager] Could not fetch the memory the last bot server left: ${error instanceof Error ? error.message : 'unknown error'}`);
+        }
+    }
+
     /**
      * Waiting and in-flight saves of memory, within what is left of the container's stop time. `leaving`: Bricks still on their
      * way out, which may yet save something: within the same time, what is waiting is sent once more when they have gone.
@@ -1975,6 +1996,11 @@ export class BotManager {
         const saved = await Promise.race([save(), late]);
         clearTimeout(limit);
         if (!saved) console.warn('[BotManager] Some memory was still being saved at shutdown');
+        try {
+            await noLongerThan(SHUTDOWN_HANDOVER_MS, 'memory to be left in the shared store', memory.keepForNextServer(this.heldSaves));
+        } catch (error) {
+            console.error(`[BotManager] Memory Orbit has not taken is lost with this process: ${error instanceof Error ? error.message : 'unknown error'}`);
+        }
     }
 
     /**

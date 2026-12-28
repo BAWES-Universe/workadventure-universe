@@ -381,6 +381,26 @@ describe('BotManager shutdown and memory', () => {
         }
     });
 
+    it('does not wait past its time for the memory to be left in the shared store', async () => {
+        const { manager } = setup();
+        const memory = new PersistentMemory({});
+        vi.spyOn(memory, 'flushAllPendingSaves').mockResolvedValue(undefined);
+        const keep = vi.spyOn(memory, 'keepForNextServer').mockImplementation(() => new Promise<void>(() => undefined));
+        (manager as never as { conversationMemory: unknown }).conversationMemory = memory;
+        vi.useFakeTimers();
+        try {
+            let done = false;
+            void manager.saveMemoryBeforeStopping().then(() => (done = true));
+            await vi.advanceTimersByTimeAsync(5900);
+            expect(keep).toHaveBeenCalled();
+            expect(done).toBe(false);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(done).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('saves once more what a Brick slower than its step to leave saved on its way out', async () => {
         const { manager } = setup();
         const memory = new PersistentMemory({});

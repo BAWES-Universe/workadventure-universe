@@ -21,6 +21,7 @@ describe('Stopping the bot server', () => {
         const manager = new BotManager({ isConfigured: () => false } as never, {} as never);
         const memory = new PersistentMemory({});
         vi.spyOn(memory, 'flushAllPendingSaves').mockImplementation(never);
+        vi.spyOn(memory, 'keepForNextServer').mockImplementation(never);
         const inner = manager as never as { conversationMemory: unknown; botRegistry: unknown; bots: Map<string, unknown> };
         inner.conversationMemory = memory;
         inner.bots.set('b1', { client: { disconnect: never } });
