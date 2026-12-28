@@ -16,7 +16,7 @@
  * call asks only for the kinds run here (RUNNABLE_KINDS), so Orbit never hands out, and never burns tries of, a run nothing here will try.
  */
 
-import type { GoalAsk, TaskResult } from './BrickTaskRun';
+import type { GoalAsk, GoalAskField, TaskResult } from './BrickTaskRun';
 import type { StepsField } from '../ai/ToolSteps';
 import { itemReminder } from './BrickCheckDecision';
 import { hideSecrets } from './hideSecretsInChat';
@@ -63,6 +63,8 @@ export interface RunReport {
     state: 'done' | 'failed';
     outcome?: 'quiet' | 'spoke' | 'waiting';
     result?: string;
+    /** What the run's message is, in a few words, for its row in "Everything Brick did". */
+    headline?: string;
     error?: string;
     /** A goal's progress after this run. */
     progress?: { statusLine?: string | null; steps?: { text: string; state: 'todo' | 'doing' | 'done' }[]; waitingFor?: string | null };
@@ -81,7 +83,7 @@ export interface RunReport {
 }
 
 /** How a run that said something was to be reported, kept with where its message went so a run handed out again after a restart reports that. */
-export type KeptReport = Pick<RunReport, 'outcome' | 'result' | 'progress' | 'raised' | 'held' | 'complete' | 'more'> & {
+export type KeptReport = Pick<RunReport, 'outcome' | 'result' | 'headline' | 'progress' | 'raised' | 'held' | 'complete' | 'more'> & {
     /** Saved by an earlier version, which sent a found outcome as completion: its person is asked instead. */
     reached?: boolean;
 };
@@ -141,7 +143,8 @@ export interface BrickRunnerApi {
     /** Null when Orbit did not record it. */
     report(runId: string, report: RunReport): Promise<ReportAnswer | null>;
     /** The person was told about a row of failures (the report said so). Only after it went out. */
-    keepTold(runId: string): Promise<boolean>;
+    /** `eventId` is the message that told them, so their history can say so and open it; none when it could never be said. */
+    keepTold(runId: string, eventId?: string): Promise<boolean>;
     /** The person was asked the goal's question (the report said `askPerson`). Only after it went out. */
     keepAsked?(runId: string): Promise<boolean>;
     /** The person was told their goal or task waits for usage. Only after it went out. */
@@ -167,7 +170,7 @@ export type SpokeAnswer = { ok: true; eventId: string; earlier?: EarlierWords } 
 
 /** Says something in a person's own chat with a Brick. */
 export interface BrickSpeaker {
-    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string }; again?: boolean }): Promise<SpokeAnswer>;
+    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string }; again?: boolean; goalAsk?: GoalAskField }): Promise<SpokeAnswer>;
 }
 
 /** The kinds of run this server can run, asked of Orbit's due list so it never hands out (and burns) what nothing here will try. Without a model, only reminders. */
@@ -224,7 +227,7 @@ function keptReportOf(raw: unknown): KeptReport | null {
     const progress = typeof kept.progress === 'object' && kept.progress !== null ? (kept.progress as NonNullable<KeptReport['progress']>) : undefined;
     const raised = refsOf(kept.raised);
     const held = refsOf(kept.held);
-    return { outcome: kept.outcome, result: hideSecrets(kept.result).slice(0, RESULT_MAX), ...(progress ? { progress } : {}), ...(kept.reached === true ? { reached: true } : {}), ...(raised.length > 0 ? { raised } : {}), ...(held.length > 0 ? { held } : {}), ...(kept.complete === true ? { complete: true } : {}), ...(kept.more === true ? { more: true } : {}) };
+    return { outcome: kept.outcome, result: hideSecrets(kept.result).slice(0, RESULT_MAX), ...(typeof kept.headline === 'string' && kept.headline ? { headline: hideSecrets(kept.headline).slice(0, 120) } : {}), ...(progress ? { progress } : {}), ...(kept.reached === true ? { reached: true } : {}), ...(raised.length > 0 ? { raised } : {}), ...(held.length > 0 ? { held } : {}), ...(kept.complete === true ? { complete: true } : {}), ...(kept.more === true ? { more: true } : {}) };
 }
 
 /** One held notice of Orbit's answer, kept only when it has what saying it needs. */
@@ -296,8 +299,10 @@ export const transactionIdOfAsk = (runId: string) => `brick-ask:${runId}`;
  */
 function inChatReport<T extends { raised?: unknown; held?: unknown; complete?: boolean; result?: string; more?: boolean }>(report: T, earlier: EarlierWords, kind: DueRun['kind']): T {
     const result = (earlier.words ?? 'Said in chat').slice(0, RESULT_MAX);
-    if (earlier.sameThings) return { ...report, result };
-    const { raised: _raised, held: _held, complete: _complete, ...rest } = report;
+    // The few words of this try were written for other words than the ones in the chat
+    const { headline: _headline, ...own } = report as T & { headline?: string };
+    if (earlier.sameThings) return { ...own, result } as T;
+    const { raised: _raised, held: _held, complete: _complete, ...rest } = own;
     return { ...rest, result, ...(kind === 'watch' ? { more: true } : {}) } as T;
 }
 
@@ -312,6 +317,8 @@ function checkMessage(run: DueRun, raised?: RaisedRef[], names?: (string | null)
 }
 
 const ERROR_MAX = 300;
+/** The goal's words as the question's card holds them. */
+const ASK_WORDS_MAX = 500;
 /** Runs on a model at once on this server (a model call takes a while, and a reminder never waits behind them). Infrastructure, not a product limit. */
 const MODEL_RUNS_AT_ONCE = 3;
 /** How many said-but-unreported results are kept in memory to be reported whole when the run is handed out again. */
@@ -347,9 +354,6 @@ export function failedText(run: Pick<DueRun, 'words'> & { kind?: DueRun['kind'] 
 }
 
 /** The goal's one question, as the person reads it: what the goal found, and the three answers. */
-export function askedText(message: string): string {
-    return `${message.trim()}\n\nYou can tell me: close it, keep going, or change it.`;
-}
 
 export const transactionIdOfTold = (runId: string) => `brick-told:${runId}`;
 export const transactionIdOfHeld = (itemId: string, waitId: string) => `brick-held:${itemId}:${waitId}`;
@@ -634,6 +638,7 @@ export class BrickRunner {
             state: 'done',
             outcome: result.needsYou ? 'waiting' : 'spoke',
             result: result.message.slice(0, RESULT_MAX),
+            ...(result.headline ? { headline: result.headline } : {}),
             ...(result.more ? { more: true } : {}),
             ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}),
             ...recordsOfReport(result.records),
@@ -641,7 +646,7 @@ export class BrickRunner {
         // Kept with where the message went, so a run handed out again after a restart is reported as this, not as a plain "said". What the message carried
         // (its things, by id) is TOLD from the moment it was delivered: Orbit keeps that with the delivery, whatever the run does afterwards
         const chat: { earlier?: EarlierWords } = {};
-        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, ...(report.raised?.length ? { raised: report.raised } : {}), ...(report.held?.length ? { held: report.held } : {}), ...(report.complete ? { complete: true } : {}), ...(report.more ? { more: true } : {}) }, result.names, chat);
+        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, ...(report.headline ? { headline: report.headline } : {}), progress: report.progress, ...(report.raised?.length ? { raised: report.raised } : {}), ...(report.held?.length ? { held: report.held } : {}), ...(report.complete ? { complete: true } : {}), ...(report.more ? { more: true } : {}) }, result.names, chat);
         const whole = chat.earlier ? inChatReport(report, chat.earlier, run.kind) : report;
         if (said === 'left') {
             // What the run meant to report goes with the receipt: it is reported when Orbit has the delivery
@@ -675,9 +680,9 @@ export class BrickRunner {
         // Said straight, not through say(): the run is already reported, and a question nobody could be asked is not a failure of the run
         if (!run.matrixUserId) return;
         const check = checkMessage(run, result.records?.raised, result.names);
-        const spoke = check
-            ? await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfAsk(run.runId), { check })
-            : await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfAsk(run.runId));
+        // The answers are the card's own buttons under this message, so the words carry only what it found
+        const goalAsk: GoalAskField = { v: 1, itemId: run.itemId, ask: answer.askPerson, words: hideSecrets(run.words).slice(0, ASK_WORDS_MAX), ...(result.topic ? { topic: result.topic } : {}) };
+        const spoke = await this.speaker.say(run.brickId, run.matrixUserId, result.message.trim(), transactionIdOfAsk(run.runId), { ...(check ? { check } : {}), goalAsk });
         if (!('eventId' in spoke)) {
             this.log.warn(`[BrickRunner] Could not ask the person of run ${run.runId} just now (${spoke.reason}); the next check that asks will ask`);
             return;
@@ -744,7 +749,7 @@ export class BrickRunner {
         if (!answer?.tellPerson || !run.matrixUserId) return;
         const spoke = await this.speaker.say(run.brickId, run.matrixUserId, failedText(run, error), transactionIdOfTold(run.runId));
         // Kept as told only after it went out: a tell that did not is asked for again with the next failure
-        if ('eventId' in spoke) await this.api.keepTold(run.runId);
+        if ('eventId' in spoke) await this.api.keepTold(run.runId, spoke.eventId);
     }
 
     /**
@@ -760,7 +765,7 @@ export class BrickRunner {
         }
         const spoke = await this.speaker.say(notice.brickId, notice.matrixUserId, failedText(notice, notice.error), transactionIdOfTold(notice.runId));
         if ('eventId' in spoke) {
-            await this.api.keepTold(notice.runId);
+            await this.api.keepTold(notice.runId, spoke.eventId);
         } else if (spoke.reason !== 'unsure') {
             this.log.warn(`[BrickRunner] Run ${notice.runId} failed and its person cannot be told in chat (${spoke.reason}); kept as told`);
             await this.api.keepTold(notice.runId);

@@ -24,6 +24,11 @@
     import { botFeeling, WORK_EMOJI } from "../../Chat/Bots/BotMood";
     import { botCardInfo, type BotCardInfo } from "../../external-modules/bots/botCardInfo";
     import { visitingWith } from "../../Chat/Bricks/BrickVisit";
+    import BrickVisitorCard from "../../Chat/Bricks/BrickVisitorCard.svelte";
+    import { parseVisitorCard, type VisitorCard } from "../../Chat/Bricks/BrickCardInfo";
+    import { openDirectChatRoom } from "../../Chat/Utils";
+    import { askComposerToType } from "../../Chat/Stores/ComposerWordsStore";
+    import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import BotFeelings from "../../external-modules/bots/components/BotFeelings.svelte";
     import PersonCardView from "./PersonCardView.svelte";
     import { worldUsersStore } from "./personCardContext";
@@ -100,6 +105,38 @@
                   })}`,
               }
             : ordinaryStatus;
+
+    // What its owner chose for its card while it visits: a first thing to try and its best work. Not known (a guest, or
+    // Orbit not answering) leaves the card as it was
+    let visitorCard: VisitorCard | undefined;
+    let visitorCardFor: string | undefined;
+    $: loadVisitorCard(visiting ? botId : undefined);
+    function loadVisitorCard(id: string | undefined) {
+        if (id === visitorCardFor) return;
+        visitorCardFor = id;
+        visitorCard = undefined;
+        if (!id) return;
+        botApiService
+            .getBrickCard(id)
+            .then((answer) => {
+                if (visitorCardFor === id) visitorCard = parseVisitorCard(answer);
+            })
+            .catch((error: unknown) => console.warn("Could not read a visiting Brick's card", error));
+    }
+    // Only for someone who has its Message button: the words wait in the chat's box, and nothing is sent for them
+    $: chatId = worldUser?.chatID;
+    $: tryInChat =
+        chatId && wokaMenuData?.actions.some((action) => action.testId === "wokamenu-message-button")
+            ? (words: string) => tryFirst(chatId ?? "", words)
+            : undefined;
+    function tryFirst(id: string, words: string) {
+        wokaMenuStore.clear();
+        openDirectChatRoom(id)
+            .then((room) => {
+                if (room) askComposerToType(room.id, words);
+            })
+            .catch((error) => console.error(error));
+    }
 
     function cardStatus(
         bot: boolean,
@@ -233,8 +270,11 @@
             </svelte:fragment>
 
             {#if botId}
-                {#if $botInfo.description}
-                    <p class="bot-description">{$botInfo.description}</p>
+                {#if $botInfo.description ?? visitorCard?.description}
+                    <p class="bot-description">{$botInfo.description ?? visitorCard?.description}</p>
+                {/if}
+                {#if visiting && visitorCard}
+                    <BrickVisitorCard card={visitorCard} onTry={tryInChat} onOpened={() => wokaMenuStore.clear()} />
                 {/if}
                 {#if visiting}
                     <p class="bot-visiting" data-testid="visitingBrickLine">

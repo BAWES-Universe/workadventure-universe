@@ -35,6 +35,7 @@
     import { UNIVERSE_AI_REF } from "../mindModel";
     import type { UsageScreen } from "../usageModel";
     import type { ToolsScreen } from "../toolsModel";
+    import BrickCardGroup from "../../../Chat/Bricks/BrickCardGroup.svelte";
     import BrickFilesGroup from "../../../Chat/Bricks/BrickFilesGroup.svelte";
     import BrickGoalsGroup from "../../../Chat/Bricks/BrickGoalsGroup.svelte";
     import BrickMemoryGroup from "../../../Chat/Bricks/BrickMemoryGroup.svelte";
@@ -1063,6 +1064,13 @@
                         brickId={currentBot.id}
                         name={currentBot.name || "Brick"}
                         open={openGroup === "files"}
+                        onToggle={toggleGroup}
+                    />
+                    <!-- What people see on its card when it visits -->
+                    <BrickCardGroup
+                        brickId={currentBot.id}
+                        name={currentBot.name || "Brick"}
+                        open={openGroup === "card"}
                         onToggle={toggleGroup}
                     />
                 {/key}
