@@ -205,10 +205,18 @@ describe("a tool server the bot server found with a lost sign-in (#1819)", () =>
                 "Tavily needs to be reconnected. Ask the person who shared it with you to reconnect it in Apps."
             );
             expect(byTestId("bot-reconnect")).toBeNull();
+            expect(byTestId("bot-test-server")).toBeNull();
             expect(target.textContent).not.toContain("Edit server");
             expect(target.textContent).not.toContain("Replace key");
         }
     );
+
+    it("leaves Test out for a borrower, and every line that asks them to tap it", async () => {
+        mocks.getBotMcpServers.mockResolvedValue([server({ authType: "api-key", connectionId: "c1", borrowed: true })]);
+        await mountServer();
+        expect(byTestId("bot-test-server")).toBeNull();
+        expect(target.textContent).not.toContain("Tap Test");
+    });
 
     it("asks a borrower to ask the owner about a rejected extra header", async () => {
         mocks.getBotMcpServers.mockResolvedValue([

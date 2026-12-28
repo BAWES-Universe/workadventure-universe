@@ -148,6 +148,8 @@
                 <button type="button" class="ts-retry" on:click={retry}>{text.retry()}</button>
             </p>
         {/if}
+    {:else if tools.length === 0 && !app && server.borrowed}
+        <!-- Someone else's App has no Test here, so there is nothing to tap -->
     {:else if tools.length === 0}
         <PageNote>{app ? words.noneYet({ app: serverName }) : text.notSortedYet({ server: serverName })}</PageNote>
     {:else}

@@ -948,7 +948,7 @@
                                 server: server.name,
                             })}
                         </p>
-                    {:else if keyState(server) === "unchecked"}
+                    {:else if keyState(server) === "unchecked" && (!server.borrowed || server.lastTestResult?.check === "unchecked")}
                         <p class="mcp-why">
                             {server.lastTestResult?.check === "unchecked"
                                 ? $LL.mapEditor.edit.bots.page.tools.keyCantTell({ bot: botName, server: server.name })
@@ -998,7 +998,7 @@
                     </div>
                 {/if}
                 <div class="mcp-actions">
-                    {#if server.authType !== "oauth" || server.oauthConnected}
+                    {#if !server.borrowed && (server.authType !== "oauth" || server.oauthConnected)}
                         <button
                             type="button"
                             class="mcp-chip"
