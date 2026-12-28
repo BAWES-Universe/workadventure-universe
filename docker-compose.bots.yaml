@@ -5,6 +5,8 @@ services:
       dockerfile: bots/Dockerfile
     command: npm run dev
     working_dir: /usr/src/app/bots
+    # Stopping waits up to 8 s for chat replies and 5 s more for a last memory save; Docker's default of 10 s is too short
+    stop_grace_period: 30s
     volumes:
       - .:/usr/src/app
     environment:

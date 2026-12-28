@@ -4,6 +4,7 @@
     import LL from "../../../../../i18n/i18n-svelte";
     import { chatFileOpensInViewer } from "../../../../FileViewer/fileKinds";
     import { isPageFile } from "../../../../FileViewer/htmlPage";
+    import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import ViewableFileCard from "./ViewableFileCard.svelte";
     import PageFileCard from "./PageFileCard.svelte";
 
@@ -126,5 +127,5 @@
 
 <!-- Caption/text below file card -->
 {#if hasCaption}
-    <div class="px-2 py-1 text-sm text-white/90">{$content.body}</div>
+    <div dir="auto" class="px-2 py-1 text-sm text-white/90">{unwrapLinks($content.body)}</div>
 {/if}
