@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { isOwnUpload, noteOwnUpload } from '../services/OurUploads';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
@@ -246,6 +247,10 @@ export interface MatrixDmBridgeDeps {
     confirmReadyApps?(botId: string, userUuid: string, keys: string[]): Promise<void>;
     releaseReadyApps?(botId: string, userUuid: string, keys: string[]): Promise<void>;
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null>;
+    /** What a bot posted on its own in a person's direct chat: kept in its conversation with them, so their answer is read against it. Never throws. */
+    keepPosted?(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number, eventId: string, posted?: number): Promise<boolean | void>;
+    /** The Forgets so far, taken before a post is sent and handed to keepPosted with it. Never throws. */
+    forgetMark?(botId: string): Promise<number>;
     /** Optional shared store so the bot still knows its rooms after a restart. */
     rooms?: {
         rememberDmRoom(roomId: string, botId: string): Promise<void>;
@@ -771,6 +776,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private directRooms = new Map<string, string>();
     /** By bot and chat id: who Orbit said that chat id is (their person id), as of their last message or tap here. A card that names a person by id only is shown in a room whose other member is this person. */
     private personOfChatId = new Map<string, string>();
+    /** Events this process posted on its own and already kept in the conversation: a run tried again is the same event, kept once. */
+    private keptPosts = new Set<string>();
+    /** The Forget mark each run was first posted with, by bot, person and transaction id (speakInDirectChat). */
+    private firstMarks = new Map<string, number>();
     /** By bot and person: answers they got in nearby chat that are not in their direct chat yet (#1993). */
     private nearbyAnswers = new Map<string, { text: string; at: number; txnId: string }[]>();
     /** Waits before looking again at a chat a person just made from an answer, which the bot may still be joining. */
@@ -1359,6 +1368,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
         if ('reason' in room) return { ok: false, reason: room.reason };
+        // A later try of the same run says what was made for its first one: a Forget between the two takes it too, so the first try's mark stands
+        const run = `${botId}|${matrixUserId}|${transactionId}`;
+        const forgets = this.firstMarks.get(run) ?? (await this.deps.forgetMark?.(botId));
+        // The mark can take a while: someone who joined meanwhile is not shown the line above the message either (it names the job)
+        if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
+        // When it was posted: taken before the send, so it is never later than what Orbit is told afterwards
+        const postedAt = Date.now();
         try {
             // A "Worked on its computer" line above what is said (a computer job that finished): a notice, so it never notifies on its own, under its own
             // transaction id so a retry is the same line. A lost line must not cost the person the message.
@@ -1373,6 +1389,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
             const content = { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.check ? { [CHECK_KEY]: extra.check } : {}) };
+            if (forgets !== undefined) {
+                this.firstMarks.set(run, forgets);
+                if (this.firstMarks.size > DIRECT_ROOMS_MAX) this.firstMarks.delete(this.firstMarks.keys().next().value!);
+            }
             const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, content, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
             // A try handed out again: Matrix keeps the first message of a transaction id, so these words may not be what is in the chat.
@@ -1384,6 +1404,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const sameThings = !!told && inChat?.content?.[CHECK_KEY]?.told === told;
             const earlier: EarlierWords | undefined =
                 extra?.again && (words !== hideSecretsInContent(content).body || (!!told && !sameThings)) ? { words, sameThings } : undefined;
+            // The person may answer it, so it goes in the conversation: what is really in the chat, when an earlier try's words are there
+            // A try handed out again whose message cannot be read: these words may never have been in the chat, so they are not kept as said
+            if (!extra?.again || words !== null) this.keepPost(botId, matrixUserId, room.person, eventId, words ?? text, postedAt, forgets);
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
             return { ok: true, eventId, ...(earlier ? { earlier } : {}), ...(files ? { files } : {}) };
@@ -1453,8 +1476,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     async roomToSpeakIn(botId: string, matrixUserId: string): Promise<{ ok: true; roomId: string } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' }> {
         const room = await this.roomFor(botId, matrixUserId);
+        if (!('reason' in room)) return { ok: true, roomId: room.roomId };
         // Without a conversation to hold to there is no "origin gone"
-        return 'reason' in room && room.reason === 'origin_gone' ? { ok: false, reason: 'unsure' } : (room as { ok: true; roomId: string } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' });
+        return { ok: false, reason: room.reason === 'origin_gone' ? 'unsure' : room.reason };
     }
 
     /**
@@ -1466,7 +1490,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         botId: string,
         matrixUserId: string,
         expectedRoomId?: string
-    ): Promise<{ ok: true; roomId: string } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' | 'origin_gone' }> {
+    ): Promise<{ ok: true; roomId: string; person: DmAccessResult['user'] } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' | 'origin_gone' }> {
         let looked: { roomId: string | null; unsure: boolean };
         try {
             looked = await this.lookUpDirectRoom(botId, matrixUserId);
@@ -1507,7 +1531,26 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!mayChat(access)) return { ok: false, reason: 'not_allowed' };
         // Asked while this waited: someone else may have joined the room meanwhile, and then nothing goes there (the next try looks again and finds it is not theirs)
         if (!this.stillTheirs(looked.roomId, this.botUserId(botId), matrixUserId)) return { ok: false, reason: 'unsure' };
-        return { ok: true, roomId: looked.roomId };
+        return { ok: true, roomId: looked.roomId, person: access.user };
+    }
+
+    /** Hands a message the bot posted on its own to the conversation, once for each event. */
+    private keepPost(botId: string, matrixUserId: string, person: DmAccessResult['user'], eventId: string, words: string, at: number, forgets?: number): void {
+        if (!person || !this.deps.keepPosted || this.keptPosts.has(eventId)) return;
+        this.keptPosts.add(eventId);
+        if (this.keptPosts.size > DIRECT_ROOMS_MAX) this.keptPosts.delete(this.keptPosts.values().next().value!);
+        // Not waited for: it takes its turn behind a reply in progress, and the run that posted must not wait for that
+        const mark: [number?] = forgets === undefined ? [] : [forgets];
+        void this.deps.keepPosted(botId, { matrixUserId, uuid: person.uuid, isGuest: person.isGuest }, words, at, eventId, ...mark).then(
+            (kept) => {
+                // Not kept: the same event offered again is tried again
+                if (kept === false) this.keptPosts.delete(eventId);
+            },
+            (error: any) => {
+                this.keptPosts.delete(eventId);
+                console.warn(`[MatrixDmBridge] Could not keep what bot ${botId} posted:`, error?.message ?? error);
+            }
+        );
     }
 
     /**
@@ -3267,7 +3310,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     fileEvent = id;
                     await landed(id);
                 };
-                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, alone, ready.has(item) ? filesSend : undefined, ready.get(item)))).then(
+                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, alone, ready.has(item) ? filesSend : undefined, ready.get(item), { botId, person: user.uuid }))).then(
                     // Nothing was sent when the Brick was already silenced
                     (copy) => (began ? { copy } : null),
                     (error) => {
@@ -4538,7 +4581,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Sends the file (made ready here unless it already is); returns the link of the copy on our uploader that the bot's list keeps, or null when there is none. */
-    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean, send?: { id: string; total: number }, prepared?: PreparedMedia): Promise<string | null> {
+    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean, send?: { id: string; total: number }, prepared?: PreparedMedia, owner?: { botId: string; person: string }): Promise<string | null> {
         const file = prepared ?? (await this.prepareMedia(botUserId, item))!;
         // The download and the upload take time: whether the chat is still only theirs is asked again right before the file's message goes
         if (mayGo && !mayGo()) throw new Error('Someone else joined the chat, so the file was not sent');
@@ -4553,19 +4596,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
         });
         // The id Matrix gave the file's message: the proof that this part of an answer landed (finding 6), counted. Counting it never fails the send
         if (typeof sentAs === 'string' && sentAs) await Promise.resolve(onSent?.(sentAs)).catch(() => undefined);
-        return this.keepCopy(item, file.data, file.mimeType, file.filename);
+        return this.keepCopy(item, file.data, file.mimeType, file.filename, owner);
     }
 
     /**
      * A copy of a sent file on our uploader, the same place nearby chat keeps it. A file already on the uploader, one
      * sent again from the list and a failed copy keep what they have: the file reached the person, so this never fails the send.
      */
-    private async keepCopy(item: PendingMedia, data: Buffer, mimeType: string, filename: string): Promise<string | null> {
+    private async keepCopy(item: PendingMedia, data: Buffer, mimeType: string, filename: string, owner?: { botId: string; person: string }): Promise<string | null> {
+        // This Brick's own upload for this person (a file it made, a tool's picture): the list names that one as it is, with no second copy
+        if (owner && isOwnUpload(item.url, owner.botId, owner.person)) return null;
         const uploaderUrl = process.env.UPLOADER_URL;
         // Already on our uploader only by its parsed address (same scheme, host and port, path inside), never a text prefix
         if (item.again || !this.deps.uploadAttachment || isOurFileAddress(item.url, [uploaderUrl])) return null;
         try {
-            return await this.deps.uploadAttachment(data, mimeType, filename);
+            const copy = await this.deps.uploadAttachment(data, mimeType, filename);
+            if (copy && owner) noteOwnUpload(copy, owner.botId, owner.person);
+            return copy;
         } catch (error) {
             console.warn('[MatrixDmBridge] Could not copy a sent file to the uploader:', (error as Error)?.message ?? error);
             return null;
