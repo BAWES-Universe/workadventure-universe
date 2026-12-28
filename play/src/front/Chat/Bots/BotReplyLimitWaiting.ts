@@ -1,11 +1,12 @@
-import { parseGoalItems } from "../Bricks/BrickGoals";
+import { parseGoalItems, type GoalItem } from "../Bricks/BrickGoals";
 
-/** A goal or task that waits because its owner's usage is used up, as the reply limit card names it. */
+/**
+ * A goal or task the reply limit card asks about before it runs on the person's own AI account: one that stopped because
+ * their usage is used up, or a job that runs again by itself.
+ */
 export interface WaitingWork {
-    id: string;
-    words: string;
-    /** How far it got, as its Brick wrote it. */
-    soFar: string | null;
+    item: GoalItem;
+    /** It ran at least once. */
     started: boolean;
 }
 
@@ -19,11 +20,27 @@ function ranIds(rows: unknown, into = new Set<string>()): Set<string> {
     return into;
 }
 
-/** From a Brick's list as Orbit sends it: what is on and held, the longest waiting first. A reminder is never held. */
+const repeats = (item: GoalItem) => item.cadence.type === "daily" || item.cadence.type === "every";
+
+/**
+ * From a Brick's list as Orbit sends it: what is on and either stopped or repeating. What stopped comes first, the longest
+ * waiting first; then the jobs, the soonest first. A reminder uses no AI.
+ */
 export function readWaitingWork(value: unknown, botId: string): WaitingWork[] {
     const ran = ranIds((value as { items?: unknown } | null)?.items);
+    const place = (item: GoalItem) => item.heldSince ?? Number.MAX_SAFE_INTEGER;
     return parseGoalItems(value, botId)
-        .filter((item) => item.state === "on" && item.kind !== "reminder" && item.heldSince !== null)
-        .sort((a, b) => (a.heldSince ?? 0) - (b.heldSince ?? 0))
-        .map((item) => ({ id: item.id, words: item.words, soFar: item.statusLine, started: ran.has(item.id) }));
+        .filter((item) => item.state === "on" && item.kind !== "reminder" && (item.heldSince !== null || repeats(item)))
+        .sort((a, b) => place(a) - place(b) || (a.nextDueAt ?? 0) - (b.nextDueAt ?? 0))
+        .map((item) => ({ item, started: ran.has(item.id) }));
+}
+
+/** Runs on each of the seven days. */
+export const isEveryDay = (item: GoalItem) => item.cadence.type === "daily" && item.cadence.days.length === 7;
+
+/** An every-day job whose time is between 4 and noon, on the clock it was set on. */
+export function isEveryMorning(item: GoalItem): boolean {
+    if (item.cadence.type !== "daily" || !isEveryDay(item)) return false;
+    const hour = Number(item.cadence.time.split(":")[0]);
+    return hour >= 4 && hour < 12;
 }

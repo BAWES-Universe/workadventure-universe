@@ -3,7 +3,8 @@
     import type { BotReplyLimit } from "../../Bots/BotReplyLimit";
     import { replyLimitCardKind, replyLimitTime } from "../../Bots/BotReplyLimit";
     import { askedBotMakers, askedForMoreReplies, switchedToOwnKey } from "../../Bots/BotReplyLimitAsks";
-    import { readWaitingWork, type WaitingWork } from "../../Bots/BotReplyLimitWaiting";
+    import { isEveryDay, isEveryMorning, readWaitingWork, type WaitingWork } from "../../Bots/BotReplyLimitWaiting";
+    import { sayNext, sayWhen } from "../../Bricks/BrickGoals";
     import { openBrickPage } from "../../Bricks/Templates/OpenBrick";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { sendLogin } from "../../Utils";
@@ -11,14 +12,15 @@
     import { canOpenOrbit, openOrbitPage } from "../../../external-modules/admin-api/index";
     import { modalVisibilityStore } from "../../../Stores/ModalStore";
     import UsedUpButtons from "./UsedUpButtons.svelte";
-    import { IconChevronRight, IconClock, IconEye, IconLogin } from "@wa-icons";
+    import { IconClock, IconEye, IconLogin } from "@wa-icons";
 
     /**
      * The fixed card a bot shows one person who reached a reply limit (#1159, mock approved 26 Oct 2026): when it
      * answers again in their own clock, and the way out that fits them. Only they see it; no AI wrote it.
      * A signed-in person out of Universe AI replies (approved 27 Dec 2026) asks for more first. The Brick's maker can also
      * use their own AI account: fixed steps, then a real test of the key, and the Brick moves to it only when they say so.
-     * Goals and tasks that wait are named there, and each goes on only on its own "Go on".
+     * What stopped, and each job that runs by itself, is named there with its own button (approved 28 Dec 2026), so none of
+     * it uses their account without their word. Orbit holds it; this card only says which may go on.
      */
     export let replyLimit: BotReplyLimit;
 
@@ -190,10 +192,12 @@
         }
     }
 
-    /** Only what still waits is told: "run" on one that went on meanwhile would start it a second time. */
+    /** Only what is held is told: "run" on any other would start it at once. */
     async function tellToGoOn(botId: string, itemId: string) {
         const now = readWaitingWork(await botApiService.getBrickItems(botId), botId);
-        if (now.some((one) => one.id === itemId)) await botApiService.tapBrickItem(botId, itemId, "run");
+        if (now.some(({ item }) => item.id === itemId && item.heldSince !== null)) {
+            await botApiService.tapBrickItem(botId, itemId, "run");
+        }
     }
 
     /** Moves the Brick to the key, once, and then lets the one tapped go on. With none, it is for chat. */
@@ -208,8 +212,8 @@
             const botId = replyLimit.botId;
             if (!moved) await moveToKey(botId, id).then(() => (moved = true));
             if (work) {
-                await tellToGoOn(botId, work.id);
-                goingOn = new Set(goingOn).add(work.id);
+                await tellToGoOn(botId, work.item.id);
+                goingOn = new Set(goingOn).add(work.item.id);
             }
             switchedToOwnKey.add(key, account);
         } catch {
@@ -220,11 +224,30 @@
         }
     }
 
-    /** Two or more wait: they pick which. */
-    $: picking = view === "works" && waiting.length > 1;
-    $: one = view === "works" && waiting.length === 1 ? waiting[0] : undefined;
-    /** A task's words inside the question: the whole of a very long one is behind its own card and page. */
-    const short = (words: string) => (words.length > 200 ? `${words.slice(0, 199).trimEnd()}…` : words);
+    /** The one thing that stopped, when nothing else is to be asked about: it is named in a sentence. */
+    $: one = view === "works" && waiting.length === 1 && waiting[0].item.heldSince !== null ? waiting[0] : undefined;
+    /** Otherwise each has its own row and button. */
+    $: picking = view === "works" && waiting.length > 0 && !one;
+    /** A task's words inside a sentence: the whole of a very long one is behind its own card and page. */
+    const short = (words: string, most = 200) =>
+        words.length > most ? `${words.slice(0, most - 1).trimEnd()}…` : words;
+    /** The Brick's own words, ended as a sentence. */
+    const sentence = (words: string) => (/[.!?…؟]$/.test(words) ? words : `${words}.`);
+
+    function goOnLabel({ item }: WaitingWork, ll: typeof $LL): string {
+        if (isEveryMorning(item)) return ll.chat.replyLimit.everyMorning();
+        if (isEveryDay(item)) return ll.chat.replyLimit.everyDay();
+        return ll.chat.replyLimit.resumeTask();
+    }
+
+    /** Under a row: how far what stopped got, or when a job comes next, by day and time. */
+    function rowLine({ item, started }: WaitingWork, ll: typeof $LL, lang: string): string {
+        if (item.heldSince !== null) return item.statusLine ?? (started ? "" : ll.chat.replyLimit.notStarted());
+        const next = sayNext(item.nextDueAt, Date.now(), ll, lang);
+        if (isEveryDay(item)) return next ? ll.chat.replyLimit.nextDaily({ when: next }) : "";
+        const cadence = sayWhen({ ...item, snoozedUntil: null, nextDueAt: null }, Date.now(), ll, lang);
+        return next && cadence ? ll.chat.replyLimit.nextOther({ cadence, when: next }) : next || cadence;
+    }
 
     $: second =
         kind === "member"
@@ -255,7 +278,8 @@
                 {#if picking}
                     {$LL.chat.replyLimit.worksWhich({ account: switched ?? ownKey?.name ?? "" })}
                 {:else if one && switched === undefined}
-                    {$LL.chat.replyLimit.worksOne({ task: short(one.words), account: ownKey?.name ?? "" })}
+                    {$LL.chat.replyLimit.stoppedAt({ brick: name, task: short(one.item.words) })}
+                    {#if one.item.statusLine}<bdi>{sentence(one.item.statusLine)}</bdi>{/if}
                 {:else}
                     {$LL.chat.replyLimit.worksLine({ account: switched ?? ownKey?.name ?? "" })}
                 {/if}
@@ -263,7 +287,8 @@
         </div>
         {#if picking}
             <ul class="reply-limit-list m-0 p-0">
-                {#each waiting as work (work.id)}
+                {#each waiting as work (work.item.id)}
+                    {@const line = rowLine(work, $LL, $locale)}
                     <li class="reply-limit-row" data-testid="botReplyLimitWaiting">
                         <div class="flex min-w-0 flex-1 flex-col">
                             <button
@@ -272,34 +297,42 @@
                                 data-testid="botReplyLimitTask"
                                 on:click|stopPropagation={() => openBrickPage(replyLimit.botId, { backToChat: true })}
                             >
-                                <span dir="auto">{work.words}</span>
-                                <IconChevronRight class="rtl:-scale-x-100" aria-hidden="true" />
+                                <!-- The arrow stays with the last word, also when the name wraps -->
+                                <span dir="auto"
+                                    >{short(work.item.words, 80)}&nbsp;<span aria-hidden="true">›</span></span
+                                >
                             </button>
-                            {#if work.soFar}
-                                <span class="reply-limit-hint-plain" dir="auto">{work.soFar}</span>
-                            {:else if !work.started}
-                                <span class="reply-limit-hint-plain">{$LL.chat.replyLimit.notStarted()}</span>
-                            {/if}
+                            {#if line}<span class="reply-limit-hint-plain" dir="auto">{line}</span>{/if}
                         </div>
                         <button
                             class="reply-limit-pill"
                             type="button"
-                            disabled={switching || goingOn.has(work.id)}
+                            disabled={switching || goingOn.has(work.item.id)}
                             on:click={() => goOn(work)}
                             data-testid="botReplyLimitRowGoOn"
                         >
-                            {$LL.chat.replyLimit.goOn()}
+                            {goOnLabel(work, $LL)}
                         </button>
                     </li>
                 {/each}
             </ul>
         {/if}
         {#if switched === undefined}
-            {#if !picking}
+            {#if one}
+                <button
+                    class="reply-limit-cta reply-limit-two"
+                    disabled={switching}
+                    on:click={() => goOn(one)}
+                    data-testid="botReplyLimitGoOn"
+                >
+                    <span>{goOnLabel(one, $LL)}</span>
+                    <small>{$LL.chat.replyLimit.usesAccount({ account: ownKey?.name ?? "" })}</small>
+                </button>
+            {:else if !picking}
                 <button
                     class="reply-limit-cta"
                     disabled={switching}
-                    on:click={() => goOn(one)}
+                    on:click={() => goOn()}
                     data-testid="botReplyLimitGoOn"
                 >
                     {$LL.chat.replyLimit.goOn()}
@@ -307,18 +340,29 @@
             {/if}
             {#if waiting.length > 0}
                 <button
-                    class="reply-limit-plain"
+                    class="reply-limit-plain reply-limit-two"
                     disabled={switching}
                     on:click={() => goOn()}
                     data-testid="botReplyLimitJustChat"
                 >
-                    {$LL.chat.replyLimit.justChat()}
+                    <span>{$LL.chat.replyLimit.justChat()}</span>
+                    <small>
+                        {waiting.length === 2 ? $LL.chat.replyLimit.twoWait() : $LL.chat.replyLimit.waitForYou()}
+                    </small>
                 </button>
             {/if}
             <!-- Once the Brick has moved, "Not now" would no longer change nothing -->
             {#if !moved}
-                <button class="reply-limit-plain" on:click={() => (view = "limit")} data-testid="botReplyLimitNotNow">
-                    {$LL.chat.replyLimit.notNow()}
+                <button
+                    class="reply-limit-plain"
+                    class:reply-limit-two={waiting.length > 0}
+                    on:click={() => (view = "limit")}
+                    data-testid="botReplyLimitNotNow"
+                >
+                    <span>{$LL.chat.replyLimit.notNow()}</span>
+                    {#if waiting.length > 0}
+                        <small>{$LL.chat.replyLimit.staysOn({ brick: name })}</small>
+                    {/if}
                 </button>
             {/if}
         {/if}
@@ -472,9 +516,6 @@
         border-top: 1px solid rgba(255, 255, 255, 0.1);
     }
     .reply-limit-task {
-        display: flex;
-        align-items: center;
-        gap: 4px;
         min-width: 0;
         min-height: 24px;
         margin: 0;
@@ -488,28 +529,36 @@
         text-align: start;
         cursor: pointer;
     }
-    .reply-limit-task span {
-        display: -webkit-box;
-        -webkit-box-orient: vertical;
-        -webkit-line-clamp: 2;
-        line-clamp: 2;
-        overflow: hidden;
-    }
-    .reply-limit-task :global(svg) {
-        flex: none;
-    }
     .reply-limit-hint-plain {
         font-size: 12px;
         line-height: 16px;
         color: rgba(255, 255, 255, 0.6);
     }
+    .reply-limit-two {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        line-height: 18px;
+    }
+    .reply-limit-two small {
+        font-size: 11.5px;
+        font-weight: 400;
+        line-height: 15px;
+        color: rgba(255, 255, 255, 0.72);
+    }
     .reply-limit-pill {
         flex: none;
+        width: 118px;
         min-height: 36px;
-        padding: 0 16px;
+        padding: 5px 10px;
+        line-height: 15px;
         border: 0;
-        border-radius: 999px;
-        font-size: 13px;
+        border-radius: 18px;
+        font-size: 12px;
         font-weight: 700;
         color: #fff;
         background: linear-gradient(90deg, #8629fc, #4156f6);

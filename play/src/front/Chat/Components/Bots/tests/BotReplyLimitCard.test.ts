@@ -188,6 +188,16 @@ describe("the reply limit card (approved 27 Dec)", () => {
         heldSince: "2026-12-27T08:00:00.000Z",
         ...over,
     });
+    /** A job that runs again by itself and is not held. */
+    const job = (id: string, words: string, cadence: unknown, over: Record<string, unknown> = {}) =>
+        waits(id, words, {
+            kind: "schedule",
+            heldSince: null,
+            cadence,
+            nextDueAt: new Date(Date.now() + 86_400_000).toISOString(),
+            ...over,
+        });
+    const morning = { type: "daily", time: "08:00", days: [0, 1, 2, 3, 4, 5, 6] };
     /** To the card that says the key works, with these in the Brick's list. */
     const toKeyWorks = async (items: unknown[]) => {
         game.getBrickItems.mockResolvedValue({ items });
@@ -198,18 +208,23 @@ describe("the reply limit card (approved 27 Dec)", () => {
         await press("botReplyLimitOpenKeys");
         await comeBack();
     };
-    const labels = () => [...target.querySelectorAll("button")].map((button) => button.textContent?.trim());
+    const button = (testId: string) => byId(testId)?.textContent?.replace(/\s+/g, " ").trim();
     const rows = () => [...target.querySelectorAll<HTMLButtonElement>('[data-testid="botReplyLimitRowGoOn"]')];
+    const rowLabels = () => rows().map((row) => row.textContent?.trim());
 
-    it("names the one task that waits, and runs it only on Go on, after moving the Brick", async () => {
+    it("names the one task that stopped, and runs it only on Resume this task, after moving the Brick", async () => {
         await toKeyWorks([
-            waits("t-1", "Three hotels for the team trip"),
+            waits("t-1", "Three hotels for the team trip", { statusLine: "Two found so far" }),
             waits("t-2", "Call Lina", { kind: "reminder" }),
-            waits("t-3", "Not stopped", { heldSince: null }),
+            waits("t-3", "Waits for an answer", { heldSince: null }),
             waits("t-4", "Paused one", { state: "paused" }),
         ]);
-        expect(text()).toContain("Go on with “Three hotels for the team trip”?");
-        expect(labels()).toEqual(["Go on", "Just use it for chat", "Not now"]);
+        expect(text().replace(/\s+/g, " ")).toContain(
+            "Scout stopped at “Three hotels for the team trip”. Two found so far."
+        );
+        expect(button("botReplyLimitGoOn")).toBe("Resume this task Uses your OpenAI account");
+        expect(button("botReplyLimitJustChat")).toBe("Just use it for chat Your tasks and daily jobs wait for you");
+        expect(button("botReplyLimitNotNow")).toBe("Not now Scout stays on Universe AI");
         expect(game.changeMyBrick).not.toHaveBeenCalled();
         expect(game.tapBrickItem).not.toHaveBeenCalled();
         await press("botReplyLimitGoOn");
@@ -218,7 +233,8 @@ describe("the reply limit card (approved 27 Dec)", () => {
         expect(game.changeMyBrick.mock.invocationCallOrder[0]).toBeLessThan(
             game.tapBrickItem.mock.invocationCallOrder[0]
         );
-        expect(labels()).toEqual([]);
+        expect(byId("botReplyLimitGoOn")).toBeNull();
+        expect(byId("botReplyLimitJustChat")).toBeNull();
         expect(text()).toContain("This uses your OpenAI account, and only for this Brick.");
     });
 
@@ -227,42 +243,51 @@ describe("the reply limit card (approved 27 Dec)", () => {
         await press("botReplyLimitJustChat");
         expect(game.changeMyBrick).toHaveBeenCalledOnce();
         expect(game.tapBrickItem).not.toHaveBeenCalled();
-        expect(labels()).toEqual([]);
+        expect(byId("botReplyLimitGoOn")).toBeNull();
     });
 
-    it("lets them pick when two or more wait, one at a time", async () => {
-        await toKeyWorks([
-            waits("t-2", "Weekly report", { kind: "schedule", heldSince: "2026-12-27T09:00:00.000Z" }),
-            waits("t-1", "Three hotels", { statusLine: "Two found so far", lastRunAt: "2026-12-27T07:00:00.000Z" }),
-        ]);
-        expect(text()).toContain("Which should I go on with?");
+    it("lists what stopped and the daily job, each with its own button, and tells the held job once moved", async () => {
+        const news = job("j-1", "Morning news", morning);
+        await toKeyWorks([news, waits("t-1", "Three hotels", { statusLine: "Two found so far" })]);
+        expect(text()).toContain("Which should go on, on your OpenAI account?");
+        expect(
+            [...target.querySelectorAll('[data-testid="botReplyLimitTask"]')].map((one) => one.textContent?.trim())
+        ).toEqual(["Three hotels\u00a0›", "Morning news\u00a0›"]);
+        expect(rowLabels()).toEqual(["Resume this task", "Use my account every morning"]);
         expect(text()).toContain("Two found so far");
-        expect(text()).toContain("Not started");
-        expect(labels()).toEqual([
-            "Three hotels",
-            "Go on",
-            "Weekly report",
-            "Go on",
-            "Just use it for chat",
-            "Not now",
-        ]);
+        expect(text()).toContain("Every day. Next: tomorrow, ");
+        expect(button("botReplyLimitJustChat")).toBe("Just use it for chat These two wait for you");
+        // Orbit holds the job when the Brick moves
+        game.getBrickItems.mockResolvedValue({
+            items: [{ ...news, heldSince: "2026-12-28T09:00:00.000Z" }, waits("t-1", "Three hotels")],
+        });
         rows()[1].click();
         await comeBack();
-        expect(game.tapBrickItem).toHaveBeenCalledExactlyOnceWith("b-1", "t-2", "run");
+        expect(game.tapBrickItem).toHaveBeenCalledExactlyOnceWith("b-1", "j-1", "run");
         expect(rows().map((row) => row.disabled)).toEqual([false, true]);
-        expect(labels()).not.toContain("Not now");
+        expect(byId("botReplyLimitNotNow")).toBeNull();
         rows()[0].click();
         await comeBack();
         expect(game.tapBrickItem).toHaveBeenLastCalledWith("b-1", "t-1", "run");
         expect(game.changeMyBrick).toHaveBeenCalledOnce();
     });
 
-    it("does not run again what went on meanwhile", async () => {
-        await toKeyWorks([waits("t-1", "Three hotels")]);
-        game.getBrickItems.mockResolvedValue({ items: [waits("t-1", "Three hotels", { heldSince: null })] });
-        await press("botReplyLimitGoOn");
+    it("says every day for another time of day, and resume for a job that isn't every day", async () => {
+        await toKeyWorks([
+            job("j-1", "Evening news", { ...morning, time: "20:00" }),
+            job("j-2", "Weekly report", { ...morning, days: [1] }, { kind: "schedule" }),
+            job("j-3", "Watch the price", { type: "every", minutes: 30 }, { kind: "watch" }),
+        ]);
+        expect(rowLabels()).toEqual(["Use my account every day", "Resume this task", "Resume this task"]);
+        expect(button("botReplyLimitJustChat")).toBe("Just use it for chat Your tasks and daily jobs wait for you");
+    });
+
+    it("never starts a job that isn't held: a run on it would start it at once", async () => {
+        await toKeyWorks([job("j-1", "Morning news", morning)]);
+        rows()[0].click();
+        await comeBack();
+        expect(game.changeMyBrick).toHaveBeenCalledOnce();
         expect(game.tapBrickItem).not.toHaveBeenCalled();
-        expect(labels()).toEqual([]);
     });
 
     it("says it couldn't when the task could not be told, and no longer offers Not now", async () => {
@@ -270,11 +295,11 @@ describe("the reply limit card (approved 27 Dec)", () => {
         await toKeyWorks([waits("t-1", "Three hotels")]);
         await press("botReplyLimitGoOn");
         expect(text()).toContain("Couldn't do that right now. Try again.");
-        expect(labels()).toEqual(["Go on", "Just use it for chat"]);
+        expect(byId("botReplyLimitNotNow")).toBeNull();
         await press("botReplyLimitGoOn");
         expect(game.changeMyBrick).toHaveBeenCalledOnce();
         expect(game.tapBrickItem).toHaveBeenCalledTimes(2);
-        expect(labels()).toEqual([]);
+        expect(byId("botReplyLimitGoOn")).toBeNull();
     });
 
     it("saves a Brick with no room on its owner's route, without the bot server", async () => {
