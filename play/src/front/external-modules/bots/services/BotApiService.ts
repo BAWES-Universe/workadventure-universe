@@ -2226,10 +2226,21 @@ export class BotApiService {
      * The owner's own tap on a goal or task (game #2002): Pause, Resume, Mark done, Reopen, Snooze, Keep going or Run now. Answers `{ item }`
      * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run.
      */
-    async tapBrickItem(brickId: string, itemId: string, action: string, key?: string): Promise<unknown> {
+    async tapBrickItem(
+        brickId: string,
+        itemId: string,
+        action: string,
+        key?: string,
+        /** An answer to a goal's question names the run that asked it: Orbit refuses it once another is open, or none. */
+        askRun?: string
+    ): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
             method: "PATCH",
-            body: JSON.stringify(key === undefined ? { action } : { action, key }),
+            body: JSON.stringify({
+                action,
+                ...(key === undefined ? {} : { key }),
+                ...(askRun === undefined ? {} : { askRun }),
+            }),
         });
     }
 

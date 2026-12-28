@@ -77,8 +77,11 @@
     }
 
     async function copy(words: string) {
+        const from = openRun?.runId;
         try {
             await navigator.clipboard.writeText(words);
+            // Another report may show by now: "Copied" is about the one it was tapped on
+            if (openRun?.runId !== from) return;
             copied = true;
             clearTimeout(copiedTimer);
             copiedTimer = setTimeout(() => (copied = false), 2000);

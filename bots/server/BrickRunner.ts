@@ -681,7 +681,7 @@ export class BrickRunner {
         if (!run.matrixUserId) return;
         const check = checkMessage(run, result.records?.raised, result.names);
         // The answers are the card's own buttons under this message, so the words carry only what it found
-        const goalAsk: GoalAskField = { v: 1, itemId: run.itemId, ask: answer.askPerson, words: hideSecrets(run.words).slice(0, ASK_WORDS_MAX), ...(result.topic ? { topic: result.topic } : {}) };
+        const goalAsk: GoalAskField = { v: 1, itemId: run.itemId, run: run.runId, ask: answer.askPerson, words: hideSecrets(run.words).slice(0, ASK_WORDS_MAX), ...(result.topic ? { topic: result.topic } : {}) };
         const spoke = await this.speaker.say(run.brickId, run.matrixUserId, result.message.trim(), transactionIdOfAsk(run.runId), { ...(check ? { check } : {}), goalAsk });
         if (!('eventId' in spoke)) {
             this.log.warn(`[BrickRunner] Could not ask the person of run ${run.runId} just now (${spoke.reason}); the next check that asks will ask`);

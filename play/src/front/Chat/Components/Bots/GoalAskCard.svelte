@@ -30,16 +30,40 @@
     let answered: Choice | undefined;
 
     onMount(() => {
-        read().catch((error) => console.warn("Could not read the goal a question is about", error));
+        refresh();
+        // The goal can be answered or closed elsewhere: on its page here (the shared list is read again after a tap), or in
+        // another tab or device (looked at again on coming back)
+        let listed = false;
+        const unsubscribe = myGoalsList.items.subscribe(() => {
+            if (listed) refresh();
+            listed = true;
+        });
+        const back = () => {
+            if (document.visibilityState === "visible") refresh();
+        };
+        window.addEventListener("focus", back);
+        document.addEventListener("visibilitychange", back);
         return () => {
+            unsubscribe();
+            window.removeEventListener("focus", back);
+            document.removeEventListener("visibilitychange", back);
             waiting = false;
         };
     });
 
+    let reads = 0;
     async function read() {
+        const mine = ++reads;
         const items = parseGoalItems(await botApiService.getBrickItems(goalAsk.botId), goalAsk.botId);
         const item = items.find((one) => one.id === goalAsk.itemId);
-        open = item !== undefined && item.state === "on" && item.asking !== null;
+        // A later read has the newer answer; and a card already answered here keeps saying what was picked
+        if (mine !== reads || answered !== undefined) return;
+        open = item !== undefined && item.state === "on" && item.asking !== null && item.askRun === goalAsk.run;
+    }
+
+    function refresh() {
+        if (answered !== undefined) return;
+        read().catch((error) => console.warn("Could not read the goal a question is about", error));
     }
 
     function cardOf(picked: Choice | undefined): BotAsk {
@@ -74,9 +98,12 @@
             onChange($LL.chat.brick.goals.changeAsk({ words: goalAsk.words }));
         } else {
             try {
-                await botApiService.tapBrickItem(goalAsk.botId, goalAsk.itemId, choice === "close" ? "done" : "keep");
+                const action = choice === "close" ? "done" : "keep";
+                await botApiService.tapBrickItem(goalAsk.botId, goalAsk.itemId, action, undefined, goalAsk.run);
             } catch (error) {
                 console.warn("Could not answer a goal's question", error);
+                // Refused because the question is no longer open: the card goes
+                refresh();
                 return false;
             }
             // The Goals and tasks row and page show the goal too

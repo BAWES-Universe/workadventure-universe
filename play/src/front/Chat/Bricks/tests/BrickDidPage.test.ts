@@ -203,6 +203,35 @@ describe("Everything Brick did page (#2002, mock t-5-closed)", () => {
         }
     });
 
+    it("says Copied only on the report that was copied, not the one opened while the copy was on its way", async () => {
+        let done: () => void = () => {};
+        const writeText = vi.fn(
+            () =>
+                new Promise<void>((resolve) => {
+                    done = resolve;
+                })
+        );
+        vi.stubGlobal("navigator", { clipboard: { writeText } });
+        try {
+            await show({
+                runs: [run({ runId: "a", result: "First" }), run({ runId: "b", result: "Second" })],
+                next: null,
+            });
+            all("brickDidRun")[0].click();
+            await settle();
+            byId("brickDidCopy")?.click();
+            target.querySelector<HTMLButtonElement>('[aria-label="Back to the list"]')?.click();
+            await settle();
+            all("brickDidRun")[1].click();
+            await settle();
+            done();
+            await settle();
+            expect(text(byId("brickDidCopy"))).toBe("Copy");
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it("heads a row with a chosen title, else the task's first line, and keeps untrusted text as text", async () => {
         const words = "<b>Greenhouse</b> check\nsecond line";
         await show({

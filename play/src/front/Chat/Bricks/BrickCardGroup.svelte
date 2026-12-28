@@ -1,5 +1,7 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import LL from "../../../i18n/i18n-svelte";
+    import { artifactSharingChanges } from "../../Artifacts/artifactSharing";
     import { openArtifactFromLink } from "../../Artifacts/openArtifact";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
@@ -42,8 +44,24 @@
             });
     }
 
-    // Read when the group is first opened, not with every visit to the page
-    $: if (open && !asked) load();
+    // Read when the group is first opened, not with every visit to the page. Opened again, or after something was published
+    // or narrowed in the artifact's window, what can be picked is looked at again
+    let wasOpen = false;
+    $: opened(open);
+    function opened(now: boolean) {
+        if (now === wasOpen) return;
+        wasOpen = now;
+        if (!now) return;
+        if (!asked || failed) load();
+        else reread();
+    }
+    let sharingSeen = false;
+    onDestroy(
+        artifactSharingChanges.subscribe(() => {
+            if (sharingSeen && choices) reread();
+            sharingSeen = true;
+        })
+    );
 
     function save() {
         if (saving) return;
@@ -51,9 +69,13 @@
         outcome = undefined;
         // What this page shows as Public: Orbit refuses one narrowed to link only since, so it is looked at again first
         const seenPublic = work.filter((id) => choices?.pieces.some((one) => one.id === id && one.shared === "public"));
+        const sent = { tryFirst: tryFirst.trim(), work: work.join() };
         botApiService
-            .saveBrickCard(brickId, { tryFirst: tryFirst.trim() || null, work, seenPublic })
-            .then(() => (outcome = "saved"))
+            .saveBrickCard(brickId, { tryFirst: sent.tryFirst || null, work, seenPublic })
+            // Changed again while it was on its way: what shows now is not what was saved
+            .then(
+                () => (outcome = tryFirst.trim() === sent.tryFirst && work.join() === sent.work ? "saved" : undefined)
+            )
             .catch((error: unknown) => {
                 console.warn("Could not save a Brick's card", error);
                 outcome = "failed";
@@ -62,13 +84,15 @@
             .finally(() => (saving = false));
     }
 
-    // A piece was unpublished or narrowed while this was open: read what can be picked again, keeping what was typed
+    // A piece was published, unpublished or narrowed: read what can be picked again, keeping what was typed and picked
+    let rereads = 0;
     function reread() {
+        const mine = ++rereads;
         botApiService
             .getBrickCardChoices(brickId)
             .then((answer) => {
                 const fresh = parseCardChoices(answer);
-                if (!fresh) return;
+                if (!fresh || mine !== rereads) return;
                 choices = fresh;
                 work = work.filter((id) => fresh.pieces.some((piece) => piece.id === id && piece.shared !== "private"));
             })

@@ -24,7 +24,7 @@ import GoalAskCard from "../GoalAskCard.svelte";
 
 const BOT = "0b7c1d2e-1111-4222-8333-944455556666";
 const SENDER = `@bot_${BOT}:matrix.test`;
-const field = { v: 1, itemId: "g1", ask: "unsure", words: "Visa in hand before 12 Dec" };
+const field = { v: 1, itemId: "g1", run: "run-1", ask: "unsure", words: "Visa in hand before 12 Dec" };
 const goal = (over: Record<string, unknown> = {}) => ({
     id: "g1",
     brickId: BOT,
@@ -33,6 +33,7 @@ const goal = (over: Record<string, unknown> = {}) => ({
     cadence: { type: "none" },
     state: "on",
     asking: "unsure",
+    askRun: "run-1",
     checks: [],
     ...over,
 });
@@ -94,7 +95,7 @@ describe("a goal's question as a card", () => {
         });
         expect(readGoalAsk("@sara:matrix.test", { msgtype: "m.text", "universe.goal_ask": field })).toBeUndefined();
         expect(readGoalAsk(SENDER, { msgtype: "m.notice", "universe.goal_ask": field })).toBeUndefined();
-        for (const bad of [{ v: 2 }, { itemId: "" }, { ask: "other" }, { words: " " }]) {
+        for (const bad of [{ v: 2 }, { itemId: "" }, { run: "" }, { ask: "other" }, { words: " " }]) {
             expect(
                 readGoalAsk(SENDER, { msgtype: "m.text", "universe.goal_ask": { ...field, ...bad } })
             ).toBeUndefined();
@@ -112,7 +113,7 @@ describe("a goal's question as a card", () => {
             "Change it Tell me what to change, here in chat",
         ]);
         await pick("keep");
-        expect(game.tapBrickItem).toHaveBeenCalledWith(BOT, "g1", "keep");
+        expect(game.tapBrickItem).toHaveBeenCalledWith(BOT, "g1", "keep", undefined, "run-1");
         expect(text()).toContain("You picked Keep going");
         expect(text()).toContain("Got it. I'll keep checking, and I won't ask this again.");
         expect(all("botAskChoice")).toHaveLength(0);
@@ -128,12 +129,12 @@ describe("a goal's question as a card", () => {
         target.innerHTML = "";
         await show();
         await pick("close");
-        expect(game.tapBrickItem).toHaveBeenCalledWith(BOT, "g1", "done");
+        expect(game.tapBrickItem).toHaveBeenCalledWith(BOT, "g1", "done", undefined, "run-1");
         expect(text()).toContain("You picked Close it");
     });
 
     it("shows nothing once Orbit no longer has the question open", async () => {
-        const gone = [[goal({ asking: null })], [goal({ state: "done" })], []];
+        const gone = [[goal({ asking: null })], [goal({ state: "done" })], [goal({ askRun: "run-2" })], []];
         for (const items of gone) {
             game.getBrickItems.mockResolvedValueOnce({ items });
             // eslint-disable-next-line no-await-in-loop
@@ -151,6 +152,22 @@ describe("a goal's question as a card", () => {
         expect(text()).not.toContain("You picked");
         target.querySelector<HTMLButtonElement>('[data-testid="botAskClose"]')?.click();
         await settle();
+        expect(all("goalAskCard")).toHaveLength(0);
+    });
+
+    it("goes once another tab answered it: looked at again on coming back, and after a refused answer", async () => {
+        await show();
+        game.getBrickItems.mockResolvedValue({ items: [goal({ asking: null, askRun: null })] });
+        window.dispatchEvent(new Event("focus"));
+        await settle();
+        expect(all("goalAskCard")).toHaveLength(0);
+        card?.$destroy();
+        target.innerHTML = "";
+        game.getBrickItems.mockResolvedValue({ items: [goal()] });
+        await show();
+        game.getBrickItems.mockResolvedValue({ items: [goal({ askRun: "run-2" })] });
+        game.tapBrickItem.mockRejectedValueOnce(new Error("409"));
+        await pick("close");
         expect(all("goalAskCard")).toHaveLength(0);
     });
 

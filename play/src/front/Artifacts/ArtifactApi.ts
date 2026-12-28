@@ -1,6 +1,7 @@
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { localUserStore } from "../Connection/LocalUserStore";
 import { ADMIN_URL } from "../Enum/EnvironmentVariable";
+import { artifactSharingChanged } from "./artifactSharing";
 
 /** The chat a card was seen in: the bubble's space (as the bots name it) or the Matrix room of a direct chat. */
 export interface ArtifactChat {
@@ -207,9 +208,12 @@ export async function shareArtifact(
     sharing: { openScope?: ArtifactOpenScope; changeScope?: ArtifactChangeScope },
     chat: ArtifactChat | undefined
 ): Promise<OpenedArtifact["artifact"]> {
-    return (
-        await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/share`, { chat, ...sharing })
-    ).artifact;
+    const { artifact } = await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/share`, {
+        chat,
+        ...sharing,
+    });
+    artifactSharingChanged();
+    return artifact;
 }
 
 /**
@@ -223,13 +227,13 @@ export async function publishArtifact(
 ): Promise<OpenedArtifact["artifact"]> {
     // The day a publish counts on is the day where the person is
     const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
-    return (
-        await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/publish`, {
-            chat,
-            version,
-            timeZone,
-        })
-    ).artifact;
+    const { artifact } = await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/publish`, {
+        chat,
+        version,
+        timeZone,
+    });
+    artifactSharingChanged();
+    return artifact;
 }
 
 /**
@@ -241,8 +245,11 @@ export async function unpublishArtifact(
     id: string,
     chat: ArtifactChat | undefined
 ): Promise<OpenedArtifact["artifact"]> {
-    return (await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/unpublish`, { chat }))
-        .artifact;
+    const { artifact } = await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/unpublish`, {
+        chat,
+    });
+    artifactSharingChanged();
+    return artifact;
 }
 
 /** The page "Anyone with the link" opens: Orbit's, view only and without signing in. None without Orbit. */
