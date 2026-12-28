@@ -403,6 +403,13 @@ describe("Admin integration lifecycle", () => {
     });
 });
 
+/** The device's storage, held in a map. */
+const asStorage = (stored: Map<string, string>) => ({
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+    removeItem: (key: string) => void stored.delete(key),
+});
+
 describe("Opening Orbit on one of its pages", () => {
     beforeEach(() => {
         vi.useFakeTimers();
@@ -470,11 +477,7 @@ describe("Opening Orbit on one of its pages", () => {
 
     it("opens the invitation a signed-in player arrived with from an email, once", async () => {
         const stored = new Map([["emailInvite", JSON.stringify({ token: "t".repeat(43), at: Date.now() })]]);
-        vi.stubGlobal("localStorage", {
-            getItem: (key: string) => stored.get(key) ?? null,
-            setItem: (key: string, value: string) => stored.set(key, value),
-            removeItem: (key: string) => stored.delete(key),
-        });
+        vi.stubGlobal("window", { ...window, localStorage: asStorage(stored) });
         const index = await freshIndex();
         index.default.init({}, makeOptions());
         await vi.advanceTimersByTimeAsync(3000);
@@ -487,6 +490,25 @@ describe("Opening Orbit on one of its pages", () => {
         expect(url.hash).toBe(`#t=${"t".repeat(43)}`);
         expect(url.search).not.toContain("t".repeat(43));
         expect(stored.has("emailInvite")).toBe(false);
+    });
+
+    it("leaves an invitation opened in another tab while this one waited for the room", async () => {
+        const waiting = (token: string) => JSON.stringify({ token, at: Date.now() });
+        const stored = new Map([["emailInvite", waiting("t".repeat(43))]]);
+        vi.stubGlobal("window", { ...window, localStorage: asStorage(stored) });
+        mocks.gameLoaded.reset();
+        mocks.gameLoaded.set(false);
+        const index = await freshIndex();
+        index.default.init({}, makeOptions());
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(mocks.modalIframeSet).not.toHaveBeenCalled();
+
+        stored.set("emailInvite", waiting("n".repeat(43)));
+        mocks.gameLoaded.set(true);
+        await vi.advanceTimersByTimeAsync(3000);
+        const opened = mocks.modalIframeSet.mock.calls[0][0] as { src: string };
+        expect(new URL(opened.src).hash).toBe(`#t=${"t".repeat(43)}`);
+        expect(stored.get("emailInvite")).toContain("n".repeat(43));
     });
 });
 
@@ -1980,6 +2002,27 @@ describe("Orbit opens again after a reconnect", () => {
         expect(mocks.orbitOpened).toHaveBeenCalledTimes(1);
         expect(mocks.orbitOpened).toHaveBeenCalledWith({ source: "resume" });
     });
+
+    it.each([false, true])(
+        "opens a waiting email invitation, once, when the connection dropped before the room showed (Orbit open: %s)",
+        async (open) => {
+            const token = "t".repeat(43);
+            const stored = new Map<string, string>();
+            vi.stubGlobal("window", { ...window, localStorage: asStorage(stored) });
+            const exports = await dropWithOrbitOpen({ open });
+            stored.set("emailInvite", JSON.stringify({ token, at: Date.now() }));
+            exports.default.init({}, reconnected());
+            await vi.advanceTimersByTimeAsync(10_000);
+
+            const openings = mocks.modalIframeSet.mock.calls
+                .map((call) => call[0] as { src: string } | null)
+                .filter((event) => event !== null)
+                .map((event) => new URL(event.src));
+            expect(openings.map((url) => url.hash)).toEqual([`#t=${token}`]);
+            expect(resumeOpenings()).toHaveLength(0);
+            expect(stored.has("emailInvite")).toBe(false);
+        }
+    );
 
     it("keeps Orbit closed when it was closed at the drop (negative control)", async () => {
         const exports = await dropWithOrbitOpen({ open: false });

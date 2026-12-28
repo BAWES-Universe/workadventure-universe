@@ -286,7 +286,8 @@ class ConnectionManager {
     /**
      * Tries to login to the node server and return the starting map url to be loaded
      *
-     * @return returns a promise to the Room we are going to load OR a pointer to the URL we must redirect to if authentication is needed.
+     * @return returns a promise to the Room we are going to load OR a pointer to the URL we must redirect to if authentication is needed
+     * OR the sign-in page to show first to someone who may also come in without signing in.
      */
     public async initGameConnexion(): Promise<
         | {
@@ -297,6 +298,7 @@ class ConnectionManager {
               nextScene: "errorScene";
               error: ErrorApiErrorData | ErrorApiRetryData | ErrorApiUnauthorizedData | Error;
           }
+        | { nextScene: "optionalSignIn"; signIn: URL }
         | URL
     > {
         this.connexionType = urlManager.getGameConnexionType();
@@ -526,9 +528,9 @@ class ConnectionManager {
             // Opened from an invitation email without an account on this device: to the sign-in page, once
             // The guest stays as they are, so backing out of the sign-in page finds them unchanged
             if (pendingEmailInvite() && !localUserStore.storedTokenIsAccounts() && takeEmailInviteSignIn()) {
-                const redirect = this.signInUrlKeepingGuest();
-                if (redirect !== null) {
-                    return redirect;
+                const signIn = this.signInUrlKeepingGuest();
+                if (signIn !== null) {
+                    return { nextScene: "optionalSignIn", signIn };
                 }
             }
             // Todo: Replace with a real typing

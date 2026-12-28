@@ -7,6 +7,7 @@ const TOKEN = "q3Jr8vK1nB7yTzWm4cHs9dLp2aXe6fGu0oIiYyRrTt_";
 describe("the link in an invitation email", () => {
     beforeEach(() => {
         localStorage.clear();
+        sessionStorage.clear();
         window.history.replaceState(null, "", "/");
     });
 
@@ -45,11 +46,48 @@ describe("the link in an invitation email", () => {
     it("forgets it once opened, or after a day", () => {
         window.history.replaceState(null, "", `/#emailInvite=${TOKEN}`);
         captureEmailInvite();
-        forgetEmailInvite();
+        forgetEmailInvite(TOKEN);
         expect(pendingEmailInvite()).toBeNull();
 
         window.history.replaceState(null, "", `/#emailInvite=${TOKEN}`);
         captureEmailInvite(Date.now() - 25 * 60 * 60 * 1000);
         expect(pendingEmailInvite()).toBeNull();
+    });
+
+    describe("in two tabs", () => {
+        const OTHER = "Zk4Pq9wX2cV7bN1mA5sD8fG3hJ6kL0_-tRyUiOpEeWw";
+        /** Another tab: the device's storage is shared, a tab's own is not. */
+        function inAnotherTab(act: () => void) {
+            const own = Object.entries({ ...sessionStorage });
+            sessionStorage.clear();
+            act();
+            sessionStorage.clear();
+            for (const [key, value] of own) sessionStorage.setItem(key, value);
+        }
+        const press = (token: string) => {
+            window.history.replaceState(null, "", `/#emailInvite=${token}`);
+            captureEmailInvite();
+        };
+
+        it("opens each invitation in its own tab, and one that was opened does not take the newer one away", () => {
+            press(TOKEN);
+            inAnotherTab(() => press(OTHER));
+            expect(pendingEmailInvite()).toBe(TOKEN);
+            expect(takeEmailInviteSignIn()).toBe(true);
+            forgetEmailInvite(TOKEN);
+            // Still there for the tab it waits in, and for one that signing up ends in; not asked to sign in yet
+            expect(pendingEmailInvite()).toBe(OTHER);
+            expect(takeEmailInviteSignIn()).toBe(true);
+        });
+
+        it("goes on in a new tab when signing up ends there", () => {
+            press(TOKEN);
+            inAnotherTab(() => {
+                expect(pendingEmailInvite()).toBe(TOKEN);
+                expect(takeEmailInviteSignIn()).toBe(true);
+                forgetEmailInvite(TOKEN);
+                expect(pendingEmailInvite()).toBeNull();
+            });
+        });
     });
 });

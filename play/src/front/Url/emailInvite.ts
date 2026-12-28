@@ -2,6 +2,9 @@
  * The link in an invitation email: the game's address with `#emailInvite=<token>`. The token is taken out of the address
  * at once and kept on this device until the player is signed in, then the invitation opens in Orbit, which checks who
  * they are. It is only a pointer: it gives nothing by itself.
+ *
+ * It is kept twice: for the tab the link opened in, so two links opened in two tabs each open in their own, and for the
+ * whole device, because signing up can end in a new tab (the link that confirms the address).
  */
 const KEY = "emailInvite";
 const PARAMETER = "emailInvite";
@@ -15,12 +18,16 @@ interface Waiting {
     askedToSignIn?: boolean;
 }
 
-function read(now = Date.now()): Waiting | null {
+type Place = "sessionStorage" | "localStorage";
+/** This tab's own first. */
+const PLACES: readonly Place[] = ["sessionStorage", "localStorage"];
+
+function readFrom(place: Place, now = Date.now()): Waiting | null {
     try {
-        const stored = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Waiting> | null;
+        const stored = JSON.parse(window[place].getItem(KEY) ?? "null") as Partial<Waiting> | null;
         if (!stored || typeof stored.token !== "string" || typeof stored.at !== "number") return null;
         if (now - stored.at > KEPT_MS) {
-            localStorage.removeItem(KEY);
+            window[place].removeItem(KEY);
             return null;
         }
         return { token: stored.token, at: stored.at, askedToSignIn: stored.askedToSignIn === true };
@@ -29,9 +36,13 @@ function read(now = Date.now()): Waiting | null {
     }
 }
 
-function write(waiting: Waiting): void {
+function read(): Waiting | null {
+    return readFrom("sessionStorage") ?? readFrom("localStorage");
+}
+
+function writeTo(place: Place, waiting: Waiting): void {
     try {
-        localStorage.setItem(KEY, JSON.stringify(waiting));
+        window[place].setItem(KEY, JSON.stringify(waiting));
     } catch {
         // Storage blocked: the invitation can't wait through a sign-in, and the email's link is pressed again after it.
     }
@@ -49,7 +60,7 @@ export function captureEmailInvite(now = Date.now()): void {
         window.location.pathname + window.location.search + (rest ? `#${rest}` : "")
     );
     const token = found.slice(PARAMETER.length + 1);
-    if (/^[A-Za-z0-9_-]{20,100}$/.test(token)) write({ token, at: now });
+    if (/^[A-Za-z0-9_-]{20,100}$/.test(token)) for (const place of PLACES) writeTo(place, { token, at: now });
 }
 
 export function pendingEmailInvite(): string | null {
@@ -60,14 +71,19 @@ export function pendingEmailInvite(): string | null {
 export function takeEmailInviteSignIn(): boolean {
     const waiting = read();
     if (!waiting || waiting.askedToSignIn) return false;
-    write({ ...waiting, askedToSignIn: true });
+    for (const place of PLACES)
+        if (readFrom(place)?.token === waiting.token) writeTo(place, { ...waiting, askedToSignIn: true });
     return true;
 }
 
-export function forgetEmailInvite(): void {
-    try {
-        localStorage.removeItem(KEY);
-    } catch {
-        // Nothing kept, then.
+/** It has been opened. Another one, from a link pressed in another tab meanwhile, stays. */
+export function forgetEmailInvite(token: string): void {
+    for (const place of PLACES) {
+        if (readFrom(place)?.token !== token) continue;
+        try {
+            window[place].removeItem(KEY);
+        } catch {
+            // Nothing kept, then.
+        }
     }
 }

@@ -754,9 +754,10 @@ function initializeAdminIntegration(options: ExtensionModuleOptions) {
     // room join and reconnect, so opening here would bring Orbit back each time.
     adminDashboardActivatedStore.set(true);
     releaseOrbitButton();
-    if (options.reconnecting) {
+    if (options.reconnecting && !pendingEmailInvite()) {
         resumeOrbit(options).catch((error) => console.error("Could not reopen Orbit after the reconnect", error));
     } else {
+        // Also after a reconnect: the connection can drop while the invitation waits for the room to show
         openEmailInvitation(options).catch((error) => console.error("Could not open the email invitation", error));
     }
 }
@@ -767,7 +768,7 @@ async function openEmailInvitation(options: ExtensionModuleOptions): Promise<voi
     if (!token) return;
     await whenRoomIsShown();
     if (extensionOptions !== options || !canOpenOrbit()) return;
-    forgetEmailInvite();
+    forgetEmailInvite(token);
     openOrbitPage("/admin/invitations/email", `t=${token}`);
 }
 
