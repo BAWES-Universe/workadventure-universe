@@ -26,7 +26,15 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
-import { BRICK_REPORTS_KEY, TAKE_BACK_MS, canTakeBack, readBrickReports, type BrickReport } from "../BrickReport";
+import {
+    BRICK_REPORTS_KEY,
+    BRICK_REPORT_UNCONFIRMED_KEY,
+    TAKE_BACK_MS,
+    canTakeBack,
+    readBrickReports,
+    readReportUnconfirmed,
+    type BrickReport,
+} from "../BrickReport";
 import { sentReportWords, takenBackReports } from "../BrickReportStore";
 import BrickReportLine from "../BrickReportLine.svelte";
 import BrickReportSheet from "../BrickReportSheet.svelte";
@@ -79,6 +87,13 @@ describe("reading the notes on a Brick's answer", () => {
             })
         ).toEqual([]);
         expect(readBrickReports(BRICK_SENDER, { msgtype: "m.text", body: "x", [BRICK_REPORTS_KEY]: "no" })).toEqual([]);
+    });
+
+    it("reads that a note could not be confirmed only on a Brick's own answer", () => {
+        const content = { msgtype: "m.text", body: "x", [BRICK_REPORT_UNCONFIRMED_KEY]: true };
+        expect(readReportUnconfirmed(BRICK_SENDER, content)).toBe(true);
+        expect(readReportUnconfirmed("@alice:matrix.test", content)).toBe(false);
+        expect(readReportUnconfirmed(BRICK_SENDER, { msgtype: "m.text", body: "x" })).toBe(false);
     });
 
     it("can be taken back for 24 hours, by the message's time when the note does not say", () => {
@@ -134,12 +149,15 @@ describe("the line under the answer and what was sent", () => {
     const byId = (id: string) => target.querySelector<HTMLElement>(`[data-testid="${id}"]`);
     const text = () => target.textContent?.replace(/\s+/g, " ").trim() ?? "";
 
-    it("says it was sent, and See what was sent opens the note", async () => {
+    it("says it was sent with the note's number, and See what was sent opens the note", async () => {
         part = new BrickReportLine({ target, props: { reports: [report], messageAt: NOW } });
         await settle();
+        // The number on Orbit's receipt: the first 8 hex of the SHA-256 of the note's id
         expect(byId("brickReportLine")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
-            "Sent to the Universe team · See what was sent"
+            "Sent to the Universe team · RC-EA503D89"
         );
+        expect(byId("brickReportNumber")?.getAttribute("dir")).toBe("ltr");
+        expect(byId("brickReportSee")?.textContent).toBe("See what was sent");
         byId("brickReportSee")?.click();
         expect(game.openModal).toHaveBeenCalledWith(BrickReportSheet, { report, messageAt: NOW });
     });
@@ -155,6 +173,23 @@ describe("the line under the answer and what was sent", () => {
         part = new BrickReportLine({ target, props: { reports: [fresh], messageAt: NOW } });
         await settle();
         expect(game.status).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes the number away with the note: Taken back and nothing else", async () => {
+        takenBackReports.set(new Set(["note-1"]));
+        part = new BrickReportLine({ target, props: { reports: [report], messageAt: NOW } });
+        await settle();
+        expect(text()).toBe("Taken back");
+        expect(byId("brickReportSee")).toBeNull();
+    });
+
+    it("says a note it could not confirm, with no number, and never that it was sent", async () => {
+        part = new BrickReportLine({ target, props: { reports: [], messageAt: NOW, unconfirmed: true } });
+        await settle();
+        expect(text()).toBe("I couldn't confirm the report went through");
+        expect(byId("brickReportNumber")).toBeNull();
+        expect(byId("brickReportLine")).toBeNull();
+        expect(game.status).not.toHaveBeenCalled();
     });
 
     it("asks Orbit again the next time the line is drawn when it could not answer", async () => {

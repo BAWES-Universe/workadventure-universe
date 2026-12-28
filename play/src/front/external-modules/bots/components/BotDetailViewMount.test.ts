@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
         getBotAiOptions: vi.fn(),
         getMyAiKeys: vi.fn(() => Promise.resolve([])),
         getAvailableAIProviders: vi.fn(() => Promise.resolve([])),
+        getBot: vi.fn(),
         getBotPermissions: vi.fn(() => Promise.resolve({ rules: [], everyone: { canChat: true } })),
         getBotTelemetry: vi.fn(() => Promise.resolve({ on: true, universeHides: false })),
         getBotMcpServers: vi.fn(() => Promise.resolve([])),
@@ -47,6 +48,7 @@ import { setLocale } from "../../../../i18n/i18n-svelte";
 import type { BotData } from "../types";
 import { readBotUsage } from "../usageModel";
 import { botPreviewsStore } from "../stores/BotEditorStore";
+import { brickAnswersChanged } from "../../../Chat/Bots/BotAnswers";
 import BotDetailView from "./BotDetailView.svelte";
 
 const bot: BotData = {
@@ -262,5 +264,132 @@ describe("renaming a bot while its name is being saved", () => {
         answerFirst();
         await vi.advanceTimersByTimeAsync(5000);
         expect(mocks.api.updateBot).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe("how much a Brick says, read again while it changes", () => {
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+    beforeEach(() => {
+        reads = 0;
+        mocks.api.getBotUsage.mockImplementation(() => Promise.resolve(readBotUsage(usage)));
+        mocks.api.getBotAiOptions.mockImplementation(() => Promise.resolve(aiOptions()));
+        mocks.api.getBot.mockReset();
+        brickAnswersChanged.set(0);
+    });
+    afterEach(() => {
+        document.body.innerHTML = "";
+    });
+
+    const saying = (answerLength: "match" | "short" | "full", id = bot.id): BotData => ({
+        ...bot,
+        id,
+        behaviorConfig: { ...bot.behaviorConfig, answerLength },
+    });
+
+    /** Holds each read until the test answers it, in whatever order it likes. */
+    function heldReads() {
+        const answers: Array<(value: BotData) => void> = [];
+        mocks.api.getBot.mockImplementation(
+            () =>
+                new Promise<BotData>((resolve) => {
+                    answers.push(resolve);
+                })
+        );
+        return answers;
+    }
+
+    async function openPersonality() {
+        const target = document.createElement("div");
+        document.body.appendChild(target);
+        const save = vi.fn(() => Promise.resolve(true));
+        const view = new BotDetailView({
+            target,
+            props: { bot: saying("match"), onSave: () => {}, onDelete: () => {}, brick: { save } as never },
+        });
+        await settle();
+        const choice = (id: string) => target.querySelector<HTMLButtonElement>(`[data-testid='bot-answer-${id}']`);
+        const chosen = () =>
+            ["match", "short", "full"].find((id) => choice(id)?.getAttribute("aria-checked") === "true");
+        const answers = heldReads();
+        target.querySelector<HTMLButtonElement>("[data-testid='bot-page-group-say'] button")?.click();
+        await settle();
+        const close = async () => {
+            // Closed again, so the next page opens with every group closed
+            target.querySelector<HTMLButtonElement>("[data-testid='bot-page-group-say'] button")?.click();
+            await tick();
+            view.$destroy();
+        };
+        return { view, save, choice, chosen, answers, close };
+    }
+
+    it("takes a read nothing has overtaken", async () => {
+        const page = await openPersonality();
+        page.answers[0](saying("full"));
+        await settle();
+        expect(page.chosen()).toBe("full");
+        expect(page.save).not.toHaveBeenCalled();
+        await page.close();
+    });
+
+    it("keeps what the newer read said when an older one answers after it", async () => {
+        const page = await openPersonality();
+        // Changed in the chat while the first read is still out
+        brickAnswersChanged.update((n) => n + 1);
+        await settle();
+        expect(page.answers).toHaveLength(2);
+        page.answers[1](saying("full"));
+        await settle();
+        page.answers[0](saying("short"));
+        await settle();
+        expect(page.chosen()).toBe("full");
+        expect(page.save).not.toHaveBeenCalled();
+        await page.close();
+    });
+
+    it("keeps a choice made and saved here when a read from before it answers", async () => {
+        const page = await openPersonality();
+        page.choice("short")?.click();
+        await settle();
+        expect(page.save).toHaveBeenCalledWith({ behaviorConfig: { answerLength: "short" } });
+        page.answers[0](saying("full"));
+        await settle();
+        expect(page.chosen()).toBe("short");
+        await page.close();
+    });
+
+    it("keeps a saved choice when a read sent while it was being saved answers with what was there before", async () => {
+        const page = await openPersonality();
+        let saved: (value: boolean) => void = () => {};
+        page.save.mockImplementationOnce(
+            () =>
+                new Promise<boolean>((resolve) => {
+                    saved = resolve;
+                })
+        );
+        page.choice("short")?.click();
+        await settle();
+        brickAnswersChanged.update((n) => n + 1);
+        await settle();
+        saved(true);
+        await settle();
+        page.answers[1](saying("match"));
+        await settle();
+        expect(page.chosen()).toBe("short");
+        await page.close();
+    });
+
+    it("leaves another Brick's page alone when a read for the one before answers", async () => {
+        const page = await openPersonality();
+        page.view.$set({ bot: saying("short", "b2") });
+        await settle();
+        page.view.$set({ bot: saying("match") });
+        await settle();
+        page.answers[0](saying("full"));
+        await settle();
+        expect(page.chosen()).toBe("match");
+        await page.close();
     });
 });

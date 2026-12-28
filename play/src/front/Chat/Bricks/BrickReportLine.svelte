@@ -2,22 +2,30 @@
     import { onMount } from "svelte";
     import { openModal } from "svelte-modals";
     import LL from "../../../i18n/i18n-svelte";
-    import { canTakeBack, type BrickReport } from "./BrickReport";
+    import { canTakeBack, reportNumber, type BrickReport } from "./BrickReport";
     import { readReportStatusOnce, takenBackReports } from "./BrickReportStore";
     import BrickReportSheet from "./BrickReportSheet.svelte";
-    import { IconCheck } from "@wa-icons";
+    import { IconAlertTriangle, IconCheck } from "@wa-icons";
 
     /**
      * Under a Brick's answer that sent a note to the Universe team (mock "Brick reports inbox", screen 6): "Sent to the Universe team ·
-     * See what was sent", one line per note. Taken back, here or on another device, it says so: a note still within its 24 hours is read
-     * from Orbit once when its line is drawn.
+     * RC-4A19C2E0" with "See what was sent" under it, one pair per note. The line is the chat's, not the Brick's words. Taken back,
+     * here or on another device, it says so and the number goes too: a note still within its 24 hours is read from Orbit once when
+     * its line is drawn. A note the Brick could not confirm says so, with no number, and never says sent.
      */
-    export let reports: BrickReport[];
+    export let reports: BrickReport[] = [];
     /** When the answer was sent (ms), for a note that does not say. */
     export let messageAt: number | null;
+    /** The Brick tried to send a note and never heard back. */
+    export let unconfirmed = false;
+
+    let numbers: Record<string, string> = {};
 
     onMount(() => {
         for (const report of reports) {
+            void reportNumber(report.id).then((number) => {
+                if (number) numbers = { ...numbers, [report.id]: number };
+            });
             if (canTakeBack(report, messageAt, Date.now())) void readReportStatusOnce(report.id, report.key);
         }
     });
@@ -35,13 +43,26 @@
                 <span data-testid="brickReportTakenBack">{$LL.chat.brick.report.takenBack()}</span>
             {:else}
                 <span>{$LL.chat.brick.report.sent()}</span>
-                <span aria-hidden="true">·</span>
+                {#if numbers[report.id]}
+                    <span aria-hidden="true">·</span>
+                    <bdi class="brl-number" dir="ltr" data-testid="brickReportNumber">{numbers[report.id]}</bdi>
+                {/if}
+            {/if}
+        </div>
+        {#if !$takenBackReports.has(report.id)}
+            <div class="brl-row">
                 <button type="button" class="brl-see" data-testid="brickReportSee" on:click={() => open(report)}
                     >{$LL.chat.brick.report.seeWhat()}</button
                 >
-            {/if}
-        </div>
+            </div>
+        {/if}
     {/each}
+    {#if unconfirmed}
+        <div class="brl-row" data-testid="brickReportUnconfirmed">
+            <IconAlertTriangle font-size="14" aria-hidden="true" />
+            <span>{$LL.chat.brick.report.unconfirmed()}</span>
+        </div>
+    {/if}
 </div>
 
 <style>
@@ -62,6 +83,11 @@
         font-size: 12px;
         line-height: 1.4;
         color: rgba(244, 242, 250, 0.64);
+    }
+    .brl-number {
+        font-weight: 700;
+        color: #fff;
+        user-select: all;
     }
     .brl-see {
         min-height: 32px;
