@@ -3561,6 +3561,8 @@ export interface McpServer {
     authConfig?: string;
     oauthConnected?: boolean;
     headers?: Record<string, string>;
+    /** Sent by Orbit also where `headers` itself is not shown */
+    hasHeaders?: boolean;
     enabled: boolean;
     /** An old server whose tools nobody has checked yet: it works in text as it did (Orbit #738) */
     notCheckedYet?: boolean;

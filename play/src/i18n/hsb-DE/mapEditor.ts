@@ -207,16 +207,25 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     keyRefusedSince: "Kluč wotpokazany · wot {time}",
                     keyWorking: "Funguje · ličba wěcow: {count}",
                     keyWorkingNoList: "Funguje",
-                    keyNotChecked: "Kluč njepřepruwowany · ličba wěcow: {count}",
-                    keyPressTest: "Tłóčće na „Test server“, zo byšće kluč přepruwował.",
+                    keyNotChecked: "Akcije su k dispoziciji · kluč njepřepruwowany",
+                    keyPressTest: "Tłóčće na „Testować“, zo byšće kluč přepruwował.",
                     keyCantTell:
-                        "{server} pokazuje swoju lisćinu kóždemu, tohodla hišće njeje znate, hač je kluč prawy. To so pokaže, hdyž {bot} jón wužiwa.",
+                        "{server} nalicuje swoje akcije bjez toho, zo by kluč přepruwował. Přepruwujemy jón, hdyž {bot} wužiwa akciju, kotraž jón trjeba.",
                     untilKeyReplaced:
                         "Doniž so kluč njenarunuje, {bot} wotmołwja bjez {server} a praji to tym, kotřiž so za tym prašeja.",
-                    keyDidntWork:
-                        "{server} jón njeje akceptował. Kopěrujće kluč znowa a spytajće hišće raz. Waš dotalny kluč wostanje składowany.",
-                    keyOnAppPage: "Narunajće jón na stronje nałoženja w Apps.",
+                    keyDidntWork: "{server} je nowy kluč wotpokazał. Waš prjedawši kluč je hišće składowany.",
+                    keyOnAppPage: "Wočińće nałoženje w Apps a wubjerće „Kluč narunać“.",
                     replaceKey: "Kluč narunać",
+                    testServer: "Testować",
+                    testingServer: "Testuje so…",
+                    editServer: "Serwer wobdźěłać",
+                    notSortedYet: "Nastroje {server} hišće njejsu zrjadowane. Tłóčće na „Testować“, zo byšće je čitał.",
+                    asksForSignIn:
+                        "{server} žada sej nětko přizjewjenje. Tłóčće na „Serwer wobdźěłać“, zo byšće je přidał.",
+                    extraHeaderRejectedAt: "Přidatny header {time} wotpokazany",
+                    extraHeaderRejectedSince: "Přidatny header wotpokazany · wot {time}",
+                    extraHeaderWhy:
+                        "{server} je přidatny header wotpokazał. Tłóčće na „Serwer wobdźěłać“, zo byšće jón změnił.",
                     headersForNewAddress:
                         "Adresa je so změniła. Zapodajće přidatne header hišće raz abo wotstrońće je.",
                 },

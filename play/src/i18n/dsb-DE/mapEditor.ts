@@ -205,16 +205,24 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     keyRefusedSince: "Kluc wótpokazany · wót {time}",
                     keyWorking: "Funkcioněrujo · licba wěcow: {count}",
                     keyWorkingNoList: "Funkcioněrujo",
-                    keyNotChecked: "Kluc njepśeglědany · licba wěcow: {count}",
-                    keyPressTest: "Tłocćo na „Test server“, aby kluc pśeglědał.",
+                    keyNotChecked: "Akcije su k dispoziciji · kluc njepśeglědany",
+                    keyPressTest: "Tłocćo na „Testowaś“, aby kluc pśeglědał.",
                     keyCantTell:
-                        "{server} pokazujo swóju lisćinu kuždemu, togodla hyšći njejo znate, lěc kluc jo pšawy. To se pokažo, gaž {bot} jen wužywa.",
+                        "{server} nalicyjo swóje akcije bźez togo, až by kluc pśeglědał. Pśeglědajomy jen, gaž {bot} wužywa akciju, kótaraž jen trjeba.",
                     untilKeyReplaced:
                         "Až se kluc njewuměnijo, {bot} wótegrona bźez {server} a groni to tym, kenž se za tym pšašaju.",
-                    keyDidntWork:
-                        "{server} jen njejo akceptěrował. Kopěrujśo kluc znowego a wopytajśo hyšći raz. Waš dotychměst kluc wóstanjo skłaźony.",
-                    keyOnAppPage: "Wuměńśo jen na boku nałoženja w Apps.",
+                    keyDidntWork: "{server} jo nowy kluc wótpokazał. Waš pjerwjejšny kluc jo hyšći skłaźony.",
+                    keyOnAppPage: "Wócyńśo nałoženje w Apps a wubjeŕśo „Kluc wuměniś“.",
                     replaceKey: "Kluc wuměniś",
+                    testServer: "Testowaś",
+                    testingServer: "Testujo se…",
+                    editServer: "Serwer wobźěłaś",
+                    notSortedYet: "Rědy {server} hyšći njejsu zrědowane. Tłocćo na „Testowaś“, aby je cytał.",
+                    asksForSignIn: "{server} pomina se něnto pśizjawjenje. Tłocćo na „Serwer wobźěłaś“, aby je pśidał.",
+                    extraHeaderRejectedAt: "Pśidatny header {time} wótpokazany",
+                    extraHeaderRejectedSince: "Pśidatny header wótpokazany · wót {time}",
+                    extraHeaderWhy:
+                        "{server} jo pśidatny header wótpokazał. Tłocćo na „Serwer wobźěłaś“, aby jen změnił.",
                     headersForNewAddress:
                         "Adresa jo se změniła. Zapódajśo pśidatne header hyšći raz abo wótwónoźćo je.",
                 },

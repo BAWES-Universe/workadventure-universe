@@ -447,16 +447,24 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     keyRefusedSince: "Chiave rifiutata · dalle {time}",
                     keyWorking: "Funziona · può fare {count} cos{{a|e}}",
                     keyWorkingNoList: "Funziona",
-                    keyNotChecked: "Chiave non verificata · può fare {count} cos{{a|e}}",
-                    keyPressTest: "Tocca «Test server» per verificare la chiave.",
+                    keyNotChecked: "Azioni disponibili · chiave non verificata",
+                    keyPressTest: "Tocca «Testa» per verificare la chiave.",
                     keyCantTell:
-                        "{server} mostra il suo elenco a chiunque, quindi non si sa ancora se la chiave è giusta. Si saprà quando {bot} la userà.",
+                        "{server} elenca le sue azioni senza controllare la chiave. La controlleremo quando {bot} userà un’azione che la richiede.",
                     untilKeyReplaced:
                         "Finché la chiave non viene sostituita, {bot} risponde senza {server} e lo dice a chi lo chiede.",
-                    keyDidntWork:
-                        "{server} non l’ha accettata. Copia di nuovo la chiave e riprova. La chiave precedente è ancora salvata.",
-                    keyOnAppPage: "Sostituiscila nella pagina dell’app, in Apps.",
+                    keyDidntWork: "{server} ha rifiutato la nuova chiave. La chiave precedente è ancora salvata.",
+                    keyOnAppPage: "Apri l’app in Apps e scegli «Sostituisci chiave».",
                     replaceKey: "Sostituisci chiave",
+                    testServer: "Testa",
+                    testingServer: "Test in corso…",
+                    editServer: "Modifica server",
+                    notSortedYet: "Gli strumenti di {server} non sono ancora ordinati. Tocca «Testa» per leggerli.",
+                    asksForSignIn: "{server} ora richiede l’accesso. Tocca «Modifica server» per aggiungerlo.",
+                    extraHeaderRejectedAt: "Intestazione aggiuntiva rifiutata alle {time}",
+                    extraHeaderRejectedSince: "Intestazione aggiuntiva rifiutata · dalle {time}",
+                    extraHeaderWhy:
+                        "{server} ha rifiutato un’intestazione aggiuntiva. Tocca «Modifica server» per cambiarla.",
                     headersForNewAddress:
                         "L'indirizzo è cambiato: inserisci di nuovo le intestazioni aggiuntive, oppure rimuovile.",
                 },

@@ -728,19 +728,28 @@
         const count = server.lastTestResult?.toolCount ?? 0;
         if (state === "refused") return text.keyRefused();
         if (state === "working") return count ? text.keyWorking({ count }) : text.keyWorkingNoList();
-        return state === "unchecked" ? text.keyNotChecked({ count }) : null;
+        return state === "unchecked" ? text.keyNotChecked() : null;
     }
 
     /**
      * What the bot server last saw when it really used the server, not only the last Test. Null when it saw nothing wrong.
      * `head` is the longer line on the server's own page.
      */
+    /** Nothing is sent to sign in, only extra headers: what was refused is one of them, not a sign-in */
+    function headerRefused(server: McpServer): boolean {
+        return server.authType === "none" && (server.hasHeaders ?? Object.keys(server.headers ?? {}).length > 0);
+    }
     function liveLine(server: McpServer, head: boolean): string | null {
         const text = $LL.mapEditor.edit.bots.page.tools;
         if (server.signInLostAt && pastedKey(server)) {
             return head
                 ? text.keyRefusedAt({ time: clock(server.signInLostAt) })
                 : text.keyRefusedSince({ time: clock(server.signInLostAt) });
+        }
+        if (server.signInLostAt && headerRefused(server)) {
+            return head
+                ? text.extraHeaderRejectedAt({ time: clock(server.signInLostAt) })
+                : text.extraHeaderRejectedSince({ time: clock(server.signInLostAt) });
         }
         if (server.signInLostAt) {
             return head
@@ -884,7 +893,13 @@
                 {#if server.signInLostAt && !pastedKey(server)}
                     <!-- The bot server found the sign-in refused while answering -->
                     <p class="mcp-why">
-                        {$LL.mapEditor.edit.bots.page.tools.untilReconnected({ bot: botName, server: server.name })}
+                        <!-- A lent App is not edited from here, so it gets no "tap Edit server" -->
+                        {headerRefused(server) && !server.connectionId
+                            ? $LL.mapEditor.edit.bots.page.tools.extraHeaderWhy({ server: server.name })
+                            : $LL.mapEditor.edit.bots.page.tools.untilReconnected({
+                                  bot: botName,
+                                  server: server.name,
+                              })}
                     </p>
                     {#if server.authType === "oauth"}
                         <PageButton
@@ -909,7 +924,7 @@
                                       bot: botName,
                                   })}</span
                         >
-                    {:else}
+                    {:else if !server.connectionId && !headerRefused(server)}
                         <span class="mcp-hint"
                             >{$LL.mapEditor.edit.bots.page.tools.asksForSignIn({ server: server.name })}</span
                         >
@@ -977,7 +992,9 @@
                             on:click={() => handleTestConnection(server.id)}
                             disabled={testingServerId === server.id}
                         >
-                            {testingServerId === server.id ? "Testing..." : "Test server"}
+                            {testingServerId === server.id
+                                ? $LL.mapEditor.edit.bots.page.tools.testingServer()
+                                : $LL.mapEditor.edit.bots.page.tools.testServer()}
                         </button>
                     {/if}
                     {#if server.authType === "oauth" && !server.oauthConnected && !server.signInLostAt}
@@ -1000,7 +1017,9 @@
                             {$LL.mapEditor.edit.bots.page.tools.replaceKey()}
                         </button>
                     {/if}
-                    <button type="button" class="mcp-chip" on:click={() => openEditModal(server)}>Edit server</button>
+                    <button type="button" class="mcp-chip" on:click={() => openEditModal(server)}
+                        >{$LL.mapEditor.edit.bots.page.tools.editServer()}</button
+                    >
                     {#if removingServerId === server.id}
                         <span class="mcp-m">Remove {server.name}?</span>
                         <button

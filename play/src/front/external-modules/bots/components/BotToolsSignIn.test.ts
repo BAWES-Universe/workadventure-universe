@@ -178,18 +178,28 @@ describe("a tool server the bot server found with a lost sign-in (#1819)", () =>
         await settle();
         (byTestId("bot-save-key") as HTMLButtonElement).click();
         await settle();
-        expect(head()).toContain("Tavily didn't accept it.");
-        expect(head()).toContain("The key you had is still saved.");
+        expect(head()).toContain("Tavily rejected the new key. Your previous key is still saved.");
         expect(byTestId("bot-save-key")).not.toBeNull();
         expect(mocks.testBotMcpServer).not.toHaveBeenCalled();
+    });
+
+    it("says an extra header was rejected, never that a sign-in expired, and where to change it", async () => {
+        mocks.getBotMcpServers.mockResolvedValue([
+            server({ authType: "none", hasHeaders: true, signInLostAt: LOST_AT }),
+        ]);
+        await mountServer();
+        expect(head()).toContain("Extra header rejected at");
+        expect(head()).toContain("Tavily rejected an extra header. Tap Edit server to change it.");
+        expect(head()).not.toContain("Sign-in expired");
+        expect(head()).not.toContain("asks for a sign-in");
     });
 
     it("does not call a key app working from its list alone, and lets the key be replaced without removing it", async () => {
         const result = { success: true, toolCount: 4, toolNames: [], error: null, check: "unchecked" };
         mocks.getBotMcpServers.mockResolvedValue([server({ authType: "api-key", lastTestResult: result })]);
         await mountServer();
-        expect(head()).toContain("Key not checked · it can do 4 things");
-        expect(head()).toContain("shows its list to anyone");
+        expect(head()).toContain("Actions available · Key not checked");
+        expect(head()).toContain("lists its actions without checking the key");
         expect(byTestId("bot-save-key")).toBeNull();
         byTestId("bot-replace-key")?.click();
         await settle();

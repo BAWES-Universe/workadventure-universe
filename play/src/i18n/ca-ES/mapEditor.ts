@@ -19,16 +19,24 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     keyRefusedSince: "Clau rebutjada · des de les {time}",
                     keyWorking: "Funciona · pot fer {count} cos{{a|es}}",
                     keyWorkingNoList: "Funciona",
-                    keyNotChecked: "Clau sense comprovar · pot fer {count} cos{{a|es}}",
-                    keyPressTest: "Toca «Test server» per comprovar la clau.",
+                    keyNotChecked: "Accions disponibles · clau sense comprovar",
+                    keyPressTest: "Toca «Prova» per comprovar la clau.",
                     keyCantTell:
-                        "{server} mostra la seva llista a tothom, així que encara no se sap si la clau és correcta. Se sabrà quan {bot} la faci servir.",
+                        "{server} mostra les seves accions sense comprovar la clau. La comprovarem quan {bot} faci servir una acció que la necessiti.",
                     untilKeyReplaced:
                         "Fins que se substitueixi la clau, {bot} respon sense {server} i ho diu a qui ho demani.",
-                    keyDidntWork:
-                        "{server} no l'ha acceptada. Torna a copiar la clau i prova-ho de nou. La clau que tenies continua desada.",
-                    keyOnAppPage: "Substitueix-la a la pàgina de l'aplicació, a Apps.",
+                    keyDidntWork: "{server} ha rebutjat la clau nova. La clau anterior continua desada.",
+                    keyOnAppPage: "Obre l'aplicació a Apps i tria «Substitueix la clau».",
                     replaceKey: "Substitueix la clau",
+                    testServer: "Prova",
+                    testingServer: "S'està provant…",
+                    editServer: "Edita el servidor",
+                    notSortedYet: "{server} encara no té eines classificades. Toca «Prova» per llegir-les.",
+                    asksForSignIn: "{server} ara demana iniciar sessió. Toca «Edita el servidor» per afegir-ho.",
+                    extraHeaderRejectedAt: "Capçalera addicional rebutjada a les {time}",
+                    extraHeaderRejectedSince: "Capçalera addicional rebutjada · des de les {time}",
+                    extraHeaderWhy:
+                        "{server} ha rebutjat una capçalera addicional. Toca «Edita el servidor» per canviar-la.",
                     headersForNewAddress:
                         "L'adreça ha canviat: torna a introduir les capçaleres addicionals o elimina-les.",
                 },
