@@ -1995,6 +1995,30 @@ describe("the Bricks page (#1995)", () => {
             expect(byId("goalsPage")).not.toBeNull();
         });
 
+        it("keeps what was tapped on one goal off the next one chosen, also when its answer comes late", async () => {
+            const other = { ...goal, id: "g2", words: "Passport renewed" };
+            game.getAllBrickItems.mockResolvedValue({ items: [goal, other] });
+            let answer: (value: unknown) => void = () => undefined;
+            game.tapBrickItem.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+            await openWide();
+            await tap(byId("bricksGoalsRow")?.querySelector<HTMLElement>("button"));
+
+            await tap(byIds("goalsPageRow")[0]);
+            const runFirst = words(byId("goalDetailRun"));
+            await tap(byId("goalDetailRun"));
+
+            // Run now is still on its way: the other goal's buttons are its own
+            await tap(byIds("goalsPageRow")[1]);
+            expect(words(byId("goalDetailWords"))).toBe("Passport renewed");
+            expect(byId("goalDetailRun")?.hasAttribute("disabled")).toBe(false);
+
+            answer({});
+            await settle();
+            expect(words(byId("goalDetailRun"))).toBe(runFirst);
+            expect(byId("goalDetailRun")?.hasAttribute("disabled")).toBe(false);
+            expect(game.tapBrickItem.mock.calls.map((call) => call[1])).toEqual(["g1"]);
+        });
+
         it("gives a check that keeps to hours its Change button and line beside the list, as on the Brick's page", async () => {
             const check = {
                 ...goal,
