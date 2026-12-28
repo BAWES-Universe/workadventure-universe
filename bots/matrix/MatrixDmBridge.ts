@@ -248,7 +248,9 @@ export interface MatrixDmBridgeDeps {
     releaseReadyApps?(botId: string, userUuid: string, keys: string[]): Promise<void>;
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null>;
     /** What a bot posted on its own in a person's direct chat: kept in its conversation with them, so their answer is read against it. Never throws. */
-    keepPosted?(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number, eventId: string): Promise<void>;
+    keepPosted?(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number, eventId: string, posted?: number): Promise<boolean | void>;
+    /** The Forgets so far, taken before a post is sent and handed to keepPosted with it. Never throws. */
+    forgetMark?(botId: string): Promise<number>;
     /** Optional shared store so the bot still knows its rooms after a restart. */
     rooms?: {
         rememberDmRoom(roomId: string, botId: string): Promise<void>;
@@ -776,6 +778,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private personOfChatId = new Map<string, string>();
     /** Events this process posted on its own and already kept in the conversation: a run tried again is the same event, kept once. */
     private keptPosts = new Set<string>();
+    /** The Forget mark each run was first posted with, by bot, person and transaction id (speakInDirectChat). */
+    private firstMarks = new Map<string, number>();
     /** By bot and person: answers they got in nearby chat that are not in their direct chat yet (#1993). */
     private nearbyAnswers = new Map<string, { text: string; at: number; txnId: string }[]>();
     /** Waits before looking again at a chat a person just made from an answer, which the bot may still be joining. */
@@ -1364,6 +1368,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
         if ('reason' in room) return { ok: false, reason: room.reason };
+        // A later try of the same run says what was made for its first one: a Forget between the two takes it too, so the first try's mark stands
+        const run = `${botId}|${matrixUserId}|${transactionId}`;
+        const forgets = this.firstMarks.get(run) ?? (await this.deps.forgetMark?.(botId));
+        // The mark can take a while: someone who joined meanwhile is not shown the line above the message either (it names the job)
+        if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
         // When it was posted: taken before the send, so it is never later than what Orbit is told afterwards
         const postedAt = Date.now();
         try {
@@ -1380,6 +1389,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
             const content = { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.check ? { [CHECK_KEY]: extra.check } : {}) };
+            if (forgets !== undefined) {
+                this.firstMarks.set(run, forgets);
+                if (this.firstMarks.size > DIRECT_ROOMS_MAX) this.firstMarks.delete(this.firstMarks.keys().next().value!);
+            }
             const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, content, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
             // A try handed out again: Matrix keeps the first message of a transaction id, so these words may not be what is in the chat.
@@ -1392,7 +1405,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const earlier: EarlierWords | undefined =
                 extra?.again && (words !== hideSecretsInContent(content).body || (!!told && !sameThings)) ? { words, sameThings } : undefined;
             // The person may answer it, so it goes in the conversation: what is really in the chat, when an earlier try's words are there
-            this.keepPost(botId, matrixUserId, room.person, eventId, words ?? text, postedAt);
+            // A try handed out again whose message cannot be read: these words may never have been in the chat, so they are not kept as said
+            if (!extra?.again || words !== null) this.keepPost(botId, matrixUserId, room.person, eventId, words ?? text, postedAt, forgets);
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
             return { ok: true, eventId, ...(earlier ? { earlier } : {}), ...(files ? { files } : {}) };
@@ -1521,14 +1535,22 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Hands a message the bot posted on its own to the conversation, once for each event. */
-    private keepPost(botId: string, matrixUserId: string, person: DmAccessResult['user'], eventId: string, words: string, at: number): void {
+    private keepPost(botId: string, matrixUserId: string, person: DmAccessResult['user'], eventId: string, words: string, at: number, forgets?: number): void {
         if (!person || !this.deps.keepPosted || this.keptPosts.has(eventId)) return;
         this.keptPosts.add(eventId);
         if (this.keptPosts.size > DIRECT_ROOMS_MAX) this.keptPosts.delete(this.keptPosts.values().next().value!);
         // Not waited for: it takes its turn behind a reply in progress, and the run that posted must not wait for that
-        void this.deps.keepPosted(botId, { matrixUserId, uuid: person.uuid, isGuest: person.isGuest }, words, at, eventId).catch((error: any) => {
-            console.warn(`[MatrixDmBridge] Could not keep what bot ${botId} posted:`, error?.message ?? error);
-        });
+        const mark: [number?] = forgets === undefined ? [] : [forgets];
+        void this.deps.keepPosted(botId, { matrixUserId, uuid: person.uuid, isGuest: person.isGuest }, words, at, eventId, ...mark).then(
+            (kept) => {
+                // Not kept: the same event offered again is tried again
+                if (kept === false) this.keptPosts.delete(eventId);
+            },
+            (error: any) => {
+                this.keptPosts.delete(eventId);
+                console.warn(`[MatrixDmBridge] Could not keep what bot ${botId} posted:`, error?.message ?? error);
+            }
+        );
     }
 
     /**
