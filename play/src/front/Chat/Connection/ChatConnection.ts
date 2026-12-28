@@ -266,6 +266,8 @@ export interface ChatMessage {
     brickDirect?: boolean;
     /** The cards a Brick's direct-message reply carries (reply cards), when the game draws them and the message is unedited. */
     replyCards?: ParsedReply;
+    /** Set for a message that carries the reply cards field, drawn or not: the only words a link preview may come from. */
+    wordsOutsideCards?: string;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
