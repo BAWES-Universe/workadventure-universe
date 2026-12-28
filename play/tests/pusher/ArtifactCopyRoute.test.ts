@@ -48,7 +48,7 @@ async function ask(body: unknown, headers: Record<string, string> = {}, userIden
             return this;
         },
     };
-    const req = { params: { id: ID }, body, method: "POST", originalUrl: "", get: (name: string) => headers[name] };
+    const req = { params: { id: ID }, body, headers, method: "POST", originalUrl: "" };
     await copyHandler()(req, res);
     return answer;
 }
@@ -67,14 +67,14 @@ describe("Make a copy from the window", () => {
             ID,
             2,
             expect.objectContaining({ person: { signedIn: true, identifier: "uuid-chat" }, chat }),
-            { dnt: false, gpc: false }
+            true
         );
     });
 
-    it("passes on the browser's privacy choice", async () => {
-        await ask({ version: 1 }, { dnt: "1", "sec-gpc": "1" }, "uuid-private");
+    it.each(["dnt", "sec-gpc"])("does not count a copy from a browser that sends %s", async (header) => {
+        await ask({ version: 1 }, { [header]: "1" }, `uuid-${header}`);
 
-        expect(copy.mock.calls[0][3]).toEqual({ dnt: true, gpc: true });
+        expect(copy.mock.calls[0][3]).toBe(false);
     });
 
     it("refuses anything else in the request", async () => {

@@ -41,6 +41,8 @@ export interface ArtifactPublished {
 }
 
 export interface OpenedArtifact {
+    /** One opening only. Kept by the window, never passed to its frame. */
+    renderToken?: string;
     artifact: {
         id: string;
         title: string;
@@ -130,8 +132,35 @@ async function post<T>(path: string, body: Record<string, unknown>, signal?: Abo
 }
 
 /** The artifact, the version to show (the latest unless one is asked for) and what this person may do with it. */
-export function fetchArtifact(id: string, chat: ArtifactChat | undefined, version?: number): Promise<OpenedArtifact> {
-    return post<OpenedArtifact>(`${encodeURIComponent(id)}/open`, { chat, version });
+export function fetchArtifact(
+    id: string,
+    chat: ArtifactChat | undefined,
+    version?: number,
+    // Card previews, forwarding checks, address renewal and visitor polling are lookups.
+    intent?: "window" | "lookup"
+): Promise<OpenedArtifact> {
+    return post<OpenedArtifact>(`${encodeURIComponent(id)}/open`, { chat, version, intent });
+}
+
+/** The host sends only Orbit's receipt. Never read a reply or retry, even if measurement is unavailable. */
+export async function reportArtifactRender(id: string, renderToken: string): Promise<void> {
+    const controller = new AbortController();
+    // OTLP default export deadline: github.com/open-telemetry/opentelemetry-specification/blob/main/specification/protocol/exporter.md
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+        await fetch(`${ABSOLUTE_PUSHER_URL}artifacts/${encodeURIComponent(id)}/render`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: localUserStore.getAuthToken() ?? "" },
+            body: JSON.stringify({ renderToken }),
+            referrerPolicy: "no-referrer",
+            redirect: "error",
+            signal: controller.signal,
+        });
+    } catch {
+        // Best effort. Even logging a failed request could disclose the link or the receipt.
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 /**
@@ -192,8 +221,14 @@ export async function publishArtifact(
     version: number,
     chat: ArtifactChat | undefined
 ): Promise<OpenedArtifact["artifact"]> {
+    // The day a publish counts on is the day where the person is
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
     return (
-        await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/publish`, { chat, version })
+        await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/publish`, {
+            chat,
+            version,
+            timeZone,
+        })
     ).artifact;
 }
 

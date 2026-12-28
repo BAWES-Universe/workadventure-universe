@@ -251,7 +251,7 @@ describe("ArtifactsService", () => {
         expect(http.post).toHaveBeenCalledWith(
             `https://orbit.test/api/artifacts/${ID}/open`,
             { viewer, version: 2 },
-            { headers: { Authorization: "secret" } }
+            { headers: { Authorization: "secret", "X-Artifact-Intent": "lookup" } }
         );
         expect(answer.version.url).toBe(version.url);
         expect(answer.you).toEqual({ owner: true, change: true, manage: true, copy: true, inChat: true });
@@ -261,24 +261,48 @@ describe("ArtifactsService", () => {
         expect(answer.version).not.toHaveProperty("urlHasMedia");
     });
 
-    it("copies a version as the viewer, passes their privacy choice on, and keeps nothing of the copy's file", async () => {
+    it("copies a version as the viewer, says when it may be counted, and keeps nothing of the copy's file", async () => {
         const http = { put: vi.fn(), post: vi.fn(() => Promise.resolve({ data: opened })) };
         const service = new ArtifactsService("https://orbit.test", "secret", http);
-        const answer = await service.copy(ID, 2, viewer, { dnt: true, gpc: false });
+        const answer = await service.copy(ID, 2, viewer);
         expect(http.post).toHaveBeenCalledWith(
             `https://orbit.test/api/artifacts/${ID}/copy`,
             { viewer, version: 2 },
-            { headers: { Authorization: "secret", DNT: "1" } }
+            { headers: { Authorization: "secret" } }
         );
         expect(answer.artifact.title).toBe("Quests board");
 
-        await service.copy(ID, 2, viewer, { dnt: false, gpc: false });
+        await service.copy(ID, 2, viewer, true);
         expect(http.post).toHaveBeenLastCalledWith(
             `https://orbit.test/api/artifacts/${ID}/copy`,
             { viewer, version: 2 },
-            { headers: { Authorization: "secret", "x-artifact-privacy": "allowed" } }
+            { headers: { Authorization: "secret", "X-Artifact-Privacy": "allowed" } }
         );
         expect(answer).not.toHaveProperty("version");
+    });
+
+    it("keeps only a valid receipt for a non-owner window, without breaking older or malformed replies", async () => {
+        const renderToken = `22222222-2222-4222-8222-222222222222.2.1700000000000.${"a".repeat(43)}.${"b".repeat(43)}`;
+        const other = { ...opened, you: { ...opened.you, owner: false }, renderToken };
+        const http = { put: vi.fn(), post: vi.fn().mockResolvedValue({ data: other }) };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        expect((await service.open(ID, viewer, 2, "window")).renderToken).toBe(renderToken);
+        expect(http.post).toHaveBeenCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/open`,
+            { viewer, version: 2 },
+            { headers: { Authorization: "secret", "X-Artifact-Intent": "window" } }
+        );
+        expect((await service.open(ID, viewer, 2)).renderToken).toBeUndefined();
+        http.post.mockResolvedValueOnce({ data: { ...opened, renderToken } });
+        expect((await service.open(ID, viewer, 2, "window")).renderToken).toBeUndefined();
+        const replies = [undefined, null, {}, "bad token"].map((bad) => {
+            http.post.mockResolvedValueOnce({ data: { ...other, renderToken: bad } });
+            return service.open(ID, viewer, 2, "window");
+        });
+        for (const answer of await Promise.all(replies)) {
+            expect(answer.version.url).toBe(version.url);
+            expect(answer.renderToken).toBeUndefined();
+        }
     });
 
     describe('a "Just you" artifact (game #1994)', () => {

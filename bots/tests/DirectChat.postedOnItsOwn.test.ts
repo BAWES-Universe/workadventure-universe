@@ -197,7 +197,9 @@ describe('what a Brick posts on its own is part of the conversation', () => {
         expect(saveMemory).toHaveBeenCalledWith(
             BRICK,
             expect.objectContaining({ userUuid: sara.uuid, conversationHistory: [expect.objectContaining({ message: REMINDER, sender: 'bot' })] }),
-            'periodic'
+            'periodic',
+            // Whether no Forget of the person came while it was on its way
+            expect.any(Function)
         );
         vi.useRealTimers();
     });
