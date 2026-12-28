@@ -2841,10 +2841,14 @@
         overflow-wrap: anywhere;
         pointer-events: none;
     }
+    /* It stays until answered, so it takes a row of its own under the page and covers none of it */
     .download-note.made-copy {
+        position: static;
         display: flex;
+        flex: none;
         align-items: center;
         gap: 8px;
+        margin-block: 8px max(8px, env(safe-area-inset-bottom));
         padding-block: 4px;
         pointer-events: auto;
     }
@@ -2855,7 +2859,10 @@
         border-radius: 999px;
         background: transparent;
         color: #c4b5fd;
+        font-family: inherit;
+        font-size: inherit;
         font-weight: 600;
+        cursor: pointer;
     }
     .download-note.failed {
         border-color: rgba(248, 113, 113, 0.6);
