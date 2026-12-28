@@ -489,15 +489,14 @@ export class GameRoom implements BrothersFinder {
     }
 
     public sendRefreshRoomMessageToUsers(): void {
+        // Through User.write: for someone whose join reply is not out yet, it follows that reply, or it is lost.
         this.users.forEach((user) =>
-            user.socket.write({
-                message: {
-                    $case: "refreshRoomMessage",
-                    refreshRoomMessage: RefreshRoomMessage.fromPartial({
-                        roomId: this._roomUrl,
-                        timeToRefresh: 30,
-                    }),
-                },
+            user.write({
+                $case: "refreshRoomMessage",
+                refreshRoomMessage: RefreshRoomMessage.fromPartial({
+                    roomId: this._roomUrl,
+                    timeToRefresh: 30,
+                }),
             })
         );
     }

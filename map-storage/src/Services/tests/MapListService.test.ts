@@ -485,16 +485,21 @@ describe("a map list left out of date by a shutdown", () => {
         };
         const service = new MapListService(storage as unknown as FileSystemInterface, new WebHookService(undefined));
 
+        const { repairReadLimit } = service as unknown as { repairReadLimit: { pendingCount: number } };
+
         const first = service.readCacheFile("host");
         await vi.advanceTimersByTimeAsync(MapListService.repairBudgetMs);
         await first;
         const atOnce = reading;
+        const queued = repairReadLimit.pendingCount;
         const second = service.readCacheFile("host");
         await vi.advanceTimersByTimeAsync(MapListService.repairBudgetMs);
         await second;
 
         expect(atOnce).toBeLessThan(250);
         expect(reading).toBe(atOnce);
+        // Nor is a room that still waits its turn asked for again.
+        expect(repairReadLimit.pendingCount).toBe(queued);
         vi.clearAllTimers();
         vi.useRealTimers();
     });

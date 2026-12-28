@@ -10,7 +10,7 @@ import type {
     ServerToClientMessage,
     UpdateMapToNewestWithKeyMessage,
 } from "@workadventure/messages";
-import { JoinRoomMessage } from "@workadventure/messages";
+import { JoinRoomMessage, RoomJoinedMessage } from "@workadventure/messages";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import axios, { AxiosError, type AxiosResponse } from "axios";
 import * as EnvironmentVariable from "../src/Enum/EnvironmentVariable";
@@ -303,6 +303,8 @@ describe("GameRoom after a map-storage restart", () => {
             { write, writable: true } as unknown as UserSocket,
             JoinRoomMessage.fromPartial({ roomId, userUuid: "resident", positionMessage: { x: 32, y: 32 } })
         );
+        // The join reply, as SocketManager sends it.
+        resident.write({ $case: "roomJoinedMessage", roomJoinedMessage: RoomJoinedMessage.fromPartial({}) });
         await vi.advanceTimersByTimeAsync(2000);
         expect(room.wamUrl).toBeUndefined();
         await vi.advanceTimersByTimeAsync(4000);
@@ -1043,6 +1045,34 @@ describe("GameRoom after a map-storage restart", () => {
             socketManager.getWorlds().delete("slow");
         }
     });
+
+    it.each(["a replacement is confirmed", "recovery ends"])(
+        "sends the reload prompt after the join reply when %s while the reply is pending",
+        async (when) => {
+            vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+            vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(open);
+            const room = await socketManager.getOrCreateRoom(roomId + "-joining-" + when.replaceAll(" ", "-"));
+            const write = vi.fn<(message: ServerToClientMessage) => boolean>(() => true);
+            const joining = await room.join(
+                { write, writable: true } as unknown as UserSocket,
+                JoinRoomMessage.fromPartial({ roomId, userUuid: "joining", positionMessage: { x: 32, y: 32 } })
+            );
+            const sent = () => write.mock.calls.map(([{ message }]) => message?.$case);
+
+            if (when === "recovery ends") room.sendRefreshRoomMessageToUsers();
+            else {
+                const replacement = room.reloadReplacedWam();
+                room.askOwedReload(replacement);
+                // The later notice that map-storage has cleared its copy.
+                room.askOwedReload(replacement);
+            }
+            expect(sent()).not.toContain("refreshRoomMessage");
+            joining.write({ $case: "roomJoinedMessage", roomJoinedMessage: RoomJoinedMessage.fromPartial({}) });
+
+            expect(sent().filter((sent) => sent === "refreshRoomMessage")).toHaveLength(1);
+            expect(sent().indexOf("roomJoinedMessage")).toBeLessThan(sent().indexOf("refreshRoomMessage"));
+        }
+    );
 
     it("keeps a second replacement's reload owed when the first one is answered", async () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);

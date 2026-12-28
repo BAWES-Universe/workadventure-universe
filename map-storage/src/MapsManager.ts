@@ -555,8 +555,9 @@ class MapsManager {
             } catch (error) {
                 // A refused write is not in the file and never will be: merges must not take it for one that may be.
                 if (isRefusedOutright(error)) {
-                    if (unsure.pending && unsure.attempted) Object.assign(previous, unsure);
-                    else previous.attempted = undefined;
+                    Object.assign(previous, unsure);
+                    // Its version is out of date: the next attempt, even after a failed read, reads the file first.
+                    previous.version = { etag: undefined };
                 }
                 // The caller may have no autosave running (a whole-upload deletion): start one to write the file again.
                 this.keepSaving(mapKey);

@@ -106,6 +106,8 @@ export class MapListService {
     private static maxReadLimit = pLimit(MAX_SIMULTANEOUS_FS_READS);
     // Reads made to repair the list that the store has not answered, waited for or not.
     private readonly repairReadLimit = pLimit(MAX_SIMULTANEOUS_FS_READS);
+    // Rooms whose repair read is queued or unanswered, by list and path: none is asked for twice.
+    private readonly repairReading = new Set<string>();
 
     constructor(
         private fileSystem: FileSystemInterface,
@@ -530,7 +532,7 @@ export class MapListService {
             // A failed repair must not make a readable list unavailable or block other repairs.
             const next = { ...cache, maps: { ...cache.maps } };
             const repaired = new Map<string, string>();
-            await this.repairWithinBudget(repair.domainsByPath, (path, sourceDomain, entry) => {
+            await this.repairWithinBudget(key, repair.domainsByPath, (path, sourceDomain, entry) => {
                 if (entry) next.maps[path] = entry;
                 else delete next.maps[path];
                 repaired.set(path, sourceDomain);
@@ -564,34 +566,46 @@ export class MapListService {
      * slow ones. Those started and not read go to the back of the queue, behind the ones not tried yet.
      */
     private async repairWithinBudget(
+        list: string,
         queued: Map<string, string>,
         found: (path: string, domain: string, entry: MapsCacheSingleMapFormat | undefined) => void
     ): Promise<void> {
         const unfinished = new Map<string, string>();
         let over = false;
-        const reads = [...queued].map(
-            ([path, domain]) =>
-                new Promise<void>((done) => {
-                    void this.repairReadLimit(async () => {
-                        if (over) return done();
-                        unfinished.set(path, domain);
-                        const read = this.readRepairEntry(path, domain);
-                        this.inTime(read)
-                            .then((entry) => {
-                                if (over) return;
-                                found(path, domain, entry);
-                                unfinished.delete(path);
-                            })
-                            .catch((error) => {
-                                Sentry.captureException(error);
-                                console.error("Could not repair map list entry", path, error);
-                            })
-                            .finally(done);
-                        // The place is held until the store answers: not waiting any longer does not stop the read.
-                        await read.catch(() => undefined);
-                    });
-                })
-        );
+        let waiting = false;
+        const reads = [...queued].map(([path, domain]) => {
+            const reading = JSON.stringify([list, path]);
+            // Still on its way from an earlier attempt: it stays queued for one after that.
+            if (this.repairReading.has(reading)) {
+                waiting = true;
+                return Promise.resolve();
+            }
+            this.repairReading.add(reading);
+            return new Promise<void>((done) => {
+                void this.repairReadLimit(async () => {
+                    if (over) {
+                        this.repairReading.delete(reading);
+                        return done();
+                    }
+                    unfinished.set(path, domain);
+                    const read = this.readRepairEntry(path, domain);
+                    this.inTime(read)
+                        .then((entry) => {
+                            if (over) return;
+                            found(path, domain, entry);
+                            unfinished.delete(path);
+                        })
+                        .catch((error) => {
+                            Sentry.captureException(error);
+                            console.error("Could not repair map list entry", path, error);
+                        })
+                        .finally(done);
+                    // The place is held until the store answers: not waiting any longer does not stop the read.
+                    await read.catch(() => undefined);
+                    this.repairReading.delete(reading);
+                });
+            });
+        });
         let timer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
             Promise.all(reads),
@@ -606,7 +620,7 @@ export class MapListService {
             queued.delete(path);
             queued.set(path, domain);
         }
-        if (unfinished.size) this.retryRepairsLater();
+        if (unfinished.size || waiting) this.retryRepairsLater();
     }
 
     /** A repair read from a file as it was is out of date again once a late write lands: the rooms are read again. */

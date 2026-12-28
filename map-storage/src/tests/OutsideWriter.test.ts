@@ -391,6 +391,27 @@ describe("a map file written by another writer", () => {
         expect(saved().entities).toEqual({});
     });
 
+    it("forgets a refused write even when it cannot read the file again, and reads before the next one", async () => {
+        await place("first");
+        const write = vi.mocked(fileSystem.writeStringAsFile);
+        const read = vi.mocked(fileSystem.readFileAsString);
+        write.mockRejectedValueOnce(Object.assign(new Error("stale"), { $metadata: { httpStatusCode: 412 } }));
+        read.mockRejectedValueOnce(new Error("unreachable"));
+        await expect(mapsManager.saveMapNow(key)).rejects.toThrow("unreachable");
+        const records = (mapsManager as unknown as { persisted: WeakMap<object, { pending?: string }> }).persisted;
+        const map = await mapsManager.getOrLoadGameMap(key);
+        expect(records.get(map)?.pending).toBeUndefined();
+        write.mockClear();
+        read.mockClear();
+
+        await mapsManager.saveMapNow(key);
+
+        expect(read).toHaveBeenCalledOnce();
+        expect(write).toHaveBeenCalledOnce();
+        expect(Object.keys(saved().entities)).toEqual(["first"]);
+        expect(copies.size).toBe(0);
+    });
+
     it("saves again when the read after a write conflict fails, with no autosave running", async () => {
         const map = await mapsManager.getOrLoadGameMap(key);
         const wam = map.getWam();
