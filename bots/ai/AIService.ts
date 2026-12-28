@@ -1180,6 +1180,20 @@ export class AIService {
         return route;
     }
 
+    /**
+     * Orbit's ZIP sizes, asked for before a ZIP is read: a bot's first message is read before anything else has brought them.
+     * An older Orbit (no limits) leaves this server's own; when Orbit cannot be asked, the last sizes stand.
+     */
+    async loadZipSizeLimits(botId?: string): Promise<void> {
+        if (!botId) return;
+        try {
+            const answer = await this.adminApiService?.getBotAiCredentials(botId);
+            if (answer && answer.source !== 'resting') setZipSizeLimits(readBotLimits('limits' in answer ? answer.limits : undefined));
+        } catch (error) {
+            console.warn(`[AIService] Bot ${botId}: could not ask Orbit for the ZIP sizes:`, error instanceof Error ? error.message : error);
+        }
+    }
+
     /** A bot's limits as Orbit last served them, the recommended ones until it has (Orbit #666). */
     private limitsFor(botId?: string): BotLimits {
         return (botId && this.botLimits.get(botId)) || BOT_LIMIT_DEFAULTS;
