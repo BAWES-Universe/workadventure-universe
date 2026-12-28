@@ -5,6 +5,7 @@
     import LL from "../../../../../i18n/i18n-svelte";
     import { saveMessageFiles } from "../MessageActions/availableActions";
     import { chatFileOpensInViewer } from "../../../../FileViewer/fileKinds";
+    import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import Lightbox from "./Lightbox.svelte";
     import ViewableFileCard from "./ViewableFileCard.svelte";
     import MessageAudioFile from "./MessageAudioFile.svelte";
@@ -256,7 +257,7 @@
                 <img
                     class="w-full object-cover max-h-52 rounded"
                     src={lightboxItems[0].url}
-                    alt={$content.body}
+                    alt={unwrapLinks($content.body)}
                     draggable="false"
                 />
             {/if}
@@ -287,7 +288,12 @@
                             </div>
                         </div>
                     {:else}
-                        <img class="w-full h-40 object-cover" src={item.url} alt={$content.body} draggable="false" />
+                        <img
+                            class="w-full h-40 object-cover"
+                            src={item.url}
+                            alt={unwrapLinks($content.body)}
+                            draggable="false"
+                        />
                     {/if}
                     <div class="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors" />
                 </button>
@@ -326,7 +332,7 @@
                     <img
                         class="w-full h-full object-cover"
                         src={lightboxItems[0].url}
-                        alt={$content.body}
+                        alt={unwrapLinks($content.body)}
                         draggable="false"
                     />
                 {/if}
@@ -355,7 +361,12 @@
                             </div>
                         </div>
                     {:else}
-                        <img class="w-full h-full object-cover" src={item.url} alt={$content.body} draggable="false" />
+                        <img
+                            class="w-full h-full object-cover"
+                            src={item.url}
+                            alt={unwrapLinks($content.body)}
+                            draggable="false"
+                        />
                     {/if}
                     <div class="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors" />
                 </button>
@@ -387,7 +398,12 @@
                             </div>
                         </div>
                     {:else}
-                        <img class="w-full h-32 object-cover" src={item.url} alt={$content.body} draggable="false" />
+                        <img
+                            class="w-full h-32 object-cover"
+                            src={item.url}
+                            alt={unwrapLinks($content.body)}
+                            draggable="false"
+                        />
                     {/if}
                     <div class="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors" />
                     {#if lightboxItems.length > 6 && i === 5}
@@ -472,13 +488,13 @@
 
     <!-- Caption/text below gallery -->
     {#if $content.body && $content.body.trim()}
-        <div dir="auto" class="px-2 py-1 text-sm text-white/90">{$content.body}</div>
+        <div dir="auto" class="px-2 py-1 text-sm text-white/90">{unwrapLinks($content.body)}</div>
     {/if}
 </div>
 
 <Lightbox
     src={currentLightboxItem?.url}
-    alt={$content.body}
+    alt={unwrapLinks($content.body)}
     show={showLightbox}
     thumbnails={lightboxThumbnails}
     currentIndex={lightboxIndex}

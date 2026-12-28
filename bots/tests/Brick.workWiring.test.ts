@@ -319,12 +319,14 @@ describe('what a request may be made from', () => {
         save.mockResolvedValue(true);
         // Offered again: the line is there once, and is saved this time
         await keep();
-        expect(save).toHaveBeenLastCalledWith('mock', expect.objectContaining({ userUuid: 'owner-uuid' }), 'periodic');
+        expect(save).toHaveBeenLastCalledWith('mock', expect.objectContaining({ userUuid: 'owner-uuid' }), 'periodic', expect.any(Function), expect.any(Function));
         expect(memory.getMemory('mock', -1)!.conversationHistory.filter((line) => line.message.includes('the page is fine'))).toHaveLength(1);
     });
 
     it('still writes it down when another person was forgotten meanwhile', async () => {
-        const { dm, conversationMemory } = await replyNow('Ask Build Brick to review the page', {}, {}, 'Asked.', persistent());
+        const memory = persistent();
+        vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockResolvedValue(true);
+        const { dm, conversationMemory } = await replyNow('Ask Build Brick to review the page', {}, {}, 'Asked.', memory);
         const watch = dm.watchForgets('mock', 'owner-uuid');
         (conversationMemory as PersistentMemory).forget('mock', { everyone: false, userUuids: ['someone-else'] });
         await dm.keepSaid('mock', '@fig:test', 'owner-uuid', 'Build Brick: the page is fine.', { work: 'job-1', unless: watch.happened });
