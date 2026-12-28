@@ -335,6 +335,22 @@ describe("the line under the answer and what was sent", () => {
         expect(get(privateReceipts).get("note-r")).toEqual(receipt);
     });
 
+    it("a read that answers after the note was taken back does not put its receipt back", async () => {
+        const receipt = { reference: "RC-1234ABCD", status: "new", frequency: "recorded" };
+        let finish: (value: { state: string; words: string; receipt?: object }) => void = () => {};
+        game.status.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finish = resolve;
+                })
+        );
+        const slow = readReportStatus("note-late", "key");
+        takenBackReports.set(new Set(["note-late"]));
+        finish({ state: "live", words: "", receipt });
+        await slow;
+        expect(get(privateReceipts).has("note-late")).toBe(false);
+    });
+
     it("a note with no words and not tried again shows neither", async () => {
         part = new BrickReportSheet({
             target,

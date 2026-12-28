@@ -161,3 +161,12 @@ it('tells of a built idea as an idea, not as a fixed problem', async () => {
     await deliverReports(vi.fn().mockResolvedValue({ notice }), say, vi.fn(), 'v1.44.3', saidNotices());
     expect(say.mock.calls[0][2]).toBe('An idea you sent is now in v1.44.3.\nفكرة أرسلتها أصبحت متاحة في الإصدار v1.44.3.');
 });
+
+it('remembers a notice another server said, so it is not said again while the shared store is away', async () => {
+    let away = false;
+    const redis = { hGetAll: vi.fn(async () => { if (away) throw new Error('away'); return { at: '1' }; }), hSet: vi.fn(), expire: vi.fn() };
+    const said = saidNotices(() => redis as never);
+    expect(await said.has('f'.repeat(64))).toBe(true);
+    away = true;
+    expect(await said.has('f'.repeat(64))).toBe(true);
+});

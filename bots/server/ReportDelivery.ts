@@ -75,15 +75,21 @@ const SAID_KEEP_SECONDS = 30 * 24 * 60 * 60;
 export function saidNotices(redis: () => Pick<EvidenceRedis, 'hGetAll' | 'hSet' | 'expire'> | null = () => null): SaidNotices {
     // This server's own memory too, for while the shared store is away
     const here = new Set<string>();
+    const remember = (key: string) => {
+        here.add(key);
+        if (here.size > REMEMBERED_REPORTS) here.delete(here.values().next().value as string);
+    };
     return {
         async has(key) {
             if (here.has(key)) return true;
             const stored = await redis()?.hGetAll(SAID_PREFIX + key).catch(() => undefined);
-            return stored?.at !== undefined;
+            if (stored?.at === undefined) return false;
+            // Said by another server: kept here too, in case the shared store is away when Orbit offers it again
+            remember(key);
+            return true;
         },
         async add(key) {
-            here.add(key);
-            if (here.size > REMEMBERED_REPORTS) here.delete(here.values().next().value as string);
+            remember(key);
             const client = redis();
             if (!client) return;
             try {
