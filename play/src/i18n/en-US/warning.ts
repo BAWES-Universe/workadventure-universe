@@ -40,8 +40,6 @@ const warning: BaseTranslation = {
         content: "Please allow popups for this website in your browser settings.",
         done: "Ok",
     },
-    cameraStalled:
-        "Your camera stopped sending images, so it was turned off. Another application may be using it. Turn it on again to retry.",
     backgroundProcessing: {
         failedToApply: "Failed to apply background effects",
         notSupportedOnThisBrowser: "Background effects can't run on this device",
@@ -55,6 +53,24 @@ const warning: BaseTranslation = {
         option2: "Leave Universe and use a different browser",
         updateBrowser: "Update Browser",
         leave: "Leave",
+    },
+    card: {
+        showAll: "Show all {count} warnings",
+        clearAll: "Clear all",
+        cameraStopped: "Your camera stopped",
+        cameraStoppedDetail: "It stopped sending pictures.",
+        turnOn: "Turn on",
+        notSaved: "That change wasn't saved",
+        notSavedDetail: "You can't edit this part of the room.",
+        signInBlocked: "The sign-in window didn't open",
+        signInBlockedDetail: "Allow pop-ups for this page and try again.",
+        appConnected: "{name} is connected",
+        appResumeDetail: "Ask your Brick again to carry on.",
+        appNotLetDetail: "This Brick couldn't be let use it.",
+        openApps: "Open Apps",
+        keyNotLent: "The key wasn't lent",
+        filesMissing: "Some files are missing",
+        callsMayFail: "Calls may not connect",
     },
 };
 
